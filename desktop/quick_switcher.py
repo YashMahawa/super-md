@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 import folder_ops
-from workspace_search import MAX_FOLDER_DEPTH, MAX_WALK_ENTRIES, canonical_note_key, walk_folder_notes
+from workspace_search import MAX_WALK_ENTRIES, canonical_note_key, walk_folder_notes
 
 QUICK_SWITCHER_SUFFIXES = (".md", ".smd")
 MAX_QUICK_SWITCHER_RESULTS = 100
@@ -76,57 +76,22 @@ def _dir_stamp(path: Path) -> DirStamp | None:
     )
 
 
-def _collect_dir_snapshot(
-    root: Path,
-    *,
-    cancel_event: threading.Event | None = None,
-) -> tuple[tuple[tuple[str, DirStamp], ...], frozenset[str]] | None:
-    stamps: list[tuple[str, DirStamp]] = []
-    note_paths: set[str] = set()
-    stack: list[tuple[Path, int]] = [(root, 0)]
-    visited = 0
-    while stack and visited < MAX_WALK_ENTRIES:
-        if cancel_event is not None and cancel_event.is_set():
-            return None
-        current, depth = stack.pop()
-        if depth > MAX_FOLDER_DEPTH:
-            continue
-        stamp = _dir_stamp(current)
-        if stamp is None:
-            return None
-        stamps.append((folder_ops.canonical_path_str(current), stamp))
-        visited += 1
-        try:
-            with os.scandir(current) as entries:
-                for entry in entries:
-                    if cancel_event is not None and cancel_event.is_set():
-                        return None
-                    if entry.name.startswith("."):
-                        continue
-                    try:
-                        entry_path = Path(entry.path)
-                        if entry.is_symlink() or folder_ops._is_link_or_junction(entry_path):
-                            continue
-                        if entry.is_dir(follow_symlinks=False):
-                            if depth < MAX_FOLDER_DEPTH:
-                                stack.append((entry_path, depth + 1))
-                        elif entry.is_file(follow_symlinks=False) and is_quick_switcher_note_name(entry.name):
-                            canon = folder_ops.canonical_path_str(entry.path)
-                            if canon:
-                                note_paths.add(canon)
-                    except OSError:
-                        return None
-        except OSError:
-            return None
-    if stack:
-        return None
-    stamps.sort(key=lambda item: item[0])
-    return tuple(stamps), frozenset(note_paths)
+def _scan_folder(root: Path, cancel_event: threading.Event | None) -> tuple[list[dict], dict[str, DirStamp]]:
+    stamps: dict[str, DirStamp] = {}
 
+    def record_stamp(directory: str) -> None:
+        stamp = _dir_stamp(Path(directory))
+        if stamp is None or len(stamps) >= MAX_WALK_ENTRIES:
+            raise OSError("Folder cannot be indexed")
+        stamps[directory] = stamp
 
-def _collect_dir_stamps(root: Path) -> tuple[tuple[str, DirStamp], ...]:
-    snapshot = _collect_dir_snapshot(root)
-    return snapshot[0] if snapshot is not None else ()
+    try:
+        notes = walk_folder_notes(root, cancel_event=cancel_event, observe_directory=record_stamp)
+    except OSError:
+        # Keep accessible notes visible when a directory cannot be stamped;
+        # skip caching this result so a later open checks it again.
+        return walk_folder_notes(root, cancel_event=cancel_event), {}
+    return notes, stamps
 
 
 class FolderNoteIndex:
@@ -138,7 +103,7 @@ class FolderNoteIndex:
         on_invalidate: Callable[[str | os.PathLike[str] | None], None] | None = None,
     ) -> None:
         self._lock = threading.Lock()
-        self._entries: dict[str, tuple[list[dict], tuple[tuple[str, DirStamp], ...]]] = {}
+        self._entries: dict[str, tuple[list[dict], dict[str, DirStamp]]] = {}
         self._generation = 0
         self._on_invalidate = on_invalidate
 
@@ -205,63 +170,24 @@ class FolderNoteIndex:
             entries, stamps = cached
             if not revalidate:
                 return list(entries)
-            if stamps and all(_dir_stamp(Path(dpath)) == expected for dpath, expected in stamps):
+            if stamps and all(_dir_stamp(Path(dpath)) == expected for dpath, expected in stamps.items()):
                 return list(entries)
 
-        pre_snapshot = _collect_dir_snapshot(resolved, cancel_event=cancel_event)
+        notes, stamps = _scan_folder(resolved, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             return []
 
-        walked = walk_folder_notes(resolved, cancel_event=cancel_event)
+        filtered = [entry for entry in notes if is_quick_switcher_note_name(entry["name"])]
+        # Compare membership as well as timestamps, since some filesystems may
+        # report the same directory timestamp for a change during enumeration.
+        checked_notes, checked_stamps = _scan_folder(resolved, cancel_event) if stamps else ([], {})
         if cancel_event is not None and cancel_event.is_set():
             return []
-
-        filtered: list[dict] = []
-        walked_paths: set[str] = set()
-        for entry in walked:
-            name = entry.get("name") or ""
-            epath = entry.get("path") or ""
-            if not epath or not is_quick_switcher_note_name(name):
-                continue
-            try:
-                if folder_ops._is_link_or_junction(Path(epath)):
-                    continue
-            except OSError:
-                continue
-            canon_path = folder_ops.canonical_path_str(epath)
-            if not canon_path:
-                continue
-            walked_paths.add(canon_path)
-            filtered.append({
-                "name": name,
-                "path": canon_path,
-                "relative": entry.get("relative") or name,
-            })
-
-        post_snapshot = _collect_dir_snapshot(resolved, cancel_event=cancel_event)
-        if cancel_event is not None and cancel_event.is_set():
-            return []
-
-        coherent = False
-        post_stamps: tuple[tuple[str, DirStamp], ...] = ()
-        if pre_snapshot is not None and post_snapshot is not None:
-            pre_stamps, pre_notes = pre_snapshot
-            post_stamps, post_notes = post_snapshot
-            notes_match = (
-                walked_paths == post_notes
-                if len(walked) < MAX_WALK_ENTRIES
-                else (bool(walked_paths) and walked_paths.issubset(post_notes))
-            )
-            coherent = bool(
-                post_stamps
-                and pre_stamps == post_stamps
-                and pre_notes == post_notes
-                and notes_match
-            )
+        coherent = bool(stamps) and stamps == checked_stamps and notes == checked_notes
 
         with self._lock:
             if coherent and self._generation == scan_gen:
-                self._entries[key] = (filtered, post_stamps)
+                self._entries[key] = (filtered, checked_stamps)
             elif cached is not None and self._entries.get(key) is cached:
                 self._entries.pop(key, None)
         return list(filtered)
@@ -341,12 +267,16 @@ def _assign_parent_paths(candidates: list[dict], display_roots: list[Path]) -> N
             item["_rootName"] = ""
             item["_depth"] = 0
             continue
-        root = _matching_root(path_str, display_roots)
+        indexed = item.pop("_indexedParent", None)
+        root = indexed[0] if indexed else _matching_root(path_str, display_roots)
         if root is not None:
-            try:
-                rel_file = folder_ops.normalized_relpath(path_str, root)
-            except ValueError:
-                rel_file = item["name"]
+            if indexed:
+                rel_file = indexed[1]
+            else:
+                try:
+                    rel_file = folder_ops.normalized_relpath(path_str, root)
+                except ValueError:
+                    rel_file = item["name"]
             rel_parent = "" if "/" not in rel_file else rel_file.rsplit("/", 1)[0]
             root_name = root.name or format_external_parent(root)
             item["_relParent"] = rel_parent
@@ -441,15 +371,13 @@ def build_quick_switcher_candidates(
 
     candidates: list[dict] = []
     by_key: dict[str, dict] = {}
-    open_tab_paths: list[tuple[str, str, dict]] = []
+    open_tab_paths: dict[str, list[tuple[str, dict]]] = {}
 
     def _match_open_tab_samefile(candidate_path: str) -> dict | None:
         if not open_tab_paths or not candidate_path:
             return None
         cand_name_cf = Path(candidate_path).name.casefold()
-        for raw_tab_path, tab_name_cf, tab_entry in open_tab_paths:
-            if tab_name_cf != cand_name_cf:
-                continue
+        for raw_tab_path, tab_entry in open_tab_paths.get(cand_name_cf, ()):
             try:
                 if not Path(candidate_path).is_symlink() and os.path.samefile(raw_tab_path, candidate_path):
                     return tab_entry
@@ -508,9 +436,35 @@ def build_quick_switcher_candidates(
         if raw_path:
             try:
                 if not Path(raw_path).is_symlink():
-                    open_tab_paths.append((raw_path, Path(canon_path).name.casefold(), entry))
+                    open_tab_paths.setdefault(Path(canon_path).name.casefold(), []).append((raw_path, entry))
             except OSError:
                 pass
+
+    def add_disk_note(path: str, name: str, key: str, *, recent: bool, indexed_parent=None) -> None:
+        if not key or key in by_key:
+            return
+        samefile_tab = _match_open_tab_samefile(path)
+        if samefile_tab is not None:
+            _merge_open_tab_disk_path(samefile_tab, path, key)
+            return
+        entry = {
+            "key": key,
+            "tabId": "",
+            "path": path,
+            "name": name,
+            "stem": folder_ops.note_stem(name),
+            "ext": folder_ops.note_extension(name).lower(),
+            "open": False,
+            "active": False,
+            "dirty": False,
+            "pinned": key in pinned_keys,
+            "recent": recent,
+            "_tabOrder": 10_000,
+            "_recentRank": recent_rank_by_key.get(key, len(recent_rank_by_key) if recent else 10_000),
+            "_indexedParent": indexed_parent,
+        }
+        by_key[key] = entry
+        candidates.append(entry)
 
     # Include pinned and recent `.md` / `.smd` files on disk.
     combined_recent = list(dict.fromkeys([*pinned_paths, *recent_paths]))
@@ -531,30 +485,7 @@ def build_quick_switcher_candidates(
         name = Path(canon_path).name
         if not is_quick_switcher_note_name(name):
             continue
-        key = _note_cache_key(canon_path)
-        if not key or key in by_key:
-            continue
-        samefile_tab = _match_open_tab_samefile(canon_path)
-        if samefile_tab is not None:
-            _merge_open_tab_disk_path(samefile_tab, canon_path, key)
-            continue
-        entry = {
-            "key": key,
-            "tabId": "",
-            "path": canon_path,
-            "name": name,
-            "stem": folder_ops.note_stem(name),
-            "ext": folder_ops.note_extension(name).lower(),
-            "open": False,
-            "active": False,
-            "dirty": False,
-            "pinned": key in pinned_keys,
-            "recent": True,
-            "_tabOrder": 10_000,
-            "_recentRank": recent_rank_by_key.get(key, len(recent_rank_by_key)),
-        }
-        by_key[key] = entry
-        candidates.append(entry)
+        add_disk_note(canon_path, name, _note_cache_key(canon_path), recent=True)
 
     # Include `.md` and `.smd` notes from the workspace folder index.
     for root in display_roots:
@@ -564,30 +495,13 @@ def build_quick_switcher_candidates(
             fname = fentry.get("name") or ""
             if not fpath or not is_quick_switcher_note_name(fname):
                 continue
-            key = _note_cache_key(fpath)
-            if not key or key in by_key:
-                continue
-            samefile_tab = _match_open_tab_samefile(fpath)
-            if samefile_tab is not None:
-                _merge_open_tab_disk_path(samefile_tab, fpath, key)
-                continue
-            entry = {
-                "key": key,
-                "tabId": "",
-                "path": fpath,
-                "name": fname,
-                "stem": folder_ops.note_stem(fname),
-                "ext": folder_ops.note_extension(fname).lower(),
-                "open": False,
-                "active": False,
-                "dirty": False,
-                "pinned": key in pinned_keys,
-                "recent": key in recent_rank_by_key,
-                "_tabOrder": 10_000,
-                "_recentRank": recent_rank_by_key.get(key, 10_000),
-            }
-            by_key[key] = entry
-            candidates.append(entry)
+            key = fentry.get("canonicalKey")
+            if key and os.name == "nt":
+                key = folder_ops.strip_extended_length_prefix(key).replace("\\", "/")
+            relative = fentry.get("relative")
+            indexed_parent = (root, relative) if key and relative else None
+            key = key or _note_cache_key(fpath)
+            add_disk_note(fpath, fname, key, recent=key in recent_rank_by_key, indexed_parent=indexed_parent)
 
     _assign_parent_paths(candidates, display_roots)
     return candidates

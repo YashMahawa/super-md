@@ -1,3 +1,4 @@
+import { decodeHtmlAttr, HTML_IMAGE, scanHtmlTag } from "./htmlTag";
 import { visit } from "unist-util-visit";
 import { invoke } from "./nativeBridge";
 import { parseMaskedMarkdown } from "./markdownExportParser";
@@ -104,87 +105,26 @@ interface HtmlImgSrcSpan {
   valueEnd: number;
   quoted: boolean;
 }
-function decodeBasicHtmlEntities(raw: string): string {
-  return raw.replace(/&(?:amp|lt|gt|quot|apos|#39|#x27);/gi, (entity) => {
-    switch (entity.toLowerCase()) {
-      case "&amp;": return "&";
-      case "&lt;": return "<";
-      case "&gt;": return ">";
-      case "&quot;": return '"';
-      case "&apos;":
-      case "&#39;":
-      case "&#x27;": return "'";
-      default: return entity;
-    }
-  });
-}
 function scanHtmlImgSrcSpans(raw: string, baseOffset: number): HtmlImgSrcSpan[] {
   const spans: HtmlImgSrcSpan[] = [];
   let pos = 0;
-  while (pos < raw.length) {
+  while ((pos = raw.indexOf("<", pos)) >= 0) {
     if (raw.startsWith("<!--", pos)) {
-      const endComment = raw.indexOf("-->", pos + 4);
-      if (endComment < 0) break;
-      pos = endComment + 3;
+      const end = raw.indexOf("-->", pos + 4);
+      if (end < 0) break;
+      pos = end + 3;
       continue;
     }
-    const lt = raw.indexOf("<", pos);
-    if (lt < 0) break;
-    let cursor = lt + 1;
-    if (!/^img(?=[\s/>])/i.test(raw.slice(cursor))) {
-      pos = lt + 1;
-      continue;
-    }
-    cursor += 3;
-    while (cursor < raw.length) {
-      while (cursor < raw.length && /\s/.test(raw[cursor])) cursor++;
-      if (cursor >= raw.length) break;
-      if (raw[cursor] === ">") { cursor++; break; }
-      if (raw[cursor] === "/" && raw[cursor + 1] === ">") { cursor += 2; break; }
-      const attrStart = cursor;
-      while (cursor < raw.length && !/[\s"'=<>`/]/.test(raw[cursor])) cursor++;
-      if (cursor === attrStart) { cursor++; continue; }
-      const attrName = raw.slice(attrStart, cursor).toLowerCase();
-      while (cursor < raw.length && /\s/.test(raw[cursor])) cursor++;
-      if (raw[cursor] !== "=") continue;
-      cursor++;
-      while (cursor < raw.length && /\s/.test(raw[cursor])) cursor++;
-      if (cursor >= raw.length) break;
-      let rawVal = "";
-      let valueStart = cursor;
-      let valueEnd = cursor;
-      let quoted = false;
-      const ch = raw[cursor];
-      if (ch === '"' || ch === "'") {
-        const closeQuote = raw.indexOf(ch, cursor + 1);
-        if (closeQuote < 0) { cursor = raw.length; break; }
-        quoted = true;
-        valueStart = cursor + 1;
-        valueEnd = closeQuote;
-        rawVal = raw.slice(valueStart, valueEnd);
-        cursor = closeQuote + 1;
-      } else {
-        valueStart = cursor;
-        while (cursor < raw.length && !/[\s"'=<>`]/.test(raw[cursor]) && !(raw[cursor] === "/" && raw[cursor + 1] === ">")) cursor++;
-        valueEnd = cursor;
-        rawVal = raw.slice(valueStart, valueEnd);
-      }
-      if (attrName === "src") {
-        const cleaned = decodeBasicHtmlEntities(rawVal).replace(/[\t\r\n]+/g, "").trim();
-        if (cleaned) {
-          spans.push({
-            source: cleaned,
-            valueStart: baseOffset + valueStart,
-            valueEnd: baseOffset + valueEnd,
-            quoted,
-          });
-        }
-      }
-    }
-    pos = cursor;
+    const tag = scanHtmlTag(raw, pos);
+    pos = tag?.end ?? pos + 1;
+    const attr = tag?.name === "img" && !tag.closing ? tag.attrs.get("src") : undefined;
+    if (!attr) continue;
+    const source = decodeHtmlAttr(attr.raw).replace(/[\t\r\n]+/g, "").trim();
+    if (source) spans.push({ source, valueStart: baseOffset + attr.start, valueEnd: baseOffset + attr.end, quoted: attr.quoted });
   }
   return spans;
 }
+
 // FMD keeps interactive source blocks intact. Only image URLs are rewritten;
 // their bytes live in the envelope, never in the displayed Markdown editor.
 export type PrepareFmdOptions = RemoteImageConsentPolicy & {
@@ -264,7 +204,7 @@ async function prepareFmdInternal(
         edits.push({ start: definition.position.start.offset, end: definition.position.end.offset, value: `[${definition.label || definition.identifier}]: <${name}>${definition.title ? ` "${definition.title.replace(/["\\]/g, "\\$&")}"` : ""}` });
       });
     }
-    if (node.type === "html" && node.position && typeof node.value === "string" && /<img(?=[\s/>])/i.test(node.value)) {
+    if (node.type === "html" && node.position && typeof node.value === "string" && HTML_IMAGE.test(node.value)) {
       const raw = markdown.slice(node.position.start.offset, node.position.end.offset);
       for (const span of scanHtmlImgSrcSpans(raw, node.position.start.offset)) {
         collect(span.source, (name) => {

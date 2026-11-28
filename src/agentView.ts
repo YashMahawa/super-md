@@ -7,7 +7,6 @@ import {invoke} from './nativeBridge';
 import {parseStepDeck} from './components/StepCards';
 import {parseDiagramSource} from './components/InlineDiagram';
 import {parseBinaryTreeSource} from './components/BinaryTree';
-import {stepDiagramSvg} from './stepPdf';
 import {inspectCachedPythonOutput,safePythonFigure} from './renderedOutputs';
 export interface AgentDiagram {id:string;kind:string;source:string;start:number;end:number;sourceStart?:number;sourceEnd?:number;url?:string;label?:string;deckTitle?:string;stepLabel?:string;stepIndex?:number;stepCount?:number;activeStep?:boolean}
 export interface AgentDiagramOptions {documentPath?:string|null;python?:string;range?:{start:number;end:number}|null}
@@ -110,6 +109,7 @@ export async function diagramMedia(diagram:AgentDiagram,documentPath:string|null
   if(diagram.kind==='smd-tree'||diagram.kind==='smd-diagram'){
     const parsed=diagram.kind==='smd-tree'?parseBinaryTreeSource(diagram.source):parseDiagramSource(diagram.source);
     if(!parsed)throw Error('Invalid diagram source');
+    const {stepDiagramSvg}=await import('./stepPdf');
     return {label:diagram.label||parsed.title||'Diagram',svg:()=>stepDiagramSvg(parsed)};
   }
   if(diagram.kind==='svg')return {label:'SVG drawing',svg:()=>diagram.source};
