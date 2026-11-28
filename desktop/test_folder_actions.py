@@ -486,7 +486,7 @@ ApplicationWindow {
             and self.studio._current()["name"] == "Section 1.3"
         )
 
-    def test_restored_workspace_folder_and_recursive_filtering_work_with_create_and_rename(self):
+    def test_restored_workspace_folder_keeps_expansion_and_renames_nested_notes(self):
         algebra_dir = self.open_root / "Courses" / "Algebra"
         calculus_dir = self.open_root / "Courses" / "Calculus"
         algebra_dir.mkdir(parents=True)
@@ -554,34 +554,19 @@ ApplicationWindow {
 
             filter_field = host_win.findChild(QObject, "folderFilterField")
             empty_state = host_win.findChild(QObject, "folderEmptyState")
-            empty_label = host_win.findChild(QObject, "folderEmptyLabel")
             self.assertIsNone(filter_field, "FolderSidebar must not render redundant in-folder file search")
             self.assertIsNotNone(empty_state)
             self.assertFalse(empty_state.property("visible"))
-            self.assertEqual(empty_label.property("text"), "No notes in this folder")
+            self.assertEqual(empty_state.property("text"), "No notes in this folder")
 
-            # Backend subfolder filter still works cleanly without mutating expanded state
-            expanded_before = set(self._norm_list(restored_win.expanded))
-            restored_win.setFolderFilter("1.2")
-            self._wait_for(
-                lambda: not restored_win._folder_searching
-                and not restored_win.filter_timer.isActive()
-                and [item["name"] for item in restored_win.files] == ["Courses", "Algebra", "1.2 Basis.txt"]
-            )
-            self.assertEqual(set(self._norm_list(restored_win.expanded)), expanded_before)
-
-            # Renaming the matched file while filtered refreshes recursive filter results and preserves .txt
+            restored_win.toggleDirectory(str(algebra_dir))
+            self._wait_for(lambda: any(item["name"] == "1.2 Basis.txt" for item in restored_win.files))
             restored_win.renameEntry(str(algebra_dir / "1.2 Basis.txt"), "1.2 Orthonormal Basis")
             self._wait_for(
                 lambda: restored_win.busy == 0
-                and not restored_win._folder_searching
-                and not restored_win.filter_timer.isActive()
-                and [item["name"] for item in restored_win.files] == ["Courses", "Algebra", "1.2 Orthonormal Basis.txt"]
+                and any(item["name"] == "1.2 Orthonormal Basis.txt" for item in restored_win.files)
             )
 
-            # Clearing filter restores normal tree; renaming restored Courses -> Semesters updates startup.json
-            restored_win.setFolderFilter("")
-            self._wait_for(lambda: any(item["name"] == "Courses" for item in restored_win.files))
             restored_win.renameEntry(str(self.open_root / "Courses"), "Semesters")
             semesters_dir = self.open_root / "Semesters"
             self._wait_for(lambda: restored_win.busy == 0 and semesters_dir.is_dir())

@@ -1169,7 +1169,7 @@ class StudioTest(unittest.TestCase):
         self.studio.post("outline", "document_outline", json.dumps({"id": self.studio.active, "headings": [{"id":"energy", "title":"Energy / work", "level":1,"offset":0}]}))
         self.assertEqual(self.studio._current()["name"], "Energy  work.md")
         self.assertTrue(QUrl(self.studio.defaultExportLocation("pdf")).toLocalFile().endswith("Energy  work.pdf"))
-        self.assertEqual(json.loads(self.studio.snapshot)["outline"][0]["id"], "energy")
+        self.assertEqual(json.loads(self.studio.sidebarSnapshot)["outline"][0]["id"], "energy")
 
     def test_close_waits_for_final_editor_snapshot(self):
         studio = self.studio
@@ -1547,18 +1547,18 @@ class StudioTest(unittest.TestCase):
                 w2 = QuietStudio(True, restored_session)
                 self.assertFalse(restored_session.has_pending_startup_windows())
                 self._wait_for(
-                    lambda: len(json.loads(w1.snapshot)["files"]) > 0
-                    and len(json.loads(w2.snapshot)["files"]) > 0
+                    lambda: len(json.loads(w1.sidebarSnapshot)["files"]) > 0
+                    and len(json.loads(w2.sidebarSnapshot)["files"]) > 0
                 )
 
                 self.assertEqual(w1.folder, str(root_a.resolve()))
                 self.assertEqual(w1.expanded, expected_expanded_a)
-                w1_paths = {entry["path"] for entry in json.loads(w1.snapshot)["files"]}
+                w1_paths = {entry["path"] for entry in json.loads(w1.sidebarSnapshot)["files"]}
                 self.assertIn(str((sub_a / "basis.md").resolve()), w1_paths)
 
                 self.assertEqual(w2.folder, str(root_b.resolve()))
                 self.assertEqual(w2.expanded, expected_expanded_b)
-                w2_paths = {entry["path"] for entry in json.loads(w2.snapshot)["files"]}
+                w2_paths = {entry["path"] for entry in json.loads(w2.sidebarSnapshot)["files"]}
                 self.assertIn(str((sub_b / "waves.md").resolve()), w2_paths)
             finally:
                 for w in (w1, w2):
@@ -1585,7 +1585,7 @@ class StudioTest(unittest.TestCase):
                     fresh_win._search_pool.shutdown(wait=True, cancel_futures=True)
                 fresh_session.writes.shutdown(wait=True)
 
-    def test_subfolder_search_scans_collapsed_subfolders_skips_hidden_and_symlinks_and_preserves_watchers(self):
+    def test_workspace_search_preserves_collapsed_tree_and_clears_results_on_folder_switch(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "vault"
@@ -1596,12 +1596,12 @@ class StudioTest(unittest.TestCase):
             outside.mkdir()
 
             (root / "readme.md").write_text("# Root\n")
-            (root / "courses" / "algebra" / "1.2 Linear Algebra.md").write_text("# LA\n")
+            (root / "courses" / "algebra" / "1.2 Linear Algebra.md").write_text("# Linear algebra\n")
             (root / "courses" / "algebra" / "scratch.txt").write_text("plain text note\n")
             (root / "empty-branch" / "other.md").write_text("# Unrelated\n")
-            (root / ".obsidian" / "linear-secret.md").write_text("hidden dir\n")
-            (root / ".linear-hidden.md").write_text("hidden file\n")
-            (outside / "linear-external.md").write_text("outside\n")
+            (root / ".obsidian" / "linear-secret.md").write_text("Linear hidden dir\n")
+            (root / ".linear-hidden.md").write_text("Linear hidden file\n")
+            (outside / "linear-external.md").write_text("Linear outside\n")
             try:
                 (root / "linked-outside").symlink_to(outside, target_is_directory=True)
                 (root / "courses" / "linear-link.md").symlink_to(outside / "linear-external.md")
@@ -1619,37 +1619,22 @@ class StudioTest(unittest.TestCase):
             self.assertNotIn(str((root / "courses").resolve()), watched_dirs_before)
             self.assertEqual(studio.expanded, expected_root_only)
 
-            # Search across collapsed subfolders finds matching note & ancestor dirs only.
-            studio.setFolderFilter("linear")
-            self._wait_for(lambda: not studio.filter_timer.isActive() and not studio._folder_searching)
-            snap = json.loads(studio.snapshot)
-            names = [item["name"] for item in snap["files"]]
-            self.assertEqual(names, ["courses", "algebra", "1.2 Linear Algebra.md"])
-            self.assertEqual(studio.expanded, expected_root_only, "Search must not mutate expanded folder state")
-            self.assertEqual(
-                set(studio.note_watcher.directories()),
-                watched_dirs_before,
-                "Search must not add collapsed subdirectories to QFileSystemWatcher",
-            )
+            studio.updateFolderSearch("linear")
+            self._wait_for(lambda: not studio.folderSearchState["scanning"])
+            self.assertEqual([m["name"] for m in studio.folderSearchState["matches"]], ["1.2 Linear Algebra.md"])
+            self.assertEqual(studio.expanded, expected_root_only)
+            self.assertEqual(set(studio.note_watcher.directories()), watched_dirs_before)
 
-            # Rapid queries cancel stale searches cleanly and converge on the latest filter.
-            studio.setFolderFilter("readme")
-            studio.setFolderFilter("scratch")
-            self._wait_for(lambda: not studio.filter_timer.isActive() and not studio._folder_searching)
-            snap = json.loads(studio.snapshot)
-            self.assertEqual([item["name"] for item in snap["files"]], ["courses", "algebra", "scratch.txt"])
+            studio.openFolder(str(outside))
+            self.assertFalse(studio.folderSearchState["open"])
+            self.assertEqual(studio.folderSearchState["matches"], [])
 
-            # Zero matches produces an empty list while preserving folderFilter in snapshot.
-            studio.setFolderFilter("nonexistent-xyz")
-            self._wait_for(lambda: not studio.filter_timer.isActive() and not studio._folder_searching)
-            snap = json.loads(studio.snapshot)
-            self.assertEqual(snap["folderFilter"], "nonexistent-xyz")
-            self.assertEqual(snap["files"], [])
-
-            # Closing (or reopening) folder clears the active filter automatically.
+            studio.updateFolderSearch("linear")
+            self._wait_for(lambda: not studio.folderSearchState["scanning"])
+            self.assertEqual([m["name"] for m in studio.folderSearchState["matches"]], ["linear-external.md"])
             studio.closeFolder()
-            self.assertEqual(studio.folder_filter, "")
-            self.assertEqual(json.loads(studio.snapshot)["folderFilter"], "")
+            self.assertFalse(studio.folderSearchState["open"])
+            self.assertEqual(studio.folderSearchState["matches"], [])
 
     def test_bundled_presets_saved_themes_override_resets_and_clean_exports(self):
         import custom_theme

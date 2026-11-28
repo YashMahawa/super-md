@@ -1381,13 +1381,6 @@ class Studio(QObject):
         self._outline_revision = 0
         self.expanded: set[str] = set()
         self._pinned_visible_dirs: set[str] = set()
-        self.folder_filter = ""
-        self._folder_searching = False
-        self._search_generation = 0
-        self._search_cancel: threading.Event | None = None
-        self.filter_timer = QTimer(self)
-        self.filter_timer.setSingleShot(True)
-        self.filter_timer.timeout.connect(self._start_subfolder_search)
         self._folder_search_open = False
         self._folder_search_query = ""
         self._folder_search_case_sensitive = False
@@ -2433,7 +2426,6 @@ class Studio(QObject):
     def stop(self):
         if self.retired: return
         if self._storage_cancel_event is not None:self._storage_cancel_event.set()
-        self._cancel_subfolder_search()
         self._cancel_quick_switcher(close=True)
         if self._folder_search_cancel is not None:self._folder_search_cancel.set()
         self._folder_search_pending = False
@@ -2463,7 +2455,6 @@ class Studio(QObject):
         self.autosave_timer.stop()
         self.flush_timer.stop()
         self.external_timer.stop()
-        self.filter_timer.stop()
         for attr in ("note_watcher", "palette_watcher", "custom_theme_watcher"):
             watcher = getattr(self, attr, None)
             if watcher is None or watcher is _STOPPED_WATCHER:
@@ -2519,8 +2510,6 @@ class Studio(QObject):
     def _folder_slice_key(self, files):
         return (
             self.folder,
-            self.folder_filter,
-            bool(self._folder_searching),
             getattr(self, "_files_revision", 0),
             id(files),
             len(files),
@@ -2557,8 +2546,6 @@ class Studio(QObject):
             return cached[1]
         encoded = json.dumps({
             "folder": self.folder,
-            "folderFilter": self.folder_filter,
-            "folderSearching": bool(self._folder_searching),
             "files": files,
         })[1:-1]
         self._folder_slice_cache = (folder_key, encoded)
@@ -2572,31 +2559,15 @@ class Studio(QObject):
         self._outline_slice_cache = (outline_key, encoded)
         return encoded
 
-    def _cached_recent_slice_json(self, recent_tuple):
-        cached = getattr(self, "_recent_slice_cache", None)
-        if cached is not None and cached[0] == recent_tuple:
-            return cached[1]
-        encoded = json.dumps(list(recent_tuple))
-        self._recent_slice_cache = (recent_tuple, encoded)
-        return encoded
-
-    def _cached_pinned_slice_json(self, pinned_tuple):
-        cached = getattr(self, "_pinned_slice_cache", None)
-        if cached is not None and cached[0] == pinned_tuple:
-            return cached[1]
-        encoded = json.dumps(list(pinned_tuple))
-        self._pinned_slice_cache = (pinned_tuple, encoded)
-        return encoded
-
     def _tabs_slice_key(self):
         return tuple(
             (t["id"], t["name"], t["path"], self._is_dirty(t), bool(t.get("conflict")))
             for t in self.tabs
         )
 
-    def _cached_tabs_slice_json(self, tabs_key=None):
-        if tabs_key is None:
-            tabs_key = self._tabs_slice_key()
+    @Property(str, notify=tabsChanged)
+    def tabsSnapshot(self):
+        tabs_key = self._tabs_slice_key()
         cached = getattr(self, "_tabs_slice_cache", None)
         if cached is not None and cached[0] == tabs_key:
             return cached[1]
@@ -2607,23 +2578,9 @@ class Studio(QObject):
         self._tabs_slice_cache = (tabs_key, encoded)
         return encoded
 
-    @Property(str, notify=tabsChanged)
-    def tabsSnapshot(self):
-        return self._cached_tabs_slice_json()
-
     @Property(str, notify=activeTabChanged)
     def activeTabId(self):
         return self.active if self.tabs else ""
-
-    def _cached_colors_slice_json(self):
-        dark, palette = self._tokens()
-        token_key = getattr(self, "_token_key", None)
-        cached = getattr(self, "_colors_slice_cache", None)
-        if token_key is not None and cached is not None and cached[0] == token_key:
-            return dark, cached[1]
-        encoded = json.dumps(dict(palette))
-        self._colors_slice_cache = (token_key, encoded)
-        return dark, encoded
 
     @Property(str, notify=sidebarChanged)
     def sidebarSnapshot(self):
@@ -2641,16 +2598,8 @@ class Studio(QObject):
             return cached[1]
         folder_fragment = self._cached_folder_slice_json(folder_key, files)
         outline_json = self._cached_outline_slice_json(outline_key, outline)
-        recent_json = self._cached_recent_slice_json(recent_tuple)
-        pinned_json = self._cached_pinned_slice_json(pinned_tuple)
-        encoded = (
-            '{"active": ' + json.dumps(active_id)
-            + ", " + folder_fragment
-            + ', "outline": ' + outline_json
-            + ', "recent": ' + recent_json
-            + ', "pinned": ' + pinned_json
-            + "}"
-        )
+        metadata = json.dumps({"active": active_id, "recent": recent_tuple, "pinned": pinned_tuple})
+        encoded = metadata[:-1] + ", " + folder_fragment + ', "outline": ' + outline_json + "}"
         self._sidebar_snapshot_cache = (sidebar_key, encoded)
         return encoded
 
@@ -2658,14 +2607,8 @@ class Studio(QObject):
     def snapshot(self):
         tab = self._current()
         active_id = self.active if self.tabs else ""
-        outline = self._tab_outline(tab)
-        files = self.files
-        tabs_json = self._cached_tabs_slice_json()
-        folder_fragment = self._cached_folder_slice_json(self._folder_slice_key(files), files)
-        outline_json = self._cached_outline_slice_json(self._outline_slice_key(active_id, outline), outline)
-        recent_json = self._cached_recent_slice_json(tuple(self.recent))
-        dark, colors_json = self._cached_colors_slice_json()
-        head_fragment = json.dumps({
+        dark, colors = self._tokens()
+        return json.dumps({
             "active": active_id,
             "name": tab["name"],
             "portable": tab["portable"],
@@ -2682,16 +2625,8 @@ class Studio(QObject):
             "busy": self.busy > 0,
             "message": self.message,
             "messageRevision": getattr(self, "_message_revision", 0),
-        })[1:-1]
-        return (
-            '{"tabs": ' + tabs_json
-            + ", " + head_fragment
-            + ', "outline": ' + outline_json
-            + ", " + folder_fragment
-            + ', "recent": ' + recent_json
-            + ', "colors": ' + colors_json
-            + "}"
-        )
+            "colors": dict(colors),
+        })
 
     @Property("QVariantMap", notify=workspaceSearchChanged)
     def folderSearchState(self):
@@ -4019,150 +3954,6 @@ class Studio(QObject):
         self._watch_notes()
         self._load_tree()
 
-    def _cancel_subfolder_search(self):
-        self.filter_timer.stop()
-        self._search_generation += 1
-        if self._search_cancel is not None:
-            self._search_cancel.set()
-            self._search_cancel = None
-        self._folder_searching = False
-
-    def _clear_folder_filter(self):
-        self._cancel_subfolder_search()
-        self.folder_filter = ""
-
-    @Slot(str)
-    def setFolderFilter(self, query):
-        if self.retired:
-            return
-        raw = str(query or "")
-        trimmed = raw.strip()
-        if raw == self.folder_filter and (not trimmed or self._folder_searching or self.filter_timer.isActive()):
-            return
-        self._cancel_subfolder_search()
-        self.folder_filter = raw
-        if not self.folder:
-            self.files = []
-            self._emit(False)
-            return
-        if not trimmed:
-            self._load_tree()
-            self._emit(False)
-            return
-        self._folder_searching = True
-        self._emit(False)
-        self.filter_timer.start(150)
-
-    def _start_subfolder_search(self):
-        if self.retired:
-            return
-        self.filter_timer.stop()
-        if self._search_cancel is not None:
-            self._search_cancel.set()
-            self._search_cancel = None
-        folder = self.folder
-        needle = self.folder_filter.strip().casefold()
-        if not folder or not needle:
-            self._folder_searching = False
-            if folder:
-                self._load_tree()
-            else:
-                self.files = []
-            self._emit(False)
-            return
-        self._search_generation += 1
-        generation = self._search_generation
-        cancel = threading.Event()
-        self._search_cancel = cancel
-        self._folder_searching = True
-
-        max_scanned = 25000
-        max_matched = 3000
-        max_depth = MAX_FOLDER_DEPTH
-
-        def search():
-            scanned = 0
-            matched_total = 0
-
-            def walk_dir(dir_path: str, depth: int) -> list[dict] | None:
-                nonlocal scanned, matched_total
-                if cancel.is_set():
-                    return None
-                if depth > max_depth or scanned >= max_scanned or matched_total >= max_matched:
-                    return []
-                raw_entries = []
-                try:
-                    with os.scandir(dir_path) as it:
-                        for entry in it:
-                            if cancel.is_set():
-                                return None
-                            scanned += 1
-                            if scanned > max_scanned:
-                                break
-                            name = entry.name
-                            if name.startswith("."):
-                                continue
-                            try:
-                                if entry.is_symlink() or folder_ops._is_link_or_junction(Path(entry.path)):
-                                    continue
-                                is_dir = entry.is_dir(follow_symlinks=False)
-                                is_file = False if is_dir else entry.is_file(follow_symlinks=False)
-                            except OSError:
-                                continue
-                            if is_dir or (is_file and is_searchable_note_name(name)):
-                                raw_entries.append((is_dir, name, folder_ops.canonical_path_str(entry.path)))
-                except OSError:
-                    return []
-                if cancel.is_set():
-                    return None
-                raw_entries.sort(key=lambda item: (not item[0], item[1].lower()))
-                collected: list[dict] = []
-                for is_dir, name, full_path in raw_entries:
-                    if cancel.is_set():
-                        return None
-                    if matched_total >= max_matched:
-                        break
-                    if is_dir:
-                        sub_matches = walk_dir(full_path, depth + 1)
-                        if sub_matches is None:
-                            return None
-                        if sub_matches:
-                            collected.append({
-                                "name": name,
-                                "path": full_path,
-                                "directory": True,
-                                "depth": depth,
-                                "expanded": True,
-                            })
-                            matched_total += 1
-                            remaining = max_matched - matched_total
-                            if remaining > 0:
-                                kept_sub = sub_matches[:remaining]
-                                collected.extend(kept_sub)
-                                matched_total += len(kept_sub)
-                    else:
-                        if needle in name.casefold():
-                            collected.append({
-                                "name": name,
-                                "path": full_path,
-                                "directory": False,
-                                "depth": depth,
-                                "expanded": False,
-                            })
-                            matched_total += 1
-                return collected
-
-            return walk_dir(folder, 0)
-
-        def finished(result, error):
-            if self.retired or cancel.is_set() or generation != self._search_generation or not folder_ops.same_path(folder, self.folder):
-                return
-            self._folder_searching = False
-            if not error and result is not None:
-                self.files = result
-
-        self._submit(search, finished, False, executor=self._search_pool)
-
     @Slot(str)
     def openFolder(self, value):
         path = _canonical_approved_directory(_raw_local_path(value))
@@ -4170,8 +3961,9 @@ class Studio(QObject):
             self.message = "Choose an existing local folder."
             self._emit(False)
             return
-        self._clear_folder_filter()
-        self.folder = str(path)
+        if self.folder != str(path):
+            self.folder = str(path)
+            self.closeFolderSearch()
         self.session.workspace_links.invalidate(self.folder)
         self.settings["welcomed"] = True
         self._pinned_visible_dirs.clear()
@@ -4206,9 +3998,6 @@ class Studio(QObject):
         generation = self._tree_generation
         if not self.folder:
             self.files = []
-            return
-        if self.folder_filter.strip():
-            self._start_subfolder_search()
             return
         folder, expanded = self.folder, set(self.expanded)
         hide_non_note = bool(self.settings.get("hideNonNoteFolders", True))
@@ -4258,7 +4047,7 @@ class Studio(QObject):
             visit(folder, 0)
             return entries
         def finished(result, error):
-            if not error and result is not None and generation == getattr(self, "_tree_generation", 0) and folder_ops.same_path(folder, self.folder) and not self.folder_filter.strip():
+            if not error and result is not None and generation == getattr(self, "_tree_generation", 0) and folder_ops.same_path(folder, self.folder):
                 self.files = result
                 self._watch_notes()
         self._submit(scan, finished, False)
@@ -4285,10 +4074,10 @@ class Studio(QObject):
     @Slot()
     def closeFolder(self):
         self._tree_generation = getattr(self, "_tree_generation", 0) + 1
-        self._clear_folder_filter()
         if self.folder:
             self.session.workspace_links.invalidate(self.folder)
         self.folder = ""
+        self.closeFolderSearch()
         self.files = []
         self._pinned_visible_dirs.clear()
         self.expanded.clear()

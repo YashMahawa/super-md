@@ -3,7 +3,6 @@ import copy
 import json
 import os
 import shutil
-import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -20,6 +19,7 @@ from PySide6.QtTest import QTest
 
 import folder_ops
 from studio import Session
+from test_qml_chrome_harness import build_chrome_harness
 from test_studio import QuietStudio
 
 
@@ -57,113 +57,6 @@ def _unlink_path_with_windows_retry(target: Path) -> None:
             delay = min(0.05, delay * 2.0)
 
 
-MAIN_QML = Path(__file__).parent / "qml" / "Main.qml"
-
-
-def _extract_qml_function(qml: str, signature: str) -> str:
-    start = qml.index(signature)
-    brace = qml.index("{", start)
-    depth = 0
-    for end in range(brace, len(qml)):
-        if qml[end] == "{":
-            depth += 1
-        elif qml[end] == "}":
-            depth -= 1
-            if depth == 0:
-                return textwrap.dedent(qml[start:end + 1]).rstrip()
-    raise AssertionError(f"Could not extract QML function: {signature}")
-
-
-def _production_sidebar_harness_qml() -> bytes:
-    qml = MAIN_QML.read_text(encoding="utf-8")
-    sidebar_start = qml.index("        WorkspaceSidebar {")
-    sidebar_end = qml.index("        Item {\n            SplitView.fillWidth: true", sidebar_start)
-    sidebar_pane = textwrap.dedent(qml[sidebar_start:sidebar_end]).rstrip()
-    sidebar_pane = sidebar_pane.replace(
-        "WorkspaceSidebar {",
-        "WorkspaceSidebar {\n    Layout.preferredWidth: 300\n    Layout.fillHeight: true",
-        1,
-    )
-
-    popup_start = qml.index("    ContentsPopup {")
-    popup_end = qml.index("    AppDialog {\n        id: settingsDialog", popup_start)
-    popup_block = textwrap.dedent(qml[popup_start:popup_end]).rstrip()
-
-    hint_fn = _extract_qml_function(qml, "    function hintWithShortcut(label, key, fallback)")
-    focus_fn = _extract_qml_function(qml, "    function nativeTextEditorFocused()")
-    enabled_fn = _extract_qml_function(qml, "    function shortcutEnabled(action)")
-    activate_fn = _extract_qml_function(qml, "    function activateShortcut(action)")
-
-    harness = f"""import QtQuick
-import QtQuick.Controls
-import QtQuick.Controls.Material
-import QtQuick.Layouts
-
-ApplicationWindow {{
-    id: window
-    width: 980
-    height: 680
-    visible: true
-    color: viewState.colors.surface
-    property var viewState: JSON.parse(studio.snapshot)
-    property var tabsState: JSON.parse(studio.tabsSnapshot)
-    property string activeTabId: studio.activeTabId
-    property var sidebarState: JSON.parse(studio.sidebarSnapshot)
-    property var shortcutBindings: JSON.parse(studio.shortcutBindings)
-    property var shortcutLabels: JSON.parse(studio.shortcutLabels)
-    property var reader: null
-    property bool sidebar: true
-    property bool settingsOpen: false
-    property bool capturingShortcut: false
-    property string sidebarSection: "folder"
-    property bool chromeAwake: true
-    property int contextMenuCount: 0
-    property int modalDialogCount: 0
-    property int viewStateEvaluations: 0
-    property int sidebarStateEvaluations: 0
-    onViewStateChanged: viewStateEvaluations += 1
-    onSidebarStateChanged: sidebarStateEvaluations += 1
-    function focusReader() {{}}
-    function openFind() {{}}
-    function runDocumentScript() {{}}
-    function runDocumentScriptWithCallback() {{}}
-    function nativeReaderEditAction() {{}}
-    QtObject {{ id: openDialog; function open() {{}} }}
-    QtObject {{ id: windowModes; property bool fullscreen: false; function setFullscreen(v) {{ fullscreen = v }} }}
-{textwrap.indent(hint_fn, "    ")}
-{textwrap.indent(focus_fn, "    ")}
-{textwrap.indent(enabled_fn, "    ")}
-{textwrap.indent(activate_fn, "    ")}
-    Material.theme: viewState.dark ? Material.Dark : Material.Light
-    Material.primary: viewState.colors.primary
-    Material.accent: viewState.colors.primary
-    Material.background: viewState.colors.surface
-    Material.foreground: viewState.colors["on-surface"]
-
-    header: Column {{
-        width: parent.width
-        TabStrip {{
-            width: parent.width
-            viewState: window.viewState
-            tabs: window.tabsState
-            activeTabId: window.activeTabId
-            shortcutLabels: window.shortcutLabels
-        }}
-        Rectangle {{ width: parent.width; height: 1; color: viewState.colors.outline; opacity: .55 }}
-    }}
-
-    RowLayout {{
-        anchors.fill: parent
-        spacing: 0
-{textwrap.indent(sidebar_pane, "        ")}
-        Item {{ Layout.fillWidth: true; Layout.fillHeight: true }}
-    }}
-{textwrap.indent(popup_block, "    ")}
-}}
-"""
-    return harness.encode("utf-8")
-
-
 class SidebarSnapshotSlicesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -196,7 +89,7 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
         self.engine.rootContext().setContextProperty("studio", self.studio)
         self.component = QQmlComponent(self.engine)
         self.component.setData(
-            _production_sidebar_harness_qml(),
+            build_chrome_harness(width=980, sidebar_width=300),
             QUrl.fromLocalFile(str(Path(__file__).parent / "qml" / "sidebar-slices-harness.qml")),
         )
         self.assertFalse(self.component.isError(), str(self.component.errors()))
@@ -414,8 +307,6 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
         _ = self.studio.snapshot
         folder_cache_before = self.studio._folder_slice_cache
         outline_cache_before = self.studio._outline_slice_cache
-        recent_cache_before = self.studio._recent_slice_cache
-        pinned_cache_before = self.studio._pinned_slice_cache
 
         changed_emissions = []
         sidebar_emissions = []
@@ -453,8 +344,6 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
         self.assertIs(self.studio.sidebarSnapshot, baseline_sidebar_json)
         self.assertIs(self.studio._folder_slice_cache, folder_cache_before)
         self.assertIs(self.studio._outline_slice_cache, outline_cache_before)
-        self.assertIs(self.studio._recent_slice_cache, recent_cache_before)
-        self.assertIs(self.studio._pinned_slice_cache, pinned_cache_before)
 
         # Delegate instances in folderFilesView, RecentNotes, and OutlineList were never destroyed/recreated.
         self.assertEqual(self._list_delegates(files_view), initial_file_delegates)
@@ -465,7 +354,8 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
 
         snap = json.loads(self.studio.snapshot)
         self.assertEqual(snap["zoom"], 135)
-        self.assertTrue(any(t["id"] == active_id and t["dirty"] for t in snap["tabs"]))
+        self.assertTrue({"files", "outline", "tabs", "recent"}.isdisjoint(snap))
+        self.assertTrue(any(t["id"] == active_id and t["dirty"] for t in json.loads(self.studio.tabsSnapshot)))
 
     def test_preserves_updates_after_tab_changes_and_edits(self):
         overview = self.workspace / "Overview.md"
@@ -544,7 +434,7 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
         )
         QTest.qWait(30)
         self.assertTrue(folder_ops.same_path(self._qml_dict("sidebarState")["recent"][0], saved_draft))
-        self.assertFalse(any(t["id"] == untitled_id and t["dirty"] for t in self._qml_dict("viewState")["tabs"]))
+        self.assertFalse(any(t["id"] == untitled_id and t["dirty"] for t in self._qml_dict("tabsState")))
 
         # Renaming a saved note updates tabs, recent notes, and folder file listing.
         renamed_draft = self.workspace / "Final Plan.md"
@@ -603,7 +493,7 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
                 "changes": [{"from": utf16_len, "to": utf16_len, "insert": added_suffix}],
             }),
         )
-        self.wait_until(lambda: any(t["id"] == overview_id and t["dirty"] for t in self._qml_dict("viewState")["tabs"]))
+        self.wait_until(lambda: any(t["id"] == overview_id and t["dirty"] for t in self._qml_dict("tabsState")))
         self.assertEqual(len(sync_sidebar_signals), 0)
         self.studio.post(
             "patch-clean",
@@ -616,7 +506,7 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
                 "changes": [{"from": utf16_len, "to": utf16_len + len(added_suffix), "insert": ""}],
             }),
         )
-        self.wait_until(lambda: not any(t["id"] == overview_id and t["dirty"] for t in self._qml_dict("viewState")["tabs"]))
+        self.wait_until(lambda: not any(t["id"] == overview_id and t["dirty"] for t in self._qml_dict("tabsState")))
         self.assertEqual(len(sync_sidebar_signals), 0)
 
         # External rename and delete propagate to pinned & recent slices.
@@ -655,33 +545,6 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
             [(f["name"], f["expanded"]) for f in self._qml_dict("sidebarState")["files"]],
             [("Coursework", True), ("Week 1.md", False), ("Overview.md", False), ("Reading.md", False)],
         )
-
-        # Subfolder filter search and empty state (FolderSidebar omits duplicate in-folder search input).
-        self.assertIsNone(self.named("folderFilterField"))
-        empty_state = self.named("folderEmptyState")
-        self.studio.setFolderFilter("week")
-        self.wait_until(
-            lambda: not self.studio._folder_searching
-            and not self.studio.filter_timer.isActive()
-            and [f["name"] for f in self._qml_dict("sidebarState")["files"]] == ["Coursework", "Week 1.md"]
-        )
-        self._polish()
-        self.assertFalse(empty_state.property("visible"))
-
-        self.studio.setFolderFilter("nonexistent-note-xyz")
-        self.wait_until(
-            lambda: not self.studio._folder_searching
-            and not self.studio.filter_timer.isActive()
-            and len(self._qml_dict("sidebarState")["files"]) == 0
-        )
-        self._polish()
-        self.assertTrue(empty_state.property("visible"))
-
-        # Clearing filter restores expanded tree.
-        self.studio.setFolderFilter("")
-        self.wait_until(lambda: len(self._qml_dict("sidebarState")["files"]) == 4)
-        self._polish()
-        self.assertFalse(empty_state.property("visible"))
 
         # External file creation in watched folder refreshes sidebar files.
         added = coursework / "Week 2.md"
@@ -734,7 +597,7 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
             restored_session.writes.shutdown(wait=True)
             shutil.rmtree(restored_studio.data, ignore_errors=True)
 
-    def test_folder_sidebar_create_rename_filter_pinned_recent_and_contents_integration(self):
+    def test_folder_sidebar_create_rename_pinned_recent_and_contents_integration(self):
         self.studio.openFolder(str(self.workspace))
         self.wait_until(lambda: len(self.studio.files) == 3)
 
@@ -818,17 +681,7 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
         self.wait_until(lambda: "1.3 Systems.md" in [d.property("text") for d in self._list_delegates(files_view)])
         self.assertIs(self.studio._outline_slice_cache, outline_cache_before_rename)
 
-        # Filter in FolderSidebar, then rename the parent subfolder and verify filtered FolderSidebar delegates & pinned Recent remap.
-        self.studio.setFolderFilter("systems")
-        self.wait_until(
-            lambda: not self.studio._folder_searching
-            and not self.studio.filter_timer.isActive()
-            and [f["name"] for f in self._qml_dict("sidebarState")["files"]] == ["Labs", "1.3 Systems.md"]
-        )
-        self.wait_until(
-            lambda: [d.property("text") for d in self._list_delegates(files_view)] == ["▾ Labs", "1.3 Systems.md"]
-        )
-
+        # Renaming an expanded folder remaps its visible files and pinned note.
         self._settle_watchers()
         folder_sidebar.openRenameFor(str(labs_dir), "Labs", True)
         self.wait_until(lambda: bool(rename_dialog.property("visible")))
@@ -838,13 +691,12 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
         rename_dialog.accept()
         self.wait_until(
             lambda: remapped_note.is_file()
-            and not self.studio._folder_searching
-            and [f["name"] for f in self._qml_dict("sidebarState")["files"]] == ["ProblemSets", "1.3 Systems.md"]
+            and self._contains_path([f["path"] for f in self._qml_dict("sidebarState")["files"]], remapped_note)
             and self._same_path_list(self._qml_dict("sidebarState")["pinned"], [remapped_note])
             and folder_ops.same_path(self._qml_dict("sidebarState")["recent"][0], remapped_note)
         )
         self.wait_until(
-            lambda: [d.property("text") for d in self._list_delegates(files_view)] == ["▾ ProblemSets", "1.3 Systems.md"]
+            lambda: {"▾ ProblemSets", "1.3 Systems.md"}.issubset(d.property("text") for d in self._list_delegates(files_view))
         )
 
         # Switch sidebar to Contents and verify OutlineList delegates and popupOutlineList retain headings & active noteId.
@@ -922,13 +774,9 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
         finally:
             self._retire_window(second_studio)
 
-        # 4. Saving a new note via saveAs inside an unexpanded subfolder refreshes active folderFilter results immediately.
-        self.studio.setFolderFilter("week")
-        self.wait_until(
-            lambda: not self.studio._folder_searching
-            and not self.studio.filter_timer.isActive()
-            and [f["name"] for f in self._qml_dict("sidebarState")["files"]] == ["Coursework", "Week 1.md"]
-        )
+        # 4. Saving a new note updates the already expanded folder.
+        self.studio.toggleDirectory(str(self.workspace / "Coursework"))
+        self.wait_until(lambda: any(f["name"] == "Week 1.md" for f in self._qml_dict("sidebarState")["files"]))
         self.studio.newNote()
         week3_id = self.studio.active
         week3_path = self.workspace / "Coursework" / "Week 3.md"
@@ -936,8 +784,7 @@ class SidebarSnapshotSlicesTest(unittest.TestCase):
         self.studio.saveAs(str(week3_path))
         self.wait_until(
             lambda: week3_path.is_file()
-            and not self.studio._folder_searching
-            and [f["name"] for f in self._qml_dict("sidebarState")["files"]] == ["Coursework", "Week 1.md", "Week 3.md"]
+            and any(f["name"] == "Week 3.md" for f in self._qml_dict("sidebarState")["files"])
         )
 
     def _assert_active_tab_revealed(self, context: str) -> None:

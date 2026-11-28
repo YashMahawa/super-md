@@ -218,7 +218,7 @@ ApplicationWindow {
         case "find_previous": window.focusReader(); studio.command("find_previous"); break
         case "quick_switcher": studio.openQuickSwitcher(); break
         case "search_folder": studio.openFolderSearch(); break
-        case "close_tab": studio.closeTabSafely(window.activeTabId || viewState.active); break
+        case "close_tab": studio.closeTabSafely(window.activeTabId); break
         case "next_tab": studio.cycleTab(1); break
         case "previous_tab": studio.cycleTab(-1); break
         case "move_tab_left": studio.moveActiveTab(-1); break
