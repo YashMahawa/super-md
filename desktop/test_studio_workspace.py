@@ -15,8 +15,7 @@ from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
 _DESKTOP_DIR = str(Path(__file__).resolve().parent)
-if _DESKTOP_DIR not in sys.path:
-    sys.path.insert(0, _DESKTOP_DIR)
+if _DESKTOP_DIR not in sys.path: sys.path.insert(0, _DESKTOP_DIR)
 
 import folder_ops, studio as studio_mod, studio_workspace
 from studio import Session, Studio
@@ -25,8 +24,7 @@ from test_studio import QuietStudio
 
 class WorkspaceQuietStudio(QuietStudio):
     def __init__(self, isolated: bool = False, session: Session | None = None):
-        with patch("studio.shutil.which", return_value=None):
-            super().__init__(isolated, session)
+        with patch("studio.shutil.which", return_value=None): super().__init__(isolated, session)
 
     def _preferences(self, notify: bool = True):
         if not self.retired and notify: self.session.changed.emit()
@@ -120,17 +118,11 @@ class StudioWorkspaceTest(unittest.TestCase):
         for sub in (vault / "topics" / "deep", vault / ".hidden_dir", vault / "junction_dir", outside):
             sub.mkdir(parents=True, exist_ok=True)
         (outside / "secret.md").write_text("# Secret\n", encoding="utf-8")
-        for rel, text in (
-            ("alpha.md", "# Alpha\n"), (".hidden.md", "# Hidden\n"), (".hidden_dir/inside.md", "# Hidden Dir\n"),
-            ("topics/beta.smd", "# Beta\n"), ("topics/deep/gamma.txt", "Gamma\n"), ("junction_dir/junc.md", "# Junction\n"),
-        ):
+        for rel, text in (("alpha.md", "# Alpha\n"), (".hidden.md", "# Hidden\n"), (".hidden_dir/inside.md", "# Hidden Dir\n"), ("topics/beta.smd", "# Beta\n"), ("topics/deep/gamma.txt", "Gamma\n"), ("junction_dir/junc.md", "# Junction\n")):
             (vault / rel).write_text(text, encoding="utf-8")
         (vault / "ignore.png").write_bytes(b"not-a-note")
-        try:
-            (vault / "symlink_note.md").symlink_to(outside / "secret.md")
-            (vault / "symlink_dir").symlink_to(outside, target_is_directory=True)
-        except OSError:
-            pass
+        try: (vault / "symlink_note.md").symlink_to(outside / "secret.md"); (vault / "symlink_dir").symlink_to(outside, target_is_directory=True)
+        except OSError: pass
         orig_is_link, junction_dir, sidebar_signals = folder_ops._is_link_or_junction, vault / "junction_dir", []
         on_sidebar = lambda: sidebar_signals.append(1)
         self.studio.sidebarChanged.connect(on_sidebar)
@@ -201,10 +193,7 @@ class StudioWorkspaceTest(unittest.TestCase):
         engine.rootContext().setContextProperty("studio", self.studio)
         comp = QQmlComponent(engine)
         comp.setData(
-            b"import QtQuick\nimport QtQuick.Controls\nApplicationWindow { id: window; visible: true; width: 300; height: 520\n"
-            b"property var viewState: JSON.parse(studio.snapshot)\nproperty var sidebarState: JSON.parse(studio.sidebarSnapshot)\n"
-            b"property var shortcutLabels: JSON.parse(studio.shortcutLabels || '{}')\n"
-            b"FolderSidebar { anchors.fill: parent; viewState: window.viewState; sidebarState: window.sidebarState; shortcutLabels: window.shortcutLabels } }\n",
+            b"import QtQuick\nimport QtQuick.Controls\nApplicationWindow { id: window; visible: true; width: 300; height: 520; property var viewState: JSON.parse(studio.snapshot); property var sidebarState: JSON.parse(studio.sidebarSnapshot); property var shortcutLabels: JSON.parse(studio.shortcutLabels || '{}'); FolderSidebar { anchors.fill: parent; viewState: window.viewState; sidebarState: window.sidebarState; shortcutLabels: window.shortcutLabels } }\n",
             QUrl.fromLocalFile(str(qml_dir / "workspace-selection-check.qml")),
         )
         win = comp.create()
@@ -229,8 +218,7 @@ class StudioWorkspaceTest(unittest.TestCase):
             self.studio.closeFolder()
             self.assertTrue(_wait_until(lambda: sidebar.property("selectedPath") == "" and not bool(sidebar.property("selectedDirectory"))))
         finally:
-            win.close(); win.deleteLater(); engine.deleteLater()
-            self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            win.close(); win.deleteLater(); engine.deleteLater(); self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
         self.assertNotIn(folder_ops.canonical_path_str(vault), {folder_ops.canonical_path_str(d) for d in self.studio.note_watcher.directories()})
         picker_requests: list[int] = []
@@ -340,11 +328,9 @@ class StudioWorkspaceTest(unittest.TestCase):
 
         flushed: list[tuple[str, str]] = []
         standalone = SimpleNamespace(
-            folder="", files=[], expanded=set(), folder_filter="", _folder_searching=False, _search_generation=0,
-            _search_cancel=None, filter_timer=None, settings={}, session=SimpleNamespace(),
-            _folder_search_open=True, _folder_search_scanning=False, _folder_search_matches=[],
-            _folder_search_scanned_files=0, _folder_search_truncated=False, _folder_search_tabs_sig=None,
-            _folder_search_cancel=None, _folder_search_generation=0,
+            folder="", files=[], expanded=set(), folder_filter="", _folder_searching=False, _search_generation=0, _search_cancel=None, filter_timer=None,
+            settings={}, session=SimpleNamespace(), _folder_search_open=True, _folder_search_scanning=False, _folder_search_matches=[],
+            _folder_search_scanned_files=0, _folder_search_truncated=False, _folder_search_tabs_sig=None, _folder_search_cancel=None, _folder_search_generation=0,
             workspaceSearchChanged=SimpleNamespace(emit=lambda: None), _flush=lambda action, target="": flushed.append((action, target)),
         )
         with patch("studio._raw_local_path", side_effect=lambda _raw: str(dir_a)) as spy_raw:
@@ -368,22 +354,16 @@ class StudioWorkspaceTest(unittest.TestCase):
         for p, txt in ((ws_dir / "Root.md", "# Root\n"), (sub_dir / "Nested.md", "# Nested\n"), (decoy_ws / "Decoy.md", "# Decoy\n"), (outside / "nested" / "Leak.md", "# Leak\n")):
             p.write_text(txt, encoding="utf-8")
         symlink_root, symlink_sub, links_ok = self.root / "symlink_ws", ws_dir / "symlink_sub", False
-        try:
-            symlink_root.symlink_to(outside, target_is_directory=True)
-            symlink_sub.symlink_to(outside / "nested", target_is_directory=True)
-            links_ok = True
-        except OSError:
-            pass
+        try: symlink_root.symlink_to(outside, target_is_directory=True); symlink_sub.symlink_to(outside / "nested", target_is_directory=True); links_ok = True
+        except OSError: pass
         ws_canon, sub_canon = str(studio_mod._canonical_approved_directory(ws_dir)), str(studio_mod._canonical_approved_directory(sub_dir))
         self.studio.openFolder(QUrl.fromLocalFile(str(ws_dir)).toString())
         self.assertEqual(self.studio.folder, ws_canon)
         self.assertNotEqual(self.studio.folder, str(studio_mod._canonical_approved_directory(decoy_ws)))
         self.assertTrue(_wait_until(lambda: [e["name"] for e in self.studio.files] == [sub_name, "Root.md"]))
         for invalid in ("", "   ") + ((str(symlink_root), str(symlink_root / "nested")) if links_ok else ()):
-            self.studio.openFolder(invalid)
-            self.assertEqual(self.studio.folder, ws_canon)
-        for invalid_toggle in ("", "   ") + ((str(symlink_sub),) if links_ok else ()):
-            self.studio.toggleDirectory(invalid_toggle)
+            self.studio.openFolder(invalid); self.assertEqual(self.studio.folder, ws_canon)
+        for invalid_toggle in ("", "   ") + ((str(symlink_sub),) if links_ok else ()): self.studio.toggleDirectory(invalid_toggle)
         self.assertEqual(self.studio.expanded, {ws_canon})
         self.studio.toggleDirectory(QUrl.fromLocalFile(str(sub_dir)).toString())
         self.assertEqual(self.studio.expanded, {ws_canon, sub_canon})
@@ -417,9 +397,7 @@ class StudioWorkspaceTest(unittest.TestCase):
             def flaky_win_rename(self_path, target):
                 attempts.append(1)
                 if len(attempts) == 1:
-                    err = PermissionError(13, "Sharing violation during watcher teardown")
-                    err.winerror = 32
-                    raise err
+                    err = PermissionError(13, "Sharing violation during watcher teardown"); err.winerror = 32; raise err
                 return orig_rename(self_path, target)
             with patch.object(studio_mod, "_is_windows", return_value=True), patch.object(Path, "rename", flaky_win_rename):
                 studio_mod._rename_path_with_windows_retry(sub, renamed_sub)
@@ -427,8 +405,7 @@ class StudioWorkspaceTest(unittest.TestCase):
             self.studio._load_tree()
             self.assertTrue(_wait_until(lambda: any(e["name"] == "RenamedTopics" for e in self.studio.files)))
             watched_after = {folder_ops.canonical_path_str(p) for p in (self.studio.note_watcher.files() + self.studio.note_watcher.directories())}
-            for suspended in (vault, sub, renamed_sub, note, renamed_sub / "Lecture.md"):
-                self.assertNotIn(folder_ops.canonical_path_str(suspended), watched_after)
+            for suspended in (vault, sub, renamed_sub, note, renamed_sub / "Lecture.md"): self.assertNotIn(folder_ops.canonical_path_str(suspended), watched_after)
             self.studio.external_paths = {str(sub), str(note), str(vault)}
             self.studio._refresh_external_notes()
             self.app.processEvents()
@@ -439,8 +416,7 @@ class StudioWorkspaceTest(unittest.TestCase):
         self.assertTrue(_wait_until(lambda: any(e["name"] == "Lecture.md" and folder_ops.same_path(e["path"], rebound_note) for e in self.studio.files)))
         self.assertTrue(any(folder_ops.same_path(t["path"], rebound_note) for t in self.studio.tabs))
         watched_rebound = {folder_ops.canonical_path_str(p) for p in (self.studio.note_watcher.files() + self.studio.note_watcher.directories())}
-        for expected in (vault, renamed_sub, rebound_note):
-            self.assertIn(folder_ops.canonical_path_str(expected), watched_rebound)
+        for expected in (vault, renamed_sub, rebound_note): self.assertIn(folder_ops.canonical_path_str(expected), watched_rebound)
 
 
 if __name__ == "__main__":

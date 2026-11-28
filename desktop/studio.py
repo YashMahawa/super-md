@@ -1409,6 +1409,14 @@ class Studio(QObject):
             self.session.initial_recovery = []
         self.tabs = [{**tab,"id":tab.get("id") or uuid.uuid4().hex} for tab in claimed]
         for tab in self.tabs:
+            if tab.get("agentCreated") is True:
+                tab["agentCreated"] = True
+            else:
+                tab.pop("agentCreated", None)
+            if tab.get("agentOpened") is True:
+                tab["agentOpened"] = True
+            else:
+                tab.pop("agentOpened", None)
             tab.setdefault("saved_assets", dict(tab.get("assets", {})))
             tab.setdefault("assets_dirty", False)
             tab.setdefault("conflict", False)
@@ -2232,13 +2240,31 @@ class Studio(QObject):
                         self.note_file_stamps[new] = (st.st_mtime_ns, st.st_size)
                     except OSError:
                         pass
+            canon_new = folder_ops.canonical_path_str(new)
+            matched_owned = [item for item in list(self._agent_owned_files) if folder_ops.same_path(item, old)]
+            if matched_owned:
+                for item in matched_owned:
+                    self._agent_owned_files.discard(item)
+                if canon_new:
+                    self._agent_owned_files.add(canon_new)
+            matched_open = [item for item in list(self._agent_open_paths) if folder_ops.same_path(item, old)]
+            if matched_open:
+                for item in matched_open:
+                    self._agent_open_paths.discard(item)
+                if canon_new:
+                    self._agent_open_paths.add(canon_new)
             self.session.pinned=[new if folder_ops.same_path(path, old) else path for path in self.session.pinned]
             self.recent=[new if folder_ops.same_path(path, old) else path for path in self.recent]
-            for paths in self.session.workspace.values():
-                for entry in paths:
-                    if entry["path"] and folder_ops.same_path(entry["path"], old):entry["path"]=new
+            with self.session._rename_state_lock:
+                for paths in self.session.workspace.values():
+                    for entry in paths:
+                        if entry["path"] and folder_ops.same_path(entry["path"], old):entry["path"]=new
             self.message="Renamed note: "+Path(new).name
         else:
+            for item in [p for p in list(self._agent_owned_files) if folder_ops.same_path(p, old)]:
+                self._agent_owned_files.discard(item)
+            for item in [p for p in list(self._agent_open_paths) if folder_ops.same_path(p, old)]:
+                self._agent_open_paths.discard(item)
             for loc_key in [k for k in list(self.session.locations) if folder_ops.same_path(k, old)]:
                 self.session.locations.pop(loc_key, None)
             self.session.pinned=[path for path in self.session.pinned if not folder_ops.same_path(path, old)]
@@ -2247,7 +2273,8 @@ class Studio(QObject):
                 if not tab["path"] or not folder_ops.same_path(tab["path"], old):continue
                 if self._is_dirty(tab):
                     draft={**tab,"path":"","name":"Recovered "+tab["name"],"saved":"","conflict":False}
-                    self.session.drafts.setdefault("deleted-notes",[]).append(draft)
+                    with self.session._rename_state_lock:
+                        self.session.drafts.setdefault("deleted-notes",[]).append(draft)
                     tab.update(path="",name=draft["name"],conflict=False)
                 self._remove_tab(tab["id"])
             self.message="File deleted: "+Path(old).name+". Its tab was closed; unsaved changes remain recoverable."
@@ -3316,15 +3343,17 @@ class Studio(QObject):
     def openPath(self, value):
         if self.retired:
             return
-        path = local_path(value)
-        if path.is_dir():
-            self.openFolder(str(path))
-            if self.folder and folder_ops.same_path(self.folder, path):
+        raw_local = _raw_local_path(value)
+        if raw_local and Path(raw_local).is_dir():
+            self.openFolder(value)
+            approved_dir = _canonical_approved_directory(raw_local)
+            if approved_dir is not None and self.folder and folder_ops.same_path(self.folder, approved_dir):
                 self.workspaceFolderDropped.emit()
                 if self.host_window is not None:
                     self.host_window.raise_()
                     self.host_window.requestActivate()
             return
+        path = local_path(value)
         had_unwelcomed_placeholder = not bool(self.settings.get("welcomed"))
         canon_opening = folder_ops.canonical_path_str(path)
         if canon_opening:
@@ -4141,9 +4170,9 @@ class Studio(QObject):
                 )
                 if not automatic:
                     self._clear_agent_staging(target)
-                    if not same_path:
-                        target.pop("agentCreated", None)
-                        target.pop("agentOpened", None)
+                if not automatic and not same_path:
+                    target.pop("agentCreated", None)
+                    target.pop("agentOpened", None)
                 if not automatic or str(path) != original_path:
                     self._invalidate_folder_index(path)
                     if original_path and str(path) != original_path:
@@ -5061,6 +5090,7 @@ class Studio(QObject):
             return (
                 live_tab is None
                 or tab_id in self._closing_tabs
+                or not Studio._is_tab_live_authorized(self, live_tab)
                 or live_tab["content"] != previous
                 or live_tab.get("path", "") != candidate_path
             )
@@ -5122,6 +5152,10 @@ class Studio(QObject):
                     if any_wrote_candidate:
                         self._recover()
                     raise ValueError("The requested live tab is no longer open")
+                if not Studio._is_tab_live_authorized(self, current_tab):
+                    if any_wrote_candidate:
+                        self._recover()
+                    raise ValueError("The file is outside the approved agent note roots")
                 if current_tab["content"] != previous:
                     if any_wrote_candidate:
                         self._recover()
@@ -5173,6 +5207,10 @@ class Studio(QObject):
                     if any_wrote_candidate:
                         self._recover()
                     raise ValueError("The requested live tab is no longer open")
+                if not Studio._is_tab_live_authorized(self, now_tab):
+                    if any_wrote_candidate:
+                        self._recover()
+                    raise ValueError("The file is outside the approved agent note roots")
                 if now_tab["content"] != previous:
                     if any_wrote_candidate:
                         self._recover()
@@ -5317,6 +5355,11 @@ class Studio(QObject):
                     self._recover()
                 finish_stage(None, "The requested live tab is no longer open")
                 return
+            if not Studio._is_tab_live_authorized(self, current_tab):
+                if any_wrote_candidate:
+                    self._recover()
+                finish_stage(None, "The file is outside the approved agent note roots")
+                return
             if current_tab["content"] != previous:
                 if any_wrote_candidate:
                     self._recover()
@@ -5367,6 +5410,11 @@ class Studio(QObject):
                     if any_wrote_candidate:
                         self._recover()
                     finish_stage(None, "The requested live tab is no longer open")
+                    return
+                if not Studio._is_tab_live_authorized(self, now_tab):
+                    if any_wrote_candidate:
+                        self._recover()
+                    finish_stage(None, "The file is outside the approved agent note roots")
                     return
                 if now_tab["content"] != previous:
                     if any_wrote_candidate:
@@ -5432,7 +5480,7 @@ class Studio(QObject):
     def _agent_document_action(self, args):
         action = args.get("action")
         if action == "patch_tab":
-            tab, tab_id, previous, revision, edited, operation_results, changed = Studio._validate_and_compute_patch_tab(self, args)
+            tab, tab_id, previous, revision, edited, operation_results, changed = self._validate_and_compute_patch_tab(args)
             if tab_id == self.active:
                 if changed:
                     tab["content"] = edited

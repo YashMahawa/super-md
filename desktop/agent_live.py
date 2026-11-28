@@ -1349,6 +1349,11 @@ def _qt_bridge_class():
                 try:
                     if studio is None or studio.retired:
                         raise ValueError("The target desktop window was closed")
+                    if payload.get("tabId") and payload["action"] != "close_document":
+                        target_tab = next((tab for tab in studio.tabs if tab["id"] == payload.get("tabId")), None)
+                        checker = getattr(studio, "_is_tab_live_authorized", None)
+                        if target_tab is not None and callable(checker) and not checker(target_tab):
+                            raise ValueError("The file is outside the approved agent note roots")
                     host_window = getattr(studio, "host_window", None)
                     hidden_window = host_window is not None and not host_window.isVisible()
                     if payload["action"] in ("list_diagrams", "get_diagram"):
