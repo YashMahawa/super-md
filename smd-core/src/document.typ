@@ -12,6 +12,22 @@
 // Allow long cell labels to wrap when generated fractional columns are narrow.
 #show table.cell: set text(hyphenate: true)
 #show raw: set text(font: "DejaVu Sans Mono", size: .86em)
+// Reserve the full height and depth of inline math on consecutive lines.
+#show math.equation.where(block: false): set text(top-edge: "bounds", bottom-edge: "bounds")
+#show math.equation.where(block: false): equation => context {
+  let height = measure(equation).height
+  if height > 1.2em.to-absolute() {
+    // A zero-width probe below the baseline exposes the equation's ascent.
+    // Adjust the edges directly so the equation still wraps as inline math.
+    let probe = box(width: 0pt, height: height, baseline: (at: top))
+    let ascent = measure(probe + equation).height - height
+    let clearance = .2em
+    set text(top-edge: ascent + clearance, bottom-edge: -(height - ascent + clearance))
+    equation
+  } else {
+    equation
+  }
+}
 #show link: set text(fill: smd-link)
 #show table.cell.where(y: 0): set text(weight: "bold")
 #set page(footer: context align(center, text(size: 8pt, fill: rgb("#686868"), counter(page).display())))
@@ -26,6 +42,35 @@
     body
   }
 })
+#let smd-tagged-equation(body, tag) = block(width: 100%, breakable: false, layout(size => {
+  let tag-box = text(tag)
+  let tag-size = measure(tag-box)
+  let gap = 12pt
+  let eq = math.equation(block: true, body)
+  let eq-size = measure(eq)
+  let available = calc.max(40pt, size.width - 2 * (tag-size.width + gap))
+  if eq-size.width <= available {
+    box(width: size.width, {
+      align(center, eq)
+      place(right + horizon, tag-box)
+    })
+  } else {
+    let max-eq = calc.max(40pt, size.width - tag-size.width - gap)
+    let fitted = if eq-size.width > max-eq and eq-size.width > 0pt {
+      let factor = max-eq / eq-size.width
+      scale(x: factor * 100%, y: factor * 100%, reflow: true, eq)
+    } else {
+      eq
+    }
+    grid(
+      columns: (1fr, auto),
+      column-gutter: gap,
+      align: (center + horizon, right + horizon),
+      fitted,
+      tag-box,
+    )
+  }
+}))
 // Highlight each code block once, then fit synthesized lines individually while
 // keeping the outer 1.2em row height and breakable pagination across pages.
 #let smd-code(code, lang: none) = context {

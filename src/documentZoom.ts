@@ -3,6 +3,7 @@ import { captureScrollAnchor } from "./scrollAnchor";
 type Geometry={page:HTMLElement;space:HTMLElement;width:number;height:number;viewport:number;bounds:DOMRect;originX:number;originY:number;left:number;spaceWidth:number;locked:boolean};
 const geometry=new WeakMap<HTMLElement,Geometry>();
 export function invalidateDocumentZoom(root:HTMLElement):void {geometry.delete(root);}
+export function shiftDocumentOriginY(root:HTMLElement, deltaY:number):void {const measured=geometry.get(root);if(measured&&deltaY)measured.originY+=deltaY;}
 /** Uses cached geometry only: a horizontal lock must never fight vertical
  * momentum, remeasure a large note, or alter independent image/plot cameras. */
 export function enforceDocumentCenter(root:HTMLElement):void {
@@ -16,7 +17,11 @@ export function enforceDocumentCenter(root:HTMLElement):void {
 export function refreshDocumentExtent(root:HTMLElement):boolean {
   const measured=geometry.get(root);if(!measured || measured.viewport!==root.clientWidth)return false;
   const height=measured.page.offsetHeight;
-  if(height!==measured.height){measured.height=height;measured.space.style.height=`${height*(Number(measured.page.dataset.scale)||1)}px`;}
+  if(height!==measured.height){
+    const beforeTop=root.scrollTop;
+    measured.height=height;measured.space.style.height=`${height*(Number(measured.page.dataset.scale)||1)}px`;
+    if(Math.abs(root.scrollTop-beforeTop)>.5)(root as HTMLElement&{__layoutAnchorTop?:number}).__layoutAnchorTop=root.scrollTop;
+  }
   const bounds=root.getBoundingClientRect();
   // Native chrome may change the viewport's origin without changing its width.
   measured.originX+=bounds.left-measured.bounds.left;measured.originY+=bounds.top-measured.bounds.top;measured.bounds=bounds;

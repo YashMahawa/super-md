@@ -20,6 +20,8 @@ import {addPersonalWord,hasPersonalWord,normalizeDictionaryWord,subscribePersona
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel, SearchQuery, setSearchQuery } from "@codemirror/search";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import type {SourceChange} from '../readerEdits';
+import {navigateExternalLink,navigateWorkspaceLink,resolveHeadingOffset} from '../documentNavigation';
+import {findSourceLinkAtOffset} from '../workspaceLinks';
 import {
   TYPEWRITER_SHORTCUT,
   centerCursorEffect,
@@ -43,6 +45,7 @@ interface Props extends WritingOptions {
   typewriterScroll?:boolean;
   onTypewriterChange?:(enabled:boolean)=>void;
   sessionId?: string;
+  documentPath?: string | null;
   value: string;
   onChange: (value: string, changes?:SourceChange[]) => void;
   dark: boolean;
@@ -242,6 +245,12 @@ export function editorCaretOffset(id:string):number|undefined {
   return Math.max(firstContentOffsetOnLine(view.state,head),head);
 }
 export { primeEditorAnchor, revealEditorOffset, type PendingEditorAnchor };
+function flushEditorScrollMeasure(editor:EditorView):void {
+  if(editor.scrollDOM.clientHeight>0&&typeof Range!=="undefined"&&typeof Range.prototype.getClientRects==="function"&&!(editor as unknown as {updateState?:number}).updateState){
+    (editor as EditorView&{measure?:(flush?:boolean)=>void}).measure?.(false);
+  }
+  markProgrammaticAnchorScroll(editor.scrollDOM);
+}
 function applyAnchorToEditorView(editor:EditorView,anchor:PendingEditorAnchor,focus=false):void {
   markProgrammaticAnchorScroll(editor.scrollDOM);
   editor.requestMeasure({
@@ -250,6 +259,7 @@ function applyAnchorToEditorView(editor:EditorView,anchor:PendingEditorAnchor,fo
   });
   if(anchor.top!==undefined){
     editor.scrollDOM.scrollTop=Math.max(0,anchor.top);
+    markProgrammaticAnchorScroll(editor.scrollDOM);
     if(focus)editor.focus();
     return;
   }
@@ -268,6 +278,7 @@ function applyAnchorToEditorView(editor:EditorView,anchor:PendingEditorAnchor,fo
       const coords=rect.height>0?editor.coordsAtPos(caret):null;
       if(coords&&coords.bottom>rect.bottom-24){
         editor.dispatch({effects:EditorView.scrollIntoView(caret,{y:"nearest",yMargin:24})});
+        flushEditorScrollMeasure(editor);
       }
     }
   }else{
@@ -276,6 +287,7 @@ function applyAnchorToEditorView(editor:EditorView,anchor:PendingEditorAnchor,fo
       effects:EditorView.scrollIntoView(target,{y:"start",yMargin:16}),
       annotations:Transaction.addToHistory.of(false),
     });
+    flushEditorScrollMeasure(editor);
     if(canMoveSelection&&caret===undefined){
       const head=editor.state.selection.main.head;
       const rect=editor.scrollDOM.getBoundingClientRect();
@@ -330,13 +342,34 @@ export function cachedEditorHistory(id:string,direction:'undo'|'redo',content:st
   const changed=(direction==='undo'?undo:redo)({state:cached.state,dispatch:transaction=>{cached.state=transaction.state;}});
   return changed?cached.state.doc.toString():undefined;
 }
+import { scrollRectIntoSearchScroller, type VerticalBandRect } from "../searchScroll";
 export function editorFindQuery(id:string,query:string,caseSensitive:boolean,options?:{wholeWord?:boolean;regexp?:boolean}) {
   const wholeWord=!!options?.wholeWord,regexp=!!options?.regexp;
   visibleEditors.get(id)?.dispatch({effects:setSearchQuery.of(new SearchQuery({search:query,caseSensitive,wholeWord,regexp,literal:!regexp}))});
 }
+function readEditorMatchRect(view:EditorView,from:number,to:number):VerticalBandRect|null {
+  try {
+    const docLen=view.state.doc.length;
+    const safeFrom=Math.max(0,Math.min(from,docLen));
+    const safeTo=Math.max(safeFrom,Math.min(to,docLen));
+    const start=view.coordsAtPos(safeFrom);
+    if(!start)return null;
+    const end=safeTo>safeFrom?view.coordsAtPos(safeTo):null;
+    return {top:end?Math.min(start.top,end.top):start.top,bottom:end?Math.max(start.bottom,end.bottom):start.bottom};
+  } catch {
+    return null;
+  }
+}
 export function editorFindRange(id:string,from:number,to:number) {
   const view=visibleEditors.get(id);if(!view)return;
   view.dispatch({selection:{anchor:from,head:to},effects:EditorView.scrollIntoView(from,{y:"center"})});
+  const rect=readEditorMatchRect(view,from,to);
+  if(rect)scrollRectIntoSearchScroller(view.scrollDOM,rect,()=>readEditorMatchRect(view,from,to),"center");
+}
+export function ensureEditorSearchRangeVisible(id:string,from:number,to:number) {
+  const view=visibleEditors.get(id);if(!view)return;
+  const rect=readEditorMatchRect(view,from,to);
+  if(rect)scrollRectIntoSearchScroller(view.scrollDOM,rect,()=>readEditorMatchRect(view,from,to),"ensure-visible");
 }
 export interface PortableEditorSession { state: unknown; top: number; wrapped: boolean; typewriter?: boolean }
 const incomingSessions = new Map<string, PortableEditorSession>();
@@ -356,11 +389,13 @@ export function importEditorSession(id: string, data: PortableEditorSession | un
   incomingWeights.set(id,size);let retained=[...incomingWeights.values()].reduce((n,size)=>n+size,0);
   while(incomingSessions.size>40||retained>4_000_000){const first=incomingSessions.keys().next().value!;incomingSessions.delete(first);retained-=incomingWeights.get(first)||0;incomingWeights.delete(first);}
 }
-export default function Editor({ sessionId = "default", value, onChange, dark, focusMode,spellCheck=false,grammarCheck=false,latexAutofix=false,typewriterScroll,onTypewriterChange }: Props) {
+export default function Editor({ sessionId = "default", documentPath = null, value, onChange, dark, focusMode,spellCheck=false,grammarCheck=false,latexAutofix=false,typewriterScroll,onTypewriterChange }: Props) {
   pasteSettings.set(sessionId,latexAutofix);
   typewriterHandlers.set(sessionId,onTypewriterChange);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const documentPathRef = useRef(documentPath);
+  documentPathRef.current = documentPath;
   const changeHandler = useRef(onChange);
   changeHandler.current = onChange;
   callbacks.set(sessionId, onChange);
@@ -452,7 +487,37 @@ export default function Editor({ sessionId = "default", value, onChange, dark, f
         lineNumbers(),
         foldGutter(),
         history({ minDepth: 30 }),
-        EditorView.domEventHandlers({paste(event,editor){
+        EditorView.domEventHandlers({
+          mousedown(event, editor) {
+            if (event.button !== 0 || (!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey) return false;
+            const pos = editor.posAtCoords({x: event.clientX, y: event.clientY});
+            if (pos === null) return false;
+            for (let node = syntaxTree(editor.state).resolveInner(pos, 0); node; node = node.parent!) {
+              if (['FencedCode', 'CodeBlock', 'InlineCode', 'HTMLBlock', 'Image'].includes(node.name)) return false;
+            }
+            const line = editor.state.doc.lineAt(pos);
+            const classified = findSourceLinkAtOffset(line.text, pos - line.from);
+            if (!classified || classified.kind === 'none') return false;
+            event.preventDefault();
+            if (classified.kind === 'same-note') {
+              const targetOffset = resolveHeadingOffset(editor.state.doc.toString(), classified.fragment);
+              if (targetOffset !== null) {
+                editor.dispatch({selection: {anchor: targetOffset}, effects: EditorView.scrollIntoView(targetOffset, {y: 'start'})});
+                editor.focus();
+              }
+              return true;
+            }
+            if (classified.kind === 'workspace') {
+              navigateWorkspaceLink(classified, documentPathRef.current);
+              return true;
+            }
+            if (classified.kind === 'external') {
+              navigateExternalLink(classified.url, true);
+              return true;
+            }
+            return true;
+          },
+          paste(event,editor){
           if(event.defaultPrevented||event.clipboardData?.files.length)return false;
           const text=event.clipboardData?.getData('text/plain');
           if(!text)return false;

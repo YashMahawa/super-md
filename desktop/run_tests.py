@@ -8,15 +8,17 @@ from pathlib import Path
 def suite_watchdog_seconds(platform_name: str = sys.platform, machine: str | None = None) -> int:
     """Return the faulthandler watchdog timeout in seconds.
 
-    macOS CI steps allow 8 minutes (480s) on arm64 (`macos-latest`) because the
-    60+ Qt Quick / WebEngine test files take ~4 minutes in software/offscreen
-    mode. Keep arm64 at 420s so faulthandler still dumps Python tracebacks
-    before the GitHub Actions step timeout if a Qt driver genuinely stalls.
+    CI steps allow 8 minutes (480s) on Linux, Windows, and arm64 macOS
+    (`macos-latest`) because the 80+ Qt Quick / WebEngine / desktop test files
+    (~600 tests) take ~4 minutes in software/offscreen mode. Keep the default
+    suite watchdog at 420s (and 720s on x86_64 macOS under release.yml's
+    15-minute budget) so faulthandler still dumps Python tracebacks before the
+    GitHub Actions step timeout if a Qt driver genuinely stalls.
     """
     resolved_machine = platform.machine() if machine is None else machine
-    if platform_name == "darwin":
-        return 720 if resolved_machine == "x86_64" else 420
-    return 240
+    if platform_name == "darwin" and resolved_machine == "x86_64":
+        return 720
+    return 420
 
 
 if __name__ == "__main__":
@@ -24,8 +26,13 @@ if __name__ == "__main__":
     suite_timeout = suite_watchdog_seconds()
     faulthandler.dump_traceback_later(suite_timeout, exit=True)
     try:
-        suite=unittest.defaultTestLoader.discover(str(Path(__file__).parent),pattern="test_*.py")
-        result=unittest.TextTestRunner(verbosity=2).run(suite)
+        desktop_dir = str(Path(__file__).resolve().parent)
+        suite = unittest.defaultTestLoader.discover(
+            start_dir=desktop_dir,
+            pattern="test_*.py",
+            top_level_dir=desktop_dir,
+        )
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
     finally:
         faulthandler.cancel_dump_traceback_later()
     sys.exit(0 if result.wasSuccessful() else 1)

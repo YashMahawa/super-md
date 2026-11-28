@@ -13,10 +13,23 @@ import subprocess
 import sys
 import tempfile
 
+def macos_qtwebengine_process_path(app_bundle: Path) -> Path:
+    """Return the QtWebEngineProcess path searched by the frozen macOS app."""
+    return (Path(app_bundle) / "Contents/Frameworks/PySide6/Qt/lib/QtWebEngineCore.framework/"
+            "Helpers/QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess")
+
+
+def require_macos_qtwebengine_process(app_bundle: Path) -> Path:
+    """Fail packaged-app checks when PyInstaller omitted Qt's WebEngine child."""
+    helper = macos_qtwebengine_process_path(app_bundle)
+    if not helper.is_file() or not os.access(helper, os.X_OK):
+        raise RuntimeError(f"Packaged macOS app is missing or has a non-executable QtWebEngineProcess at {helper}")
+    return helper
+
+
 def check(executable: Path, version: str, graphics: str) -> None:
     executable = executable.resolve()
     if sys.platform == "darwin":
-        from package_runtime import require_macos_qtwebengine_process
         require_macos_qtwebengine_process(executable.parents[2])
     with tempfile.TemporaryDirectory(prefix="supermd-packaged-check-") as folder:
         root = Path(folder)
@@ -74,6 +87,25 @@ def check(executable: Path, version: str, graphics: str) -> None:
         packed = json.loads(gzip.decompress(encoded))
         if packed["format"] != "supermd-smd" or len(packed["assets"]) != 1:
             raise RuntimeError("Portable CLI did not produce a valid note")
+        unpacked = root.resolve() / "Unpacked note"
+        run("unpack", portable, unpacked)
+        unpacked_md = unpacked / "Fresh machine.md"
+        unpacked_svg = unpacked / "assets/image-1.svg"
+        if not unpacked_md.is_file() or not unpacked_svg.is_file():
+            raise RuntimeError("Packaged unpack CLI did not extract Markdown and companion asset")
+        unpacked_text = unpacked_md.read_text(encoding="utf-8")
+        if "# Fresh machine" not in unpacked_text or "assets/image-1.svg" not in unpacked_text or "base64" in unpacked_text:
+            raise RuntimeError("Packaged unpack CLI did not rewrite extracted Markdown cleanly")
+        if unpacked_svg.read_bytes() != (root / "figure.svg").read_bytes():
+            raise RuntimeError("Packaged unpack CLI did not preserve companion asset bytes")
+        overwrite = subprocess.run([str(executable), "unpack", str(portable), str(unpacked)],
+                                   env=env, capture_output=True, text=True, timeout=30)
+        if overwrite.returncode == 0:
+            raise RuntimeError("Packaged unpack CLI must refuse to overwrite existing output")
+        invalid_unpack = subprocess.run([str(executable), "unpack", str(portable)],
+                                        env=env, capture_output=True, text=True, timeout=30)
+        if invalid_unpack.returncode == 0:
+            raise RuntimeError("Packaged unpack CLI must reject missing output directory")
         run("export", portable, pdf)
         legacy = root / "Legacy portable.fmd"
         legacy.write_text(json.dumps({**packed, "format":"supermd-fmd"}), encoding="utf-8")
