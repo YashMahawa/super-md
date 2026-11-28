@@ -10,11 +10,11 @@ _DESKTOP_DIR = str(Path(__file__).resolve().parent)
 if _DESKTOP_DIR not in sys.path:
     sys.path.insert(0, _DESKTOP_DIR)
 
-try:
+if __package__:
     from .agent.cli_common import emit_json, heading_selector, make_json_argument_parser
     from .agent_documents import AgentDocumentError, DocumentStore
     from .agent_stdio import configure_stdio
-except ImportError:  # python desktop/agent_cli.py
+else:  # python desktop/agent_cli.py
     from agent.cli_common import emit_json, heading_selector, make_json_argument_parser
     from agent_documents import AgentDocumentError, DocumentStore
     from agent_stdio import configure_stdio
@@ -106,13 +106,6 @@ def _emit(value: dict) -> None:
     emit_json(value, error_cls=AgentDocumentError, message="Response exceeded the 64 KB output limit; request a smaller page")
 
 
-def _load_attr(module: str, attr: str):
-    try:
-        return getattr(__import__(f"{__package__}.{module}", fromlist=[attr]), attr) if __package__ else getattr(__import__(module, fromlist=[attr]), attr)
-    except ImportError:
-        return getattr(__import__(module, fromlist=[attr]), attr)
-
-
 def main(argv: list[str] | None = None) -> int:
     # Configure stdin before --stdin or the MCP stdio transport reads it.
     configure_stdio()
@@ -121,15 +114,31 @@ def main(argv: list[str] | None = None) -> int:
     # without importing Qt; stdio remains reserved for MCP protocol traffic.
     if argv and argv[0] in ("install-skill", "service"):
         try:
-            mod = "install_skill" if argv[0] == "install-skill" else "background_cli"
-            return _load_attr(mod, "main")(argv[1:])
+            if argv[0] == "install-skill":
+                if __package__:
+                    from .install_skill import main as extension_main
+                else:
+                    from install_skill import main as extension_main
+            elif __package__:
+                from .background_cli import main as extension_main
+            else:
+                from background_cli import main as extension_main
+            return extension_main(argv[1:])
         except (ValueError, OSError, ImportError) as error:
             _emit({"ok": False, "error": {"type": type(error).__name__, "message": str(error)[:1000]}})
             return 2
     if argv and argv[0] == "mcp":
-        return _load_attr("mcp_server", "main")(argv[1:])
+        if __package__:
+            from .mcp_server import main as mcp_main
+        else:
+            from mcp_server import main as mcp_main
+        return mcp_main(argv[1:])
     if argv and argv[0] == "live":
-        return _load_attr("agent_live_cli", "main")(argv[1:])
+        if __package__:
+            from .agent_live_cli import main as live_main
+        else:
+            from agent_live_cli import main as live_main
+        return live_main(argv[1:])
     parser = _parser()
     try:
         args = parser.parse_args(argv)
@@ -181,17 +190,17 @@ def main(argv: list[str] | None = None) -> int:
                 raise AgentDocumentError(f"Invalid patch JSON at character {exc.pos}") from exc
             result = store.patch(args.path, expected_revision=args.revision, operations=operations)
         elif args.command == "call":
-            try:
+            if __package__:
                 from .agent_call import call
-            except ImportError:
+            else:
                 from agent_call import call
             result=call(args.root,args.tool,json.loads(args.arguments_json),sessions=args.live_sessions_dir,output=args.output)
             _emit({"ok":not result.get("is_error",False),"result":result})
             return 2 if result.get("is_error",False) else 0
         elif args.command == "preview":
-            try:
+            if __package__:
                 from .agent_preview import preview
-            except ImportError:
+            else:
                 from agent_preview import preview
             result=preview(store,args.path,args.output_path,width=args.width,height=args.height,heading=args.heading,dark=args.dark,snapshot_value=args.snapshot)
         elif args.command == "assets":
@@ -223,9 +232,9 @@ def main(argv: list[str] | None = None) -> int:
                     raise AgentDocumentError(f"Invalid PDF options JSON at character {exc.pos}") from exc
                 if not isinstance(options, dict):
                     raise AgentDocumentError("PDF options must be a JSON object")
-            try:
+            if __package__:
                 from .agent_exports import export_pdf, export_smd
-            except ImportError:
+            else:
                 from agent_exports import export_pdf, export_smd
             if args.format == "pdf":
                 result = export_pdf(store, args.path, args.output_path, options=options,

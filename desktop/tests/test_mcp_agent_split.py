@@ -369,13 +369,17 @@ class AgentMCPExtractionUnitTest(unittest.TestCase):
                         lh.resolve_live_asset_path(ws_store, str(alias_var / "notes" / ".hidden" / "secret.svg"))
                     with self.assertRaisesRegex(AgentDocumentError, "Symbolic links"):
                         lh.resolve_live_asset_path(store, str(alias_var / "notes" / "esc.svg"))
+                stub = types.SimpleNamespace(folder=str(alias_var / "notes"), settings={}, tabs=[], _agent_open_paths=(), _agent_owned_files=())
+                self.assertTrue(v.agent_path_allowed(stub, alias_var / "notes" / "doc.md", system_aliases=aliases))
+                self.assertEqual(v.resolve_agent_open_path(stub, str(alias_var / "notes" / "doc.md"), system_aliases=aliases), note_md.resolve())
+                self.assertFalse(v.agent_path_allowed(stub, alias_var / "notes" / ".hidden" / "doc.md", system_aliases=aliases))
                 if importlib.util.find_spec("PySide6"):
-                    from studio import Studio
+                    import studio as studio_mod
 
-                    stub = types.SimpleNamespace(folder=str(alias_var / "notes"), settings={}, tabs=[], _agent_open_paths=(), _agent_owned_files=())
-                    self.assertTrue(Studio._agent_path_allowed(stub, alias_var / "notes" / "doc.md", _system_aliases=aliases))
-                    self.assertEqual(Studio._resolve_agent_open_path(stub, str(alias_var / "notes" / "doc.md"), _system_aliases=aliases), note_md.resolve())
-                    self.assertFalse(Studio._agent_path_allowed(stub, alias_var / "notes" / ".hidden" / "doc.md", _system_aliases=aliases))
+                    with patch.object(v, "SYSTEM_PATH_ALIASES", aliases), patch.object(studio_mod, "_SYSTEM_PATH_ALIASES", aliases, create=True):
+                        self.assertTrue(studio_mod.Studio._agent_path_allowed(stub, alias_var / "notes" / "doc.md", _system_aliases=aliases))
+                        self.assertEqual(studio_mod.Studio._resolve_agent_open_path(stub, str(alias_var / "notes" / "doc.md"), _system_aliases=aliases), note_md.resolve())
+                        self.assertFalse(studio_mod.Studio._agent_path_allowed(stub, alias_var / "notes" / ".hidden" / "doc.md", _system_aliases=aliases))
 
 
 if __name__ == "__main__":

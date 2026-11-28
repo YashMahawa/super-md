@@ -15,10 +15,10 @@ _DESKTOP_DIR = str(Path(__file__).resolve().parent)
 if _DESKTOP_DIR not in sys.path:
     sys.path.insert(0, _DESKTOP_DIR)
 
-try:
+if __package__:
     from .agent import cli_common as _cc
     from .agent_stdio import configure_stdio
-except ImportError:  # python desktop/agent_live_cli.py
+else:  # python desktop/agent_live_cli.py
     from agent import cli_common as _cc
     from agent_stdio import configure_stdio
 
@@ -367,9 +367,9 @@ def main(argv: list[str] | None = None) -> int:
     configure_stdio()
     try:
         args = _parser().parse_args(sys.argv[1:] if argv is None else argv)
-        try:
+        if __package__:
             from .agent_live_client import MultiSessionLiveClient
-        except ImportError:
+        else:
             from agent_live_client import MultiSessionLiveClient
         client = MultiSessionLiveClient(args.sessions_dir)
         tab = _native_id(getattr(args, "tab", "")) if getattr(args, "tab", None) else None

@@ -42,6 +42,10 @@ from documents import (
 import folder_ops
 from markdown_export import write_markdown_export, write_markdown_zip
 import offline_view
+if __package__:
+    from .core.headless_approval import has_legacy_background_markers, read_persisted_headless_approval
+else:
+    from core.headless_approval import has_legacy_background_markers, read_persisted_headless_approval
 from theme import detect_system_dark, read_system_palette, system_palette_paths, tokens
 from fonts import FontStore
 if __package__:
@@ -53,10 +57,6 @@ try:
     from . import studio_exports
 except ImportError:
     import studio_exports
-if __package__:
-    from .agent import validators as _agent_validators
-else:
-    from agent import validators as _agent_validators
 from reader_edits import ReaderEdits
 from closed_notes import ClosedNoteStore
 from reader_assets import ReaderAssetStore, note_file_path, resolve_source
@@ -204,7 +204,7 @@ DEFAULTS.update(desktopIntegration=False)
 DEFAULTS.update(selectionAssistant="chatgpt")
 DEFAULTS.update(latexAutofix=False, typewriterScroll=False)
 DEFAULTS.update(shortcuts=default_shortcuts())
-DEFAULTS.update(agentAccessEnabled=False, cloudAgentEnabled=False, keepInBackground=False)
+DEFAULTS.update(agentAccessEnabled=False, cloudAgentEnabled=False, keepInBackground=False, headlessServiceApproved=False)
 DEFAULTS.update(hideNonNoteFolders=True)
 
 def _preserve_unchanged_assets(old_assets: dict[str, str], new_assets: dict[str, str]) -> dict[str, str]:
@@ -234,7 +234,19 @@ def _rename_path_with_windows_retry(before: Path, after: Path) -> None:
             delay = min(0.05, delay * 2.0)
 
 def _normalize_mcp_roots(roots) -> list[str]:
-    return _agent_validators.normalize_approved_roots(roots)
+    if not roots:
+        return []
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for candidate in roots:
+        resolved = _canonical_approved_directory(candidate)
+        if resolved is None:
+            continue
+        key = folder_ops.normalize_path_key(resolved)
+        if key and key not in seen:
+            seen.add(key)
+            normalized.append(str(resolved))
+    return normalized
 
 
 def agent_mcp_setup_config(discovery_dir, *, roots=None, executable=None, frozen=None, platform=None, cli_script=None):
@@ -244,18 +256,40 @@ def agent_mcp_setup_config(discovery_dir, *, roots=None, executable=None, frozen
     )
 
 
-_SYSTEM_PATH_ALIASES: tuple[tuple[str, str], ...] = _agent_validators.SYSTEM_PATH_ALIASES
+_SYSTEM_PATH_ALIASES: tuple[tuple[str, str], ...] = (
+    (("/var", "/private/var"), ("/tmp", "/private/tmp"), ("/etc", "/private/etc"))
+    if sys.platform == "darwin"
+    else ()
+)
 
 
 def _rewrite_system_path_alias(
     path: Path,
     system_aliases: tuple[tuple[str, str], ...] | None = None,
 ) -> Path:
-    return _agent_validators.rewrite_system_path_alias(path, system_aliases)
+    aliases = _SYSTEM_PATH_ALIASES if system_aliases is None else system_aliases
+    for raw_alias, raw_canonical in aliases:
+        alias = Path(raw_alias)
+        canonical = Path(raw_canonical)
+        try:
+            if (alias.is_symlink() and alias.resolve(strict=True) == canonical.resolve(strict=True)
+                    and (path == alias or alias in path.parents)):
+                return canonical / path.relative_to(alias)
+        except (OSError, RuntimeError):
+            continue
+    return path
 
 
 def _has_link_or_junction_component(path: Path) -> bool:
-    return _agent_validators.has_link_or_junction_component(path)
+    current = Path(path.anchor)
+    for part in path.parts[1:]:
+        current = current / part
+        try:
+            if folder_ops._is_link_or_junction(current):
+                return True
+        except OSError:
+            return True
+    return False
 
 
 def _canonical_approved_directory(
@@ -264,12 +298,45 @@ def _canonical_approved_directory(
     _system_aliases: tuple[tuple[str, str], ...] | None = None,
 ) -> Path | None:
     """Validate an existing local directory without traversing symlinks or junctions."""
-    return _agent_validators.canonical_approved_directory(raw_value, system_aliases=_system_aliases)
+    if raw_value is None or not isinstance(raw_value, (str, os.PathLike)):
+        return None
+    raw = folder_ops.strip_extended_length_prefix(
+        os.fspath(raw_value) if isinstance(raw_value, os.PathLike) else raw_value
+    )
+    if not raw or not raw.strip() or "\0" in raw or len(raw) > 4096:
+        return None
+    try:
+        expanded = Path(os.path.expanduser(raw))
+        if folder_ops._is_link_or_junction(expanded):
+            return None
+        supplied = Path(os.path.abspath(expanded))
+        aliased = _rewrite_system_path_alias(supplied, _system_aliases)
+        if _has_link_or_junction_component(aliased):
+            return None
+        resolved = Path(folder_ops.strip_extended_length_prefix(str(aliased.resolve(strict=True))))
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return resolved if resolved.is_dir() else None
 
 
 def _is_disallowed_root_setting(raw_value: str) -> bool:
     """Return True if a persisted root setting is malformed, a symlink/junction, or a non-directory file."""
-    return _agent_validators.is_disallowed_root_setting(raw_value)
+    cleaned = folder_ops.strip_extended_length_prefix(raw_value)
+    if not cleaned or not cleaned.strip():
+        return False
+    try:
+        expanded = Path(os.path.expanduser(cleaned))
+        if folder_ops._is_link_or_junction(expanded):
+            return True
+        supplied = Path(os.path.abspath(expanded))
+        aliased = _rewrite_system_path_alias(supplied)
+        if _has_link_or_junction_component(aliased):
+            return True
+        if aliased.exists() and not aliased.is_dir():
+            return True
+    except (OSError, RuntimeError, ValueError):
+        return True
+    return False
 
 
 def _raw_local_path(value: str) -> str:
@@ -293,17 +360,175 @@ def _validate_approved_local_file_path(
     outside_message: str,
     _system_aliases: tuple[tuple[str, str], ...] | None = None,
 ) -> Path:
-    """Shared Desktop path validator delegating to agent.validators."""
-    return _agent_validators.validate_approved_local_file_path(
-        raw_path,
-        note_path=note_path,
-        extra_roots=extra_roots,
-        approved_files=approved_files,
-        allow_note_parent=allow_note_parent,
-        unavailable_message=unavailable_message,
-        outside_message=outside_message,
-        system_aliases=_system_aliases,
-    )
+    """Shared Desktop path validator for live open_document and portable tab asset operations."""
+    if not isinstance(raw_path, str) or not raw_path.strip() or len(raw_path) > 4096 or "\0" in raw_path:
+        raise ValueError(unavailable_message)
+    cleaned_raw = folder_ops.strip_extended_length_prefix(raw_path)
+    if not cleaned_raw or not cleaned_raw.strip():
+        raise ValueError(unavailable_message)
+    candidate = Path(os.path.expanduser(cleaned_raw))
+    if not candidate.is_absolute() and any(folder_ops.is_hidden_name(part) for part in candidate.parts):
+        raise ValueError(outside_message)
+
+    root_inputs: list[Path] = []
+    if note_path is not None and allow_note_parent:
+        root_inputs.append(note_path.parent)
+    root_inputs.extend(Path(root) for root in extra_roots if root)
+
+    canonical_roots: list[Path] = []
+    root_aliases: list[tuple[Path, Path]] = []
+    for root in root_inputs:
+        try:
+            raw_root = folder_ops.strip_extended_length_prefix(os.fspath(root))
+            if not raw_root or not raw_root.strip():
+                continue
+            supplied_root = Path(os.path.abspath(os.path.expanduser(raw_root)))
+            aliased_root = _rewrite_system_path_alias(supplied_root, _system_aliases)
+            if _has_link_or_junction_component(aliased_root):
+                continue
+            canonical_root = Path(folder_ops.strip_extended_length_prefix(str(aliased_root.resolve(strict=True))))
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if not canonical_root.is_dir():
+            continue
+        if canonical_root not in canonical_roots:
+            canonical_roots.append(canonical_root)
+        for alias_candidate in (supplied_root, aliased_root):
+            if alias_candidate != canonical_root:
+                pair = (alias_candidate, canonical_root)
+                if pair not in root_aliases:
+                    root_aliases.append(pair)
+    root_aliases.sort(key=lambda item: len(item[0].parts), reverse=True)
+
+    canonical_files: set[Path] = set()
+    file_aliases: list[tuple[Path, Path]] = []
+    for item in approved_files:
+        if not item:
+            continue
+        raw_item = folder_ops.strip_extended_length_prefix(
+            os.fspath(item) if isinstance(item, os.PathLike) else str(item)
+        )
+        if not raw_item or not raw_item.strip() or "\0" in raw_item:
+            continue
+        try:
+            supplied_file = Path(os.path.abspath(os.path.expanduser(raw_item)))
+            aliased_file = _rewrite_system_path_alias(supplied_file, _system_aliases)
+            if folder_ops.is_hidden_name(aliased_file.name) or _has_link_or_junction_component(aliased_file):
+                continue
+            canonical_file = Path(folder_ops.strip_extended_length_prefix(str(aliased_file.resolve(strict=True))))
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if not canonical_file.is_file() or folder_ops.is_hidden_name(canonical_file.name):
+            continue
+        canonical_files.add(canonical_file)
+        for alias_candidate in (supplied_file, aliased_file):
+            if alias_candidate != canonical_file:
+                pair = (alias_candidate, canonical_file)
+                if pair not in file_aliases:
+                    file_aliases.append(pair)
+    file_aliases.sort(key=lambda item: len(item[0].parts), reverse=True)
+
+    candidate_paths: list[Path] = []
+    if candidate.is_absolute():
+        candidate_paths.append(candidate)
+    else:
+        for canonical_root in canonical_roots:
+            candidate_paths.append(canonical_root / candidate)
+        if len(candidate.parts) == 1:
+            matched_files = [approved for approved in canonical_files if approved.name == candidate.name]
+            if len(matched_files) == 1:
+                candidate_paths.append(matched_files[0])
+        if not candidate_paths:
+            raise ValueError(outside_message)
+
+    def _rewrite_aliases_raw(path_obj: Path) -> Path:
+        rewritten = _rewrite_system_path_alias(path_obj, _system_aliases)
+        for supplied_root, canonical_root in root_aliases:
+            if (len(rewritten.parts) >= len(supplied_root.parts)
+                    and rewritten.parts[:len(supplied_root.parts)] == supplied_root.parts):
+                tail = rewritten.parts[len(supplied_root.parts):]
+                return canonical_root.joinpath(*tail) if tail else canonical_root
+        for supplied_file, canonical_file in file_aliases:
+            if rewritten.parts == supplied_file.parts:
+                return canonical_file
+        return rewritten
+
+    def _has_traversed_hidden_segment(raw_obj: Path, approved_base: Path) -> bool:
+        common = 0
+        for left, right in zip(raw_obj.parts, approved_base.parts):
+            if folder_ops.normalize_path_key(left) != folder_ops.normalize_path_key(right):
+                break
+            common += 1
+        return any(folder_ops.is_hidden_name(part) for part in raw_obj.parts[common:])
+
+    saw_missing = False
+    for attempt in candidate_paths:
+        raw_attempt = _rewrite_aliases_raw(attempt if attempt.is_absolute() else Path(os.getcwd()) / attempt)
+        raw_current = Path(raw_attempt.anchor)
+        for part in raw_attempt.parts[1:]:
+            raw_current = raw_current / part
+            if part in (".", ".."):
+                continue
+            try:
+                if folder_ops._is_link_or_junction(raw_current):
+                    raise ValueError(outside_message)
+            except OSError as error:
+                raise ValueError(unavailable_message) from error
+
+        absolute = Path(os.path.abspath(attempt))
+        absolute = _rewrite_system_path_alias(absolute, _system_aliases)
+        for supplied_root, canonical_root in root_aliases:
+            if absolute == supplied_root or supplied_root in absolute.parents:
+                absolute = canonical_root / absolute.relative_to(supplied_root)
+                break
+        else:
+            for supplied_file, canonical_file in file_aliases:
+                if absolute == supplied_file:
+                    absolute = canonical_file
+                    break
+
+        current = Path(absolute.anchor)
+        for part in absolute.parts[1:]:
+            current = current / part
+            try:
+                if folder_ops._is_link_or_junction(current):
+                    raise ValueError(outside_message)
+            except OSError as error:
+                raise ValueError(unavailable_message) from error
+
+        try:
+            resolved = Path(folder_ops.strip_extended_length_prefix(str(raw_attempt.resolve(strict=True))))
+        except (OSError, RuntimeError):
+            saw_missing = True
+            continue
+        if not resolved.is_file() or folder_ops.is_hidden_name(resolved.name):
+            raise ValueError(outside_message)
+        if resolved in canonical_files:
+            if _has_traversed_hidden_segment(raw_attempt, resolved):
+                raise ValueError(outside_message)
+            return resolved
+        for canonical_root in canonical_roots:
+            if canonical_root in resolved.parents:
+                if (folder_ops.has_hidden_relative_segment(resolved, canonical_root)
+                        or folder_ops.has_hidden_relative_segment(absolute, canonical_root)
+                        or _has_traversed_hidden_segment(raw_attempt, canonical_root)):
+                    raise ValueError(outside_message)
+                return resolved
+    if saw_missing and (candidate.is_absolute() or len(candidate_paths) == 1):
+        # Preserve outside_message when a missing path is not even lexically under an approved root/file.
+        probe = Path(os.path.abspath(candidate_paths[0]))
+        probe = _rewrite_system_path_alias(probe, _system_aliases)
+        for supplied_root, canonical_root in root_aliases:
+            if probe == supplied_root or supplied_root in probe.parents:
+                probe = canonical_root / probe.relative_to(supplied_root)
+                break
+        in_scope = any(
+            canonical_root in probe.parents and not folder_ops.has_hidden_relative_segment(probe, canonical_root)
+            for canonical_root in canonical_roots
+        )
+        if in_scope:
+            raise ValueError(unavailable_message)
+    raise ValueError(outside_message)
 
 
 def _validate_local_tab_asset_path(raw_path, note_path: Path, extra_roots: list[Path], *,
@@ -598,25 +823,18 @@ class Session(QObject):
         except (OSError,ValueError,KeyError,TypeError,AttributeError): pass
         had_explicit_keep_in_background = isinstance(stored_settings, dict) and "keepInBackground" in stored_settings
         fresh_service_log = os.environ.get("SUPERMD_FRESH_SERVICE_LOG") == "1"
-        migrated_keep_in_background = not had_explicit_keep_in_background and (
-            (isinstance(stored_settings, dict) and any(
-                stored_settings.get(key) is True
-                for key in ("agentAccessEnabled", "cloudAgentEnabled", "background", "backgroundEnabled")
-            ))
-            or (self.data / "agent-sessions").is_dir()
-            or (self.data / "agent-cloud.json").is_file()
-            or (
-                not fresh_service_log
-                and (
-                    (self.data / "background-service.log").is_file()
-                    or (self.data.name == "qt-studio" and (self.data.parent / "background-service.log").is_file())
-                )
-            )
+        migrated_keep_in_background = has_legacy_background_markers(
+            self.data, stored_settings, fresh_service_log=fresh_service_log
         )
         # Local MCP access and cloud relay reconnection are explicit, persisted
         # opt-ins; each desktop launch mints a fresh temporary loopback token.
         self.settings["agentAccessEnabled"] = self.settings.get("agentAccessEnabled") is True
         self.settings["cloudAgentEnabled"] = self.settings.get("cloudAgentEnabled") is True
+        self.settings["headlessServiceApproved"] = (
+            stored_settings.get("headlessServiceApproved") is True
+            if isinstance(stored_settings, dict)
+            else False
+        )
         self.settings["keepInBackground"] = (
             stored_settings.get("keepInBackground") is True
             if had_explicit_keep_in_background
@@ -851,18 +1069,17 @@ class Session(QObject):
             for entry in self.startup_entries:
                 if entry.get("path") and folder_ops.matches_path_prefix(entry["path"], old_path, is_directory=is_dir):
                     entry["path"] = folder_ops.remap_path_prefix(entry["path"], old_path, new_path, is_directory=is_dir)
-            for attr_name in ("agent_open_paths", "agent_owned_files"):
-                path_set = getattr(self, attr_name, None)
-                if isinstance(path_set, set) and path_set:
-                    remapped = {folder_ops.remap_path_prefix(p, old_path, new_path, is_directory=is_dir) for p in path_set}
-                    path_set.clear()
-                    path_set.update(remapped)
             self.workspace_links.invalidate()
 
     def _build_retired_persistence_payloads(self):
         with self._rename_state_lock:
+            if not self.settings.get("headlessServiceApproved") and read_persisted_headless_approval(self.data):
+                self.settings["headlessServiceApproved"] = True
+            persisted_settings = copy.deepcopy(self.settings)
+            if getattr(getattr(self, "background", None), "_cli_started_agent_access", False):
+                persisted_settings["agentAccessEnabled"] = False
             settings_bytes = json.dumps({
-                "settings": copy.deepcopy(self.settings),
+                "settings": persisted_settings,
                 "recent": list(self.recent),
                 "pinned": list(self.pinned),
             }).encode()
@@ -1284,6 +1501,14 @@ class Studio(QObject):
             self.session.initial_recovery = []
         self.tabs = [{**tab,"id":tab.get("id") or uuid.uuid4().hex} for tab in claimed]
         for tab in self.tabs:
+            if tab.get("agentCreated") is True:
+                tab["agentCreated"] = True
+            else:
+                tab.pop("agentCreated", None)
+            if tab.get("agentOpened") is True:
+                tab["agentOpened"] = True
+            else:
+                tab.pop("agentOpened", None)
             tab.setdefault("saved_assets", dict(tab.get("assets", {})))
             tab.setdefault("assets_dirty", False)
             tab.setdefault("conflict", False)
@@ -2107,13 +2332,31 @@ class Studio(QObject):
                         self.note_file_stamps[new] = (st.st_mtime_ns, st.st_size)
                     except OSError:
                         pass
+            canon_new = folder_ops.canonical_path_str(new)
+            matched_owned = [item for item in list(self._agent_owned_files) if folder_ops.same_path(item, old)]
+            if matched_owned:
+                for item in matched_owned:
+                    self._agent_owned_files.discard(item)
+                if canon_new:
+                    self._agent_owned_files.add(canon_new)
+            matched_open = [item for item in list(self._agent_open_paths) if folder_ops.same_path(item, old)]
+            if matched_open:
+                for item in matched_open:
+                    self._agent_open_paths.discard(item)
+                if canon_new:
+                    self._agent_open_paths.add(canon_new)
             self.session.pinned=[new if folder_ops.same_path(path, old) else path for path in self.session.pinned]
             self.recent=[new if folder_ops.same_path(path, old) else path for path in self.recent]
-            for paths in self.session.workspace.values():
-                for entry in paths:
-                    if entry["path"] and folder_ops.same_path(entry["path"], old):entry["path"]=new
+            with self.session._rename_state_lock:
+                for paths in self.session.workspace.values():
+                    for entry in paths:
+                        if entry["path"] and folder_ops.same_path(entry["path"], old):entry["path"]=new
             self.message="Renamed note: "+Path(new).name
         else:
+            for item in [p for p in list(self._agent_owned_files) if folder_ops.same_path(p, old)]:
+                self._agent_owned_files.discard(item)
+            for item in [p for p in list(self._agent_open_paths) if folder_ops.same_path(p, old)]:
+                self._agent_open_paths.discard(item)
             for loc_key in [k for k in list(self.session.locations) if folder_ops.same_path(k, old)]:
                 self.session.locations.pop(loc_key, None)
             self.session.pinned=[path for path in self.session.pinned if not folder_ops.same_path(path, old)]
@@ -2122,7 +2365,8 @@ class Studio(QObject):
                 if not tab["path"] or not folder_ops.same_path(tab["path"], old):continue
                 if self._is_dirty(tab):
                     draft={**tab,"path":"","name":"Recovered "+tab["name"],"saved":"","conflict":False}
-                    self.session.drafts.setdefault("deleted-notes",[]).append(draft)
+                    with self.session._rename_state_lock:
+                        self.session.drafts.setdefault("deleted-notes",[]).append(draft)
                     tab.update(path="",name=draft["name"],conflict=False)
                 self._remove_tab(tab["id"])
             self.message="File deleted: "+Path(old).name+". Its tab was closed; unsaved changes remain recoverable."
@@ -3226,6 +3470,8 @@ class Studio(QObject):
 
     def _preferences(self,notify=True):
         if self.retired or getattr(self.writes, "_shutdown", False): return
+        if not self.settings.get("headlessServiceApproved") and read_persisted_headless_approval(self.data):
+            self.settings["headlessServiceApproved"] = True
         persisted_settings = dict(self.settings)
         if getattr(getattr(self.session, "background", None), "_cli_started_agent_access", False):
             persisted_settings["agentAccessEnabled"] = False
@@ -3367,15 +3613,17 @@ class Studio(QObject):
     def openPath(self, value):
         if self.retired:
             return
-        path = local_path(value)
-        if path.is_dir():
-            self.openFolder(str(path))
-            if self.folder and folder_ops.same_path(self.folder, path):
+        raw_local = _raw_local_path(value)
+        if raw_local and Path(raw_local).is_dir():
+            self.openFolder(value)
+            approved_dir = _canonical_approved_directory(raw_local)
+            if approved_dir is not None and self.folder and folder_ops.same_path(self.folder, approved_dir):
                 self.workspaceFolderDropped.emit()
                 if self.host_window is not None:
                     self.host_window.raise_()
                     self.host_window.requestActivate()
             return
+        path = local_path(value)
         had_unwelcomed_placeholder = not bool(self.settings.get("welcomed"))
         canon_opening = folder_ops.canonical_path_str(path)
         if canon_opening:
@@ -4100,7 +4348,7 @@ class Studio(QObject):
         if key in ("imageAppearance","svgAppearance") and value not in ("original","invert-dark","auto","monochrome","contrast"):return
         if key in ("restorePosition","centerLock") and not isinstance(value,bool):return
         if key=="imageContrast" and (not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or not 1<=value<=2):return
-        if key in ("motion","welcomed","autosave","checkUpdates","autoUpdate","spellCheck","grammarCheck","latexAutofix","typewriterScroll","desktopIntegration","fullDocumentAccessibility","keepInBackground","hideNonNoteFolders") and not isinstance(value,bool): return
+        if key in ("motion","welcomed","autosave","checkUpdates","autoUpdate","spellCheck","grammarCheck","latexAutofix","typewriterScroll","desktopIntegration","fullDocumentAccessibility","keepInBackground","headlessServiceApproved","hideNonNoteFolders") and not isinstance(value,bool): return
         if key in ("font","python") and (not isinstance(value,str) or not value.strip() or len(value)>2048): return
         if key == "python":
             try: value = python_runtime.validate(value.strip())
@@ -4469,13 +4717,13 @@ class Studio(QObject):
                 )
                 if not automatic:
                     self._clear_agent_staging(target)
+                if not automatic and not same_path:
+                    target.pop("agentCreated", None)
+                    target.pop("agentOpened", None)
                 if not automatic or str(path) != original_path:
                     self._invalidate_folder_index(path)
                     if original_path and str(path) != original_path:
                         self._invalidate_folder_index(original_path)
-                if not automatic and not same_path:
-                    target.pop("agentCreated", None)
-                    target.pop("agentOpened", None)
                 resolved_saved_str = folder_ops.canonical_path_str(path)
                 if resolved_saved_str:
                     if not automatic and not same_path:
@@ -5389,6 +5637,7 @@ class Studio(QObject):
             return (
                 live_tab is None
                 or tab_id in self._closing_tabs
+                or not Studio._is_tab_live_authorized(self, live_tab)
                 or live_tab["content"] != previous
                 or live_tab.get("path", "") != candidate_path
             )
@@ -5450,6 +5699,10 @@ class Studio(QObject):
                     if any_wrote_candidate:
                         self._recover()
                     raise ValueError("The requested live tab is no longer open")
+                if not Studio._is_tab_live_authorized(self, current_tab):
+                    if any_wrote_candidate:
+                        self._recover()
+                    raise ValueError("The file is outside the approved agent note roots")
                 if current_tab["content"] != previous:
                     if any_wrote_candidate:
                         self._recover()
@@ -5501,6 +5754,10 @@ class Studio(QObject):
                     if any_wrote_candidate:
                         self._recover()
                     raise ValueError("The requested live tab is no longer open")
+                if not Studio._is_tab_live_authorized(self, now_tab):
+                    if any_wrote_candidate:
+                        self._recover()
+                    raise ValueError("The file is outside the approved agent note roots")
                 if now_tab["content"] != previous:
                     if any_wrote_candidate:
                         self._recover()
@@ -5645,6 +5902,11 @@ class Studio(QObject):
                     self._recover()
                 finish_stage(None, "The requested live tab is no longer open")
                 return
+            if not Studio._is_tab_live_authorized(self, current_tab):
+                if any_wrote_candidate:
+                    self._recover()
+                finish_stage(None, "The file is outside the approved agent note roots")
+                return
             if current_tab["content"] != previous:
                 if any_wrote_candidate:
                     self._recover()
@@ -5695,6 +5957,11 @@ class Studio(QObject):
                     if any_wrote_candidate:
                         self._recover()
                     finish_stage(None, "The requested live tab is no longer open")
+                    return
+                if not Studio._is_tab_live_authorized(self, now_tab):
+                    if any_wrote_candidate:
+                        self._recover()
+                    finish_stage(None, "The file is outside the approved agent note roots")
                     return
                 if now_tab["content"] != previous:
                     if any_wrote_candidate:
@@ -5904,23 +6171,105 @@ class Studio(QObject):
                 "sourceLength": len(content), "format": fmt, "isDirty": Studio._is_dirty(self, tab)}
 
     def _is_agent_created_tab(self, tab: dict) -> bool:
-        return _agent_validators.is_agent_created_tab(self, tab)
+        if not isinstance(tab, dict):
+            return False
+        if tab.get("agentCreated"):
+            return True
+        tab_path = tab.get("path")
+        if not isinstance(tab_path, str) or not tab_path:
+            return False
+        owned = getattr(self, "_agent_owned_files", None)
+        if not owned:
+            session = getattr(self, "session", None)
+            owned = getattr(session, "agent_owned_files", None)
+        if not owned:
+            return False
+        canon = folder_ops.canonical_path_str(tab_path)
+        return bool(canon and any(folder_ops.same_path(item, canon) for item in owned))
 
     def _is_automation_opened_tab(self, tab: dict) -> bool:
-        return _agent_validators.is_automation_opened_tab(self, tab)
+        if not isinstance(tab, dict) or not tab.get("agentOpened"):
+            return False
+        if Studio._is_agent_created_tab(self, tab):
+            return False
+        tab_path = tab.get("path")
+        if isinstance(tab_path, str) and tab_path:
+            user_paths = getattr(self, "_agent_open_paths", None) or ()
+            if any(folder_ops.same_path(item, tab_path) for item in user_paths):
+                return False
+        return True
 
     def _is_tab_live_authorized(self, tab: dict) -> bool:
-        return _agent_validators.is_tab_live_authorized(self, tab)
-    _is_tab_live_authorized._delegates_to_shared_validator = True
+        if Studio._is_automation_opened_tab(self, tab):
+            tab_path = tab.get("path")
+            if isinstance(tab_path, str) and tab_path and not Studio._agent_path_allowed(self, tab_path):
+                return False
+        return True
 
     def _ensure_automation_tab_still_authorized(self, tab: dict) -> None:
-        _agent_validators.require_tab_live_authorized(self, tab)
+        if not Studio._is_tab_live_authorized(self, tab):
+            raise ValueError("The file is outside the approved agent note roots")
 
     def _approved_agent_roots(self) -> list[Path]:
-        return _agent_validators.approved_agent_roots(self)
+        windows = [self]
+        session = getattr(self, "session", None)
+        if session is not None and isinstance(getattr(session, "windows", None), dict):
+            windows.extend(
+                window for window in session.windows.values()
+                if window is not self and not getattr(window, "retired", False)
+            )
+        roots: list[Path] = []
+        seen: set[str] = set()
+        for window in windows:
+            folder = getattr(window, "folder", "")
+            if folder:
+                resolved = _canonical_approved_directory(folder)
+                if resolved is not None:
+                    key = folder_ops.normalize_path_key(resolved)
+                    if key not in seen:
+                        seen.add(key)
+                        roots.append(resolved)
+        settings = getattr(self, "settings", None)
+        location = settings.get("newNoteLocation") if isinstance(settings, dict) else None
+        if location:
+            resolved_loc = _canonical_approved_directory(location)
+            if resolved_loc is not None:
+                key = folder_ops.normalize_path_key(resolved_loc)
+                if key not in seen:
+                    seen.add(key)
+                    roots.append(resolved_loc)
+        return roots
 
     def _approved_individual_agent_files(self) -> list[str]:
-        return _agent_validators.approved_individual_agent_files(self)
+        approved: list[str] = []
+        seen: set[str] = set()
+        for collection in (getattr(self, "_agent_open_paths", ()), getattr(self, "_agent_owned_files", ())):
+            for entry in collection or ():
+                if isinstance(entry, str) and entry:
+                    key = folder_ops.normalize_path_key(entry)
+                    if key and key not in seen:
+                        seen.add(key)
+                        approved.append(entry)
+        windows = [self]
+        session = getattr(self, "session", None)
+        if session is not None and isinstance(getattr(session, "windows", None), dict):
+            windows.extend(
+                window for window in session.windows.values()
+                if window is not self and not getattr(window, "retired", False)
+            )
+        for window in windows:
+            for tab in getattr(window, "tabs", ()) or ():
+                if not isinstance(tab, dict):
+                    continue
+                if Studio._is_agent_created_tab(window, tab) or Studio._is_automation_opened_tab(window, tab):
+                    continue
+                tab_path = tab.get("path")
+                if isinstance(tab_path, str) and tab_path:
+                    key = folder_ops.normalize_path_key(tab_path)
+                    if key and key not in seen:
+                        seen.add(key)
+                        approved.append(tab_path)
+        return approved
 
     def _resolve_agent_open_path(
         self,
@@ -5928,12 +6277,23 @@ class Studio(QObject):
         *,
         _system_aliases: tuple[tuple[str, str], ...] | None = None,
     ) -> Path:
-        return _agent_validators.resolve_agent_open_path(self, raw_path, system_aliases=_system_aliases)
+        return _validate_approved_local_file_path(
+            raw_path if isinstance(raw_path, str) else str(raw_path),
+            extra_roots=Studio._approved_agent_roots(self),
+            approved_files=Studio._approved_individual_agent_files(self),
+            allow_note_parent=False,
+            unavailable_message="The file is outside the approved agent note roots",
+            outside_message="The file is outside the approved agent note roots",
+            _system_aliases=_system_aliases,
+        )
 
     def _agent_path_allowed(self, path: Path | str, *, _system_aliases: tuple[tuple[str, str], ...] | None = None) -> bool:
         """Check open targets against explicitly approved workspace roots and individual session notes."""
-        return _agent_validators.agent_path_allowed(self, path, system_aliases=_system_aliases)
-    _agent_path_allowed._delegates_to_shared_validator = True
+        try:
+            Studio._resolve_agent_open_path(self, str(path), _system_aliases=_system_aliases)
+            return True
+        except ValueError:
+            return False
 
     @staticmethod
     def _run_prepared_write_sync(studio, prepared):
@@ -7087,12 +7447,12 @@ class Studio(QObject):
                             conflict=False,
                         )
                         self._clear_agent_staging(save_target)
-                        self._invalidate_folder_index(save_as)
-                        if old_save_path and path_changed:
-                            self._invalidate_folder_index(old_save_path)
                         if path_changed:
                             save_target.pop("agentCreated", None)
                             save_target.pop("agentOpened", None)
+                        self._invalidate_folder_index(save_as)
+                        if old_save_path and path_changed:
+                            self._invalidate_folder_index(old_save_path)
                         resolved_save_as = folder_ops.canonical_path_str(save_as)
                         if resolved_save_as:
                             if path_changed:
