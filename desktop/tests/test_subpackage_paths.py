@@ -20,6 +20,7 @@ from core.paths import (
     SOURCE_ROOT,
     appdata_root,
     configured_appdata_root,
+    raw_appdata_root,
     resource_root,
 )
 
@@ -77,6 +78,11 @@ class SubpackagePathsTest(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "must be an absolute path"):
                 configured_appdata_root({APPDATA_OVERRIDE_ENV: "relative/appdata"})
+            with self.assertRaisesRegex(ValueError, "must not contain parent traversal"):
+                configured_appdata_root({APPDATA_OVERRIDE_ENV: str(root / "nested/../escape")})
+            with self.assertRaisesRegex(ValueError, "profile directory is unavailable"):
+                raw_appdata_root(writable_location_fn=lambda _loc: "", env={})
+            self.assertEqual(raw_appdata_root(env=override_env), override_dir)
             override_dir.mkdir(parents=True, exist_ok=True)
             symlink_dir = root / "symlink-appdata"
             created_link = False
@@ -95,6 +101,10 @@ class SubpackagePathsTest(unittest.TestCase):
                 else:
                     raise
             if created_link:
+                self.assertEqual(
+                    raw_appdata_root(writable_location_fn=lambda _loc: str(symlink_dir), env={}),
+                    symlink_dir,
+                )
                 with self.assertRaisesRegex(ValueError, "must not be a symlink"):
                     configured_appdata_root({APPDATA_OVERRIDE_ENV: str(symlink_dir)})
 
