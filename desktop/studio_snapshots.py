@@ -21,14 +21,8 @@ else:
 
 EMPTY_OUTLINE = ()
 _DEFAULT_STOPPED_WATCHER = object()
-_READING_SETTING_KEYS = (
-    "restorePosition", "centerLock", "imageAppearance", "svgAppearance",
-    "imageContrast", "fullDocumentAccessibility", "latexAutofix", "typewriterScroll",
-)
-_STOP_TIMERS = (
-    "theme_timer", "theme_debounce", "custom_theme_timer", "recovery_timer",
-    "autosave_timer", "flush_timer", "external_timer", "filter_timer",
-)
+_READING_SETTING_KEYS = ("restorePosition", "centerLock", "imageAppearance", "svgAppearance", "imageContrast", "fullDocumentAccessibility", "latexAutofix", "typewriterScroll")
+_STOP_TIMERS = ("theme_timer", "theme_debounce", "custom_theme_timer", "recovery_timer", "autosave_timer", "flush_timer", "external_timer", "filter_timer")
 _WATCHER_ATTRS = ("note_watcher", "palette_watcher", "custom_theme_watcher")
 
 def _call_optional(obj, attr: str, *args):
@@ -90,13 +84,11 @@ def init_studio_window(
     weak_self = weakref.ref(studio_obj)
 
     def _on_session_changed():
-        inst = weak_self()
-        if inst is not None and not inst.retired:
+        if (inst := weak_self()) is not None and not inst.retired:
             inst._emit()
 
     def _on_location_changed(old, new):
-        inst = weak_self()
-        if inst is not None and not inst.retired:
+        if (inst := weak_self()) is not None and not inst.retired:
             inst._location_changed(old, new)
 
     studio_obj._session_changed_slot = _on_session_changed
@@ -188,8 +180,7 @@ def init_studio_window(
     studio_obj.theme_debounce = _single_shot_timer(timer_cls, studio_obj, studio_obj._refresh_theme)
 
     def _on_color_scheme_changed(*args):
-        inst = weak_self()
-        if inst is not None and not inst.retired:
+        if (inst := weak_self()) is not None and not inst.retired:
             inst._schedule_theme(*args)
 
     studio_obj._color_scheme_slot = _on_color_scheme_changed
@@ -237,6 +228,11 @@ def init_studio_window(
         studio_obj.session.initial_recovery = []
     studio_obj.tabs = [{**tab, "id": tab.get("id") or uuid.uuid4().hex} for tab in claimed]
     for tab in studio_obj.tabs:
+        for flag in ("agentCreated", "agentOpened"):
+            if tab.get(flag) is True:
+                tab[flag] = True
+            else:
+                tab.pop(flag, None)
         tab.setdefault("saved_assets", dict(tab.get("assets", {})))
         tab.setdefault("assets_dirty", False)
         tab.setdefault("conflict", False)
@@ -251,7 +247,11 @@ def init_studio_window(
                     if entry["seq"] > studio_obj._agent_edit_seq:
                         studio_obj._agent_edit_seq = entry["seq"]
         tab["agent_edits"] = studio_obj._bound_agent_edits(valid_edits)
-    studio_obj._agent_open_paths.update(str(Path(tab["path"]).resolve()) for tab in studio_obj.tabs if tab.get("path"))
+        if tab.get("path") and (resolved_tab := folder_ops_mod.canonical_path_str(tab["path"])):
+            if tab.get("agentCreated"):
+                studio_obj._agent_owned_files.add(resolved_tab)
+            elif not tab.get("agentOpened"):
+                studio_obj._agent_open_paths.add(resolved_tab)
     with studio_obj.session._rename_state_lock:
         studio_obj.session.drafts[studio_obj.window_id] = [dict(t) for t in studio_obj.tabs]
     studio_obj._startup_placeholder_ids, studio_obj._touched_tab_ids = set(), set()
@@ -289,8 +289,7 @@ def init_studio_window(
         studio_obj.session.startup_entries, studio_obj.session.startup_paths = [], []
         studio_obj.session.startup_folder, studio_obj.session.startup_expanded = "", []
     pending_active_restore = bool(
-        restore_enabled and studio_obj._startup_active
-        and not any(t["id"] == target_active_id for t in studio_obj.tabs)
+        restore_enabled and studio_obj._startup_active and not any(t["id"] == target_active_id for t in studio_obj.tabs)
         and any(folder_ops_mod.same_path(p, studio_obj._startup_active) for p in restore_paths)
     )
     if not pending_active_restore:
@@ -346,9 +345,7 @@ def emit_state(studio_obj, load: bool = True, *, custom_theme_mod=custom_theme) 
         colors = _call_method(studio_obj, "_colors", lambda s: dict(s._tokens()[1]))
         s = studio_obj.settings
         reading_settings = {key: s[key] for key in _READING_SETTING_KEYS}
-        reading_settings["customStyle"] = custom_theme_mod.reader(
-            studio_obj.session.custom_theme, s["fullTheme" if studio_obj.fullscreen else "theme"], dark, s,
-        )
+        reading_settings["customStyle"] = custom_theme_mod.reader(studio_obj.session.custom_theme, s["fullTheme" if studio_obj.fullscreen else "theme"], dark, s)
         payload = {
             **reading_settings, "readingLocation": studio_obj.session.locations.get(tab["path"]),
             "id": tab["id"], "path": tab["path"] or tab["id"], "portable": bool(tab.get("portable", False)),
@@ -366,8 +363,7 @@ def emit_state(studio_obj, load: bool = True, *, custom_theme_mod=custom_theme) 
         if seeded_find is not None:
             payload["seededFind"] = seeded_find
         payload["editProtocol"] = 1
-        if tab.get("agent_unreviewed"):
-            payload["agentUnreviewed"] = True
+        payload["agentUnreviewed"] = bool(tab.get("agent_unreviewed"))
         edits = tab.get("agent_edits") or []
         last_sent = studio_obj._last_reader_agent_seq.get(tab["id"], 0)
         unseen_edits = [item for item in edits if isinstance(item, dict) and item.get("seq", 0) > last_sent]
@@ -382,10 +378,7 @@ def emit_state(studio_obj, load: bool = True, *, custom_theme_mod=custom_theme) 
         studio_obj._last_reader_text = (tab["id"], tab["content"])
         studio_obj.readerLoad.emit(json.dumps(payload))
 
-def stop_window(
-    studio_obj, *, stopped_watcher=None, shiboken_mod=None,
-    gui_app_cls=QGuiApplication, process_cls=QProcess,
-) -> None:
+def stop_window(studio_obj, *, stopped_watcher=None, shiboken_mod=None, gui_app_cls=QGuiApplication, process_cls=QProcess) -> None:
     if getattr(studio_obj, "retired", False):
         return
     if getattr(studio_obj, "_storage_cancel_event", None) is not None:

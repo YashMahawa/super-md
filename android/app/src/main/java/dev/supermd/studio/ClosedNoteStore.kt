@@ -73,7 +73,19 @@ internal class ClosedNoteStore(
                     writeString(out, note.id); writeString(out, note.name); writeNullable(out, note.uri)
                     writeString(out, note.content); writeString(out, note.saved)
                     writeNullable(out, note.relative); writeNullable(out, note.assetDirectory)
-                    if (note.assetsDirty) out.writeBoolean(true)
+                    val hasAgentState = note.agentStaged || note.agentUnreviewed || note.agentEdits.isNotEmpty()
+                    if (note.assetsDirty || hasAgentState) out.writeBoolean(note.assetsDirty)
+                    if (hasAgentState) {
+                        out.writeBoolean(note.agentStaged)
+                        out.writeBoolean(note.agentUnreviewed)
+                        val boundedEdits = note.agentEdits.takeLast(MAX_AGENT_EDIT_STEPS)
+                        out.writeInt(boundedEdits.size)
+                        for (step in boundedEdits) {
+                            out.writeLong(step.seq)
+                            writeString(out, step.before)
+                            writeString(out, step.after)
+                        }
+                    }
                     out.flush(); raw.fd.sync()
                 }
             }
@@ -91,10 +103,34 @@ internal class ClosedNoteStore(
             val content = readString(input); val saved = readString(input)
             val relative = readNullable(input); val assetDirectory = readNullable(input)
             val assetsDirty = try { input.readBoolean() } catch (_: java.io.EOFException) { false }
+            var agentStaged = false
+            var agentUnreviewed = false
+            var agentEdits: List<AgentEditStep> = emptyList()
+            try {
+                agentStaged = input.readBoolean()
+                agentUnreviewed = input.readBoolean()
+                val editCount = input.readInt()
+                require(editCount in 0..MAX_AGENT_EDIT_STEPS) { "Invalid closed-note agent edit count" }
+                val loadedEdits = ArrayList<AgentEditStep>(editCount)
+                repeat(editCount) {
+                    val seq = input.readLong()
+                    val before = readString(input)
+                    val after = readString(input)
+                    if (seq > 0L && before != after) {
+                        loadedEdits.add(AgentEditStep(seq, before, after))
+                    }
+                }
+                agentEdits = boundAgentEditSteps(loadedEdits)
+            } catch (_: java.io.EOFException) {
+                agentStaged = false
+                agentUnreviewed = false
+                agentEdits = emptyList()
+            }
             val note = Note(
                 id = id, name = name, uri = uri,
                 content = content, saved = saved,
                 relative = relative, assetDirectory = assetDirectory, assetsDirty = assetsDirty,
+                agentStaged = agentStaged, agentUnreviewed = agentUnreviewed, agentEdits = agentEdits,
             )
             require(note.id == reference.id) { "Closed-note snapshot identity mismatch" }
             note

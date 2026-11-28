@@ -1088,6 +1088,230 @@ class AgentStagingAndGraceTest {
         assertFalse(savedActive.agentUnreviewed)
         assertEquals(originalInactiveDisk, provider.readText("folder/Inactive.md"))
     }
+
+    @Test
+    fun dirtyReaderBackedPortableNoteRetainsFlushBarrierNativeSaveSaveAsCloseAndRestoreWithCoauthoring() {
+        val bundlesRoot = File(app.filesDir, "portable-assets").apply { mkdirs() }
+        val baselineDirs = bundlesRoot.listFiles()?.map { it.name }?.toSet().orEmpty()
+        val pngBytes = ByteArray(16_384).also { buf ->
+            val sig = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+            System.arraycopy(sig, 0, buf, 0, sig.size)
+            java.util.Random(4242L).nextBytes(buf)
+            System.arraycopy(sig, 0, buf, 0, sig.size)
+        }
+        val svgBytes = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 60'><text x='8' y='32'>portable-flow</text></svg>"
+            .toByteArray(Charsets.UTF_8)
+        fun asDataUrl(mime: String, raw: ByteArray): String =
+            "data:$mime;base64," + android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP)
+
+        val seedAssets = JSONObject()
+            .put("assets/chart.png", asDataUrl("image/png", pngBytes))
+            .put("assets/flow.svg", asDataUrl("image/svg+xml", svgBytes))
+        val imageRefs = "![Chart](assets/chart.png)\n![Flow](assets/flow.svg)"
+        val initialMd = "# Portable Field Report\n\n$imageRefs\n\nInitial saved observation.\n"
+
+        val smdFile = File(root, "FieldReport.smd")
+        val saveAsFile = File(root, "FieldReportSavedAs.smd")
+        MediaStorage(app).let { seedMedia ->
+            smdFile.outputStream().use { seedMedia.writeFmd(it, initialMd, seedAssets) }
+        }
+
+        val (workspaceKey, model) = newModel()
+        model.reading(autosave = false)
+        val pendingReaderBuffer = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val flushBarrierCalls = AtomicInteger(0)
+        val jsPortableWriteCalls = AtomicInteger(0)
+        model.readerFlushRequester = { activeNoteId ->
+            flushBarrierCalls.incrementAndGet()
+            pendingReaderBuffer.remove(activeNoteId)?.let { flushed ->
+                model.readerEdit(activeNoteId, flushed)
+            }
+            true
+        }
+        model.requestPortableWrite = {
+            jsPortableWriteCalls.incrementAndGet()
+            true
+        }
+
+        try {
+            val smdUri = Uri.fromFile(smdFile)
+            model.open(smdUri)
+            await { model.state.value.tabs.any { it.uri == smdUri.toString() } && model.state.value.active.uri == smdUri.toString() }
+            val noteId = model.state.value.active.id
+            val initialBundleDir = checkNotNull(model.state.value.active.assetDirectory)
+
+            // 1. Dirty reader-backed portable note + AI coauthoring + unpushed live reader tail -> Manual Save.
+            val userDraft1 = "# Portable Field Report\n\n$imageRefs\n\nDirty reader draft #1.\n"
+            val aiDraft1 = "$userDraft1\n## AI Takeaway\n\nCoauthored insight #1.\n"
+            val flushedBeforeSave = "$aiDraft1\nTrailing unpushed reader line.\n"
+            model.readerEdit(noteId, aiDraft1)
+            model.markAgentBannerShown(noteId, userDraft1, aiDraft1)
+            pendingReaderBuffer[noteId] = flushedBeforeSave
+
+            val flushesBeforeSave = flushBarrierCalls.get()
+            model.media.resetPortableCounters()
+            model.saveManual(noteId = noteId)
+            await { !model.state.value.busy && !model.state.value.tabs.single { it.id == noteId }.dirty }
+            assertNull(model.state.value.error)
+            assertTrue("Save must await reader flush barrier", flushBarrierCalls.get() > flushesBeforeSave)
+            assertEquals("Unchanged-asset portable save must use native fast path without JS round-trip", 0, jsPortableWriteCalls.get())
+            assertEquals(0, model.media.portableBase64Decodes.get())
+            assertEquals(0, model.media.portableBase64Encodes.get())
+            assertEquals(0, model.media.portableAssetExtractions.get())
+
+            val afterSave = model.state.value.tabs.single { it.id == noteId }
+            assertEquals(flushedBeforeSave, afterSave.content)
+            assertEquals(flushedBeforeSave, afterSave.saved)
+            assertEquals(initialBundleDir, afterSave.assetDirectory)
+            assertFalse(afterSave.agentStaged)
+            assertFalse(afterSave.agentUnreviewed)
+
+            val verifyMedia = MediaStorage(app)
+            smdFile.inputStream().use(verifyMedia::openFmd).also { opened ->
+                try {
+                    assertEquals(flushedBeforeSave, opened.markdown)
+                    org.junit.Assert.assertArrayEquals(pngBytes, verifyMedia.local("assets/chart.png", opened.directory)!!.readBytes())
+                    org.junit.Assert.assertArrayEquals(svgBytes, verifyMedia.local("assets/flow.svg", opened.directory)!!.readBytes())
+                } finally {
+                    File(bundlesRoot, opened.directory).deleteRecursively()
+                }
+            }
+
+            // 2. Unpushed dirty reader edit + Portable Save As -> flushes reader and uses native unchanged-asset fast path.
+            val flushedForSaveAs = "# Portable Field Report\n\n$imageRefs\n\nSaved-As reader draft.\n"
+            pendingReaderBuffer[noteId] = flushedForSaveAs
+            val flushesBeforeSaveAs = flushBarrierCalls.get()
+            model.media.resetPortableCounters()
+            model.beginSaveAs(noteId)
+            val saveAsUri = Uri.fromFile(saveAsFile)
+            await { flushBarrierCalls.get() > flushesBeforeSaveAs }
+            model.completePortableSaveAs(saveAsUri, noteId)
+            await {
+                !model.state.value.busy &&
+                    model.state.value.tabs.single { it.id == noteId }.uri == saveAsUri.toString() &&
+                    !model.state.value.tabs.single { it.id == noteId }.dirty
+            }
+            assertNull(model.state.value.error)
+            assertEquals("Portable Save As with unchanged local assets must stay on native fast path", 0, jsPortableWriteCalls.get())
+            assertEquals(0, model.media.portableBase64Decodes.get())
+            assertEquals(0, model.media.portableBase64Encodes.get())
+            val saveAsBundleDir = checkNotNull(model.state.value.tabs.single { it.id == noteId }.assetDirectory)
+
+            saveAsFile.inputStream().use(verifyMedia::openFmd).also { opened ->
+                try {
+                    assertEquals(flushedForSaveAs, opened.markdown)
+                    org.junit.Assert.assertArrayEquals(pngBytes, verifyMedia.local("assets/chart.png", opened.directory)!!.readBytes())
+                    org.junit.Assert.assertArrayEquals(svgBytes, verifyMedia.local("assets/flow.svg", opened.directory)!!.readBytes())
+                } finally {
+                    File(bundlesRoot, opened.directory).deleteRecursively()
+                }
+            }
+
+            // 3. Dirty reader draft + reversible AI coauthoring -> Close (discard prompt) -> Cold Session Restore & Live Reopen.
+            val dirtyBeforeClose = "# Portable Field Report\n\n$imageRefs\n\nUnsaved field observation before close.\n"
+            val coauthoredBeforeClose = "$dirtyBeforeClose\n## AI Synthesis\n\nReversible portable coauthoring.\n"
+            model.readerEdit(noteId, dirtyBeforeClose)
+            model.readerEdit(noteId, coauthoredBeforeClose)
+            model.markAgentBannerShown(noteId, dirtyBeforeClose, coauthoredBeforeClose)
+
+            val flushesBeforeClose = flushBarrierCalls.get()
+            model.requestClose(noteId)
+            await { model.state.value.pendingCloseNoteId == noteId }
+            assertTrue("Close prompt must await reader flush barrier", flushBarrierCalls.get() > flushesBeforeClose)
+
+            model.resolveCloseConfirmation("discard")
+            await { model.state.value.tabs.none { it.id == noteId } && model.state.value.closedTabs.any { it.id == noteId } }
+            runWithMainLooper { assertTrue(model.flushRecoveryAndAwait()) }
+
+            // On-disk .smd stays at flushedForSaveAs while bundle directory remains protected for closed-note reopen.
+            assertTrue("Closed portable bundle directory must remain intact for reopen", File(bundlesRoot, saveAsBundleDir).isDirectory)
+            saveAsFile.inputStream().use(verifyMedia::openFmd).also { opened ->
+                try {
+                    assertEquals(flushedForSaveAs, opened.markdown)
+                } finally {
+                    File(bundlesRoot, opened.directory).deleteRecursively()
+                }
+            }
+
+            // 3a. Verify cold session recovery into a fresh StudioViewModel preserves closed dirty portable note + agent coauthoring.
+            val coldModel = StudioViewModel(app, workspaceKey).apply {
+                reading(autosave = false)
+                readerFlushRequester = { true }
+                requestPortableWrite = {
+                    jsPortableWriteCalls.incrementAndGet()
+                    true
+                }
+            }
+            viewModels += ViewModelStore().apply {
+                val put = ViewModelStore::class.java.getDeclaredMethod("put", String::class.java, androidx.lifecycle.ViewModel::class.java)
+                put.isAccessible = true
+                put.invoke(this, "$workspaceKey-cold-portable", coldModel)
+            }
+            await { coldModel.state.value.closedTabs.any { it.id == noteId } }
+            coldModel.reopen()
+            await { coldModel.state.value.tabs.any { it.id == noteId } && coldModel.state.value.activeId == noteId }
+            val coldReopened = coldModel.state.value.tabs.single { it.id == noteId }
+            assertEquals(coauthoredBeforeClose, coldReopened.content)
+            assertEquals(flushedForSaveAs, coldReopened.saved)
+            assertTrue(coldReopened.dirty)
+            assertTrue(coldReopened.portable)
+            assertEquals(saveAsBundleDir, coldReopened.assetDirectory)
+            assertTrue(coldReopened.agentUnreviewed)
+            assertEquals(2, coldReopened.agentEdits.size)
+            assertEquals(dirtyBeforeClose, coldReopened.agentEdits.last().before)
+            assertEquals(coauthoredBeforeClose, coldReopened.agentEdits.last().after)
+            org.junit.Assert.assertArrayEquals(pngBytes, verifyMedia.local("assets/chart.png", coldReopened.assetDirectory!!)!!.readBytes())
+            org.junit.Assert.assertArrayEquals(svgBytes, verifyMedia.local("assets/flow.svg", coldReopened.assetDirectory!!)!!.readBytes())
+
+            // 3b. Reopen in the live model, undo AI coauthoring back to dirtyBeforeClose, then Save-and-Close via native fast path!
+            model.reopen()
+            await { model.state.value.tabs.any { it.id == noteId } && model.state.value.activeId == noteId }
+            val liveReopened = model.state.value.tabs.single { it.id == noteId }
+            assertEquals(coauthoredBeforeClose, liveReopened.content)
+            assertEquals(flushedForSaveAs, liveReopened.saved)
+            assertTrue(liveReopened.dirty)
+            assertTrue(liveReopened.agentUnreviewed)
+            assertEquals(dirtyBeforeClose, liveReopened.agentEdits.last().before)
+
+            // Reader undoes AI patch back to the user's dirty draft, then user chooses Save on close confirmation.
+            model.readerEdit(noteId, dirtyBeforeClose)
+            model.dismissAgentBanner(noteId)
+            model.media.resetPortableCounters()
+            model.requestClose(noteId)
+            await { model.state.value.pendingCloseNoteId == noteId }
+            model.resolveCloseConfirmation("save")
+            await {
+                !model.state.value.busy &&
+                    model.state.value.tabs.none { it.id == noteId } &&
+                    model.state.value.closedTabs.any { it.id == noteId }
+            }
+            assertEquals("Save-and-close after reopen must also use native unchanged-asset fast path", 0, jsPortableWriteCalls.get())
+            assertEquals(0, model.media.portableBase64Decodes.get())
+            assertEquals(0, model.media.portableBase64Encodes.get())
+
+            // Reopening once more yields the clean saved portable note with dirtyBeforeClose and original asset bytes.
+            model.reopen()
+            await { model.state.value.tabs.any { it.id == noteId } }
+            val finalNote = model.state.value.tabs.single { it.id == noteId }
+            assertEquals(dirtyBeforeClose, finalNote.content)
+            assertEquals(dirtyBeforeClose, finalNote.saved)
+            assertFalse(finalNote.dirty)
+            assertFalse(finalNote.agentUnreviewed)
+            saveAsFile.inputStream().use(verifyMedia::openFmd).also { opened ->
+                try {
+                    assertEquals(dirtyBeforeClose, opened.markdown)
+                    org.junit.Assert.assertArrayEquals(pngBytes, verifyMedia.local("assets/chart.png", opened.directory)!!.readBytes())
+                    org.junit.Assert.assertArrayEquals(svgBytes, verifyMedia.local("assets/flow.svg", opened.directory)!!.readBytes())
+                } finally {
+                    File(bundlesRoot, opened.directory).deleteRecursively()
+                }
+            }
+        } finally {
+            bundlesRoot.listFiles().orEmpty()
+                .filter { it.name !in baselineDirs }
+                .forEach { it.deleteRecursively() }
+        }
+    }
 }
 
 private class FakeRelayTransport(private val config: AgentAccessConfig) {

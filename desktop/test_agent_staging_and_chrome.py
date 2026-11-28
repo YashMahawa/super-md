@@ -606,6 +606,172 @@ ApplicationWindow {{
                 if not retired_first:
                     self.dispose(session, studio)
 
+    def test_dirty_portable_note_save_close_and_restore_preserves_assets_and_coauthoring(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = self._canonical_root(tmp)
+            state_dir = root / "state"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            smd_file = root / "PortableField.smd"
+            png_data_url = (
+                "data:image/png;base64,"
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a44kAAAAASUVORK5CYII="
+            )
+            initial_assets = {"assets/pixel.png": png_data_url}
+            disk_initial = "# Portable Field\n\n![Pixel](assets/pixel.png)\n\nCommitted portable text.\n"
+            dirty_draft = "# Portable Field\n\n![Pixel](assets/pixel.png)\n\nUnsaved portable draft.\n"
+            ai_coauthored = (
+                "# Portable Field\n\n![Pixel](assets/pixel.png)\n\nUnsaved portable draft.\n\n"
+                "## AI Portable Section\n\nCoauthored portable note.\n"
+            )
+            studio_module.write_portable(smd_file, disk_initial, initial_assets)
+
+            session, studio = self.make_studio(state_dir)
+            retired_first = False
+            try:
+                studio.settings["autosave"] = False
+                opened_content, opened_assets, is_portable = studio_module.open_note(smd_file)
+                self.assertTrue(is_portable)
+                portable_tab = studio._note(
+                    "PortableField.smd",
+                    opened_content,
+                    str(smd_file),
+                    saved=opened_content,
+                    assets=opened_assets,
+                    portable=True,
+                )
+                studio.tabs = [portable_tab]
+                studio.active = portable_tab["id"]
+
+                reader_loads: list[dict] = []
+                studio.readerLoad.connect(lambda payload: reader_loads.append(json.loads(payload)))
+                studio.post("p-ready-1", "reader_ready", "{}")
+                self.assertTrue(reader_loads)
+                self.assertTrue(reader_loads[-1]["portable"])
+                reader_loads.clear()
+
+                # 1. Dirty reader draft + active-tab AI coauthoring on the portable note.
+                studio.post(
+                    "p-edit-1",
+                    "document_changed",
+                    json.dumps({"id": portable_tab["id"], "content": dirty_draft}),
+                )
+                studio.post(
+                    "p-edit-2",
+                    "document_changed",
+                    json.dumps({"id": portable_tab["id"], "content": ai_coauthored}),
+                )
+                studio.post(
+                    "p-banner-1",
+                    "agent_banner_shown",
+                    json.dumps({
+                        "id": portable_tab["id"],
+                        "before": dirty_draft,
+                        "after": ai_coauthored,
+                    }),
+                )
+                self.assertTrue(studio._is_dirty(portable_tab))
+                self.assertTrue(portable_tab["agent_unreviewed"])
+                self.assertEqual(len(portable_tab["agent_edits"]), 1)
+
+                # 2. Close dirty portable tab (prompts -> discard), verifying disk .smd stays untouched.
+                studio.closeTab(portable_tab["id"])
+                self.assertEqual(studio.pending_close, portable_tab["id"])
+                studio.resolveClose("discard")
+                close_deadline = time.monotonic() + 3.0
+                while time.monotonic() < close_deadline and (
+                    any(t["id"] == portable_tab["id"] for t in studio.tabs)
+                    or not studio.closed_tabs
+                ):
+                    self.app.processEvents()
+                    time.sleep(0.01)
+                self.assertFalse(any(t["id"] == portable_tab["id"] for t in studio.tabs))
+                self.assertEqual(studio.closed_tabs[0]["id"], portable_tab["id"])
+                disk_md, disk_assets, _ = studio_module.open_note(smd_file)
+                self.assertEqual(disk_md, disk_initial)
+                self.assertEqual(disk_assets, initial_assets)
+
+                # 3. Reopen closed dirty portable note -> restores embedded assets, dirty content, and reversible coauthoring.
+                reader_loads.clear()
+                studio.reopenTab()
+                reopen_deadline = time.monotonic() + 3.0
+                while time.monotonic() < reopen_deadline and not any(
+                    t["id"] == portable_tab["id"] for t in studio.tabs
+                ):
+                    self.app.processEvents()
+                    time.sleep(0.01)
+                reopened_tab = next(t for t in studio.tabs if t["id"] == portable_tab["id"])
+                self.assertTrue(reopened_tab["portable"])
+                self.assertEqual(reopened_tab["content"], ai_coauthored)
+                self.assertEqual(reopened_tab["saved"], disk_initial)
+                self.assertEqual(reopened_tab["assets"], initial_assets)
+                self.assertTrue(studio._is_dirty(reopened_tab))
+                self.assertTrue(reopened_tab["agent_unreviewed"])
+                self.assertEqual(len(reopened_tab["agent_edits"]), 1)
+
+                reopen_load = next(item for item in reader_loads if item.get("id") == portable_tab["id"])
+                self.assertTrue(reopen_load["portable"])
+                self.assertTrue(reopen_load["agentUnreviewed"])
+                self.assertEqual(len(reopen_load["pendingAgentEdits"]), 1)
+                self.assertEqual(reopen_load["pendingAgentEdits"][0]["before"], dirty_draft)
+
+                # 4. Reader undoes AI edit back to dirty_draft, then saves portable .smd natively and clears banner!
+                studio.post(
+                    "p-undo-1",
+                    "document_changed",
+                    json.dumps({"id": reopened_tab["id"], "content": dirty_draft}),
+                )
+                reader_loads.clear()
+                studio.post(
+                    "p-save-1",
+                    "export_fmd_native",
+                    json.dumps({
+                        "id": reopened_tab["id"],
+                        "save": True,
+                        "content": dirty_draft,
+                        "originalContent": dirty_draft,
+                        "assets": initial_assets,
+                    }),
+                )
+                save_deadline = time.monotonic() + 3.0
+                while time.monotonic() < save_deadline and studio._is_dirty(reopened_tab):
+                    self.app.processEvents()
+                    time.sleep(0.01)
+                self.assertFalse(studio._is_dirty(reopened_tab))
+                self.assertFalse(reopened_tab["agent_unreviewed"])
+                self.assertTrue(any(item.get("id") == reopened_tab["id"] and item.get("agentUnreviewed") is False for item in reader_loads))
+
+                saved_md, saved_assets, saved_portable = studio_module.open_note(smd_file)
+                self.assertTrue(saved_portable)
+                self.assertEqual(saved_md, dirty_draft)
+                self.assertEqual(saved_assets, initial_assets)
+
+                # 5. Retire and restore cold session to verify saved portable note reloads cleanly.
+                self.dispose(session, studio)
+                retired_first = True
+                restored_session, restored_studio = self.make_studio(state_dir)
+                try:
+                    restore_deadline = time.monotonic() + 3.0
+                    while time.monotonic() < restore_deadline and not any(
+                        t.get("path") and studio_module.folder_ops.same_path(t["path"], str(smd_file))
+                        for t in restored_studio.tabs
+                    ):
+                        self.app.processEvents()
+                        time.sleep(0.01)
+                    restored_tab = next(
+                        t for t in restored_studio.tabs
+                        if t.get("path") and studio_module.folder_ops.same_path(t["path"], str(smd_file))
+                    )
+                    self.assertTrue(restored_tab["portable"])
+                    self.assertEqual(restored_tab["content"], dirty_draft)
+                    self.assertEqual(restored_tab["assets"], initial_assets)
+                    self.assertFalse(restored_studio._is_dirty(restored_tab))
+                    self.assertFalse(restored_tab["agent_unreviewed"])
+                finally:
+                    self.dispose(restored_session, restored_studio)
+            finally:
+                if not retired_first:
+                    self.dispose(session, studio)
+
 
 if __name__ == "__main__":
     unittest.main()

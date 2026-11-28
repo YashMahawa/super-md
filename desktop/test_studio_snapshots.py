@@ -138,9 +138,9 @@ class StudioSnapshotsTests(unittest.TestCase):
             self.assertFalse("content" in loads[-1] or "pendingAgentEdits" in loads[-1])
 
             tab["agent_edits"].append({"seq": 2, "before": "# Initial\n\nBody", "after": "# Initial\n\nRevised"})
-            tab["content"] = "# Initial\n\nRevised"
+            tab["content"], tab["agent_unreviewed"] = "# Initial\n\nRevised", False
             win._emit(True)
-            self.assertEqual((loads[-1]["content"], [e["seq"] for e in loads[-1]["pendingAgentEdits"]]), ("# Initial\n\nRevised", [2]))
+            self.assertEqual((loads[-1]["content"], loads[-1]["agentUnreviewed"], [e["seq"] for e in loads[-1]["pendingAgentEdits"]]), ("# Initial\n\nRevised", False, [2]))
         finally:
             self._dispose(session, win)
 
@@ -225,6 +225,14 @@ class StudioSnapshotsTests(unittest.TestCase):
             created_timers, created_watchers, deleted_watchers, py_jobs, preview_events = [], [], [], [], []
             base_session = Session(True, data=fake_root / "data")
             base_session.settings.update(welcomed=True, autosave=False, theme="dark")
+            owned_note, auto_note, user_note = fake_root / "owned.md", fake_root / "auto.md", fake_root / "user.md"
+            for note_path in (owned_note, auto_note, user_note):
+                note_path.write_text("# Note\n", encoding="utf-8")
+            base_session.initial_recovery = [
+                {"id": "r1", "name": "owned.md", "path": str(owned_note), "content": "# Note\n", "saved": "# Note\n", "portable": False, "agentCreated": True, "agentOpened": "yes"},
+                {"id": "r2", "name": "auto.md", "path": str(auto_note), "content": "# Note\n", "saved": "# Note\n", "portable": False, "agentCreated": False, "agentOpened": True},
+                {"id": "r3", "name": "user.md", "path": str(user_note), "content": "# Note\n", "saved": "# Note\n", "portable": False, "agentOpened": 0},
+            ]
 
             class ProxyTimer(QTimer):
                 def __init__(self, *args):
@@ -281,6 +289,8 @@ class StudioSnapshotsTests(unittest.TestCase):
                 try:
                     win = QuietStudio(True)
                     self.assertEqual((win._brand_svg, session_mock.call_count, palette_mock.call_count), ("<svg id='patched'/>", 1, 1))
+                    self.assertEqual((win.tabs[0].get("agentCreated"), "agentOpened" in win.tabs[0], "agentCreated" in win.tabs[1], win.tabs[1].get("agentOpened"), "agentOpened" in win.tabs[2]), (True, False, False, True, False))
+                    self.assertEqual((win._agent_owned_files, win._agent_open_paths), ({studio.folder_ops.canonical_path_str(owned_note)}, {studio.folder_ops.canonical_path_str(user_note)}))
                     self.assertEqual((win.system_mode, win.system_colors, len(created_watchers), len(py_jobs)), ("dark", {"primary": "#123456"}, 3, 1))
                     self.assertGreaterEqual(len(created_timers), 9)
                     loads = []
