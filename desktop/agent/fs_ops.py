@@ -177,7 +177,7 @@ def _atomic_replace(path: Path, data: bytes) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        if _symlink_component(path) is not None:
+        if _agent_documents._symlink_component(path) is not None:
             raise AgentDocumentError("Refusing to replace a symlink path")
         os.replace(temporary, path)
     finally:
@@ -199,7 +199,7 @@ def _create_once(path: Path, data: bytes) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        if _symlink_component(path) is not None:
+        if _agent_documents._symlink_component(path) is not None:
             raise AgentDocumentError("Refusing to create through a symlink path")
         os.link(temporary, path)
     finally:
@@ -246,10 +246,10 @@ def _resolve_asset_id(assets: dict[str, str], asset_id: str) -> str:
     return matches[0]
 
 
-_PEER_MODULE = (
-    "agent.fs_ops"
-    if __name__ == "desktop.agent.fs_ops"
-    else ("desktop.agent.fs_ops" if __name__ == "agent.fs_ops" else None)
-)
+_PEER_MODULE = "agent.fs_ops" if __name__ == "desktop.agent.fs_ops" else ("desktop.agent.fs_ops" if __name__ == "agent.fs_ops" else None)
 if _PEER_MODULE and _PEER_MODULE in sys.modules:
     sys.modules[__name__] = sys.modules[_PEER_MODULE]
+elif "." in (__package__ or ""):
+    from .. import agent_documents as _agent_documents
+else:
+    import agent_documents as _agent_documents

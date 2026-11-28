@@ -1,6 +1,7 @@
 """Compatibility facade for Qt-free desktop.agent store, patch, and source modules."""
 from __future__ import annotations
 
+import os  # noqa: F401
 import sys
 
 if __package__:
@@ -20,7 +21,7 @@ apply_patch_operations = patches.apply_patch_operations
 apply_patch_operations_detailed = patches.apply_patch_operations_detailed
 normalize_fence_language, diagram_spans = source_ops.normalize_fence_language, source_ops.diagram_spans
 outline_source, read_source = source_ops.outline_source, source_ops.read_source
-resolve_heading, search_source, section_source = source_ops.resolve_heading, source_ops.search_source, source_ops.section_source
+resolve_heading, search_source = source_ops.resolve_heading, source_ops.search_source
 _HEADING, _FENCE, _BRACED_FENCE_HEAD = source_ops._HEADING, source_ops._FENCE, source_ops._BRACED_FENCE_HEAD
 _SVG_FENCE_LANGUAGES, _DIAGRAM_FENCE_LANGUAGES = source_ops._SVG_FENCE_LANGUAGES, source_ops._DIAGRAM_FENCE_LANGUAGES
 _INLINE_SVG_OPEN, _INLINE_SVG_CLOSE = source_ops._INLINE_SVG_OPEN, source_ops._INLINE_SVG_CLOSE
@@ -41,7 +42,7 @@ __all__ = [
     "MAX_SEARCH_RESULTS", "AgentDocumentError", "DocumentStore", "RevisionConflict",
     "apply_patch_operations", "apply_patch_operations_detailed", "diagram_spans", "digest_bytes",
     "normalize_fence_language", "outline_source", "read_source", "resolve_heading",
-    "search_source", "section_source", "validate_patch_operations",
+    "search_source", "validate_patch_operations",
 ]
 
 _PEER_MODULE = (

@@ -87,7 +87,7 @@ class DocumentStore:
             if (len(raw_candidate.parts) >= len(root.parts) and raw_candidate.parts[:len(root.parts)] == root.parts
                     and any(part not in (".", "..") and part.startswith(".") for part in raw_candidate.parts[len(root.parts):])):
                 raise AgentDocumentError("Hidden files and directories are not allowed")
-            linked = fs_ops._symlink_component(absolute)
+            linked = _agent_documents._symlink_component(absolute)
             if linked is not None:
                 raise AgentDocumentError(f"Symlink paths are not allowed: {linked}")
             if any(part.startswith(".") for part in absolute.relative_to(root).parts):
@@ -234,26 +234,23 @@ class DocumentStore:
                     stat_key=new_stat, path_str=str(path), text=text, assets=dict(assets), portable=portable,
                     revision=revision, raw_size=len(data), decoded_bytes=decoded_bytes, decoded_assets=decoded_map))
 
-    def _write_checked(self, path: Path, entry: fs_ops._CachedEnvelope, *, text: str, assets: dict[str, str],
-                       portable: bool, expected_revision: str, conflict_msg: str,
-                       extra_asset: tuple[str, str, bytes, str | None] | None = None) -> tuple[bytes, str, str | None]:
-        data = fs_ops._serialize(path, text, assets, portable=portable)
+    def _commit_write(self, path: Path, entry: fs_ops._CachedEnvelope, *, expected_revision: str,
+                      text: str, assets: dict[str, str], portable: bool, data: bytes,
+                      conflict_message: str,
+                      decoded_asset: tuple[str, tuple[str, bytes, str]] | None = None) -> str:
         if _agent_documents.digest_bytes(self._read_raw(path)) != expected_revision:
             with self._cache_lock:
                 self._invalidate_path_locked(path, entry.stat_key)
-            raise RevisionConflict(conflict_msg)
-        extra_sha: str | None = None
+            raise RevisionConflict(conflict_message)
+        _agent_documents._atomic_replace(path, data)
         with self._cache_lock:
             prior_decoded = dict(entry.decoded_assets)
-        if extra_asset is not None:
-            asset_key, mime, raw_asset, given_sha = extra_asset
-            extra_sha = _agent_documents.digest_bytes(raw_asset) if given_sha is None else given_sha
-            prior_decoded[asset_key] = (mime, raw_asset, extra_sha)
-        fs_ops._atomic_replace(path, data)
+        if decoded_asset is not None:
+            prior_decoded[decoded_asset[0]] = decoded_asset[1]
         new_revision = _agent_documents.digest_bytes(data)
         self._record_written_snapshot(path, old_stat=entry.stat_key, text=text, assets=assets,
                                       portable=portable, data=data, revision=new_revision, prior_decoded=prior_decoded)
-        return data, new_revision, extra_sha
+        return new_revision
 
     def _read_image_input(self, asset_path_value: str, *, size_label: str, type_label: str) -> tuple[Path, bytes, str, str]:
         asset_path = self.resolve(asset_path_value)
@@ -308,14 +305,8 @@ class DocumentStore:
         with fs_ops._path_lock(path):
             entry = self._load_entry(path)
             assets = self._entry_asset_metadata(entry, limit=40)
-        parse_fm = getattr(frontmatter, "parse_frontmatter", None)
-        if parse_fm is not None:
-            fm_end, props = parse_fm(entry.text)
-            outline = (source_ops.outline_source(entry.text, _fm_end=fm_end)
-                       if "_fm_end" in source_ops.outline_source.__code__.co_varnames
-                       else source_ops.outline_source(frontmatter.mask_frontmatter(entry.text) if fm_end else entry.text))
-        else:
-            props, outline = None, source_ops.outline_source(entry.text)
+        fm_end, props = frontmatter.parse_frontmatter(entry.text)
+        outline = source_ops.outline_source(entry.text, _fm_end=fm_end)
         result = {
             "path": self.display_path(path), "format": "smd" if entry.portable or path.suffix.lower() == ".smd" else "markdown",
             "portable": entry.portable, "revision": entry.revision, "sha256": entry.revision, "bytes": entry.raw_size,
@@ -359,7 +350,7 @@ class DocumentStore:
         if path.exists():
             raise RevisionConflict("A file already exists at this path; creation never overwrites")
         portable = path.suffix.lower() == ".smd"
-        data = fs_ops._serialize(path, content, {}, portable=portable)
+        data = _agent_documents._serialize(path, content, {}, portable=portable)
         revision = _agent_documents.digest_bytes(data)
         with fs_ops._path_lock(path):
             if path.exists():
@@ -382,9 +373,10 @@ class DocumentStore:
             edited, operation_results = patches.apply_patch_operations_detailed(entry.text, operations, _validated=True)
             if len(edited.encode("utf-8")) > patches.MAX_AGENT_NOTE_BYTES:
                 raise AgentDocumentError("Edited Markdown exceeds the 20 MB limit")
-            data, new_revision, _ = self._write_checked(
-                path, entry, text=edited, assets=entry.assets, portable=entry.portable, expected_revision=expected_revision,
-                conflict_msg="Document changed during the edit; no changes were saved")
+            data = _agent_documents._serialize(path, edited, entry.assets, portable=entry.portable)
+            new_revision = self._commit_write(
+                path, entry, expected_revision=expected_revision, text=edited, assets=entry.assets,
+                portable=entry.portable, data=data, conflict_message="Document changed during the edit; no changes were saved")
         return {"path": self.display_path(path), "previous_revision": actual, "revision": new_revision, "sha256": new_revision,
                 "bytes": len(data), "characters": len(edited), "operations": len(operations), "applied": len(operation_results),
                 "operation_results": operation_results, "saved": True}
@@ -432,10 +424,12 @@ class DocumentStore:
                 raise AgentDocumentError("Attach is for portable .smd notes; create/copy as .smd to keep assets self-contained")
             if asset_key in entry.assets:
                 raise AgentDocumentError(f"An asset named {asset_key} already exists; choose another name")
-            _, new_revision, _ = self._write_checked(
-                path, entry, text=entry.text, assets={**entry.assets, asset_key: data_url}, portable=True,
-                expected_revision=expected_revision, conflict_msg="Document changed during the edit; no changes were saved",
-                extra_asset=(asset_key, mime, raw_asset, asset_sha))
+            updated = {**entry.assets, asset_key: data_url}
+            data = _agent_documents._serialize(path, entry.text, updated, portable=True)
+            new_revision = self._commit_write(
+                path, entry, expected_revision=expected_revision, text=entry.text, assets=updated, portable=True,
+                data=data, conflict_message="Document changed during the edit; no changes were saved",
+                decoded_asset=(asset_key, (mime, raw_asset, asset_sha)))
         return {"path": self.display_path(path), "asset": fs_ops._asset_record(asset_key, mime, len(raw_asset), asset_sha),
                 "previous_revision": expected_revision, "revision": new_revision, "saved": True}
 
@@ -466,10 +460,13 @@ class DocumentStore:
                         "previous_revision": revision, "revision": revision, "saved": False, "changed": False}
             new_url = f"data:{mime};base64," + documents.encode_base64_chunked(raw_asset)
             documents._cache_validated_asset(new_url, mime, len(raw_asset))
-            _, new_revision, new_sha = self._write_checked(
-                path, entry, text=entry.text, assets={**entry.assets, asset_name: new_url}, portable=True,
-                expected_revision=expected_revision, conflict_msg="Document changed during replacement; no changes were saved",
-                extra_asset=(asset_name, mime, raw_asset, None))
+            updated = {**entry.assets, asset_name: new_url}
+            data = _agent_documents._serialize(path, entry.text, updated, portable=True)
+            new_sha = _agent_documents.digest_bytes(raw_asset)
+            new_revision = self._commit_write(
+                path, entry, expected_revision=expected_revision, text=entry.text, assets=updated, portable=True,
+                data=data, conflict_message="Document changed during replacement; no changes were saved",
+                decoded_asset=(asset_name, (mime, raw_asset, new_sha)))
         return {"path": self.display_path(path), "asset": fs_ops._asset_record(asset_name, mime, len(raw_asset), new_sha),
                 "previous_revision": revision, "revision": new_revision, "saved": True, "changed": True}
 
