@@ -598,6 +598,42 @@ test("plot pinch and trackpad zoom are independent of document text and export t
   await expect(plots.nth(1)).toHaveAttribute("data-plot-zoom","1.8");
 });
 
+test("Live prose opens at the clicked caret without expanding a one-line paragraph", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.SuperMD = { post: id => queueMicrotask(() => window.supermdReply?.(id, true, null)) };
+  });
+  await page.goto("/android-reader.html");
+  await page.waitForFunction(() => !!window.supermdLoad);
+  await page.evaluate(() => window.supermdLoad?.({
+    id: "inline-prose", path: null, mode: "live", dark: false, colors: {},
+    content: "The first paragraph.\n\nThe next paragraph stays put.", font: "Manrope", size: 18, zoom: 100,
+    restorePosition: false,
+  }));
+  const paragraph = page.getByText("The first paragraph.", {exact: true});
+  const next = page.getByText("The next paragraph stays put.", {exact: true});
+  const before = (await next.boundingBox())!.y;
+  const position = await paragraph.evaluate(el => {
+    const range = document.createRange();
+    range.setStart(el.firstChild!, 0);
+    range.setEnd(el.firstChild!, 9);
+    const bounds = range.getBoundingClientRect();
+    const block = el.getBoundingClientRect();
+    return {x: bounds.right - block.left - 0.25, y: bounds.top - block.top + bounds.height / 2};
+  });
+  await paragraph.click({position});
+  const editor = page.getByRole("textbox", {name: "Edit Markdown block"});
+  await expect(editor).toBeFocused();
+  const metrics = await editor.evaluate(el => ({
+    height: el.getBoundingClientRect().height,
+    caret: (el as HTMLTextAreaElement).selectionStart,
+  }));
+  expect(metrics.caret).toBe(9);
+  expect(metrics.height).toBeLessThan(45);
+  expect(Math.abs((await next.boundingBox())!.y - before)).toBeLessThan(3);
+  await page.keyboard.type("new ");
+  await expect(editor).toHaveValue("The firstnew  paragraph.");
+});
+
 test("click-to-edit, media drops, titled links and portable source work together", async ({ page }) => {
   const calls: Array<{ command: string; args: any }> = []; const assets = new Map<string, string>(); let sequence = 0;
   await page.exposeFunction("bridgePost", (id: string, command: string, raw: string) => {
@@ -612,8 +648,8 @@ test("click-to-edit, media drops, titled links and portable source work together
   await page.goto("/android-reader.html");
   await page.evaluate(() => window.supermdLoad?.({ id: "media-note", content: '# Study notes\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><circle cx="50" cy="25" r="20" fill="blue"/></svg>\n```', path: "media-note", mode: "live", dark: false, fullscreen: false, colors: {}, font: "sans", size: 17, zoom: 100 }));
   await expect(page.locator(".live-edit-button")).toHaveCount(0); await expect(page.locator(".svg-diagram")).toBeVisible();
-  await page.getByRole("heading", { name: "Study notes" }).click(); await expect(page.getByRole("textbox", { name: "Edit Markdown block" })).toHaveCount(0);
-  await page.getByRole("heading", { name: "Study notes" }).dblclick(); await expect(page.getByRole("textbox", { name: "Edit Markdown block" })).toContainText("# Study notes");
+  await page.getByRole("heading", { name: "Study notes" }).click({position:{x:30,y:16}});
+  await expect(page.getByRole("textbox", { name: "Edit Markdown block" })).toContainText("# Study notes");
   await page.evaluate(() => { const editor = document.querySelector("textarea")!; editor.focus(); editor.setSelectionRange(2, 13); const clipboard = new DataTransfer(); clipboard.setData("text/plain", "https://youtu.be/dQw4w9WgXcQ"); editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true })); });
   await expect(page.getByRole("dialog", { name: "Insert image or link" })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Edit Markdown block" })).toHaveValue("# [Study notes](https://youtu.be/dQw4w9WgXcQ)");

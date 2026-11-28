@@ -7,13 +7,13 @@ export const fullscreenInteractiveSelector='a,button,input,select,textarea,summa
 
 export interface LiveBlockShellProps {
   windowed:boolean;estimate:number;text:string;headings:WindowHeading[];
-  start:number;end:number;blockIndex:number;active:boolean;protectedHint:boolean;
+  start:number;end:number;blockIndex:number;active:boolean;protectedHint:boolean;prose:boolean;
   onOpen:(element:HTMLElement,start:number,end:number,protectedHint:boolean,caretRange?:Range|null)=>void;
   editor:ReactNode;
   children:ReactNode;
 }
 
-export function LiveBlockShell({windowed,estimate,text,headings,start,end,blockIndex,active,protectedHint,onOpen,editor,children}:LiveBlockShellProps){
+export function LiveBlockShell({windowed,estimate,text,headings,start,end,blockIndex,active,protectedHint,prose,onOpen,editor,children}:LiveBlockShellProps){
   const [hovered,setHovered]=useState(false);
   const [focused,setFocused]=useState(false);
   const [tapped,setTapped]=useState(false);
@@ -38,15 +38,15 @@ export function LiveBlockShell({windowed,estimate,text,headings,start,end,blockI
     document.addEventListener('pointerdown',clearOutside,true);
     return()=>document.removeEventListener('pointerdown',clearOutside,true);
   },[tapped]);
-  const revealed=!active&&(hovered||focused||tapped);
+  const revealed=!active&&((!prose&&hovered)||focused||tapped);
   return <WindowedBlock blockRef={blockElRef} enabled={windowed&&!active} estimate={estimate} text={text} headings={headings} className="live-block" data-source-start={start} data-source-end={end} tabIndex={0} role="group" aria-label={`Editable block ${blockIndex+1}`}
-    onPointerEnter={event=>{blockElRef.current=event.currentTarget;if(event.pointerType==='mouse'&&event.buttons===0&&!document.querySelector('.is-panning'))setHovered(true);}}
+    onPointerEnter={event=>{blockElRef.current=event.currentTarget;if(!prose&&event.pointerType==='mouse'&&event.buttons===0&&!document.querySelector('.is-panning'))setHovered(true);}}
     onPointerMove={event=>{
       blockElRef.current=event.currentTarget;
       if(tapStartRef.current?.id===event.pointerId&&Math.hypot(event.clientX-tapStartRef.current.x,event.clientY-tapStartRef.current.y)>8)tapStartRef.current.moved=true;
-      if(event.pointerType==='mouse'&&event.buttons===0&&!hovered&&!document.querySelector('.is-panning'))setHovered(true);
+      if(!prose&&event.pointerType==='mouse'&&event.buttons===0&&!hovered&&!document.querySelector('.is-panning'))setHovered(true);
     }}
-    onPointerLeave={event=>{pressingRef.current=false;if(event.pointerType==='mouse')setHovered(false);}}
+    onPointerLeave={event=>{pressingRef.current=false;if(hovered)setHovered(false);}}
     onPointerDown={event=>{
       blockElRef.current=event.currentTarget;
       pressingRef.current=true;
@@ -67,6 +67,18 @@ export function LiveBlockShell({windowed,estimate,text,headings,start,end,blockI
     onPointerCancel={()=>{pressingRef.current=false;tapStartRef.current=null;}}
     onFocus={event=>{blockElRef.current=event.currentTarget;if(!pressingRef.current)setFocused(true);}}
     onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setFocused(false);}}
+    onClick={event=>{
+      if(active||!prose||event.detail!==1||event.button!==0||event.shiftKey||event.ctrlKey||event.metaKey||event.altKey)return;
+      if(event.defaultPrevented||document.documentElement.dataset.fullscreen==='true'||window.getSelection()?.toString())return;
+      if(document.querySelector('.is-panning'))return;
+      const caret=resolveDoubleClickCaretRange(event.currentTarget,event.target,event.clientX,event.clientY);
+      if(!caret)return;
+      // A click in the blank part of the row still belongs to the page.
+      // Double-click or keyboard editing can open the entire row.
+      const bounds=caret.getBoundingClientRect?.();
+      if(bounds?.height&&(Math.abs(event.clientX-bounds.left)>16||event.clientY<bounds.top-2||event.clientY>bounds.bottom+2))return;
+      onOpen(event.currentTarget,start,end,protectedHint,caret);
+    }}
     onDoubleClick={event=>{
       if(active||(event.target as Element).closest('a,button,input,select,textarea'))return;
       const caretRange=!protectedHint&&(event.detail>0||event.clientX!==0||event.clientY!==0)

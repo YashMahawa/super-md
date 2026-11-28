@@ -1,6 +1,7 @@
 import {createContext,Fragment,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ClipboardEvent as ReactClipboardEvent,type DragEvent,type RefObject} from 'react';
 import MarkdownPreview from './MarkdownPreview';
 import type {RenderedMarkdownBlock} from './CachedMarkdown';
+import type {Element as HastElement} from 'hast';
 import WritingSuggestions from './WritingSuggestions';
 import {analyzeDocument,type SourceBlock,type SourceDocumentAnalysis} from '../documentAnalysis';
 import {selectedMarkdown,setSelectedMarkdownDrag} from '../copySource';
@@ -61,13 +62,15 @@ interface ActiveDraftContextValue {
 
 const ActiveDraftContext=createContext<ActiveDraftContextValue|null>(null);
 
-function ActiveBlockEditor(){
+type EditAppearance = 'source' | 'prose' | 'h1' | 'h2' | 'h3';
+
+function ActiveBlockEditor({appearance='prose'}:{appearance?:EditAppearance}){
   const draft=useContext(ActiveDraftContext);
   if(!draft)return null;
-  return <ActiveBlockEditorInner key={draft.session} draft={draft}/>;
+  return <ActiveBlockEditorInner key={draft.session} draft={draft} appearance={appearance}/>;
 }
 
-function ActiveBlockEditorInner({draft}:{draft:ActiveDraftContextValue}){
+function ActiveBlockEditorInner({draft,appearance}:{draft:ActiveDraftContextValue;appearance:EditAppearance}){
   const {session,editorRef,sourceStart,text,caret,spellCheck,grammarCheck,onSuggestionChange,onSuggestionAction}=draft;
   const areaRef=useRef<HTMLTextAreaElement|null>(null);
   const draftRef=useRef(draft);
@@ -83,7 +86,6 @@ function ActiveBlockEditorInner({draft}:{draft:ActiveDraftContextValue}){
       area.setAttribute('aria-label','Edit Markdown block');
       area.defaultValue=initial.text;
       area.value=initial.text;
-      area.style.height=`${Math.max(120,initial.text.split('\n').length*27+32)}px`;
       areaRef.current=area;
     }
     return area;
@@ -159,11 +161,13 @@ function ActiveBlockEditorInner({draft}:{draft:ActiveDraftContextValue}){
     const nextStart=String(sourceStart);
     if(area.getAttribute('data-source-start')!==nextStart)area.setAttribute('data-source-start',nextStart);
     if(area.value!==text)area.value=text;
-    const nextHeight=`${Math.max(120,text.split('\n').length*27+32)}px`;
-    if(area.style.height!==nextHeight)area.style.height=nextHeight;
+    if(!globalThis.CSS?.supports?.('field-sizing','content')){
+      area.style.height='auto';
+      area.style.height=`${area.scrollHeight}px`;
+    }
   },[editorRef,sourceStart,text]);
   return (
-    <div ref={setHostRef} className="live-active-block">
+    <div ref={setHostRef} className="live-active-block" data-appearance={appearance}>
       <WritingSuggestions text={text} caret={caret} spellCheck={spellCheck} grammarCheck={grammarCheck} onChange={onSuggestionChange} onAction={onSuggestionAction}/>
     </div>
   );
@@ -705,9 +709,15 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
     const insertedBelow=!!editing&&editing.insertAfter===block.start;
     const blockKey=blockKeys.get(block.start)??`block-${entry.key}`;
     const protectedHint=protectedSpans.some(([s,e])=>s>=start&&e<=end);
+    const el:HastElement|null=entry.node.type==='element'?entry.node:null;
+    const tag=el?.tagName??'';
+    const standaloneControl=el?.tagName==='p'&&el.children.every(child=>
+      (child.type==='text'&&!child.value.trim())||(child.type==='element'&&(child.tagName==='a'||child.tagName==='img')));
+    const prose=!protectedHint&&!standaloneControl&&['p','h1','h2','h3','h4','h5','h6','ul','ol'].includes(tag);
+    const appearance:EditAppearance=tag==='h1'||tag==='h2'||tag==='h3'?tag:prose?'prose':'source';
     return (
       <Fragment key={blockKey}>
-        <LiveBlockShell windowed={entry.windowed} estimate={entry.estimate} text={entry.text} headings={entry.headings} start={start} end={end} blockIndex={low} active={active} protectedHint={protectedHint} onOpen={openRenderedBlock} editor={<ActiveBlockEditor/>}>
+        <LiveBlockShell windowed={entry.windowed} estimate={entry.estimate} text={entry.text} headings={entry.headings} start={start} end={end} blockIndex={low} active={active} protectedHint={protectedHint} prose={prose} onOpen={openRenderedBlock} editor={<ActiveBlockEditor appearance={appearance}/>}>
           {entry.content}
         </LiveBlockShell>
         {insertedBelow&&<section className="live-block" role="group" aria-label="New Markdown block"><ActiveBlockEditor/></section>}

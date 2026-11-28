@@ -52,7 +52,7 @@
 .android-reading .live-document { width:100%; max-width:none; padding:24px 0 40vh; }
 .android-reading .live-document[data-typewriter="true"] { padding-top:var(--live-typewriter-pad,45vh); padding-bottom:var(--live-typewriter-pad,45vh); }
 .android-reading .document-page .live-document > .markdown-body { padding:0; }
-.android-reading .live-block .markdown-body, .android-reading .live-active-block textarea { font-size:var(--reader-size); }
+.android-reading .live-block .markdown-body { font-size:var(--reader-size); }
 .android-reading .live-block .markdown-body { width: 100%; max-width: none; padding: 0; }
 .android-reading .markdown-body h1 { font-size: 2em; }
 .android-reading .markdown-body h2 { font-size: 1.5em; }

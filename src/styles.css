@@ -249,8 +249,23 @@ smd-expressive-button.primary-action { display: block; width: 100%; margin-top: 
 .live-block-edit:hover { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .live-block-edit:active { transform: scale(calc(.96 / var(--document-scale, 1))); }
 @media (pointer: coarse) { .live-block-edit { min-height: 34px; padding: 6px 13px; font-size: 13px; } }
-.live-active-block { margin: 0 0 16px; padding: 8px; border: 1px solid color-mix(in srgb, var(--primary) 55%, var(--outline)); border-radius: 14px; background: var(--surface-low); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 10%, transparent); }
-.live-active-block textarea { display: block; width: 100%; min-height: 120px; max-height: min(55dvh, 480px); resize: vertical; padding: 10px 12px; border: 0; outline: none; background: transparent; color: var(--text); font: calc(var(--editor-size) * var(--workspace-scale, 1))/var(--editor-leading) var(--mono); overflow: auto; overscroll-behavior: contain; touch-action: pan-y; }
+/* The editing surface follows the text flow, including wrapped lines. */
+.live-active-block textarea {
+  display:block; width:100%; min-height:1.65em; resize:none; padding:0;
+  border:0; outline:none; background:transparent; color:var(--text);
+  font:inherit; field-sizing:content; overflow-wrap:anywhere;
+}
+.live-active-block[data-appearance="source"] textarea {
+  max-height:min(65dvh,620px); overflow:auto; overscroll-behavior:contain;
+  font-family:var(--mono); line-height:var(--editor-leading);
+}
+.markdown-body .live-active-block:is([data-appearance="h1"],[data-appearance="h2"],[data-appearance="h3"]) textarea {
+  font-weight:750; line-height:1.23; min-height:1.23em; letter-spacing:-.035em;
+}
+.markdown-body .live-active-block[data-appearance="h1"] textarea { font-size:clamp(2rem,3vw,2.65rem); }
+.markdown-body .live-active-block[data-appearance="h2"] textarea { font-size:1.63rem; }
+.markdown-body .live-active-block[data-appearance="h2"] { border-bottom:1px solid var(--outline); padding-bottom:.587rem; }
+.markdown-body .live-active-block[data-appearance="h3"] textarea { font-size:1.25em; }
 .preview-page { margin: 0 auto; transform-origin: top center; }
 .preview-page .markdown-body { width: 100%; margin: 0; }
 .editor-host { width: 100%; height: 100%; min-height: 0; }

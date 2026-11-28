@@ -174,10 +174,8 @@ test("URL paste wraps selected prose inline without dialog, pastes raw URL in ba
     });
   }, doc);
 
-  // 1. Live mode: open prose block via #62's accessible "Edit block" button, paste URL over prose -> wraps inline
-  const firstLiveBlock = page.locator(".live-block").first();
-  await firstLiveBlock.hover();
-  await firstLiveBlock.getByRole("button", { name: "Edit block" }).click();
+  // 1. Live mode: click into prose and paste a URL over selected words.
+  await page.getByText("Read the documentation or run", {exact: false}).click({position:{x:34,y:12}});
   const liveBox = page.getByRole("textbox", { name: "Edit Markdown block" });
   await expect(liveBox).toBeVisible();
   await page.evaluate(() => {
