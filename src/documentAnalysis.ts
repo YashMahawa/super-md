@@ -16,7 +16,7 @@ import {headingSlug} from './headingSlug';
 export interface SourceBlock {start:number;end:number;text:string}
 export interface OutlineEntry {id:string;title:string;level:number;offset:number}
 export interface PythonCellSource {source:string;ordinal:number;offset:number}
-export interface DocumentAnalysis {tree:Root;blocks:SourceBlock[];bodyBlocks:SourceBlock[];frontmatter:ParsedFrontmatter|null;outline:OutlineEntry[];tasks:number[];pythonCells:PythonCellSource[]}
+export interface DocumentAnalysis {tree:Root;bodyBlocks:SourceBlock[];frontmatter:ParsedFrontmatter|null;outline:OutlineEntry[];tasks:number[];pythonCells:PythonCellSource[]}
 export interface SourceDocumentAnalysis {source:string;analysis:DocumentAnalysis}
 const processor=unified().use(remarkParse).use(remarkSourceSyntax).use(remarkGfm,{singleTilde:false}).use(remarkMath).use(remarkObsidianMath).use([remarkImageAttributes,remarkSvgBlocks,remarkBracedFences,remarkStudySyntax,remarkEquationReferences]);
 const cache=new Map<string,{value:DocumentAnalysis;weight:number}>();let retained=0;
@@ -46,10 +46,21 @@ export function analyzeDocument(source:string):DocumentAnalysis {
       pythonCells.push({source:code,ordinal,offset:node.position?.start.offset??-1});
     }
   });
-  const nodes=tree.children.filter(node=>node.position?.start.offset!==undefined);
-  const blocks=nodes.length?nodes.map((node,index)=>{const start=index?node.position!.start.offset!:0,end=nodes[index+1]?.position?.start.offset??source.length;return {start,end,text:source.slice(start,end)};}):[{start:0,end:source.length,text:source}];
-  const bodyBlocks=nodes.length?nodes.map((node,index)=>{const firstStart=fmEnd?Math.max(fmEnd,source.lastIndexOf('\n',node.position!.start.offset!-1)+1):0,start=index?node.position!.start.offset!:firstStart,end=nodes[index+1]?.position?.start.offset??source.length;return {start,end,text:source.slice(start,end)};}):[{start:fmEnd,end:source.length,text:source.slice(fmEnd)}];
-  const value={tree,blocks,bodyBlocks,frontmatter,outline,tasks,pythonCells};
+  const bodyBlocks:SourceBlock[]=[];
+  let start: number | undefined;
+  for (const node of tree.children) {
+    const offset=node.position?.start.offset;
+    if (offset===undefined) continue;
+    if (start===undefined) {
+      start=fmEnd?Math.max(fmEnd,source.lastIndexOf('\n',offset-1)+1):0;
+    } else {
+      bodyBlocks.push({start,end:offset,text:source.slice(start,offset)});
+      start=offset;
+    }
+  }
+  start??=fmEnd;
+  bodyBlocks.push({start,end:source.length,text:source.slice(start)});
+  const value={tree,bodyBlocks,frontmatter,outline,tasks,pythonCells};
   if(weight<=LIMIT){cache.set(source,{value,weight});retained+=weight;while(retained>LIMIT||cache.size>16){const first=cache.keys().next().value!;retained-=cache.get(first)!.weight;cache.delete(first);}}
   return value;
 }

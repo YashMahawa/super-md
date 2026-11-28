@@ -5,7 +5,7 @@ import remarkParse from "remark-parse";
 import remarkMath from "remark-math";
 import { visit } from "unist-util-visit";
 import MarkdownPreview from "./components/MarkdownPreview";
-import { normalizedDisplayMath, remarkObsidianMath } from "./obsidianMath";
+import { displayMathInsertions, remarkObsidianMath } from "./obsidianMath";
 
 const equation = String.raw`$$\boxed{\begin{aligned}
 P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
@@ -23,7 +23,7 @@ describe("Obsidian display math compatibility", () => {
   });
   it("leaves code and inline math alone", () => {
     const source = "```tex\n$$x$$\n```\n\n`$$literal$$` and $a+b$ and inline $$c$$.";
-    expect(normalizedDisplayMath(source)).toBe(source);
+    expect(displayMathInsertions(source)).toEqual([]);
   });
   it("keeps image-edit positions in the original source after normalization", () => {
     const source = equation + "\n\n![α](assets/import-example.png)\n";

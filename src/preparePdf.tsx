@@ -1,12 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { unified } from "unified";
-import remarkParse from "remark-parse";
 import remarkStringify from "remark-stringify";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import { SKIP, visit } from "unist-util-visit";
 import InteractiveChart from "./components/InteractiveChart";
-import { normalizeCallouts } from "./components/MarkdownPreview";
+import { normalizeCallouts } from "./markdownSource";
+import { markdownExportParser } from "./markdownExportParser";
 import { parseFrontmatter } from "./frontmatter";
 import { invoke } from "./nativeBridge";
 import {
@@ -19,9 +16,7 @@ import {
 } from "./remoteImageConsent";
 import { renderMermaid } from "./mermaidRenderer";
 import { pythonOutput } from "./renderedOutputs";
-import { analyzeDocument } from "./documentAnalysis";
 import { svgImage } from "./svgImage";
-import { remarkObsidianMath } from "./obsidianMath";
 import { remarkSvgBlocks } from "./svgBlocks";
 import { remarkBracedFences } from "./fenceLanguage";
 import { remarkStudySyntax } from "./studySyntax";
@@ -29,6 +24,8 @@ import {parseStepDeck} from "./components/StepCards";
 import {parseDiagramSource} from "./components/InlineDiagram";
 import {parseBinaryTreeSource} from "./components/BinaryTree";
 import {stepDiagramSvg} from "./stepPdf";
+
+const processor = markdownExportParser().use(remarkStudySyntax).use(remarkStringify).freeze();
 
 interface ScannedHtmlTag {
   name: string;
@@ -299,7 +296,6 @@ export async function preparePdf(markdown: string, documentPath: string | null, 
   try {
   checkCurrent();
   report({ phase: "prepare", completed: 0, total: 1 });
-  const processor = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).use(remarkMath).use(remarkObsidianMath).use(remarkStudySyntax).use(remarkStringify);
   const front = parseFrontmatter(markdown)?.raw || "";
   const normalized = normalizeCallouts(markdown);
   // parse() runs no transformers: lift raw <svg> markup and braced fences here.
@@ -309,7 +305,6 @@ export async function preparePdf(markdown: string, documentPath: string | null, 
   const referenceDefinitions=new Map<string,any>();
   visit(tree,"definition",(node:any)=>{if(!referenceDefinitions.has(node.identifier))referenceDefinitions.set(node.identifier,node);});
   const chartTitles = new Map<any,string>();
-  const pythonCells=analyzeDocument(markdown).pythonCells;
   const pythonOrdinals=new Map<string,number>();
   const add = (url: string, name: string) => { assets[name] = url.slice(url.indexOf(",") + 1); return name; };
   visit(tree, (node: any) => {
@@ -355,14 +350,18 @@ export async function preparePdf(markdown: string, documentPath: string | null, 
       const definition=referenceDefinitions.get(node.identifier);
       if(definition){node.type="image";node.url=definition.url;node.title=definition.title;delete node.identifier;delete node.label;delete node.referenceType;}
     }
-    if(node.type==='code'&&['python','py'].includes(String(node.lang||'').toLowerCase()))node.lang=String(node.lang).toLowerCase();
-    const exportCell = node.type === "code" && ["mermaid", "svg", "smd-chart", "smd-tree", "smd-diagram", "python", "py"].includes(node.lang);
     let pythonContext: {document:string;cell:string;interpreter:string}|undefined;
-    if(node.type==='code'&&['python','py'].includes(String(node.lang||'').toLowerCase())){
-      const source=String(node.value||''),ordinal=pythonOrdinals.get(source)||0;pythonOrdinals.set(source,ordinal+1);
-      const analyzed=pythonCells.find(cell=>cell.source===source&&cell.ordinal===ordinal);
-      if(documentPath)pythonContext={document:documentPath,cell:String(analyzed?.ordinal??ordinal),interpreter:python||'embedded'};
+    if (node.type === "code") {
+      const language = String(node.lang || "").toLowerCase();
+      if (language === "python" || language === "py") {
+        node.lang = language;
+        const source = String(node.value || "");
+        const ordinal = pythonOrdinals.get(source) ?? 0;
+        pythonOrdinals.set(source, ordinal + 1);
+        if (documentPath) pythonContext = { document: documentPath, cell: String(ordinal), interpreter: python || "embedded" };
+      }
     }
+    const exportCell = node.type === "code" && ["mermaid", "svg", "smd-chart", "smd-tree", "smd-diagram", "python", "py"].includes(node.lang);
     if (node.type === "image") {
       const fromHtmlImg = Boolean(node.data?.htmlImage);
       let preloadedHtmlData: string | null = null;

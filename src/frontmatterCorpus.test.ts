@@ -81,8 +81,9 @@ describe("Frontmatter companion export, source offset, and divergence regression
 
       const analysis = analyzeDocument(item.markdown);
       expect(analysis.frontmatter?.end).toBe(parsed.end);
-      expect(analysis.blocks.map((b) => b.text).join("")).toBe(item.markdown);
-      expect(analysis.bodyBlocks[0]?.start ?? 0).toBeGreaterThanOrEqual(parsed.end);
+      const bodyStart = analysis.bodyBlocks[0].start;
+      expect(bodyStart).toBeGreaterThanOrEqual(parsed.end);
+      expect(analysis.bodyBlocks.map((b) => b.text).join("")).toBe(item.markdown.slice(bodyStart));
 
       const normalized = normalizeMarkdownSource(item.markdown, { encodeLinkDestinations: true });
       for (const probe of bodyProbes) {
