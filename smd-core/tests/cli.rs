@@ -638,12 +638,44 @@ fn cli_exports_smd_steps_nested_tasks_as_checkboxes_while_preserving_source_head
     pdf(&w.file("steps.pdf"));
     assert_eq!(fs::read_to_string(w.file("steps.md")).unwrap(), raw_note, "CLI export must never modify source Markdown");
 
-    if let Ok(out) = Command::new("pdftotext").arg(w.file("steps.pdf")).arg("-").output() {
+    let pdf_streams = inflate_pdf_streams(&fs::read(w.file("steps.pdf")).unwrap());
+    assert!(pdf_streams.contains("<2611>"), "CLI PDF ToUnicode CMap must map U+2611 checked box");
+    assert!(pdf_streams.contains("<2610>"), "CLI PDF ToUnicode CMap must map U+2610 unchecked box");
+
+    let txt_res = Command::new("pdftotext").args(["-enc", "UTF-8"]).arg(w.file("steps.pdf")).arg("-").output();
+    if (cfg!(target_os = "linux") || (cfg!(target_os = "windows") && std::env::var_os("CI").is_some()))
+        && std::env::var_os("SUPERMD_TEST_NON_POPPLER").is_none()
+    {
+        assert!(
+            txt_res.as_ref().is_ok_and(|o| o.status.success()),
+            "pdftotext -enc UTF-8 must succeed on Linux and Windows CI: {txt_res:?}"
+        );
+    }
+    if let Ok(out) = txt_res {
+        if std::env::var_os("SUPERMD_TEST_NON_POPPLER").is_none() {
+            assert!(
+                out.status.success(),
+                "pdftotext -enc UTF-8 failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
         if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
+            let text = std::str::from_utf8(&out.stdout).expect("pdftotext -enc UTF-8 must emit valid UTF-8");
+            assert!(!text.contains('\u{fffd}'), "Unexpected replacement character in CLI PDF text:\n{text}");
             assert_eq!(text.matches('☑').count(), 3, "Expected 3 checked boxes in CLI PDF:\n{text}");
             assert_eq!(text.matches('☐').count(), 2, "Expected 2 unchecked boxes in CLI PDF:\n{text}");
-            for expected in ["Main Heading", "Step Checklist", "Done parent", "Pending child", "Done child", "Verified item", "Trailing Section", "CLI footnote preserved."] {
+            for expected in [
+                "Main Heading",
+                "Step Checklist",
+                "Done parent",
+                "Pending child",
+                "Done child",
+                "Pending parent with [ ] code",
+                "Follow-up",
+                "Verified item",
+                "Trailing Section",
+                "CLI footnote preserved.",
+            ] {
                 assert!(text.contains(expected), "CLI PDF missing {expected:?}:\n{text}");
             }
             for leaked in ["[x] Done", "[ ] Pending", "[X] Verified"] {

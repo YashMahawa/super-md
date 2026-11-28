@@ -209,22 +209,50 @@ fn step_cards_render_mixed_nested_task_checkboxes_in_headless_pdf_while_preservi
     assert!(pdf.starts_with(b"%PDF-"));
     assert_eq!(count_pdf_pages(&pdf), 1);
 
+    let streams_joined = decompress_pdf_streams(&pdf).join("\n");
+    assert!(streams_joined.contains("<2611>"), "Headless PDF ToUnicode CMap must map U+2611 checked box");
+    assert!(streams_joined.contains("<2610>"), "Headless PDF ToUnicode CMap must map U+2610 unchecked box");
+
     let dir = std::env::temp_dir().join(format!("supermd-steps-tasks-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let pdf_path = dir.join("steps-tasks.pdf");
     std::fs::write(&pdf_path, &pdf).unwrap();
-    let txt_res = std::process::Command::new("pdftotext").arg(&pdf_path).arg("-").output();
-    let bbox_res = std::process::Command::new("pdftotext").arg("-bbox").arg(&pdf_path).arg("-").output();
+    let txt_res = std::process::Command::new("pdftotext")
+        .args(["-enc", "UTF-8"])
+        .arg(&pdf_path)
+        .arg("-")
+        .output();
+    let bbox_res = std::process::Command::new("pdftotext")
+        .args(["-enc", "UTF-8", "-bbox"])
+        .arg(&pdf_path)
+        .arg("-")
+        .output();
     let _ = std::fs::remove_dir_all(&dir);
 
     if require_poppler() {
-        assert!(txt_res.as_ref().is_ok_and(|o| o.status.success()), "Poppler pdftotext must succeed on Linux CI");
-        assert!(bbox_res.as_ref().is_ok_and(|o| o.status.success()), "Poppler pdftotext -bbox must succeed on Linux CI");
+        assert!(txt_res.as_ref().is_ok_and(|o| o.status.success()), "Poppler pdftotext -enc UTF-8 must succeed on Linux CI");
+        assert!(bbox_res.as_ref().is_ok_and(|o| o.status.success()), "Poppler pdftotext -enc UTF-8 -bbox must succeed on Linux CI");
+    } else if cfg!(target_os = "windows")
+        && std::env::var_os("CI").is_some()
+        && std::env::var_os("SUPERMD_TEST_NON_POPPLER").is_none()
+    {
+        assert!(
+            txt_res.as_ref().is_ok_and(|o| o.status.success()),
+            "pdftotext -enc UTF-8 must succeed on Windows CI: {txt_res:?}"
+        );
     }
     if let Ok(out) = txt_res {
+        if std::env::var_os("SUPERMD_TEST_NON_POPPLER").is_none() {
+            assert!(
+                out.status.success(),
+                "pdftotext -enc UTF-8 failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
         if out.status.success() {
-            let extracted = String::from_utf8_lossy(&out.stdout);
+            let extracted = std::str::from_utf8(&out.stdout).expect("pdftotext -enc UTF-8 must emit valid UTF-8");
+            assert!(!extracted.contains('\u{fffd}'), "Unexpected replacement character in extracted PDF text:\n{extracted}");
             assert_eq!(extracted.matches('☑').count(), 4, "Expected 4 checked glyphs in PDF text:\n{extracted}");
             assert_eq!(extracted.matches('☐').count(), 3, "Expected 3 unchecked glyphs in PDF text:\n{extracted}");
             for expected in [
