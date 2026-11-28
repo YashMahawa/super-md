@@ -133,6 +133,8 @@ describe("portable media", () => {
     const htmlMd = [
       '<img src="https://images.example/diagram.svg" alt="Trusted">',
       '<img src="//untrusted.example/proto.svg" alt="Protocol relative">',
+      '<figure title=\'<img src="https://images.example/never-fetch.svg">\'></figure>',
+      '<!-- <img src="https://images.example/never-fetch-comment.svg"> -->',
     ].join("\n\n");
     const packed = await prepareFmd(htmlMd, "/notes/consent.smd", {
       trustedImageHosts: ["images.example"],
@@ -143,6 +145,8 @@ describe("portable media", () => {
     expect(Object.values(packed.assets)).toEqual([remoteSvg]);
     expect(packed.content).toMatch(/<img src="assets\/image-.*\.svg" alt="Trusted">/);
     expect(packed.content).toContain('<img src="//untrusted.example/proto.svg" alt="Protocol relative">');
+    expect(packed.content).toContain('https://images.example/never-fetch.svg');
+    expect(packed.content).toContain('https://images.example/never-fetch-comment.svg');
   });
   it("preserves existing 151 to 159 character safe portable asset names across .smd paths, opaque SAF URIs, and smd-steps", async () => {
     native.mockReset().mockResolvedValue("data:image/svg+xml;base64,PHN2Zy8+");

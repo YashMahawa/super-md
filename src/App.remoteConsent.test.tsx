@@ -363,10 +363,8 @@ describe("App note-scoped remote image consent across background saves and tab s
     });
     await act(async () => {
       host.querySelector<HTMLElement>(".export-sheet .primary-action")?.click();
-      await vi.advanceTimersByTimeAsync(50);
-      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      await vi.waitFor(() => expect(exportedPdf).toHaveLength(1));
     });
-    expect(exportedPdf).toHaveLength(1);
     expect(exportedPdf[0].path).toBe("/vault/export-a.md");
     expect(Object.values(exportedPdf[0].assets)).toEqual([rawBase64]);
     expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "fetch_resource")).toHaveLength(1);

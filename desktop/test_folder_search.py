@@ -944,7 +944,7 @@ class WorkspaceSearchDesktopTest(unittest.TestCase):
 
         # Global cap reached inside open tabs short-circuits before walking the folder on disk.
         tab_cap_batches: list[tuple[int, bool, bool]] = []
-        with patch("workspace_search.walk_folder_notes", side_effect=AssertionError("Must not walk disk when open tabs hit max_matches")) as spy_walk:
+        with patch("workspace_search.iter_folder_notes", side_effect=AssertionError("Must not walk disk when open tabs hit max_matches")) as spy_walk:
             tab_cap_res = stream_text_search(
                 "CapToken",
                 tabs,
@@ -974,6 +974,17 @@ class WorkspaceSearchDesktopTest(unittest.TestCase):
         self.assertEqual([m["name"] for m in cross_res["matches"]], ["twelve.md"] * 12 + ["01_first.md"] * 13)
         self.assertEqual([m["line"] for m in cross_res["matches"][12:]], list(range(1, 14)))
         self.assertEqual(cross_batches, [(25, 2, False, False), (0, 2, True, True)])
+
+        # A search satisfied by the first file should stop pulling paths well
+        # before visiting the end of a large folder tree.
+        folders = [self.root / f"folder-{i:02}" for i in range(50)]
+        for folder in folders:
+            folder.mkdir()
+            (folder / "later.md").write_text("CapToken", encoding="utf-8")
+        with patch("workspace_search.os.scandir", wraps=os.scandir) as scan:
+            capped = stream_text_search("CapToken", [], [], self.root, max_matches=2)
+        self.assertEqual([match["name"] for match in capped["matches"]], [disk_a.name] * 2)
+        self.assertNotIn(str(folders[-1]), [str(call.args[0]) for call in scan.call_args_list])
 
     def test_open_search_match_supersedes_pending_sync_for_search_flush(self):
         target = self.root / "target.md"

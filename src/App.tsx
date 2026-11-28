@@ -8,7 +8,6 @@ import LiveEditor from "./components/LiveEditor";
 import MarkdownPreview from "./components/MarkdownPreview";
 import WelcomeSetup from "./components/WelcomeSetup";
 import FolderPanel from "./components/FolderPanel";
-import { preparePdf } from "./preparePdf";
 import { addTab, closeTab, editTab, initialWorkspace, isDirty, markTabSaved, openTab, readWorkspace, restoreClosedTab, tabTitle, type DocumentWorkspace } from "./documentTabs";
 import type { DocumentData, ExportOptions, ThemeMode, ViewMode } from "./types";
 import { clampPreviewZoom, previewLayoutWidth, zoomShortcut } from "./zoom";
@@ -845,7 +844,7 @@ export default function App() {
       const consentPolicy = noteImageConsentRef.current.policy(targetTab.id, trustedImageHostsRef.current);
       const output = exportFormat === "fmd"
         ? await invoke<string | null>("export_fmd", await prepareFmd(targetTab.content, targetTab.path, consentPolicy))
-        : await invoke<string | null>("export_portable_pdf", { path: targetTab.path, ...await preparePdf(targetTab.content, targetTab.path, python || "embedded", consentPolicy), options: exportOptions });
+        : await invoke<string | null>("export_portable_pdf", { path: targetTab.path, ...await (await import("./preparePdf")).preparePdf(targetTab.content, targetTab.path, python || "embedded", consentPolicy), options: exportOptions });
       if (typeof output === "string" && output) { flash(`Exported ${output}`); setShowExport(false); }
     } catch (error) { setExportError(String(error)); }
     finally { setExporting(false); }
