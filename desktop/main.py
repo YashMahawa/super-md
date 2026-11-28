@@ -90,6 +90,7 @@ def main():
     parser.add_argument("--visual-smoke", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--smoke-report", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--smoke-theme", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--native-reader", action="store_true", help="Enable the experimental Qt Read surface")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("--safe-graphics", action="store_true", help="Use software graphics for Qt and the document renderer")
     args = parser.parse_args()
@@ -211,9 +212,13 @@ def main():
     def create_window(note=None, *, show_window=True):
         engine = QQmlApplicationEngine()
         studio = Studio(args.test_state,session)
-        if show_window:
+        studio._experimental_native_reader = args.native_reader and not args.smoke
+        studio._experimental_opening_note = bool(note and studio.experimentalNativeReader)
+        if studio.experimentalNativeReader and note:
+            studio.mode = "reader"
+        if show_window and not studio.experimentalNativeReader:
             ensure_reader_profile()
-        else:
+        if not show_window:
             studio._defer_reader_activation = True
         if args.smoke:
             studio.settings["welcomed"] = True

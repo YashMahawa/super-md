@@ -35,6 +35,17 @@ export function displayMathInsertions(source: string): Array<{ at: number; text:
   return edits;
 }
 
+function hasPipeInRange(edits: readonly { at: number }[], start: number, end: number): boolean {
+  let low = 0;
+  let high = edits.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (edits[mid].at < start) low = mid + 1;
+    else high = mid;
+  }
+  return low < edits.length && edits[low].at < end;
+}
+
 /** Wrap remark's parser so all consumers (preview, PDF, portable media edits)
  * agree, while AST offsets still address the original editable Markdown. */
 export function remarkObsidianMath(this: any) {
@@ -48,7 +59,7 @@ export function remarkObsidianMath(this: any) {
     const originalPoint=sourcePointMapper(source,originalOffset);
     visit(tree, (node: any) => {
       if(node.position)node.position={start:originalPoint(node.position.start),end:originalPoint(node.position.end)};
-      if(node.type==="inlineMath"&&pipeEdits.some(edit=>edit.at>=node.position.start.offset&&edit.at<node.position.end.offset)){
+      if(node.type==="inlineMath"&&node.position&&hasPipeInRange(pipeEdits, node.position.start.offset, node.position.end.offset)){
         // remark-math preserves GFM's escape as TeX \| (a double bar). Restore
         // the original formula, not a global replacement of genuine TeX norms.
         node.value=source.slice(node.position.start.offset,node.position.end.offset).replace(/^\$+|\$+$/g,"").trim();

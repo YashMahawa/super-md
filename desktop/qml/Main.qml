@@ -10,14 +10,37 @@ ApplicationWindow {
     id: window
     signal readerViewChanged(var readerView)
     onReaderViewChanged: function(view) { if (typeof studio.attachWindowDropFilter === "function") studio.attachWindowDropFilter(window, view) }
-    property bool readerActivated: !Boolean(studio.deferReaderActivation)
-    function activateReaderIfNeeded() {
+    readonly property bool experimentalReader: Boolean(studio.experimentalNativeReader)
+    property bool readerActivated: !experimentalReader && !Boolean(studio.deferReaderActivation)
+    readonly property var nativeDocument: experimentalReader && !readerActivated ? studio.nativeReadDocument : null
+    readonly property bool nativeReading: Boolean(nativeDocument && nativeDocument.available)
+    property var pendingWebAction: null
+
+    function activateWebReader() {
+        if (nativeReaderLoader.item) nativeReaderLoader.item.savePosition()
         if (typeof studio.ensureReaderProfile === "function") studio.ensureReaderProfile()
         if (!readerActivated) readerActivated = true
         if (!readerLoader.active) readerLoader.active = true
     }
-    Component.onCompleted: { if (visible || !Boolean(studio.deferReaderActivation)) activateReaderIfNeeded(); if (typeof studio.attachWindowDropFilter === "function") studio.attachWindowDropFilter(window, window.reader) }
+    function activateReaderIfNeeded() {
+        if (experimentalReader && (readerActivated || studio.experimentalOpeningNote || nativeReading)) return
+        activateWebReader()
+    }
+    function withWebReader(action) {
+        if (!experimentalReader || (reader && viewState.readerReady)) {
+            action()
+        } else if (experimentalReader && !readerRecoveryPending && !readerRecoveryExhausted) {
+            pendingWebAction = { tab: activeTabId, run: action }
+            activateWebReader()
+        }
+    }
+
+    Component.onCompleted: {
+        if (visible || (!experimentalReader && !Boolean(studio.deferReaderActivation))) activateReaderIfNeeded()
+        if (typeof studio.attachWindowDropFilter === "function") studio.attachWindowDropFilter(window, window.reader)
+    }
     onVisibleChanged: if (visible) activateReaderIfNeeded()
+    onNativeDocumentChanged: if (visible && experimentalReader) Qt.callLater(activateReaderIfNeeded)
     width: 1320
     height: 880
     minimumWidth: 760
@@ -111,12 +134,18 @@ ApplicationWindow {
         window.runDocumentScript("document.documentElement.style.setProperty('--native-visible-chrome-inset','" + readerVisibleChromeInset + "px')")
     }
     function openFind(replace) {
-        if (!reader) return
-        const target = reader
-        const script = replace ? "window.supermdFind?.(true)" : "window.supermdFind?.()"
-        target.forceActiveFocus()
-        target.runJavaScript(script, function() {
-            if (window.reader === target) target.forceActiveFocus()
+        if (!replace && nativeReaderLoader.item) {
+            nativeReaderLoader.item.showFind()
+            return
+        }
+        withWebReader(function() {
+            const target = reader
+            if (!target) return
+            const script = replace ? "window.supermdFind?.(true)" : "window.supermdFind?.()"
+            target.forceActiveFocus()
+            target.runJavaScript(script, function() {
+                if (window.reader === target) target.forceActiveFocus()
+            })
         })
     }
     function hintWithShortcut(label, key, fallback) {
@@ -168,6 +197,10 @@ ApplicationWindow {
         return true
     }
     function nativeReaderEditAction(action) {
+        if (nativeReaderLoader.item) {
+            nativeReaderLoader.item.editAction(action)
+            return
+        }
         if (!reader) return
         if (action === "copy") {
             // Chromium's WebAction.Copy uses native focus, which may still be
@@ -214,8 +247,11 @@ ApplicationWindow {
             break
         case "find": window.openFind(false); break
         case "replace": window.openFind(true); break
-        case "find_next": window.focusReader(); studio.command("find_next"); break
-        case "find_previous": window.focusReader(); studio.command("find_previous"); break
+        case "find_next":
+        case "find_previous":
+            if (nativeReaderLoader.item) nativeReaderLoader.item.findStep(action === "find_next" ? 1 : -1)
+            else { window.focusReader(); studio.command(action) }
+            break
         case "quick_switcher": studio.openQuickSwitcher(); break
         case "search_folder": studio.openFolderSearch(); break
         case "close_tab": studio.closeTabSafely(window.activeTabId); break
@@ -227,10 +263,14 @@ ApplicationWindow {
         case "close_window": studio.closeWindowSafely(); break
         case "settings": settingsOpen = !settingsOpen; break
         case "fullscreen": windowModes.setFullscreen(!windowModes.fullscreen); break
-        case "dismiss": window.runDocumentScriptWithCallback("window.supermdDismiss?.() || false", function(dismissed) { if (!dismissed && windowModes.fullscreen) windowModes.setFullscreen(false) }); break
-        case "zoom_in": window.runDocumentScript("window.supermdZoomBy?.(1.1)"); break
-        case "zoom_out": window.runDocumentScript("window.supermdZoomBy?.(1/1.1)"); break
-        case "zoom_reset": window.runDocumentScript("window.supermdResetZoom?.()"); break
+        case "dismiss":
+            if (nativeReaderLoader.item) {
+                if (!nativeReaderLoader.item.hideFind() && windowModes.fullscreen) windowModes.setFullscreen(false)
+            } else window.runDocumentScriptWithCallback("window.supermdDismiss?.() || false", function(dismissed) { if (!dismissed && windowModes.fullscreen) windowModes.setFullscreen(false) })
+            break
+        case "zoom_in": nativeReading ? studio.setZoom(viewState.zoom * 1.1) : window.runDocumentScript("window.supermdZoomBy?.(1.1)"); break
+        case "zoom_out": nativeReading ? studio.setZoom(viewState.zoom / 1.1) : window.runDocumentScript("window.supermdZoomBy?.(1/1.1)"); break
+        case "zoom_reset": nativeReading ? studio.setZoom(100) : window.runDocumentScript("window.supermdResetZoom?.()"); break
         case "typewriter_scroll": studio.setting("typewriterScroll", JSON.stringify(!viewState.settings.typewriterScroll)); break
         case "new_folder_note": sidebar = true; sidebarSection = "folder"; folderSidebar.triggerNewFolderNote(); break
         case "new_subfolder": sidebar = true; sidebarSection = "folder"; folderSidebar.triggerNewSubfolder(); break
@@ -241,7 +281,10 @@ ApplicationWindow {
         case "mode_split": if (window.width >= 1000) studio.setMode("split"); break
         }
     }
-    function focusReader() { if (reader) reader.forceActiveFocus() }
+    function focusReader() {
+        if (nativeReaderLoader.item) nativeReaderLoader.item.focusText()
+        else if (reader) reader.forceActiveFocus()
+    }
     function scheduleReaderRemount(delay) {
         readerRecoveryPending = true
         readerRetryTimer.interval = delay
@@ -278,7 +321,13 @@ ApplicationWindow {
         })
         dialog.open()
     }
-    function showExport(share) { sharing = share; outputFormat = "pdf"; exportDialog.open() }
+    function showExport(share) {
+        withWebReader(function() {
+            sharing = share
+            outputFormat = "pdf"
+            exportDialog.open()
+        })
+    }
     function chooseExportDestination() {
         // A fresh native chooser for every operation: some portal helpers keep
         // the first selected URL/filter when a FileDialog instance is reused.
@@ -300,6 +349,7 @@ ApplicationWindow {
     color: viewState.colors.surface
     font.family: "Noto Sans"
     onClosing: function(close) {
+        if (nativeReaderLoader.item) nativeReaderLoader.item.savePosition()
         if (window.visible && !windowModes.fullscreen) studio.rememberWindow(visibility === Window.Maximized ? viewState.settings.window.width : width, visibility === Window.Maximized ? viewState.settings.window.height : height, visibility === Window.Maximized)
         close.accepted = closingAllowed; if (closingAllowed) intentionalShutdown = true; else studio.closeWindowSafely()
     }
@@ -320,17 +370,34 @@ ApplicationWindow {
         function onSaveAsRequested(name) { window.chooseSaveDestination("Save as", studio.defaultSaveAsFolder(), studio.defaultSaveAsLocation(name)) }
         function onSaveConflictRequested(name) { flushDialog.close(); closeDialog.close(); saveConflictDialog.title = name + " changed on disk"; if (!saveConflictDialog.visible) { if (!window.visible) { window.show(); window.raise(); window.requestActivate() } saveConflictDialog.open() } }
         function onNoteLocationPickerRequested() { noteFolderDialog.open() }
-        function onExportRequested(format) { sharing = false; outputFormat = format; exportDialog.open() }
+        function onExportRequested(format) {
+            window.withWebReader(function() { sharing = false; outputFormat = format; exportDialog.open() })
+        }
         function onFolderPickerRequested() { folderDialog.open() }
         function onFontPickerRequested() { fontDialog.open() }
         function onThemePickerRequested() { themeDialog.open() }
         function onThemeExportRequested() { themeExportDialog.selectedFile = studio.defaultThemeExportLocation("My theme.supermd-theme.json"); themeExportDialog.open() }
         function onReaderLoad(payload) {
             const script = "(function(){if(!window.supermdLoad)return false;window.supermdLoad(" + payload + ");window.supermdChromeInset?.(" + (studio.readerFullscreen ? 56 : 0) + ");document.documentElement.style.setProperty('--native-visible-chrome-inset','" + window.readerVisibleChromeInset + "px');return true})()"
-            window.runDocumentScript(script)
+            if (!pendingWebAction) {
+                window.runDocumentScript(script)
+                return
+            }
+            window.runDocumentScriptWithCallback(script, function(loaded) {
+                if (!loaded || !pendingWebAction) return
+                const action = pendingWebAction
+                pendingWebAction = null
+                if (action.tab === activeTabId) action.run()
+            })
         }
-        function onReaderCall(script) { window.runDocumentScript(script) }
+        function onReaderCall(script) {
+            if (nativeReading) window.withWebReader(function() { window.runDocumentScript(script) })
+            else window.runDocumentScript(script)
+        }
         function onReaderReloadRequested() { if (window.reader) window.reader.reload() }
+        function onNativeHeadingRequested(position) {
+            if (nativeReaderLoader.item) nativeReaderLoader.item.jumpTo(position)
+        }
         function onChromeRequested(action) { window.chromeAwake = action === "toggle" ? !window.chromeAwake : action === "show"; if(window.chromeAwake) chromeIdle.restart(); else { chromeIdle.stop(); window.focusReader() } }
         function onAgentRequest(payload) { window.routeAgentRequest(payload) }
         function onWorkspaceSearchChanged() { if (studio.folderSearchState.open && !folderSearchDialog.visible) folderSearchDialog.open(); else if (!studio.folderSearchState.open && folderSearchDialog.visible) folderSearchDialog.close() }
@@ -524,7 +591,26 @@ ApplicationWindow {
                     }
                 }
                 Loader {
+                    id: nativeReaderLoader
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    active: window.nativeReading
+                    visible: active
+                    sourceComponent: NativeRead {
+                        markdown: window.nativeDocument && window.nativeDocument.markdown || ""
+                        tabId: window.nativeDocument && window.nativeDocument.tabId || ""
+                        restoredTop: window.nativeDocument && window.nativeDocument.top || 0
+                        viewState: window.viewState
+                        chromeInset: window.readerVisibleChromeInset
+                        onScrolled: (tabId, top) => studio.saveNativeReadPosition(tabId, top)
+                        onOutlineReady: (tabId, document) => studio.updateNativeReadOutline(tabId, document)
+                        onFullReaderRequested: window.activateWebReader()
+                    }
+                    onLoaded: item.focusText()
+                }
+                Loader {
                     id: readerLoader
+                    visible: !window.nativeReading
                     objectName: "documentReaderLoader"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -642,7 +728,7 @@ ApplicationWindow {
             StudyControls {
                 id: studyToolbar; anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                 visible: viewState.fullscreen && !viewState.readerOverlay; awake: window.chromeAwake; noteName: viewState.name; shortcutLabels: window.shortcutLabels
-                ready: viewState.readerReady && !viewState.busy; centerLocked: viewState.settings.centerLock
+                ready: (viewState.readerReady || nativeReading) && !viewState.busy; centerLocked: viewState.settings.centerLock
                 onCenterLockRequested: studio.setting("centerLock",JSON.stringify(!viewState.settings.centerLock))
                 onContentsRequested: contentsPopup.open(); onExitRequested: windowModes.setFullscreen(false); onSaveRequested: studio.saveSafely(); onExportRequested: window.showExport(false)
             }
@@ -654,7 +740,7 @@ ApplicationWindow {
             Rectangle {
                 objectName: "readerLoadingOverlay"
                 anchors.fill: parent
-                visible: !viewState.readerReady
+                visible: !viewState.readerReady && !nativeReading
                 color: viewState.colors.surface
                 Column {
                     anchors.centerIn: parent; spacing: 16

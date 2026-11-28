@@ -4,14 +4,14 @@ import CachedMarkdown,{type MarkdownBlockRenderer} from "./CachedMarkdown";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import type { PluggableList } from "unified";
-import { visit } from "unist-util-visit";
+import { PREVIEW_REMARK_PLUGINS } from "../readingMarkdown";
 import InteractiveChart from "./InteractiveChart";
 import StepCards from "./StepCards";
 import InlineDiagram,{parseDiagramSource} from "./InlineDiagram";
 import {parseBinaryTreeSource} from "./BinaryTree";
 import PythonCell from "./PythonCell";
 import SvgDiagram from "./SvgDiagram";
-import { navigateExternalLink, navigateHeading, navigateWorkspaceLink, remarkHeadingIds, UNSAVED_RELATIVE_NOTE_NOTICE } from "../documentNavigation";
+import { navigateExternalLink, navigateHeading, navigateWorkspaceLink, UNSAVED_RELATIVE_NOTE_NOTICE } from "../documentNavigation";
 import { trustEquationHref } from "../equationReferences";
 import { classifyRenderedLink } from "../workspaceLinks";
 import { selectedMarkdown, setSelectedMarkdownDrag } from "../copySource";
@@ -44,14 +44,6 @@ const MarkdownParagraph:Components['p']=({node,children,...props})=>{
   const standalone=child?.type==='element'&&child.tagName==='img';
   return <p {...props} className={[props.className,standalone?'media-paragraph':''].filter(Boolean).join(' ')||undefined}>{children}</p>;
 };
-function remarkTaskPositions() {
-  return (tree:unknown)=>{let index=0;visit(tree as never,'listItem',(node:any)=>{if(typeof node.checked==='boolean')node.data={...node.data,hProperties:{...node.data?.hProperties,'data-task-index':index++}};});};
-}
-function remarkSourcePositions(){return (tree:unknown)=>visit(tree as never,(node:any)=>{
-  if(!node.position||!node.children)return;
-  node.data={...node.data,hProperties:{...node.data?.hProperties,"data-source-start":node.position.start.offset,"data-source-end":node.position.end.offset}};
-});}
-
 function textOf(value: ReactNode): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
   if (Array.isArray(value)) return value.map(textOf).join("");
@@ -59,51 +51,8 @@ function textOf(value: ReactNode): string {
   return "";
 }
 
-export function remarkCallouts() {
-  return (tree: unknown) => visit(tree as never, "blockquote", (node: any) => {
-    const paragraph = node.children?.[0];
-    const first = paragraph?.children?.[0];
-    if (first?.type !== "text") return;
-    const match = first.value.match(/^\[!([\w-]+)\]([+-]?)[ \t]*/i);
-    if (!match) return;
-    const type = match[1].toLowerCase();
-    const fold = match[2];
-    first.value = first.value.slice(match[0].length);
-    // A title is a line of inline Markdown, not just the first text node.
-    // Keep emphasis, links and math in their original AST form and split only
-    // the first line, even if its newline is inside an emphasis/link node.
-    const split=(children:any[]):{title:any[];body:any[];ended:boolean}=>{
-      const title:any[]=[],body:any[]=[];let ended=false;
-      for(const child of children){
-        if(ended){body.push(child);continue;}
-        if(child.type==='break'){ended=true;continue;}
-        if(child.type==='text'){
-          const at=child.value.indexOf('\n');
-          if(at>=0){if(at)title.push({...child,value:child.value.slice(0,at)});if(child.value.length>at+1)body.push({...child,value:child.value.slice(at+1)});ended=true;}
-          else if(child.value)title.push(child);
-        }else if(child.children){
-          const parts=split(child.children);if(parts.title.length)title.push({...child,children:parts.title});if(parts.body.length)body.push({...child,children:parts.body});ended=parts.ended;
-        }else title.push(child);
-      }
-      return {title,body,ended};
-    };
-    const parts=split(paragraph.children);
-    paragraph.children=parts.body;
-    if(!paragraph.children.length)node.children.shift();
-    const hasCustomTitle=parts.title.some((child:any)=>child.type!=='text'||child.value.trim());
-    const title=hasCustomTitle?parts.title:[{type:'text',value:type[0].toUpperCase()+type.slice(1)}];
-    const collapsible = Boolean(fold) || type === "answer" || type === "solution";
-    node.children.unshift({
-      type: "paragraph",
-      data: { hName: collapsible ? "summary" : "p", hProperties: { className: "callout-title" } },
-      children: title
-    });
-    node.data = { hName: collapsible ? "details" : "aside", hProperties: { ...(collapsible ? {open:fold === "+"} : {}), className: `callout callout-${type}`, "data-callout-type": type, ...(fold ? {"data-callout-fold": fold} : {}), ...(!hasCustomTitle ? {"data-callout-default-title": "true"} : {}) } };
-  });
-}
-
+export { PREVIEW_REMARK_PLUGINS, remarkCallouts } from "../readingMarkdown";
 export const DIAGRAM_PLAIN_TEXT_LANGUAGES = ["svg", "mermaid", "smd-tree", "smd-diagram", "smd-steps", "smd-chart"] as const;
-export const PREVIEW_REMARK_PLUGINS: PluggableList = [remarkCallouts, remarkHeadingIds, remarkTaskPositions, remarkSourcePositions];
 export const PREVIEW_REHYPE_PLUGINS: PluggableList = [[rehypeKatex, { trust: trustEquationHref }], [rehypeHighlight, { plainText: [...DIAGRAM_PLAIN_TEXT_LANGUAGES] }]];
 
 function AssetImage({ noteId, src = "", alt = "", documentPath, trustedImageHosts, approvedImageUrls = EMPTY_APPROVED_IMAGE_URLS, onTrustImageHost, onApproveImageUrl, onRemoteImageLoaded, editable = false }: { noteId?: string; src?: string; alt?: string; documentPath: string | null; trustedImageHosts: string[]; approvedImageUrls?: readonly string[]; onTrustImageHost?: (host: string) => void; onApproveImageUrl?: (noteId: string | undefined, url: string) => void; onRemoteImageLoaded?: (noteId: string | undefined, url: string, data: string) => void; editable?: boolean }) {

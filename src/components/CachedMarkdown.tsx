@@ -10,6 +10,7 @@ import type {Root} from "hast";
 import {memo,useMemo,type ReactNode} from "react";
 import WindowedBlock,{useWindowing} from "./WindowedBlock";
 import {analyzeDocument,type SourceDocumentAnalysis} from '../documentAnalysis';
+import {copyReadingMarkdownTree, PREVIEW_REMARK_PLUGINS} from '../readingMarkdown';
 
 // Theme, mode and tab changes must not run KaTeX/highlighting again. Cache
 // immutable, sanitized trees, with a byte estimate and LRU bound, not an
@@ -347,7 +348,8 @@ export function cachedMarkdownTree(source:string,remarkPlugins:PluggableList,reh
   const hit=cache.get(key);if(hit){cache.delete(key);cache.set(key,hit);return hit.tree;}
   const processor=getMarkdownProcessor(remarkPlugins,rehypePlugins,pipelineKey);
   const analysis=sourceAnalysis?.source===source?sourceAnalysis.analysis:analyzeDocument(source);
-  const tree=processor.runSync(structuredClone(analysis.tree),source) as Root;
+  const input = remarkPlugins === PREVIEW_REMARK_PLUGINS ? copyReadingMarkdownTree(analysis.tree) : structuredClone(analysis.tree);
+  const tree=processor.runSync(input,source) as Root;
   const weight=sanitizeAndMeasureHast(tree,source.length*2);
   if(weight<=LIMIT){
     const entry:DocumentCacheEntry={key,tree,weight,blockWeight:0,blocks:new Set()};

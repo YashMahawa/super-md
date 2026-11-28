@@ -21,6 +21,19 @@ Super MD brings expressive native controls, focused reading, and interactive stu
 
 Write in `.md`. Carry a note and its images together in a losslessly compressed `.smd`. Export a properly typeset PDF when it is time to share.
 
+## Native reader experiment
+
+On desktop, run `super-md --native-reader note.md` to open a compatible
+Markdown note in the Qt text surface. Selection, find, heading navigation,
+zoom, and reading position work there without starting a Chromium renderer.
+Editing, export, portable notebooks, custom themes, and advanced Markdown use
+the full reader. **Open full reader** in the note context menu also switches
+the window to the full reader for the remainder of its session.
+
+The desktop experiment uses the same project formats and does not migrate
+notes. Android still uses the shared reader. Use an isolated data profile when
+trying an experimental build alongside the normal installation.
+
 ## See it in action
 
 https://github.com/user-attachments/assets/471e6025-3ce8-4daf-ba2b-ee66b53b006a

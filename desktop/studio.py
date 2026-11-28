@@ -42,6 +42,7 @@ from documents import (
 import folder_ops
 from markdown_export import write_markdown_export, write_markdown_zip
 import offline_view
+from native_read import supports_native_read
 if __package__:
     from .core.headless_approval import has_legacy_background_markers, read_persisted_headless_approval
 else:
@@ -1270,6 +1271,7 @@ class Studio(QObject):
     readerLoad = Signal(str)
     readerCall = Signal(str)
     readerReloadRequested = Signal()
+    nativeHeadingRequested = Signal(int)
     chromeRequested = Signal(str)
     replied = Signal(str, str, str)
     completed = Signal(object)
@@ -2621,7 +2623,7 @@ class Studio(QObject):
             "imageOverlay": self.image_overlay,
             "readerReady": self.ready,
             "dark": dark,
-            "zoom": self.settings["fullZoom" if self.fullscreen else "normalZoom"],
+            "zoom": self._reading_zoom(),
             "busy": self.busy > 0,
             "message": self.message,
             "messageRevision": getattr(self, "_message_revision", 0),
@@ -3037,6 +3039,82 @@ class Studio(QObject):
     @Property(bool,notify=changed)
     def deferReaderActivation(self):
         return bool(getattr(self, "_defer_reader_activation", False))
+
+    @Property(bool, constant=True)
+    def experimentalNativeReader(self):
+        return bool(getattr(self, "_experimental_native_reader", False))
+
+    @Property(bool, notify=changed)
+    def experimentalOpeningNote(self):
+        return bool(getattr(self, "_experimental_opening_note", False))
+
+    @Property("QVariantMap", notify=changed)
+    def nativeReadDocument(self):
+        if (
+            not self.experimentalNativeReader or self.ready or self.experimentalOpeningNote
+            or self.mode != "reader" or not self.settings.get("welcomed")
+            or self.settings.get("agentAccessEnabled") or self.session.custom_theme is not None
+        ):
+            self._native_read_candidate = None
+            return {"available": False}
+        tab = self._current()
+        source = tab["content"]
+        if not tab["id"] or tab.get("portable") or getattr(self, "_pending_seeded_find", None) or tab.get("pendingHeading"):
+            return {"available": False}
+        cached = getattr(self, "_native_read_candidate", None)
+        if cached is None or cached[0] is not source:
+            cached = self._native_read_candidate = (source, supports_native_read(source))
+        if not cached[1]:
+            return {"available": False}
+        location = self.session.locations.get(tab["path"], {})
+        return {
+            "available": True,
+            "tabId": tab["id"],
+            "markdown": source,
+            "top": location.get("top", 0) if self.settings.get("restorePosition") else 0,
+        }
+
+    @Slot(str, QObject)
+    def updateNativeReadOutline(self, tab_id, quick_document):
+        if not self.experimentalNativeReader or self.ready or not quick_document:
+            return
+        tab = self._current()
+        if tab["id"] != tab_id:
+            return
+        document = quick_document.textDocument()
+        if document is None:
+            return
+        entries = []
+        block = document.firstBlock()
+        while block.isValid() and len(entries) < 2000:
+            level = block.blockFormat().headingLevel()
+            if level:
+                position = block.position()
+                entries.append({"id": f"native:{position}", "title": block.text(), "level": level, "offset": position})
+            block = block.next()
+        if tab.get("outline") != entries:
+            tab["outline"] = entries
+            self._outline_revision += 1
+            self._notify_sidebar()
+
+    @Slot(str, float)
+    def saveNativeReadPosition(self, tab_id, top):
+        if not self.experimentalNativeReader or self.ready or not self.settings.get("restorePosition"):
+            return
+        tab = self._current()
+        if tab["id"] != tab_id or not tab["path"] or not math.isfinite(top) or top < 0:
+            return
+        self._record_reading_location(tab["path"], {"top": top, "offset": 0, "zoom": self._reading_zoom(), "mode": "reader"})
+
+    def _reading_zoom(self):
+        return self.settings["fullZoom" if self.fullscreen else "normalZoom"]
+
+    def _record_reading_location(self, path, location):
+        self.session.locations.pop(path, None)
+        self.session.locations[path] = location
+        while len(self.session.locations) > 200:
+            self.session.locations.pop(next(iter(self.session.locations)))
+        self.position_timer.start(500)
 
     @Property(str,notify=changed)
     def pythonStatus(self): return self.python_status
@@ -3548,6 +3626,13 @@ class Studio(QObject):
     def openPath(self, value):
         if self.retired:
             return
+        experimental_startup = self.experimentalOpeningNote
+
+        def complete_experimental_open():
+            if experimental_startup and self.experimentalOpeningNote:
+                self._experimental_opening_note = False
+                self._emit(False)
+
         raw_local = _raw_local_path(value)
         if raw_local and Path(raw_local).is_dir():
             self.openFolder(value)
@@ -3557,6 +3642,7 @@ class Studio(QObject):
                 if self.host_window is not None:
                     self.host_window.raise_()
                     self.host_window.requestActivate()
+            complete_experimental_open()
             return
         path = local_path(value)
         had_unwelcomed_placeholder = not bool(self.settings.get("welcomed"))
@@ -3573,6 +3659,7 @@ class Studio(QObject):
                 else:
                     self._opening_paths.pop(canon_opening, None)
             if error or opened_tab is None or self.retired:
+                complete_experimental_open()
                 return
             previous_active = self.active
             placeholder_removed = self._remove_untouched_startup_placeholders(
@@ -3593,6 +3680,7 @@ class Studio(QObject):
                     and open_generation == self._activation_generation
                 )
                 self._emit(emit_load)
+            complete_experimental_open()
 
         self._open_note(str(path), explicit=True, completion_callback=finish_open_path)
 
@@ -4109,12 +4197,16 @@ class Studio(QObject):
     def setZoom(self, value):
         zoom = max(40, min(300, round(value)))
         self.settings["fullZoom" if self.fullscreen else "normalZoom"] = zoom
-        self.readerCall.emit(f"window.supermdSetZoom?.({zoom},{int(time.time()*1000)})")
+        if self.ready:
+            self.readerCall.emit(f"window.supermdSetZoom?.({zoom},{int(time.time()*1000)})")
         self.preference_timer.start(500)
         self._emit(False)
 
     @Slot(str, int)
     def navigateHeading(self, heading, offset):
+        if self.experimentalNativeReader and not self.ready and heading == f"native:{offset}":
+            self.nativeHeadingRequested.emit(offset)
+            return
         self.readerCall.emit(f"window.supermdHeading?.({json.dumps(heading)}, {offset})")
 
     @Slot(str, str)
@@ -6849,9 +6941,7 @@ class Studio(QObject):
                 if target and target["path"] and self.settings["restorePosition"] and isinstance(location,dict):
                     if any(isinstance(location.get(key),bool) or not isinstance(location.get(key),(int,float)) or not math.isfinite(location[key]) or location[key]<0 for key in ("top","offset","zoom")):raise ValueError("Invalid reading position")
                     if location.get("mode") not in ("reader","live","editor","split"):raise ValueError("Invalid reading mode")
-                    self.session.locations.pop(target["path"],None);self.session.locations[target["path"]]={key:location[key] for key in ("top","offset","zoom","mode")}
-                    while len(self.session.locations)>200:self.session.locations.pop(next(iter(self.session.locations)))
-                    self.position_timer.start(500)
+                    self._record_reading_location(target["path"], {key: location[key] for key in ("top", "offset", "zoom", "mode")})
                 self.replied.emit(id,"true","");return
             if command == "document_outline":
                 target = next((t for t in self.tabs if t["id"] == args.get("id")), None)
