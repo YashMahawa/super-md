@@ -29,18 +29,16 @@ import {applySharedAnchor,captureSharedAnchor,clearProgrammaticAnchorScroll,dete
 import { exportRenderedViews, importRenderedViews, inspectCachedPythonOutput, safePythonFigure } from "./renderedOutputs";
 import { analyzeDocument } from "./documentAnalysis";
 import { parseFrontmatter } from "./frontmatter";
-import LiveEditor, { formatActiveLiveBlock, replayActiveLiveBlockHistory } from "./components/LiveEditor";
+import LiveEditor, { formatActiveLiveBlock } from "./components/LiveEditor";
 import MarkdownPreview from "./components/MarkdownPreview";
 import { invoke } from "./nativeBridge";
 import {ReaderEdits,type SourceChange} from './readerEdits';
-import { preparePdf } from "./preparePdf";
 import type { ExportOptions,ReaderAccessibilityPreference } from "./types";
 import { clampPreviewZoom } from "./zoom";
 import MediaTools from "./components/MediaTools";
 import { dismissReaderOverlay, hasReaderOverlay } from "./readerOverlays";
 import { prepareFmd } from "./documentMedia";
 import { NoteRemoteImageConsentStore } from "./remoteImageConsent";
-import { prepareMarkdownExport } from "./markdownExport";
 import ImageViewer from "./components/ImageViewer";
 import MathRepairPanel from "./components/MathRepairPanel";
 import ThemeGuideDialog from "./components/ThemeGuideDialog";
@@ -49,10 +47,10 @@ import {rememberWindowedScrollSource} from './windowedSearch';
 import ReadingSearch, { isValidSeedOccurrence, type ReadingSearchSeed } from "./components/ReadingSearch";
 import type { Point } from "./focalZoom";
 import { applyDocumentZoom,documentPoint,invalidateDocumentZoom,settleDocumentZoom,refreshDocumentExtent,enforceDocumentCenter } from "./documentZoom";
-import { documentOutline, navigateToHeading, cancelHeadingNavigation, resolveHeadingOffset } from "./documentNavigation";
+import { documentOutline, navigateToHeading, cancelHeadingNavigation, readingKeyboardScrollDelta, resolveHeadingOffset } from "./documentNavigation";
 import { readerSourceAnalysis } from "./readerSourceAnalysis";
 import {OutlineWorkerClient} from './outlineWorker';
-import {recordHistory,replayHistory,transferHistory,trimHistoryCache,validHistory,type NoteHistory} from './noteHistory';
+import {applyHistoryEdit,replayHistory,transferHistory,trimHistoryCache,tryLiveTextareaHistory,validHistory,type LiveHistoryEditMeta,type NoteHistory} from './noteHistory';
 import {cachedEditorHistory} from './components/Editor';
 import {loadReadingLocation,saveReadingLocation,type ReadingLocation} from './readingLocations';
 import {mediaFilter,mediaTone,type MediaAppearance} from './mediaAppearance';
@@ -74,11 +72,13 @@ interface PdfExportStatus {id:string;phase:'preparing'|'typesetting'|'publishing
 import { handoffSharedSourceAnchorOnLoad, parseImportedAnchor, snapshotOutgoingTabOrPathAnchor, useSharedSourceAnchor, type NoteView, type PendingHeadingNavigation } from "./useSharedSourceAnchor";
 interface ReaderState extends ReaderAccessibilityPreference { id: string; content: string; path: string | null; portable?: boolean; mode: "live" | "editor" | "reader" | "split"; dark: boolean; fullscreen: boolean; font: string; size: number; editProtocol?: number; latexAutofix?:boolean; typewriterScroll?:boolean; spellCheck?:boolean; grammarCheck?:boolean; width?: number; widthPercent?:number; lineHeight?:number; colors: Record<string, string>; zoom: number; motion?: boolean; python?: string; viewState?: NoteView }
 declare global { interface Window {supermdAgentRequest?:(request:Record<string,unknown>,callback?:(result:unknown,error:string)=>void)=>void;supermdAgentCompute?:(request:Record<string,unknown>,callback:(result:unknown,error:string)=>void)=>void;supermdThemeGuide?:()=>void;supermdDismiss?:()=>boolean;supermdSetZoom?:(zoom:number,requestedAt?:number)=>void;supermdHeading?:(id:string,offset?:number)=>void;supermdHistory?:(direction:"undo"|"redo")=>void;supermdFormat?:(action:string)=>boolean;supermdNativeWheel?:(dx:number,dy:number,point:Point,held:boolean,modifier?:boolean)=>void;supermdToggleTypewriter?:()=>void;} }
-declare global { interface Window { supermdLoad?: (state: Omit<ReaderState, "pendingHeading"> & { pendingHeading?: PendingHeadingNavigation | string | null }) => void; supermdExport?: (options: ExportOptions) => void; supermdExportMarkdown?: (archive?: boolean) => void; supermdFind?: (replaceOrQuery?: boolean | string, options?: { caseSensitive?: boolean; replace?: boolean; sourceStart?: number; sourceEnd?: number; matchText?: string }) => void; supermdFindStep?: (direction?: number) => void; supermdPortable?: (save: boolean) => void; supermdZoomBy?: (factor:number,focus?:Point)=>void; supermdResetZoom?: ()=>void; supermdRepairMath?: ()=>void; supermdFlush?: (operation:Record<string,string>)=>void } }
+export interface PortableWriteOptions { id?: string; localAssets?: string[]; omitLocalAssets?: boolean }
+type ReaderLoadPayload = Omit<ReaderState, "pendingHeading" | "content"> & { content?: string; contentUnchanged?: boolean; localAssets?: string[] | null; pendingHeading?: PendingHeadingNavigation | string | null };
+declare global { interface Window { supermdLoad?: (state: ReaderLoadPayload) => void; supermdExport?: (options: ExportOptions) => void; supermdExportMarkdown?: (archive?: boolean) => void; supermdFind?: (replaceOrQuery?: boolean | string, options?: { caseSensitive?: boolean; replace?: boolean; sourceStart?: number; sourceEnd?: number; matchText?: string }) => void; supermdFindStep?: (direction?: number) => void; supermdPortable?: (save: boolean, options?: PortableWriteOptions) => void; supermdZoomBy?: (factor:number,focus?:Point)=>void; supermdResetZoom?: ()=>void; supermdRepairMath?: ()=>void; supermdFlush?: (operation:Record<string,string>)=>void } }
 declare global { interface Window {supermdChromeInset?:(height:number)=>void} }
 declare global { interface Window {supermdSavePosition?:()=>void;supermdBeforeNavigate?:()=>Promise<void>} }
 declare global {interface Window {supermdExportPhase?:(id:string,phase:'typesetting'|'publishing')=>void}}
-interface ReaderState { centerLock?:boolean; customStyle?:CustomStyle; restorePosition?:boolean; readingLocation?:ReadingLocation|null; pendingHeading?:PendingHeadingNavigation|null; imageAppearance?:MediaAppearance; svgAppearance?:MediaAppearance; imageContrast?:number; seededFind?:{query:string;caseSensitive?:boolean;sourceStart?:number;sourceEnd?:number;matchText?:string}|null }
+interface ReaderState { centerLock?:boolean; customStyle?:CustomStyle; restorePosition?:boolean; readingLocation?:ReadingLocation|null; pendingHeading?:PendingHeadingNavigation|null; imageAppearance?:MediaAppearance; svgAppearance?:MediaAppearance; imageContrast?:number; seededFind?:{query:string;caseSensitive?:boolean;sourceStart?:number;sourceEnd?:number;matchText?:string;nonce?:number}|null }
 function normalizeSeedBounds(start?: unknown, end?: unknown, matchText?: unknown): { sourceStart?: number; sourceEnd?: number; matchText?: string } {
   if (typeof start === "number" && typeof end === "number" && Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end >= start) {
     return { sourceStart: start, sourceEnd: end, ...(typeof matchText === "string" && matchText ? { matchText } : {}) };
@@ -179,6 +179,7 @@ export function Reader() {
   const [trustedHosts,setTrustedHosts] = useState<string[]>([]);
   const trustedHostsRef = useRef(trustedHosts); trustedHostsRef.current = trustedHosts;
   const noteImageConsent = useRef(new NoteRemoteImageConsentStore());
+  const noteLocalAssets = useRef(new Map<string, string[]>());
   const [imageConsentVersion, setImageConsentVersion] = useState(0);
   const documentAppearance=useMemo(()=>({dark:state?.dark??false,svgAppearance:state?.svgAppearance,ink:state?.colors.primary,text:state?.colors.text,colors:state?.colors}),[state?.dark,state?.svgAppearance,JSON.stringify(state?.colors)]);
   const trustHost = useCallback((host:string)=>setTrustedHosts(current=>{if(current.includes(host))return current;const next=[...current,host];trustedHostsRef.current=next;return next;}),[]);
@@ -213,6 +214,7 @@ export function Reader() {
   const histories=useRef(new Map<string,NoteHistory>());
   const trimHistories=(active:string)=>trimHistoryCache(histories.current,active);
   const replaying=useRef(false);
+  const [historyReplayToken,setHistoryReplayToken]=useState(0);
   const loadedFonts=useRef(new Map<string,Promise<FontFace>>());
   const cursor=useRef<Point|undefined>(undefined);
   const zoomFrame=useRef(0),zoomTimer=useRef(0),zoomFocus=useRef<Point|undefined>(undefined),zoomTarget=useRef<number|null>(null),zoomAnchors=useRef<{focus?:Point;points:Map<HTMLElement,Point|null>}>({points:new Map()});
@@ -268,7 +270,7 @@ export function Reader() {
     window.supermdLoad = (incoming) => {
       const old = reference.current;
       // Native omits content it received from this reader, unchanged since.
-      const {contentUnchanged,seededFind,...rest}=incoming as ReaderState&{contentUnchanged?:boolean};
+      const {contentUnchanged,seededFind,localAssets,...rest}=incoming;
       const applyIncomingFind=(targetContent:string)=>{
         if(seededFind&&typeof seededFind.query==='string'){
           if(willSeedNavigate(targetContent,seededFind.query,seededFind.caseSensitive,seededFind.sourceStart,seededFind.sourceEnd,seededFind.matchText)){
@@ -282,7 +284,17 @@ export function Reader() {
         }
       };
       if(contentUnchanged&&(!old||old.id!==rest.id))return;
-      const next=(contentUnchanged?{...rest,content:old!.content}:rest) as ReaderState;
+      if(Array.isArray(localAssets)){
+        const keys=localAssets.filter((item):item is string=>typeof item==='string'&&item.length>0);
+        noteLocalAssets.current.delete(rest.id);
+        if(keys.length>0){
+          noteLocalAssets.current.set(rest.id,keys);
+          if(noteLocalAssets.current.size>40)noteLocalAssets.current.delete(noteLocalAssets.current.keys().next().value!);
+        }
+      }else if(localAssets===null||rest.portable===false||(old?.id===rest.id&&!contentUnchanged&&old.path!==rest.path)){
+        noteLocalAssets.current.delete(rest.id);
+      }
+      const next=(contentUnchanged?{...rest,content:old!.content}:{...rest,content:rest.content??""}) as ReaderState;
       const rawPending=(rest as {pendingHeading?:PendingHeadingNavigation|string|null}).pendingHeading;
       if(typeof rawPending==='string'){
         const trimmed=rawPending.trim();
@@ -386,27 +398,20 @@ export function Reader() {
     };
     window.supermdHistory=direction=>{
       if(document.querySelector('.theme-guide-dialog'))return;
-      const active=document.activeElement;
-      if(active instanceof HTMLTextAreaElement && active.closest('.live-active-block')){
-        const current=reference.current;
-        const previousContent=current?.content;
-        replaying.current=true;
-        const applied=replayActiveLiveBlockHistory(direction);
-        if(applied&&current&&previousContent!==undefined){
-          const history=histories.current.get(current.id);
-          if(history){replayHistory(history,previousContent,direction);histories.current.delete(current.id);histories.current.set(current.id,history);trimHistories(current.id);}
-        }
-        replaying.current=false;
-        if(applied)return;
+      const activeEl=document.activeElement;
+      if(isTextEntryField(activeEl)){
+        const inLiveBlock=activeEl instanceof HTMLTextAreaElement&&Boolean(activeEl.closest('.live-active-block'));
+        if(!inLiveBlock){document.execCommand(direction);return;}
+        if(tryLiveTextareaHistory(direction))return;
       }
-      if(isTextEntryField(active)){document.execCommand(direction);return;}
       const current=reference.current;if(!current)return;
       replaying.current=true;
-      const history=histories.current.get(current.id);const next=history?replayHistory(history,current.content,direction):undefined;
-      if(next!==undefined)update(next);
-      else if(current.mode==="editor"||current.mode==="split")editorHistory(current.id,direction);
-      else {const cached=cachedEditorHistory(current.id,direction,current.content);if(cached!==undefined)update(cached);}
-      replaying.current=false;
+      try{
+        const history=histories.current.get(current.id);const next=history?replayHistory(history,current.content,direction):undefined;
+        if(next!==undefined){if(current.mode==='live')setHistoryReplayToken(n=>n+1);update(next);}
+        else if(current.mode==="editor"||current.mode==="split")editorHistory(current.id,direction);
+        else {const cached=cachedEditorHistory(current.id,direction,current.content);if(cached!==undefined){if(current.mode==='live')setHistoryReplayToken(n=>n+1);update(cached);}}
+      }finally{replaying.current=false;}
     };
     window.supermdFormat=action=>{
       if(hasReaderOverlay())return false;
@@ -566,12 +571,30 @@ export function Reader() {
       if (!latest || latest.id !== current.id) throw new Error('The export note changed');
       return latest;
     };
-    window.supermdPortable = async (save) => {
+    const assertExportNoteUnchanged = (note: ReaderState, message = 'The export note changed') => {
+      if (reference.current?.id !== note.id || reference.current.content !== note.content) {
+        throw new Error(message);
+      }
+    };
+    window.supermdPortable = async (save, options) => {
       const current = reference.current; if (!current) return;
       try {
+        if (options?.id && current.id !== options.id) throw new Error('The export note changed');
         const latest = await flushExportNote(current);
+        if (options?.id && latest.id !== options.id) throw new Error('The export note changed');
         const consentPolicy = noteImageConsent.current.policy(latest.id, trustedHostsRef.current);
-        const prepared = await prepareFmd(latest.content, latest.path, latest.portable !== undefined ? { ...consentPolicy, portable: latest.portable } : consentPolicy); await invoke("export_fmd_native", { ...prepared, originalContent: latest.content, id: latest.id, save }); }
+        const scopedLocalAssets = options?.id ? (latest.id === options.id ? noteLocalAssets.current.get(options.id) : undefined) : noteLocalAssets.current.get(latest.id);
+        const localAssets = options?.localAssets ?? scopedLocalAssets;
+        const omitLocalAssets = options?.omitLocalAssets ?? Boolean(localAssets?.length);
+        const fmdOptions = {
+          ...consentPolicy,
+          ...(latest.portable !== undefined ? { portable: latest.portable } : {}),
+          ...(localAssets !== undefined ? { localAssets } : {}),
+          ...(omitLocalAssets ? { omitLocalAssets: true } : {}),
+        };
+        const prepared = await prepareFmd(latest.content, latest.path, fmdOptions);
+        assertExportNoteUnchanged(latest);
+        await invoke("export_fmd_native", { ...prepared, originalContent: latest.content, id: latest.id, save, ...(omitLocalAssets ? { mergeLocalAssets: true } : {}) }); }
       catch (error) { await invoke("export_failed", { error: String(error) }); }
     };
     window.supermdExport = async (options) => {
@@ -581,8 +604,11 @@ export function Reader() {
       exportOwner.current=owner;setPdfExport({id:owner.id,phase:'preparing',completed:0,total:0});
       try {
         const latest = await flushExportNote(current);
+        const { preparePdf } = await import("./preparePdf");
+        owner.controller.signal.throwIfAborted();
         const prepared = await preparePdf(latest.content, latest.path, latest.python || "embedded",{signal:owner.controller.signal,...noteImageConsent.current.policy(latest.id, trustedHostsRef.current),onProgress:progress=>setPdfExport(value=>value?.id===owner.id?{...value,completed:progress.completed,total:progress.total}:value)});
         owner.controller.signal.throwIfAborted();
+        assertExportNoteUnchanged(latest);
         owner.phase='typesetting';setPdfExport({id:owner.id,phase:'typesetting',completed:0,total:0});
         await invoke("export_pdf_native", { ...prepared, options: {...options, themeAccent: latest.colors.primary}, id: latest.id,jobId:owner.id }); }
       catch (error) { await invoke("export_failed", { error: owner.controller.signal.aborted||(error instanceof Error&&error.message==='PDF export cancelled')?'PDF export cancelled':String(error) }); }
@@ -592,8 +618,9 @@ export function Reader() {
       const current = reference.current; if (!current) return;
       try {
         const latest = await flushExportNote(current);
+        const { prepareMarkdownExport } = await import("./markdownExport");
         const prepared=await prepareMarkdownExport(latest.content,latest.path,{compatible:archive,python:latest.python||"embedded"});
-        if(reference.current?.id!==latest.id||reference.current.content!==latest.content)throw new Error('The note changed while preparing the Markdown export');
+        assertExportNoteUnchanged(latest, 'The note changed while preparing the Markdown export');
         await invoke("export_markdown_native", {id: latest.id, content: prepared.content, assets: prepared.assets, archive}); }
       catch (error) { await invoke("export_failed", {error: String(error)}); }
     };
@@ -709,11 +736,11 @@ export function Reader() {
     const history=(event:KeyboardEvent)=>{
       if(document.documentElement.dataset.host==='qt')return;
       if(!(event.ctrlKey||event.metaKey)||event.altKey)return;
-      const key=event.key.toLowerCase();if(key!=="z"&&key!=="y")return;
+      const key=event.key.toLowerCase();if(key!=="z"&&(key!=="y"||event.shiftKey))return;
       if(document.querySelector(".image-viewer,.math-repair-panel,.reading-search,.media-dialog"))return;
-      // Leave a Live textarea's native editing history intact; Source and Read
-      // route through the same bounded note history on hardware keyboards.
-      if(isTextEntryField(event.target))return;
+      // Preserve non-document inputs while routing Live block textareas through
+      // supermdHistory so native undo/redo reconciles and crosses block boundaries.
+      if(isTextEntryField(event.target)&&!(event.target instanceof HTMLTextAreaElement&&event.target.closest('.live-active-block')))return;
       event.preventDefault();event.stopImmediatePropagation();window.supermdHistory?.(key==="y"||event.shiftKey?"redo":"undo");
     };
     const historyBoundary=()=>{
@@ -816,24 +843,24 @@ export function Reader() {
       else if(root instanceof HTMLElement&&!event.ctrlKey&&!event.metaKey&&!target.closest('textarea,input,.interactive-chart,.note-image,[data-independent-zoom]')){rememberWindowedScrollSource(root,event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?root.clientHeight:1));if(Math.abs(event.deltaY)>2)requestChrome('hide');}
     };
     const scrollKey=(event:KeyboardEvent)=>{
-      const target=event.target as Element;
-      if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||target.closest('input,textarea,button,summary,[contenteditable="true"],.image-viewer,.media-dialog,.reading-search'))return;
-      const root=target.closest<HTMLElement>('.android-reading')||(target===document.body?document.querySelector<HTMLElement>('.android-reading'):null);
+      const target=event.target instanceof Element?event.target:null;
+      const root=target?.closest<HTMLElement>('.android-reading')||(!target||target===document.body||target===document.documentElement?document.querySelector<HTMLElement>('.android-reading'):null);
       if(!root)return;
-      const page=root.clientHeight*.875;
-      const delta=event.key==='ArrowUp'?-40:event.key==='ArrowDown'?40:event.key==='PageUp'?-page:event.key==='PageDown'?page:event.key===' '?(event.shiftKey?-page:page):0;
-      if(delta)rememberWindowedScrollSource(root,delta);
+      const delta=readingKeyboardScrollDelta(event,root);
+      if(delta===null)return;
+      cancelHeadingNavigation(root);
+      rememberWindowedScrollSource(root,delta);
     };
     document.addEventListener("wheel",wheel,{passive:false});
     document.addEventListener('keydown',scrollKey);
     return () => {gaps.end();gapSelection.current=null;document.removeEventListener('scroll',selectionScroll,true);document.removeEventListener('keydown',scrollKey);document.removeEventListener("pointermove",pan);document.removeEventListener("pointercancel",up);document.removeEventListener("pointermove",track);document.removeEventListener("pointerdown",down);document.removeEventListener("pointerup",up);window.removeEventListener("blur",up);cancelAnimationFrame(frame); document.removeEventListener("wheel",wheel); document.removeEventListener("touchstart", start); document.removeEventListener("touchmove", move); document.removeEventListener("touchend", end); document.removeEventListener("touchcancel", end); };
   }, []);
-  const update = useCallback((content: string,changes?:SourceChange[]) => {
+  const update = useCallback((content: string,changes?:SourceChange[],historyMeta?:LiveHistoryEditMeta) => {
     const previous=reference.current!;
     if(content===previous.content)return;
     if(!replaying.current){
       const history=histories.current.get(previous.id)||{undo:[],redo:[],last:0},now=Date.now();
-      recordHistory(history,previous.content,content,now);
+      applyHistoryEdit(history,previous.content,content,now,historyMeta);
       histories.current.delete(previous.id);histories.current.set(previous.id,history);
       trimHistories(previous.id);
     } else {
@@ -847,6 +874,8 @@ export function Reader() {
     const delivery=next.editProtocol===1?edits.current!.change(next.id,content,changes):invoke("document_changed",{id:next.id,content});
     void delivery.then(()=>setEditError(''),error=>setEditError(String(error)));
   }, []);
+  const handleLiveChange = useCallback((content: string, meta?: LiveHistoryEditMeta) => update(content, undefined, meta), [update]);
+  const handleLiveHistory = useCallback((direction: "undo" | "redo") => { window.supermdHistory?.(direction); return true; }, []);
   useEffect(()=>{
     const MAX_AGENT_QUEUE=16;
     let active=false,disposed=false;
@@ -1216,7 +1245,12 @@ export function Reader() {
         const hasSection=Object.prototype.hasOwnProperty.call(suppliedOptions,'section'),section=hasSection?agentSectionForExport(note.content,suppliedOptions.section):undefined;
         const exportContent=section?.text??note.content,{section:_section,archive:_archive,...exportOptions}=suppliedOptions;
         const consentPolicy=noteImageConsent.current.policy(note.id,trustedHostsRef.current);
-        const prepared=format==='pdf'?await preparePdf(exportContent,note.path,note.python||'embedded',consentPolicy):format==='smd'?await prepareFmd(exportContent,note.path,note.portable!==undefined?{...consentPolicy,portable:note.portable}:consentPolicy):await prepareMarkdownExport(exportContent,note.path,{compatible:archive,python:note.python||'embedded'});
+        const python = note.python || 'embedded';
+        const prepared = format === 'pdf'
+          ? await (await import('./preparePdf')).preparePdf(exportContent, note.path, python, consentPolicy)
+          : format === 'smd'
+            ? await prepareFmd(exportContent, note.path, { ...consentPolicy, ...(note.portable !== undefined ? { portable: note.portable } : {}) })
+            : await (await import('./markdownExport')).prepareMarkdownExport(exportContent, note.path, { compatible: archive, python });
         if(reference.current?.id!==note.id||reference.current.content!==note.content)throw Error('Revision conflict: the note changed while preparing the export');
         const result=await invoke<Record<string,unknown>>('agent_export_native',{...prepared,id:note.id,expectedRevision:revision,requestId:request.requestId,format:archive?'mdzip':format,...(archive?{archive:true}:{}),filename:request.filename,options:exportOptions});
         return section?{...result,sectionStart:section.sectionStart,sectionEnd:section.sectionEnd,documentLength:section.documentLength}:result;
@@ -1275,9 +1309,9 @@ export function Reader() {
     {searching && <ReadingSearch content={state.content} close={()=>{setSearching(false);setSearchReplace(false);setSearchSeed(null);}} onChange={state.mode==="reader"?undefined:update} sourceSession={state.mode==="editor"||state.mode==="split"?state.id:undefined} seed={searchSeed} initialReplace={searchReplace}/>}
     <ImageViewer />
     {repairing && <MathRepairPanel content={state.content} apply={update} close={()=>setRepairing(false)} />}
-    <MediaTools documentId={state.id} content={state.content} documentPath={state.path} onInsert={(text, point) => { const current = reference.current; if (!current || current.id !== state.id) return; const content = current.content; const from = Math.min(point?.from ?? content.length, content.length); const to = Math.max(from, Math.min(point?.to ?? from, content.length)); update(content.slice(0, from) + text + content.slice(to)); }} onNotice={(error) => { void invoke("export_failed", { error }); }} />
+    <MediaTools documentId={state.id} content={state.content} documentPath={state.path} onInsert={(text, point) => { const current = reference.current; if (!current || current.id !== state.id) return; const content = current.content; const from = Math.min(point?.from ?? content.length, content.length); const to = Math.max(from, Math.min(point?.to ?? from, content.length)); update(content.slice(0, from) + text + content.slice(to), undefined, { isolateHistory: true }); }} onNotice={(error) => { void invoke("export_failed", { error }); }} />
     {(state.mode === "editor" || state.mode === "split") && <section className="android-source"><SourceEditor key={state.id} sessionId={state.id} documentPath={state.path === state.id ? null : state.path} value={state.content} onChange={update} dark={state.dark} focusMode={state.fullscreen} latexAutofix={state.latexAutofix} typewriterScroll={state.typewriterScroll} onTypewriterChange={changeTypewriter} spellCheck={state.spellCheck} grammarCheck={state.grammarCheck} /></section>}
-    {state.mode === "live" && <section className="android-reading" data-full-document-accessibility={state.fullDocumentAccessibility ? "true" : undefined}><div className="reader-chrome-spacer" aria-hidden="true"/><div key={state.id} className="document-page-space"><div className="document-page"><LiveDocument key={state.id} noteId={state.id} latexAutofix={state.latexAutofix} typewriterScroll={state.typewriterScroll} spellCheck={state.spellCheck} grammarCheck={state.grammarCheck} markdown={state.content} onChange={update} documentPath={state.path} savedDocumentPath={state.path === state.id ? null : state.path} python={state.python || "embedded"} dark={false} trustedImageHosts={trustedHosts} approvedImageUrls={approvedImageUrls} onTrustImageHost={trustHost} onApproveImageUrl={approveImageUrl} onRemoteImageLoaded={recordRemoteImageLoaded} fullDocumentAccessibility={state.fullDocumentAccessibility} /></div></div></section>}
+    {state.mode === "live" && <section className="android-reading" data-full-document-accessibility={state.fullDocumentAccessibility ? "true" : undefined}><div className="reader-chrome-spacer" aria-hidden="true"/><div key={state.id} className="document-page-space"><div className="document-page"><LiveDocument key={state.id} noteId={state.id} latexAutofix={state.latexAutofix} typewriterScroll={state.typewriterScroll} spellCheck={state.spellCheck} grammarCheck={state.grammarCheck} markdown={state.content} onChange={handleLiveChange} onHistory={handleLiveHistory} historyReplayToken={historyReplayToken} documentPath={state.path} savedDocumentPath={state.path === state.id ? null : state.path} python={state.python || "embedded"} dark={false} trustedImageHosts={trustedHosts} approvedImageUrls={approvedImageUrls} onTrustImageHost={trustHost} onApproveImageUrl={approveImageUrl} onRemoteImageLoaded={recordRemoteImageLoaded} fullDocumentAccessibility={state.fullDocumentAccessibility} /></div></div></section>}
     {(state.mode === "reader" || state.mode === "split") && <section className="android-reading" data-full-document-accessibility={state.fullDocumentAccessibility ? "true" : undefined}><div className="reader-chrome-spacer" aria-hidden="true"/><div key={state.id} className="document-page-space"><div className="document-page"><DocumentPreview noteId={state.id} markdown={state.content} onChange={update} documentPath={state.path} savedDocumentPath={state.path === state.id ? null : state.path} python={state.python || "embedded"} dark={false} trustedImageHosts={trustedHosts} approvedImageUrls={approvedImageUrls} onTrustImageHost={trustHost} onApproveImageUrl={approveImageUrl} onRemoteImageLoaded={recordRemoteImageLoaded} fullDocumentAccessibility={state.fullDocumentAccessibility} sourceAnalysis={readerAnalysis?.source===state.content?readerAnalysis:undefined} /></div></div></section>}
   </div></DocumentAppearance.Provider>;
 }

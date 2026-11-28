@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useState } from "react";
+import { act, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -24,12 +24,15 @@ vi.mock("hast-util-to-jsx-runtime", async (importOriginal) => {
 });
 
 import Editor from "./Editor";
-import LiveEditor from "./LiveEditor";
+import LiveEditor, { formatActiveLiveBlock } from "./LiveEditor";
 import { cancelHeadingNavigation } from "../documentNavigation";
+import { applyHistoryEdit, replayHistory, tryLiveTextareaHistory, type LiveHistoryEditMeta, type NoteHistory } from "../noteHistory";
 import * as proofreading from "../proofreading";
 import { setTypewriterScroll } from "../typewriterScroll";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const execCommandCleanups: Array<() => void> = [];
 afterEach(() => {
+  while (execCommandCleanups.length > 0) execCommandCleanups.pop()?.();
   invokeMock.mockClear();
   toJsxRuntimeSpy.mockClear();
   vi.unstubAllGlobals();
@@ -1050,6 +1053,233 @@ it("continues and clears list, task, and quote markers on Enter and indents/outd
   delete document.documentElement.dataset.reduceMotion;
 });
 
+function HistoryBackedLiveEditor({
+  initial,
+  spellCheck = false,
+  grammarCheck = false,
+  historyRef,
+  onDocChange,
+  triggerRef,
+}: {
+  initial: string;
+  spellCheck?: boolean;
+  grammarCheck?: boolean;
+  historyRef: { current: NoteHistory };
+  onDocChange?: (value: string) => void;
+  triggerRef: { current: (direction: "undo" | "redo") => void };
+}) {
+  const [markdown, setMarkdown] = useState(initial);
+  const [replayToken, setReplayToken] = useState(0);
+  const latestMarkdownRef = { current: markdown };
+  latestMarkdownRef.current = markdown;
+
+  const commitChange = (next: string, meta?: LiveHistoryEditMeta) => {
+    const prev = latestMarkdownRef.current;
+    if (next === prev) return;
+    applyHistoryEdit(historyRef.current, prev, next, Date.now(), meta);
+    latestMarkdownRef.current = next;
+    setMarkdown(next);
+    onDocChange?.(next);
+  };
+
+  const runHistory = (direction: "undo" | "redo") => {
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLTextAreaElement && activeEl.closest(".live-active-block")) {
+      if (tryLiveTextareaHistory(direction)) return true;
+    }
+    const next = replayHistory(historyRef.current, latestMarkdownRef.current, direction);
+    if (next === undefined) return false;
+    latestMarkdownRef.current = next;
+    setReplayToken((n) => n + 1);
+    setMarkdown(next);
+    onDocChange?.(next);
+    return true;
+  };
+  triggerRef.current = (direction) => {
+    runHistory(direction);
+  };
+
+  return (
+    <div className="reading-scroll">
+      <LiveEditor
+        markdown={markdown}
+        documentPath={null}
+        dark={false}
+        python=""
+        spellCheck={spellCheck}
+        grammarCheck={grammarCheck}
+        onChange={commitChange}
+        onHistory={runHistory}
+        historyReplayToken={replayToken}
+      />
+    </div>
+  );
+}
+
+function installNativeTextareaExecCommandMock() {
+  const originalExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
+  type StackItem = { before: string; after: string; beforeSel: [number, number]; afterSel: [number, number] };
+  const stacks = new WeakMap<HTMLTextAreaElement, { undo: StackItem[]; redo: StackItem[] }>();
+  const getStack = (area: HTMLTextAreaElement) => {
+    let stack = stacks.get(area);
+    if (!stack) {
+      stack = { undo: [], redo: [] };
+      stacks.set(area, stack);
+    }
+    return stack;
+  };
+  const setNativeValue = (area: HTMLTextAreaElement, next: string, selStart: number, selEnd: number, inputType: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    setter?.call(area, next);
+    area.setSelectionRange(selStart, selEnd);
+    area.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType }));
+    area.dispatchEvent(new InputEvent("input", { bubbles: true, inputType }));
+  };
+  const execCommandMock = vi.fn((command: string, _ui?: boolean, value = "") => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLTextAreaElement)) return false;
+    const stack = getStack(active);
+    if (command === "insertText" || command === "delete") {
+      const from = active.selectionStart;
+      const to = active.selectionEnd;
+      const inserted = command === "insertText" ? value : "";
+      const before = active.value;
+      const after = before.slice(0, from) + inserted + before.slice(to);
+      if (after === before) return false;
+      const afterPos = from + inserted.length;
+      stack.undo.push({ before, after, beforeSel: [from, to], afterSel: [afterPos, afterPos] });
+      stack.redo = [];
+      setNativeValue(active, after, afterPos, afterPos, command === "insertText" ? "insertText" : "deleteContentBackward");
+      return true;
+    }
+    if (command === "undo") {
+      const step = stack.undo.pop();
+      if (!step) return false;
+      stack.redo.push(step);
+      setNativeValue(active, step.before, step.beforeSel[0], step.beforeSel[1], "historyUndo");
+      return true;
+    }
+    if (command === "redo") {
+      const step = stack.redo.pop();
+      if (!step) return false;
+      stack.undo.push(step);
+      setNativeValue(active, step.after, step.afterSel[0], step.afterSel[1], "historyRedo");
+      return true;
+    }
+    return false;
+  });
+  Object.defineProperty(document, "execCommand", { configurable: true, writable: true, value: execCommandMock });
+  execCommandCleanups.push(() => {
+    if (originalExecCommand) Object.defineProperty(document, "execCommand", originalExecCommand);
+    else delete (document as { execCommand?: unknown }).execCommand;
+  });
+  return { execCommandMock };
+}
+
+it("undoes inside one Live block via native textarea undo and redoes after leaving that block, and crosses block boundaries", async () => {
+  installNativeTextareaExecCommandMock();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const historyRef: { current: NoteHistory } = { current: { undo: [], redo: [], last: 0 } };
+  const triggerRef: { current: (direction: "undo" | "redo") => void } = { current: () => {} };
+  let currentDoc = "First paragraph\n\nSecond paragraph";
+
+  await act(async () => {
+    root.render(
+      <HistoryBackedLiveEditor
+        initial={currentDoc}
+        historyRef={historyRef}
+        triggerRef={triggerRef}
+        onDocChange={(next) => {
+          currentDoc = next;
+        }}
+      />,
+    );
+  });
+
+  // 1. Open Block 1, type via native execCommand, undo INSIDE Block 1, then leave Block 1 and redo!
+  act(() => {
+    host.querySelectorAll<HTMLElement>(".live-block")[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
+  const block1Area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  block1Area.focus();
+  block1Area.setSelectionRange(block1Area.value.length, block1Area.value.length);
+  act(() => {
+    document.execCommand("insertText", false, " refined");
+  });
+  expect(block1Area.value).toBe("First paragraph refined");
+  expect(currentDoc).toBe("First paragraph refined\n\nSecond paragraph");
+
+  // Undo inside Block 1 via Ctrl+Z while textarea remains open and focused.
+  act(() => {
+    block1Area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("First paragraph");
+  expect(currentDoc).toBe("First paragraph\n\nSecond paragraph");
+
+  // Leave Block 1 with Escape, then Redo from document history!
+  act(() => {
+    block1Area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(host.querySelector("textarea")).toBeNull();
+  act(() => {
+    triggerRef.current("redo");
+  });
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(currentDoc).toBe("First paragraph refined\n\nSecond paragraph");
+  expect(host.textContent).toContain("First paragraph refined");
+
+  // 2. Cross block boundaries: open Block 2, edit Block 2, then Undo twice (Block 2 -> Block 1) and Redo twice!
+  act(() => {
+    host.querySelectorAll<HTMLElement>(".live-block")[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
+  const block2Area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  block2Area.focus();
+  block2Area.setSelectionRange(block2Area.value.length, block2Area.value.length);
+  act(() => {
+    document.execCommand("insertText", false, " updated");
+  });
+  expect(block2Area.value).toBe("Second paragraph updated");
+  expect(currentDoc).toBe("First paragraph refined\n\nSecond paragraph updated");
+
+  // First Ctrl+Z inside Block 2 undoes Block 2's native textarea edit.
+  act(() => {
+    block2Area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Second paragraph");
+  expect(currentDoc).toBe("First paragraph refined\n\nSecond paragraph");
+
+  // Second Ctrl+Z while still in Block 2's exhausted textarea crosses into Block 1!
+  act(() => {
+    host.querySelector<HTMLTextAreaElement>("textarea")!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  expect(currentDoc).toBe("First paragraph\n\nSecond paragraph");
+  const reanchoredBlock1 = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(reanchoredBlock1.value).toBe("First paragraph");
+  expect(document.activeElement).toBe(reanchoredBlock1);
+
+  // Redo twice crosses forward from Block 1 back into Block 2!
+  act(() => {
+    reanchoredBlock1.dispatchEvent(new KeyboardEvent("keydown", { key: "y", ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(currentDoc).toBe("First paragraph refined\n\nSecond paragraph");
+  expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("First paragraph refined");
+
+  act(() => {
+    host.querySelector<HTMLTextAreaElement>("textarea")!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  expect(currentDoc).toBe("First paragraph refined\n\nSecond paragraph updated");
+  expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Second paragraph updated");
+
+  act(() => root.unmount());
+  host.remove();
+});
+
 it("handles Tab and Shift+Tab through the active LiveEditor path across ordered lists, quotes, and multi-line selections", async () => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -1385,6 +1615,232 @@ it("combines accessible Edit block controls with prose URL wrapping, raw paste i
   host.remove();
 });
 
+it("keeps WritingSuggestions replacements undoable and isolated both inside the active textarea and after leaving the block", async () => {
+  vi.useFakeTimers();
+  const originalWorker = globalThis.Worker;
+  class MockProofreadingWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: ((event: ErrorEvent) => void) | null = null;
+    postMessage(data: { id: number; text: string }) {
+      const idx = data.text.indexOf("teh");
+      const issues =
+        idx === -1
+          ? []
+          : [
+              {
+                from: idx,
+                to: idx + 3,
+                kind: "spelling",
+                message: "Possible spelling error: teh",
+                replacements: ["the"],
+              },
+            ];
+      queueMicrotask(() => {
+        this.onmessage?.({ data: { id: data.id, issues } } as MessageEvent);
+      });
+    }
+    terminate() {}
+  }
+  Object.defineProperty(globalThis, "Worker", {
+    configurable: true,
+    writable: true,
+    value: MockProofreadingWorker,
+  });
+  try {
+    installNativeTextareaExecCommandMock();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const historyRef: { current: NoteHistory } = { current: { undo: [], redo: [], last: 0 } };
+    const triggerRef: { current: (direction: "undo" | "redo") => void } = { current: () => {} };
+    let currentDoc = "Fix teh typo";
+
+    await act(async () => {
+      root.render(
+        <HistoryBackedLiveEditor
+          initial={currentDoc}
+          spellCheck
+          grammarCheck
+          historyRef={historyRef}
+          triggerRef={triggerRef}
+          onDocChange={(next) => {
+            currentDoc = next;
+          }}
+        />,
+      );
+    });
+
+    act(() => {
+      host.querySelector<HTMLElement>(".live-block")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    const area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
+
+    // Type a single character so we also verify a same-length "teh" -> "the" suggestion does not coalesce into it.
+    act(() => {
+      document.execCommand("insertText", false, ".");
+    });
+    expect(area.value).toBe("Fix teh typo.");
+
+    // Advance timers so WritingSuggestions finishes checking "Fix teh typo." and offers "the".
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
+    const theButton = [...host.querySelectorAll<HTMLButtonElement>(".writing-suggestions button")].find(
+      (btn) => btn.textContent === "the",
+    );
+    expect(theButton).toBeDefined();
+
+    // Accept the "the" suggestion while focused in the textarea.
+    act(() => {
+      theButton!.click();
+    });
+    expect(area.value).toBe("Fix the typo.");
+    expect(currentDoc).toBe("Fix the typo.");
+    expect(document.activeElement).toBe(area);
+
+    // Immediate Ctrl+Z inside the textarea reverts ONLY the accepted suggestion ("the" -> "teh"), keeping "." intact!
+    act(() => {
+      area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(area.value).toBe("Fix teh typo.");
+    expect(currentDoc).toBe("Fix teh typo.");
+
+    // Leave the block with Escape, then Redo restores "Fix the typo.", and two Undos step cleanly through suggestion then "."!
+    act(() => {
+      area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector("textarea")).toBeNull();
+
+    act(() => {
+      triggerRef.current("redo");
+    });
+    expect(currentDoc).toBe("Fix the typo.");
+
+    act(() => {
+      triggerRef.current("undo");
+    });
+    expect(currentDoc).toBe("Fix teh typo.");
+
+    act(() => {
+      triggerRef.current("undo");
+    });
+    expect(currentDoc).toBe("Fix teh typo");
+
+    act(() => root.unmount());
+    host.remove();
+    await vi.advanceTimersByTimeAsync(50_000);
+  } finally {
+    Object.defineProperty(globalThis, "Worker", {
+      configurable: true,
+      writable: true,
+      value: originalWorker,
+    });
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the active textarea mounted, focused, and undo/redo reconciled inside React StrictMode across Edit block and double-click", async () => {
+  installNativeTextareaExecCommandMock();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const historyRef: { current: NoteHistory } = { current: { undo: [], redo: [], last: 0 } };
+  const triggerRef: { current: (direction: "undo" | "redo") => void } = { current: () => {} };
+  let currentDoc = "# First heading\n\nSecond paragraph";
+  const removedTextareas: HTMLTextAreaElement[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.removedNodes) {
+        if (node instanceof HTMLTextAreaElement) removedTextareas.push(node);
+      }
+    }
+  });
+  observer.observe(host, { childList: true, subtree: true });
+
+  await act(async () => {
+    root.render(
+      <StrictMode>
+        <div className="reading-scroll">
+          <HistoryBackedLiveEditor
+            initial={currentDoc}
+            historyRef={historyRef}
+            triggerRef={triggerRef}
+            onDocChange={(next) => {
+              currentDoc = next;
+            }}
+          />
+        </div>
+      </StrictMode>,
+    );
+  });
+
+  // 1. Open first block via revealed "Edit block" button inside StrictMode.
+  const firstBlock = host.querySelectorAll<HTMLElement>(".live-block")[0]!;
+  act(() => {
+    firstBlock.focus();
+  });
+  const editButton = firstBlock.querySelector<HTMLButtonElement>('button[aria-label="Edit block"]')!;
+  expect(editButton).not.toBeNull();
+  act(() => {
+    editButton.click();
+  });
+  const firstTextarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit Markdown block"]');
+  expect(firstTextarea).not.toBeNull();
+  expect(document.activeElement).toBe(firstTextarea);
+  expect(removedTextareas).toHaveLength(0);
+
+  act(() => {
+    firstTextarea!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(host.querySelector("textarea")).toBeNull();
+
+  // 2. Open second block via double-click with Typewriter scroll enabled inside StrictMode, edit, undo, exit, and redo.
+  act(() => {
+    setTypewriterScroll(true);
+  });
+  try {
+    removedTextareas.length = 0;
+    const secondBlock = host.querySelectorAll<HTMLElement>(".live-block")[1]!;
+    act(() => {
+      secondBlock.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    const secondTextarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit Markdown block"]')!;
+    expect(secondTextarea).not.toBeNull();
+    expect(document.activeElement).toBe(secondTextarea);
+    expect(removedTextareas).toHaveLength(0);
+
+    act(() => {
+      secondTextarea.setSelectionRange(secondTextarea.value.length, secondTextarea.value.length);
+      document.execCommand("insertText", false, " updated");
+    });
+    expect(currentDoc).toBe("# First heading\n\nSecond paragraph updated");
+
+    act(() => {
+      secondTextarea.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(currentDoc).toBe("# First heading\n\nSecond paragraph");
+
+    act(() => {
+      secondTextarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector("textarea")).toBeNull();
+
+    act(() => {
+      triggerRef.current("redo");
+    });
+    expect(currentDoc).toBe("# First heading\n\nSecond paragraph updated");
+  } finally {
+    act(() => {
+      setTypewriterScroll(false);
+    });
+    observer.disconnect();
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("toggles only the clicked nested task checkbox and keeps slider-containing tasks checked in LiveEditor", async () => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -1454,6 +1910,473 @@ it("toggles only the clicked nested task checkbox and keeps slider-containing ta
   expect(markdown).toContain("- [x] Review unit\n  - [x] Complete nested exercise\n  - [x] Verify slider response");
 
   await act(async () => root.unmount());
+  host.remove();
+});
+
+it("preserves the clicked rendered text caret on double-click across inline emphasis, links, code, math, lists, and callouts while keeping keyboard entry and protected blocks intact", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+
+  const proseBlock = [
+    "Review *italic* and **bold** plus [reference guide](https://example.com/docs?mode=live) with `npm test`, $x^2 + 1$, ==key==, %%note comment%%<!-- html comment --> ![diagram](diagram.png){width=240} and \\*literal\\* above",
+    "then inspect the target phrase below.",
+  ].join("\n");
+  const listBlock = [
+    "- [x] Ship *core* parser",
+    "- [ ] Verify [live caret](https://example.com/list) on the second item",
+  ].join("\n");
+  const calloutBlock = [
+    "> [!note] Custom *callout* heading",
+    "> First quoted line with [spec](https://example.com/spec)",
+    "> Second quoted target line.",
+  ].join("\n");
+  const defaultCalloutBlock = [
+    "> [!tip]",
+    "> Synthesized title body target.",
+  ].join("\n");
+  const tableBlock = [
+    "| Feature | Notes |",
+    "| --- | --- |",
+    "| [[Project Plan|Roadmap]] | Table cell target entry |",
+  ].join("\n");
+  const codeBlock = [
+    "```ts",
+    "- keep literal code behavior",
+    "```",
+  ].join("\n");
+
+  let doc = [proseBlock, listBlock, calloutBlock, defaultCalloutBlock, tableBlock, codeBlock].join("\n\n");
+  const renderDoc = () =>
+    root.render(
+      <LiveEditor
+        markdown={doc}
+        documentPath={null}
+        dark={false}
+        python=""
+        onChange={(next) => {
+          doc = next;
+          renderDoc();
+        }}
+      />,
+    );
+  await act(async () => { renderDoc(); });
+
+  let mockedHit: { offsetNode: Node; offset: number } | null = null;
+  const caretSpy = vi.fn(() => mockedHit);
+  Object.defineProperty(document, "caretPositionFromPoint", {
+    configurable: true,
+    writable: true,
+    value: caretSpy,
+  });
+
+  const findTextHit = (rootEl: Element, needle: string, innerOffset = 0): { offsetNode: Text; offset: number } => {
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (parent?.closest(".katex-mathml")) continue;
+      const textNode = node as Text;
+      const at = textNode.data.indexOf(needle);
+      if (at >= 0) return { offsetNode: textNode, offset: at + innerOffset };
+    }
+    throw new Error(`Text "${needle}" not found inside ${rootEl.tagName}`);
+  };
+
+  const dblClickAt = (blockIndex: number, needle: string, innerOffset = 0) => {
+    const blockEl = host.querySelectorAll<HTMLElement>(".live-block")[blockIndex]!;
+    const hit = findTextHit(blockEl, needle, innerOffset);
+    mockedHit = hit;
+    act(() => {
+      (hit.offsetNode.parentElement ?? blockEl).dispatchEvent(
+        new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2, clientX: 160, clientY: 120 }),
+      );
+    });
+    return host.querySelector<HTMLTextAreaElement>("textarea")!;
+  };
+
+  try {
+    // 1. Double-clicking "target" on line 2 below emphasis, strong, link, inline code, inline math, highlight, and escapes:
+    let area = dblClickAt(0, "target", 0);
+    expect(area.value).toBe(proseBlock);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([
+      proseBlock.indexOf("target"),
+      proseBlock.indexOf("target"),
+    ]);
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    // 2. Double-clicking mid-word inside *italic* ("ita|lic") places collapsed caret inside the emphasis content:
+    area = dblClickAt(0, "italic", 3);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([
+      proseBlock.indexOf("italic") + 3,
+      proseBlock.indexOf("italic") + 3,
+    ]);
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    // 3. Double-clicking inside inline code `npm test` ("npm |test") places collapsed caret at "test":
+    area = dblClickAt(0, "npm test", 4);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([
+      proseBlock.indexOf("npm test") + 4,
+      proseBlock.indexOf("npm test") + 4,
+    ]);
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    // 4. Double-clicking downstream task item while upstream block is actively edited with changed length:
+    area = dblClickAt(0, "target", 0);
+    const expandedProse = proseBlock + " — expanded while active with extra characters";
+    await act(async () => { typeInTextarea(area, expandedProse); });
+    area = dblClickAt(1, "second item", 0);
+    expect(area.value).toBe(listBlock);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([
+      listBlock.indexOf("second item"),
+      listBlock.indexOf("second item"),
+    ]);
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    // 5. Custom-titled callout, default-titled callout, and GFM table cell after a wikilink column map accurately:
+    area = dblClickAt(2, "target line", 0);
+    expect(area.value).toBe(calloutBlock);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([
+      calloutBlock.indexOf("target line"),
+      calloutBlock.indexOf("target line"),
+    ]);
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    area = dblClickAt(3, "target.", 0);
+    expect(area.value).toBe(defaultCalloutBlock);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([
+      defaultCalloutBlock.indexOf("target."),
+      defaultCalloutBlock.indexOf("target."),
+    ]);
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    area = dblClickAt(4, "target entry", 0);
+    expect(area.value).toBe(tableBlock);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([
+      tableBlock.indexOf("target entry"),
+      tableBlock.indexOf("target entry"),
+    ]);
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    // 6. Keyboard edit entry (Enter and F2) does not query click caret coordinates:
+    caretSpy.mockClear();
+    const focusedBlock = host.querySelectorAll<HTMLElement>(".live-block")[4]!;
+    expect(document.activeElement).toBe(focusedBlock);
+    act(() => { focusedBlock.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(area.value).toBe(tableBlock);
+    expect(area.selectionStart).toBe(area.selectionEnd);
+    expect(caretSpy).not.toHaveBeenCalled();
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    act(() => { focusedBlock.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true })); });
+    area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(area.value).toBe(tableBlock);
+    expect(area.selectionStart).toBe(area.selectionEnd);
+    expect(caretSpy).not.toHaveBeenCalled();
+    act(() => { area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    // 7. Protected fenced code block skips prose click caret lookup and preserves literal Enter:
+    caretSpy.mockClear();
+    const protectedEl = host.querySelectorAll<HTMLElement>(".live-block")[5]!;
+    act(() => {
+      protectedEl.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2, clientX: 160, clientY: 300 }));
+    });
+    area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(area.value).toBe(codeBlock);
+    expect(area.selectionStart).toBe(area.selectionEnd);
+    expect(caretSpy).not.toHaveBeenCalled();
+    area.setSelectionRange(area.value.indexOf("behavior") + 8, area.value.indexOf("behavior") + 8);
+    const codeEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    act(() => { area.dispatchEvent(codeEnter); });
+    expect(codeEnter.defaultPrevented).toBe(false);
+  } finally {
+    delete (document as Partial<Document>).caretPositionFromPoint;
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("formats guarded rendered Live selections across nested lists, partial/existing formatting, inline code/math unwraps, upstream draft shifts, directional selections, and single-step undo while protecting code and multi-paragraph selections", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const historyRef: { current: NoteHistory } = { current: { undo: [], redo: [], last: 0 } };
+  const triggerRef: { current: (direction: "undo" | "redo") => void } = { current: () => {} };
+  let doc = [
+    "---",
+    "title: Rendered Selection Formatting",
+    "---",
+    "",
+    "Intro block.",
+    "",
+    "Study **Fourier** [docs](https://example.com), `cmd_flag`, $x + 1$, and selected rendered range with backward target.",
+    "",
+    "- Parent list target",
+    "  - Nested child item target",
+    "    1. Deep ordered target",
+    "",
+    "Trailing paragraph stays separate.",
+    "",
+    "```ts",
+    "const protectedCode = 1;",
+    "```",
+  ].join("\n");
+
+  await act(async () => {
+    root.render(
+      <HistoryBackedLiveEditor
+        initial={doc}
+        historyRef={historyRef}
+        triggerRef={triggerRef}
+        onDocChange={(next) => {
+          doc = next;
+        }}
+      />,
+    );
+  });
+
+  const selectRenderedSubstring = (container: Element, target: string, reversed = false) => {
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const entries: Array<{ node: Text; start: number; end: number }> = [];
+    let full = "";
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if ((n as Text).parentElement?.closest(".katex-mathml")) continue;
+      const start = full.length;
+      full += (n as Text).data;
+      entries.push({ node: n as Text, start, end: full.length });
+    }
+    const idx = full.indexOf(target);
+    if (idx < 0) throw new Error(`Missing rendered substring "${target}" in "${full}"`);
+    const endIdx = idx + target.length;
+    const s = entries.find((e) => idx >= e.start && idx <= e.end)!;
+    const t = entries.find((e) => endIdx >= e.start && endIdx <= e.end)!;
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    if (reversed && typeof sel.setBaseAndExtent === "function") {
+      sel.setBaseAndExtent(t.node, endIdx - t.start, s.node, idx - s.start);
+    } else {
+      const r = document.createRange();
+      r.setStart(s.node, idx - s.start);
+      r.setEnd(t.node, endIdx - t.start);
+      sel.addRange(r);
+    }
+  };
+
+  const runFormat = (action: string): boolean => {
+    let applied = false;
+    act(() => {
+      applied = formatActiveLiveBlock(action);
+    });
+    return applied;
+  };
+
+  // 0. Unselected Ctrl+B in rendered Live mode is NOT intercepted (leaves sidebar shortcut untouched)
+  window.getSelection()?.removeAllRanges();
+  const unselectedCtrlB = new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true, cancelable: true });
+  act(() => {
+    host.querySelector(".live-document")!.dispatchEvent(unselectedCtrlB);
+  });
+  expect(unselectedCtrlB.defaultPrevented).toBe(false);
+  expect(host.querySelector("textarea")).toBeNull();
+
+  // 1. Open block 0 ("Intro block.") and lengthen it so downstream rendered blocks have shifted document offsets
+  let blocks = host.querySelectorAll<HTMLElement>(".live-block");
+  act(() => blocks[0]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  const introArea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    typeInTextarea(introArea, "Intro block with extra upstream draft text.");
+  });
+  expect(doc).toContain("Intro block with extra upstream draft text.");
+
+  // 2. While block 0 is still open, select "selected rendered range" in rendered block 1 and press Ctrl+B
+  const secondPara = blocks[1]!.querySelector("p")!;
+  selectRenderedSubstring(secondPara, "selected rendered range");
+  const ctrlB = new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true, cancelable: true });
+  act(() => {
+    secondPara.dispatchEvent(ctrlB);
+  });
+  expect(ctrlB.defaultPrevented).toBe(true);
+
+  let area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(area.value).toBe(
+    "Study **Fourier** [docs](https://example.com), `cmd_flag`, $x + 1$, and **selected rendered range** with backward target.",
+  );
+  const formattedSelStart = area.value.indexOf("selected rendered range");
+  expect([area.selectionStart, area.selectionEnd, area.selectionDirection]).toEqual([
+    formattedSelStart,
+    formattedSelStart + "selected rendered range".length,
+    "forward",
+  ]);
+
+  // Single-step Undo inside textarea restores exact pre-format block text and selection; Redo reapplies it
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(area.value).toBe(
+    "Study **Fourier** [docs](https://example.com), `cmd_flag`, $x + 1$, and selected rendered range with backward target.",
+  );
+  const plainSelStart = area.value.indexOf("selected rendered range");
+  expect([area.selectionStart, area.selectionEnd, area.selectionDirection]).toEqual([
+    plainSelStart,
+    plainSelStart + "selected rendered range".length,
+    "forward",
+  ]);
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "y", ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(area.value).toContain("**selected rendered range**");
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(host.querySelector("textarea")).toBeNull();
+
+  // 3. Backward directional rendered selection preserves "backward" direction on open and on single-step Undo
+  blocks = host.querySelectorAll<HTMLElement>(".live-block");
+  selectRenderedSubstring(blocks[1]!.querySelector("p")!, "backward target", true);
+  act(() => {
+    window.dispatchEvent(new CustomEvent("supermd-format", { detail: { action: "italic" } }));
+  });
+  area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(area.value).toContain("*backward target*");
+  const backStart = area.value.indexOf("backward target");
+  expect([area.selectionStart, area.selectionEnd, area.selectionDirection]).toEqual([
+    backStart,
+    backStart + "backward target".length,
+    "backward",
+  ]);
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(area.value).not.toContain("*backward target*");
+  expect([area.selectionStart, area.selectionEnd, area.selectionDirection]).toEqual([
+    area.value.indexOf("backward target"),
+    area.value.indexOf("backward target") + "backward target".length,
+    "backward",
+  ]);
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+
+  // 4. Partial selection inside existing **Fourier** ("rier") unwraps **Fourier** -> Fourier without splitting, keeps "rier" selected, and restores via document-level undo after Escape
+  blocks = host.querySelectorAll<HTMLElement>(".live-block");
+  selectRenderedSubstring(blocks[1]!.querySelector("p")!, "rier");
+  expect(runFormat("bold")).toBe(true);
+  area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(area.value).toBe(
+    "Study Fourier [docs](https://example.com), `cmd_flag`, $x + 1$, and selected rendered range with backward target.",
+  );
+  expect(area.value.slice(area.selectionStart, area.selectionEnd)).toBe("rier");
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  act(() => {
+    triggerRef.current("undo");
+  });
+  expect(doc).toContain("Study **Fourier** [docs]");
+
+  // Boundary-straddling rendered selection ("rier docs") is rejected without opening textarea
+  const snapshotBeforeGuards = doc;
+  blocks = host.querySelectorAll<HTMLElement>(".live-block");
+  selectRenderedSubstring(blocks[1]!.querySelector("p")!, "rier docs");
+  expect(runFormat("bold")).toBe(false);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(doc).toBe(snapshotBeforeGuards);
+
+  // 5. Inline code & inline math (including range.selectNode(katexEl)): cross-actions are blocked, matching actions unwrap cleanly
+  const codeEl = blocks[1]!.querySelector("code")!;
+  selectRenderedSubstring(codeEl, "cmd_flag");
+  expect(runFormat("bold")).toBe(false);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(doc).toBe(snapshotBeforeGuards);
+
+  expect(runFormat("inline_code")).toBe(true);
+  area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(area.value).toContain(", cmd_flag, $x + 1$,");
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+
+  blocks = host.querySelectorAll<HTMLElement>(".live-block");
+  const katexEl = blocks[1]!.querySelector(".katex")!;
+  const mathRange = document.createRange();
+  mathRange.selectNode(katexEl);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(mathRange);
+  expect(runFormat("bold")).toBe(false);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(runFormat("inline_math")).toBe(true);
+  area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(area.value).toContain("`cmd_flag`, x + 1, and");
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+
+  // 6. Nested list items: formats parent li, nested child li, and deep ordered li independently while rejecting cross-li selection
+  blocks = host.querySelectorAll<HTMLElement>(".live-block");
+  selectRenderedSubstring(blocks[2]!.querySelectorAll("li")[0]!, "Parent list");
+  expect(runFormat("italic")).toBe(true);
+  area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(area.value).toBe("- *Parent list* target\n  - Nested child item target\n    1. Deep ordered target");
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+
+  blocks = host.querySelectorAll<HTMLElement>(".live-block");
+  selectRenderedSubstring(blocks[2]!.querySelectorAll("li")[2]!, "ordered target");
+  expect(runFormat("bold")).toBe(true);
+  area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(area.value).toBe("- *Parent list* target\n  - Nested child item target\n    1. Deep **ordered target**");
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+
+  blocks = host.querySelectorAll<HTMLElement>(".live-block");
+  const refreshedItems = blocks[2]!.querySelectorAll("li");
+  const crossLi = document.createRange();
+  crossLi.setStart(refreshedItems[0]!.firstChild!, 0);
+  crossLi.setEnd(refreshedItems[1]!.firstChild!, 4);
+  sel.removeAllRanges();
+  sel.addRange(crossLi);
+  const afterNestedEdit = doc;
+  expect(runFormat("bold")).toBe(false);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(doc).toBe(afterNestedEdit);
+
+  // 7. Protected fenced code block (rendered <pre> AND open protected <textarea>) and multi-paragraph rendered selections are rejected
+  const preEl = blocks[4]!.querySelector("pre")!;
+  selectRenderedSubstring(preEl, "protectedCode");
+  expect(runFormat("bold")).toBe(false);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(doc).toBe(afterNestedEdit);
+
+  act(() => {
+    blocks[4]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
+  area = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  act(() => {
+    area.setSelectionRange(6, 19);
+  });
+  expect(runFormat("bold")).toBe(false);
+  act(() => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+
+  const paras = host.querySelectorAll(".live-document p");
+  const multiPara = document.createRange();
+  multiPara.setStart(paras[1]!.firstChild!, 0);
+  multiPara.setEnd(paras[2]!.firstChild!, 8);
+  sel.removeAllRanges();
+  sel.addRange(multiPara);
+  expect(runFormat("bold")).toBe(false);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(doc).toBe(afterNestedEdit);
+
+  sel.removeAllRanges();
+  act(() => root.unmount());
   host.remove();
 });
 

@@ -7,12 +7,8 @@ ScrollView {
     id: strip
     objectName: "tabStrip"
     required property var viewState
-    property var tabs: typeof studio !== "undefined" && studio && studio.tabsSnapshot !== undefined
-        ? JSON.parse(studio.tabsSnapshot)
-        : (strip.viewState && strip.viewState.tabs ? strip.viewState.tabs : [])
-    property string activeTabId: typeof studio !== "undefined" && studio && studio.activeTabId !== undefined
-        ? String(studio.activeTabId)
-        : (strip.viewState && strip.viewState.active ? String(strip.viewState.active) : "")
+    property var tabs: JSON.parse(studio.tabsSnapshot)
+    property string activeTabId: studio.activeTabId
     property var shortcutLabels: ({})
     readonly property int tabCount: strip.tabs ? strip.tabs.length : 0
     readonly property int activeTabIndex: {

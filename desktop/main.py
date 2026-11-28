@@ -25,13 +25,17 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--tls-probe
         "verifyRequired": context.verify_mode == ssl.CERT_REQUIRED,
     }), encoding="utf-8")
     sys.exit(0)
+ENGINE_COMMANDS = (
+    "read", "inspect", "assets", "extract", "unpack", "pack",
+    "export", "export-json", "doctor", "validate-theme",
+)
+
 if __name__ == "__main__":
     from graphics_runtime import configure, probe
     if len(sys.argv) > 1 and sys.argv[1] == "--graphics-probe":
         sys.exit(probe(Path(sys.argv[2]) if len(sys.argv) > 2 else None))
     # CLI/identity queries never need a display or a graphics probe.
-    commands = {"read", "inspect", "assets", "extract", "pack", "export", "export-json", "doctor", "validate-theme",
-                "--version", "--help", "-h"}
+    commands = {*ENGINE_COMMANDS, "--version", "--help", "-h"}
     if len(sys.argv) == 1 or sys.argv[1] not in commands:
         configure(safe="--safe-graphics" in sys.argv)
 from PySide6.QtCore import QFile, QIODevice, QUrl, QTimer, QMetaObject, Q_ARG, QObject, QEvent, Signal, QPointF
@@ -67,7 +71,7 @@ class StudioApplication(QApplication):
         return super().event(event)
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] in ("read", "inspect", "assets", "extract", "pack", "export", "export-json", "doctor", "validate-theme"):
+    if len(sys.argv) > 1 and sys.argv[1] in ENGINE_COMMANDS:
         executable = "smd-engine.exe" if sys.platform == "win32" else "smd-engine"
         candidates = (ROOT / "desktop" / executable, ROOT / "smd-core/target/release" / executable,
                       ROOT / "smd-core/target/debug" / executable)
@@ -98,6 +102,23 @@ def main():
         args.smoke = True
         args.test_state = True
     if args.smoke_theme and not (args.smoke and args.test_state):parser.error("Theme smoke checks require isolated test state")
+    QGuiApplication.setApplicationName("super-md-qt" if args.test_state else "super-md")
+    QGuiApplication.setOrganizationName("SuperMD")
+    QGuiApplication.setDesktopFileName("dev.supermd.studio-test" if args.test_state else "dev.supermd.studio")
+    if not args.test_state and (args.background or args.agent_access):
+        from PySide6.QtCore import QStandardPaths
+        if __package__:
+            from .core.headless_approval import HEADLESS_APPROVAL_REQUIRED_ERROR, is_headless_startup_approved
+        else:
+            from core.headless_approval import HEADLESS_APPROVAL_REQUIRED_ERROR, is_headless_startup_approved
+        appdata_root = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)).resolve()
+        fresh_log = os.environ.get("SUPERMD_FRESH_SERVICE_LOG") == "1"
+        if not (appdata_root / "native-instance.lock").exists() and not is_headless_startup_approved(
+            appdata_root, fresh_service_log=fresh_log
+        ):
+            os.environ.pop("SUPERMD_FRESH_SERVICE_LOG", None)
+            print(HEADLESS_APPROVAL_REQUIRED_ERROR, file=sys.stderr)
+            return 2
     if sys.platform.startswith("linux"):
         # Let Qt use the desktop's portal chooser (including its Wayland parent
         # handle), not a toolkit-built file/folder browser. The plugin is bundled.
@@ -114,9 +135,6 @@ def main():
     # schemes; they serve only packaged reader assets and per-note capabilities.
     register_reader_schemes()
     QtWebEngineQuick.initialize()
-    QGuiApplication.setApplicationName("super-md-qt" if args.test_state else "super-md")
-    QGuiApplication.setOrganizationName("SuperMD")
-    QGuiApplication.setDesktopFileName("dev.supermd.studio-test" if args.test_state else "dev.supermd.studio")
     app = StudioApplication(sys.argv)
     for file in (ROOT / "smd-core" / "fonts").glob("*.ttf"):
         QFontDatabase.addApplicationFont(str(file))
@@ -131,6 +149,20 @@ def main():
         open_existing=not (args.background and not args.note),
     ):
         return 0
+    if not args.test_state and (args.background or args.agent_access):
+        from PySide6.QtCore import QStandardPaths
+        if __package__:
+            from .core.headless_approval import HEADLESS_APPROVAL_REQUIRED_ERROR, is_headless_startup_approved
+        else:
+            from core.headless_approval import HEADLESS_APPROVAL_REQUIRED_ERROR, is_headless_startup_approved
+        appdata_root = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)).resolve()
+        fresh_log = os.environ.get("SUPERMD_FRESH_SERVICE_LOG") == "1"
+        if not is_headless_startup_approved(appdata_root, fresh_service_log=fresh_log):
+            os.environ.pop("SUPERMD_FRESH_SERVICE_LOG", None)
+            if broker:
+                broker.close()
+            print(HEADLESS_APPROVAL_REQUIRED_ERROR, file=sys.stderr)
+            return 2
     if broker:
         try:
             broker.hold_process_exit_lock()
