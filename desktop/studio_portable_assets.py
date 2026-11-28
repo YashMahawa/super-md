@@ -5,11 +5,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 if __package__:
+    from . import folder_ops
     from .documents import (
         MAX_IMAGE, MIMES, decode_base64_chunked, encode_base64_chunked,
         image_data, is_valid_asset_filename, open_note, write_portable,
     )
 else:
+    import folder_ops
     from documents import (
         MAX_IMAGE, MIMES, decode_base64_chunked, encode_base64_chunked,
         image_data, is_valid_asset_filename, open_note, write_portable,
@@ -42,27 +44,22 @@ def _default_matches_media_signature(mime: str | None, data: bytes) -> bool:
 def _default_validate_local_tab_asset_path(
     raw_path: Any, note_path: Path, extra_roots: list[Path], *,
     unavailable_message: str, outside_message: str,
+    allow_note_parent: bool = True,
     _system_aliases: tuple[tuple[str, str], ...] | None = None,
 ) -> Path:
     if not isinstance(raw_path, str) or not 1 <= len(raw_path.strip()) <= 4096 or "\0" in raw_path:
         raise ValueError(unavailable_message)
-    candidate = Path(raw_path).expanduser()
-    if not candidate.is_absolute():
-        candidate = note_path.parent / candidate
-    absolute = Path(os.path.abspath(candidate))
+    cleaned_raw = folder_ops.strip_extended_length_prefix(raw_path)
+    if not cleaned_raw or not cleaned_raw.strip():
+        raise ValueError(unavailable_message)
+    candidate = Path(os.path.expanduser(cleaned_raw))
+    if not candidate.is_absolute() and any(folder_ops.is_hidden_name(part) for part in candidate.parts):
+        raise ValueError(outside_message)
     system_aliases = _SYSTEM_PATH_ALIASES if _system_aliases is None else _system_aliases
-    for raw_alias, raw_canonical in system_aliases:
-        alias, canonical = Path(raw_alias), Path(raw_canonical)
-        try:
-            if (alias.is_symlink() and alias.resolve(strict=True) == canonical.resolve(strict=True)
-                    and (absolute == alias or alias in absolute.parents)):
-                absolute = canonical / absolute.relative_to(alias)
-                break
-        except (OSError, RuntimeError):
-            continue
     canonical_roots: list[Path] = []
     root_aliases: list[tuple[Path, Path]] = []
-    for root in (note_path.parent, *extra_roots):
+    root_inputs = (note_path.parent, *extra_roots) if allow_note_parent else tuple(extra_roots)
+    for root in root_inputs:
         if not root:
             continue
         try:
@@ -77,26 +74,50 @@ def _default_validate_local_tab_asset_path(
         if supplied_root != canonical_root and (supplied_root, canonical_root) not in root_aliases:
             root_aliases.append((supplied_root, canonical_root))
     root_aliases.sort(key=lambda item: len(item[0].parts), reverse=True)
-    for supplied_root, canonical_root in root_aliases:
-        if absolute == supplied_root or supplied_root in absolute.parents:
-            absolute = canonical_root / absolute.relative_to(supplied_root)
-            break
-    current = Path(absolute.anchor)
-    for part in absolute.parts[1:]:
-        current = current / part
-        try:
-            if current.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(current)):
-                raise ValueError(outside_message)
-        except OSError as error:
-            raise ValueError(unavailable_message) from error
-    try:
-        resolved = absolute.resolve(strict=True)
-    except (OSError, RuntimeError) as error:
-        raise ValueError(unavailable_message) from error
-    if not resolved.is_file():
+    candidates = [candidate] if candidate.is_absolute() else [r / candidate for r in canonical_roots]
+    if not candidates:
         raise ValueError(outside_message)
-    if any(resolved == canonical_root or canonical_root in resolved.parents for canonical_root in canonical_roots):
-        return resolved
+    saw_missing = False
+    for attempt in candidates:
+        absolute = Path(os.path.abspath(attempt))
+        for raw_alias, raw_canonical in system_aliases:
+            alias, canonical = Path(raw_alias), Path(raw_canonical)
+            try:
+                if (alias.is_symlink() and alias.resolve(strict=True) == canonical.resolve(strict=True)
+                        and (absolute == alias or alias in absolute.parents)):
+                    absolute = canonical / absolute.relative_to(alias)
+                    break
+            except (OSError, RuntimeError):
+                continue
+        for supplied_root, canonical_root in root_aliases:
+            if absolute == supplied_root or supplied_root in absolute.parents:
+                absolute = canonical_root / absolute.relative_to(supplied_root)
+                break
+        current = Path(absolute.anchor)
+        for part in absolute.parts[1:]:
+            current = current / part
+            try:
+                if folder_ops._is_link_or_junction(current):
+                    raise ValueError(outside_message)
+            except OSError as error:
+                raise ValueError(unavailable_message) from error
+        try:
+            resolved = Path(folder_ops.strip_extended_length_prefix(str(absolute.resolve(strict=True))))
+        except (OSError, RuntimeError):
+            saw_missing = True
+            continue
+        if not resolved.is_file() or folder_ops.is_hidden_name(resolved.name):
+            raise ValueError(outside_message)
+        for canonical_root in canonical_roots:
+            if canonical_root in resolved.parents:
+                if (folder_ops.has_hidden_relative_segment(resolved, canonical_root)
+                        or folder_ops.has_hidden_relative_segment(absolute, canonical_root)):
+                    raise ValueError(outside_message)
+                return resolved
+    if saw_missing and (candidate.is_absolute() or len(candidates) == 1):
+        probe = Path(os.path.abspath(candidates[0]))
+        if any(r in probe.parents and not folder_ops.has_hidden_relative_segment(probe, r) for r in canonical_roots):
+            raise ValueError(unavailable_message)
     raise ValueError(outside_message)
 
 
@@ -129,7 +150,14 @@ def _default_run_prepared_write_sync(studio_obj: Any, prepared):
     return finalize(value, None)
 
 
-def extra_asset_roots(studio_obj: Any) -> list[Path]:
+def extra_asset_roots(
+    studio_obj: Any, *,
+    approved_roots_fn: Callable[[Any], list[Path]] | None = None,
+) -> list[Path]:
+    if approved_roots_fn is not None:
+        return list(approved_roots_fn(studio_obj))
+    if callable(fn := getattr(studio_obj, "_approved_agent_roots", None)):
+        return list(fn())
     roots: list[Path] = []
     if getattr(studio_obj, "folder", ""):
         roots.append(Path(studio_obj.folder))
@@ -138,6 +166,19 @@ def extra_asset_roots(studio_obj: Any) -> list[Path]:
     if location:
         roots.append(Path(location))
     return roots
+
+
+def _default_ensure_tab_authorized(studio_obj: Any, tab: dict) -> None:
+    if callable(fn := getattr(studio_obj, "_ensure_automation_tab_still_authorized", None)):
+        fn(tab)
+
+
+def _default_allow_note_parent(studio_obj: Any, tab: dict) -> bool:
+    is_created_fn = getattr(studio_obj, "_is_agent_created_tab", None)
+    is_created = bool(is_created_fn(tab)) if callable(is_created_fn) else bool(tab.get("agentCreated"))
+    is_auto_fn = getattr(studio_obj, "_is_automation_opened_tab", None)
+    is_auto = bool(is_auto_fn(tab)) if callable(is_auto_fn) else bool(tab.get("agentOpened"))
+    return not is_created and not is_auto
 
 
 def _extra_roots_for(studio_obj: Any, extra_asset_roots_fn: Callable[[Any], list[Path]] | None = None) -> list[Path]:
@@ -183,12 +224,14 @@ def apply_saved_tab_assets(
 def _resolve_local_asset_candidate(
     studio_obj: Any, raw_path: Any, note_path: Path, *,
     unavailable_message: str, outside_message: str, size_error: str,
+    allow_note_parent: bool = True,
     validate_local_asset_fn: Callable | None = None,
     extra_asset_roots_fn: Callable[[Any], list[Path]] | None = None,
 ) -> tuple[Path, str | None]:
     validator = validate_local_asset_fn or _default_validate_local_tab_asset_path
     candidate = validator(
         raw_path, note_path, _extra_roots_for(studio_obj, extra_asset_roots_fn),
+        allow_note_parent=allow_note_parent,
         unavailable_message=unavailable_message, outside_message=outside_message,
     )
     if candidate.stat().st_size > MAX_IMAGE:
@@ -210,12 +253,17 @@ def _prepare_portable_asset_mutation(
     matches_signature_fn: Callable[[str | None, bytes], bool] = _default_matches_media_signature,
     is_dirty_fn: Callable[[Any, dict], bool] | None = None,
     apply_saved_assets_fn: Callable | None = None,
+    ensure_tab_authorized_fn: Callable[[Any, dict], None] | None = None,
+    allow_note_parent_fn: Callable[[Any, dict], bool] | None = None,
 ):
     dirty_check = is_dirty_fn or _default_is_dirty
+    authorize_tab = ensure_tab_authorized_fn or _default_ensure_tab_authorized
+    allow_parent_check = allow_note_parent_fn or _default_allow_note_parent
     tab_id = args.get("tabId")
     tab = next((item for item in studio_obj.tabs if item["id"] == tab_id), None)
     if not tab or tab_id != studio_obj.active:
         raise ValueError(f"{subject} requires the target tab to be active")
+    authorize_tab(studio_obj, tab)
     saving = getattr(studio_obj, "saving", None)
     if saving is not None and tab_id in saving:
         raise ValueError("A save is already in progress for this tab; retry after it finishes")
@@ -231,7 +279,8 @@ def _prepare_portable_asset_mutation(
         raise ValueError(f"Save the note before {gerund} a portable asset")
     assets_snapshot = dict(tab.get("assets", {}))
     saved_assets_snapshot = dict(tab.get("saved_assets", assets_snapshot))
-    load_stage = prepare_source(tab_id, path, assets_snapshot, revision)
+    allow_note_parent = bool(allow_parent_check(studio_obj, tab))
+    load_stage = prepare_source(tab_id, path, assets_snapshot, revision, allow_note_parent)
 
     def work():
         asset_key, mime, raw, signature_error, post_signature_check, build_result = load_stage()
@@ -283,9 +332,11 @@ def prepare_attach_tab_asset(
     is_dirty_fn: Callable[[Any, dict], bool] | None = None,
     apply_saved_assets_fn: Callable | None = None,
     extra_asset_roots_fn: Callable[[Any], list[Path]] | None = None,
+    ensure_tab_authorized_fn: Callable[[Any, dict], None] | None = None,
+    allow_note_parent_fn: Callable[[Any, dict], bool] | None = None,
 ):
     """Prepare attaching a bounded local or relay-supplied image to a saved portable note."""
-    def prepare_source(tab_id: str, path: Path, assets_snapshot: dict[str, str], revision: str):
+    def prepare_source(tab_id: str, path: Path, assets_snapshot: dict[str, str], revision: str, allow_note_parent: bool):
         mime, body, asset_path = args.get("mimeType"), args.get("body"), args.get("assetPath")
         if isinstance(body, str) == (isinstance(asset_path, str) and bool(asset_path)):
             raise ValueError("Provide exactly one of base64 body or local assetPath")
@@ -300,6 +351,7 @@ def prepare_attach_tab_asset(
                 studio_obj, asset_path, path, unavailable_message="Asset file is unavailable",
                 outside_message="Asset must be inside the current note folder or a configured folder",
                 size_error="Asset exceeds 25 MB",
+                allow_note_parent=allow_note_parent,
                 validate_local_asset_fn=validate_local_asset_fn,
                 extra_asset_roots_fn=extra_asset_roots_fn,
             )
@@ -351,6 +403,8 @@ def prepare_attach_tab_asset(
         write_portable_fn=write_portable_fn, open_note_fn=open_note_fn,
         matches_signature_fn=matches_signature_fn, is_dirty_fn=is_dirty_fn,
         apply_saved_assets_fn=apply_saved_assets_fn,
+        ensure_tab_authorized_fn=ensure_tab_authorized_fn,
+        allow_note_parent_fn=allow_note_parent_fn,
     )
 
 
@@ -376,8 +430,10 @@ def prepare_replace_tab_asset(
     is_dirty_fn: Callable[[Any, dict], bool] | None = None,
     apply_saved_assets_fn: Callable | None = None,
     extra_asset_roots_fn: Callable[[Any], list[Path]] | None = None,
+    ensure_tab_authorized_fn: Callable[[Any, dict], None] | None = None,
+    allow_note_parent_fn: Callable[[Any, dict], bool] | None = None,
 ):
-    def prepare_source(tab_id: str, path: Path, assets_snapshot: dict[str, str], revision: str):
+    def prepare_source(tab_id: str, path: Path, assets_snapshot: dict[str, str], revision: str, allow_note_parent: bool):
         asset_id, asset_path_value = args.get("assetName"), args.get("assetPath")
         asset_name = asset_id if asset_id in assets_snapshot else next(
             (name for name in assets_snapshot if hashlib.sha256(name.encode("utf-8")).hexdigest() == asset_id), None
@@ -388,6 +444,7 @@ def prepare_replace_tab_asset(
             studio_obj, asset_path_value, path, unavailable_message="Replacement asset file is unavailable",
             outside_message="Replacement asset must be inside the current note folder or a configured folder",
             size_error="Replacement asset exceeds 25 MB",
+            allow_note_parent=allow_note_parent,
             validate_local_asset_fn=validate_local_asset_fn,
             extra_asset_roots_fn=extra_asset_roots_fn,
         )
@@ -421,6 +478,8 @@ def prepare_replace_tab_asset(
         write_portable_fn=write_portable_fn, open_note_fn=open_note_fn,
         matches_signature_fn=matches_signature_fn, is_dirty_fn=is_dirty_fn,
         apply_saved_assets_fn=apply_saved_assets_fn,
+        ensure_tab_authorized_fn=ensure_tab_authorized_fn,
+        allow_note_parent_fn=allow_note_parent_fn,
     )
 
 

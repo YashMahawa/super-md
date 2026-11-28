@@ -261,6 +261,39 @@ class StudioAssetsRenameUnitTests(unittest.TestCase):
             studio_portable_assets.extra_asset_roots(SimpleNamespace(folder=str(self.open_root), settings={"newNoteLocation": str(self.outside_root)})),
             [self.open_root, self.outside_root],
         )
+        self.assertEqual(
+            studio_portable_assets.extra_asset_roots(SimpleNamespace(_approved_agent_roots=lambda: [self.open_root])),
+            [self.open_root],
+        )
+        unapproved_dir = self.temp_dir / "unapproved"
+        unapproved_dir.mkdir()
+        agent_smd = unapproved_dir / "agent-created.smd"
+        write_portable(agent_smd, markdown, {"assets/diagram.svg": initial_url})
+        sibling_svg = unapproved_dir / "sibling.svg"
+        sibling_svg.write_bytes(SVG_V2)
+        agent_tab = {
+            "id": "tab-agent", "name": agent_smd.name, "path": str(agent_smd), "content": markdown,
+            "saved": markdown, "portable": True, "agentCreated": True,
+            "assets": {"assets/diagram.svg": initial_url},
+            "saved_assets": {"assets/diagram.svg": initial_url},
+        }
+        agent_proxy = SimpleNamespace(tabs=[agent_tab], active="tab-agent", folder=str(self.open_root), settings={})
+        with self.assertRaisesRegex(ValueError, "Asset must be inside the current note folder or a configured folder"):
+            studio_portable_assets.attach_tab_asset_native(agent_proxy, {
+                "tabId": "tab-agent", "expectedRevision": rev, "assetPath": str(sibling_svg),
+            })
+        with self.assertRaisesRegex(ValueError, "Replacement asset must be inside the current note folder or a configured folder"):
+            Studio._replace_tab_asset_native(agent_proxy, {
+                "tabId": "tab-agent", "expectedRevision": rev,
+                "assetName": "assets/diagram.svg", "assetPath": str(sibling_svg),
+            })
+        revoked_auto_tab = dict(agent_tab, id="tab-auto", agentCreated=False, agentOpened=True)
+        auto_proxy = SimpleNamespace(tabs=[revoked_auto_tab], active="tab-auto", folder=str(self.open_root), settings={})
+        with self.assertRaisesRegex(ValueError, "approved agent note roots"):
+            Studio._attach_tab_asset_native(auto_proxy, {
+                "tabId": "tab-auto", "expectedRevision": rev,
+                "mimeType": "image/png", "body": base64.b64encode(PNG_1X1).decode("ascii"), "assetName": "blocked.png",
+            })
         write_calls: list[Path] = []
         sig_checks: list[str | None] = []
         validated_paths: list[str] = []
