@@ -376,9 +376,8 @@ export function startSearchSettle(
   const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const startedAt = nowMs();
   let recordedScrollTop = scroller?.scrollTop ?? 0, recordedScrollHeight = scroller?.scrollHeight ?? 0;
-  const recordScrollerState = () => {
-    if (scroller) { recordedScrollTop = scroller.scrollTop; recordedScrollHeight = scroller.scrollHeight; }
-  };
+  const recordScrollerState = () => { if (scroller) { delete (scroller as HTMLElement & { __layoutAnchorTop?: number }).__layoutAnchorTop; recordedScrollTop = scroller.scrollTop; recordedScrollHeight = scroller.scrollHeight; } };
+  recordScrollerState();
   const inSearchUi = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(".reading-search"));
   const stop = () => {
     if (!active) return;
@@ -443,7 +442,8 @@ export function startSearchSettle(
   };
   const onScroll = () => {
     if (!active || !scroller || layoutMutating) return;
-    if (scroller.scrollHeight !== recordedScrollHeight) { recordScrollerState(); armStopTimer(); schedulePass(true); return; }
+    const layoutTop = (scroller as HTMLElement & { __layoutAnchorTop?: number }).__layoutAnchorTop;
+    if (scroller.scrollHeight !== recordedScrollHeight || (layoutTop !== undefined && Math.abs(scroller.scrollTop - layoutTop) <= 2)) { recordScrollerState(); armStopTimer(); schedulePass(true); return; }
     if (Math.abs(scroller.scrollTop - recordedScrollTop) > 2) stop();
   };
   const page = scroller?.querySelector<HTMLElement>(".document-page,.preview-page,.live-document,.markdown-body") ?? (eventHost instanceof HTMLElement ? eventHost : null);

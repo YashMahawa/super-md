@@ -1761,6 +1761,7 @@ describe("ReadingSearch DOM behavior", () => {
 
     const origGetClientRects = Range.prototype.getClientRects;
     const origGetBoundingRect = Range.prototype.getBoundingClientRect;
+    const origElementFromPoint = document.elementFromPoint;
 
     try {
       await act(async () => {
@@ -1816,6 +1817,7 @@ describe("ReadingSearch DOM behavior", () => {
           return new DOMRect(40, top, 680, blockHeight(el));
         };
       });
+      document.elementFromPoint = (_x: number, y: number) => (y <= 100 ? searchBar : scroller);
 
       const computeRangeRect = (range: Range): DOMRect => {
         const list = getBlocks();
@@ -1865,7 +1867,27 @@ describe("ReadingSearch DOM behavior", () => {
       const settledTop = blockTopDoc(8) + 12 - scroller.scrollTop;
       expect(settledTop).toBeGreaterThanOrEqual(12 + 88 + 12);
       expect(settledTop + 20).toBeLessThanOrEqual(600 - 16);
+
+      // Layout-anchor scroll adjustment (__layoutAnchorTop) re-verifies instead of cancelling as manual scroll.
+      act(() => {
+        (scroller as HTMLElement & { __layoutAnchorTop?: number }).__layoutAnchorTop = 240;
+        scroller.scrollTop = 240;
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+      const reSettledTop = blockTopDoc(8) + 12 - scroller.scrollTop;
+      expect(reSettledTop).toBeGreaterThanOrEqual(12 + 88 + 12);
+      expect(reSettledTop + 20).toBeLessThanOrEqual(600 - 16);
+
+      // Subsequent manual scroll (without __layoutAnchorTop) cancels settling immediately.
+      act(() => {
+        scroller.scrollTop = 120;
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+      expect(scroller.scrollTop).toBe(120);
     } finally {
+      document.elementFromPoint = origElementFromPoint;
       Range.prototype.getClientRects = origGetClientRects;
       Range.prototype.getBoundingClientRect = origGetBoundingRect;
       vi.unstubAllGlobals();
