@@ -626,11 +626,13 @@ class FolderSearchTest {
                 isOpen = false,
             )
         }
-        val searchState = FolderSearchState(
-            visible = true,
-            query = "needle",
-            matches = manyMatches,
-            scannedFiles = 18,
+        var searchState by mutableStateOf(
+            FolderSearchState(
+                visible = true,
+                query = "needle",
+                matches = manyMatches,
+                scannedFiles = 18,
+            )
         )
 
         composeRule.setContent {
@@ -639,7 +641,9 @@ class FolderSearchTest {
                     FolderSearchModal(
                         state = searchState,
                         hasFolder = true,
-                        onUpdate = { _, _, _ -> },
+                        onUpdate = { q, cs, diag, mode ->
+                            searchState = searchState.copy(query = q, caseSensitive = cs, includeDiagrams = diag, mode = mode)
+                        },
                         onSelect = { selectedMatch = it },
                         onDismiss = {},
                     )
@@ -690,6 +694,15 @@ class FolderSearchTest {
         assertEquals(12 * 100 + manyMatches[12].matchStart, selectedMatch?.sourceStart)
         assertEquals(12 * 100 + manyMatches[12].matchEnd, selectedMatch?.sourceEnd)
         assertEquals("needle", selectedMatch?.matchText)
+
+        // Switching Text -> Files resets selection and scroll back to item 0.
+        composeRule.onNodeWithText("Files").performClick()
+        composeRule.waitForIdle()
+        assertEquals(FolderSearchMode.FILES, searchState.mode)
+        val resetTopNode = composeRule.onNodeWithTag("folderSearchMatch:0")
+        resetTopNode.assertIsDisplayed().assertIsSelected()
+        val resetTopBounds = resetTopNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(resetTopBounds.top >= listBounds.top - 1f && resetTopBounds.bottom <= listBounds.bottom + 1f)
     }
 
     @Test

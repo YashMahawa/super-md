@@ -1616,7 +1616,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val itemSpacingPx = with(density) { 6.dp.roundToPx() }
-    var selectedIndex by remember(state.query, state.caseSensitive, state.includeDiagrams) { mutableIntStateOf(0) }
+    var selectedIndex by remember(state.query, state.caseSensitive, state.includeDiagrams, state.mode) { mutableIntStateOf(0) }
     var stepNonce by remember { mutableIntStateOf(0) }
     val activeSelectedIndex = if (state.matches.isEmpty()) 0 else selectedIndex.coerceIn(0, state.matches.lastIndex)
     if (state.matches.isNotEmpty() && selectedIndex != activeSelectedIndex) {
@@ -1624,7 +1624,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     }
     val highlightColor = MaterialTheme.colorScheme.primary
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
-    LaunchedEffect(state.query, state.caseSensitive, state.includeDiagrams) {
+    LaunchedEffect(state.query, state.caseSensitive, state.includeDiagrams, state.mode) {
         if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
             listState.scrollToItem(0)
         }
