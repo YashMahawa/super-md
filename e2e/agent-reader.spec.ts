@@ -401,6 +401,52 @@ test('section export prepares MD, SMD and PDF with only selected text and needed
   expect(await page.evaluate(()=>(window as any).__agentNative.fetches.length)).toBe(2);
 });
 
+test('section export without reader consent performs zero remote fetches and preserves clear unapproved outcomes',async({page})=>{
+  const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a44kAAAAASUVORK5CYII=';
+  const content='[photo]: https://example.test/photo.png\n[spec]: https://example.test/spec\n[unused]: https://example.test/unused.png\n\n# Selected Section\n\nThis text belongs in the export.\n\n![selected photo][photo]\n\n<img src="https://example.test/diagram.png" alt="raw diagram">\n\n[Read the specification][spec].\n\n# Following Section\n\nThis text must stay out.\n';
+  await page.addInitScript(({initial,imageData})=>{
+    const native={content:initial,revision:0,exports:[] as any[],fetches:[] as any[]};(window as any).__agentNative=native;
+    window.SuperMD={post:(id:string,command:string,raw:string)=>{
+      const args=JSON.parse(raw);let result:any=true;
+      if(command==='document_sync')result={accepted:args.content===native.content,revision:native.revision};
+      else if(command==='document_resync'){native.content=args.content;native.revision=0;result={accepted:true,revision:0};}
+      else if(command==='fetch_resource'){native.fetches.push(args);result={body:imageData};}
+      else if(command==='load_asset')result=imageData;
+      else if(command==='agent_export_native'){native.exports.push(args);result={accepted:true,jobId:String(args.requestId)};}
+      window.setTimeout(()=>window.supermdReply?.(id,result,null),0);
+    }};
+  },{initial:content,imageData:image});
+  await page.goto('/android-reader.html');await page.waitForFunction(()=>typeof window.supermdLoad==='function');
+  await page.evaluate(value=>window.supermdLoad?.(value),{id:'agent-section-unapproved-e2e',path:'/tmp/section-unapproved.md',content,mode:'reader',dark:false,fullscreen:false,colors:{},font:'Manrope',size:16,zoom:100,restorePosition:false});
+  await expect(page.getByRole('heading',{name:'Selected Section',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Load image'})).toHaveCount(1);
+  expect(await page.evaluate(()=>(window as any).__agentNative.fetches.length)).toBe(0);
+
+  for(const format of ['md','smd'] as const){
+    const result:any=await agent(page,{action:'export_document',tabId:'agent-section-unapproved-e2e',format,filename:`unapproved.${format}`,requestId:`unapproved-${format}`,
+      options:{section:'Selected Section',pageSize:'a4',fontSize:12,margin:10}});
+    expect(result).toMatchObject({accepted:true,jobId:`unapproved-${format}`,sectionStart:Array.from(content.slice(0,content.indexOf('# Selected Section'))).length,documentLength:Array.from(content).length});
+    const call=await page.evaluate(format=>(window as any).__agentNative.exports.find((entry:any)=>entry.format===format),format);
+    expect(call.content).toContain('This text belongs in the export.');
+    expect(call.content).toContain('Read the specification');
+    expect(call.content).toContain('[spec]: https://example.test/spec');
+    expect(call.content).not.toContain('This text must stay out.');
+    expect(call.content).not.toContain('[unused]:');
+    expect(call.content).toContain('![selected photo][photo]');
+    expect(call.content).toContain('[photo]: https://example.test/photo.png');
+    expect(call.content).toContain('<img src="https://example.test/diagram.png" alt="raw diagram">');
+    expect(Object.keys(call.assets||{})).toHaveLength(0);
+  }
+  expect(await page.evaluate(()=>(window as any).__agentNative.fetches.length)).toBe(0);
+
+  await expect(agent(page,{action:'export_document',tabId:'agent-section-unapproved-e2e',format:'pdf',filename:'unapproved.pdf',requestId:'unapproved-pdf',
+    options:{section:'Selected Section',pageSize:'a4',fontSize:12,margin:10}})).rejects.toThrow(/Remote image from example\.test requires explicit consent in the reader before exporting PDF\./);
+  expect(await page.evaluate(()=>(window as any).__agentNative.fetches.length)).toBe(0);
+  expect(await page.evaluate(()=>(window as any).__agentNative.exports.some((entry:any)=>entry.format==='pdf'))).toBe(false);
+  expect(await page.evaluate(()=>(window as any).__agentNative.content)).toBe(content);
+  await expect(page.getByRole('button',{name:'Load image'})).toHaveCount(1);
+});
+
 test('FIFO reader queue resolves 8 concurrent agent requests in order and rejects beyond 16 queued items',async({page})=>{
   const content='# Queue concurrency\n\nParagraph zero.\n\n## Section One\n\nParagraph one.\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="8"/></svg>\n```\n';
   await page.addInitScript(initial=>{
@@ -983,3 +1029,191 @@ test('get_context includes displayed frontmatter title, author, and tags while p
   expect(fallbackCtx.reading.heading).toBe('Frontmatter Fallback Heading');
   expect(fallbackCtx.properties).toEqual({title:'Frontmatter Fallback Heading',tags:['meta']});
 });
+
+test('dirty reader-backed portable note preserves flush barrier, unchanged localAssets save, close, restore, and cross-mode undo',async({page})=>{
+  const pngDataUrl='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a44kAAAAASUVORK5CYII=';
+  const diskInitial='# Portable Notebook\n\n![Embedded Diagram](assets/diagram.png)\n\nCommitted portable baseline.\n';
+
+  await page.addInitScript(({seed,assetData})=>{
+    const host={
+      diskContent:seed,
+      saved:seed,
+      content:seed,
+      revision:0,
+      seq:0,
+      agentUnreviewed:false,
+      agentEdits:[] as Array<{seq:number;before:string;after:string}>,
+      viewState:null as unknown,
+      flushes:[] as unknown[],
+      portableWrites:[] as unknown[],
+      assetLoads:0,
+    };
+    (window as any).__portableHost=host;
+    window.SuperMD={post:(id:string,command:string,raw:string)=>{
+      const args=JSON.parse(raw);let result:any=true;
+      if(command==='document_sync'){
+        result={accepted:args.content===host.content,revision:host.revision};
+      }else if(command==='document_patch'){
+        if(args.baseRevision!==host.revision)result={accepted:false,revision:host.revision};
+        else{
+          for(const change of [...args.changes].reverse())host.content=host.content.slice(0,change.from)+change.insert+host.content.slice(change.to);
+          host.revision=args.revision;result={accepted:true,revision:host.revision};
+        }
+      }else if(command==='document_resync'){
+        host.content=args.content;host.revision=0;result={accepted:true,revision:0};
+      }else if(command==='document_flushed'){
+        host.flushes.push(args);
+        if(args.viewId==='portable-note-e2e'&&args.viewState)host.viewState=args.viewState;
+      }else if(command==='load_asset'){
+        host.assetLoads+=1;
+        result=args.source==='assets/diagram.png'?assetData:null;
+      }else if(command==='export_fmd_native'){
+        host.portableWrites.push(args);
+        if(args.save){
+          host.diskContent=args.content;
+          host.saved=args.content;
+          host.agentUnreviewed=false;
+        }
+      }else if(command==='agent_banner_shown'){
+        host.agentUnreviewed=true;
+        if(typeof args.before==='string'&&typeof args.after==='string'&&args.before!==args.after){
+          host.seq+=1;
+          host.agentEdits.push({seq:host.seq,before:args.before,after:args.after});
+        }
+      }else if(command==='agent_banner_dismissed'){
+        host.agentUnreviewed=false;
+      }
+      window.setTimeout(()=>window.supermdReply?.(id,result,null),0);
+    }};
+  },{seed:diskInitial,assetData:pngDataUrl});
+
+  await page.goto('/android-reader.html');
+  await page.waitForFunction(()=>typeof window.supermdLoad==='function');
+  const portableState={
+    id:'portable-note-e2e',
+    path:'/tmp/PortableNotebook.smd',
+    portable:true,
+    localAssets:['assets/diagram.png'],
+    mode:'live' as const,
+    dark:false,
+    fullscreen:false,
+    colors:{},
+    font:'Manrope',
+    size:16,
+    zoom:100,
+    editProtocol:1,
+    restorePosition:false,
+  };
+  await page.evaluate(state=>window.supermdLoad?.({...state,content:(window as any).__portableHost.content}),portableState);
+  await expect(page.getByRole('img',{name:'Embedded Diagram'})).toBeVisible();
+
+  // 1. User edits a Live block in the portable note to create an unsaved dirty draft.
+  await page.getByText('Committed portable baseline.').dblclick();
+  const blockEditor=page.getByRole('textbox',{name:'Edit Markdown block'});
+  await expect(blockEditor).toBeFocused();
+  await blockEditor.press('End');
+  await blockEditor.type(' Dirty portable edit.');
+  await blockEditor.press('Escape');
+  await expect(blockEditor).toBeHidden();
+
+  const dirtyDraft='# Portable Notebook\n\n![Embedded Diagram](assets/diagram.png)\n\nCommitted portable baseline. Dirty portable edit.\n';
+  await expect.poll(()=>page.evaluate(()=>(window as any).__portableHost.content)).toBe(dirtyDraft);
+
+  // 2. Active-tab AI coauthoring patch on top of the dirty portable draft.
+  const ctx:any=await agent(page,{action:'get_context',tabId:'portable-note-e2e'});
+  const coauthored=dirtyDraft+'\n## AI Portable Summary\n\nCoauthored portable takeaway.\n';
+  await agent(page,{
+    action:'patch_tab',
+    tabId:'portable-note-e2e',
+    expectedRevision:ctx.revision,
+    operations:[{type:'replace',old:'Dirty portable edit.\n',new:'Dirty portable edit.\n\n## AI Portable Summary\n\nCoauthored portable takeaway.\n'}],
+  });
+  const banner=page.getByTestId('agent-edit-banner');
+  await expect(banner).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__portableHost.agentEdits.length)).toBe(1);
+
+  // Native echoes contentUnchanged snapshot with pendingAgentEdits while keeping the reader mounted.
+  await page.evaluate(state=>{
+    const host=(window as any).__portableHost;
+    window.supermdLoad?.({...state,content:host.content,contentUnchanged:true,agentUnreviewed:host.agentUnreviewed,pendingAgentEdits:host.agentEdits});
+  },portableState);
+
+  // 3. Close barrier: supermdFlush flushes unacknowledged edits (android_flush) and captures viewState (reload_reader), then host switches to an empty tab.
+  await page.evaluate(()=>{
+    window.supermdFlush?.({action:'android_flush',target:'portable-note-e2e',token:'close-portable-token'} as any);
+    window.supermdFlush?.({action:'reload_reader',target:'portable-note-e2e'} as any);
+  });
+  await expect.poll(()=>page.evaluate(()=>{
+    const flushes=(window as any).__portableHost.flushes as any[];
+    return flushes.some(f=>f.token==='close-portable-token'&&!f.error)&&Boolean((window as any).__portableHost.viewState);
+  })).toBe(true);
+  await page.evaluate(()=>window.supermdLoad?.({
+    id:'empty-after-close',path:null,content:'# Welcome\n',mode:'live',dark:false,fullscreen:false,
+    colors:{},font:'Manrope',size:16,zoom:100,editProtocol:1,restorePosition:false,
+  }));
+  await expect(page.getByRole('heading',{name:'Welcome',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).__portableHost.diskContent)).toBe(diskInitial);
+
+  // 4. Restore (reopen) the dirty portable note with localAssets, viewState, pendingAgentEdits, and agentUnreviewed.
+  await page.evaluate(state=>{
+    const host=(window as any).__portableHost;
+    window.supermdLoad?.({
+      ...state,
+      content:host.content,
+      viewState:host.viewState,
+      agentUnreviewed:host.agentUnreviewed,
+      pendingAgentEdits:host.agentEdits,
+    });
+  },portableState);
+  await expect(page.getByRole('img',{name:'Embedded Diagram'})).toBeVisible();
+  await expect(banner).toBeVisible();
+
+  // Cross-mode Undo/Redo after restore: Live Undo -> Split Redo -> Read Undo -> Source Redo!
+  await page.getByTestId('agent-banner-undo').click();
+  await expect(banner).toBeHidden();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__portableHost.content)).toBe(dirtyDraft);
+
+  // A second Undo in Split mode must revert the user's dirty draft back to diskInitial (proving pendingAgentEdits did not duplicate the step from viewState.history!).
+  await page.evaluate(state=>{
+    const host=(window as any).__portableHost;
+    window.supermdLoad?.({...state,mode:'split',content:host.content,contentUnchanged:true,agentUnreviewed:false});
+  },portableState);
+  await page.evaluate(()=>window.supermdHistory?.('undo'));
+  await expect.poll(()=>page.evaluate(()=>(window as any).__portableHost.content)).toBe(diskInitial);
+
+  // Redo in Read and Source modes restores dirtyDraft and then coauthored!
+  await page.evaluate(state=>{
+    const host=(window as any).__portableHost;
+    window.supermdLoad?.({...state,mode:'reader',content:host.content,contentUnchanged:true,agentUnreviewed:false});
+  },portableState);
+  await page.evaluate(()=>window.supermdHistory?.('redo'));
+  await expect.poll(()=>page.evaluate(()=>(window as any).__portableHost.content)).toBe(dirtyDraft);
+
+  await page.evaluate(state=>{
+    const host=(window as any).__portableHost;
+    window.supermdLoad?.({...state,mode:'editor',content:host.content,contentUnchanged:true,agentUnreviewed:false});
+  },portableState);
+  await expect(page.locator('.cm-content')).toBeVisible();
+  await page.evaluate(()=>window.supermdHistory?.('redo'));
+  await expect.poll(()=>page.evaluate(()=>(window as any).__portableHost.content)).toBe(coauthored);
+
+  // 5. Portable save from reader omits unchanged localAssets (mergeLocalAssets: true) and host reload clears banner.
+  await page.evaluate(()=>window.supermdPortable?.(true,{id:'portable-note-e2e',localAssets:['assets/diagram.png']}));
+  await expect.poll(()=>page.evaluate(()=>(window as any).__portableHost.portableWrites.length)).toBe(1);
+  const writeCall:any=await page.evaluate(()=>(window as any).__portableHost.portableWrites[0]);
+  expect(writeCall).toMatchObject({
+    id:'portable-note-e2e',
+    save:true,
+    mergeLocalAssets:true,
+    content:coauthored,
+    originalContent:coauthored,
+    assets:{},
+  });
+  await page.evaluate(state=>{
+    const host=(window as any).__portableHost;
+    window.supermdLoad?.({...state,mode:'live',content:host.content,contentUnchanged:true,agentUnreviewed:false});
+  },portableState);
+  await expect(banner).toBeHidden();
+  await expect(page.getByRole('img',{name:'Embedded Diagram'})).toBeVisible();
+});
+

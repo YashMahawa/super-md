@@ -1014,9 +1014,13 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         onDispose { model.requestSaveAs = null }
     }
     DisposableEffect(web, readerReady, model) {
-        model.requestPortableWrite = if (readerReady && web != null) { saveInPlace ->
+        model.requestPortableWrite = if (readerReady && web != null) { request ->
             model.busy(true)
-            web?.evaluateJavascript("window.supermdPortable?.($saveInPlace)", null)
+            val options = JSONObject()
+                .put("id", request.noteId)
+                .put("localAssets", org.json.JSONArray(request.localAssets))
+                .put("omitLocalAssets", true)
+            web?.evaluateJavascript("window.supermdPortable?.(${request.save},$options)", null)
             true
         } else null
         onDispose { model.requestPortableWrite = null }
@@ -1072,10 +1076,13 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         }
         val readerContent=remember {arrayOfNulls<String>(1)}
         val sentAgentSeq = remember { mutableStateMapOf<String, Long>() }
-        LaunchedEffect(readerReady, state.active, state.pendingHeading, actualMode, dark, state.fullscreen, state.font, state.size, state.widthPercent,state.lineHeight,state.spellCheck,state.grammarCheck,state.latexAutofix,state.typewriterScroll,state.restorePosition,state.centerLock,state.imageAppearance,state.svgAppearance,state.imageContrast,state.fullDocumentAccessibility,state.customTheme,state.patternKind,state.patternOpacity,state.patternSize,state.patternSpacing,tokens, hinge, motion, seededFind) {
+        LaunchedEffect(readerReady, state.active, state.tabs, state.pendingHeading, actualMode, dark, state.fullscreen, state.font, state.size, state.widthPercent,state.lineHeight,state.spellCheck,state.grammarCheck,state.latexAutofix,state.typewriterScroll,state.restorePosition,state.centerLock,state.imageAppearance,state.svgAppearance,state.imageContrast,state.fullDocumentAccessibility,state.customTheme,state.patternKind,state.patternOpacity,state.patternSize,state.patternSpacing,tokens, hinge, motion, seededFind) {
             if (!readerReady) {
                 readerNote[0] = null
                 sentAgentSeq.clear()
+            } else {
+                val openIds = state.tabs.mapTo(HashSet(state.tabs.size)) { it.id }
+                sentAgentSeq.keys.retainAll(openIds)
             }
             if (readerReady && state.active.id.isNotEmpty()) {
                 val note = state.active
@@ -1086,7 +1093,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                 val payload = JSONObject().put("id", note.id).put("editProtocol", 1).apply {
                     if (readerNote[0] == note.id && (readerContent[0] === note.content || model.readerEcho[note.id] === note.content)) put("contentUnchanged", true)
                     else put("content", note.content)
-                    if (note.agentUnreviewed) put("agentUnreviewed", true)
+                    put("agentUnreviewed", note.agentUnreviewed)
                     if (unseenEdits.isNotEmpty()) {
                         val editsJson = JSONArray()
                         unseenEdits.forEach { step ->
@@ -1099,6 +1106,13 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     payload.put("pendingHeading", JSONObject().put("heading", pendingHeading.heading).put("token", pendingHeading.token))
                 }
                 payload.put("readingLocation",model.readingLocation(note.uri))
+                payload.put(
+                    "localAssets",
+                    org.json.JSONArray(
+                        if (note.portable && note.assetDirectory != null) model.bundlePortableAssetKeys(note.assetDirectory)
+                        else emptyList<String>(),
+                    ),
+                )
                 payload.put("customStyle",themeStyle(themeDocument(state.customTheme),if(state.fullscreen)state.fullscreenTheme else state.theme,dark,state.patternKind,state.patternOpacity,state.patternSize,state.patternSpacing))
                 if (matchingSeed != null) {
                     val seededJson = JSONObject()

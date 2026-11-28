@@ -87,4 +87,47 @@ class ClosedNoteStoreTest {
         assertEquals(listOf(nonEmptyLegacy), closedNotesForRestore(emptyList(), listOf(emptyPlaceholder, nonEmptyLegacy), emptySet(), indexValid = false))
         assertEquals(listOf(emptyPlaceholder), closedNotesForRestore(emptyList(), listOf(emptyPlaceholder), emptySet(), indexValid = true))
     }
+
+    @Test fun portableCoauthoredNoteRoundTripsAgentStateAndRemainsBackwardCompatibleWithLegacySnapshot() = temporaryDirectory { directory ->
+        val root = File(directory, "closed")
+        val store = ClosedNoteStore(root)
+        val dirtyDraft = "# Portable\n\n![Diagram](assets/flow.svg)\n\nUnsaved user draft.\n"
+        val aiDraft = "$dirtyDraft\n## AI Synthesis\n\nReversible coauthored section.\n"
+        val coauthoredPortable = Note(
+            id = "portable-coauthored",
+            name = "Portable.smd",
+            uri = "file:///tmp/Portable.smd",
+            content = aiDraft,
+            saved = "# Portable\n\n![Diagram](assets/flow.svg)\n",
+            relative = "notes/Portable.smd",
+            assetDirectory = "bundle-dir-1",
+            assetsDirty = true,
+            agentStaged = true,
+            agentUnreviewed = true,
+            agentEdits = listOf(AgentEditStep(seq = 3L, before = dirtyDraft, after = aiDraft)),
+        )
+        val ref = store.save(coauthoredPortable)
+        val loaded = ClosedNoteStore(root).load(ref)
+        assertEquals(coauthoredPortable, loaded)
+        assertTrue(loaded.assetsDirty)
+        assertTrue(loaded.agentStaged)
+        assertTrue(loaded.agentUnreviewed)
+        assertEquals(listOf(AgentEditStep(seq = 3L, before = dirtyDraft, after = aiDraft)), loaded.agentEdits)
+
+        // Plain note without agent state omits trailing metadata and loads cleanly with false/empty defaults.
+        val plainPortable = Note(
+            id = "portable-plain",
+            name = "Plain.smd",
+            uri = "file:///tmp/Plain.smd",
+            content = dirtyDraft,
+            saved = "# Portable\n",
+            assetDirectory = "bundle-dir-2",
+        )
+        val plainRef = store.save(plainPortable)
+        val loadedPlain = ClosedNoteStore(root).load(plainRef)
+        assertEquals(plainPortable, loadedPlain)
+        assertFalse(loadedPlain.agentStaged)
+        assertFalse(loadedPlain.agentUnreviewed)
+        assertTrue(loadedPlain.agentEdits.isEmpty())
+    }
 }

@@ -1615,8 +1615,7 @@ class Studio(QObject):
             if seeded_find is not None:
                 payload["seededFind"] = seeded_find
             payload["editProtocol"]=1
-            if tab.get("agent_unreviewed"):
-                payload["agentUnreviewed"] = True
+            payload["agentUnreviewed"] = bool(tab.get("agent_unreviewed"))
             edits = tab.get("agent_edits") or []
             last_sent = self._last_reader_agent_seq.get(tab["id"], 0)
             unseen_edits = [item for item in edits if isinstance(item, dict) and item.get("seq", 0) > last_sent]
