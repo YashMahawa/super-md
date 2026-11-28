@@ -398,8 +398,8 @@ ApplicationWindow {{
 
                 # Background tab badge ("AI") and Jump bar are visible
                 QTest.qWait(30)
-                snap = json.loads(studio.snapshot)
-                bg_snap = next(item for item in snap["tabs"] if item["id"] == bg_tab["id"])
+                tabs_snap = json.loads(studio.tabsSnapshot)
+                bg_snap = next(item for item in tabs_snap if item["id"] == bg_tab["id"])
                 self.assertTrue(bg_snap["agentEdited"])
                 self.assertTrue(jump_bar.property("visible"))
                 badges = [b for b in _find_quick_items(window, "agentTabBadge") if b.property("visible")]

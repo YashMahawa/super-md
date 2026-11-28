@@ -6,12 +6,8 @@ Pane {
     id: sidebar
     required property var viewState
     required property var sidebarState
-    property var tabsState: typeof studio !== "undefined" && studio && studio.tabsSnapshot !== undefined
-        ? JSON.parse(studio.tabsSnapshot)
-        : (sidebar.viewState && sidebar.viewState.tabs ? sidebar.viewState.tabs : [])
-    property string activeTabId: typeof studio !== "undefined" && studio && studio.activeTabId !== undefined
-        ? String(studio.activeTabId)
-        : (sidebar.sidebarState && sidebar.sidebarState.active ? String(sidebar.sidebarState.active) : (sidebar.viewState && sidebar.viewState.active ? String(sidebar.viewState.active) : ""))
+    required property var tabsState
+    required property string activeTabId
     property var shortcutLabels: ({})
     property string section: "folder"
     signal sectionEdited(string value)

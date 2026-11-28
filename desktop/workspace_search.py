@@ -5,6 +5,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
+from itertools import chain, islice, repeat
 import os
 import threading
 from pathlib import Path
@@ -43,74 +44,87 @@ def canonical_note_key(path: str | Path) -> str:
         return os.path.normcase(str(path))
 
 
-def walk_folder_notes(
+def iter_folder_notes(
     folder_root: Path | None,
     *,
     cancel_event: threading.Event | None = None,
     max_entries: int = MAX_WALK_ENTRIES,
-) -> list[dict]:
-    """Recursively list supported note files under `folder_root`, skipping dotfiles and symlinks."""
+    observe_directory: Callable[[str], None] | None = None,
+) -> Iterator[dict]:
+    """Yield visible notes in deterministic depth-first order, with no directory held open across yields."""
     if folder_root is None:
-        return []
+        return
     try:
         if folder_root.is_symlink() or getattr(folder_root, "is_junction", lambda: False)() or not folder_root.is_dir():
-            return []
+            return
         root_str = str(folder_root.resolve())
     except OSError:
-        return []
+        return
 
-    results: list[dict] = []
+    remaining = max_entries
     stack: list[tuple[str, str, int]] = [(root_str, "", 0)]
-    while stack and len(results) < max_entries:
+    while stack and remaining > 0:
         if cancel_event is not None and cancel_event.is_set():
-            return results
+            return
         current_dir, rel_prefix, depth = stack.pop()
         if depth > MAX_FOLDER_DEPTH:
             continue
-        try:
-            with os.scandir(current_dir) as entries:
-                dir_items = list(entries)
-        except OSError:
-            continue
-
+        if observe_directory is not None:
+            observe_directory(current_dir)
         subdirs: list[tuple[str, str, str]] = []
         files: list[os.DirEntry[str]] = []
-        for entry in dir_items:
-            if cancel_event is not None and cancel_event.is_set():
-                return results
-            ename = entry.name
-            if ename.startswith("."):
-                continue
-            try:
-                if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    sub_rel = f"{rel_prefix}/{ename}" if rel_prefix else ename
-                    subdirs.append((ename.lower(), entry.path, sub_rel))
-                elif entry.is_file(follow_symlinks=False) and is_searchable_note_name(ename):
-                    files.append(entry)
-            except OSError:
-                continue
+        try:
+            with os.scandir(current_dir) as entries:
+                for entry in entries:
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    name = entry.name
+                    if name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            relative = f"{rel_prefix}/{name}" if rel_prefix else name
+                            subdirs.append((name.lower(), entry.path, relative))
+                        elif is_searchable_note_name(name) and entry.is_file(follow_symlinks=False):
+                            files.append(entry)
+                    except OSError:
+                        continue
+        except OSError:
+            if observe_directory is not None:
+                raise
+            continue
 
         files.sort(key=lambda e: e.name.lower())
         for entry in files:
-            if len(results) >= max_entries:
+            if remaining <= 0:
                 break
             ename = entry.name
             epath = entry.path
             rel = f"{rel_prefix}/{ename}" if rel_prefix else ename
-            results.append({
+            remaining -= 1
+            yield {
                 "name": ename,
                 "path": epath,
                 "relative": rel,
                 "canonicalKey": os.path.normcase(epath),
-            })
+            }
 
         subdirs.sort(key=lambda item: item[0], reverse=True)
         next_depth = depth + 1
         for _, sub_path, sub_rel in subdirs:
             stack.append((sub_path, sub_rel, next_depth))
-    return results
+
+
+def walk_folder_notes(
+    folder_root: Path | None,
+    *,
+    cancel_event: threading.Event | None = None,
+    max_entries: int = MAX_WALK_ENTRIES,
+    observe_directory: Callable[[str], None] | None = None,
+) -> list[dict]:
+    return list(iter_folder_notes(folder_root, cancel_event=cancel_event, max_entries=max_entries, observe_directory=observe_directory))
 
 
 def mask_diagram_spans(text: str) -> str:
@@ -395,49 +409,22 @@ def _iter_searchable_notes(
             ),
         )
 
-    if cancel_event is not None and cancel_event.is_set():
-        return
-
-    disk_candidates: list[dict] = []
-    if resolved_root is not None:
-        disk_candidates = walk_folder_notes(resolved_root, cancel_event=cancel_event)
-    else:
-        for recent in sorted(recent_snapshot, key=lambda x: (0 if x.get("pinned") else 1)):
-            rpath = recent.get("path") or ""
-            if rpath:
-                disk_candidates.append({
-                    "path": rpath,
-                    "name": recent.get("name") or Path(rpath).name,
-                    "relative": Path(rpath).name,
-                })
-
-    deduped_candidates: list[dict] = []
-    for entry in disk_candidates:
-        if cancel_event is not None and cancel_event.is_set():
-            return
-        epath = entry["path"]
-        key = entry.get("canonicalKey") or canonical_note_key(epath)
-        if key in seen_paths:
-            continue
-        seen_paths.add(key)
-        deduped_candidates.append(
-            _note_meta(
-                key=key,
-                path=epath,
-                name=entry["name"],
-                relative=entry.get("relative") or entry["name"],
-            )
+    def disk_notes() -> Iterator[dict]:
+        candidates = iter_folder_notes(resolved_root, cancel_event=cancel_event) if resolved_root else (
+            {"path": recent["path"], "name": recent.get("name") or Path(recent["path"]).name,
+             "relative": Path(recent["path"]).name}
+            for recent in sorted(recent_snapshot, key=lambda item: not item.get("pinned"))
+            if recent.get("path")
         )
+        for entry in candidates:
+            key = entry.get("canonicalKey") or canonical_note_key(entry["path"])
+            if key in seen_paths:
+                continue
+            seen_paths.add(key)
+            yield _note_meta(key=key, path=entry["path"], name=entry["name"], relative=entry["relative"])
 
-    if not deduped_candidates:
-        return
-    if len(deduped_candidates) == 1:
-        meta = deduped_candidates[0]
-        markdown = documents.read_searchable_markdown(meta["path"])
-        if markdown is not None:
-            yield markdown, meta
-        return
-
+    pending = disk_notes()
+    chunk_sizes = chain((2, 4, 8), repeat(SEARCH_CHUNK_SIZE))
     stop_workers = threading.Event()
 
     def _read_disk_chunk(chunk: list[dict]) -> list[tuple[str | None, dict]]:
@@ -448,27 +435,15 @@ def _iter_searchable_notes(
             out.append((documents.read_searchable_markdown(meta["path"]), meta))
         return out
 
-    chunks: list[list[dict]] = []
-    cursor_idx = 0
-    ramp = (2, 4, 8)
-    step_idx = 0
-    total_candidates = len(deduped_candidates)
-    while cursor_idx < total_candidates:
-        step = ramp[step_idx] if step_idx < len(ramp) else SEARCH_CHUNK_SIZE
-        step_idx += 1
-        chunks.append(deduped_candidates[cursor_idx : cursor_idx + step])
-        cursor_idx += step
-
     inflight: deque[Future[list[tuple[str | None, dict]]]] = deque()
-    next_chunk_idx = 0
 
     def _submit_window() -> None:
-        nonlocal next_chunk_idx
-        while len(inflight) < SEARCH_WINDOW_CHUNKS and next_chunk_idx < len(chunks):
-            if stop_workers.is_set() or (cancel_event is not None and cancel_event.is_set()):
-                break
-            chunk = chunks[next_chunk_idx]
-            next_chunk_idx += 1
+        while len(inflight) < SEARCH_WINDOW_CHUNKS:
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            chunk = list(islice(pending, next(chunk_sizes)))
+            if not chunk:
+                return
             inflight.append(_SEARCH_EXECUTOR.submit(_read_disk_chunk, chunk))
 
     try:
@@ -476,14 +451,12 @@ def _iter_searchable_notes(
         while inflight:
             if cancel_event is not None and cancel_event.is_set():
                 return
-            fut = inflight.popleft()
-            _submit_window()
-            for markdown, meta in fut.result():
+            for markdown, meta in inflight.popleft().result():
                 if cancel_event is not None and cancel_event.is_set():
                     return
-                if markdown is None:
-                    continue
-                yield markdown, meta
+                if markdown is not None:
+                    yield markdown, meta
+            _submit_window()
     finally:
         stop_workers.set()
         for pending_fut in inflight:

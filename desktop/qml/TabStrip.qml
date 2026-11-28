@@ -7,12 +7,8 @@ ScrollView {
     id: strip
     objectName: "tabStrip"
     required property var viewState
-    property var tabs: typeof studio !== "undefined" && studio && studio.tabsSnapshot !== undefined
-        ? JSON.parse(studio.tabsSnapshot)
-        : (strip.viewState && strip.viewState.tabs ? strip.viewState.tabs : [])
-    property string activeTabId: typeof studio !== "undefined" && studio && studio.activeTabId !== undefined
-        ? String(studio.activeTabId)
-        : (strip.viewState && strip.viewState.active ? String(strip.viewState.active) : "")
+    property var tabs: JSON.parse(studio.tabsSnapshot)
+    property string activeTabId: studio.activeTabId
     property var shortcutLabels: ({})
     readonly property int tabCount: strip.tabs ? strip.tabs.length : 0
     readonly property int activeTabIndex: {
@@ -245,7 +241,8 @@ ScrollView {
                 required property bool tabConflict
                 required property bool tabAgentEdited
                 readonly property bool isActive: tabId === strip.activeTabId
-                width: Math.min(tab.tabAgentEdited ? 280 : 260, label.implicitWidth + (tab.tabAgentEdited ? 98 : 64))
+                readonly property bool showAgentBadge: tab.tabAgentEdited && !tab.isActive
+                width: Math.min(tab.showAgentBadge ? 280 : 260, label.implicitWidth + (tab.showAgentBadge ? 98 : 64))
                 height: 40
                 y: (strip.height - height) / 2
                 onXChanged: if (isActive) strip.scheduleRevealActiveTab()
@@ -299,10 +296,10 @@ ScrollView {
                 RowLayout {
                     anchors.fill: parent
                     spacing: 0
-                    ActionButton { id: label; objectName: "noteTabLabel"; compact: true; text: (tab.tabDirty ? "• " : "") + tab.tabName; Layout.fillWidth: true; ToolTip.text: (tab.tabAgentEdited ? "Updated by AI agent · " : "") + (tab.tabPath || tab.tabName); onClicked: studio.selectTab(tab.tabId) }
+                    ActionButton { id: label; objectName: "noteTabLabel"; compact: true; text: (tab.tabDirty ? "• " : "") + tab.tabName; Layout.fillWidth: true; ToolTip.text: (tab.showAgentBadge ? "Updated by AI agent · " : "") + (tab.tabPath || tab.tabName); onClicked: studio.selectTab(tab.tabId) }
                     Rectangle {
                         objectName: "agentTabBadge"
-                        visible: tab.tabAgentEdited
+                        visible: tab.showAgentBadge
                         Layout.alignment: Qt.AlignVCenter
                         implicitWidth: 28
                         implicitHeight: 20

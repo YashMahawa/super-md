@@ -33,14 +33,12 @@ import LiveEditor, { formatActiveLiveBlock } from "./components/LiveEditor";
 import MarkdownPreview from "./components/MarkdownPreview";
 import { invoke } from "./nativeBridge";
 import {ReaderEdits,type SourceChange} from './readerEdits';
-import { preparePdf } from "./preparePdf";
 import type { ExportOptions,ReaderAccessibilityPreference } from "./types";
 import { clampPreviewZoom } from "./zoom";
 import MediaTools from "./components/MediaTools";
 import { dismissReaderOverlay, hasReaderOverlay } from "./readerOverlays";
 import { prepareFmd } from "./documentMedia";
 import { NoteRemoteImageConsentStore } from "./remoteImageConsent";
-import { prepareMarkdownExport } from "./markdownExport";
 import ImageViewer from "./components/ImageViewer";
 import MathRepairPanel from "./components/MathRepairPanel";
 import ThemeGuideDialog from "./components/ThemeGuideDialog";
@@ -630,6 +628,11 @@ export function Reader() {
       if (!latest || latest.id !== current.id) throw new Error('The export note changed');
       return latest;
     };
+    const assertExportNoteUnchanged = (note: ReaderState, message = 'The export note changed') => {
+      if (reference.current?.id !== note.id || reference.current.content !== note.content) {
+        throw new Error(message);
+      }
+    };
     window.supermdPortable = async (save, options) => {
       const current = reference.current; if (!current) return;
       try {
@@ -647,7 +650,7 @@ export function Reader() {
           ...(omitLocalAssets ? { omitLocalAssets: true } : {}),
         };
         const prepared = await prepareFmd(latest.content, latest.path, fmdOptions);
-        if (reference.current?.id !== latest.id || reference.current.content !== latest.content) throw new Error('The export note changed');
+        assertExportNoteUnchanged(latest);
         await invoke("export_fmd_native", { ...prepared, originalContent: latest.content, id: latest.id, save, ...(omitLocalAssets ? { mergeLocalAssets: true } : {}) }); }
       catch (error) { await invoke("export_failed", { error: String(error) }); }
     };
@@ -658,8 +661,11 @@ export function Reader() {
       exportOwner.current=owner;setPdfExport({id:owner.id,phase:'preparing',completed:0,total:0});
       try {
         const latest = await flushExportNote(current);
+        const { preparePdf } = await import("./preparePdf");
+        owner.controller.signal.throwIfAborted();
         const prepared = await preparePdf(latest.content, latest.path, latest.python || "embedded",{signal:owner.controller.signal,...noteImageConsent.current.policy(latest.id, trustedHostsRef.current),onProgress:progress=>setPdfExport(value=>value?.id===owner.id?{...value,completed:progress.completed,total:progress.total}:value)});
         owner.controller.signal.throwIfAborted();
+        assertExportNoteUnchanged(latest);
         owner.phase='typesetting';setPdfExport({id:owner.id,phase:'typesetting',completed:0,total:0});
         await invoke("export_pdf_native", { ...prepared, options: {...options, themeAccent: latest.colors.primary}, id: latest.id,jobId:owner.id }); }
       catch (error) { await invoke("export_failed", { error: owner.controller.signal.aborted||(error instanceof Error&&error.message==='PDF export cancelled')?'PDF export cancelled':String(error) }); }
@@ -669,8 +675,9 @@ export function Reader() {
       const current = reference.current; if (!current) return;
       try {
         const latest = await flushExportNote(current);
+        const { prepareMarkdownExport } = await import("./markdownExport");
         const prepared=await prepareMarkdownExport(latest.content,latest.path,{compatible:archive,python:latest.python||"embedded"});
-        if(reference.current?.id!==latest.id||reference.current.content!==latest.content)throw new Error('The note changed while preparing the Markdown export');
+        assertExportNoteUnchanged(latest, 'The note changed while preparing the Markdown export');
         await invoke("export_markdown_native", {id: latest.id, content: prepared.content, assets: prepared.assets, archive}); }
       catch (error) { await invoke("export_failed", {error: String(error)}); }
     };
@@ -1306,7 +1313,12 @@ export function Reader() {
         const hasSection=Object.prototype.hasOwnProperty.call(suppliedOptions,'section'),section=hasSection?agentSectionForExport(note.content,suppliedOptions.section):undefined;
         const exportContent=section?.text??note.content,{section:_section,archive:_archive,...exportOptions}=suppliedOptions;
         const consentPolicy=noteImageConsent.current.policy(note.id,trustedHostsRef.current);
-        const prepared=format==='pdf'?await preparePdf(exportContent,note.path,note.python||'embedded',consentPolicy):format==='smd'?await prepareFmd(exportContent,note.path,note.portable!==undefined?{...consentPolicy,portable:note.portable}:consentPolicy):await prepareMarkdownExport(exportContent,note.path,{compatible:archive,python:note.python||'embedded'});
+        const python = note.python || 'embedded';
+        const prepared = format === 'pdf'
+          ? await (await import('./preparePdf')).preparePdf(exportContent, note.path, python, consentPolicy)
+          : format === 'smd'
+            ? await prepareFmd(exportContent, note.path, { ...consentPolicy, ...(note.portable !== undefined ? { portable: note.portable } : {}) })
+            : await (await import('./markdownExport')).prepareMarkdownExport(exportContent, note.path, { compatible: archive, python });
         if(reference.current?.id!==note.id||reference.current.content!==note.content)throw Error('Revision conflict: the note changed while preparing the export');
         const result=await invoke<Record<string,unknown>>('agent_export_native',{...prepared,id:note.id,expectedRevision:revision,requestId:request.requestId,format:archive?'mdzip':format,...(archive?{archive:true}:{}),filename:request.filename,options:exportOptions});
         return section?{...result,sectionStart:section.sectionStart,sectionEnd:section.sectionEnd,documentLength:section.documentLength}:result;

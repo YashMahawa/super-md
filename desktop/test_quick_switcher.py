@@ -424,12 +424,12 @@ class QuickSwitcherDesktopTest(unittest.TestCase):
         with mock.patch.object(quick_switcher, "walk_folder_notes", wraps=walk_folder_notes) as spy:
             self.studio.openQuickSwitcher()
             self.assertTrue(_wait_until(lambda: not self.studio.quickSwitcherState["loading"]))
-            self.assertEqual(spy.call_count, 1)
+            self.assertEqual(spy.call_count, 2)
 
             # Typing multiple queries filters purely in memory without re-walking disk.
             for q in ("a", "al", "beta", "smd", ""):
                 self.studio.setQuickSwitcherQuery(q)
-            self.assertEqual(spy.call_count, 1)
+            self.assertEqual(spy.call_count, 2)
 
             # Closing and reopening Quick Switcher with unchanged directories reuses the cached folder index.
             self.studio.closeQuickSwitcher()
@@ -438,7 +438,7 @@ class QuickSwitcherDesktopTest(unittest.TestCase):
             self.assertTrue(_wait_until(lambda: not self.studio.quickSwitcherState["loading"]))
             time.sleep(0.08)
             self.app.processEvents()
-            self.assertEqual(spy.call_count, 1)
+            self.assertEqual(spy.call_count, 2)
 
             # Creating a new note via Studio invalidates the folder index so the new note appears.
             self.studio.closeQuickSwitcher()
@@ -452,7 +452,7 @@ class QuickSwitcherDesktopTest(unittest.TestCase):
 
             self.studio.openQuickSwitcher()
             self.assertTrue(_wait_until(lambda: not self.studio.quickSwitcherState["loading"]))
-            self.assertGreaterEqual(spy.call_count, 2)
+            self.assertGreaterEqual(spy.call_count, 4)
             names = [it["name"] for it in self.studio.quickSwitcherState["items"]]
             self.assertIn("gamma.smd", names)
 

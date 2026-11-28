@@ -1,27 +1,7 @@
 import {visit} from 'unist-util-visit';
 import {parseFrontmatter} from './frontmatter';
 import {encodeMarkdownDestination,formatWikilinkMarkdown,isLikelyInlineLinkDestination,parseOriginalWikilinkSlice} from './workspaceLinks';
-
-interface Edit {start:number;end:number;text:string}
-interface Stage {value:string;originalOffset:(offset:number)=>number}
-function replaceStage(source:string,edits:Edit[]):Stage {
-  const chunks:string[]=[],mapping:Array<{start:number;end:number;from:number;to:number;delta:number}>=[];
-  let previous=0,delta=0;
-  for(const edit of edits){
-    chunks.push(source.slice(previous,edit.start),edit.text);
-    const start=edit.start+delta;delta+=edit.text.length-(edit.end-edit.start);
-    mapping.push({start,end:start+edit.text.length,from:edit.start,to:edit.end,delta});previous=edit.end;
-  }
-  chunks.push(source.slice(previous));
-  return {value:chunks.join(''),originalOffset(offset){
-    let low=0,high=mapping.length;
-    while(low<high){const mid=(low+high)>>>1;if(mapping[mid].start<=offset)low=mid+1;else high=mid;}
-    const edit=mapping[low-1];
-    if(!edit)return offset;
-    if(offset>=edit.end)return offset-edit.delta;
-    return edit.from+Math.min(offset-edit.start,edit.to-edit.from);
-  }};
-}
+import {replaceStage,sourcePointMapper,type Edit,type Stage} from './markdownSourceEdits';
 
 const CALLOUT_START=/^:::callout\s+([\w-]+)(?:\s+(.+))?\s*$/i;
 const THEMATIC_BREAK=/^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
@@ -258,14 +238,6 @@ export function maskCode(markdown:string):string {
   return chars.join('');
 }
 
-export function hasCallouts(markdown:string):boolean {
-  const fm=parseFrontmatter(markdown),body=fm?markdown.slice(fm.end):markdown;
-  for(const line of classifyMarkdownLines(body)){
-    if(line.kind!=='fence'&&line.kind!=='indented'&&CALLOUT_START.test(body.slice(line.start,line.end)))return true;
-  }
-  return false;
-}
-
 export function normalizeCalloutBlocks(value:string,skipFrontmatter=true):Stage {
   if(!/:::callout\s/i.test(value))return {value,originalOffset:offset=>offset};
   const frontmatterEnd=skipFrontmatter?(parseFrontmatter(value)?.end??0):0;
@@ -484,8 +456,7 @@ export function remarkSourceSyntax(this:any){
   this.parser=(source:string,file:any)=>{
     const normalized=normalizeMarkdownSource(source,{encodeLinkDestinations:true}),tree=parser(normalized.value,file);
     if(normalized.value===source)return tree;
-    const lines=[0];for(let i=0;i<source.length;i++)if(source[i]==='\n')lines.push(i+1);
-    const point=(value:any)=>{const offset=normalized.originalOffset(value.offset);let low=0,high=lines.length;while(low<high){const mid=(low+high)>>>1;if(lines[mid]<=offset)low=mid+1;else high=mid;}return {offset,line:low,column:offset-lines[low-1]+1};};
+    const point=sourcePointMapper(source,normalized.originalOffset);
     visit(tree,(node:any)=>{
       if(!node.position)return;
       node.position={start:point(node.position.start),end:point(node.position.end)};
