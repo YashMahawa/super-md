@@ -603,6 +603,7 @@ mod tests {
 
         #[cfg(unix)]
         {
+            const CHUNK_LEN: usize = 8_192;
             let fifo_path = notes.join("growing.svg");
             assert!(
                 std::process::Command::new("mkfifo")
@@ -617,35 +618,59 @@ mod tests {
             let fifo_writer_path = fifo_path.clone();
             let opened = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let opened_writer = std::sync::Arc::clone(&opened);
-            let writer = std::thread::spawn(move || -> usize {
-                let Ok(mut out) = std::fs::OpenOptions::new().write(true).open(&fifo_writer_path) else {
-                    return 0;
-                };
-                opened_writer.store(true, std::sync::atomic::Ordering::SeqCst);
-                let chunk = [b'x'; 65_536];
-                let target = portable::MAX_IMAGE * 2;
-                let mut written = 0usize;
-                while written < target {
-                    let step = chunk.len().min(target - written);
-                    match out.write(&chunk[..step]) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => written += n,
+            let writer = std::thread::spawn(move || -> (usize, bool) {
+                let mut attempts = 0usize;
+                loop {
+                    attempts += 1;
+                    let Ok(mut out) = std::fs::OpenOptions::new().write(true).open(&fifo_writer_path) else {
+                        return (0, false);
+                    };
+                    opened_writer.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let chunk = [b'x'; CHUNK_LEN];
+                    let target = portable::MAX_IMAGE * 2;
+                    let mut written = 0usize;
+                    let mut stopped_early = false;
+                    while written < target {
+                        let step = chunk.len().min(target - written);
+                        match out.write(&chunk[..step]) {
+                            Ok(0) => break,
+                            Ok(n) => written += n,
+                            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(err) => {
+                                stopped_early = matches!(
+                                    err.kind(),
+                                    io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                                );
+                                break;
+                            }
+                        }
                     }
+                    if written == 0 && stopped_early && attempts < 2 {
+                        continue;
+                    }
+                    return (written, stopped_early);
                 }
-                written
             });
 
-            let stream_err = match resolve_note_image(&canonical_root, None, "growing.svg?live=1#stream") {
+            let stream_res = resolve_note_image(&canonical_root, None, "growing.svg?live=1#stream");
+            if stream_res.is_ok() || !opened.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = std::fs::OpenOptions::new().read(true).write(true).open(&fifo_path);
+            }
+            let stream_err = match stream_res {
                 Ok(_) => panic!("expected growing stream past MAX_IMAGE to fail"),
                 Err(err) => err,
             };
-            if !opened.load(std::sync::atomic::Ordering::SeqCst) {
-                let _ = std::fs::File::open(&fifo_path);
-            }
-            let written = writer.join().unwrap();
+            let (written, stopped_early) = writer.join().unwrap();
             assert!(stream_err.to_string().contains("Image exceeds 25 MB"), "got: {stream_err:#}");
             assert!(
-                written > portable::MAX_IMAGE && written <= portable::MAX_IMAGE + 4 * 1024 * 1024,
+                stopped_early,
+                "expected bounded read to close stream early with BrokenPipe, writer wrote {written} bytes"
+            );
+            // On macOS/XNU, dofilewrite returns Err(EPIPE) without reporting partial bytes already copied
+            // into the 8 KiB FIFO socket buffer during the final write() call that crosses MAX_IMAGE + 1.
+            assert!(
+                written + CHUNK_LEN > portable::MAX_IMAGE
+                    && written <= portable::MAX_IMAGE + 4 * 1024 * 1024,
                 "expected bounded read to stop at MAX_IMAGE + 1 instead of reading 50 MB, writer wrote {written} bytes"
             );
         }
