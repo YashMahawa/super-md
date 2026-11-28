@@ -126,7 +126,7 @@ def validate_live_gui_payload(payload: dict[str, Any]) -> str:
         validate_ops = _owner_or_docs_attr("patches", "validate_patch_operations")
         if callable(validate_ops):
             validate_ops(operations)
-        if len(json.dumps(operations, ensure_ascii=False).encode("utf-8")) > _lc.MAX_PATCH_BYTES:
+        if len(json.dumps(operations, ensure_ascii=False).encode("utf-8")) > _lc.get_const("MAX_PATCH_BYTES"):
             raise ValueError("Patch operations exceed the 64 KB limit")
     elif action in ("render_tab", "get_diagram_image"):
         if action == "render_tab":
@@ -237,7 +237,7 @@ def asset_action_native(args: dict[str, Any], studio, *,
 
 def is_async_native_action(payload: dict[str, Any]) -> bool:
     action = payload.get("action")
-    return action in ("save_document", "replace_tab_asset") or (action == "asset_action" and payload.get("assetAction") == "attach")
+    return action in ("patch_tab", "save_document", "replace_tab_asset") or (action == "asset_action" and payload.get("assetAction") == "attach")
 
 
 def verify_native_write_revision(payload: dict[str, Any], studio) -> None:

@@ -34,6 +34,23 @@ MAX_PATCH_BYTES = 64_000
 MAX_SEARCH_CONTEXT = 500
 MAX_RELAY_ASSET_BYTES = 1024 * 1024
 MAX_EXPORT_CHUNK_BYTES = 524_288
+_CONST_DEFAULTS: dict[str, Any] = {
+    "MAX_BODY": MAX_BODY, "MAX_RESPONSE": MAX_RESPONSE, "REQUEST_TIMEOUT": REQUEST_TIMEOUT,
+    "EXPORT_TIMEOUT": EXPORT_TIMEOUT, "MAX_SOURCE_PAGE": MAX_SOURCE_PAGE, "MAX_PATCH_BYTES": MAX_PATCH_BYTES,
+    "MAX_SEARCH_CONTEXT": MAX_SEARCH_CONTEXT, "MAX_RELAY_ASSET_BYTES": MAX_RELAY_ASSET_BYTES,
+    "MAX_EXPORT_CHUNK_BYTES": MAX_EXPORT_CHUNK_BYTES,
+}
+
+
+def get_const(name: str) -> Any:
+    val, default = globals()[name], _CONST_DEFAULTS[name]
+    if val != default:
+        return val
+    for mod_name in ("agent_live", "desktop.agent_live"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and getattr(mod, name, default) != default:
+            return getattr(mod, name)
+    return val
 
 
 class LiveBridgeError(RuntimeError):
@@ -70,21 +87,24 @@ class LiveTabClient:
 
     def __init__(self, discovery: dict[str, Any] | str | os.PathLike[str], timeout: float = REQUEST_TIMEOUT):
         self.discovery = read_discovery(discovery) if isinstance(discovery, (str, os.PathLike)) else dict(discovery)
-        self.timeout = min(max(float(timeout), 0.2), REQUEST_TIMEOUT)
+        req_timeout = float(get_const("REQUEST_TIMEOUT"))
+        effective = req_timeout if timeout == REQUEST_TIMEOUT else float(timeout)
+        self.timeout = min(max(effective, 0.2), req_timeout)
         self.base_url = f"http://127.0.0.1:{self.discovery['port']}/v1/request"
 
     def _call(self, action: str, _timeout: float | None = None, **params: Any) -> dict[str, Any]:
         payload = json.dumps({"action": action, **params}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        if len(payload) > MAX_BODY:
+        if len(payload) > get_const("MAX_BODY"):
             raise LiveBridgeError("Live tab request exceeds the 2 MB limit")
         request = urllib.request.Request(
             self.base_url, data=payload, method="POST",
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.discovery["token"]},
         )
+        max_resp = int(get_const("MAX_RESPONSE"))
         try:
-            with urllib.request.urlopen(request, timeout=min(max(_timeout or self.timeout, 0.2), EXPORT_TIMEOUT)) as response:
-                body = response.read(MAX_RESPONSE + 1)
-                if len(body) > MAX_RESPONSE:
+            with urllib.request.urlopen(request, timeout=min(max(_timeout or self.timeout, 0.2), float(get_const("EXPORT_TIMEOUT")))) as response:
+                body = response.read(max_resp + 1)
+                if len(body) > max_resp:
                     raise LiveBridgeError("Live tab response exceeds the 12 MB limit")
         except urllib.error.HTTPError as error:
             if error.code == 401:
@@ -181,6 +201,8 @@ class LiveTabClient:
 
     def get_diagram_image(self, tab_id: str, diagram_id: str, expected_revision: str,
                           window_id: str | None = None, width: int = 1600) -> dict[str, Any]:
+        require_diagram_id(diagram_id, error_cls=LiveBridgeError, message="diagram_id must be a diagram source reference")
+        require_sha256_revision(expected_revision, error_cls=LiveBridgeError)
         require_viewport_width(width, error_cls=LiveBridgeError)
         return self._call("get_diagram_image", tabId=tab_id, diagramId=diagram_id,
                           expectedRevision=expected_revision, width=width, **self._window_params(window_id))
@@ -305,7 +327,7 @@ class LiveTabClient:
         require_sha256_revision(expected_revision, error_cls=LiveBridgeError)
         if not isinstance(operations, list) or len(operations) > 100:
             raise LiveBridgeError("operations must contain at most 100 edits")
-        if len(json.dumps(operations, ensure_ascii=False).encode("utf-8")) > MAX_PATCH_BYTES:
+        if len(json.dumps(operations, ensure_ascii=False).encode("utf-8")) > get_const("MAX_PATCH_BYTES"):
             raise LiveBridgeError("Patch operations exceed the 64 KB limit")
         return self._call("patch_tab", tabId=tab_id, expectedRevision=expected_revision,
                           operations=operations, **self._window_params(window_id))

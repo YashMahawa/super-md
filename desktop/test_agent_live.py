@@ -200,7 +200,7 @@ class LiveDesktopBridgeTests(unittest.TestCase):
             try:
                 updated, operation_results = apply_patch_operations_detailed(
                     self.studio.live_source, request["operations"])
-            except Exception:
+            except Exception:  # noqa: BLE001
                 self._finish(request, error="Invalid test operation")
                 return
             self.studio.live_source = updated
@@ -249,7 +249,7 @@ class LiveDesktopBridgeTests(unittest.TestCase):
         def worker():
             try:
                 result["value"] = callback()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 result["error"] = error
             finally:
                 done.set()
@@ -556,7 +556,7 @@ class LiveDesktopBridgeTests(unittest.TestCase):
     def _capture_cloud_failure(self, target):
         try:
             self.bridge._remote_call_gui({"action": "read_tab", "tabId": self.active_id})
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             target["error"] = error
 
     def test_prose_read_jumps_large_svg_and_keeps_payload_length_and_offsets(self):
@@ -706,12 +706,17 @@ class AgentLiveExtractionTests(unittest.TestCase):
             validators.require_image_format("webp", error_cls=LiveBridgeError)
         with self.assertRaisesRegex(ValueError, "imageFormat must be png or jpeg"):
             validators.require_image_format("webp", field="imageFormat", error_cls=ValueError)
-        with self.assertRaises(ValueError):
-            validators.require_diagram_id("diagram:" + "a" * 93)
-        self.assertEqual(validators.require_diagram_id("diagram:" + "a" * 92), "diagram:" + "a" * 92)
-        with self.assertRaises(ValueError):
-            validators.require_export_params("mdzip")
+        for bad_diagram in ("diagram:", "diagram:" + "a" * 121, "fig:12345", "diagram:1\n", "diagram:1\x00"):
+            with self.assertRaises(ValueError):
+                validators.require_diagram_id(bad_diagram)
+        self.assertEqual(validators.require_diagram_id("diagram:" + "a" * 120), "diagram:" + "a" * 120)
+        with self.assertRaisesRegex(LiveBridgeError, "up to 40 unique nonnegative repair indexes"):
+            validators.require_repair_indices([], error_cls=LiveBridgeError)
+        self.assertEqual(validators.require_export_params("mdzip")[0], "mdzip")
         self.assertEqual(validators.require_export_params("pdf")[0], "pdf")
+        with self.assertRaises(ValueError):
+            validators.require_export_params("mdzip", allowed_formats=("md", "smd"))
+        self.assertIs(validators.normalize_mcp_roots, validators.normalize_approved_roots)
 
     def test_live_native_prefers_read_source_when_present(self):
         from unittest.mock import patch
@@ -745,27 +750,16 @@ class AgentLiveExtractionTests(unittest.TestCase):
         from agent import validators
         from agent.live_client import LiveBridgeError
 
-        self.assertEqual(
-            validators.strip_extended_length_prefix("\\\\?\\C:\\  Notes\\inside.md"),
-            "C:\\  Notes\\inside.md",
-        )
-        self.assertEqual(
-            validators.strip_extended_length_prefix("\\\\?\\UNC\\server\\share\\  Notes"),
-            "\\\\server\\share\\  Notes",
-        )
+        self.assertEqual(validators.strip_extended_length_prefix("\\\\?\\C:\\  Notes\\inside.md"), "C:\\  Notes\\inside.md")
+        self.assertEqual(validators.strip_extended_length_prefix("\\\\?\\UNC\\server\\share\\  Notes"), "\\\\server\\share\\  Notes")
 
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            # Win32 APIs strip trailing spaces on directory creation, whereas leading
-            # spaces are valid on Windows and leading/trailing spaces are valid on POSIX.
             spaced_name = "  Notes  " if os.name != "nt" else "  Notes"
-            spaced_root = base / spaced_name
-            stripped_decoy = base / "Notes"
+            spaced_root, stripped_decoy = base / spaced_name, base / "Notes"
             spaced_root.mkdir()
             stripped_decoy.mkdir()
-            approved_note = spaced_root / "inside.md"
-            decoy_note = stripped_decoy / "inside.md"
-            hidden_note = spaced_root / ".secret.md"
+            approved_note, decoy_note, hidden_note = spaced_root / "inside.md", stripped_decoy / "inside.md", spaced_root / ".secret.md"
             approved_note.write_text("# Approved\n", encoding="utf-8")
             decoy_note.write_text("# Decoy\n", encoding="utf-8")
             hidden_note.write_text("# Hidden\n", encoding="utf-8")
@@ -782,43 +776,31 @@ class AgentLiveExtractionTests(unittest.TestCase):
             self.assertEqual(validators.normalize_approved_roots([str(spaced_root), "   "]), [str(canon_spaced)])
 
             resolved_inside = validators.validate_approved_local_file_path(
-                str(approved_note),
-                extra_roots=[canon_spaced],
-                unavailable_message="unavailable",
-                outside_message="outside",
-                error_cls=LiveBridgeError,
+                str(approved_note), extra_roots=[canon_spaced],
+                unavailable_message="unavailable", outside_message="outside", error_cls=LiveBridgeError,
             )
             self.assertEqual(resolved_inside, approved_note.resolve())
             for denied in (decoy_note, hidden_note):
                 with self.assertRaisesRegex(LiveBridgeError, "outside"):
                     validators.validate_approved_local_file_path(
-                        str(denied),
-                        extra_roots=[canon_spaced],
-                        unavailable_message="unavailable",
-                        outside_message="outside",
-                        error_cls=LiveBridgeError,
+                        str(denied), extra_roots=[canon_spaced],
+                        unavailable_message="unavailable", outside_message="outside", error_cls=LiveBridgeError,
                     )
 
-            user_single = base / "single.md"
-            sibling = base / "sibling.md"
+            user_single, sibling = base / "single.md", base / "sibling.md"
             user_single.write_text("# User single\n", encoding="utf-8")
             sibling.write_text("# Sibling\n", encoding="utf-8")
             auto_tab = {"id": "auto-1", "path": str(approved_note), "agentOpened": True}
             user_tab = {"id": "user-1", "path": str(user_single)}
             created_tab = {"id": "new-1", "path": str(sibling), "agentCreated": True}
             studio = SimpleNamespace(
-                folder=str(spaced_root),
-                settings={},
-                tabs=[auto_tab, user_tab, created_tab],
-                _agent_open_paths={str(user_single)},
-                _agent_owned_files={str(sibling)},
+                folder=str(spaced_root), settings={}, tabs=[auto_tab, user_tab, created_tab],
+                _agent_open_paths={str(user_single)}, _agent_owned_files={str(sibling)},
             )
             self.assertTrue(validators.is_tab_live_authorized(studio, auto_tab))
             self.assertTrue(validators.agent_path_allowed(studio, approved_note))
             self.assertFalse(validators.agent_path_allowed(studio, decoy_note))
 
-            # Revoking the workspace root immediately revokes automation-opened tabs
-            # while keeping user-opened single notes, agent-created tabs, and close_document permitted.
             studio.folder = ""
             self.assertFalse(validators.is_tab_live_authorized(studio, auto_tab))
             self.assertTrue(validators.is_tab_live_authorized(studio, user_tab))
@@ -846,21 +828,13 @@ class AgentLiveExtractionTests(unittest.TestCase):
         fake_patches = SimpleNamespace(validate_patch_operations=MagicMock())
         fake_store = SimpleNamespace(_asset_metadata=MagicMock(return_value=[{"id": "a1", "name": "assets/fig.png"}]))
         rev = hashlib.sha256(b"# Hi\nBody\n").hexdigest()
-        studio = SimpleNamespace(
-            window_id="win-1",
-            active="tab-1",
-            tabs=[{
-                "id": "tab-1", "name": "Note.smd", "path": "/tmp/Note.smd", "portable": True,
-                "content": "# Hi\nBody\n", "saved": "# Hi\nBody\n", "assets": {"assets/fig.png": "data:image/png;base64,AA=="},
-            }],
-        )
+        studio = SimpleNamespace(window_id="win-1", active="tab-1", tabs=[{
+            "id": "tab-1", "name": "Note.smd", "path": "/tmp/Note.smd", "portable": True,
+            "content": "# Hi\nBody\n", "saved": "# Hi\nBody\n", "assets": {"assets/fig.png": "data:image/png;base64,AA=="},
+        }])
 
         with (
-            patch.dict(sys.modules, {
-                "agent.source_ops": fake_source_ops,
-                "agent.patches": fake_patches,
-                "agent.store": fake_store,
-            }),
+            patch.dict(sys.modules, {"agent.source_ops": fake_source_ops, "agent.patches": fake_patches, "agent.store": fake_store}),
             patch.dict(live_native._INITIAL_OWNER_ATTRS, {}, clear=True),
             patch.object(agent_documents, "read_source", fake_source_ops.read_source, create=True),
             patch.object(agent_documents, "search_source", fake_source_ops.search_source),
@@ -868,33 +842,17 @@ class AgentLiveExtractionTests(unittest.TestCase):
             patch.object(agent_documents, "validate_patch_operations", fake_patches.validate_patch_operations),
             patch.object(agent_documents, "_asset_metadata", fake_store._asset_metadata),
         ):
-            # When agent_documents re-exports the exact same function objects as #229's facade,
-            # live_native dispatches directly to the extracted owner modules.
-            live_native.validate_live_gui_payload({
-                "action": "patch_tab", "tabId": "tab-1", "expectedRevision": rev, "operations": [],
-            })
+            live_native.validate_live_gui_payload({"action": "patch_tab", "tabId": "tab-1", "expectedRevision": rev, "operations": []})
             fake_patches.validate_patch_operations.assert_called_once_with([])
-            read_res = live_native.native_result(
-                {"action": "read_tab", "tabId": "tab-1", "limit": 4, "assetLimit": 5}, studio,
-            )
+            read_res = live_native.native_result({"action": "read_tab", "tabId": "tab-1", "limit": 4, "assetLimit": 5}, studio)
             self.assertEqual(read_res["markdown"], "# Hi")
             self.assertEqual(read_res["assets"], [{"id": "a1", "name": "assets/fig.png"}])
-            search_res = live_native.native_result(
-                {"action": "search_tab", "tabId": "tab-1", "query": "Hi"}, studio,
-            )
-            self.assertEqual(search_res["totalMatches"], 1)
-            outline_res = live_native.native_result(
-                {"action": "outline_tab", "tabId": "tab-1"}, studio,
-            )
-            self.assertEqual(outline_res["total"], 1)
+            self.assertEqual(live_native.native_result({"action": "search_tab", "tabId": "tab-1", "query": "Hi"}, studio)["totalMatches"], 1)
+            self.assertEqual(live_native.native_result({"action": "outline_tab", "tabId": "tab-1"}, studio)["total"], 1)
 
-            # Monkeypatching flat/package agent_documents still overrides cleanly.
             override_search = MagicMock(return_value={"matches": [], "totalMatches": 99, "truncated": False})
             with patch.object(agent_documents, "search_source", override_search):
-                patched_res = live_native.native_result(
-                    {"action": "search_tab", "tabId": "tab-1", "query": "Hi"}, studio,
-                )
-                self.assertEqual(patched_res["totalMatches"], 99)
+                self.assertEqual(live_native.native_result({"action": "search_tab", "tabId": "tab-1", "query": "Hi"}, studio)["totalMatches"], 99)
                 override_search.assert_called_once()
 
     def test_dual_topology_flat_and_package_singleton_identity(self):

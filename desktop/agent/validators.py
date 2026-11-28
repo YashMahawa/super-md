@@ -58,9 +58,10 @@ def require_identifier(value: Any, *, field: str, max_len: int = 128, error_cls:
     return value
 
 
-def require_diagram_id(value: Any, *, max_len: int = 100, require_prefix: bool = True, error_cls: type[Exception] = ValueError, message: str | None = None) -> str:
+def require_diagram_id(value: Any, *, max_len: int = 128, require_prefix: bool = True, error_cls: type[Exception] = ValueError, message: str | None = None) -> str:
     """Require a bounded diagram source reference."""
-    if not isinstance(value, str) or not value or len(value) > max_len or (require_prefix and not value.startswith("diagram:")):
+    if (not isinstance(value, str) or not value or len(value) > max_len or not value.isprintable()
+            or (require_prefix and (not value.startswith("diagram:") or len(value) < 9))):
         raise error_cls(message or "diagramId is invalid")
     return value
 
@@ -107,19 +108,15 @@ def require_image_format(image_format: Any, *, field: str = "image_format", erro
     return image_format
 
 
-def require_repair_indices(indices: Any, *, allow_empty: bool = True, max_items: int = 40, field: str = "repair_indices", error_cls: type[Exception] = ValueError, message: str | None = None) -> list[int]:
+def require_repair_indices(indices: Any, *, allow_empty: bool = False, max_items: int = 40, field: str = "repair_indices", error_cls: type[Exception] = ValueError, message: str | None = None) -> list[int]:
     """Require up to ``max_items`` unique nonnegative LaTeX repair indices."""
     if (not isinstance(indices, list) or len(indices) > max_items or (not allow_empty and not indices)
             or any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in indices) or len(set(indices)) != len(indices)):
-        if message is not None:
-            raise error_cls(message)
-        if not allow_empty and isinstance(indices, list) and not indices:
-            raise error_cls(f"{field} requires 1–{max_items} unique nonnegative repair indexes")
-        raise error_cls(f"{field} must be up to {max_items} unique nonnegative repair indexes")
+        raise error_cls(message or f"{field} must be up to {max_items} unique nonnegative repair indexes")
     return indices
 
 
-def require_export_params(format_value: Any, *, options: Any = None, filename: Any = None, allowed_formats: tuple[str, ...] = ("pdf", "smd", "md"), require_safe_basename: bool = False, error_cls: type[Exception] = ValueError) -> tuple[str, dict[str, Any] | None, str | None]:
+def require_export_params(format_value: Any, *, options: Any = None, filename: Any = None, allowed_formats: tuple[str, ...] = ("pdf", "smd", "md", "mdzip"), require_safe_basename: bool = False, error_cls: type[Exception] = ValueError) -> tuple[str, dict[str, Any] | None, str | None]:
     """Validate export format, bounded JSON options dict, and optional basename."""
     if format_value not in allowed_formats:
         choices = ", ".join(allowed_formats[:-1]) + f", or {allowed_formats[-1]}" if len(allowed_formats) > 2 else " or ".join(allowed_formats)
@@ -270,6 +267,9 @@ def normalize_approved_roots(roots: Any, *, system_aliases: tuple[tuple[str, str
             seen.add(key)
             normalized.append(str(resolved))
     return normalized
+
+
+normalize_mcp_roots = normalize_approved_roots
 
 
 def _ensure_no_link_components(path_obj: Path, *, skip_dots: bool, outside_msg: str, unavail_msg: str, error_cls: type[Exception]) -> None:

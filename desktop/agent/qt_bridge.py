@@ -120,7 +120,7 @@ def _qt_bridge_class():
                         length = int(self.headers.get("Content-Length", "-1"))
                     except ValueError:
                         length = -1
-                    if not 0 <= length <= _lc.MAX_BODY:
+                    if not 0 <= length <= _lc.get_const("MAX_BODY"):
                         return self._reply(413, {"error": "request body exceeds 2 MB"})
                     try:
                         payload = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -176,7 +176,15 @@ def _qt_bridge_class():
                 pending = list(self._pending.values())
                 self._pending.clear()
                 self._dispatches.clear()
+                for item in pending:
+                    item["cancelled"] = True
             for item in pending:
+                cancel_cb = item.get("cancel")
+                if callable(cancel_cb):
+                    try:
+                        cancel_cb()
+                    except Exception:  # noqa: BLE001, S110
+                        pass
                 item["error"] = "Live desktop session was disabled"
                 item["event"].set()
             self.token = ""
@@ -191,13 +199,20 @@ def _qt_bridge_class():
             self.cloudClient.stop()
             with self._lock:
                 cancelled = [(key, value) for key, value in self._pending.items() if value.get("cloud")]
-                for request_id, _ in cancelled:
+                for request_id, value in cancelled:
+                    value["cancelled"] = True
                     self._pending.pop(request_id, None)
                 cancelled_ids = {request_id for request_id, _ in cancelled}
                 for child_id, owner in list(self._dispatches.items()):
                     if owner[0] in cancelled_ids:
                         self._dispatches.pop(child_id, None)
             for _, value in cancelled:
+                cancel_cb = value.get("cancel")
+                if callable(cancel_cb):
+                    try:
+                        cancel_cb()
+                    except Exception:  # noqa: BLE001, S110
+                        pass
                 value["error"] = "Cloud live access was disabled"
                 value["event"].set()
 
@@ -221,13 +236,26 @@ def _qt_bridge_class():
                 self._pending[request_id] = {"event": event, "payload": payload, "result": None, "error": None,
                                              "cloud": bool(payload.get("_cloud"))}
             self._dispatch.emit(request_id)
-            if not event.wait(_lc.EXPORT_TIMEOUT if action == "export_document" else _lc.REQUEST_TIMEOUT):
+            wait_timeout = _lc.get_const("EXPORT_TIMEOUT") if action == "export_document" else _lc.get_const("REQUEST_TIMEOUT")
+            if not event.wait(wait_timeout):
                 with self._lock:
-                    self._pending.pop(request_id, None)
-                    for child_id, owner in list(self._dispatches.items()):
-                        if owner[0] == request_id:
-                            self._dispatches.pop(child_id, None)
-                raise TimeoutError
+                    timed_out_entry = self._pending.get(request_id)
+                    cancel_cb = timed_out_entry.get("cancel") if timed_out_entry is not None else None
+                published = False
+                if callable(cancel_cb):
+                    try:
+                        published = bool(cancel_cb())
+                    except Exception:  # noqa: BLE001
+                        published = False
+                if not published or not event.wait(1.0):
+                    with self._lock:
+                        popped = self._pending.pop(request_id, None)
+                        if popped is not None:
+                            popped["cancelled"] = True
+                        for child_id, owner in list(self._dispatches.items()):
+                            if owner[0] == request_id:
+                                self._dispatches.pop(child_id, None)
+                    raise TimeoutError
             with self._lock:
                 result = self._pending.pop(request_id, None)
             if result is None:
@@ -237,7 +265,7 @@ def _qt_bridge_class():
             value = result["result"]
             if not isinstance(value, dict):
                 raise TypeError("Live tab handler returned an invalid result")
-            if len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > _lc.MAX_RESPONSE:
+            if len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > _lc.get_const("MAX_RESPONSE"):
                 raise ValueError("Live desktop response exceeds 12 MB")
             return value
 
@@ -396,7 +424,7 @@ def _qt_bridge_class():
                 try:
                     if studio is None or studio.retired:
                         raise ValueError("The target desktop window was closed")
-                    if payload.get("tabId"):
+                    if payload.get("tabId") and payload["action"] != "close_document":
                         target_tab = next((tab for tab in studio.tabs if tab["id"] == payload["tabId"]), None)
                         _v.require_tab_live_authorized(studio, target_tab, action=payload["action"])
                     visible = _is_window_visible(studio)
@@ -413,10 +441,32 @@ def _qt_bridge_class():
                     async_handler = getattr(studio, "_agent_document_action_async", None)
                     if self._is_async_native_action(payload) and callable(async_handler):
                         self._verify_native_write_revision(payload, studio)
-                        if not self._bind_window(parent_id, studio.window_id):
-                            return False
-                        async_handler(payload, lambda res, err: self._finish_pending(
-                            parent_id, res, err or "", expected_window=studio.window_id))
+                        cancel_fn_holder: list[Any] = []
+                        with self._lock:
+                            parent_entry = self._pending.get(parent_id)
+                            if parent_entry is None:
+                                return False
+                            parent_entry["window_id"] = studio.window_id
+                            parent_entry["cancel"] = lambda: cancel_fn_holder[0]() if cancel_fn_holder else False
+
+                        def finish_async(async_result: Any, async_error: Any) -> None:
+                            self._finish_pending(parent_id, async_result, async_error or "", expected_window=studio.window_id)
+
+                        def check_cancelled() -> bool:
+                            with self._lock:
+                                return bool(parent_entry.get("cancelled")) or parent_id not in self._pending
+
+                        try:
+                            async_handler(payload, finish_async, register_cancel=cancel_fn_holder.append, is_cancelled=check_cancelled)
+                        except TypeError as exc:
+                            if "register_cancel" not in str(exc) and "is_cancelled" not in str(exc):
+                                raise
+                            async_handler(payload, finish_async)
+                        if check_cancelled() and cancel_fn_holder:
+                            try:
+                                cancel_fn_holder[0]()
+                            except Exception:  # noqa: BLE001, S110
+                                pass
                         return True
                     executed = self._native_result(payload, studio)
                 except Exception as failure:  # noqa: BLE001
