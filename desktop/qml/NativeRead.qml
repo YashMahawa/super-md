@@ -10,6 +10,7 @@ FocusScope {
     required property var viewState
     required property real chromeInset
     property real restoredTop: 0
+    property real restoredSourceOffset: 0
     property bool restoring: true
     property bool findVisible: false
     property bool matchFound: false
@@ -107,7 +108,12 @@ FocusScope {
         interval: 0
         onTriggered: {
             body.deselect()
-            viewport.contentY = Math.max(0, Math.min(surface.restoredTop, viewport.contentHeight - viewport.height))
+            if (surface.restoredSourceOffset > 0 && surface.markdown.length) {
+                const position = Math.round(body.length * Math.min(1, surface.restoredSourceOffset / surface.markdown.length))
+                surface.jumpTo(position)
+            } else {
+                viewport.contentY = Math.max(0, Math.min(surface.restoredTop, viewport.contentHeight - viewport.height))
+            }
             surface.restoring = false
         }
     }
@@ -170,6 +176,21 @@ FocusScope {
                 MenuSeparator {}
                 NoteMenuItem { text: "Open full reader"; onTriggered: surface.fullReaderRequested() }
             }
+        }
+    }
+
+    MouseArea {
+        anchors.fill: viewport
+        acceptedButtons: Qt.NoButton
+        onWheel: function(event) {
+            event.accepted = false
+            if (!event.pixelDelta.y || event.buttons || (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) return
+            const gain = (surface.viewState.settings.touchpadScrollSpeed ?? 125) / 100
+            if (gain === 1) return
+            const maximum = Math.max(0, viewport.contentHeight - viewport.height)
+            viewport.cancelFlick()
+            viewport.contentY = Math.max(0, Math.min(maximum, viewport.contentY - event.pixelDelta.y * gain))
+            event.accepted = true
         }
     }
 

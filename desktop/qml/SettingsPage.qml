@@ -229,6 +229,15 @@ Pane {
                 Label { text: "Adapts to this window and fullscreen, without a fixed pixel limit."; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: viewState.colors.muted }
                 Label { text: "Vertical spacing: " + viewState.settings.lineHeight.toFixed(2) }
                 ExpressiveSlider { Layout.fillWidth: true; from: 1.15; to: 2.2; stepSize: .05; value: viewState.settings.lineHeight; onMoved: page.save("lineHeight", value) }
+                Label { text: "Touchpad scroll speed: " + (viewState.settings.touchpadScrollSpeed ?? 125) + "%" }
+                ExpressiveSlider {
+                    objectName: "touchpadScrollSpeed"
+                    Accessible.name: "Touchpad scroll speed"
+                    Layout.fillWidth: true
+                    from: 50; to: 200; stepSize: 5
+                    value: viewState.settings.touchpadScrollSpeed ?? 125
+                    onMoved: page.save("touchpadScrollSpeed", value)
+                }
                 Switch { text: "Full document accessibility"; checked: viewState.settings.fullDocumentAccessibility; onToggled: page.save("fullDocumentAccessibility", checked) }
                 Label { text: "Keeps the complete document in the semantic tree for assistive technology and browser Find. Large notes may use substantially more memory."; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: viewState.colors.muted }
                 }

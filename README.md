@@ -28,7 +28,8 @@ Markdown note in the Qt text surface. Selection, find, heading navigation,
 zoom, and reading position work there without starting a Chromium renderer.
 Editing, export, portable notebooks, custom themes, and advanced Markdown use
 the full reader. **Open full reader** in the note context menu also switches
-the window to the full reader for the remainder of its session.
+the window to the full reader. Choose **Read** again on a compatible note to
+release the full reader and return to native rendering.
 
 The desktop experiment uses the same project formats and does not migrate
 notes. Android still uses the shared reader. Use an isolated data profile when

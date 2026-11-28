@@ -525,6 +525,34 @@ export function Reader() {
         return;
       }
       if (!current) return;
+      if (operation.action === "switch_native") {
+        void (async () => {
+          const ids: string[] = JSON.parse(operation.tabs);
+          for (const id of ids) await edits.current!.flush(id);
+          const latest = reference.current;
+          if (!latest || latest.id !== current.id || latest.id !== operation.target) {
+            throw Error("The active note changed during the switch.");
+          }
+          const anchor = captureSharedAnchor({id: latest.id, mode: latest.mode, zoom: zoomReference.current,
+            readingRoot: document.querySelector<HTMLElement>(".android-reading"), preferredSplitPane: splitPane.current});
+          const views = Object.fromEntries(ids.map(id => {
+            const history = histories.current.get(id);
+            const transferable = transferHistory(history);
+            if (history && ((transferable?.undo.length ?? 0) !== history.undo.length
+                            || (transferable?.redo.length ?? 0) !== history.redo.length)) {
+              throw Error("Live undo history is too large to switch safely.");
+            }
+            const view = id === latest.id ? {top: anchor.readingTop ?? 0, anchor, rendered: exportRenderedViews(latest.content)}
+              : noteViews.current.get(id);
+            return [id, {...view, editor: exportEditorSession(id, true), history: transferable}];
+          }));
+          if (JSON.stringify(views).length > 4_000_000) throw Error("Reader state is too large to switch safely.");
+          await invoke("document_flushed", {id: latest.id, content: latest.content, operation, views});
+        })().catch(error => {
+          void invoke("document_flushed", {id: current.id, operation, error: String(error)}).catch(() => {});
+        });
+        return;
+      }
       let id = current.id;
       if (operation.action === "move_tab") { try { id = JSON.parse(operation.target).tab; } catch { return; } }
       else if (operation.action === "detach_tab") id = operation.target;

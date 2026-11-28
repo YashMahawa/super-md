@@ -47,7 +47,8 @@ ApplicationWindow {
     minimumHeight: 520
     visible: false
     flags: (studio.fedoraWindowFrame || windowModes.immersive) ? Qt.Window | Qt.FramelessWindowHint : Qt.platform.os === "osx" || Qt.platform.os === "windows" ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : Qt.Window
-    title: viewState.name + " - Super MD"
+    property string placementTitle: ""
+    title: placementTitle || viewState.name + " - Super MD"
     property var viewState: JSON.parse(studio.snapshot)
     property var tabsState: JSON.parse(studio.tabsSnapshot)
     property string activeTabId: studio.activeTabId
@@ -395,6 +396,15 @@ ApplicationWindow {
             else window.runDocumentScript(script)
         }
         function onReaderReloadRequested() { if (window.reader) window.reader.reload() }
+        function onNativeReaderRequested() {
+            Qt.callLater(function() {
+                if (window.closingAllowed) return
+                pendingWebAction = null
+                readerLoader.active = false
+                readerActivated = false
+                if (window.visible) Qt.callLater(window.activateReaderIfNeeded)
+            })
+        }
         function onNativeHeadingRequested(position) {
             if (nativeReaderLoader.item) nativeReaderLoader.item.jumpTo(position)
         }
@@ -600,6 +610,7 @@ ApplicationWindow {
                         markdown: window.nativeDocument && window.nativeDocument.markdown || ""
                         tabId: window.nativeDocument && window.nativeDocument.tabId || ""
                         restoredTop: window.nativeDocument && window.nativeDocument.top || 0
+                        restoredSourceOffset: window.nativeDocument && window.nativeDocument.sourceOffset || 0
                         viewState: window.viewState
                         chromeInset: window.readerVisibleChromeInset
                         onScrolled: (tabId, top) => studio.saveNativeReadPosition(tabId, top)
@@ -680,8 +691,9 @@ ApplicationWindow {
                                 // The reader gives text drags priority over held-button zoom.
                                 const held = Boolean(event.buttons & Qt.LeftButton)
                                 const hasPixelDelta = Boolean(event.pixelDelta.x || event.pixelDelta.y)
-                                const dx = hasPixelDelta ? event.pixelDelta.x : event.angleDelta.x
-                                const dy = hasPixelDelta ? event.pixelDelta.y : event.angleDelta.y
+                                const gain = hasPixelDelta && !held ? (viewState.settings.touchpadScrollSpeed ?? 125) / 100 : 1
+                                const dx = hasPixelDelta ? event.pixelDelta.x * gain : event.angleDelta.x
+                                const dy = hasPixelDelta ? event.pixelDelta.y * gain : event.angleDelta.y
                                 reader.runJavaScript("window.supermdNativeWheel?.(" + (-dx) + "," + (-dy) + "," + JSON.stringify({x:event.x,y:event.y}) + "," + held + ")")
                             } else event.accepted = false
                         }

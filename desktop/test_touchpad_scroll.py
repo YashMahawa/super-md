@@ -58,6 +58,7 @@ Window {{
     height: 480
     visible: true
     property var scripts: []
+    property var viewState: ({{settings: {{touchpadScrollSpeed: 125}}}})
     property int fallthroughWheelCount: 0
     property int fallthroughClickCount: 0
     QtObject {{
@@ -138,7 +139,7 @@ Window {{
         self.assertEqual(self.window.property("fallthroughWheelCount"), 0)
         scripts = self.window.property("scripts").toVariant()
         self.assertEqual(len(scripts), 1)
-        self.assertIn("window.supermdNativeWheel?.(28,0,", scripts[0])
+        self.assertIn("window.supermdNativeWheel?.(35,0,", scripts[0])
         self.assertTrue(scripts[0].endswith(",false)"))
 
         # Diagonal touchpad scroll routes both negated pixel deltas and local point.
@@ -147,9 +148,17 @@ Window {{
         self.assertEqual(self.window.property("fallthroughWheelCount"), 0)
         scripts = self.window.property("scripts").toVariant()
         self.assertEqual(len(scripts), 2)
-        self.assertIn("window.supermdNativeWheel?.(-12,45,", scripts[1])
+        self.assertIn("window.supermdNativeWheel?.(-15,56.25,", scripts[1])
         point_json = scripts[1].split(",", 2)[2].rsplit(",", 1)[0]
         self.assertEqual(json.loads(point_json), {"x": 240, "y": 180})
+
+    def test_touchpad_setting_applies_without_affecting_held_gestures(self):
+        self.window.setProperty("viewState", {"settings": {"touchpadScrollSpeed": 75}})
+        self._send_wheel(QPoint(0, -40), QPoint(0, -120))
+        self._send_wheel(QPoint(0, -40), QPoint(0, -120), buttons=Qt.MouseButton.LeftButton)
+        scripts = self.window.property("scripts").toVariant()
+        self.assertIn("window.supermdNativeWheel?.(0,30,", scripts[0])
+        self.assertIn("window.supermdNativeWheel?.(0,40,", scripts[1])
 
     def test_ctrl_modifier_routes_note_zoom_and_plain_mouse_notch_falls_through(self):
         # Ctrl + touchpad/wheel consumes before Chromium zoom and sets held=true, modifier=true.

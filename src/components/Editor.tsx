@@ -374,13 +374,14 @@ export function ensureEditorSearchRangeVisible(id:string,from:number,to:number) 
 export interface PortableEditorSession { state: unknown; top: number; wrapped: boolean; typewriter?: boolean }
 const incomingSessions = new Map<string, PortableEditorSession>();
 const incomingWeights=new Map<string,number>();
-export function exportEditorSession(id: string): PortableEditorSession | undefined {
+export function exportEditorSession(id: string, requireComplete = false): PortableEditorSession | undefined {
   const view = visibleEditors.get(id), cached = sessions.get(id);
   const state = view?.state || cached?.state;
   if (!state) return;
   const result = {state: state.toJSON({history: historyField}), top: view?.scrollDOM.scrollTop ?? cached?.top ?? 0, wrapped: view?.lineWrapping ?? cached?.wrapped ?? true, typewriter: typewriterStates.get(id) ?? cached?.typewriterActive ?? getTypewriterScroll()};
   // View metadata is transient, bounded and never part of portable Markdown.
   if (JSON.stringify(result).length <= 2_000_000) return result;
+  if (requireComplete) throw new Error("Editor history is too large to switch safely.");
 }
 export function importEditorSession(id: string, data: PortableEditorSession | undefined) {
   if (!data || typeof data.top !== "number" || !Number.isFinite(data.top) || typeof data.wrapped !== "boolean") return;

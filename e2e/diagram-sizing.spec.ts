@@ -38,7 +38,7 @@ const sizes=[
 ];
 
 for(const size of sizes)for(const mode of ['reader','live','split'] as const){
-  test(`diagrams keep suitable intrinsic dimensions while preserving full-column Python plots, photos, and inline icons: ${size.name}, ${mode}`,async({page})=>{
+  test(`wide desktop diagrams fill their column while mobile keeps intrinsic dimensions: ${size.name}, ${mode}`,async({page})=>{
     await page.setViewportSize({width:size.width,height:size.height});
     await page.addInitScript(svg=>{
       const canvas=document.createElement('canvas');canvas.width=80;canvas.height=40;
@@ -80,13 +80,15 @@ for(const size of sizes)for(const mode of ['reader','live','split'] as const){
         const available=parent.width-horizontal.reduce((sum,key)=>sum+parseFloat(cs[key]),0)*scale;
         const cssMax=parseFloat(sizedHost.style.getPropertyValue('--svg-width')||'0')*scale;
         const cssMin=parseFloat(sizedHost.style.getPropertyValue('--svg-min-width')||'0')*scale;
-        const expectedIntrinsic=Math.min(Math.max(cssMin+frameX,available),cssMax+frameX);
+        const expectedWidth=document.documentElement.dataset.host==='qt' && sizedHost.hasAttribute('data-svg-landscape')
+          ? Math.max(cssMin+frameX,available)
+          : Math.min(Math.max(cssMin+frameX,available),cssMax+frameX);
         return {
           inPython,
           draggable:image.getAttribute('draggable'),
           width:box.width,
           available,
-          expectedIntrinsic,
+          expectedWidth,
           cssMax,
           ratio:(box.width-frameX)/(box.height-frameY),
           natural:image.naturalWidth/image.naturalHeight,
@@ -97,7 +99,7 @@ for(const size of sizes)for(const mode of ['reader','live','split'] as const){
         expect(Math.abs(geometry.width-geometry.available)).toBeLessThan(2);
       }else{
         expect(geometry.cssMax).toBeGreaterThan(0);
-        expect(Math.abs(geometry.width-geometry.expectedIntrinsic)).toBeLessThan(3);
+        expect(Math.abs(geometry.width-geometry.expectedWidth)).toBeLessThan(3);
       }
       expect(geometry.ratio).toBeCloseTo(geometry.natural,1);
     }

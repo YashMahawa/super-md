@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover
     shiboken6 = None
 from network_tls import client_context
 from PySide6.QtCore import QEvent, QObject, Property, Signal, Slot, QStandardPaths, QTimer, QUrl, QFileSystemWatcher, QProcess, Qt, QPointF, QRect, QMetaObject, QBuffer, QByteArray, QIODevice
-from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication, QCursor, QImage, QDragEnterEvent, QDragLeaveEvent
+from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication, QImage, QDragEnterEvent, QDragLeaveEvent
 from documents import (
     atomic_write, atomic_json, bundle, decode_base64_chunked,
     encode_base64_chunked, image_data, is_valid_asset_filename,
@@ -43,6 +43,7 @@ import folder_ops
 from markdown_export import write_markdown_export, write_markdown_zip
 import offline_view
 from native_read import style_native_document, supports_native_read
+from tab_placement import capture_tab_placement
 if __package__:
     from .core.headless_approval import has_legacy_background_markers, read_persisted_headless_approval
 else:
@@ -197,7 +198,7 @@ def _directory_has_visible_note(
 
 ROOT = resource_root()
 DEFAULT_PDF = {"pageSize": "a4", "margin": 14, "fontSize": 10.5, "lineHeight": 1.5, "paragraphSpacing": 0.65, "fontFamily": "Manrope", "pageNumbers": True, "themed": False}
-DEFAULTS = {"theme": "system", "fullTheme": "black", "motion": True, "font": "Manrope", "size": 18, "width": 0, "widthPercent":90, "lineHeight":1.65, "autosave":True, "normalZoom": 100, "fullZoom": 100, "python": "", "pdf": DEFAULT_PDF, "welcomed": False}
+DEFAULTS = {"theme": "system", "fullTheme": "black", "motion": True, "font": "Manrope", "size": 18, "width": 0, "widthPercent":90, "lineHeight":1.65, "touchpadScrollSpeed":125, "autosave":True, "normalZoom": 100, "fullZoom": 100, "python": "", "pdf": DEFAULT_PDF, "welcomed": False}
 DEFAULTS.update(widthMigrated=True, window={"width":1320,"height":880,"maximized":False}, spellCheck=False, grammarCheck=False, readingMode="live", newNoteLocation="", accent="system", checkUpdates=True, autoUpdate=False)
 DEFAULTS.update(restorePosition=True, centerLock=True, startup="restore", imageAppearance="original", svgAppearance="original", imageContrast=1.25, fullDocumentAccessibility=False)
 DEFAULTS.update(patternKind="",patternOpacity=-1,patternSize=0,patternSpacing=0)
@@ -1272,6 +1273,7 @@ class Studio(QObject):
     readerCall = Signal(str)
     readerReloadRequested = Signal()
     nativeHeadingRequested = Signal(int)
+    nativeReaderRequested = Signal()
     chromeRequested = Signal(str)
     replied = Signal(str, str, str)
     completed = Signal(object)
@@ -3048,30 +3050,34 @@ class Studio(QObject):
     def experimentalOpeningNote(self):
         return bool(getattr(self, "_experimental_opening_note", False))
 
-    @Property("QVariantMap", notify=changed)
-    def nativeReadDocument(self):
+    def _native_read_available(self, tab):
         if (
-            not self.experimentalNativeReader or self.ready or self.experimentalOpeningNote
-            or self.mode != "reader" or not self.settings.get("welcomed")
-            or self.settings.get("agentAccessEnabled") or self.session.custom_theme is not None
+            not self.experimentalNativeReader or self.experimentalOpeningNote
+            or not self.settings.get("welcomed") or self.settings.get("agentAccessEnabled")
+            or self.session.custom_theme is not None
+            or not tab["id"] or tab.get("portable") or self._pending_seeded_find or tab.get("pendingHeading")
         ):
             self._native_read_candidate = None
-            return {"available": False}
-        tab = self._current()
+            return False
         source = tab["content"]
-        if not tab["id"] or tab.get("portable") or getattr(self, "_pending_seeded_find", None) or tab.get("pendingHeading"):
-            return {"available": False}
         cached = getattr(self, "_native_read_candidate", None)
         if cached is None or cached[0] is not source:
             cached = self._native_read_candidate = (source, supports_native_read(source))
-        if not cached[1]:
+        return cached[1]
+
+    @Property("QVariantMap", notify=changed)
+    def nativeReadDocument(self):
+        tab = self._current()
+        if self.ready or self.mode != "reader" or not self._native_read_available(tab):
             return {"available": False}
+        source = tab["content"]
         location = self.session.locations.get(tab["path"], {})
         return {
             "available": True,
             "tabId": tab["id"],
             "markdown": source,
-            "top": location.get("top", 0) if self.settings.get("restorePosition") else 0,
+            "top": location.get("top", 0) if self.settings.get("restorePosition") and location.get("mode") == "reader" else 0,
+            "sourceOffset": location.get("offset", 0) if self.settings.get("restorePosition") and location.get("mode") in ("editor", "live", "split") else 0,
         }
 
     @Slot(str, QObject, float, float)
@@ -3202,7 +3208,12 @@ class Studio(QObject):
 
     @Slot(str)
     def detachTab(self, tab_id):
-        if self._can_move() and any(t["id"] == tab_id for t in self.tabs): self._flush("detach_tab", tab_id)
+        self._detach_tab_at(tab_id, capture_tab_placement())
+
+    def _detach_tab_at(self, tab_id, placement):
+        if self._can_move() and any(t["id"] == tab_id for t in self.tabs):
+            self.tab_detach_placement = placement
+            self._flush("detach_tab", tab_id)
 
     @Slot(str,result=str)
     def tabPreview(self,id):
@@ -3220,15 +3231,21 @@ class Studio(QObject):
     def _finish_tab_drag(self, tab_id):
         # Escape cancels QDrag while the button is still held; never detach then.
         if QGuiApplication.mouseButtons() & Qt.MouseButton.LeftButton: return
-        cursor = QCursor.pos()
+        placement = capture_tab_placement()
         for backend in self.session.windows.values():
             host = backend.host_window
             if not host or not host.isVisible(): continue
+            if placement.workspace and backend is not self:
+                # Foreign tab strips already accept native drops. A Wayland
+                # window on another workspace can have the same local geometry.
+                continue
+            screen = host.screen()
+            if placement.screen_name and screen and screen.name() != placement.screen_name: continue
             strip = host.findChild(QObject, "tabStrip")
             if strip:
-                point = strip.mapFromGlobal(QPointF(cursor))
+                point = strip.mapFromGlobal(QPointF(placement.point))
                 if 0 <= point.x() <= strip.width() and 0 <= point.y() <= strip.height(): return
-        self.detachTab(tab_id)
+        self._detach_tab_at(tab_id, placement)
 
     @Property("QStringList", notify=changed)
     def fonts(self):
@@ -4170,8 +4187,12 @@ class Studio(QObject):
 
     @Slot(str)
     def setMode(self, mode):
-        if mode in ("live", "reader", "editor", "split"):
-            if mode!=self.mode:self._flush("mode",mode)
+        if mode not in ("live", "reader", "editor", "split"):
+            return
+        if mode == "reader" and self.ready and self._can_move() and self._native_read_available(self._current()):
+            self._flush("switch_native", self.active)
+        elif mode != self.mode:
+            self._flush("mode", mode)
 
     def _apply_mode(self,mode):
         self.mode=mode
@@ -4231,7 +4252,7 @@ class Studio(QObject):
             except ValueError as error:
                 self.python_status = str(error); self._emit(False); return
             self.python_status = ""
-        if key in ("size","width","widthPercent","lineHeight","normalZoom","fullZoom") and (not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value)): return
+        if key in ("size","width","widthPercent","lineHeight","normalZoom","fullZoom","touchpadScrollSpeed") and (not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value)): return
         if key == "pdf" and (not isinstance(value,dict) or set(value) != set(DEFAULT_PDF)): return
         if key == "shortcuts":
             value, error = normalize_shortcuts(value)
@@ -4241,6 +4262,7 @@ class Studio(QObject):
         if key == "width": value = max(0, min(5000, int(value)))
         if key == "widthPercent": value = max(50,min(150,float(value)))
         if key == "lineHeight": value = max(1.15,min(2.2,float(value)))
+        if key == "touchpadScrollSpeed": value = max(50, min(200, round(value)))
         self.settings[key] = value
         if key == "welcomed" and value is True:
             self._welcome_placeholder_id = None
@@ -4252,7 +4274,7 @@ class Studio(QObject):
                         win._pinned_visible_dirs.clear()
                     win._load_tree()
         self._preferences()
-        self._emit()
+        self._emit(load=key != "touchpadScrollSpeed")
 
     @Slot()
     def save(self):
@@ -4347,6 +4369,27 @@ class Studio(QObject):
             self._recover()
             QTimer.singleShot(0,self.allowClose.emit)
 
+    def _complete_native_switch(self, tab_id, views):
+        tab = self._current()
+        if tab_id != tab["id"] or not self._can_move() or not self._native_read_available(tab):
+            return
+        if not isinstance(views, dict) or any(not isinstance(view, dict) for view in views.values()):
+            return
+        if len(json.dumps(views, ensure_ascii=False)) > 12_000_000:
+            self.message = "Reader state is too large to switch safely. The full reader is still open."
+            self._emit(False)
+            return
+        for note in self.tabs:
+            if note["id"] in views:
+                note["viewState"] = views[note["id"]]
+        self.ready = False
+        self._last_reader_text = None
+        self.reader_overlay = False
+        self.image_overlay = False
+        self._recover()
+        self._apply_mode("reader")
+        self.nativeReaderRequested.emit()
+
     def _on_flush_timeout(self):
         if self.flush_operation and self.flush_operation.get("action") == "sync_for_search":
             self.flush_operation = None
@@ -4368,6 +4411,8 @@ class Studio(QObject):
     def _flush(self,action,target=""):
         if self.retired or action=="close_window" and self.pending_close:return
         operation = {"action":action,"target":target,"token":uuid.uuid4().hex}
+        if action == "switch_native":
+            operation["tabs"] = json.dumps([note["id"] for note in self.tabs])
         if not self.ready or not self.tabs:
             self._after_flush(operation)
             return
@@ -6962,6 +7007,16 @@ class Studio(QObject):
                 if operation != self.flush_operation or operation is None:
                     self.replied.emit(id,"true",""); return
                 target = next((t for t in self.tabs if t["id"] == args["id"]),None)
+                if operation["action"] == "switch_native":
+                    self.flush_timer.stop()
+                    self.flush_operation = None
+                    if args.get("error"):
+                        self.message = str(args["error"])
+                        self._emit(False)
+                    elif target is not None and target["content"] == args.get("content"):
+                        self._complete_native_switch(operation["target"], args.get("views"))
+                    self.replied.emit(id,"true","")
+                    return
                 if target: target["content"] = args["content"]
                 if operation["action"] in ("move_tab", "detach_tab", "reload_reader"):
                     view_tab = next((t for t in self.tabs if t["id"] == args.get("viewId")), None)

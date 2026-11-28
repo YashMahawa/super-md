@@ -111,11 +111,15 @@ button { color: inherit; }
 .media-dialog small { color: var(--muted); font-size: .76rem; line-height: 1.6; }
 .media-dialog p[role=alert] { margin: 0; color: var(--error); font-size: .78rem; overflow-wrap: anywhere; }
 .note-image { position: relative; display: inline-block; max-width: 100%; border-radius: 12px; }
+/* Wide standalone diagrams use the desktop reading column. The
+   intrinsic floor still lets unusually wide diagrams pan in a narrow pane. */
+:root[data-host="qt"]:not([data-platform="android"]) [data-svg-landscape] { --standalone-diagram-cap: 100%; }
+
 /* Standalone vector diagrams respect suitable intrinsic dimensions while panning
    wide diagrams on narrow viewports; Python plots fill their output column, and
    inline icons and ordinary photographs stay authored. */
 .markdown-body .media-paragraph > .note-image--diagram { display:block; width:fit-content; max-width:100%; margin:0 auto; }
-.markdown-body .media-paragraph > .note-image--diagram[data-svg-sized="true"] { width:clamp(calc(var(--svg-min-width,0px) + 2px),100%,calc(var(--svg-width) + 2px)); max-width:none; }
+.markdown-body .media-paragraph > .note-image--diagram[data-svg-sized="true"] { width:clamp(calc(var(--svg-min-width,0px) + 2px),100%,var(--standalone-diagram-cap,calc(var(--svg-width) + 2px))); max-width:none; }
 .markdown-body .media-paragraph > .note-image--diagram > img { width:100%; max-width:none; margin:0; box-sizing:border-box; }
 .python-cell .cell-output > img { width:100%; box-sizing:border-box; }
 .note-image.is-selected, .note-image:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
@@ -734,7 +738,7 @@ button.code-copy:active { border-radius:10px; }
 .svg-figure { margin: calc(1.4em - 8px) 0; padding: 8px 0; display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .svg-figure img.svg-diagram { --svg-pad: 0px; --svg-border: 0px; display: block; width: auto; max-width: 100%; min-width: 0; height: auto; margin: 0 auto; padding: var(--svg-pad); box-sizing: border-box; }
 .markdown-body .svg-figure img.svg-diagram { --svg-border: 2px; }
-.svg-figure img.svg-diagram[data-svg-sized="true"] { width: clamp(calc(var(--svg-min-width, 0px) + 2 * var(--svg-pad) + var(--svg-border)), 100%, calc(var(--svg-width) + 2 * var(--svg-pad) + var(--svg-border))); max-width: none; }
+.svg-figure img.svg-diagram[data-svg-sized="true"] { width: clamp(calc(var(--svg-min-width, 0px) + 2 * var(--svg-pad) + var(--svg-border)), 100%, var(--standalone-diagram-cap,calc(var(--svg-width) + 2 * var(--svg-pad) + var(--svg-border)))); max-width: none; }
 .svg-figure--color img.svg-diagram { --svg-pad: 16px; border-radius: 20px; background: #fdfdfc; box-shadow: 0 0 0 1px var(--code-border); }
 .mermaid[data-render-dark="true"] .svg-figure--color img.svg-diagram { background: var(--surface, #19171b); }
 .svg-figure--own-background img.svg-diagram { border-radius: 16px; }

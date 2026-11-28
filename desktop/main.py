@@ -52,6 +52,7 @@ from reader_assets import READER_SCHEME, ReaderAssetSchemeHandler, ReaderBundleS
 from instance import InstanceBroker
 from reader_gestures import ReaderGestures
 import native_frame
+from tab_placement import place_detached_window, place_hyprland_workspace
 
 class StudioApplication(QApplication):
     openRequested = Signal(str)
@@ -201,26 +202,37 @@ def main():
         source = session.windows.get(source_id)
         if not source or not source._can_move(): return
         try:
-            destination = create_window()
+            placement = getattr(source, "tab_detach_placement", None)
+            source.tab_detach_placement = None
+            destination = create_window(detach_placement=placement, detach_mode=source.mode)
         except Exception as error:
             source.message = f"Could not create a window: {error}"
             source._emit(False)
             return
-        destination.mode = source.mode
         welcome, active = destination.tabs, destination.active
         destination.tabs = []
         if source._move_tab(destination, tab_id, 0):
-            pass  # _move_tab also retires an empty source on cross-window drops.
+            show_detached_window(destination, placement)
         else:
             destination.tabs, destination.active = welcome, active
             QTimer.singleShot(0, destination.allowClose.emit)
-    def create_window(note=None, *, show_window=True):
+    def show_detached_window(studio, placement):
+        window = studio.host_window
+        window.show()
+        external_router.mark_active(studio)
+        if placement and placement.workspace:
+            place_hyprland_workspace(window, placement, window.property("placementTitle"))
+
+    def create_window(note=None, *, show_window=True, detach_placement=None, detach_mode=None):
         engine = QQmlApplicationEngine()
         studio = Studio(args.test_state,session)
         studio._experimental_native_reader = args.native_reader and not args.smoke
         studio._experimental_opening_note = bool(note and studio.experimentalNativeReader)
         if studio.experimentalNativeReader and note:
             studio.mode = "reader"
+        if detach_mode is not None:
+            studio.mode = detach_mode
+        show_window = show_window and detach_mode is None
         if show_window and not studio.experimentalNativeReader:
             ensure_reader_profile()
         if not show_window:
@@ -291,7 +303,13 @@ def main():
                     window.setWidth(min(window.width(), available.width()))
                     window.setHeight(min(window.height(), available.height()))
         laptop = next((s for s in app.screens() if s.name().startswith(("eDP", "LVDS"))), None)
-        if laptop:
+        if detach_mode is not None:
+            if detach_placement is not None:
+                place_detached_window(window, detach_placement)
+                if detach_placement.workspace:
+                    import uuid
+                    window.setProperty("placementTitle", f"Super MD · {uuid.uuid4().hex}")
+        elif laptop:
             window.setScreen(laptop)
             rect = laptop.availableGeometry()
             window.setPosition(rect.x() + max(0,(rect.width()-window.width())//2), rect.y()+max(0,(rect.height()-window.height())//2))
