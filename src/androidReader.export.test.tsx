@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { loadReaderNote } from "./test-fixtures/readerNote";
 const { native, prepareMarkdown, preparePdfMock, prepareFmdMock, mediaBytesMock, editorBridge, previewBridge, readerTree } = vi.hoisted(() => {
   if (typeof document !== "undefined") {
     document.body.innerHTML = '<div id="root"></div>';
@@ -107,7 +108,10 @@ vi.mock("./components/MediaTools", () => ({ default: () => null }));
 vi.mock("./components/ImageViewer", () => ({ default: () => null }));
 vi.mock("./components/MathRepairPanel", () => ({ default: () => null }));
 vi.mock("./components/ThemeGuideDialog", () => ({ default: () => null }));
-vi.mock("./components/ReadingSearch", () => ({ default: () => null }));
+vi.mock("./components/ReadingSearch", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./components/ReadingSearch")>();
+  return { ...actual, default: () => null };
+});
 
 import { computeAgentDocumentRequest } from "./androidReader";
 
@@ -181,17 +185,10 @@ it("forwards the active note Python interpreter when preparing Markdown and Mark
 
   const content = "# Study\n\nLink [[Concept Note]]\n";
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-1",
       content,
       path: "/vault/Study.md",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
-      colors: { primary: "#386a57" },
-      zoom: 100,
       python: "/opt/venv/bin/python",
     });
   });
@@ -240,17 +237,10 @@ it("bundles companion assets and supports archive mode for agent export_document
 
   const content = "# Study\n\n![Diagram](diagram.svg)\n";
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-agent-export",
       content,
       path: "/vault/Study.md",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
-      colors: { primary: "#386a57" },
-      zoom: 100,
       python: "/opt/venv/bin/python",
     });
   });
@@ -342,17 +332,10 @@ it("shares read and diagram actions across snapshot and live agent handlers whil
   const content = `# Study 🧭\n\nIntroductory search target.\n\n## Architecture\n\n\`\`\`svg\n${svgSource}\n\`\`\`\n\n## Notes\n\nClosing search target.\n`;
 
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-agent",
       content,
       path: "/vault/Agent.md",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
 
@@ -495,18 +478,12 @@ it("flushes pending editProtocol edits before Portable, PDF, and Markdown export
 
   await mountReader();
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-flush",
       content: "# Initial\n",
       path: "/vault/Flush.md",
       mode: "editor",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
       editProtocol: 1,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
 
@@ -609,18 +586,11 @@ it("reports export_failed when the active tab switches during a pre-export editP
     });
 
     await act(async () => {
-      window.supermdLoad!({
+      loadReaderNote({
         id: originId,
         content: `# Origin ${hook.name}\n`,
         path: `/vault/${originId}.md`,
-        mode: "reader",
-        dark: false,
-        fullscreen: false,
-        font: "sans",
-        size: 16,
         editProtocol: 1,
-        colors: { primary: "#386a57" },
-        zoom: 100,
       });
     });
 
@@ -631,18 +601,11 @@ it("reports export_failed when the active tab switches during a pre-export editP
     await vi.waitFor(() => expect(releaseSync).not.toBeNull());
 
     await act(async () => {
-      window.supermdLoad!({
+      loadReaderNote({
         id: switchedId,
         content: "# Switched\n",
         path: `/vault/${switchedId}.md`,
-        mode: "reader",
-        dark: false,
-        fullscreen: false,
-        font: "sans",
-        size: 16,
         editProtocol: 1,
-        colors: { primary: "#386a57" },
-        zoom: 100,
       });
     });
 
@@ -659,23 +622,122 @@ it("reports export_failed when the active tab switches during a pre-export editP
   }
 });
 
+it("stops PDF export when the selected note changes during preparation", async () => {
+  await mountReader();
+  act(() => loadReaderNote({ id: "original", content: "# Original", path: "/vault/original.md" }));
+  let finish!: () => void;
+  preparePdfMock.mockImplementation(() => new Promise(resolve => {
+    finish = () => resolve({ content: "# Original", assets: {} });
+  }));
+
+  let pending!: Promise<void>;
+  act(() => { pending = window.supermdExport!(pdfOptions) as unknown as Promise<void>; });
+  await vi.waitFor(() => expect(preparePdfMock).toHaveBeenCalledOnce());
+  act(() => loadReaderNote({ id: "other", content: "# Other", path: "/vault/other.md" }));
+  await act(async () => { finish(); await pending; });
+  expect(native).toHaveBeenCalledWith("export_failed", { error: "Error: The export note changed" });
+  expect(native).not.toHaveBeenCalledWith("export_pdf_native", expect.anything());
+});
+
+it("forwards localAssets with mergeLocalAssets in supermdPortable and aborts on target mismatch or mid-prepare edits", async () => {
+  await mountReader();
+  native.mockImplementation(async (command: string) => {
+    if (command === "document_sync") return { accepted: true, revision: 0 };
+    return null;
+  });
+
+  await act(async () => {
+    loadReaderNote({
+      id: "portable-tab",
+      content: "# Lecture\n\n![Existing](assets/fig-1.png)\n![New](diagrams/new.png)\n",
+      path: "content://vault/Lecture.smd",
+      mode: "editor",
+      editProtocol: 1,
+      localAssets: ["assets/fig-1.png"],
+    });
+  });
+
+  // 1. Target note mismatch (e.g. Save As initiated on another tab) fails immediately before prepareFmd.
+  native.mockClear();
+  prepareFmdMock.mockReset();
+  await act(async () => {
+    await (window.supermdPortable!(false, { id: "other-tab", localAssets: ["assets/fig-1.png"], omitLocalAssets: true }) as unknown as Promise<void>);
+  });
+  expect(prepareFmdMock).not.toHaveBeenCalled();
+  expect(native).toHaveBeenCalledWith("export_failed", { error: "Error: The export note changed" });
+  expect(native).not.toHaveBeenCalledWith("export_fmd_native", expect.anything());
+
+  // 2. Mixed save forwards localAssets + omitLocalAssets + consent hooks and sets mergeLocalAssets: true.
+  native.mockClear();
+  prepareFmdMock.mockReset().mockResolvedValue({
+    content: "# Lecture\n\n![Existing](assets/fig-1.png)\n![New](<assets/image-added.png>)\n",
+    assets: { "assets/image-added.png": "data:image/png;base64,aGVsbG8=" },
+  });
+  await act(async () => {
+    await (window.supermdPortable!(true, {
+      id: "portable-tab",
+      localAssets: ["assets/fig-1.png"],
+      omitLocalAssets: true,
+    }) as unknown as Promise<void>);
+  });
+  expect(prepareFmdMock).toHaveBeenCalledWith(
+    "# Lecture\n\n![Existing](assets/fig-1.png)\n![New](diagrams/new.png)\n",
+    "content://vault/Lecture.smd",
+    {
+      noteId: "portable-tab",
+      trustedImageHosts: [],
+      approvedImageUrls: [],
+      localAssets: ["assets/fig-1.png"],
+      omitLocalAssets: true,
+    },
+  );
+  expect(native).toHaveBeenCalledWith("export_fmd_native", {
+    id: "portable-tab",
+    content: "# Lecture\n\n![Existing](assets/fig-1.png)\n![New](<assets/image-added.png>)\n",
+    assets: { "assets/image-added.png": "data:image/png;base64,aGVsbG8=" },
+    originalContent: "# Lecture\n\n![Existing](assets/fig-1.png)\n![New](diagrams/new.png)\n",
+    save: true,
+    mergeLocalAssets: true,
+  });
+
+  // 3. Mid-prepare content change aborts before export_fmd_native.
+  native.mockClear();
+  let finishPrepare!: (value: { content: string; assets: Record<string, string> }) => void;
+  prepareFmdMock.mockReset().mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishPrepare = resolve;
+      }),
+  );
+  const inFlight = window.supermdPortable!(true, {
+    id: "portable-tab",
+    localAssets: ["assets/fig-1.png"],
+    omitLocalAssets: true,
+  }) as unknown as Promise<void>;
+  await vi.waitFor(() => expect(prepareFmdMock).toHaveBeenCalledTimes(1));
+
+  await act(async () => {
+    editorBridge.onChange!("# Lecture\n\nConcurrent edit while preparing\n");
+  });
+  await act(async () => {
+    finishPrepare({ content: "# Stale prepared\n", assets: {} });
+    await inFlight;
+  });
+  expect(native).toHaveBeenCalledWith("export_failed", { error: "Error: The export note changed" });
+  expect(native).not.toHaveBeenCalledWith("export_fmd_native", expect.anything());
+});
+
 it("routes undo and redo through note history even when a reused task checkbox keeps focus", async () => {
   const host = await mountReader();
 
   const unchecked = "# Tasks\n\n- [ ] Keep my place\n";
   const checked = "# Tasks\n\n- [x] Keep my place\n";
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tasks-tab",
       content: unchecked,
       path: null,
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
       colors: {},
-      zoom: 100,
     });
   });
 
@@ -735,18 +797,11 @@ it("acknowledges android_flush handoffs before supermdLoad without spurious edit
 
   // 2. Load sample note, then request flush for a newly selected native tab before supermdLoad catches up.
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-sample",
       content: "# A clear place to think\n",
       path: "tab-sample",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
       editProtocol: 1,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
 
@@ -765,18 +820,11 @@ it("acknowledges android_flush handoffs before supermdLoad without spurious edit
   // and android_flush acknowledges its content.
   native.mockClear();
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-draft",
       content: "# Recoverable draft",
       path: "tab-draft",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
       editProtocol: 1,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
   await vi.waitFor(() =>
@@ -800,18 +848,12 @@ it("acknowledges android_flush handoffs before supermdLoad without spurious edit
 
   // 4. Genuine editProtocol flush failure on the active note still surfaces .reader-edit-error and fails flush.
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "fail-tab",
       content: "# Baseline\n",
       path: "fail-tab",
       mode: "editor",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
       editProtocol: 1,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
   await act(async () => {
@@ -836,17 +878,10 @@ it("forwards note and host image consent policy to portable in-place save, porta
   prepareFmdMock.mockImplementation(async (markdown: string) => ({ content: markdown, assets: {} }));
 
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-consent-a",
       content: "![Once](https://once.example/a.png)\n![Host](https://trusted.example/b.png)\n",
       path: "/vault/ConsentA.smd",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
 
@@ -904,17 +939,10 @@ it("forwards note and host image consent policy to portable in-place save, porta
   // 3. Switching to another tab preserves trusted host policy but isolates per-note one-time approvals.
   prepareFmdMock.mockClear();
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-consent-b",
       content: "![Once](https://once.example/a.png)\n",
       path: "/vault/ConsentB.smd",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
   await act(async () => {
@@ -931,17 +959,10 @@ it("forwards note and host image consent policy to portable in-place save, porta
   // 4. Switching tabs while an approved remote image finishes resolving records consent and bytes on the originating tab, not the newly active tab.
   prepareFmdMock.mockClear();
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-inflight-origin",
       content: "![Inflight](https://once.example/inflight.png)\n",
       path: "/vault/Origin.smd",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
   const originId = previewBridge.noteId;
@@ -952,17 +973,10 @@ it("forwards note and host image consent policy to portable in-place save, porta
 
   // Switch active note BEFORE the image load callback runs.
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-inflight-other",
       content: "![Inflight](https://once.example/inflight.png)\n",
       path: "/vault/Other.smd",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
   expect(previewBridge.noteId).toBe("tab-inflight-other");
@@ -990,17 +1004,10 @@ it("forwards note and host image consent policy to portable in-place save, porta
 
   // Returning to tab-inflight-origin preserves both its approval and the bytes resolved after switching away.
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "tab-inflight-origin",
       content: "![Inflight](https://once.example/inflight.png)\n",
       path: "/vault/Origin.smd",
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
-      colors: { primary: "#386a57" },
-      zoom: 100,
     });
   });
   for (const saveInPlace of [true, false]) {
@@ -1033,18 +1040,12 @@ it("forwards portable flag to prepareFmd when saving or exporting an opaque port
 
   await mountReader();
   await act(async () => {
-    window.supermdLoad!({
+    loadReaderNote({
       id: "opaque-portable-tab",
       content: md,
       path: "content://com.example.provider/document/doc-42",
       portable: true,
-      mode: "reader",
-      dark: false,
-      fullscreen: false,
-      font: "sans",
-      size: 16,
       colors: {},
-      zoom: 100,
     });
   });
 
@@ -1077,3 +1078,147 @@ it("forwards portable flag to prepareFmd when saving or exporting an opaque port
     expect.objectContaining({ noteId: "opaque-portable-tab", portable: true }),
   );
 });
+
+it("keeps localAssets fast-path state note-scoped across tab switches, contentUnchanged seededFind handoffs, and bundle resets", async () => {
+  await mountReader();
+  native.mockImplementation(async (command: string) => {
+    if (command === "document_sync") return { accepted: true, revision: 0 };
+    return null;
+  });
+  prepareFmdMock.mockImplementation(async (markdown: string) => ({
+    content: markdown,
+    assets: {},
+  }));
+
+  const tabAMd = "# Algebra\n\n![Chart](assets/chart.png)\n\nAlgebra theorem occurrence.\n";
+  await act(async () => {
+    loadReaderNote({
+      id: "tab-fast-a",
+      content: tabAMd,
+      path: "content://vault/Algebra.smd",
+      portable: true,
+      localAssets: ["assets/chart.png"],
+      editProtocol: 1,
+    });
+  });
+
+  // 1. contentUnchanged + #96 occurrence-level seededFind without localAssets keeps note-scoped fast-path state intact.
+  const matchStart = tabAMd.lastIndexOf("Algebra");
+  await act(async () => {
+    loadReaderNote({
+      id: "tab-fast-a",
+      contentUnchanged: true,
+      path: "content://vault/Algebra.smd",
+      portable: true,
+      editProtocol: 1,
+      seededFind: {
+        query: "Algebra",
+        caseSensitive: true,
+        sourceStart: matchStart,
+        sourceEnd: matchStart + "Algebra".length,
+        matchText: "Algebra",
+        nonce: 7,
+      },
+    });
+  });
+
+  prepareFmdMock.mockClear();
+  native.mockClear();
+  await act(async () => {
+    await (window.supermdPortable!(false) as unknown as Promise<void>);
+  });
+  expect(prepareFmdMock).toHaveBeenCalledWith(
+    tabAMd,
+    "content://vault/Algebra.smd",
+    expect.objectContaining({
+      noteId: "tab-fast-a",
+      portable: true,
+      localAssets: ["assets/chart.png"],
+      omitLocalAssets: true,
+    }),
+  );
+  expect(native).toHaveBeenCalledWith(
+    "export_fmd_native",
+    expect.objectContaining({
+      id: "tab-fast-a",
+      save: false,
+      mergeLocalAssets: true,
+    }),
+  );
+
+  // 2. Switching to another tab does not leak tab-fast-a's localAssets.
+  const tabBMd = "# Topology\n\n![Chart](assets/chart.png)\n";
+  await act(async () => {
+    loadReaderNote({
+      id: "tab-fast-b",
+      content: tabBMd,
+      path: "content://vault/Topology.md",
+      portable: false,
+      localAssets: [],
+      editProtocol: 1,
+    });
+  });
+
+  prepareFmdMock.mockClear();
+  native.mockClear();
+  await act(async () => {
+    await (window.supermdPortable!(false) as unknown as Promise<void>);
+  });
+  const [, , tabBOptions] = prepareFmdMock.mock.calls[0];
+  expect(tabBOptions).not.toHaveProperty("localAssets");
+  expect(tabBOptions).not.toHaveProperty("omitLocalAssets");
+  expect(native).toHaveBeenCalledWith(
+    "export_fmd_native",
+    expect.not.objectContaining({ mergeLocalAssets: true }),
+  );
+
+  // 3. Returning to tab-fast-a preserves its note-scoped localAssets until explicitly cleared with [].
+  await act(async () => {
+    loadReaderNote({
+      id: "tab-fast-a",
+      content: tabAMd,
+      path: "content://vault/Algebra.smd",
+      portable: true,
+      editProtocol: 1,
+    });
+  });
+
+  prepareFmdMock.mockClear();
+  await act(async () => {
+    await (window.supermdPortable!(true) as unknown as Promise<void>);
+  });
+  expect(prepareFmdMock).toHaveBeenCalledWith(
+    tabAMd,
+    "content://vault/Algebra.smd",
+    expect.objectContaining({
+      noteId: "tab-fast-a",
+      localAssets: ["assets/chart.png"],
+      omitLocalAssets: true,
+    }),
+  );
+
+  await act(async () => {
+    loadReaderNote({
+      id: "tab-fast-a",
+      contentUnchanged: true,
+      path: "content://vault/Algebra.smd",
+      portable: true,
+      localAssets: [],
+      editProtocol: 1,
+    });
+  });
+
+  prepareFmdMock.mockClear();
+  native.mockClear();
+  await act(async () => {
+    await (window.supermdPortable!(true) as unknown as Promise<void>);
+  });
+  const [, , clearedOptions] = prepareFmdMock.mock.calls[0];
+  expect(clearedOptions).not.toHaveProperty("localAssets");
+  expect(clearedOptions).not.toHaveProperty("omitLocalAssets");
+  expect(native).toHaveBeenCalledWith(
+    "export_fmd_native",
+    expect.not.objectContaining({ mergeLocalAssets: true }),
+  );
+});
+

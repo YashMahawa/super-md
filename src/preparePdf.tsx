@@ -1,12 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { unified } from "unified";
-import remarkParse from "remark-parse";
 import remarkStringify from "remark-stringify";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import { SKIP, visit } from "unist-util-visit";
 import InteractiveChart from "./components/InteractiveChart";
-import { normalizeCallouts } from "./components/MarkdownPreview";
+import { normalizeCallouts } from "./markdownSource";
+import { markdownExportParser } from "./markdownExportParser";
+import { decodeHtmlAttr, HTML_IMAGE, scanHtmlTag, type ScannedHtmlTag } from "./htmlTag";
 import { parseFrontmatter } from "./frontmatter";
 import { invoke } from "./nativeBridge";
 import {
@@ -19,9 +17,7 @@ import {
 } from "./remoteImageConsent";
 import { renderMermaid } from "./mermaidRenderer";
 import { pythonOutput } from "./renderedOutputs";
-import { analyzeDocument } from "./documentAnalysis";
 import { svgImage } from "./svgImage";
-import { remarkObsidianMath } from "./obsidianMath";
 import { remarkSvgBlocks } from "./svgBlocks";
 import { remarkBracedFences } from "./fenceLanguage";
 import { remarkStudySyntax } from "./studySyntax";
@@ -30,86 +26,10 @@ import {parseDiagramSource} from "./components/InlineDiagram";
 import {parseBinaryTreeSource} from "./components/BinaryTree";
 import {stepDiagramSvg} from "./stepPdf";
 
-interface ScannedHtmlTag {
-  name: string;
-  closing: boolean;
-  end: number;
-  attrs: Map<string, string>;
-}
+const processor = markdownExportParser().use(remarkStudySyntax).use(remarkStringify).freeze();
 
 const HTML_IMAGE_WRAPPERS = new Set(["p", "div", "center", "figure"]);
-
-function decodeHtmlAttr(value: string): string {
-  if (!value.includes("&")) return value;
-  return value.replace(/&(?:(amp|lt|gt|quot|apos)|#(\d{1,7})|#x([0-9a-f]{1,6}));/gi, (full, named?: string, dec?: string, hex?: string) => {
-    if (named) {
-      switch (named.toLowerCase()) {
-        case "amp": return "&";
-        case "lt": return "<";
-        case "gt": return ">";
-        case "quot": return '"';
-        case "apos": return "'";
-      }
-    }
-    const code = dec ? Number.parseInt(dec, 10) : hex ? Number.parseInt(hex, 16) : NaN;
-    return Number.isInteger(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
-      ? String.fromCodePoint(code)
-      : full;
-  });
-}
-
-function scanHtmlTag(input: string, start: number): ScannedHtmlTag | null {
-  if (input[start] !== "<") return null;
-  let pos = start + 1;
-  let closing = false;
-  if (input[pos] === "/") {
-    closing = true;
-    pos++;
-  }
-  const nameStart = pos;
-  if (pos >= input.length || !/[A-Za-z]/.test(input[pos])) return null;
-  pos++;
-  while (pos < input.length && /[A-Za-z0-9-]/.test(input[pos])) pos++;
-  const name = input.slice(nameStart, pos).toLowerCase();
-  const attrs = new Map<string, string>();
-  if (closing) {
-    while (pos < input.length && /\s/.test(input[pos])) pos++;
-    return input[pos] === ">" ? { name, closing: true, end: pos + 1, attrs } : null;
-  }
-  if (pos < input.length && !/[\s/>]/.test(input[pos])) return null;
-  while (pos < input.length) {
-    while (pos < input.length && /\s/.test(input[pos])) pos++;
-    if (pos >= input.length) return null;
-    if (input[pos] === ">") return { name, closing: false, end: pos + 1, attrs };
-    if (input[pos] === "/" && input[pos + 1] === ">") return { name, closing: false, end: pos + 2, attrs };
-    if (input[pos] === "/") { pos++; continue; }
-    const attrStart = pos;
-    while (pos < input.length && /[A-Za-z0-9_.:-]/.test(input[pos])) pos++;
-    if (pos === attrStart || !/[A-Za-z_:]/.test(input[attrStart])) return null;
-    const attrName = input.slice(attrStart, pos).toLowerCase();
-    while (pos < input.length && /\s/.test(input[pos])) pos++;
-    let attrValue = "";
-    if (input[pos] === "=") {
-      pos++;
-      while (pos < input.length && /\s/.test(input[pos])) pos++;
-      if (pos >= input.length) return null;
-      const quote = input[pos];
-      if (quote === '"' || quote === "'") {
-        const closeIdx = input.indexOf(quote, pos + 1);
-        if (closeIdx < 0) return null;
-        attrValue = decodeHtmlAttr(input.slice(pos + 1, closeIdx));
-        pos = closeIdx + 1;
-      } else {
-        const valStart = pos;
-        while (pos < input.length && !/[\s"'=<>`]/.test(input[pos]) && !(input[pos] === "/" && input[pos + 1] === ">")) pos++;
-        if (pos === valStart) return null;
-        attrValue = decodeHtmlAttr(input.slice(valStart, pos));
-      }
-    }
-    if (!attrs.has(attrName)) attrs.set(attrName, attrValue);
-  }
-  return null;
-}
+const htmlAttr = (tag: ScannedHtmlTag, key: string) => decodeHtmlAttr(tag.attrs.get(key)?.raw ?? "");
 
 function cssProp(style: string, propName: string): string | undefined {
   let found: string | undefined;
@@ -125,7 +45,7 @@ function cssProp(style: string, propName: string): string | undefined {
 
 function isPageBreakTag(tag: ScannedHtmlTag): boolean {
   if (tag.closing) return false;
-  const style = tag.attrs.get("style") || "";
+  const style = htmlAttr(tag, "style");
   if (
     cssProp(style, "page-break-after")?.toLowerCase() === "always" ||
     cssProp(style, "page-break-before")?.toLowerCase() === "always" ||
@@ -134,18 +54,18 @@ function isPageBreakTag(tag: ScannedHtmlTag): boolean {
   ) {
     return true;
   }
-  return (tag.attrs.get("class") || "").trim().split(/\s+/).some(c => /^page-?break$/i.test(c));
+  return htmlAttr(tag, "class").trim().split(/\s+/).some(c => /^page-?break$/i.test(c));
 }
 
 function parseHtmlImgTag(tag: ScannedHtmlTag): { url: string; alt: string; title?: string; attrs: string } | null {
   if (tag.closing || tag.name !== "img") return null;
-  const src = (tag.attrs.get("src") || "").replace(/[\t\r\n]+/g, "").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "");
+  const src = htmlAttr(tag, "src").replace(/[\t\r\n]+/g, "").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "");
   if (!src) return null;
-  const alt = (tag.attrs.get("alt") || "").replace(/[\r\n]+/g, " ").trim() || "Image";
-  const title = (tag.attrs.get("title") || "").replace(/[\r\n]+/g, " ").trim() || undefined;
-  const style = tag.attrs.get("style") || "";
+  const alt = htmlAttr(tag, "alt").replace(/[\r\n]+/g, " ").trim() || "Image";
+  const title = htmlAttr(tag, "title").replace(/[\r\n]+/g, " ").trim() || undefined;
+  const style = htmlAttr(tag, "style");
   const styleWidth = cssProp(style, "width");
-  const attrWidth = tag.attrs.get("width")?.trim();
+  const attrWidth = htmlAttr(tag, "width").trim();
   const width = (styleWidth || attrWidth || "").replace(/^['"]|['"]$/g, "").trim();
   const zoom = (cssProp(style, "zoom") || "").replace(/^['"]|['"]$/g, "").trim();
   const parts: string[] = [];
@@ -157,92 +77,47 @@ function parseHtmlImgTag(tag: ScannedHtmlTag): { url: string; alt: string; title
 function liftHtmlImages(tree: any): void {
   visit(tree, (parent: any) => {
     if (!Array.isArray(parent.children)) return;
-    const blockParent = parent.type === "root" || parent.type === "blockquote" || parent.type === "listItem";
-    const nextChildren: any[] = [];
-    let changed = false;
-    for (const child of parent.children) {
-      if (child?.type !== "html" || typeof child.value !== "string" || !/<img(?=[\s/>])/i.test(child.value)) {
-        nextChildren.push(child);
-        continue;
-      }
-      const raw = child.value;
-      if (blockParent) {
-        const imgs: Array<NonNullable<ReturnType<typeof parseHtmlImgTag>>> = [];
-        let pos = 0;
-        let validBlock = true;
-        while (pos < raw.length) {
-          while (pos < raw.length && /\s/.test(raw[pos])) pos++;
-          if (pos >= raw.length) break;
-          if (raw.startsWith("<!--", pos)) {
-            const commentEnd = raw.indexOf("-->", pos + 4);
-            if (commentEnd < 0) { pos = raw.length; break; }
-            pos = commentEnd + 3;
-            continue;
-          }
-          const tag = scanHtmlTag(raw, pos);
-          if (!tag || isPageBreakTag(tag)) {
-            validBlock = false;
-            break;
-          }
-          if (tag.name === "img" && !tag.closing) {
-            const parsed = parseHtmlImgTag(tag);
-            if (!parsed) {
-              validBlock = false;
-              break;
-            }
-            imgs.push(parsed);
-          } else if (!HTML_IMAGE_WRAPPERS.has(tag.name)) {
-            validBlock = false;
-            break;
-          }
-          pos = tag.end;
-        }
-        if (validBlock && imgs.length > 0) {
-          changed = true;
-          for (const img of imgs) {
-            nextChildren.push({
-              type: "paragraph",
-              children: [
-                { type: "image", url: img.url, alt: img.alt, ...(img.title ? { title: img.title } : {}), data: { htmlImage: true } },
-                ...(img.attrs ? [{ type: "text", value: img.attrs }] : []),
-              ],
-            });
-          }
-          continue;
-        }
+    const block = parent.type === "root" || parent.type === "blockquote" || parent.type === "listItem";
+    let nextChildren: any[] | undefined;
+    for (const [index, child] of parent.children.entries()) {
+      const images = child?.type === "html" && typeof child.value === "string" && HTML_IMAGE.test(child.value)
+        ? htmlImageNodes(child.value, block)
+        : undefined;
+      if (images?.length) {
+        nextChildren ??= parent.children.slice(0, index) as any[];
+        for (const image of images) nextChildren.push(image);
       } else {
-        let pos = 0;
-        let singleImg: NonNullable<ReturnType<typeof parseHtmlImgTag>> | null = null;
-        let validInline = true;
-        while (pos < raw.length) {
-          while (pos < raw.length && /\s/.test(raw[pos])) pos++;
-          if (pos >= raw.length) break;
-          if (raw.startsWith("<!--", pos)) {
-            const commentEnd = raw.indexOf("-->", pos + 4);
-            if (commentEnd < 0) { pos = raw.length; break; }
-            pos = commentEnd + 3;
-            continue;
-          }
-          const tag = scanHtmlTag(raw, pos);
-          const parsed = tag ? parseHtmlImgTag(tag) : null;
-          if (!tag || !parsed || singleImg) {
-            validInline = false;
-            break;
-          }
-          singleImg = parsed;
-          pos = tag.end;
-        }
-        if (validInline && singleImg) {
-          changed = true;
-          nextChildren.push({ type: "image", url: singleImg.url, alt: singleImg.alt, ...(singleImg.title ? { title: singleImg.title } : {}), data: { htmlImage: true } });
-          if (singleImg.attrs) nextChildren.push({ type: "text", value: singleImg.attrs });
-          continue;
-        }
+        nextChildren?.push(child);
       }
-      nextChildren.push(child);
     }
-    if (changed) parent.children = nextChildren;
+    if (nextChildren) parent.children = nextChildren;
   });
+}
+
+function htmlImageNodes(raw: string, block: boolean): any[] {
+  const nodes: any[] = [];
+  for (let pos = 0; pos < raw.length;) {
+    if (/\s/.test(raw[pos])) { pos++; continue; }
+    if (raw.startsWith("<!--", pos)) {
+      const end = raw.indexOf("-->", pos + 4);
+      if (end < 0) break;
+      pos = end + 3;
+      continue;
+    }
+    const tag = scanHtmlTag(raw, pos);
+    if (!tag || (block && isPageBreakTag(tag))) return [];
+    pos = tag.end;
+    if (block && HTML_IMAGE_WRAPPERS.has(tag.name)) continue;
+    const img = parseHtmlImgTag(tag);
+    if (!img || (!block && nodes.length)) return [];
+    const children = [
+      { type: "image", url: img.url, alt: img.alt, ...(img.title ? { title: img.title } : {}), data: { htmlImage: true } },
+      ...(img.attrs ? [{ type: "text", value: img.attrs }] : []),
+    ];
+    if (block) nodes.push({ type: "paragraph", children });
+    else nodes.push(...children);
+  }
+  return nodes;
 }
 
 function data(blob: Blob): Promise<string> {
@@ -299,17 +174,15 @@ export async function preparePdf(markdown: string, documentPath: string | null, 
   try {
   checkCurrent();
   report({ phase: "prepare", completed: 0, total: 1 });
-  const processor = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).use(remarkMath).use(remarkObsidianMath).use(remarkStudySyntax).use(remarkStringify);
   const front = parseFrontmatter(markdown)?.raw || "";
   const normalized = normalizeCallouts(markdown);
   // parse() runs no transformers: lift raw <svg> markup and braced fences here.
   const tree = remarkBracedFences()(remarkSvgBlocks()(processor.parse(normalized), { value: normalized }));
-  liftHtmlImages(tree);
+  if (HTML_IMAGE.test(normalized)) liftHtmlImages(tree);
   const work: Array<()=>Promise<void>> = []; const assets: Record<string, string> = {}; let count = 0;
   const referenceDefinitions=new Map<string,any>();
   visit(tree,"definition",(node:any)=>{if(!referenceDefinitions.has(node.identifier))referenceDefinitions.set(node.identifier,node);});
   const chartTitles = new Map<any,string>();
-  const pythonCells=analyzeDocument(markdown).pythonCells;
   const pythonOrdinals=new Map<string,number>();
   const add = (url: string, name: string) => { assets[name] = url.slice(url.indexOf(",") + 1); return name; };
   visit(tree, (node: any) => {
@@ -355,14 +228,18 @@ export async function preparePdf(markdown: string, documentPath: string | null, 
       const definition=referenceDefinitions.get(node.identifier);
       if(definition){node.type="image";node.url=definition.url;node.title=definition.title;delete node.identifier;delete node.label;delete node.referenceType;}
     }
-    if(node.type==='code'&&['python','py'].includes(String(node.lang||'').toLowerCase()))node.lang=String(node.lang).toLowerCase();
-    const exportCell = node.type === "code" && ["mermaid", "svg", "smd-chart", "smd-tree", "smd-diagram", "python", "py"].includes(node.lang);
     let pythonContext: {document:string;cell:string;interpreter:string}|undefined;
-    if(node.type==='code'&&['python','py'].includes(String(node.lang||'').toLowerCase())){
-      const source=String(node.value||''),ordinal=pythonOrdinals.get(source)||0;pythonOrdinals.set(source,ordinal+1);
-      const analyzed=pythonCells.find(cell=>cell.source===source&&cell.ordinal===ordinal);
-      if(documentPath)pythonContext={document:documentPath,cell:String(analyzed?.ordinal??ordinal),interpreter:python||'embedded'};
+    if (node.type === "code") {
+      const language = String(node.lang || "").toLowerCase();
+      if (language === "python" || language === "py") {
+        node.lang = language;
+        const source = String(node.value || "");
+        const ordinal = pythonOrdinals.get(source) ?? 0;
+        pythonOrdinals.set(source, ordinal + 1);
+        if (documentPath) pythonContext = { document: documentPath, cell: String(ordinal), interpreter: python || "embedded" };
+      }
     }
+    const exportCell = node.type === "code" && ["mermaid", "svg", "smd-chart", "smd-tree", "smd-diagram", "python", "py"].includes(node.lang);
     if (node.type === "image") {
       const fromHtmlImg = Boolean(node.data?.htmlImage);
       let preloadedHtmlData: string | null = null;

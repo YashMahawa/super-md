@@ -17,8 +17,8 @@ export interface SourceBlock {start:number;end:number;text:string}
 export interface SourceBlockRange {start:number;end:number}
 export interface OutlineEntry {id:string;title:string;level:number;offset:number}
 export interface PythonCellSource {source:string;ordinal:number;offset:number}
-export interface DocumentAnalysis {tree:Root;blocks:SourceBlock[];bodyBlocks:SourceBlock[];frontmatter:ParsedFrontmatter|null;outline:OutlineEntry[];tasks:number[];pythonCells:PythonCellSource[]}
-export interface CompactDocumentAnalysis {tree:Root;blockRanges:SourceBlockRange[];bodyBlockRanges:SourceBlockRange[];frontmatter:ParsedFrontmatter|null;outline:OutlineEntry[];tasks:number[];pythonCells:PythonCellSource[]}
+export interface DocumentAnalysis {tree:Root;bodyBlocks:SourceBlock[];frontmatter:ParsedFrontmatter|null;outline:OutlineEntry[];tasks:number[];pythonCells:PythonCellSource[]}
+export interface CompactDocumentAnalysis {tree:Root;bodyBlockRanges:SourceBlockRange[];frontmatter:ParsedFrontmatter|null;outline:OutlineEntry[];tasks:number[];pythonCells:PythonCellSource[]}
 export interface SourceDocumentAnalysis {source:string;analysis:DocumentAnalysis}
 
 function createLazySourceBlock(source:string,start:number,end:number):SourceBlock {
@@ -36,7 +36,6 @@ function createLazySourceBlock(source:string,start:number,end:number):SourceBloc
 export function toCompactAnalysis(analysis:DocumentAnalysis):CompactDocumentAnalysis {
   return {
     tree:analysis.tree,
-    blockRanges:analysis.blocks.map(({start,end})=>({start,end})),
     bodyBlockRanges:analysis.bodyBlocks.map(({start,end})=>({start,end})),
     frontmatter:analysis.frontmatter,
     outline:analysis.outline,
@@ -48,9 +47,6 @@ export function toCompactAnalysis(analysis:DocumentAnalysis):CompactDocumentAnal
 /** Reattach lazy source-backed blocks on the UI thread without copying slices. */
 export function hydrateDocumentAnalysis(source:string,compact:CompactDocumentAnalysis):SourceDocumentAnalysis {
   const fmEnd=compact.frontmatter?.end??0;
-  const blocks=compact.blockRanges.length
-    ? compact.blockRanges.map(({start,end})=>createLazySourceBlock(source,start,end))
-    : [createLazySourceBlock(source,0,source.length)];
   const bodyBlocks=compact.bodyBlockRanges.length
     ? compact.bodyBlockRanges.map(({start,end})=>createLazySourceBlock(source,start,end))
     : [createLazySourceBlock(source,fmEnd,source.length)];
@@ -58,7 +54,6 @@ export function hydrateDocumentAnalysis(source:string,compact:CompactDocumentAna
     source,
     analysis:{
       tree:compact.tree,
-      blocks,
       bodyBlocks,
       frontmatter:compact.frontmatter,
       outline:compact.outline,
@@ -101,7 +96,7 @@ function analyzePlainParagraph(source:string):DocumentAnalysis|null {
     position,
   };
   const block=createLazySourceBlock(source,0,len);
-  return {tree,blocks:[block],bodyBlocks:[block],frontmatter:null,outline:[],tasks:[],pythonCells:[]};
+  return {tree,bodyBlocks:[block],frontmatter:null,outline:[],tasks:[],pythonCells:[]};
 }
 
 /** One bounded immutable analysis shared by outline, Live and rendering. Only
@@ -134,10 +129,21 @@ export function analyzeDocument(source:string):DocumentAnalysis {
       pythonCells.push({source:code,ordinal,offset:node.position?.start.offset??-1});
     }
   });
-  const nodes=tree.children.filter(node=>node.position?.start.offset!==undefined);
-  const blocks=nodes.length?nodes.map((node,index)=>{const start=index?node.position!.start.offset!:0,end=nodes[index+1]?.position?.start.offset??source.length;return {start,end,text:source.slice(start,end)};}):[{start:0,end:source.length,text:source}];
-  const bodyBlocks=nodes.length?nodes.map((node,index)=>{const firstStart=fmEnd?Math.max(fmEnd,source.lastIndexOf('\n',node.position!.start.offset!-1)+1):0,start=index?node.position!.start.offset!:firstStart,end=nodes[index+1]?.position?.start.offset??source.length;return {start,end,text:source.slice(start,end)};}):[{start:fmEnd,end:source.length,text:source.slice(fmEnd)}];
-  const value={tree,blocks,bodyBlocks,frontmatter,outline,tasks,pythonCells};
+  const bodyBlocks:SourceBlock[]=[];
+  let start: number | undefined;
+  for (const node of tree.children) {
+    const offset=node.position?.start.offset;
+    if (offset===undefined) continue;
+    if (start===undefined) {
+      start=fmEnd?Math.max(fmEnd,source.lastIndexOf('\n',offset-1)+1):0;
+    } else {
+      bodyBlocks.push(createLazySourceBlock(source,start,offset));
+      start=offset;
+    }
+  }
+  start??=fmEnd;
+  bodyBlocks.push(createLazySourceBlock(source,start,source.length));
+  const value={tree,bodyBlocks,frontmatter,outline,tasks,pythonCells};
   if(weight<=LIMIT){cache.set(source,{value,weight});retained+=weight;while(retained>LIMIT||cache.size>16){const first=cache.keys().next().value!;retained-=cache.get(first)!.weight;cache.delete(first);}}
   return value;
 }
