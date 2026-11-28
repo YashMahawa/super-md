@@ -9,10 +9,12 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
-from PySide6.QtCore import QCoreApplication, QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuickControls2 import QQuickStyle
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 import folder_ops, studio_tabs
 from studio import Session, Studio, _same_closed_revision, _snapshot_tab_state
 from test_studio import QuietStudio
@@ -37,8 +39,8 @@ class StudioTabsTest(unittest.TestCase):
         cls.app = QGuiApplication.instance() or QGuiApplication(["Studio tabs unit tests"])
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="supermd-studio-tabs-")
-        self.root = Path(self.temp.name).resolve()
+        self.temp_dir = Path(tempfile.mkdtemp(prefix="supermd-studio-tabs-"))
+        self.root = Path(folder_ops.canonical_path_str(self.temp_dir))
         self.session = Session(True)
         self.session.settings["python"] = sys.executable
         self.studio = QuietStudio(True, self.session)
@@ -49,9 +51,12 @@ class StudioTabsTest(unittest.TestCase):
             win.stop()
             win._search_pool.shutdown(wait=True, cancel_futures=True)
             win.pool.shutdown(wait=True, cancel_futures=True)
+            win.deleteLater()
         self.session.writes.shutdown(wait=True)
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.app.processEvents()
         shutil.rmtree(self.session.data, ignore_errors=True)
-        self.temp.cleanup()
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def _new_window(self) -> QuietStudio:
         win = QuietStudio(True, self.session)
@@ -96,7 +101,7 @@ class StudioTabsTest(unittest.TestCase):
         self.assertGreaterEqual(len(sidebar_hits), 1)
         self.studio.pinRecent(str(first))
         self.assertEqual(self.studio.pinnedRecent, [])
-        self.studio._pending_seeded_find = {"tabId": "", "path": str(first), "query": "First", "caseSensitive": True, "sourceStart": 2, "sourceEnd": 7, "matchText": "First"}
+        self.studio._pending_seeded_find = {"tabId": "", "path": "\\\\?\\" + str(first), "query": "First", "caseSensitive": True, "sourceStart": 2, "sourceEnd": 7, "matchText": "First"}
         self.assertEqual(self.studio._consume_seeded_find(self.studio._current()), {"query": "First", "caseSensitive": True, "sourceStart": 2, "sourceEnd": 7, "matchText": "First"})
         self.assertIsNone(self.studio._pending_seeded_find)
         proxy._pending_seeded_find = {"tabId": note["id"], "path": "", "query": "Hi", "caseSensitive": False, "sourceStart": -1, "sourceEnd": 2}

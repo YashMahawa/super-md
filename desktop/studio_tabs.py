@@ -99,13 +99,13 @@ def current_tab(studio_obj) -> dict:
         return {"id": "", "name": "Super MD", "content": "", "path": "", "saved": "", "assets": {}, "saved_assets": {}, "assets_dirty": False, "portable": False, "conflict": False, "outline": []}
     return next((t for t in tabs if t["id"] == getattr(studio_obj, "active", "")), tabs[0])
 
-def consume_seeded_find(studio_obj, tab: dict, *, seeded_find_bounds_fn=None) -> dict | None:
+def consume_seeded_find(studio_obj, tab: dict, *, seeded_find_bounds_fn=None, folder_ops_mod=folder_ops) -> dict | None:
     pending = getattr(studio_obj, "_pending_seeded_find", None)
     if not pending or not tab.get("id"):
         return None
     target_id, target_path = pending.get("tabId") or "", pending.get("path") or ""
     matches_id = bool(target_id and tab["id"] == target_id)
-    matches_path = bool(target_path and tab.get("path") and os.path.normcase(str(Path(tab["path"]).resolve(strict=False))) == os.path.normcase(str(Path(target_path).resolve(strict=False))))
+    matches_path = bool(target_path and tab.get("path") and folder_ops_mod.same_path(tab["path"], target_path))
     if not (matches_id or matches_path):
         return None
     studio_obj._pending_seeded_find = None
@@ -460,16 +460,14 @@ def reopen_tab(studio_obj, *, snapshot_tab_fn=snapshot_tab_state, same_closed_re
             studio_obj.message = "Could not update closed-note recovery: " + str(failure)
             _call_optional(studio_obj, "_emit", False)
             return
-        existing = next((t for t in studio_obj.tabs if note.get("path") and t["path"] == note["path"]), None)
+        existing = next((t for t in studio_obj.tabs if note.get("path") and (t["path"] == note["path"] or folder_ops.same_path(t["path"], note["path"]))), None)
         target_note = existing or note
         if not existing:
             note["agent_staged"] = bool(note.get("agent_staged", False))
             studio_obj.tabs.append(note)
-            if note.get("path"):
-                try:
-                    studio_obj._agent_open_paths.add(str(Path(note["path"]).resolve()))
-                except OSError:
-                    pass
+            canon_reopened = folder_ops.canonical_path_str(note["path"]) if note.get("path") else ""
+            if canon_reopened:
+                studio_obj._agent_open_paths.add(canon_reopened)
         if activation_generation == studio_obj._activation_generation:
             studio_obj.active = target_note["id"]
             _call_optional(studio_obj, "_activate_tab_state", target_note)
