@@ -1606,7 +1606,26 @@ class AgentDocumentsTest(unittest.TestCase):
             "    assert dspy.call_count >= 1\n"
             "assert 'PySide6' not in sys.modules and 'mcp' not in sys.modules\n"
         )
-        for cwd, code in ((repo_root, probe_from_repo), (desktop_dir, probe_from_desktop)):
+        probe_store_first_repo = (
+            "import sys\n"
+            "from desktop.agent import store as pkg_st\n"
+            "from desktop import agent_documents as pkg_ad\n"
+            "assert pkg_st.DocumentStore is pkg_ad.DocumentStore\n"
+            "assert 'PySide6' not in sys.modules and 'mcp' not in sys.modules\n"
+        )
+        probe_store_first_desktop = (
+            "import sys\n"
+            "from agent import store as flat_st\n"
+            "import agent_documents as flat_ad\n"
+            "assert flat_st.DocumentStore is flat_ad.DocumentStore\n"
+            "assert 'PySide6' not in sys.modules and 'mcp' not in sys.modules\n"
+        )
+        for cwd, code in (
+            (repo_root, probe_from_repo),
+            (desktop_dir, probe_from_desktop),
+            (repo_root, probe_store_first_repo),
+            (desktop_dir, probe_store_first_desktop),
+        ):
             proc = subprocess.run(
                 [sys.executable, "-c", code],
                 cwd=str(cwd), env=env, capture_output=True, text=True, encoding="utf-8", check=False,

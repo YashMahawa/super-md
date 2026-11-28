@@ -52,3 +52,4 @@ _PEER_MODULE = (
 )
 if _PEER_MODULE and _PEER_MODULE in sys.modules:
     sys.modules[__name__] = sys.modules[_PEER_MODULE]
+fs_ops._facade = sys.modules[__name__]
