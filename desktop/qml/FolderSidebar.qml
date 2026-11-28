@@ -6,28 +6,16 @@ ColumnLayout {
     id: root
     objectName: "folderSidebar"
     required property var viewState
-    property var tabs: typeof studio !== "undefined" && studio && studio.tabsSnapshot !== undefined
-        ? JSON.parse(studio.tabsSnapshot)
-        : (viewState && viewState.tabs ? viewState.tabs : [])
-    property string activeTabId: typeof studio !== "undefined" && studio && studio.activeTabId !== undefined
-        ? String(studio.activeTabId)
-        : (sidebarState && sidebarState.active ? String(sidebarState.active) : (viewState && viewState.active ? String(viewState.active) : ""))
-    property var sidebarState: typeof studio !== "undefined" && studio && studio.sidebarSnapshot !== undefined ? JSON.parse(studio.sidebarSnapshot) : viewState
+    property var tabs: JSON.parse(studio.tabsSnapshot)
+    property string activeTabId: studio.activeTabId
+    property var sidebarState: JSON.parse(studio.sidebarSnapshot)
     property var shortcutLabels: ({})
     readonly property string currentFolder: sidebarState.folder || ""
     property string selectedPath: ""
     property string selectedName: ""
     property bool selectedDirectory: false
-    readonly property string activeTabPath: {
-        const list = root.tabs || []
-        const activeId = root.activeTabId || (root.sidebarState && root.sidebarState.active !== undefined
-            ? String(root.sidebarState.active)
-            : (root.viewState && root.viewState.active ? String(root.viewState.active) : ""))
-        for (let i = 0; i < list.length; i += 1) {
-            if (list[i].id === activeId) return list[i].path || ""
-        }
-        return ""
-    }
+    readonly property var activeTab: tabs.find(tab => tab.id === activeTabId)
+    readonly property string activeTabPath: activeTab ? activeTab.path : ""
     spacing: 8
 
     function resetSelection() {
@@ -39,7 +27,7 @@ ColumnLayout {
     onCurrentFolderChanged: resetSelection()
 
     onSidebarStateChanged: {
-        if (selectedPath && !sidebarState.folderSearching && !(sidebarState.files || []).some(item => root.samePathKey(item.path, selectedPath))) {
+        if (selectedPath && !(sidebarState.files || []).some(item => root.samePathKey(item.path, selectedPath))) {
             resetSelection()
         }
     }
@@ -141,8 +129,7 @@ ColumnLayout {
             openRenameFor(selectedEntry.path, selectedEntry.name, Boolean(selectedEntry.directory))
             return
         }
-        const activeId = sidebarState.active || root.activeTabId || viewState.active
-        const activeTab = (root.tabs || []).find(t => t.id === activeId)
+        const activeTab = root.activeTab
         if (activeTab && activeTab.path && root.isInsideOpenFolder(activeTab.path)) {
             openRenameFor(activeTab.path, activeTab.name, false)
             return
@@ -356,12 +343,10 @@ ColumnLayout {
                     root.selectedPath = modelData.path
                     root.selectedName = modelData.name
                     root.selectedDirectory = modelData.directory
-                    if (modelData.directory) {
-                        if (!((sidebarState.folderFilter || "").trim()))
-                            studio.toggleDirectory(modelData.path)
-                    } else {
+                    if (modelData.directory)
+                        studio.toggleDirectory(modelData.path)
+                    else
                         studio.openNote(modelData.path)
-                    }
                 }
 
                 TapHandler {
@@ -386,30 +371,16 @@ ColumnLayout {
             ScrollBar.vertical: ExpressiveScrollBar { }
         }
 
-        ColumnLayout {
+        Label {
             objectName: "folderEmptyState"
             anchors.centerIn: parent
             width: parent.width - 16
-            spacing: 4
-            visible: !!sidebarState.folder && (sidebarState.files || []).length === 0 && !sidebarState.folderSearching
-            Label {
-                objectName: "folderEmptyLabel"
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                font.weight: Font.Medium
-                color: viewState.colors.text
-                text: (sidebarState.folderFilter || "").trim().length > 0 ? "No matching notes found" : "No notes in this folder"
-            }
-            Label {
-                visible: (sidebarState.folderFilter || "").trim().length > 0
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                font.pixelSize: 12
-                color: viewState.colors.muted
-                text: "Try another filename or clear the filter."
-            }
+            visible: !!sidebarState.folder && sidebarState.files.length === 0
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            font.weight: Font.Medium
+            color: viewState.colors.text
+            text: "No notes in this folder"
         }
     }
 

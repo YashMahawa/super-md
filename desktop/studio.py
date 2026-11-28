@@ -1291,13 +1291,6 @@ class Studio(QObject):
         self._outline_revision = 0
         self.expanded: set[str] = set()
         self._pinned_visible_dirs: set[str] = set()
-        self.folder_filter = ""
-        self._folder_searching = False
-        self._search_generation = 0
-        self._search_cancel: threading.Event | None = None
-        self.filter_timer = QTimer(self)
-        self.filter_timer.setSingleShot(True)
-        self.filter_timer.timeout.connect(self._start_subfolder_search)
         self._folder_search_open = False
         self._folder_search_query = ""
         self._folder_search_case_sensitive = False
@@ -2343,7 +2336,6 @@ class Studio(QObject):
     def stop(self):
         if self.retired: return
         if self._storage_cancel_event is not None:self._storage_cancel_event.set()
-        self._cancel_subfolder_search()
         self._cancel_quick_switcher(close=True)
         if self._folder_search_cancel is not None:self._folder_search_cancel.set()
         self._folder_search_pending = False
@@ -2373,7 +2365,6 @@ class Studio(QObject):
         self.autosave_timer.stop()
         self.flush_timer.stop()
         self.external_timer.stop()
-        self.filter_timer.stop()
         for attr in ("note_watcher", "palette_watcher", "custom_theme_watcher"):
             watcher = getattr(self, attr, None)
             if watcher is None or watcher is _STOPPED_WATCHER:
@@ -2429,8 +2420,6 @@ class Studio(QObject):
     def _folder_slice_key(self, files):
         return (
             self.folder,
-            self.folder_filter,
-            bool(self._folder_searching),
             getattr(self, "_files_revision", 0),
             id(files),
             len(files),
@@ -2467,8 +2456,6 @@ class Studio(QObject):
             return cached[1]
         encoded = json.dumps({
             "folder": self.folder,
-            "folderFilter": self.folder_filter,
-            "folderSearching": bool(self._folder_searching),
             "files": files,
         })[1:-1]
         self._folder_slice_cache = (folder_key, encoded)
@@ -2482,31 +2469,15 @@ class Studio(QObject):
         self._outline_slice_cache = (outline_key, encoded)
         return encoded
 
-    def _cached_recent_slice_json(self, recent_tuple):
-        cached = getattr(self, "_recent_slice_cache", None)
-        if cached is not None and cached[0] == recent_tuple:
-            return cached[1]
-        encoded = json.dumps(list(recent_tuple))
-        self._recent_slice_cache = (recent_tuple, encoded)
-        return encoded
-
-    def _cached_pinned_slice_json(self, pinned_tuple):
-        cached = getattr(self, "_pinned_slice_cache", None)
-        if cached is not None and cached[0] == pinned_tuple:
-            return cached[1]
-        encoded = json.dumps(list(pinned_tuple))
-        self._pinned_slice_cache = (pinned_tuple, encoded)
-        return encoded
-
     def _tabs_slice_key(self):
         return tuple(
             (t["id"], t["name"], t["path"], self._is_dirty(t), bool(t.get("conflict")))
             for t in self.tabs
         )
 
-    def _cached_tabs_slice_json(self, tabs_key=None):
-        if tabs_key is None:
-            tabs_key = self._tabs_slice_key()
+    @Property(str, notify=tabsChanged)
+    def tabsSnapshot(self):
+        tabs_key = self._tabs_slice_key()
         cached = getattr(self, "_tabs_slice_cache", None)
         if cached is not None and cached[0] == tabs_key:
             return cached[1]
@@ -2517,23 +2488,9 @@ class Studio(QObject):
         self._tabs_slice_cache = (tabs_key, encoded)
         return encoded
 
-    @Property(str, notify=tabsChanged)
-    def tabsSnapshot(self):
-        return self._cached_tabs_slice_json()
-
     @Property(str, notify=activeTabChanged)
     def activeTabId(self):
         return self.active if self.tabs else ""
-
-    def _cached_colors_slice_json(self):
-        dark, palette = self._tokens()
-        token_key = getattr(self, "_token_key", None)
-        cached = getattr(self, "_colors_slice_cache", None)
-        if token_key is not None and cached is not None and cached[0] == token_key:
-            return dark, cached[1]
-        encoded = json.dumps(dict(palette))
-        self._colors_slice_cache = (token_key, encoded)
-        return dark, encoded
 
     @Property(str, notify=sidebarChanged)
     def sidebarSnapshot(self):
@@ -2551,16 +2508,8 @@ class Studio(QObject):
             return cached[1]
         folder_fragment = self._cached_folder_slice_json(folder_key, files)
         outline_json = self._cached_outline_slice_json(outline_key, outline)
-        recent_json = self._cached_recent_slice_json(recent_tuple)
-        pinned_json = self._cached_pinned_slice_json(pinned_tuple)
-        encoded = (
-            '{"active": ' + json.dumps(active_id)
-            + ", " + folder_fragment
-            + ', "outline": ' + outline_json
-            + ', "recent": ' + recent_json
-            + ', "pinned": ' + pinned_json
-            + "}"
-        )
+        metadata = json.dumps({"active": active_id, "recent": recent_tuple, "pinned": pinned_tuple})
+        encoded = metadata[:-1] + ", " + folder_fragment + ', "outline": ' + outline_json + "}"
         self._sidebar_snapshot_cache = (sidebar_key, encoded)
         return encoded
 
@@ -2568,14 +2517,8 @@ class Studio(QObject):
     def snapshot(self):
         tab = self._current()
         active_id = self.active if self.tabs else ""
-        outline = self._tab_outline(tab)
-        files = self.files
-        tabs_json = self._cached_tabs_slice_json()
-        folder_fragment = self._cached_folder_slice_json(self._folder_slice_key(files), files)
-        outline_json = self._cached_outline_slice_json(self._outline_slice_key(active_id, outline), outline)
-        recent_json = self._cached_recent_slice_json(tuple(self.recent))
-        dark, colors_json = self._cached_colors_slice_json()
-        head_fragment = json.dumps({
+        dark, colors = self._tokens()
+        return json.dumps({
             "active": active_id,
             "name": tab["name"],
             "portable": tab["portable"],
@@ -2592,16 +2535,8 @@ class Studio(QObject):
             "busy": self.busy > 0,
             "message": self.message,
             "messageRevision": getattr(self, "_message_revision", 0),
-        })[1:-1]
-        return (
-            '{"tabs": ' + tabs_json
-            + ", " + head_fragment
-            + ', "outline": ' + outline_json
-            + ", " + folder_fragment
-            + ', "recent": ' + recent_json
-            + ', "colors": ' + colors_json
-            + "}"
-        )
+            "colors": dict(colors),
+        })
 
     @Property("QVariantMap", notify=workspaceSearchChanged)
     def folderSearchState(self): return studio_workspace.folder_search_state(self)
@@ -3732,13 +3667,6 @@ class Studio(QObject):
 
     def _restore_workspace_folder(self, folder_path: str, expanded_paths: list[str] | None = None):
         studio_workspace.restore_workspace_folder(self, folder_path, expanded_paths, canonical_approved_dir_fn=_canonical_approved_directory, folder_ops_mod=folder_ops)
-    def _cancel_subfolder_search(self): studio_workspace.cancel_subfolder_search(self)
-    def _clear_folder_filter(self): studio_workspace.clear_folder_filter(self)
-    @Slot(str)
-    def setFolderFilter(self, query):
-        studio_workspace.set_folder_filter(self, query, folder_ops_mod=folder_ops, is_searchable_fn=is_searchable_note_name, scandir_fn=os.scandir, max_depth=MAX_FOLDER_DEPTH)
-    def _start_subfolder_search(self):
-        studio_workspace.start_subfolder_search(self, folder_ops_mod=folder_ops, is_searchable_fn=is_searchable_note_name, scandir_fn=os.scandir, max_depth=MAX_FOLDER_DEPTH)
     @Slot(str)
     def openFolder(self, value):
         studio_workspace.open_folder(self, value, raw_local_path_fn=_raw_local_path, canonical_approved_dir_fn=_canonical_approved_directory, folder_ops_mod=folder_ops)

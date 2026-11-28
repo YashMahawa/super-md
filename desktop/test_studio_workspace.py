@@ -1,7 +1,14 @@
 """Focused unit tests for extracted desktop/studio_workspace.py domain helpers and Studio facade."""
 from __future__ import annotations
 
-import ast, json, os, shutil, sys, tempfile, time, unittest
+import ast
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -17,7 +24,9 @@ from PySide6.QtQuickControls2 import QQuickStyle
 _DESKTOP_DIR = str(Path(__file__).resolve().parent)
 if _DESKTOP_DIR not in sys.path: sys.path.insert(0, _DESKTOP_DIR)
 
-import folder_ops, studio as studio_mod, studio_workspace
+import folder_ops
+import studio as studio_mod
+import studio_workspace
 from studio import Session, Studio
 from test_studio import QuietStudio
 
@@ -25,10 +34,8 @@ from test_studio import QuietStudio
 class WorkspaceQuietStudio(QuietStudio):
     def __init__(self, isolated: bool = False, session: Session | None = None):
         with patch("studio.shutil.which", return_value=None): super().__init__(isolated, session)
-
     def _preferences(self, notify: bool = True):
         if not self.retired and notify: self.session.changed.emit()
-
     def _recover(self):
         with self.session._rename_state_lock:
             self.session.workspace[self.window_id] = [{"path": t["path"], "id": t["id"]} for t in self.tabs if t["path"] or self._is_dirty(t)]
@@ -65,36 +72,29 @@ class StudioWorkspaceTest(unittest.TestCase):
         shutil.rmtree(cls.session.data, ignore_errors=True)
 
     def _drain_studio(self) -> None:
-        s = self.studio
-        s.pool.submit(lambda: None).result(timeout=5)
-        s._search_pool.submit(lambda: None).result(timeout=5)
-        self.session.writes.flush(timeout=5)
-        self.app.processEvents()
+        self.studio.pool.submit(lambda: None).result(timeout=5)
+        self.studio._search_pool.submit(lambda: None).result(timeout=5)
+        self.session.writes.flush(timeout=5); self.app.processEvents()
 
     def _reset_studio(self) -> None:
         s = self.studio
         s._cancel_folder_search(close=True)
         s._folder_search_query, s._folder_tree_scan_budget, s.flush_operation, s.message = "", None, None, ""
         s._folder_search_case_sensitive = s._folder_search_include_diagrams = s.ready = False
-        s.flush_timer.stop(); s.external_timer.stop(); s.filter_timer.stop(); s.recovery_timer.stop()
-        s.external_paths.clear()
-        with self.session._watch_suspension_lock:
-            self.session._watch_suspensions.clear()
+        s.flush_timer.stop(); s.external_timer.stop(); s.recovery_timer.stop(); s.external_paths.clear()
+        with self.session._watch_suspension_lock: self.session._watch_suspensions.clear()
         s.settings["hideNonNoteFolders"], s.settings["welcomed"] = True, False
         tab = s._note("Untitled.md")
         s.tabs, s.active, s._pending_seeded_find = [tab], tab["id"], None
         s.note_identities.clear(); s._agent_open_paths.clear(); s._agent_owned_files.clear()
         self.session.recent.clear(); self.session.pinned.clear()
-        s.closeFolder()
-        self._drain_studio()
+        s.closeFolder(); self._drain_studio()
 
     def setUp(self):
         self.root = Path(folder_ops.canonical_path_str(tempfile.mkdtemp(prefix="supermd-studio-workspace-")))
         self._reset_studio()
-
     def tearDown(self):
-        self._reset_studio()
-        shutil.rmtree(self.root, ignore_errors=True)
+        self._reset_studio(); shutil.rmtree(self.root, ignore_errors=True)
 
     def test_module_boundary_pure_leaf_imports_and_line_budget(self):
         src = Path(studio_workspace.__file__).read_text(encoding="utf-8")
@@ -170,32 +170,24 @@ class StudioWorkspaceTest(unittest.TestCase):
         self.studio.openFolder(str(vault))
         self.assertTrue(_wait_until(lambda: [e["name"] for e in self.studio.files] == ["03_NotesMd", "04_PortableSmd", "05_Nested"]))
         self.assertEqual({folder_ops.canonical_path_str(d) for d in self.studio.note_watcher.directories()}, {folder_ops.canonical_path_str(vault)})
-
         self.studio.setting("hideNonNoteFolders", "false")
         self.assertTrue(_wait_until(lambda: "00_Empty" in [e["name"] for e in self.studio.files]))
         self.studio.toggleDirectory(str(vault / "01_LegacyMarkdown"))
         self.assertTrue(_wait_until(lambda: "doc.markdown" in [e["name"] for e in self.studio.files]))
         self.studio.setting("hideNonNoteFolders", "true")
         self.assertTrue(_wait_until(lambda: [e["name"] for e in self.studio.files] == ["03_NotesMd", "04_PortableSmd", "05_Nested"]))
-
-        self.studio._folder_tree_scan_budget = 4
-        self.studio._load_tree()
+        self.studio._folder_tree_scan_budget = 4; self.studio._load_tree()
         self.assertTrue(_wait_until(lambda: [e["name"] for e in self.studio.files] == ["02_HeavyAssets", "03_NotesMd", "04_PortableSmd", "05_Nested"]))
         self.studio._folder_tree_scan_budget = None
-
         self.studio.createSubfolder(str(vault), "99_PinnedDrafts")
         self.assertTrue(_wait_until(lambda: "99_PinnedDrafts" in [e["name"] for e in self.studio.files]))
         self.studio.toggleDirectory(str(vault / "99_PinnedDrafts"))
         self.assertTrue(_wait_until(lambda: "99_PinnedDrafts" not in [e["name"] for e in self.studio.files]))
-
         qml_dir = (Path(studio_mod.__file__).parent / "qml").resolve()
         engine = QQmlEngine()
         engine.rootContext().setContextProperty("studio", self.studio)
         comp = QQmlComponent(engine)
-        comp.setData(
-            b"import QtQuick\nimport QtQuick.Controls\nApplicationWindow { id: window; visible: true; width: 300; height: 520; property var viewState: JSON.parse(studio.snapshot); property var sidebarState: JSON.parse(studio.sidebarSnapshot); property var shortcutLabels: JSON.parse(studio.shortcutLabels || '{}'); FolderSidebar { anchors.fill: parent; viewState: window.viewState; sidebarState: window.sidebarState; shortcutLabels: window.shortcutLabels } }\n",
-            QUrl.fromLocalFile(str(qml_dir / "workspace-selection-check.qml")),
-        )
+        comp.setData(b"import QtQuick\nimport QtQuick.Controls\nApplicationWindow { id: window; visible: true; width: 300; height: 520; property var viewState: JSON.parse(studio.snapshot); property var sidebarState: JSON.parse(studio.sidebarSnapshot); property var shortcutLabels: JSON.parse(studio.shortcutLabels || '{}'); FolderSidebar { anchors.fill: parent; viewState: window.viewState; sidebarState: window.sidebarState; shortcutLabels: window.shortcutLabels } }\n", QUrl.fromLocalFile(str(qml_dir / "workspace-selection-check.qml")))
         win = comp.create()
         self.assertIsNotNone(win, str(comp.errors()))
         try:
@@ -230,52 +222,44 @@ class StudioWorkspaceTest(unittest.TestCase):
         finally:
             self.studio.folderPickerRequested.disconnect(on_picker)
 
-    def test_subfolder_filter_matches_ancestors_discards_stale_generations_and_restores_tree(self):
-        vault = self.root / "course_notes"
-        (vault / "Physics" / "Optics").mkdir(parents=True); (vault / "History").mkdir()
-        (vault / "Overview.md").write_text("# Overview\n", encoding="utf-8")
-        (vault / "Physics" / "Optics" / "Fresnel Diffraction.md").write_text("# Fresnel\n", encoding="utf-8")
-        (vault / "History" / "Archive.md").write_text("# Archive\n", encoding="utf-8")
-
-        self.studio.openFolder(str(vault))
-        self.assertTrue(_wait_until(lambda: len(self.studio.files) == 3))
-        self.studio.toggleDirectory(str(vault / "History"))
-        self.assertTrue(_wait_until(lambda: any(e["name"] == "Archive.md" for e in self.studio.files)))
-
+    def test_open_and_close_folder_reset_active_workspace_search_and_discard_stale_trees(self):
+        vault_a, vault_b = self.root / "vault_a", self.root / "vault_b"
+        vault_a.mkdir(); vault_b.mkdir()
+        (vault_a / "Alpha.md").write_text("Hamiltonian\n", encoding="utf-8")
+        (vault_b / "Beta.md").write_text("Hamiltonian\n", encoding="utf-8")
+        self.studio.openFolder(str(vault_a))
+        self.assertTrue(_wait_until(lambda: [e["name"] for e in self.studio.files] == ["Alpha.md"]))
+        self.studio.updateFolderSearch("Hamiltonian")
+        self.assertTrue(_wait_until(lambda: not self.studio.folderSearchState["scanning"]))
+        self.assertEqual([m["name"] for m in self.studio.folderSearchState["matches"]], ["Alpha.md"])
+        self.studio.openFolder(str(vault_a))
+        self.assertTrue(self.studio.folderSearchState["open"])
         submitted: list[tuple] = []
         with patch.object(self.studio, "_submit", side_effect=lambda action, done, *args: submitted.append((action, done, args))):
-            self.studio.setFolderFilter("FRESNEL")
-            self.assertTrue(self.studio._folder_searching and self.studio.filter_timer.isActive())
-            self.studio._start_subfolder_search()
-            stale_action, stale_done, stale_args = submitted.pop()
-            self.assertEqual(stale_args, (False, self.studio._search_pool))
+            self.studio.openFolder(str(vault_b))
+            self.assertEqual((self.studio.folderSearchState["open"], self.studio.folderSearchState["matches"]), (False, []))
+            stale_action, stale_done, _ = submitted.pop()
             stale_result = stale_action()
-
-            self.studio.setFolderFilter("overview")
-            self.studio._start_subfolder_search()
+            (vault_b / "Gamma.md").write_text("# Gamma\n", encoding="utf-8")
+            self.studio._load_tree()
             fresh_action, fresh_done, _ = submitted.pop()
-
             stale_done(stale_result, None)
-            self.assertNotEqual([e["name"] for e in self.studio.files], ["Physics", "Optics", "Fresnel Diffraction.md"])
+            self.assertEqual([e["name"] for e in self.studio.files], ["Alpha.md"])
             fresh_done(fresh_action(), None)
-            self.assertFalse(self.studio._folder_searching)
-            self.assertEqual([e["name"] for e in self.studio.files], ["Overview.md"])
-
-        self.studio.setFolderFilter("fresnel")
-        self.assertTrue(_wait_until(lambda: not self.studio.filter_timer.isActive() and not self.studio._folder_searching and [e["name"] for e in self.studio.files] == ["Physics", "Optics", "Fresnel Diffraction.md"]))
-        self.studio.setFolderFilter("   ")
-        self.assertTrue(_wait_until(lambda: [e["name"] for e in self.studio.files] == ["History", "Archive.md", "Physics", "Overview.md"]))
+            self.assertEqual([e["name"] for e in self.studio.files], ["Beta.md", "Gamma.md"])
+        self.studio.prepareFolderSearch("Ham", True, False)
+        self.assertTrue(self.studio.folderSearchState["open"] and self.studio.folderSearchState["pending"])
+        self.studio.closeFolder()
+        self.assertEqual((self.studio.folderSearchState["open"], self.studio.folderSearchState["pending"], self.studio.folderSearchState["hasFolder"]), (False, False, False))
 
     def test_workspace_search_lifecycle_batches_generation_guard_and_match_flush(self):
         note = self.root / "study.md"
         note.write_text("# Study\n\nHamiltonian operator on line 3.\n", encoding="utf-8")
         self.studio.openFolder(str(self.root))
         self.assertTrue(_wait_until(lambda: len(self.studio.files) == 1))
-        self.studio.ready = True
-        self.studio.openFolderSearch()
+        self.studio.ready = True; self.studio.openFolderSearch()
         self.assertEqual(self.studio.flush_operation["action"], "sync_for_search")
         self.assertTrue(self.studio.folderSearchState["open"] and self.studio.folderSearchState["hasFolder"])
-
         captured_calls: list[tuple] = []
         with patch("studio.stream_text_search", side_effect=lambda *a, **kw: captured_calls.append((a, kw))):
             self.studio.prepareFolderSearch("Ham", True, False)
@@ -292,56 +276,40 @@ class StudioWorkspaceTest(unittest.TestCase):
             self.studio._on_workspace_search_batch(gen, [{"name": "study.md", "line": 3}], 1, False, False)
             self.studio._on_workspace_search_batch(gen, [{"name": "study.md", "line": 7}], 2, True, True)
             state = self.studio.folderSearchState
-            self.assertEqual([m["line"] for m in state["matches"]], [3, 7])
-            self.assertEqual((state["scannedFiles"], state["truncated"], state["scanning"]), (2, True, True))
-
+            self.assertEqual(([m["line"] for m in state["matches"]], state["scannedFiles"], state["truncated"], state["scanning"]), ([3, 7], 2, True, True))
         self.studio.cancelWorkspaceSearch()
-        self.assertFalse(self.studio.folderSearchState["open"])
-        self.assertEqual((self.studio.folderSearchState["matches"], self.studio.flush_operation), ([], None))
+        self.assertEqual((self.studio.folderSearchState["open"], self.studio.folderSearchState["matches"], self.studio.flush_operation), (False, [], None))
         self.studio.openFolderSearch()
         self.studio.openFolderSearchMatch("tab-42", str(note), "Hamiltonian", True, 10, 21, "Hamiltonian")
-        self.assertFalse(self.studio.folderSearchState["open"])
-        self.assertEqual(self.studio.flush_operation["action"], "open_search_match")
+        self.assertEqual((self.studio.folderSearchState["open"], self.studio.flush_operation["action"]), (False, "open_search_match"))
         self.assertEqual(json.loads(self.studio.flush_operation["target"]), {"tabId": "tab-42", "path": str(note), "query": "Hamiltonian", "caseSensitive": True, "sourceStart": 10, "sourceEnd": 21, "matchText": "Hamiltonian"})
 
     def test_unbound_simplenamespace_proxies_and_local_path_monkeypatch(self):
         dir_a, dir_b = self.root / "win_a", self.root / "win_b"
         (dir_a / "sub").mkdir(parents=True); (dir_a / "empty_sub").mkdir(); dir_b.mkdir()
-        (dir_a / "note_a.md").write_text("# A\n", encoding="utf-8")
-        (dir_a / "sub" / "nested.txt").write_text("Nested\n", encoding="utf-8")
-
+        (dir_a / "note_a.md").write_text("# A\n", encoding="utf-8"); (dir_a / "sub" / "nested.txt").write_text("Nested\n", encoding="utf-8")
         refreshed: list[str] = []
         win_a = SimpleNamespace(folder=folder_ops.canonical_path_str(dir_a), retired=False, _load_tree=lambda: refreshed.append("a"))
         win_b = SimpleNamespace(folder=folder_ops.canonical_path_str(dir_b), retired=False, _load_tree=lambda: refreshed.append("b"))
         win_r = SimpleNamespace(folder=folder_ops.canonical_path_str(dir_a), retired=True, _load_tree=lambda: refreshed.append("r"))
         owner = SimpleNamespace(session=SimpleNamespace(windows={"a": win_a, "b": win_b, "r": win_r}))
-        self.assertTrue(Studio._is_within_open_folder(win_a, dir_a / "sub" / "doc.md"))
-        self.assertFalse(Studio._is_within_open_folder(win_a, dir_b / "other.md"))
+        self.assertEqual((Studio._is_within_open_folder(win_a, dir_a / "sub" / "doc.md"), Studio._is_within_open_folder(win_a, dir_b / "other.md")), (True, False))
         Studio._refresh_open_folder_trees(owner, dir_a / "sub" / "doc.md")
         self.assertEqual(refreshed, ["a"])
         self.session.windows["proxy_b"] = win_b
         try:
-            self.studio._refresh_open_folder_trees(dir_b / "doc.md")
-            self.assertEqual(refreshed, ["a", "b"])
+            self.studio._refresh_open_folder_trees(dir_b / "doc.md"); self.assertEqual(refreshed, ["a", "b"])
         finally:
             self.session.windows.pop("proxy_b", None)
-
         flushed: list[tuple[str, str]] = []
-        standalone = SimpleNamespace(
-            folder="", files=[], expanded=set(), folder_filter="", _folder_searching=False, _search_generation=0, _search_cancel=None, filter_timer=None,
-            settings={}, session=SimpleNamespace(), _folder_search_open=True, _folder_search_scanning=False, _folder_search_matches=[],
-            _folder_search_scanned_files=0, _folder_search_truncated=False, _folder_search_tabs_sig=None, _folder_search_cancel=None, _folder_search_generation=0,
-            workspaceSearchChanged=SimpleNamespace(emit=lambda: None), _flush=lambda action, target="": flushed.append((action, target)),
-        )
+        standalone = SimpleNamespace(folder="", files=[], expanded=set(), settings={}, session=SimpleNamespace(), _folder_search_open=True, _folder_search_scanning=False, _folder_search_matches=[], _folder_search_scanned_files=0, _folder_search_truncated=False, _folder_search_tabs_sig=None, _folder_search_cancel=None, _folder_search_generation=0, workspaceSearchChanged=SimpleNamespace(emit=lambda: None), _flush=lambda action, target="": flushed.append((action, target)))
         with patch("studio._raw_local_path", side_effect=lambda _raw: str(dir_a)) as spy_raw:
-            Studio.openFolder(standalone, "custom://redirected-folder")
-            spy_raw.assert_called_once_with("custom://redirected-folder")
-        self.assertEqual(standalone.folder, str(studio_mod._canonical_approved_directory(dir_a)))
-        self.assertEqual([e["name"] for e in standalone.files], ["sub", "note_a.md"])
-        Studio.openFolderSearchMatch(standalone, "t1", str(dir_a / "note_a.md"), "A", True, 2, 3, "A")
+            Studio.openFolder(standalone, "custom://redirected-folder"); spy_raw.assert_called_once_with("custom://redirected-folder")
+        self.assertEqual((standalone._folder_search_open, standalone.folder, [e["name"] for e in standalone.files]), (False, str(studio_mod._canonical_approved_directory(dir_a)), ["sub", "note_a.md"]))
+        standalone._folder_search_open = True; Studio.openFolderSearchMatch(standalone, "t1", str(dir_a / "note_a.md"), "A", True, 2, 3, "A")
         self.assertEqual(json.loads(flushed[-1][1])["sourceStart"], 2)
-        Studio.closeFolder(standalone)
-        self.assertEqual((standalone.folder, standalone.files), ("", []))
+        standalone._folder_search_open = True; Studio.closeFolder(standalone)
+        self.assertEqual((standalone.folder, standalone.files, standalone._folder_search_open), ("", [], False))
         studio_workspace.open_folder(standalone, QUrl.fromLocalFile(str(dir_a)).toString())
         self.assertEqual([e["name"] for e in standalone.files], ["sub", "note_a.md"])
 
