@@ -24,6 +24,9 @@ interface ParsedCommand {
   raw: string;
 }
 
+const REFERENCE_COMMANDS = new Set<ParsedCommand["kind"]>(["eqref", "ref"]);
+const DISPLAY_COMMANDS = new Set<ParsedCommand["kind"]>(["tag", "label"]);
+
 const SKIP_PHRASING_CONTAINERS = new Set([
   "code",
   "inlineCode",
@@ -355,7 +358,7 @@ export function extractDisplayEquationMetadata(tex: string): {
   labels: string[];
   katexTex: string;
 } {
-  const commands = scanLatexCommands(tex, new Set(["tag", "label"]), true);
+  const commands = scanLatexCommands(tex, DISPLAY_COMMANDS, true);
   if (!commands.length) {
     return { tag: null, labels: [], katexTex: tex };
   }
@@ -433,7 +436,7 @@ export function resolveMathReferencesForKatex(
   tex: string,
   equations: ReadonlyMap<string, EquationTarget>,
 ): { tex: string; changed: boolean } {
-  const commands = scanLatexCommands(tex, new Set(["eqref", "ref"]), true);
+  const commands = scanLatexCommands(tex, REFERENCE_COMMANDS, true);
   if (!commands.length) return { tex, changed: false };
   let out = "";
   let last = 0;
@@ -471,9 +474,14 @@ export function remarkEquationReferences() {
     }
     const equations = new Map<string, EquationTarget>();
     const nodeLabels = new WeakMap<object, { originalTex: string; katexTex: string; anchorIds: string[] }>();
+    const candidates: any[] = [];
+    let hasProseCommands = false;
 
     visit(tree as never, (node: any) => {
+      if (node.type === "inlineMath" || (node.type === "link" && typeof node.url === "string" && node.url.startsWith("#"))) candidates.push(node);
+      if (node.type === "text" && typeof node.value === "string" && node.value.includes("\\")) hasProseCommands = true;
       if (node.type !== "math" && !isMathCodeBlock(node)) return;
+      candidates.push(node);
       const originalTex = String(node.value || "");
       const meta = extractDisplayEquationMetadata(originalTex);
       const anchorIds: string[] = [];
@@ -489,9 +497,7 @@ export function remarkEquationReferences() {
       }
     });
 
-    const refCommands = new Set<ParsedCommand["kind"]>(["eqref", "ref"]);
-
-    visit(tree as never, (node: any) => {
+    candidates.forEach((node) => {
       if (node.type === "math" || isMathCodeBlock(node)) {
         const stored = nodeLabels.get(node);
         const originalTex = stored ? stored.originalTex : String(node.value || "");
@@ -589,7 +595,7 @@ export function remarkEquationReferences() {
       const nextChildren: any[] = [];
       for (const child of parent.children) {
         if (child?.type === "text" && typeof child.value === "string" && child.value.includes("\\")) {
-          const matches = scanLatexCommands(child.value, refCommands, false);
+          const matches = scanLatexCommands(child.value, REFERENCE_COMMANDS, false);
           if (matches.length > 0) {
             modified = true;
             let cursor = 0;
@@ -655,6 +661,6 @@ export function remarkEquationReferences() {
       }
     };
 
-    rewritePhrasing(tree, false);
+    if (hasProseCommands) rewritePhrasing(tree, false);
   };
 }

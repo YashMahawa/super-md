@@ -23,9 +23,11 @@ import { MaterialButton, MaterialIconButton, MaterialSelect, MaterialSlider, Mat
 import { useDocumentAnalysis } from "./documentAnalysisWorker";
 import type { OutlineEntry } from "./documentAnalysis";
 import { applyAlignedTaskToggle } from "./revisionEdit";
-import { cancelHeadingNavigation, navigateToHeading } from "./documentNavigation";
+import { cancelHeadingNavigation, navigateToHeading, readingKeyboardScrollDelta } from "./documentNavigation";
 import { markScrollInput, scrollInputVersion } from "./scrollAnchor";
+import { rememberWindowedScrollSource } from "./windowedSearch";
 import { isTypewriterShortcutEvent, setTypewriterScroll, toggleTypewriterScroll, useTypewriterScroll } from "./typewriterScroll";
+import { applyHistoryEdit, replayHistory, trimHistoryCache, tryLiveTextareaHistory, type LiveHistoryEditMeta, type NoteHistory } from "./noteHistory";
 import { captureSharedAnchor, clearProgrammaticAnchorScroll, detectSplitPaneFromTarget, isProgrammaticAnchorScroll, primeEditorAnchor, type SharedSourceAnchor, type SplitAnchorPane } from "./sourceAnchor";
 import { settleSharedSourceAnchor } from "./useSharedSourceAnchor";
 
@@ -165,6 +167,67 @@ export default function App() {
   const exactReady = view === "editor" || exactAnalysis?.source === content;
   const activeScrollRestoreRef = useRef<(() => void) | null>(null);
   const pendingHeadingRef = useRef<{ tabId: string; view: ViewMode; headingId: string; offset: number; input: number } | null>(null);
+  const histories = useRef(new Map<string, NoteHistory>());
+  const replayingHistory = useRef(false);
+  const [historyReplayToken, setHistoryReplayToken] = useState(0);
+  const recordTabHistory = useCallback((tabId: string, before: string, after: string, meta?: LiveHistoryEditMeta) => {
+    if (replayingHistory.current || before === after) return;
+    const history = histories.current.get(tabId) ?? { undo: [], redo: [], last: 0 };
+    applyHistoryEdit(history, before, after, Date.now(), meta);
+    histories.current.delete(tabId);
+    histories.current.set(tabId, history);
+    trimHistoryCache(histories.current, tabId);
+  }, []);
+  const commitTabEdit = useCallback((tabId: string, nextContent: string, meta?: LiveHistoryEditMeta) => {
+    let recorded = false;
+    setDocuments((current) => {
+      const target = current.tabs.find((tab) => tab.id === tabId);
+      if (!target || target.content === nextContent) return current;
+      if (!recorded) {
+        recorded = true;
+        recordTabHistory(tabId, target.content, nextContent, meta);
+      }
+      return editTab(current, tabId, nextContent);
+    });
+  }, [recordTabHistory]);
+  const handleWorkspaceHistory = useCallback((direction: "undo" | "redo") => {
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLTextAreaElement && activeEl.closest(".live-active-block")) {
+      if (tryLiveTextareaHistory(direction)) return true;
+    }
+    const current = documentsRef.current;
+    const tab = current.tabs.find((item) => item.id === current.activeId) ?? current.tabs[0];
+    if (!tab) return false;
+    const history = histories.current.get(tab.id);
+    const next = history ? replayHistory(history, tab.content, direction) : undefined;
+    if (next === undefined) return false;
+    if (history) {
+      histories.current.delete(tab.id);
+      histories.current.set(tab.id, history);
+      trimHistoryCache(histories.current, tab.id);
+    }
+    replayingHistory.current = true;
+    try {
+      setHistoryReplayToken((n) => n + 1);
+      setDocuments((ws) => editTab(ws, tab.id, next));
+    } finally {
+      replayingHistory.current = false;
+    }
+    return true;
+  }, []);
+  useEffect(() => {
+    const history = histories.current.get(activeTab.id);
+    if (history) history.last = 0;
+  }, [activeTab.id, view]);
+  useEffect(() => {
+    const onBoundary = () => {
+      const current = documentsRef.current;
+      const entry = histories.current.get(current.activeId);
+      if (entry) entry.last = 0;
+    };
+    window.addEventListener("supermd-history-boundary", onBoundary);
+    return () => window.removeEventListener("supermd-history-boundary", onBoundary);
+  }, []);
   const [focusMode, setFocusMode] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -400,9 +463,33 @@ export default function App() {
       (target instanceof Element && !!target.closest(".workspace")) ||
       (typeof x === "number" && typeof y === "number" && !!document.elementFromPoint(x, y)?.closest(".workspace"));
     const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const readingRoot = target?.closest<HTMLElement>(".reading-scroll") ?? null;
+      cancelHeadingNavigation(readingRoot);
+      if (!event.ctrlKey && !event.metaKey) {
+        if (readingRoot && !target?.closest("textarea,input,.interactive-chart,.note-image,[data-independent-zoom]")) {
+          rememberWindowedScrollSource(
+            readingRoot,
+            event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? readingRoot.clientHeight : 1),
+          );
+        }
+        return;
+      }
       event.preventDefault();
       if (inWorkspace(event.target, event.clientX, event.clientY)) setZoom((current) => current * Math.exp(-event.deltaY * .0016));
+    };
+    const onScrollKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const readingRoot =
+        target?.closest<HTMLElement>(".reading-scroll") ||
+        (!target || target === document.body || target === document.documentElement
+          ? workspaceRef.current?.querySelector<HTMLElement>(".reading-scroll") ?? null
+          : null);
+      if (!readingRoot) return;
+      const delta = readingKeyboardScrollDelta(event, readingRoot);
+      if (delta === null) return;
+      cancelHeadingNavigation(readingRoot);
+      rememberWindowedScrollSource(readingRoot, delta);
     };
     const onGestureStart = (event: Event) => {
       event.preventDefault();
@@ -429,6 +516,7 @@ export default function App() {
     };
     const onTouchEnd = (event: TouchEvent) => { if (event.touches.length < 2) gestureInWorkspace.current = false; };
     document.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    document.addEventListener("keydown", onScrollKey);
     document.addEventListener("gesturestart", onGestureStart, { passive: false, capture: true });
     document.addEventListener("gesturechange", onGestureChange, { passive: false, capture: true });
     document.addEventListener("gestureend", onGestureEnd, { passive: false, capture: true });
@@ -437,6 +525,7 @@ export default function App() {
     document.addEventListener("touchend", onTouchEnd, { passive: true, capture: true });
     return () => {
       document.removeEventListener("wheel", onWheel, true);
+      document.removeEventListener("keydown", onScrollKey);
       document.removeEventListener("gesturestart", onGestureStart, true);
       document.removeEventListener("gesturechange", onGestureChange, true);
       document.removeEventListener("gestureend", onGestureEnd, true);
@@ -469,15 +558,22 @@ export default function App() {
   const newDocument = useCallback(() => { snapshotActiveTabAnchor(); pendingTransitionAnchor.current = null; splitPaneRef.current = null; setDocuments((current) => addTab(current)); }, [snapshotActiveTabAnchor]);
   const insertMedia = useCallback((text: string, point?: InsertionPoint) => {
     const targetId = documentsRef.current.activeId;
+    let recorded = false;
     setDocuments((current) => {
       if (current.activeId !== targetId) return current;
       const tab = current.tabs.find((t) => t.id === targetId);
       if (!tab) return current;
       const from = Math.max(0, Math.min(point?.from ?? tab.content.length, tab.content.length));
       const to = Math.max(from, Math.min(point?.to ?? from, tab.content.length));
-      return editTab(current, tab.id, tab.content.slice(0, from) + text + tab.content.slice(to));
+      const nextContent = tab.content.slice(0, from) + text + tab.content.slice(to);
+      if (nextContent === tab.content) return current;
+      if (!recorded) {
+        recorded = true;
+        recordTabHistory(tab.id, tab.content, nextContent, { isolateHistory: true });
+      }
+      return editTab(current, tab.id, nextContent);
     });
-  }, []);
+  }, [recordTabHistory]);
   const open = useCallback(async () => {
     if (openingRef.current) return;
     openingRef.current = true;
@@ -598,6 +694,18 @@ export default function App() {
           return { ...current, activeId: current.tabs[next].id };
         });
       }
+      if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && !event.altKey && (view === "reader" || view === "live")) {
+        const lower = event.key.toLowerCase();
+        if ((lower === "z" || (lower === "y" && !event.shiftKey)) && !document.querySelector(".image-viewer,.reading-search,.media-dialog,.sheet")) {
+          const target = event.target;
+          const nonLiveField = (target instanceof HTMLTextAreaElement && !target.closest(".live-active-block")) || (target instanceof HTMLInputElement && !/^(?:checkbox|radio|range|button|submit|reset|file|color|image|hidden)$/i.test(target.type));
+          if (!nonLiveField) {
+            event.preventDefault();
+            handleWorkspaceHistory(lower === "y" || event.shiftKey ? "redo" : "undo");
+            return;
+          }
+        }
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && (view === "reader" || view === "live")) {
         event.preventDefault();
         setSearching(true);
@@ -618,7 +726,7 @@ export default function App() {
       window.removeEventListener("keydown", handler);
       window.removeEventListener("supermd-find", openFind);
     };
-  }, [newDocument, open, openNewWindow, save, setZoom, snapshotActiveTabAnchor, toggleFullscreen, zoomBy, chooseFolder, view]);
+  }, [newDocument, open, openNewWindow, save, setZoom, snapshotActiveTabAnchor, toggleFullscreen, zoomBy, chooseFolder, view, handleWorkspaceHistory]);
 
   useEffect(() => {
     let frame = 0;
@@ -834,9 +942,9 @@ export default function App() {
     if (!tab) return false;
     const aligned = applyAlignedTaskToggle(baseSource, tab.content, offset, checked);
     if (!aligned) return false;
-    setDocuments((current) => editTab(current, tab.id, aligned.content));
+    commitTabEdit(tab.id, aligned.content, { isolateHistory: true });
     return true;
-  }, []);
+  }, [commitTabEdit]);
 
   const title = tabTitle(activeTab);
   const location = useMemo(() => path ? path.split(/[\\/]/).slice(0, -1).join("/") : "New document", [path]);
@@ -915,11 +1023,11 @@ export default function App() {
       <div className="work-area" style={{ "--folder-width": `${folderWidth}px` } as React.CSSProperties}>
       {folderVisible && !fullscreen && <><FolderPanel root={folderRoot} activePath={path} outline={outline} onHeading={navigateOutlineHeading} onChoose={chooseFolder} onHide={() => setFolderVisible(false)} onOpen={openFolderFile} /><div className="folder-resizer" role="separator" aria-label="Resize folder sidebar" aria-orientation="vertical" tabIndex={0} onPointerDown={(e) => { folderDrag.current = true; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={(e) => { if (folderDrag.current) setFolderWidth(Math.max(180, Math.min(420, e.clientX))); }} onPointerUp={() => { folderDrag.current = false; }} onLostPointerCapture={() => { folderDrag.current = false; }} onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setFolderWidth((w) => Math.max(180, Math.min(420, w + (e.key === "ArrowRight" ? 10 : -10)))); } }} /></>}
       <main className="workspace" ref={workspaceRef} data-resizing={resizing} style={{ "--split-left": `${splitPercent}fr`, "--split-right": `${100 - splitPercent}fr`, "--workspace-scale": workspaceZoom / 100 } as React.CSSProperties}>
-        {searching && (view === "reader" || view === "live") && <ReadingSearch content={content} renderedRevision={pinnedAnalysis?.source ?? null} close={() => setSearching(false)} onChange={view === "reader" ? undefined : (value) => setDocuments((current) => editTab(current, activeTab.id, value))} />}
-        {(view === "editor" || view === "split") && <motion.section layout={false} initial={false} transition={motionEnabled && !resizing ? spring.surface : { duration: 0 }} className="editor-pane" aria-label="Markdown source"><div className="pane-head"><span><PencilSimpleIcon size={15} /> Markdown</span>{view === "editor" ? <span className="zoom-controls" aria-label="Workspace zoom"><button onClick={() => zoomBy(-10)} aria-label="Zoom out"><MinusIcon size={14} /></button><ZoomInput value={workspaceZoom} onChange={setZoom} /><button onClick={() => zoomBy(10)} aria-label="Zoom in"><PlusIcon size={14} /></button></span> : <small>{lineCount} lines</small>}</div><Editor key={activeTab.id} sessionId={activeTab.id} value={content} onChange={(value) => setDocuments((current) => editTab(current, activeTab.id, value))} dark={dark} focusMode={focusMode} spellCheck={spellCheck} grammarCheck={grammarCheck} typewriterScroll={typewriterScroll} onTypewriterChange={setTypewriterScroll} /></motion.section>}
+        {searching && (view === "reader" || view === "live") && <ReadingSearch content={content} renderedRevision={pinnedAnalysis?.source ?? null} close={() => setSearching(false)} onChange={view === "reader" ? undefined : (value) => commitTabEdit(activeTab.id, value, { isolateHistory: true })} />}
+        {(view === "editor" || view === "split") && <motion.section layout={false} initial={false} transition={motionEnabled && !resizing ? spring.surface : { duration: 0 }} className="editor-pane" aria-label="Markdown source"><div className="pane-head"><span><PencilSimpleIcon size={15} /> Markdown</span>{view === "editor" ? <span className="zoom-controls" aria-label="Workspace zoom"><button onClick={() => zoomBy(-10)} aria-label="Zoom out"><MinusIcon size={14} /></button><ZoomInput value={workspaceZoom} onChange={setZoom} /><button onClick={() => zoomBy(10)} aria-label="Zoom in"><PlusIcon size={14} /></button></span> : <small>{lineCount} lines</small>}</div><Editor key={activeTab.id} sessionId={activeTab.id} value={content} onChange={(value) => commitTabEdit(activeTab.id, value)} dark={dark} focusMode={focusMode} spellCheck={spellCheck} grammarCheck={grammarCheck} typewriterScroll={typewriterScroll} onTypewriterChange={setTypewriterScroll} /></motion.section>}
         {view === "split" && <div className="pane-resizer" role="separator" aria-label="Resize editor and preview" aria-orientation="vertical" aria-valuemin={25} aria-valuemax={75} aria-valuenow={splitPercent} tabIndex={0} onPointerDown={onResizePointerDown} onPointerMove={onResizePointerMove} onPointerUp={onResizePointerUp} onLostPointerCapture={() => setResizing(false)} onDoubleClick={() => setSplitPercent(50)} onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setSplitPercent((current) => Math.max(25, Math.min(75, current + (event.key === "ArrowRight" ? 5 : -5)))); } }}><span /></div>}
-        {(view === "reader" || view === "split") && <motion.section layout={false} initial={false} transition={motionEnabled && !resizing ? spring.surface : { duration: 0 }} className="preview-pane" aria-label="Reading preview"><div className="pane-head"><span><BookOpenIcon size={15} /> Preview</span><div className="preview-tools"><small>{wordCount} words</small><span className="zoom-controls" aria-label="Workspace zoom"><button onClick={() => zoomBy(-10)} title="Zoom out · Ctrl+-" aria-label="Zoom out"><MinusIcon size={14} /></button><ZoomInput value={workspaceZoom} onChange={setZoom} /><button onClick={() => zoomBy(10)} title="Zoom in · Ctrl++" aria-label="Zoom in"><PlusIcon size={14} /></button></span></div></div><div className="reading-scroll" ref={readingScrollRef}>{pinnedAnalysis ? <div className="preview-page" style={{ width: previewLayoutWidth(previewViewportWidth, readerWidth, workspaceZoom), zoom: workspaceZoom / 100 }}><MarkdownPreview noteId={activeTab.id} markdown={pinnedAnalysis.source} onChange={(value) => setDocuments((current) => editTab(current, activeTab.id, value))} onToggleTask={togglePreviewTask} sourceAnalysis={pinnedAnalysis} documentPath={path} python={python} dark={dark} trustedImageHosts={trustedImageHosts} approvedImageUrls={activeApprovedImageUrls} onTrustImageHost={trustImageHost} onApproveImageUrl={approveImageUrl} onRemoteImageLoaded={recordRemoteImageLoaded} /></div> : <div className="reader-loading" role="status"><span className="expressive-loading-shape" aria-hidden="true"/>Preparing preview</div>}</div></motion.section>}
-        {view === "live" && <motion.section layout={false} initial={false} transition={motionEnabled ? spring.surface : { duration: 0 }} className="live-pane" aria-label="Live Markdown"><div className="pane-head"><span><SparkleIcon size={15} /> Live preview</span><span className="preview-tools"><small>Click content to edit</small><ZoomInput value={workspaceZoom} onChange={setZoom} /></span></div><div className="reading-scroll" ref={readingScrollRef}>{pinnedAnalysis ? <LiveEditor key={activeTab.id} sessionId={activeTab.id} noteId={activeTab.id} markdown={content} sourceAnalysis={pinnedAnalysis} onChange={(value) => setDocuments((current) => editTab(current, activeTab.id, value))} documentPath={path} python={python} dark={dark} trustedImageHosts={trustedImageHosts} approvedImageUrls={activeApprovedImageUrls} onTrustImageHost={trustImageHost} onApproveImageUrl={approveImageUrl} onRemoteImageLoaded={recordRemoteImageLoaded} spellCheck={spellCheck} grammarCheck={grammarCheck} typewriterScroll={typewriterScroll} /> : <div className="reader-loading" role="status"><span className="expressive-loading-shape" aria-hidden="true"/>Preparing preview</div>}</div></motion.section>}
+        {(view === "reader" || view === "split") && <motion.section layout={false} initial={false} transition={motionEnabled && !resizing ? spring.surface : { duration: 0 }} className="preview-pane" aria-label="Reading preview"><div className="pane-head"><span><BookOpenIcon size={15} /> Preview</span><div className="preview-tools"><small>{wordCount} words</small><span className="zoom-controls" aria-label="Workspace zoom"><button onClick={() => zoomBy(-10)} title="Zoom out · Ctrl+-" aria-label="Zoom out"><MinusIcon size={14} /></button><ZoomInput value={workspaceZoom} onChange={setZoom} /><button onClick={() => zoomBy(10)} title="Zoom in · Ctrl++" aria-label="Zoom in"><PlusIcon size={14} /></button></span></div></div><div className="reading-scroll" ref={readingScrollRef}>{pinnedAnalysis ? <div className="preview-page" style={{ width: previewLayoutWidth(previewViewportWidth, readerWidth, workspaceZoom), zoom: workspaceZoom / 100 }}><MarkdownPreview noteId={activeTab.id} markdown={pinnedAnalysis.source} onChange={(value) => commitTabEdit(activeTab.id, value, { isolateHistory: true })} onToggleTask={togglePreviewTask} sourceAnalysis={pinnedAnalysis} documentPath={path} python={python} dark={dark} trustedImageHosts={trustedImageHosts} approvedImageUrls={activeApprovedImageUrls} onTrustImageHost={trustImageHost} onApproveImageUrl={approveImageUrl} onRemoteImageLoaded={recordRemoteImageLoaded} /></div> : <div className="reader-loading" role="status"><span className="expressive-loading-shape" aria-hidden="true"/>Preparing preview</div>}</div></motion.section>}
+        {view === "live" && <motion.section layout={false} initial={false} transition={motionEnabled ? spring.surface : { duration: 0 }} className="live-pane" aria-label="Live Markdown"><div className="pane-head"><span><SparkleIcon size={15} /> Live preview</span><span className="preview-tools"><small>Click content to edit</small><ZoomInput value={workspaceZoom} onChange={setZoom} /></span></div><div className="reading-scroll" ref={readingScrollRef}>{pinnedAnalysis ? <LiveEditor key={activeTab.id} sessionId={activeTab.id} noteId={activeTab.id} markdown={content} sourceAnalysis={pinnedAnalysis} onChange={(value, meta) => commitTabEdit(activeTab.id, value, meta)} onHistory={handleWorkspaceHistory} historyReplayToken={historyReplayToken} documentPath={path} python={python} dark={dark} trustedImageHosts={trustedImageHosts} approvedImageUrls={activeApprovedImageUrls} onTrustImageHost={trustImageHost} onApproveImageUrl={approveImageUrl} onRemoteImageLoaded={recordRemoteImageLoaded} spellCheck={spellCheck} grammarCheck={grammarCheck} typewriterScroll={typewriterScroll} /> : <div className="reader-loading" role="status"><span className="expressive-loading-shape" aria-hidden="true"/>Preparing preview</div>}</div></motion.section>}
       </main></div>
       <AnimatePresence>{notice && <motion.div key="notice" className="snackbar" initial={motionEnabled ? { opacity: 0, y: 18, x: "-50%", scale: .94 } : false} animate={{ opacity: 1, y: 0, x: "-50%", scale: 1 }} exit={motionEnabled ? { opacity: 0, y: 12, x: "-50%", scale: .96 } : { opacity: 0 }} transition={motionEnabled ? spring.surface : { duration: 0 }}>{notice}</motion.div>}</AnimatePresence>
       <AnimatePresence>{showSettings && <motion.div key="settings" className="scrim" initial={motionEnabled ? { opacity: 0 } : false} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: motionEnabled ? .24 : 0 }} onMouseDown={() => setShowSettings(false)}><motion.aside className="sheet" role="dialog" aria-modal="true" aria-label="Settings" initial={motionEnabled ? { opacity: 0, y: 40, scale: .9, borderRadius: 44 } : false} animate={{ opacity: 1, y: 0, scale: 1, borderRadius: 28 }} exit={motionEnabled ? { opacity: 0, y: 18, scale: .96 } : { opacity: 0 }} transition={motionEnabled ? spring.sheet : { duration: 0 }} onMouseDown={(event) => event.stopPropagation()}>

@@ -199,16 +199,16 @@ describe('DocumentAnalysisWorkerClient & useDocumentAnalysis',()=>{
     const source='# Alpha\n\nParagraph one.\n\n## Beta\n\nParagraph two.\n';
     const hydrated=await client.request(source);
 
-    expect(captured.payload?.analysis?.blockRanges).toEqual([
+    expect(captured.payload?.analysis?.bodyBlockRanges).toEqual([
       {start:0,end:source.indexOf('Paragraph one.')},
       {start:source.indexOf('Paragraph one.'),end:source.indexOf('## Beta')},
       {start:source.indexOf('## Beta'),end:source.indexOf('Paragraph two.')},
       {start:source.indexOf('Paragraph two.'),end:source.length},
     ]);
-    for(const range of captured.payload!.analysis!.blockRanges){
+    for(const range of captured.payload!.analysis!.bodyBlockRanges){
       expect(Object.prototype.hasOwnProperty.call(range,'text')).toBe(false);
     }
-    expect(hydrated.analysis.blocks.map(block=>block.text).join('')).toBe(source);
+    expect(hydrated.analysis.bodyBlocks.map(block=>block.text).join('')).toBe(source);
     client.dispose();
   });
 
@@ -256,7 +256,7 @@ describe('DocumentAnalysisWorkerClient & useDocumentAnalysis',()=>{
                 dark={false}
               />
             ):(
-              <div data-pinned-blocks={pinnedAnalysis.analysis.blocks.length}/>
+              <div data-pinned-blocks={pinnedAnalysis.analysis.bodyBlocks.length}/>
             ))}
           </div>
         );

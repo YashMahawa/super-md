@@ -2,6 +2,7 @@
  * actual tables, never currency, code fences or ordinary prose. Insertions keep
  * every original source offset available to the editor's parser wrapper. */
 export function tableMathPipeInsertions(source:string):Array<{at:number;text:string}> {
+  if(!source.includes("$")||!source.includes("|"))return [];
   const rows=source.split("\n"), offsets:number[]=[];let offset=0,fence="";
   const tableRows=new Set<number>();
   for(let i=0;i<rows.length;i++){

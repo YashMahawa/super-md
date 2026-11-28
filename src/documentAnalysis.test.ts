@@ -1,6 +1,16 @@
 import {describe,it,expect,vi} from 'vitest';
-import {analyzeDocument,hydrateDocumentAnalysis,toCompactAnalysis} from './documentAnalysis';
-import {hasCallouts,maskCode,normalizeCallouts,normalizeMarkdownSource} from './markdownSource';
+import {analyzeDocument,hydrateDocumentAnalysis,toCompactAnalysis,type DocumentAnalysis} from './documentAnalysis';
+import {maskCode,normalizeCallouts,normalizeMarkdownSource} from './markdownSource';
+
+function expectLosslessBody(source:string,{bodyBlocks}:DocumentAnalysis) {
+  let offset=bodyBlocks[0].start;
+  for(const {start,end,text} of bodyBlocks){
+    expect(start).toBe(offset);
+    expect(text).toBe(source.slice(start,end));
+    offset=end;
+  }
+  expect(offset).toBe(source.length);
+}
 
 describe('shared source analysis',()=>{
   it('nests container callouts and keeps literal delimiters inside variable-length code fences',()=>{
@@ -10,7 +20,7 @@ describe('shared source analysis',()=>{
     expect(normalized.value).toContain('> After inner');
     expect(normalized.value).toContain('> :::callout warning Not a callout\n> ::: ');
     expect(normalized.originalOffset(normalized.value.indexOf('# After'))).toBe(source.indexOf('# After'));
-    const analysis=analyzeDocument(source);expect(analysis.blocks.map(x=>x.text).join('')).toBe(source);
+    const analysis=analyzeDocument(source);expectLosslessBody(source,analysis);
     expect(analysis.outline.at(-1)?.offset).toBe(source.indexOf('# After'));
   });
   it('does not turn fenced examples or unmatched closes into callouts',()=>{
@@ -21,15 +31,16 @@ describe('shared source analysis',()=>{
     const source='---\ntitle: Notes\n---\n# Real heading\n\nA paragraph.\n\n1. First\n\n2. Second\n';
     const first=analyzeDocument(source);expect(analyzeDocument(source)).toBe(first);
     expect(first.outline).toEqual([{id:'real-heading',title:'Real heading',level:1,offset:source.indexOf('# Real')}]);
-    expect(first.blocks.map(block=>block.text).join('')).toBe(source);
-    expect(first.blocks.at(-1)!.text).toContain('2. Second');
+    expectLosslessBody(source,first);
+    expect(first.bodyBlocks[0].start).toBe(source.indexOf('# Real'));
+    expect(first.bodyBlocks.at(-1)!.text).toContain('2. Second');
   });
   it('maps rendered callout and wiki changes back to original task and heading offsets',()=>{
     const source='---\r\ntitle: Draft\r\n---\r\n# Intro\n\n:::callout tip "Try this"\n- [ ] Visit [[#A long title|here]].\n\nA body.\n:::\n\n## A long title\n\n- [x] Done\n';
     const result=analyzeDocument(source);
     expect(result.tasks).toEqual([source.indexOf('[ ]')+1,source.indexOf('[x]')+1]);
     expect(result.outline.map(heading=>heading.offset)).toEqual([source.indexOf('# Intro'),source.indexOf('## A long')]);
-    for(const block of result.blocks)expect(source.slice(block.start,block.end)).toBe(block.text);
+    expectLosslessBody(source,result);
     const normal=normalizeMarkdownSource(source);expect(normal.value).toContain('> [!TIP] Try this');expect(normal.value).toContain('[here](#a-long-title)');
     expect(normal.originalOffset(normal.value.indexOf('## A long'))).toBe(source.indexOf('## A long'));
   });
@@ -37,7 +48,7 @@ describe('shared source analysis',()=>{
     const source='| A | B |\n|---|---|\n| $P(|X|>1)$ | value |\n\n```python\nprint(1)\n\nprint(2)\n```\n\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4">\n\n<circle cx="2" cy="2" r="1"/>\n</svg>';
     const result=analyzeDocument(source);expect(result.tree.children[0].type).toBe('table');
     expect(result.tree.children.filter(node=>node.type==='code')).toHaveLength(2);
-    expect(result.blocks.map(block=>block.text).join('')).toBe(source);
+    expectLosslessBody(source,result);
   });
   it('assigns Python duplicate ordinals by identical source and retains original offsets',()=>{
     const source='```python\nprint(1)\n```\n\n```py\nprint(2)\n```\n\n```python\nprint(1)\n```';
@@ -105,8 +116,7 @@ describe('shared source analysis',()=>{
       ['matrix-section',source.indexOf('## Matrix Section')],
     ]);
     expect(analysis.tasks).toEqual([source.indexOf('[ ]')+1]);
-    expect(analysis.blocks.map(b=>b.text).join('')).toBe(source);
-    for(const block of analysis.blocks)expect(source.slice(block.start,block.end)).toBe(block.text);
+    expectLosslessBody(source,analysis);
   });
   it('masks indented code outside paragraphs and lists while keeping lazy continuations, list paragraphs, and stray backtick wikilinks active',()=>{
     const source=[
@@ -141,7 +151,6 @@ describe('shared source analysis',()=>{
   });
   it('rejects backtick fences with backticks in info strings, requires matching closing fences, and tracks blockquote fences in callouts',()=>{
     const infoBacktick='```python `[[inline_code]]` [[Prose Link]]\n:::callout note Real\nBody\n:::\n';
-    expect(hasCallouts(infoBacktick)).toBe(true);
     const normInfo=normalizeMarkdownSource(infoBacktick).value;
     expect(normInfo).toContain('`[[inline_code]]`');
     expect(normInfo).toContain('[Prose Link](Prose Link.md)');
@@ -183,17 +192,17 @@ describe('shared source analysis',()=>{
     expect(normCallout).toContain('> Still inside outer [Outer Link](Outer Link.md)');
     expect(normCallout.trimEnd().endsWith('> Still inside outer [Outer Link](Outer Link.md)')).toBe(true);
 
-    expect(hasCallouts('```markdown\n:::callout note Fenced\n:::\n```')).toBe(false);
-    expect(hasCallouts('> ```markdown\n> :::callout note QuotedFenced\n> :::\n> ```')).toBe(false);
-    expect(hasCallouts('---\ntitle: x\n---\n```md\n:::callout note Fenced\n:::\n```\n:::callout tip Real\nOk\n:::')).toBe(true);
+    const fenced='```markdown\n:::callout note Fenced\n:::\n```';
+    const quotedFence='> ```markdown\n> :::callout note QuotedFenced\n> :::\n> ```';
+    expect(normalizeMarkdownSource(fenced).value).toBe(fenced);
+    expect(normalizeMarkdownSource(quotedFence).value).toBe(quotedFence);
+    expect(normalizeMarkdownSource('---\ntitle: x\n---\n'+fenced+'\n:::callout tip Real\nOk\n:::').value)
+      .toContain('> [!TIP] Real\n> Ok');
   });
   it('hydrates compact worker analysis lazily without eager block text duplication',()=>{
     const source='---\ntitle: Study\ntags:\n  - math\n---\n# Heading\n\n- [ ] Task item\n\n```python\nprint(42)\n```\n\nParagraph text.\n';
     const full=analyzeDocument(source);
     const compact=toCompactAnalysis(full);
-    for(const range of compact.blockRanges){
-      expect('text' in range).toBe(false);
-    }
     for(const range of compact.bodyBlockRanges){
       expect('text' in range).toBe(false);
     }
@@ -201,25 +210,25 @@ describe('shared source analysis',()=>{
     sliceSpy.mockClear();
     const hydrated=hydrateDocumentAnalysis(source,compact);
     const callsOnHydrate=sliceSpy.mock.calls.length;
-    const firstRead=hydrated.analysis.blocks[0].text;
+    const firstRead=hydrated.analysis.bodyBlocks[0].text;
     const callsAfterFirstRead=sliceSpy.mock.calls.length;
-    const secondRead=hydrated.analysis.blocks[0].text;
+    const secondRead=hydrated.analysis.bodyBlocks[0].text;
     const callsAfterSecondRead=sliceSpy.mock.calls.length;
     sliceSpy.mockRestore();
 
     expect(callsOnHydrate).toBe(0);
     expect(callsAfterFirstRead).toBe(1);
     expect(callsAfterSecondRead).toBe(1);
-    expect(firstRead).toBe(full.blocks[0].text);
-    expect(secondRead).toBe(full.blocks[0].text);
+    expect(firstRead).toBe(full.bodyBlocks[0].text);
+    expect(secondRead).toBe(full.bodyBlocks[0].text);
     expect(hydrated.source).toBe(source);
     expect(hydrated.analysis.frontmatter).toEqual(full.frontmatter);
     expect(hydrated.analysis.outline).toEqual(full.outline);
     expect(hydrated.analysis.tasks).toEqual(full.tasks);
     expect(hydrated.analysis.pythonCells).toEqual(full.pythonCells);
     expect(hydrated.analysis.tree).toEqual(full.tree);
-    expect(hydrated.analysis.blocks).toHaveLength(full.blocks.length);
-    expect(hydrated.analysis.blocks.map(block=>block.text).join('')).toBe(source);
+    expect(hydrated.analysis.bodyBlocks).toHaveLength(full.bodyBlocks.length);
+    expectLosslessBody(source,hydrated.analysis);
     expect(hydrated.analysis.bodyBlocks.map(block=>block.text)).toEqual(full.bodyBlocks.map(block=>block.text));
   });
   it('normalizes spaced, aliased, portable, and section wikilinks while preserving sparse UTF-16 source offsets',()=>{
@@ -255,7 +264,7 @@ describe('shared source analysis',()=>{
       ['study--index',source.indexOf('# Study 🧠 Index')],
       ['follow-up-section',source.indexOf('## Follow-up Section')],
     ]);
-    for(const block of analysis.blocks)expect(source.slice(block.start,block.end)).toBe(block.text);
+    expectLosslessBody(source,analysis);
   });
   it('rewrites numeric Obsidian pipe widths to {width=...} while preserving non-numeric captions and offsets',()=>{
     const source='![[diagram.png|300]] and ![[diagram.png|300x180]] and ![[diagram.png|Caption|240]] vs ![[diagram.png|Architecture]]\n\n# Heading After\n';
@@ -318,8 +327,7 @@ describe('shared source analysis',()=>{
         offset:source.indexOf('```python'),
       },
     ]);
-    expect(analysis.blocks.map(b=>b.text).join('')).toBe(source);
-    for(const block of analysis.blocks)expect(source.slice(block.start,block.end)).toBe(block.text);
+    expectLosslessBody(source,analysis);
   });
   it('preserves escapes, code fences, and interleaved inline/display math boundaries without blank lines',()=>{
     const source=[
@@ -367,7 +375,7 @@ describe('shared source analysis',()=>{
     expect(analysis.outline).toEqual([
       {id:'final-section',title:'Final Section',level:1,offset:source.indexOf('# Final Section')},
     ]);
-    expect(analysis.blocks.map(b=>b.text).join('')).toBe(source);
+    expectLosslessBody(source,analysis);
   });
   it('retains wikilink labels, spaces, fragments, math-masked brackets, and original source offsets alongside percent-comment stripping',()=>{
     const source=[
@@ -423,8 +431,7 @@ describe('shared source analysis',()=>{
       {slice:'[guide](Study Notes/guide.md#intro)',wikilink:undefined,fragment:undefined},
       {slice:'[[Reference Note#Section Two|Ref Label]]',wikilink:'Reference Note',fragment:'Section Two'},
     ]);
-    expect(analysis.blocks.map(b=>b.text).join('')).toBe(source);
-    for(const block of analysis.blocks)expect(source.slice(block.start,block.end)).toBe(block.text);
+    expectLosslessBody(source,analysis);
   });
   it('scales linearly on large notes with interleaved inline math, display math, percent comments, escapes, and code fences',()=>{
     const sections:string[]=[];
@@ -476,9 +483,6 @@ describe('shared source analysis',()=>{
       end:{line:2,column:6001,offset:largeMulti.length},
     });
     expect((largeAnalysis.tree.children[0] as any).type).toBe(smallAnalysis.tree.children[0]?.type);
-    expect(largeAnalysis.blocks.map(b=>({start:b.start,end:b.end,text:b.text}))).toEqual([
-      {start:0,end:largeMulti.length,text:largeMulti},
-    ]);
     expect(largeAnalysis.bodyBlocks.map(b=>({start:b.start,end:b.end,text:b.text}))).toEqual([
       {start:0,end:largeMulti.length,text:largeMulti},
     ]);

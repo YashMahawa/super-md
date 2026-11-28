@@ -53,7 +53,6 @@ function validCompactAnalysis(value:unknown,sourceLength:number):value is Compac
   if(!value||typeof value!=='object')return false;
   const candidate=value as Partial<CompactDocumentAnalysis>;
   if(!candidate.tree||candidate.tree.type!=='root'||!Array.isArray(candidate.tree.children))return false;
-  if(!validBlockRanges(candidate.blockRanges,sourceLength))return false;
   if(!validBlockRanges(candidate.bodyBlockRanges,sourceLength))return false;
   if(candidate.frontmatter!==null&&(
     !candidate.frontmatter||typeof candidate.frontmatter!=='object'||
