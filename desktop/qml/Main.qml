@@ -603,7 +603,7 @@ ApplicationWindow {
                         viewState: window.viewState
                         chromeInset: window.readerVisibleChromeInset
                         onScrolled: (tabId, top) => studio.saveNativeReadPosition(tabId, top)
-                        onOutlineReady: (tabId, document) => studio.updateNativeReadOutline(tabId, document)
+                        onDocumentReady: (tabId, document, size, lineHeight) => studio.prepareNativeRead(tabId, document, size, lineHeight)
                         onFullReaderRequested: window.activateWebReader()
                     }
                     onLoaded: item.focusText()

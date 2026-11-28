@@ -105,7 +105,12 @@ def main():
     if args.smoke_theme and not (args.smoke and args.test_state):parser.error("Theme smoke checks require isolated test state")
     QGuiApplication.setApplicationName("super-md-qt" if args.test_state else "super-md")
     QGuiApplication.setOrganizationName("SuperMD")
-    QGuiApplication.setDesktopFileName("dev.supermd.studio-test" if args.test_state else "dev.supermd.studio")
+    desktop_id = "dev.supermd.studio"
+    if args.test_state:
+        desktop_id = "dev.supermd.studio-test"
+    elif args.native_reader:
+        desktop_id = "dev.supermd.stitch-preview"
+    QGuiApplication.setDesktopFileName(desktop_id)
     if not args.test_state and (args.background or args.agent_access):
         from PySide6.QtCore import QStandardPaths
         if __package__:

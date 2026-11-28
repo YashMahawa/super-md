@@ -42,7 +42,7 @@ from documents import (
 import folder_ops
 from markdown_export import write_markdown_export, write_markdown_zip
 import offline_view
-from native_read import supports_native_read
+from native_read import style_native_document, supports_native_read
 if __package__:
     from .core.headless_approval import has_legacy_background_markers, read_persisted_headless_approval
 else:
@@ -3074,8 +3074,8 @@ class Studio(QObject):
             "top": location.get("top", 0) if self.settings.get("restorePosition") else 0,
         }
 
-    @Slot(str, QObject)
-    def updateNativeReadOutline(self, tab_id, quick_document):
+    @Slot(str, QObject, float, float)
+    def prepareNativeRead(self, tab_id, quick_document, size, line_height):
         if not self.experimentalNativeReader or self.ready or not quick_document:
             return
         tab = self._current()
@@ -3084,14 +3084,9 @@ class Studio(QObject):
         document = quick_document.textDocument()
         if document is None:
             return
-        entries = []
-        block = document.firstBlock()
-        while block.isValid() and len(entries) < 2000:
-            level = block.blockFormat().headingLevel()
-            if level:
-                position = block.position()
-                entries.append({"id": f"native:{position}", "title": block.text(), "level": level, "offset": position})
-            block = block.next()
+        if not math.isfinite(size) or not math.isfinite(line_height):
+            return
+        entries = style_native_document(document, min(150, max(7, size)), min(2.2, max(1.15, line_height)))
         if tab.get("outline") != entries:
             tab["outline"] = entries
             self._outline_revision += 1

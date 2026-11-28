@@ -13,7 +13,9 @@ FocusScope {
     property bool restoring: true
     property bool findVisible: false
     property bool matchFound: false
-    signal outlineReady(string tabId, var document)
+    readonly property real fontSize: Math.max(7, (viewState.settings.size || 18) * viewState.zoom / 100)
+    readonly property real lineHeight: viewState.settings.lineHeight || 1.65
+    signal documentReady(string tabId, var document, real size, real lineHeight)
     signal scrolled(string tabId, real top)
     signal fullReaderRequested()
 
@@ -85,12 +87,19 @@ FocusScope {
         scrollTimer.stop()
         restorePosition()
         if (findVisible) hideFind()
-        outlineTimer.restart()
+        layoutTimer.restart()
     }
-    Timer { id: outlineTimer; interval: 0; onTriggered: surface.outlineReady(surface.tabId, body.textDocument) }
+    onMarkdownChanged: layoutTimer.restart()
+    onFontSizeChanged: layoutTimer.restart()
+    onLineHeightChanged: layoutTimer.restart()
+    Timer {
+        id: layoutTimer
+        interval: 0
+        onTriggered: surface.documentReady(surface.tabId, body.textDocument, surface.fontSize, surface.lineHeight)
+    }
     Timer { id: scrollTimer; interval: 160; onTriggered: surface.savePosition() }
     Component.onCompleted: {
-        outlineTimer.restart()
+        layoutTimer.restart()
         restorePosition()
     }
     Timer {
@@ -122,10 +131,9 @@ FocusScope {
             x: (viewport.width - width) / 2
             y: surface.chromeInset + 28
             width: Math.max(1, Math.min(viewport.width - 32,
-                       viewport.width * (surface.viewState.settings.widthPercent || 90) / 100))
+                       viewport.width * (surface.viewState.settings.widthPercent || 90) / 100 - 24))
             height: implicitHeight
             text: surface.markdown
-            onTextChanged: outlineTimer.restart()
             textFormat: TextEdit.MarkdownText
             wrapMode: TextEdit.Wrap
             readOnly: true
@@ -135,7 +143,8 @@ FocusScope {
             selectionColor: surface.viewState.colors.primary
             selectedTextColor: surface.viewState.colors["on-primary"]
             font.family: surface.viewState.settings.font || "Noto Sans"
-            font.pixelSize: Math.max(7, (surface.viewState.settings.size || 17) * surface.viewState.zoom / 100)
+            font.pixelSize: surface.fontSize
+            font.weight: Font.Normal
 
             Keys.onPressed: function(event) {
                 let position

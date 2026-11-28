@@ -1,6 +1,9 @@
 import unittest
 
-from native_read import MAX_SOURCE_CHARS, MAX_SOURCE_LINES, supports_native_read
+from PySide6.QtGui import QTextDocument
+from PySide6.QtWidgets import QApplication
+
+from native_read import MAX_SOURCE_CHARS, MAX_SOURCE_LINES, style_native_document, supports_native_read
 
 
 class NativeReadAdmissionTests(unittest.TestCase):
@@ -22,3 +25,17 @@ class NativeReadAdmissionTests(unittest.TestCase):
     def test_caps_work_for_long_documents_and_single_unbroken_lines(self):
         self.assertFalse(supports_native_read("a" * (MAX_SOURCE_CHARS + 1)))
         self.assertFalse(supports_native_read("a\n" * (MAX_SOURCE_LINES + 1)))
+
+    def test_reading_style_preserves_text_and_heading_positions(self):
+        app = QApplication.instance() or QApplication([])
+        document = QTextDocument()
+        document.setMarkdown("# Heading\n\nA **styled** paragraph.\n\n## Second heading")
+        plain = document.toPlainText()
+        outline = style_native_document(document, size=18, line_height=1.65)
+
+        self.assertIsNotNone(app)
+        self.assertEqual(document.toPlainText(), plain)
+        self.assertEqual([(heading["title"], heading["level"]) for heading in outline],
+                         [("Heading", 1), ("Second heading", 2)])
+        self.assertEqual(outline[1]["offset"], plain.index("Second heading"))
+        self.assertEqual(document.firstBlock().next().blockFormat().lineHeight(), 165)
