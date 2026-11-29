@@ -1502,6 +1502,26 @@ pub extern "system" fn Java_dev_supermd_studio_PdfEngine_imageSources(
 
 #[cfg(target_os = "android")]
 #[no_mangle]
+pub extern "system" fn Java_dev_supermd_studio_PdfEngine_documentPresentation(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, markdown: jni::objects::JString,
+) -> jni::sys::jstring {
+    // Use the same bounded payload format as the other native adapters.
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = (|| -> Result<String> {
+            let source: String = env.get_string(&markdown)?.into();
+            if source.len() > 1_048_576 {
+                bail!("Native reading exceeds 1 MiB");
+            }
+            Ok(serde_json::to_string(&document_presentation(&source))?)
+        })();
+        result.unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    jni_string(env, &payload)
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
 pub extern "system" fn Java_dev_supermd_studio_PdfEngine_export(
     mut env: jni::JNIEnv, _class: jni::objects::JClass, markdown: jni::objects::JString,
     options: jni::objects::JString, asset_dir: jni::objects::JString, output: jni::objects::JString,

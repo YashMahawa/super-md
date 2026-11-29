@@ -24,6 +24,7 @@ object PdfEngine {
     init { System.loadLibrary("smd_core") }
     @JvmStatic external fun export(markdown: String, options: String, assets: String, output: String): String
     @JvmStatic external fun imageSources(markdown: String): String
+    @JvmStatic external fun documentPresentation(markdown: String): String
     @JvmStatic external fun fontFamilies(path: String): String
     @JvmStatic external fun validateTheme(input:String):String
 }

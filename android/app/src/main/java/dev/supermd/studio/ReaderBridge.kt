@@ -590,7 +590,7 @@ fun configureReader(web: WebView, model: StudioViewModel, scope: CoroutineScope,
     web.loadUrl("https://appassets.androidplatform.net/assets/web/android-reader.html")
 }
 
-private fun launchExternalReaderUri(context: android.content.Context, uri: Uri) {
+internal fun launchExternalReaderUri(context: android.content.Context, uri: Uri) {
     val intent = Intent(Intent.ACTION_VIEW, uri).apply {
         if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }

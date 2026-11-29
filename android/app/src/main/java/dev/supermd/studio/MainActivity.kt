@@ -508,6 +508,16 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var web by remember { mutableStateOf<WebView?>(null) }
     var chromeHeight by remember { mutableIntStateOf(0) }
     val readerNote = remember { arrayOfNulls<String>(1) }
+    val nativeRead = remember(state.active, state.mode) {
+        state.mode == "reader" && activity.intent.getBooleanExtra("supermd.nativeRead", false) &&
+            canOpenNativeAndroidRead(state.active)
+    }
+    var nativeFindOpen by remember { mutableStateOf(false) }
+    var nativeQuery by remember(state.active.id) { mutableStateOf("") }
+    var nativeSearchRequest by remember(state.active.id) { mutableIntStateOf(0) }
+    var nativeSearchDirection by remember(state.active.id) { mutableIntStateOf(1) }
+    var nativeHeadingIndex by remember(state.active.id) { mutableStateOf<Int?>(null) }
+    var nativeAnchor by remember(state.active.id) { mutableStateOf<String?>(null) }
     // WebView timer controls are process-wide. Track every reader so a stopped
     // activity cannot pause another window that is still visible.
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -553,7 +563,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             }
         }
     }
-    DisposableEffect(activity, web) {
+    DisposableEffect(activity, web, nativeRead) {
         model.assetAccessRestored = { document, source ->
             web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('supermd-asset-access-restored',{detail:{documentPath:${JSONObject.quote(document)},source:${JSONObject.quote(source)}}}))", null)
         }
@@ -561,12 +571,18 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         activity.saveReaderPosition={web?.evaluateJavascript("window.supermdSavePosition?.()",null)}
         activity.openReaderFind = { replace ->
             menu = false
-            findReplace = replace
-            findRequest++
+            if (nativeRead) nativeFindOpen = true
+            else {
+                findReplace = replace
+                findRequest++
+            }
         }
         activity.stepReaderFind = { direction ->
             menu = false
-            web?.let { reader ->
+            if (nativeRead) {
+                nativeSearchDirection = if (direction < 0) -1 else 1
+                nativeSearchRequest++
+            } else web?.let { reader ->
                 reader.requestFocus(View.FOCUS_DOWN)
                 reader.evaluateJavascript("window.supermdFindStep?.(${if (direction < 0) -1 else 1}); true", null)
             }
@@ -626,8 +642,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             model.readerFlushStatusRequester = null
         }
     }
-    DisposableEffect(activity, model, readerReady) {
-        val handler = if (readerReady) {
+    DisposableEffect(activity, model, readerReady, nativeRead) {
+        val handler = if (readerReady || nativeRead) {
             OpenIntentDispatcher.Handler<OpenDocumentTarget> { target, relative ->
                 model.openDocument(
                     target.uri,
@@ -926,8 +942,28 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if (uri != null) model.grantWorkspaceFolderForLink(uri)
         else model.dismissWorkspaceFolderPrompt()
     }
+    fun renderNativePdf(note: Note, options: String) {
+        scope.launch {
+            try {
+                model.export(note.content, options, JSONObject())
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                model.fail("Could not export PDF: ${error.message}")
+            }
+        }
+    }
     val pdf = rememberLauncherForActivityResult(NoteDestination("application/pdf", model::noteLocation)) { uri ->
-        if (uri != null) { readerPdfOwnsProgress = true; model.setPdfDestination(uri); model.busy(true); web?.evaluateJavascript("window.supermdExport?.(${state.pdf})", null) ?: model.fail("The reader is not ready. Open the note again.") }
+        if (uri != null) {
+            model.setPdfDestination(uri)
+            model.busy(true)
+            if (nativeRead) renderNativePdf(state.active, state.pdf)
+            else {
+                readerPdfOwnsProgress = true
+                web?.evaluateJavascript("window.supermdExport?.(${state.pdf})", null)
+                    ?: model.fail("The reader is not ready. Open the note again.")
+            }
+        }
     }
     val portable = rememberLauncherForActivityResult(NoteDestination("application/vnd.supermd.smd", model::noteLocation)) { uri ->
         if (uri != null) { model.setPortableDestination(uri); model.busy(true); web?.evaluateJavascript("window.supermdPortable?.(false)", null) ?: model.fail("The reader is not ready") }
@@ -1088,7 +1124,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if (contentsShown) {
             ContentsBottomSheet(headings = headings, noteId = state.active.id, motion = motion, onDismiss = { contentsShown = false }) { heading ->
                 if (actualMode in listOf("live", "reader") || state.fullscreen) readingChromeVisible = false
-                web?.evaluateJavascript("window.supermdHeading?.(${JSONObject.quote(heading.id)},${heading.offset})", null)
+                if (nativeRead) nativeHeadingIndex = heading.offset
+                else web?.evaluateJavascript("window.supermdHeading?.(${JSONObject.quote(heading.id)},${heading.offset})", null)
                 contentsShown = false
             }
         }
@@ -1139,7 +1176,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             wide = wide,
                             actualMode = actualMode,
                             centerLock = state.centerLock,
-                            readerReady = readerReady,
+                            readerReady = readerReady || nativeRead,
                             busy = state.busy,
                             menuExpanded = menu,
                             onMenuExpandedChange = { menu = it },
@@ -1153,14 +1190,21 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onFolderSearch = { model.openFolderSearch() },
                             onFind = { activity.openReaderFind?.invoke(false) },
                             onSave = saveAction,
-                            onExport = { sharing = false; exporting = true },
+                            onExport = {
+                                if (nativeRead) pdf.launch(noteStem(state.active.name).ifBlank { "Untitled" } + ".pdf")
+                                else { sharing = false; exporting = true }
+                            },
                             onToggleFullscreen = { model.fullscreen(!state.fullscreen) },
                             onToggleCenterLock = { model.centerLock(!state.centerLock) },
                             canReopenClosedTab = state.closedTabs.isNotEmpty(),
                             onReopenClosedTab = model::reopen,
                             onSaveAs = model::beginSaveAs,
                             onNewWindow = activity::newWindow,
-                            onShare = { sharing = true; exporting = true },
+                            onShare = {
+                                if (nativeRead) {
+                                    if (model.prepareShare("pdf")) renderNativePdf(state.active, state.pdf)
+                                } else { sharing = true; exporting = true }
+                            },
                             onInsertMedia = { web?.evaluateJavascript("window.supermdMedia?.()", null) },
                             onFixLatex = { web?.evaluateJavascript("window.supermdRepairMath?.()", null) },
                             onRename = { renaming = true },
@@ -1171,7 +1215,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             wide = wide,
                             actualMode = actualMode,
                             centerLock = state.centerLock,
-                            readerReady = readerReady,
+                            readerReady = readerReady || nativeRead,
                             onShowContents = { contentsShown = true },
                             onSelectMode = model::mode,
                             onUndo = { web?.evaluateJavascript("window.supermdHistory?.('undo')", null) },
@@ -1224,7 +1268,44 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     }
                 }
                 Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f)) {
-                    key(readerGeneration) { AndroidView(factory = { context -> FrameLayout(context).apply {
+                    if (nativeRead) key(state.active.id) {
+                        NativeDocumentRead(
+                            note = state.active,
+                            chromeHeight = (chromeHeight / density.density).dp,
+                            size = maxOf(16f, state.size) * state.zoom / 100f,
+                            lineHeight = state.lineHeight,
+                            query = nativeQuery,
+                            searchRequest = nativeSearchRequest,
+                            searchDirection = nativeSearchDirection,
+                            jump = nativeHeadingIndex,
+                            anchor = state.pendingHeading?.heading ?: nativeAnchor,
+                            onJumped = {
+                                nativeHeadingIndex = null
+                                nativeAnchor = null
+                                state.pendingHeading?.let { model.consumePendingHeading(it.token) }
+                            },
+                            onOutline = { model.outline(state.active.id, it) },
+                            onLink = { target ->
+                                val uri = android.net.Uri.parse(target)
+                                when {
+                                    target.startsWith("#") -> nativeAnchor = target.drop(1)
+                                    target.length > 4096 -> Unit
+                                    classifyReaderNavigationUrl(uri, isForMainFrame = true) == ReaderUrlDecision.OPEN_EXTERNAL ->
+                                        launchExternalReaderUri(activity, uri)
+                                    uri.scheme == null -> scope.launch {
+                                        try {
+                                            model.openWorkspaceLink(state.active.uri ?: state.active.id,
+                                                target.substringBefore('#'), target.substringAfter('#', ""), wikilink = false)
+                                        } catch (error: kotlinx.coroutines.CancellationException) {
+                                            throw error
+                                        } catch (error: Exception) {
+                                            model.fail("Could not open note link: ${error.message}")
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    } else key(readerGeneration) { AndroidView(factory = { context -> FrameLayout(context).apply {
                         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                         clipChildren = true
                         clipToPadding = true
@@ -1317,11 +1398,15 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         frame.removeAllViews()
                     }) }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
-                    if (shouldShowNativeBusyOverlay(state.busy, readerReady, readerPdfOwnsProgress)) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text(if(state.busy) "Preparing your document…" else "Opening your workspace…") } }
+                    if (shouldShowNativeBusyOverlay(state.busy, readerReady || nativeRead, readerPdfOwnsProgress)) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text(if(state.busy) "Preparing your document…" else "Opening your workspace…") } }
                 }
                 if (showFormattingBar) KeyboardFormattingBar(onFormat = { triggerFormat.value(it) }) }
             }
         }
+    }
+    if (nativeRead && nativeFindOpen) {
+        NativeReadFindDialog(nativeQuery, { nativeQuery = it; nativeSearchRequest = 0 },
+            { nativeSearchDirection = 1; nativeSearchRequest++; nativeFindOpen = false }, { nativeFindOpen = false })
     }
     if (settings) {
         BackHandler { if (settingsSection != null) settingsSection = null else { settings = false; settingsSection = null } }
