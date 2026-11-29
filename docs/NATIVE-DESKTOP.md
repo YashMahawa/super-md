@@ -11,7 +11,8 @@ gated on CI and all platform installers, including the signed Android APK.
 The experimental Linux entry point lives in `desktop/linux-gtk`. Build it with
 `cargo build --release --locked --manifest-path desktop/linux-gtk/Cargo.toml`
 and run `supermd-linux path/to/note.md` from its target directory. It depends on
-GTK 4 and libadwaita 1.4 or newer. The shared `smd-document` crate produces
+GTK 4.10 or newer. The build bundles the same toolbar icon artwork as Qt using
+`glib-compile-resources` and `rsvg-convert`. The shared `smd-document` crate produces
 styled Markdown runs. GTK owns text shaping, selection, undo, and scrolling.
 Source saves use a version-checked atomic replacement and reject an external
 file edit instead of overwriting it.
@@ -22,13 +23,21 @@ delimiters on the active line. Formula and diagram previews are available in
 Read and on the reading side of Split.
 
 The reader paints native LaTeX, fenced SVG, and Mermaid around the viewport.
-Double-click a diagram to inspect the vector drawing with the zoom slider.
+Inline math uses the formula's typeset baseline, including room below the text
+for subscripts and fraction denominators. Double-click a diagram to open a
+full-window viewer with fit, pan, and spring zoom. F11 enters study
+fullscreen and Esc restores the document chrome without reloading the note.
 Mermaid uses the Rust Ondine compiler with an adaptive light/dark palette.
 Unsupported diagrams retain a placeholder. Clickable Mermaid nodes and
 embedded Mermaid images still need support. The PDF engine uses the same
 compiler to export Mermaid as vector graphics. For LaTeX and PDF,
 place the Rust `smd-engine` binary next to `supermd-linux` or set
 `SUPERMD_ENGINE_PATH` to its absolute path.
+
+Open a folder from the launcher or show the folder sidebar within a note.
+Use Ctrl+F to search the current document. The folder sidebar has its own filter.
+Reading appearance lets you choose a system font family and text size for
+Read and Live, with preferences shared across GTK windows.
 
 On 2026-11-29, five paired launches on the same isolated Linux Wayland desktop
 showed a 35,101-byte Markdown note in a median 697 ms with GTK and 1,669 ms

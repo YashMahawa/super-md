@@ -1,6 +1,6 @@
 use crate::engine_path;
-use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib, pango};
 use resvg::{tiny_skia, usvg};
 use smd_document::{FormulaImage, MathSnippet};
 use std::cell::{Cell, RefCell};
@@ -35,6 +35,7 @@ pub struct GraphicsPreview {
     engine: Option<PathBuf>,
     process: RefCell<Option<gio::Subprocess>>,
     diagrams: RefCell<HashMap<gdk::Paintable, Rc<str>>>,
+    baseline_tags: RefCell<HashMap<i32, gtk::TextTag>>,
     scheduled: Cell<bool>,
     remaining_bytes: Cell<u32>,
 }
@@ -65,6 +66,7 @@ impl GraphicsPreview {
             engine,
             process: RefCell::new(None),
             diagrams: RefCell::new(HashMap::new()),
+            baseline_tags: RefCell::new(HashMap::new()),
             scheduled: Cell::new(false),
             remaining_bytes: Cell::new(28 * 1024 * 1024),
         }))
@@ -156,7 +158,7 @@ impl GraphicsPreview {
             let (svg, max_width) = match item.content {
                 Graphic::Svg(svg) => (Some(svg), 980),
                 Graphic::Mermaid(source) => {
-                    let ink = view.style_context().color();
+                    let ink = view.color();
                     let light_text =
                         0.2126 * ink.red() + 0.7152 * ink.green() + 0.0722 * ink.blue() >= 0.5;
                     (smd_document::mermaid::render(&source, light_text), 720)
@@ -166,7 +168,7 @@ impl GraphicsPreview {
             if let Some(svg) = svg {
                 let width = f64::from((view.width() - 88).clamp(100, max_width));
                 if let Some(texture) = self.texture(&svg, width, 700.0, true) {
-                    self.insert(&item.start, &item.end, &texture, true);
+                    self.insert(&item.start, &item.end, &texture, true, 0);
                     self.diagrams
                         .borrow_mut()
                         .insert(texture.clone().upcast(), Rc::from(svg));
@@ -238,7 +240,7 @@ impl GraphicsPreview {
         let Some(view) = self.view.upgrade() else {
             return;
         };
-        let color = view.style_context().color();
+        let color = view.color();
         let ink = format!(
             "#{:02x}{:02x}{:02x}",
             (color.red() * 255.0) as u8,
@@ -249,14 +251,23 @@ impl GraphicsPreview {
             .iter()
             .map(|image| {
                 let svg = image.svg.replace("#000000", &ink);
-                self.texture(&svg, image.width.min(760.0), image.height.min(320.0), false)
+                let texture =
+                    self.texture(&svg, image.width.min(760.0), image.height.min(320.0), false)?;
+                let rise = image.baseline.map_or(0, |baseline| {
+                    let descent = (1.0 - baseline / image.height).clamp(0.0, 1.0);
+                    let pixels = descent * f64::from(texture.height());
+                    // The reader font and the typesetter use different glyph outlines.
+                    // Lift the formula slightly while retaining its measured descent.
+                    ((0.75 - pixels) * 2.0).round() as i32 * (pango::SCALE / 2)
+                });
+                Some((texture, rise))
             })
             .collect();
         for (start, end, index, display) in placements {
-            let Some(Some(texture)) = textures.get(*index) else {
+            let Some(Some((texture, rise))) = textures.get(*index) else {
                 continue;
             };
-            self.insert(start, end, texture, *display);
+            self.insert(start, end, texture, *display, *rise);
         }
     }
 
@@ -266,16 +277,25 @@ impl GraphicsPreview {
         end: &gtk::TextMark,
         texture: &gdk::Texture,
         centered: bool,
+        rise: i32,
     ) {
         let mut start = self.buffer.iter_at_mark(start);
         let mut end = self.buffer.iter_at_mark(end);
         if start.offset() < end.offset() {
             self.buffer.delete(&mut start, &mut end);
             self.buffer.insert_paintable(&mut start, texture);
+            let first = self.buffer.iter_at_offset(start.offset() - 1);
             if centered {
-                let first = self.buffer.iter_at_offset(start.offset() - 1);
                 self.buffer
                     .apply_tag_by_name("display-graphic", &first, &start);
+            } else if rise != 0 {
+                let mut tags = self.baseline_tags.borrow_mut();
+                let tag = tags.entry(rise).or_insert_with(|| {
+                    let tag = gtk::TextTag::builder().rise(rise).build();
+                    self.buffer.tag_table().add(&tag);
+                    tag
+                });
+                self.buffer.apply_tag(tag, &first, &start);
             }
         }
     }
@@ -299,7 +319,7 @@ impl GraphicsPreview {
         Some(texture)
     }
 
-    pub fn open_diagram(&self, parent: &impl IsA<gtk::Window>, x: f64, y: f64) -> bool {
+    pub fn open_diagram(&self, root: &gtk::Overlay, x: f64, y: f64) -> bool {
         let Some(view) = self.view.upgrade() else {
             return false;
         };
@@ -313,95 +333,12 @@ impl GraphicsPreview {
         let Some(svg) = self.diagrams.borrow().get(&paintable).cloned() else {
             return false;
         };
-        let base_width = f64::from(paintable.intrinsic_width());
-        let base_height = f64::from(paintable.intrinsic_height());
-        let picture = gtk::Picture::for_paintable(&paintable);
-        picture.set_can_shrink(false);
-        picture.set_halign(gtk::Align::Center);
-        picture.set_valign(gtk::Align::Center);
-        picture.set_margin_top(24);
-        picture.set_margin_bottom(24);
-        picture.set_margin_start(24);
-        picture.set_margin_end(24);
-        let scrolled = gtk::ScrolledWindow::builder()
-            .child(&picture)
-            .vexpand(true)
-            .hexpand(true)
-            .build();
-        let value = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.5, 2.0, 0.05);
-        value.set_value(1.0);
-        value.set_draw_value(true);
-        value.set_format_value_func(|_, zoom| format!("{:.0}%", zoom * 100.0));
-        value.set_hexpand(true);
-        let label = gtk::Label::new(Some("Zoom"));
-        label.set_mnemonic_widget(Some(&value));
-        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 18);
-        controls.add_css_class("diagram-zoom");
-        controls.append(&label);
-        controls.append(&value);
-        let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        layout.append(&scrolled);
-        layout.append(&controls);
-        let chrome = adw::ToolbarView::new();
-        let bar = adw::HeaderBar::new();
-        bar.set_title_widget(Some(&adw::WindowTitle::new("Diagram", "")));
-        chrome.add_top_bar(&bar);
-        chrome.set_content(Some(&layout));
-        let frame = adw::Window::builder()
-            .title("Diagram")
-            .modal(true)
-            .transient_for(parent)
-            .default_width(1000)
-            .default_height(780)
-            .content(&chrome)
-            .build();
-        let keys = gtk::EventControllerKey::new();
-        let dialog = frame.downgrade();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                if let Some(dialog) = dialog.upgrade() {
-                    dialog.close();
-                }
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        frame.add_controller(keys);
-        let pending = Rc::new(RefCell::new(None::<glib::SourceId>));
-        let target = picture.downgrade();
-        value.connect_value_changed(move |scale| {
-            if let Some(timer) = pending.take() {
-                timer.remove();
-            }
-            let zoom = scale.value();
-            let target = target.clone();
-            let svg = svg.clone();
-            let current = pending.clone();
-            pending.replace(Some(glib::timeout_add_local_once(
-                Duration::from_millis(45),
-                move || {
-                    current.take();
-                    if let Some(picture) = target.upgrade() {
-                        if let Some(image) = raster_texture(
-                            &svg,
-                            base_width * zoom,
-                            base_height * zoom,
-                            true,
-                            16 * 1024 * 1024,
-                        ) {
-                            picture.set_paintable(Some(&image));
-                        }
-                    }
-                },
-            )));
-        });
-        frame.present();
+        crate::diagram_viewer::present(root, paintable, svg);
         true
     }
 }
 
-fn raster_texture(
+pub(crate) fn raster_texture(
     svg: &str,
     max_width: f64,
     max_height: f64,

@@ -1,6 +1,6 @@
-use crate::{document_toast, engine_path, DocumentWindow};
-use adw::prelude::*;
+use crate::{chrome, engine_path, DocumentWindow};
 use gtk::gio;
+use gtk::prelude::*;
 use std::cell::Cell;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -8,17 +8,15 @@ use std::rc::Rc;
 
 impl DocumentWindow {
     pub(super) fn choose_pdf(self: &Rc<Self>) {
-        if self.exporting.get() || self.export_dialog.borrow().is_some() {
+        if self.exporting.get() || self.export_dialog_open.get() {
             return;
         }
         let Some(engine) = engine_path() else {
             self.notify("The native PDF engine is unavailable.");
             return;
         };
-        let dialog = gtk::FileChooserNative::builder()
+        let dialog = gtk::FileDialog::builder()
             .title("Export PDF")
-            .transient_for(&self.window)
-            .action(gtk::FileChooserAction::Save)
             .modal(true)
             .accept_label("Export")
             .build();
@@ -30,26 +28,24 @@ impl DocumentWindow {
                     .map(|part| format!("{}.pdf", part.to_string_lossy()))
             })
             .unwrap_or_else(|| "Note.pdf".into());
-        dialog.set_current_name(&name);
+        dialog.set_initial_name(Some(&name));
         if let Some(parent) = self.file.parent() {
-            let _ = dialog.set_current_folder(Some(&parent));
+            dialog.set_initial_folder(Some(&parent));
         }
         let weak = Rc::downgrade(self);
-        dialog.connect_response(move |dialog, response| {
+        self.export_dialog_open.set(true);
+        dialog.save(Some(&self.window), gio::Cancellable::NONE, move |result| {
             if let Some(document) = weak.upgrade() {
-                document.export_dialog.take();
-                if response == gtk::ResponseType::Accept {
-                    if let Some(output) = dialog.file().and_then(|file| file.path()) {
+                document.export_dialog_open.set(false);
+                if let Ok(file) = result {
+                    if let Some(output) = file.path() {
                         document.export_pdf(&engine, &output);
                     } else {
                         document.notify("Choose a local folder for the PDF.");
                     }
                 }
             }
-            dialog.destroy();
         });
-        self.export_dialog.replace(Some(dialog.clone()));
-        dialog.show();
     }
 
     fn export_pdf(self: &Rc<Self>, engine: &Path, output: &Path) {
@@ -79,22 +75,22 @@ impl DocumentWindow {
             return;
         };
         self.exporting.set(true);
-        let toast = document_toast("Typesetting PDF…");
-        toast.set_button_label(Some("Cancel"));
-        toast.set_timeout(0);
         let cancelled = Rc::new(Cell::new(false));
         let cancel = cancelled.clone();
         let worker = process.clone();
-        toast.connect_button_clicked(move |_| {
-            cancel.set(true);
-            worker.force_exit();
-        });
-        self.toasts.add_toast(toast.clone());
+        let dismiss = chrome::toast(
+            &self.root,
+            "Typesetting PDF…",
+            Some(("Cancel", move || {
+                cancel.set(true);
+                worker.force_exit();
+            })),
+        );
         let finished = process.clone();
         let weak = Rc::downgrade(self);
         let success = format!("Exported {name}");
         process.communicate_utf8_async(Some(input), gio::Cancellable::NONE, move |result| {
-            toast.dismiss();
+            dismiss();
             if let Some(document) = weak.upgrade() {
                 document.exporting.set(false);
                 if result.is_ok() && finished.is_successful() {

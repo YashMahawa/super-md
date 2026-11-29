@@ -1,66 +1,159 @@
+@define-color smd_background #17120e;
+@define-color smd_surface #251d15;
+@define-color smd_surface_high #30261c;
+@define-color smd_line #463728;
+@define-color smd_text #f4e8db;
+@define-color smd_secondary #cbb9a8;
+@define-color smd_accent #f2c492;
+@define-color smd_on_accent #38220f;
+
+.supermd-window {
+  background: @smd_background;
+  color: @smd_text;
+  font-family: "Noto Sans", sans-serif;
+}
+
+.supermd-window button {
+  color: @smd_text;
+  background: @smd_surface_high;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  text-shadow: none;
+  font-size: 15px;
+}
+
+.supermd-window button:hover {
+  background: shade(@smd_surface_high, 1.22);
+}
+
+.supermd-window button:active, .supermd-window button:checked,
+.supermd-window button.suggested-action {
+  color: @smd_on_accent;
+  background: @smd_accent;
+}
+
+.supermd-window button:disabled { opacity: 0.5; }
+.supermd-window button.pill { border-radius: 100px; padding: 8px 18px; }
+.supermd-window button.danger { background: #7b342d; color: #ffe3dd; }
+
+.window-header {
+  background: @smd_background;
+  padding: 5px 12px;
+}
+
+.window-caption { font-size: 14px; font-weight: 600; }
+.window-header button, button.icon-button {
+  border-radius: 100px;
+  min-width: 40px;
+  min-height: 36px;
+  padding: 0;
+}
+.supermd-window button.header-action { background: transparent; }
+.supermd-window button.header-action:hover { background: @smd_surface_high; }
+.supermd-window button.header-action:checked { background: @smd_accent; }
+.window-header button image, button.icon-button image { -gtk-icon-size: 22px; }
+
 .document-modes {
-  padding: 6px 16px 12px;
-  border-bottom: 1px solid alpha(currentColor, 0.12);
+  padding: 10px 12px;
+  border-bottom: 1px solid @smd_line;
 }
 
-.mode-switcher {
-  padding: 4px;
-  border-radius: 24px;
-  background: alpha(currentColor, 0.07);
-}
-
+.mode-switcher { padding: 4px; border-radius: 28px; background: @smd_surface; }
 .mode-switcher button {
-  border-radius: 20px;
-  padding: 5px 18px;
-  min-height: 28px;
+  border-radius: 22px;
+  padding: 4px 19px;
+  min-height: 32px;
   font-size: 15px;
-  transition: background-color 150ms ease-out, color 150ms ease-out;
+  font-weight: 650;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
 }
 
-.mode-switcher button:checked {
-  color: @accent_fg_color;
-  background: @accent_bg_color;
+.document-read, .document-source, .document-read text, .document-source text {
+  color: @smd_text;
+  background: transparent;
 }
-
-.document-read {
-  font-size: 18px;
+.document-read { font-size: 18px; }
+.document-source { font-size: 16px; }
+.document-source.document-live { font-size: 18px; }
+.document-read text selection, .document-source text selection {
+  color: @smd_text;
+  background: #765431;
 }
+.supermd-window paned > separator { background: @smd_line; }
 
-.document-source {
-  font-size: 16px;
+.modal-scrim { background: rgba(9, 6, 4, 0.58); }
+.modal-panel {
+  background: @smd_surface;
+  border: 1px solid @smd_line;
+  border-radius: 27px;
+  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.42);
 }
-
-.document-source.document-live {
-  font-size: 18px;
+.modal-heading {
+  padding: 10px 15px;
+  font-size: 19px;
+  font-weight: 650;
 }
-
-.document-toast-text {
-  padding: 4px 2px;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.diagram-zoom {
-  margin: 8px 24px 20px;
-  font-size: 15px;
-}
-
-.diagram-zoom trough, .diagram-zoom highlight {
-  min-height: 10px;
-  border-radius: 7px;
-}
-
-.diagram-zoom trough {
-  background: alpha(currentColor, 0.15);
-}
-
-.diagram-zoom highlight, .diagram-zoom slider {
-  background: @accent_bg_color;
-}
-
-.diagram-zoom slider {
-  min-width: 20px;
-  min-height: 26px;
-  border-radius: 10px;
+.full-viewer {
+  background: @smd_background;
+  border: none;
+  border-radius: 0;
   box-shadow: none;
 }
+.full-viewer .modal-heading {
+  background: @smd_surface;
+  padding: 10px 24px;
+}
+.full-viewer .modal-heading label { font-size: 16px; }
+.diagram-canvas { background: @smd_background; }
+.diagram-controls {
+  padding: 10px 24px;
+  background: @smd_surface;
+  font-size: 16px;
+}
+.diagram-controls button { border-radius: 100px; min-width: 38px; min-height: 38px; }
+.diagram-controls button:hover { background: @smd_line; }
+.diagram-zoom { margin: 0 7px; }
+.diagram-zoom trough, .diagram-zoom highlight { min-height: 9px; border-radius: 9px; }
+.diagram-zoom trough { background: @smd_line; border: none; }
+.diagram-zoom highlight, .diagram-zoom slider { background: @smd_accent; border: none; }
+.diagram-zoom slider { min-width: 19px; min-height: 28px; border-radius: 10px; box-shadow: none; }
+
+.study-exit { margin: 16px 18px; min-width: 42px; min-height: 42px; border-radius: 22px; }
+.status-toast {
+  margin: 0 20px 30px;
+  border: 1px solid @smd_line;
+  border-radius: 24px;
+  background: @smd_surface_high;
+  box-shadow: 0 7px 26px rgba(0, 0, 0, 0.36);
+  font-weight: 650;
+  font-size: 16px;
+  padding: 10px 14px 10px 17px;
+}
+.status-toast button { background: @smd_line; }
+
+.appearance-content, .prompt-content { padding: 8px 18px 18px; font-size: 16px; }
+.appearance-row { padding: 9px 12px; border-radius: 17px; background: @smd_surface_high; }
+.appearance-row spinbutton, .workspace-browser entry, .find-bar entry {
+  background: @smd_background;
+  color: @smd_text;
+  border-radius: 20px;
+  border: 1px solid @smd_line;
+}
+.appearance-row spinbutton entry { color: @smd_text; background: transparent; }
+
+.workspace-browser {
+  padding: 12px 10px;
+  background: @smd_surface;
+  border-right: 1px solid @smd_line;
+}
+.workspace-browser entry, .find-bar entry { padding: 6px 10px; }
+.workspace-browser entry image, .find-bar entry image { -gtk-icon-size: 20px; }
+.find-bar { padding: 8px 12px; border-bottom: 1px solid @smd_line; }
+.find-status { padding: 0 5px; }
+.reverse-icon image { transform: rotate(180deg); }
+.workspace-browser .workspace-list { background: transparent; color: @smd_text; }
+.workspace-list row { border-radius: 13px; }
+.workspace-list row:hover { background: @smd_surface_high; }
+.workspace-list row:selected { background: @smd_line; color: @smd_text; }
+.workspace-item { min-height: 39px; padding: 0 8px; font-size: 15px; }

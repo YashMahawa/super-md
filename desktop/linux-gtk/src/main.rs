@@ -1,9 +1,15 @@
+mod chrome;
+mod diagram_viewer;
 mod exports;
+mod find;
+mod fonts;
 mod graphics;
 mod live;
+mod motion;
+mod workspace;
 
-use adw::prelude::*;
 use graphics::{Graphic, GraphicRange, GraphicsPreview};
+use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use smd_document::{BlockKind, MathSnippet, RunKind, BOLD, ITALIC, STRIKE};
 use std::cell::{Cell, RefCell};
@@ -20,26 +26,37 @@ enum Mode {
 }
 
 struct DocumentWindow {
-    window: adw::ApplicationWindow,
-    toasts: adw::ToastOverlay,
+    window: gtk::ApplicationWindow,
+    root: gtk::Overlay,
     file: gio::File,
     etag: RefCell<Option<glib::GString>>,
     saved: RefCell<String>,
     saving: Cell<bool>,
     exporting: Cell<bool>,
-    export_dialog: RefCell<Option<gtk::FileChooserNative>>,
+    export_dialog_open: Cell<bool>,
     mode: Cell<Mode>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
     editor: gtk::TextView,
     live: Rc<live::LiveEditor>,
     preview: gtk::TextView,
     graphics: RefCell<Option<Rc<GraphicsPreview>>>,
-    source_pane: gtk::ScrolledWindow,
+    body: gtk::Paned,
+    source_viewport: gtk::Overlay,
+    read_viewport: gtk::Overlay,
     read_pane: gtk::ScrolledWindow,
 }
 
 impl DocumentWindow {
-    fn show(app: &adw::Application, file: &gio::File) {
+    fn show(app: &gtk::Application, file: &gio::File) {
+        Self::show_in_workspace(app, file, file.parent().map(workspace::Location::new));
+    }
+
+    fn show_in_workspace(
+        app: &gtk::Application,
+        file: &gio::File,
+        location: Option<workspace::Location>,
+    ) {
+        let reading_font = fonts::ReadingFont::get();
         let (bytes, etag) = match file.load_contents(gio::Cancellable::NONE) {
             Ok(contents) => contents,
             Err(error) => {
@@ -71,75 +88,207 @@ impl DocumentWindow {
         let preview = text_view(false);
         let source_pane = document_pane(&editor);
         let read_pane = document_pane(&preview);
+        let source_viewport = chrome::cap_width(&editor, &source_pane);
+        let read_viewport = chrome::cap_width(&preview, &read_pane);
         let body = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
-            .start_child(&source_pane)
-            .end_child(&read_pane)
+            .start_child(&source_viewport)
+            .end_child(&read_viewport)
             .resize_start_child(true)
             .resize_end_child(true)
             .wide_handle(true)
             .position(500)
             .build();
-        let title = adw::WindowTitle::new(
-            &file.basename().map_or_else(
-                || "Super MD".to_owned(),
-                |path| path.to_string_lossy().into_owned(),
-            ),
-            "",
+        let title = file.basename().map_or_else(
+            || "Super MD".to_owned(),
+            |path| path.to_string_lossy().into_owned(),
         );
-        let title_bar = adw::HeaderBar::new();
-        title_bar.set_title_widget(Some(&title));
-        let open = gtk::Button::builder()
-            .icon_name("document-open-symbolic")
-            .tooltip_text("Open note")
+        let window = chrome::window(app, &title, 1100, 820);
+        let header = chrome::header(&window, &title);
+        let open = chrome::action_button("smd-file-symbolic", "Open note");
+        let save = chrome::action_button("smd-save-symbolic", "Save note");
+        let folders = gtk::ToggleButton::builder()
+            .icon_name("smd-sidebar-symbolic")
+            .tooltip_text("Workspace folders")
             .build();
-        let save = gtk::Button::builder()
-            .icon_name("document-save-symbolic")
-            .tooltip_text("Save note")
+        folders.update_property(&[gtk::accessible::Property::Label("Workspace folders")]);
+        folders.add_css_class("header-action");
+        let open_folder = chrome::action_button("smd-folder-symbolic", "Open folder");
+        header.start.append(&folders);
+        let undo = chrome::action_button("smd-undo-symbolic", "Undo");
+        let redo = chrome::action_button("smd-redo-symbolic", "Redo");
+        for button in [&open_folder, &open, &save, &undo, &redo] {
+            button.add_css_class("header-action");
+            header.start.append(button);
+        }
+        let buffer = editor.buffer();
+        for (button, property) in [(&undo, "can-undo"), (&redo, "can-redo")] {
+            buffer
+                .bind_property(property, button, "sensitive")
+                .sync_create()
+                .build();
+        }
+        let edit_buffer = buffer.clone();
+        undo.connect_clicked(move |_| edit_buffer.undo());
+        redo.connect_clicked(move |_| buffer.redo());
+        let find_button = chrome::action_button("smd-find-symbolic", "Find in note");
+        find_button.add_css_class("header-action");
+        header.end.append(&find_button);
+        let export = chrome::action_button("smd-export-symbolic", "Export PDF");
+        export.add_css_class("suggested-action");
+        header.end.append(&export);
+        let fullscreen = gtk::Button::builder()
+            .icon_name("smd-fullscreen-symbolic")
+            .tooltip_text("Study fullscreen (F11)")
+            .action_name("win.study")
             .build();
-        title_bar.pack_start(&open);
-        let export = gtk::Button::builder()
-            .icon_name("document-send-symbolic")
-            .tooltip_text("Export PDF")
-            .build();
-        title_bar.pack_end(&export);
-        title_bar.pack_end(&save);
+        fullscreen.add_css_class("icon-button");
+        let appearance = chrome::action_button("smd-settings-symbolic", "Settings");
+        appearance.add_css_class("header-action");
+        header.end.append(&appearance);
         let modes = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         modes.add_css_class("mode-switcher");
         modes.set_halign(gtk::Align::Center);
         let actions = gtk::CenterBox::new();
         actions.add_css_class("document-modes");
-        actions.set_center_widget(Some(&modes));
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&title_bar);
-        toolbar.add_top_bar(&actions);
-        toolbar.set_content(Some(&body));
-        let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&toolbar));
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .title("Super MD")
-            .default_width(1100)
-            .default_height(820)
-            .content(&toasts)
+        actions.set_start_widget(Some(&modes));
+        actions.set_end_widget(Some(&fullscreen));
+        let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        toolbar.append(&header.handle);
+        toolbar.append(&actions);
+        toolbar.append(&find::bar(&window, &find_button, &editor, &preview));
+        let surface = gtk::Overlay::new();
+        surface.set_child(Some(&body));
+        let exit_study = gtk::Button::builder()
+            .icon_name("smd-fullscreen-exit-symbolic")
+            .tooltip_text("Exit study fullscreen (Esc)")
+            .action_name("win.study")
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .visible(false)
             .build();
+        exit_study.add_css_class("study-exit");
+        exit_study.add_css_class("circular");
+        surface.add_overlay(&exit_study);
+        let workspace = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let sidebar = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideRight)
+            .hexpand(false)
+            .visible(false)
+            .build();
+        let app_window = app.clone();
+        sidebar.set_child(Some(&workspace::sidebar(
+            &window,
+            &open_folder,
+            location,
+            move |file, location| {
+                Self::show_in_workspace(&app_window, &file, Some(location));
+            },
+        )));
+        let folder_toggle = folders.clone();
+        open_folder.connect_clicked(move |_| folder_toggle.set_active(true));
+        let target = sidebar.downgrade();
+        folders.connect_toggled(move |button| {
+            if let Some(sidebar) = target.upgrade() {
+                let open = button.is_active();
+                if open {
+                    sidebar.set_visible(true);
+                }
+                sidebar.set_reveal_child(open);
+                if !open && !sidebar.is_child_revealed() {
+                    sidebar.set_visible(false);
+                }
+            }
+        });
+        sidebar.connect_child_revealed_notify(|sidebar| {
+            if !sidebar.reveals_child() && !sidebar.is_child_revealed() {
+                sidebar.set_visible(false);
+            }
+        });
+        surface.set_hexpand(true);
+        surface.set_vexpand(true);
+        workspace.append(&sidebar);
+        workspace.append(&surface);
+        let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        layout.append(&toolbar);
+        layout.append(&workspace);
+        let root = gtk::Overlay::new();
+        root.set_child(Some(&layout));
+        window.set_child(Some(&root));
+        let study = gio::SimpleAction::new("study", None);
+        let target = window.downgrade();
+        let layer = root.downgrade();
+        study.connect_activate(move |_, _| {
+            if let Some(window) = target.upgrade().filter(|_| {
+                layer
+                    .upgrade()
+                    .is_none_or(|root| !chrome::modal_open(&root))
+            }) {
+                if window.is_fullscreen() {
+                    window.unfullscreen();
+                } else {
+                    window.fullscreen();
+                }
+            }
+        });
+        window.add_action(&study);
+        window.connect_fullscreened_notify(move |window| {
+            let fullscreen = window.is_fullscreen();
+            toolbar.set_visible(!fullscreen);
+            exit_study.set_visible(fullscreen);
+            if fullscreen {
+                folders.set_active(false);
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        let target = window.downgrade();
+        let layer = root.downgrade();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                if let Some(window) = target.upgrade().filter(|window| {
+                    window.is_fullscreen()
+                        && layer
+                            .upgrade()
+                            .is_none_or(|root| !chrome::modal_open(&root))
+                }) {
+                    window.unfullscreen();
+                    return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
         let document = Rc::new(Self {
             window,
-            toasts,
+            root,
             file: file.clone(),
             etag: RefCell::new(etag),
             saved: RefCell::new(text),
             saving: Cell::new(false),
             exporting: Cell::new(false),
-            export_dialog: RefCell::new(None),
+            export_dialog_open: Cell::new(false),
             mode: Cell::new(Mode::Read),
             preview_refresh: RefCell::new(None),
             editor,
             live,
             preview,
             graphics: RefCell::new(None),
-            source_pane,
+            body,
+            source_viewport,
+            read_viewport,
             read_pane,
+        });
+        appearance.set_sensitive(reading_font.is_some());
+        let target = Rc::downgrade(&document);
+        appearance.connect_clicked(move |_| {
+            if let (Some(document), Some(settings)) = (target.upgrade(), reading_font.as_ref()) {
+                let weak = Rc::downgrade(&document);
+                settings.present(&document.root, move |text| {
+                    if let Some(document) = weak.upgrade() {
+                        document.notify(text);
+                    }
+                });
+            }
         });
         let mut group: Option<gtk::ToggleButton> = None;
         for (mode, label) in [
@@ -194,7 +343,7 @@ impl DocumentWindow {
             if presses == 2 {
                 if let Some(document) = weak.upgrade() {
                     if let Some(graphics) = document.graphics.borrow().as_ref() {
-                        if graphics.open_diagram(&document.window, x, y) {
+                        if graphics.open_diagram(&document.root, x, y) {
                             gesture.set_state(gtk::EventSequenceState::Claimed);
                         }
                     }
@@ -274,8 +423,12 @@ impl DocumentWindow {
 
     fn change_mode(&self, mode: Mode) {
         self.mode.set(mode);
-        self.source_pane.set_visible(mode != Mode::Read);
         let displays_read = matches!(mode, Mode::Read | Mode::Split);
+        let displays_source = mode != Mode::Read;
+        self.body
+            .set_start_child(displays_source.then_some(&self.source_viewport));
+        self.body
+            .set_end_child(displays_read.then_some(&self.read_viewport));
         let live = mode == Mode::Live;
         self.editor.set_monospace(!live);
         if live {
@@ -284,7 +437,6 @@ impl DocumentWindow {
             self.editor.remove_css_class("document-live");
         }
         self.live.set_enabled(live);
-        self.read_pane.set_visible(displays_read);
         if displays_read {
             self.render();
         } else {
@@ -330,7 +482,7 @@ impl DocumentWindow {
     }
 
     fn notify(&self, text: &str) {
-        self.toasts.add_toast(document_toast(text));
+        chrome::toast(&self.root, text, None::<(&str, fn())>);
     }
 
     fn save(self: &Rc<Self>) {
@@ -363,25 +515,17 @@ impl DocumentWindow {
     }
 
     fn confirm_close(self: &Rc<Self>) {
-        let dialog = gtk::MessageDialog::builder()
-            .transient_for(&self.window)
-            .modal(true)
-            .text("Discard unsaved changes?")
-            .secondary_text("Your edits have not been saved to the file.")
-            .build();
-        dialog.add_button("Keep editing", gtk::ResponseType::Cancel);
-        dialog.add_button("Discard changes", gtk::ResponseType::Reject);
-        dialog.set_default_response(gtk::ResponseType::Cancel);
         let weak = Rc::downgrade(self);
-        dialog.connect_response(move |dialog, response| {
-            dialog.close();
-            if response == gtk::ResponseType::Reject {
+        chrome::prompt(
+            &self.root,
+            "Discard unsaved changes?",
+            "Your edits have not been saved to the file.",
+            Some(("Discard changes", move || {
                 if let Some(document) = weak.upgrade() {
                     document.window.destroy();
                 }
-            }
-        });
-        dialog.present();
+            })),
+        );
     }
 }
 
@@ -416,30 +560,12 @@ fn engine_path() -> Option<PathBuf> {
         .filter(|path| path.is_file())
 }
 
-fn document_toast(text: &str) -> adw::Toast {
-    let toast = adw::Toast::new(text);
-    toast.set_use_markup(false);
-    toast.set_timeout(5);
-    let label = gtk::Label::new(Some(text));
-    label.add_css_class("document-toast-text");
-    label.set_wrap(true);
-    label.set_wrap_mode(pango::WrapMode::WordChar);
-    label.set_max_width_chars(48);
-    toast.set_custom_title(Some(&label));
-    toast
-}
-
 fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
-    let clamp = adw::ClampScrollable::builder()
-        .maximum_size(1220)
-        .tightening_threshold(1000)
-        .child(view)
-        .build();
     gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .child(&clamp)
+        .child(view)
         .build()
 }
 
@@ -586,52 +712,89 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<Graph
     (buffer, graphics)
 }
 
-fn show_error(app: &adw::Application, title: &str, detail: &str) {
-    let dialog = gtk::MessageDialog::builder()
-        .text(title)
-        .secondary_text(detail)
-        .modal(true)
-        .build();
-    dialog.set_application(Some(app));
-    if let Some(window) = app.active_window() {
-        dialog.set_transient_for(Some(&window));
+fn show_error(app: &gtk::Application, title: &str, detail: &str) {
+    let parent = app.active_window();
+    let root = parent
+        .as_ref()
+        .and_then(gtk::prelude::GtkWindowExt::child)
+        .and_downcast::<gtk::Overlay>();
+    if let Some(root) = root {
+        chrome::prompt(&root, title, detail, None::<(&str, fn())>);
+        return;
     }
-    dialog.add_button("Close", gtk::ResponseType::Close);
-    dialog.connect_response(|dialog, _| dialog.close());
-    dialog.present();
+    let window = chrome::window(app, title, 590, 320);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body.append(&chrome::header(&window, title).handle);
+    let root = gtk::Overlay::new();
+    root.set_child(Some(&body));
+    window.set_child(Some(&root));
+    window.present();
+    let title = title.to_owned();
+    let detail = detail.to_owned();
+    root.add_tick_callback(move |root, _| {
+        chrome::prompt(root, &title, &detail, None::<(&str, fn())>);
+        glib::ControlFlow::Break
+    });
 }
 
-fn choose_file(app: &adw::Application, parent: &impl IsA<gtk::Window>) {
-    let chooser = gtk::FileChooserNative::builder()
+fn choose_file(app: &gtk::Application, parent: &impl IsA<gtk::Window>) {
+    let chooser = gtk::FileDialog::builder()
         .title("Open note")
-        .transient_for(parent)
         .modal(true)
         .accept_label("Open")
         .build();
     let app = app.clone();
-    let active = RefCell::new(Some(chooser.clone()));
-    chooser.connect_response(move |chooser, response| {
-        if response == gtk::ResponseType::Accept {
-            if let Some(file) = chooser.file() {
+    chooser.open(
+        Some(parent.as_ref()),
+        gio::Cancellable::NONE,
+        move |result| {
+            if let Ok(file) = result {
                 DocumentWindow::show(&app, &file);
             }
-        }
-        active.take();
-        chooser.destroy();
-    });
-    chooser.show();
+        },
+    );
+}
+
+fn show_folder(app: &gtk::Application, folder: gio::File) {
+    let title = folder
+        .basename()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Super MD".into());
+    let window = chrome::window(app, &title, 600, 640);
+    let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let header = chrome::header(&window, &title);
+    let choose = chrome::action_button("smd-folder-symbolic", "Open folder");
+    choose.add_css_class("header-action");
+    header.start.append(&choose);
+    toolbar.append(&header.handle);
+    let app = app.clone();
+    toolbar.append(&workspace::sidebar(
+        &window,
+        &choose,
+        Some(workspace::Location::new(folder)),
+        move |file, location| {
+            DocumentWindow::show_in_workspace(&app, &file, Some(location));
+        },
+    ));
+    let root = gtk::Overlay::new();
+    root.set_child(Some(&toolbar));
+    window.set_child(Some(&root));
+    window.present();
 }
 
 fn main() -> glib::ExitCode {
-    let app = adw::Application::builder()
+    let app = gtk::Application::builder()
         .application_id("dev.supermd.LinuxPreview")
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.set_accels_for_action("win.save", &["<Control>s"]);
+    app.set_accels_for_action("win.find", &["<Control>f"]);
+    app.set_accels_for_action("win.study", &["F11"]);
     app.connect_startup(|_| {
         let provider = gtk::CssProvider::new();
         provider.load_from_data(include_str!("style.css"));
         if let Some(display) = gdk::Display::default() {
+            chrome::load_icons(&display);
             gtk::style_context_add_provider_for_display(
                 &display,
                 &provider,
@@ -641,7 +804,13 @@ fn main() -> glib::ExitCode {
     });
     app.connect_open(|app, files, _| {
         for file in files {
-            DocumentWindow::show(app, file);
+            if file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
+                == gio::FileType::Directory
+            {
+                show_folder(app, file.clone());
+            } else {
+                DocumentWindow::show(app, file);
+            }
         }
     });
     app.connect_activate(|app| {
@@ -649,25 +818,47 @@ fn main() -> glib::ExitCode {
             window.present();
             return;
         }
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .title("Super MD")
-            .default_width(680)
-            .default_height(450)
-            .build();
+        let window = chrome::window(app, "Super MD", 680, 450);
         let button = gtk::Button::with_label("Open note");
         button.add_css_class("suggested-action");
         button.add_css_class("pill");
         button.set_halign(gtk::Align::Center);
         button.set_valign(gtk::Align::Center);
-        let app = app.clone();
+        let open_app = app.clone();
         let weak = window.downgrade();
         button.connect_clicked(move |_| {
             if let Some(window) = weak.upgrade() {
-                choose_file(&app, &window);
+                choose_file(&open_app, &window);
             }
         });
-        window.set_content(Some(&button));
+        let folder = gtk::Button::with_label("Open folder");
+        folder.add_css_class("pill");
+        let app = app.clone();
+        let weak = window.downgrade();
+        folder.connect_clicked(move |_| {
+            let Some(window) = weak.upgrade() else { return };
+            let app = app.clone();
+            let dialog = gtk::FileDialog::builder()
+                .title("Open workspace folder")
+                .build();
+            dialog.select_folder(Some(&window), gio::Cancellable::NONE, move |result| {
+                if let Ok(folder) = result {
+                    show_folder(&app, folder);
+                }
+            });
+        });
+        let choices = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        choices.set_halign(gtk::Align::Center);
+        choices.set_valign(gtk::Align::Center);
+        choices.append(&button);
+        choices.append(&folder);
+        choices.set_vexpand(true);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&chrome::header(&window, "Super MD").handle);
+        content.append(&choices);
+        let root = gtk::Overlay::new();
+        root.set_child(Some(&content));
+        window.set_child(Some(&root));
         window.present();
     });
     app.run()

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/dev/supermd/icons">
+    <file alias="smd-caret-down-symbolic.svg">CaretDown.svg</file>
+    <file alias="smd-close-symbolic.svg">X.svg</file>
+    <file alias="smd-export-symbolic.svg">Export.svg</file>
+    <file alias="smd-file-symbolic.svg">File.svg</file>
+    <file alias="smd-find-symbolic.symbolic.png">MagnifyingGlass.symbolic.png</file>
+    <file alias="smd-folder-symbolic.svg">FolderOpen.svg</file>
+    <file alias="smd-folder-search-symbolic.symbolic.png">FolderSearch.symbolic.png</file>
+    <file alias="smd-fullscreen-symbolic.svg">Fullscreen.svg</file>
+    <file alias="smd-fullscreen-exit-symbolic.svg">FullscreenExit.svg</file>
+    <file alias="smd-maximize-symbolic.symbolic.png">Maximize.symbolic.png</file>
+    <file alias="smd-minimize-symbolic.symbolic.png">Minimize.symbolic.png</file>
+    <file alias="smd-redo-symbolic.svg">Redo.svg</file>
+    <file alias="smd-restore-symbolic.symbolic.png">Restore.symbolic.png</file>
+    <file alias="smd-save-symbolic.svg">FloppyDisk.svg</file>
+    <file alias="smd-settings-symbolic.svg">GearSix.svg</file>
+    <file alias="smd-sidebar-symbolic.svg">SidebarSimple.svg</file>
+    <file alias="smd-undo-symbolic.svg">Undo.svg</file>
+  </gresource>
+</gresources>

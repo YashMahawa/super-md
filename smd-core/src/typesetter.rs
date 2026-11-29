@@ -504,17 +504,60 @@ pub fn export_typst(
     compile_and_encode(world)
 }
 
-pub(crate) fn math_svg_pages(source: String) -> Result<Vec<(f64, f64, String)>> {
+pub(crate) const FORMULA_BASELINE_MARKER: &str = r##"#box(width: 0pt, baseline: 0pt)[#text(size: 0.25pt, top-edge: "baseline", bottom-edge: "baseline", fill: rgb("#00000000"))[M]]"##;
+
+pub(crate) fn math_svg_pages(source: String) -> Result<Vec<smd_document::FormulaImage>> {
+    use typst::layout::{Abs, Frame, FrameItem};
+
+    fn is_marker(item: &FrameItem) -> bool {
+        matches!(item, FrameItem::Text(text) if text.size == Abs::pt(0.25) && text.text == "M")
+    }
+
+    fn first_baseline(frame: &Frame) -> Option<Abs> {
+        frame.items().find_map(|(position, item)| {
+            if is_marker(item) {
+                Some(position.y)
+            } else if let FrameItem::Group(group) = item {
+                first_baseline(&group.frame).map(|baseline| position.y + baseline)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn remove_marker(frame: &mut Frame) {
+        frame.retain(|item| {
+            if let FrameItem::Group(group) = item {
+                remove_marker(&mut group.frame);
+            }
+            !is_marker(item)
+        });
+    }
+
     let _evict = EvictAfterPdf;
     let world = ExportWorld::new(source, "", &HashMap::new(), None)?;
     let document = typst::compile::<typst_layout::PagedDocument>(&world)
         .output
         .map_err(|errors| anyhow!("Formula typesetting failed: {errors:?}"))?;
     let options = typst_svg::SvgOptions::default();
-    Ok(document.pages().iter().map(|page| {
-        let size = page.frame.size();
-        (size.x.to_pt(), size.y.to_pt(), typst_svg::svg(page, &options))
-    }).collect())
+    Ok(document
+        .pages()
+        .iter()
+        .map(|page| {
+            let mut page = page.clone();
+            let size = page.frame.size();
+            let baseline = first_baseline(&page.frame).map(Abs::to_pt);
+            if baseline.is_some() {
+                remove_marker(&mut page.frame);
+            }
+            smd_document::FormulaImage {
+                width: size.x.to_pt(),
+                height: size.y.to_pt(),
+                baseline,
+                svg: typst_svg::svg(&page, &options),
+            }
+        })
+        .collect())
 }
 
 #[doc(hidden)]

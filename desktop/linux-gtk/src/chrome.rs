@@ -1,0 +1,349 @@
+use gtk::{gdk, gio, glib, pango, prelude::*};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+pub(super) fn window(
+    app: &gtk::Application,
+    title: &str,
+    width: i32,
+    height: i32,
+) -> gtk::ApplicationWindow {
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(title)
+        .decorated(false)
+        .default_width(width)
+        .default_height(height)
+        .build();
+    window.add_css_class("supermd-window");
+    window
+}
+
+pub(super) struct Header {
+    pub handle: gtk::WindowHandle,
+    pub start: gtk::Box,
+    pub end: gtk::Box,
+}
+
+pub(super) fn load_icons(display: &gdk::Display) {
+    gio::resources_register_include!("supermd-icons.gresource")
+        .expect("could not register the bundled Super MD icons");
+    let theme = gtk::IconTheme::for_display(display);
+    theme.add_resource_path("/dev/supermd/icons");
+}
+
+pub(super) fn action_button(icon: &str, label: &str) -> gtk::Button {
+    let button = gtk::Button::from_icon_name(icon);
+    button.set_tooltip_text(Some(label));
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    button
+}
+
+pub(super) fn header(window: &gtk::ApplicationWindow, title: &str) -> Header {
+    let caption = gtk::Label::builder()
+        .label(title)
+        .ellipsize(pango::EllipsizeMode::Middle)
+        .build();
+    caption.add_css_class("window-caption");
+    let start = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    let end = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    let minimize = action_button("smd-minimize-symbolic", "Minimize");
+    let maximize = action_button("smd-maximize-symbolic", "Maximize");
+    let close = action_button("smd-close-symbolic", "Close window");
+    let target = window.downgrade();
+    minimize.connect_clicked(move |_| {
+        if let Some(window) = target.upgrade() {
+            window.minimize();
+        }
+    });
+    let target = window.downgrade();
+    maximize.connect_clicked(move |_| {
+        if let Some(window) = target.upgrade() {
+            if window.is_maximized() {
+                window.unmaximize();
+            } else {
+                window.maximize();
+            }
+        }
+    });
+    let target = window.downgrade();
+    close.connect_clicked(move |_| {
+        if let Some(window) = target.upgrade() {
+            window.close();
+        }
+    });
+    let controls = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    controls.add_css_class("window-controls");
+    for button in [&minimize, &close] {
+        button.add_css_class("header-action");
+    }
+    maximize.add_css_class("header-action");
+    controls.append(&minimize);
+    controls.append(&maximize);
+    controls.append(&close);
+    let button = maximize.downgrade();
+    window.connect_maximized_notify(move |window| {
+        if let Some(button) = button.upgrade() {
+            let (icon, label) = if window.is_maximized() {
+                ("smd-restore-symbolic", "Restore window")
+            } else {
+                ("smd-maximize-symbolic", "Maximize")
+            };
+            button.set_icon_name(icon);
+            button.set_tooltip_text(Some(label));
+            button.update_property(&[gtk::accessible::Property::Label(label)]);
+        }
+    });
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    actions.append(&end);
+    actions.append(&controls);
+    let row = gtk::CenterBox::new();
+    row.add_css_class("window-header");
+    row.set_start_widget(Some(&start));
+    row.set_center_widget(Some(&caption));
+    row.set_end_widget(Some(&actions));
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&row));
+    Header { handle, start, end }
+}
+
+pub(super) fn cap_width(view: &gtk::TextView, scroll: &gtk::ScrolledWindow) -> gtk::Overlay {
+    let pane = gtk::Overlay::new();
+    pane.set_child(Some(scroll));
+    let size_tracker = gtk::DrawingArea::new();
+    size_tracker.set_can_target(false);
+    let weak = view.downgrade();
+    size_tracker.connect_resize(move |_, width, _| {
+        if let Some(view) = weak.upgrade() {
+            let base = (width / 15).clamp(16, 44);
+            let margin = base + (width - 1220).max(0) / 2;
+            if view.left_margin() != margin {
+                view.set_left_margin(margin);
+                view.set_right_margin(margin);
+            }
+        }
+    });
+    pane.add_overlay(&size_tracker);
+    pane
+}
+
+pub(super) fn modal_open(root: &gtk::Overlay) -> bool {
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if widget.has_css_class("modal-layer") {
+            return true;
+        }
+        child = widget.next_sibling();
+    }
+    false
+}
+
+pub(super) type Close = Rc<dyn Fn()>;
+
+pub(super) enum DialogSize {
+    Centered(i32),
+    Full,
+}
+
+pub(super) fn dialog(
+    root: &gtk::Overlay,
+    title: &str,
+    contents: &impl IsA<gtk::Widget>,
+    size: DialogSize,
+    after_close: impl FnOnce() + 'static,
+) -> Close {
+    let stage = gtk::Overlay::new();
+    stage.add_css_class("modal-layer");
+    let shade = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    shade.add_css_class("modal-scrim");
+    stage.set_child(Some(&shade));
+    let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    panel.add_css_class("modal-panel");
+    let full = matches!(size, DialogSize::Full);
+    if full {
+        panel.add_css_class("full-viewer");
+    } else {
+        panel.set_halign(gtk::Align::Center);
+        panel.set_valign(gtk::Align::Center);
+    }
+    panel.set_overflow(gtk::Overflow::Hidden);
+    let line = gtk::CenterBox::new();
+    line.add_css_class("modal-heading");
+    let title = gtk::Label::new(Some(title));
+    line.set_center_widget(Some(&title));
+    let close_button = action_button("smd-close-symbolic", "Close");
+    close_button.add_css_class("icon-button");
+    line.set_end_widget(Some(&close_button));
+    panel.append(&line);
+    panel.append(contents);
+    stage.add_overlay(&panel);
+    if let DialogSize::Centered(width) = size {
+        panel.set_width_request(width.min((root.width() - 42).max(260)));
+    }
+    let prior_focus = root
+        .root()
+        .and_downcast::<gtk::Window>()
+        .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window))
+        .map(|focus| focus.downgrade());
+    let after_close = RefCell::new(Some(after_close));
+    let weak_root = root.downgrade();
+    let weak_stage = stage.downgrade();
+    let close: Close = Rc::new(move || {
+        let (Some(root), Some(stage)) = (weak_root.upgrade(), weak_stage.upgrade()) else {
+            return;
+        };
+        if stage.parent().is_none() {
+            return;
+        }
+        root.remove_overlay(&stage);
+        if let Some(body) = root.child() {
+            body.set_sensitive(true);
+        }
+        if let Some(focus) = prior_focus.as_ref().and_then(glib::WeakRef::upgrade) {
+            focus.grab_focus();
+        }
+        if let Some(after_close) = after_close.take() {
+            after_close();
+        }
+    });
+    let close_from_button = close.clone();
+    close_button.connect_clicked(move |_| close_from_button());
+    let key = gtk::EventControllerKey::new();
+    key.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let close_from_key = close.clone();
+    key.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            close_from_key();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    stage.add_controller(key);
+    if let Some(body) = root.child() {
+        body.set_sensitive(false);
+    }
+    root.add_overlay(&stage);
+    close_button.grab_focus();
+    let weak = panel.downgrade();
+    crate::motion::spring(
+        &panel,
+        0.0,
+        1.0,
+        move |value| {
+            if let Some(panel) = weak.upgrade() {
+                if !full {
+                    panel.set_margin_top((14.0 + 34.0 * (1.0 - value)).max(0.0).round() as i32);
+                }
+                panel.set_opacity((0.45 + value * 0.55).clamp(0.0, 1.0));
+            }
+        },
+        || {},
+    );
+    close
+}
+
+pub(super) fn prompt(
+    root: &gtk::Overlay,
+    title: &str,
+    detail: &str,
+    destructive: Option<(&str, impl FnOnce() + 'static)>,
+) {
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 20);
+    body.add_css_class("prompt-content");
+    let text = gtk::Label::builder()
+        .label(detail)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .build();
+    body.append(&text);
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.set_halign(gtk::Align::End);
+    body.append(&actions);
+    let cancel = gtk::Button::with_label(if destructive.is_some() {
+        "Keep editing"
+    } else {
+        "Close"
+    });
+    cancel.add_css_class("pill");
+    actions.append(&cancel);
+    let action = destructive.map(|(label, callback)| {
+        let button = gtk::Button::with_label(label);
+        button.add_css_class("pill");
+        button.add_css_class("danger");
+        actions.append(&button);
+        (button, callback)
+    });
+    let close = dialog(root, title, &body, DialogSize::Centered(490), || {});
+    let abort = close.clone();
+    cancel.connect_clicked(move |_| abort());
+    cancel.grab_focus();
+    if let Some((button, callback)) = action {
+        let callback = RefCell::new(Some(callback));
+        button.connect_clicked(move |_| {
+            close();
+            if let Some(callback) = callback.take() {
+                callback();
+            }
+        });
+    }
+}
+
+pub(super) fn toast(
+    root: &gtk::Overlay,
+    text: &str,
+    action: Option<(&str, impl Fn() + 'static)>,
+) -> Close {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.add_css_class("status-toast");
+    row.set_halign(gtk::Align::Center);
+    row.set_valign(gtk::Align::End);
+    let label = gtk::Label::builder()
+        .label(text)
+        .max_width_chars(58)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .build();
+    row.append(&label);
+    let timed = action.is_none();
+    if let Some((label, callback)) = action {
+        let button = gtk::Button::with_label(label);
+        button.add_css_class("pill");
+        button.connect_clicked(move |_| callback());
+        row.append(&button);
+    }
+    let weak_root = root.downgrade();
+    let weak_row = row.downgrade();
+    let close: Close = Rc::new(move || {
+        if let (Some(root), Some(row)) = (weak_root.upgrade(), weak_row.upgrade()) {
+            if row.parent().is_some() {
+                root.remove_overlay(&row);
+            }
+        }
+    });
+    if timed {
+        let button = action_button("smd-close-symbolic", "Dismiss");
+        button.add_css_class("icon-button");
+        let dismiss = close.clone();
+        button.connect_clicked(move |_| dismiss());
+        row.append(&button);
+        let dismiss = close.clone();
+        glib::timeout_add_local_once(Duration::from_secs(5), move || dismiss());
+    }
+    root.add_overlay(&row);
+    let weak = row.downgrade();
+    crate::motion::spring(
+        &row,
+        0.0,
+        1.0,
+        move |value| {
+            if let Some(row) = weak.upgrade() {
+                row.set_opacity(value.clamp(0.0, 1.0));
+            }
+        },
+        || {},
+    );
+    close
+}

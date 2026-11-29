@@ -24,6 +24,8 @@ pub struct MathSnippet {
 pub struct FormulaImage {
     pub width: f64,
     pub height: f64,
+    #[serde(default)]
+    pub baseline: Option<f64>,
     pub svg: String,
 }
 

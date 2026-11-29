@@ -1,4 +1,4 @@
-use adw::prelude::*;
+use gtk::prelude::*;
 use gtk::{glib, pango};
 use smd_document::{live_spans, LiveStyle};
 use std::cell::{Cell, RefCell};
