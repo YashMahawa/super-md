@@ -47,6 +47,10 @@ Open a folder from the launcher or show the folder sidebar within a note.
 Use Ctrl+F to search the current document, F3 for the next match and Shift+F3
 for the previous one. Search supports case, whole words, and regular
 expressions. The sidebar provides a folder filter and a heading outline.
+Use Ctrl+Shift+F or the Folder panel to search a folder, its subfolders, and
+open tabs, including unsaved text. Workspace matches open the exact selection
+in Source. Match case and diagram source are optional. Scans run off the GTK
+thread, cancel on query changes, and skip embedded image data.
 Reading appearance lets you choose a system font, text size, width, vertical
 spacing, and touchpad scroll speed. Package `smd-core/fonts/Manrope.ttf` alongside
 the GTK binary for the same default reading font as the Qt edition.

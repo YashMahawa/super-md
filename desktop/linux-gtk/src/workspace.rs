@@ -21,8 +21,10 @@ impl Location {
 pub(super) fn sidebar(
     window: &gtk::ApplicationWindow,
     choose: &gtk::Button,
+    actions: &gio::SimpleActionGroup,
     initial: Option<Location>,
     open_note: impl Fn(gio::File, Location) + 'static,
+    search_notes: impl Fn(Option<Location>) + 'static,
 ) -> gtk::Box {
     let current = Rc::new(RefCell::new(initial));
     let heading = gtk::Label::builder()
@@ -147,6 +149,11 @@ pub(super) fn sidebar(
     browser.set_vexpand(true);
     browser.append(&header);
     browser.append(&filter_entry);
+    let search = crate::chrome::labeled_action("smd-folder-search-symbolic", "Search across notes");
+    search.add_css_class("pill");
+    search.set_action_name(Some("note.search-workspace"));
+    search.set_tooltip_text(Some("Search across notes (Ctrl+Shift+F)"));
+    browser.append(&search);
     browser.append(&status);
     browser.append(&scroll);
 
@@ -210,6 +217,10 @@ pub(super) fn sidebar(
             open_note(file, active);
         }
     });
+    let search = gio::SimpleAction::new("search-workspace", None);
+    let location = current.clone();
+    search.connect_activate(move |_, _| search_notes(location.borrow().clone()));
+    actions.add_action(&search);
     let parent = window.downgrade();
     choose.connect_clicked(move |_| {
         let Some(parent) = parent.upgrade() else {
@@ -236,10 +247,13 @@ fn is_folder(info: &gio::FileInfo) -> bool {
 }
 
 fn is_note(info: &gio::FileInfo) -> bool {
-    info.file_type() == gio::FileType::Regular
-        && info.name().extension().is_some_and(|suffix| {
-            ["md", "markdown", "smd", "fmd", "txt"]
-                .iter()
-                .any(|extension| suffix.eq_ignore_ascii_case(extension))
-        })
+    info.file_type() == gio::FileType::Regular && is_note_path(&info.name())
+}
+
+pub(super) fn is_note_path(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|suffix| {
+        ["md", "markdown", "smd", "fmd", "txt"]
+            .iter()
+            .any(|extension| suffix.eq_ignore_ascii_case(extension))
+    })
 }

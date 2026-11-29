@@ -6,7 +6,7 @@ use flate2::{bufread::GzDecoder, Compression, GzBuilder};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::{self, Cursor, Read, Write},
+    io::{self, BufReader, Cursor, Read, Write},
 };
 
 pub const MAX_FILE: usize = 120_000_000;
@@ -27,10 +27,6 @@ pub enum Note {
 
 impl Note {
     pub fn decode(raw: Vec<u8>, extension: &str) -> Result<Self> {
-        #[derive(Deserialize)]
-        struct FormatMarker {
-            format: Option<String>,
-        }
         if raw.len() > MAX_FILE {
             bail!("Note exceeds 120 MB");
         }
@@ -45,20 +41,7 @@ impl Note {
         if utf8_bom {
             text.drain(..3);
         }
-        // Older .smd files can be plain Markdown and portable notes can be renamed.
-        let portable = text.trim_start().starts_with('{')
-            && (serde_json::from_str::<FormatMarker>(&text)
-                .ok()
-                .is_some_and(|header| {
-                    matches!(
-                        header.format.as_deref(),
-                        Some("supermd-smd" | "supermd-fmd")
-                    )
-                })
-                || (extension.eq_ignore_ascii_case("smd")
-                    || extension.eq_ignore_ascii_case("fmd"))
-                    && text.contains("\"format\""));
-        if portable {
+        if portable_json(&text, extension) {
             Ok(Self::Portable {
                 document: PortableDocument::decode(&text)?,
                 compressed: false,
@@ -66,6 +49,105 @@ impl Note {
         } else {
             Ok(Self::Markdown { text, utf8_bom })
         }
+    }
+
+    /// Extract only the note text for indexing. Asset payloads are skipped here
+    /// and remain fully validated when the note is opened.
+    pub fn searchable_text(raw: Vec<u8>, extension: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct TextEnvelope {
+            format: String,
+            version: u32,
+            markdown: String,
+            #[serde(rename = "assets")]
+            _assets: serde::de::IgnoredAny,
+        }
+        if raw.len() > MAX_FILE {
+            bail!("Note exceeds 120 MB");
+        }
+        let note: TextEnvelope = if raw.starts_with(&[0x1f, 0x8b]) {
+            let gzip = GzDecoder::new(Cursor::new(raw.as_slice()));
+            let mut reader = BufReader::new(gzip.take((MAX_FILE + 1) as u64));
+            let document = serde_json::from_reader(&mut reader)?;
+            let bounded = reader.into_inner();
+            if bounded.limit() == 0
+                || bounded.into_inner().into_inner().position() != raw.len() as u64
+            {
+                bail!("Invalid SMD gzip size or trailing data");
+            }
+            document
+        } else {
+            let mut text = String::from_utf8(raw)?;
+            if text.starts_with('\u{feff}') {
+                text.drain(..3);
+            }
+            if !portable_json(&text, extension) {
+                return Ok(text);
+            }
+            serde_json::from_str(&text)?
+        };
+        if !["supermd-smd", "supermd-fmd"].contains(&note.format.as_str())
+            || note.version != 1
+            || note.markdown.len() > 20_000_000
+        {
+            bail!("Invalid portable note text or version");
+        }
+        Ok(note.markdown)
+    }
+}
+
+fn portable_json(text: &str, extension: &str) -> bool {
+    #[derive(Deserialize)]
+    struct FormatMarker {
+        format: Option<String>,
+    }
+    // Older .smd files can be plain Markdown and portable notes can be renamed.
+    text.trim_start().starts_with('{')
+        && (serde_json::from_str::<FormatMarker>(text)
+            .ok()
+            .is_some_and(|header| {
+                matches!(
+                    header.format.as_deref(),
+                    Some("supermd-smd" | "supermd-fmd")
+                )
+            })
+            || (extension.eq_ignore_ascii_case("smd") || extension.eq_ignore_ascii_case("fmd"))
+                && text.contains("\"format\""))
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn searchable_notes_preserve_text_and_skip_asset_payloads() {
+        let markdown = "# αβ\r\n\nA search match at the end.";
+        let document = PortableDocument::new(markdown.into(), BTreeMap::new());
+        let compressed = document.encode_compressed().unwrap();
+        assert_eq!(
+            Note::searchable_text(compressed.clone(), "md").unwrap(),
+            markdown
+        );
+        assert_eq!(
+            Note::searchable_text(document.encode().unwrap().into_bytes(), "fmd").unwrap(),
+            markdown
+        );
+        assert_eq!(
+            Note::searchable_text(format!("\u{feff}{markdown}").into_bytes(), "smd").unwrap(),
+            markdown
+        );
+
+        let payload = br#"{"format":"supermd-smd","version":1,"markdown":"text","assets":{"broken.svg":"unopened asset"}}"#;
+        assert_eq!(
+            Note::searchable_text(payload.to_vec(), "smd").unwrap(),
+            "text"
+        );
+        assert!(Note::decode(payload.to_vec(), "smd").is_err());
+        let mut trailing = compressed.clone();
+        trailing.push(1);
+        assert!(Note::searchable_text(trailing, "smd").is_err());
+        assert!(Note::searchable_text(compressed[..compressed.len() - 1].to_vec(), "smd").is_err());
     }
 }
 #[derive(Serialize, Deserialize)]

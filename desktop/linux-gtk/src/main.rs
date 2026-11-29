@@ -15,6 +15,7 @@ mod outline;
 mod table;
 mod tabs;
 mod workspace;
+mod workspace_search;
 mod zoom;
 
 use graphics::{Graphic, GraphicRange, GraphicsPreview};
@@ -179,12 +180,35 @@ impl DocumentWindow {
             .visible(false)
             .build();
         let target_window = Rc::downgrade(host);
-        let folder_page =
-            workspace::sidebar(&window, &open_folder, location, move |file, location| {
+        let search_window = target_window.clone();
+        let folder_page = workspace::sidebar(
+            &window,
+            &open_folder,
+            &note_actions,
+            location,
+            move |file, location| {
                 if let Some(host) = target_window.upgrade() {
                     host.add(&file, Some(location));
                 }
-            });
+            },
+            move |location| {
+                if let Some(host) = search_window.upgrade() {
+                    let target = Rc::downgrade(&host);
+                    workspace_search::present(
+                        &host.root,
+                        location,
+                        host.search_snapshots(),
+                        move |file, folder, span, text| {
+                            if let Some(host) = target.upgrade() {
+                                if host.add(&file, folder) {
+                                    host.highlight_search_match(span, text);
+                                }
+                            }
+                        },
+                    );
+                }
+            },
+        );
         let outline = outline::Outline::new(&editor, &preview);
         let pages = gtk::Stack::new();
         pages.set_vexpand(true);
@@ -1084,15 +1108,35 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     header.start.append(&choose);
     toolbar.append(&header.handle);
     let app = app.clone();
+    let search_app = app.clone();
+    let actions = gio::SimpleActionGroup::new();
+    window.insert_action_group("note", Some(&actions));
+    let root = gtk::Overlay::new();
+    let search_root = root.downgrade();
     toolbar.append(&workspace::sidebar(
         &window,
         &choose,
+        &actions,
         Some(workspace::Location::new(folder)),
         move |file, location| {
             tabs::open(&app, &file, Some(location));
         },
+        move |location| {
+            if let Some(root) = search_root.upgrade() {
+                let app = search_app.clone();
+                workspace_search::present(
+                    &root,
+                    location,
+                    Vec::new(),
+                    move |file, folder, span, text| {
+                        if let Some(host) = tabs::open(&app, &file, folder) {
+                            host.highlight_search_match(span, text);
+                        }
+                    },
+                );
+            }
+        },
     ));
-    let root = gtk::Overlay::new();
     root.set_child(Some(&toolbar));
     window.set_child(Some(&root));
     window.present();
@@ -1109,6 +1153,7 @@ fn main() -> glib::ExitCode {
         ("note.settings", &["<Control>comma"]),
         ("note.redo", &["<Control>y"]),
         ("note.find", &["<Control>f"]),
+        ("note.search-workspace", &["<Control><Shift>f"]),
         ("note.find-next", &["F3"]),
         ("note.find-previous", &["<Shift>F3"]),
         ("note.mode-live", &["<Control><Alt>1"]),
@@ -1159,7 +1204,9 @@ fn main() -> glib::ExitCode {
         button.connect_clicked(move |_| {
             if let Some(window) = weak.upgrade() {
                 let app = open_app.clone();
-                pick_note(&window, move |file| tabs::open(&app, &file, None));
+                pick_note(&window, move |file| {
+                    tabs::open(&app, &file, None);
+                });
             }
         });
         let folder = gtk::Button::with_label("Open folder");

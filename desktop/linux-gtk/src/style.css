@@ -177,6 +177,24 @@
   font-size: 14px;
 }
 .content-zoom-percent:focus-within { border-color: @smd_accent; }
+.workspace-search { padding: 0 18px 18px; }
+.workspace-search searchentry {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid @smd_line;
+  border-radius: 15px;
+  background: @smd_background;
+  color: @smd_text;
+}
+.workspace-search-status { color: @smd_secondary; font-size: 14px; }
+.workspace-search-results {
+  background: @smd_background;
+  color: @smd_text;
+  border-radius: 15px;
+}
+.workspace-search-results row:selected { background: @smd_surface_high; color: @smd_text; }
+.workspace-search-results row:hover { background: @smd_surface; }
+.workspace-search-hit { padding: 10px 12px; font-size: 15px; }
 
 .study-exit { margin: 16px 18px; min-width: 42px; min-height: 42px; border-radius: 22px; }
 .status-toast {

@@ -36,7 +36,7 @@ pub(super) fn open(
     app: &gtk::Application,
     file: &gio::File,
     location: Option<workspace::Location>,
-) {
+) -> Option<Rc<Window>> {
     let window = app.active_window();
     let host = WINDOWS.with(|registry| {
         let mut known = registry.borrow_mut();
@@ -48,9 +48,13 @@ pub(super) fn open(
     });
     let reused = host.is_some();
     let host = host.unwrap_or_else(|| Window::new(app));
-    if !host.add(file, location) && !reused {
+    if host.add(file, location) {
+        return Some(host);
+    }
+    if !reused {
         host.window.destroy();
     }
+    None
 }
 
 impl Window {
@@ -211,6 +215,39 @@ impl Window {
                 host.add(&file, None);
             }
         });
+    }
+
+    pub(super) fn search_snapshots(&self) -> Vec<(std::path::PathBuf, String)> {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter_map(|tab| Some((tab.document.file.path()?, tab.document.text().into())))
+            .collect()
+    }
+
+    pub(super) fn highlight_search_match(&self, span: std::ops::Range<i32>, expected: &str) {
+        let Some(tab) = self
+            .tabs
+            .borrow()
+            .iter()
+            .find(|tab| Some(tab.id) == self.active.get())
+            .map(|tab| (tab.document.clone(), tab.actions.clone()))
+        else {
+            return;
+        };
+        let (document, actions) = tab;
+        let buffer = document.editor.buffer();
+        let mut start = buffer.iter_at_offset(span.start);
+        let end = buffer.iter_at_offset(span.end);
+        if buffer.text(&start, &end, true).as_str() != expected {
+            document.notify("This match changed. Search again for its current location.");
+            return;
+        }
+        actions.activate_action("mode-source", None);
+        buffer.select_range(&start, &end);
+        document
+            .editor
+            .scroll_to_iter(&mut start, 0.12, true, 0.0, 0.22);
     }
 
     pub(super) fn add(
