@@ -7,7 +7,19 @@ import indefiniteArticle from "retext-indefinite-article";
 import {VFile} from "vfile";
 
 export const PROOFREADING_MAX_CHARS=12_000;
-export interface WritingOptions {spellCheck?:boolean;grammarCheck?:boolean;customWords?:Iterable<string>}
+export type ProofreadingLanguage = "en" | "fr" | "es" | "und";
+export interface WritingOptions {spellCheck?:boolean;grammarCheck?:boolean;customWords?:Iterable<string>;language?:ProofreadingLanguage}
+export const proofreadingLanguages = {en:"English",fr:"French",es:"Spanish",und:"Any language"} as const;
+
+export function proofreadingLanguage(declared: unknown): ProofreadingLanguage {
+  const locales = typeof declared === "string" && declared.trim()
+    ? [declared] : (typeof navigator === "undefined" ? ["en"] : navigator.languages ?? [navigator.language || "en"]);
+  for (const locale of locales) {
+    const language = locale.trim().toLowerCase().split(/[-_]/,1)[0];
+    if (language === "en" || language === "fr" || language === "es") return language;
+  }
+  return "und";
+}
 export interface WritingIssue {from:number;to:number;message:string;kind:"spelling"|"grammar";replacements:string[];word?:string}
 export interface Speller {correct(word:string):boolean;suggest(word:string):string[]}
 export interface ProofreadingWindow {from:number;to:number;text:string;truncated:boolean;blocked:Array<[number,number]>}
@@ -125,13 +137,22 @@ export function proseMask(source:string,blocked:Array<[number,number]>=[]):strin
 export function writingIssues(source:string,options:WritingOptions,speller?:Speller,blocked:Array<[number,number]>=[]):WritingIssue[] {
   const text=proseMask(source,blocked),issues:WritingIssue[]=[];
   const allowed=(from:number,to:number)=>!blocked.some(([a,b])=>from<b&&to>a);
-  if(options.grammarCheck){
+  if(options.grammarCheck&&(!options.language||options.language==="en")){
     const file=new VFile({value:text});grammar.runSync(grammar.parse(file),file);
     for(const message of file.messages){
       const position=message.place as {start?:{offset?:number};end?:{offset?:number}}|undefined;
       const from=position?.start?.offset,to=position?.end?.offset;
       if(from===undefined||to===undefined||!allowed(from,to))continue;
       issues.push({from,to,message:message.reason,kind:"grammar",replacements:cleanReplacements((message as any).expected)});
+    }
+  }else if(options.grammarCheck){
+    let previous: {word:string;end:number}|undefined;
+    for(const match of text.matchAll(/\p{L}[\p{L}\p{M}’'-]*/gu)){
+      const from=match.index,to=from+match[0].length,word=match[0].normalize("NFC").toLowerCase();
+      if(previous?.word===word&&/^[ \t]+$/.test(text.slice(previous.end,from))&&allowed(from,to)){
+        issues.push({from,to,message:`Repeated word: ${match[0]}`,kind:"grammar",replacements:[]});
+      }
+      previous={word,end:to};
     }
   }
   if(options.spellCheck&&speller){
@@ -159,7 +180,7 @@ export function writingIssues(source:string,options:WritingOptions,speller?:Spel
     const uniqueUnknowns=new Set<string>();
     const recordIfMisspelled=(word:string,from:number,to:number)=>{
       if(!allowed(from,to))return;
-      const norm=normalizeWord(word);
+      const norm=normalizeWord(word.normalize("NFC"));
       if(isExempt(norm))return;
       const key=norm.toLowerCase();
       if(!uniqueUnknowns.has(key)&&uniqueUnknowns.size>=30)return;
@@ -168,15 +189,17 @@ export function writingIssues(source:string,options:WritingOptions,speller?:Spel
         candidates.push({word,norm,key,from,to});
       }
     };
-    for(const match of text.matchAll(/\b[A-Za-z][A-Za-z’‘'-]{2,79}\b/g)){
+    for(const match of text.matchAll(/\p{L}[\p{L}\p{M}’‘'-]{0,78}[\p{L}\p{M}](?![\p{L}\p{M}])/gu)){
       const token=match[0],tokenFrom=match.index!,tokenTo=tokenFrom+token.length;
+      if(!/^[\p{Script=Latin}\p{M}’‘'-]+$/u.test(token))continue;
+      if((!options.language||options.language==="en")&&token.length<3)continue;
       if(!token.includes("-")){
         recordIfMisspelled(token,tokenFrom,tokenTo);
         continue;
       }
       const normToken=normalizeWord(token);
       if(allowed(tokenFrom,tokenTo)&&(isExempt(normToken)||isCorrect(normToken)))continue;
-      for(const subMatch of token.matchAll(/[A-Za-z]+(?:[’‘'][A-Za-z]+)*/g)){
+      for(const subMatch of token.matchAll(/[\p{L}\p{M}]+(?:[’‘'][\p{L}\p{M}]+)*/gu)){
         const sub=subMatch[0];
         if(sub.length<3)continue;
         const subFrom=tokenFrom+subMatch.index!,subTo=subFrom+sub.length;

@@ -104,10 +104,17 @@ export function useLiveViewportHold({
         if(scroller){
           if(scroller.matches('.android-reading'))refreshDocumentExtent(scroller);
           const box=area.getBoundingClientRect(),view=scroller.getBoundingClientRect();
-          if(view.height>0&&(box.bottom>view.bottom-24||box.top<view.top+24)){
-            scroller.scrollTop+=box.top<view.top+24?box.top-view.top-32:box.bottom-view.bottom+48;
+          if(view.height>0&&(box.top>=view.bottom||box.bottom<=view.top)){
+            scroller.scrollTop+=box.top>=view.bottom?box.top-view.bottom+Math.min(box.height,48):box.bottom-view.top-Math.min(box.height,32);
           }
         }
+        return;
+      }
+      const heldBlock=editing.originalHeight&&area.closest<HTMLElement>(".live-block");
+      if(heldBlock&&scroller){
+        if(scroller.matches('.android-reading'))refreshDocumentExtent(scroller);
+        const delta=heldBlock.getBoundingClientRect().top-anchor;
+        if(Math.abs(delta)>.5)scroller.scrollTop+=delta;
         return;
       }
       let frames=0,frame=0,stopped=false,writingScroll=false;const stop=()=>{stopped=true;};

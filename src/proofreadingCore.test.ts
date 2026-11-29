@@ -2,7 +2,11 @@ import {expect,it} from "vitest";
 import nspell from "nspell";
 import aff from "../node_modules/dictionary-en/index.aff?raw";
 import dic from "../node_modules/dictionary-en/index.dic?raw";
-import {PROOFREADING_MAX_CHARS,proseMask,selectProofreadingWindow,writingIssues,type Speller} from "./proofreadingCore";
+import frAff from "../node_modules/dictionary-fr/index.aff?raw";
+import frDic from "../node_modules/dictionary-fr/index.dic?raw";
+import esAff from "../node_modules/dictionary-es/index.aff?raw";
+import esDic from "../node_modules/dictionary-es/index.dic?raw";
+import {PROOFREADING_MAX_CHARS,proseMask,proofreadingLanguage,selectProofreadingWindow,writingIssues,type Speller} from "./proofreadingCore";
 it("offers local grammar corrections at exact source offsets",()=>{
   const source="😀 This is a apple and the the example.";
   const issues=writingIssues(source,{grammarCheck:true});
@@ -24,6 +28,22 @@ it("uses a bundled real dictionary and skips reserved technical words",()=>{
   expect(issues[0].replacements).toContain("sentence");
   expect(writingIssues(source,{},dictionary)).toEqual([]);
 },15_000);
+it("uses Unicode ranges and language-specific dictionaries offline",()=>{
+  const french="😀 Bonjour, une élèvvve est à l’école.";
+  const frenchIssues=writingIssues(french,{spellCheck:true,language:proofreadingLanguage("fr-CA")},nspell(frAff,frDic));
+  expect(frenchIssues.map(issue=>french.slice(issue.from,issue.to))).toEqual(["élèvvve"]);
+  const spanish="La canción tiennne un ritmo.";
+  const spanishIssues=writingIssues(spanish,{spellCheck:true,language:proofreadingLanguage("es-MX")},nspell(esAff,esDic));
+  expect(spanishIssues.map(issue=>spanish.slice(issue.from,issue.to))).toEqual(["tiennne"]);
+  expect(spanishIssues[0].replacements).toContain("tiene");
+},15_000);
+
+it("checks repeated words in other scripts without applying English article rules",()=>{
+  const source="यह यह नमूना है।";
+  const issues=writingIssues(source,{grammarCheck:true,language:proofreadingLanguage("hi-IN")});
+  expect(issues.map(issue=>source.slice(issue.from,issue.to))).toEqual(["यह"]);
+  expect(writingIssues("a apple",{grammarCheck:true,language:"fr"})).toEqual([]);
+});
 it("respects incremental editor code ranges even when a viewport starts inside a fence",()=>{
   expect(writingIssues("the the\n\na apple",{grammarCheck:true},undefined,[[0,7]])).toHaveLength(1);
 });

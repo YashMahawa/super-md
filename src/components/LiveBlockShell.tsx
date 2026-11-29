@@ -4,16 +4,18 @@ import {resolveDoubleClickCaretRange} from '../liveSelectionRange';
 import WindowedBlock,{type WindowHeading} from './WindowedBlock';
 
 export const fullscreenInteractiveSelector='a,button,input,select,textarea,summary,details,img,.note-image,.interactive-chart,.inline-diagram,.svg-figure,.mermaid,.step-cards,.remote-image-card,.image-error,.code-container';
+export interface LiveEntryClick {x:number;y:number;at:number}
 
 export interface LiveBlockShellProps {
   windowed:boolean;estimate:number;text:string;headings:WindowHeading[];
   start:number;end:number;blockIndex:number;active:boolean;protectedHint:boolean;prose:boolean;
-  onOpen:(element:HTMLElement,start:number,end:number,protectedHint:boolean,caretRange?:Range|null)=>void;
+  editingHeight?:number;
+  onOpen:(element:HTMLElement,start:number,end:number,protectedHint:boolean,caretRange?:Range|null,click?:LiveEntryClick)=>void;
   editor:ReactNode;
   children:ReactNode;
 }
 
-export function LiveBlockShell({windowed,estimate,text,headings,start,end,blockIndex,active,protectedHint,prose,onOpen,editor,children}:LiveBlockShellProps){
+export function LiveBlockShell({windowed,estimate,text,headings,start,end,blockIndex,active,protectedHint,prose,editingHeight,onOpen,editor,children}:LiveBlockShellProps){
   const [hovered,setHovered]=useState(false);
   const [focused,setFocused]=useState(false);
   const [tapped,setTapped]=useState(false);
@@ -40,6 +42,7 @@ export function LiveBlockShell({windowed,estimate,text,headings,start,end,blockI
   },[tapped]);
   const revealed=!active&&((!prose&&hovered)||focused||tapped);
   return <WindowedBlock blockRef={blockElRef} enabled={windowed&&!active} estimate={estimate} text={text} headings={headings} className="live-block" data-source-start={start} data-source-end={end} tabIndex={0} role="group" aria-label={`Editable block ${blockIndex+1}`}
+    data-live-height-held={editingHeight ? "true" : undefined} style={editingHeight ? {height:editingHeight} : undefined}
     onPointerEnter={event=>{blockElRef.current=event.currentTarget;if(!prose&&event.pointerType==='mouse'&&event.buttons===0&&!document.querySelector('.is-panning'))setHovered(true);}}
     onPointerMove={event=>{
       blockElRef.current=event.currentTarget;
@@ -77,7 +80,7 @@ export function LiveBlockShell({windowed,estimate,text,headings,start,end,blockI
       // Double-click or keyboard editing can open the entire row.
       const bounds=caret.getBoundingClientRect?.();
       if(bounds?.height&&(Math.abs(event.clientX-bounds.left)>16||event.clientY<bounds.top-2||event.clientY>bounds.bottom+2))return;
-      onOpen(event.currentTarget,start,end,protectedHint,caret);
+      onOpen(event.currentTarget,start,end,protectedHint,caret,{x:event.clientX,y:event.clientY,at:event.timeStamp});
     }}
     onDoubleClick={event=>{
       if(active||(event.target as Element).closest('a,button,input,select,textarea'))return;

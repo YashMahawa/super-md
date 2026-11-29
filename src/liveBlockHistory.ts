@@ -31,6 +31,7 @@ export interface BlockHistoryState {
 export interface EditingSession {
   session:number;prefix:string;suffix:string;baseMarkdown:string;baseSplitEnd:number;
   protectedBlock:boolean;insertAfter?:number|'end';
+  originalHeight?:number;
 }
 export interface EditSpan {baseSource:string;start:number;oldEnd:number;newEnd:number}
 export interface BlockKeyState {source:string;keys:Map<number,string>;seq:number}

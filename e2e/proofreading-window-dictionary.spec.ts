@@ -30,7 +30,7 @@ test("caret-windowed proofreading checks 16,568-character technical notes withou
 
   // Switch to Live mode and edit the >16,500-character list block near the bottom.
   await page.evaluate(state=>window.supermdLoad?.({...state,mode:"live"}),baseState);
-  await page.locator(".live-block").nth(1).dblclick();
+  await page.getByText(/Concluding observation near the bottom/).dblclick();
   const textarea=page.getByRole("textbox",{name:"Edit Markdown block"});
   await expect(textarea).toBeFocused();
   await textarea.evaluate(el=>{

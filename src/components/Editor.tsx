@@ -15,7 +15,8 @@ import {
 } from "../markdownFormatting";
 import { forEachDiagnostic, forceLinting, linter, setDiagnostics, type Action, type Diagnostic } from "@codemirror/lint";
 import {checkWriting,type WritingOptions} from "../proofreading";
-import {PROOFREADING_MAX_CHARS,computeWindowBounds} from "../proofreadingCore";
+import {PROOFREADING_MAX_CHARS,computeWindowBounds,proofreadingLanguage} from "../proofreadingCore";
+import {parseFrontmatter} from "../frontmatter";
 import {addPersonalWord,hasPersonalWord,normalizeDictionaryWord,subscribePersonalDictionary} from "../personalDictionary";
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel, SearchQuery, setSearchQuery } from "@codemirror/search";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
@@ -424,7 +425,10 @@ export default function Editor({ sessionId = "default", documentPath = null, val
       const closeMath=slice.indexOf("$$");
       blocked.push([0,closeMath===-1?slice.length:closeMath+2]);
     }
-    const issues=await checkWriting(slice,{spellCheck,grammarCheck},blocked);
+    const opening=editor.state.sliceDoc(0,5);
+    const declared=/^\uFEFF?---(?:\r?\n|$)/.test(opening)
+      ? parseFrontmatter(editor.state.doc.toString())?.entries.lang : undefined;
+    const issues=await checkWriting(slice,{spellCheck,grammarCheck,language:proofreadingLanguage(declared)},blocked);
     return issues.map(issue=>{
       const validReplacements=issue.replacements.filter(r=>typeof r==="string"&&r.trim().length>0);
       const actions:Action[]=validReplacements.map(replacement=>({name:`Use “${replacement}”`,apply(targetView,start,end){targetView.dispatch({changes:{from:start,to:end,insert:replacement}});}}));

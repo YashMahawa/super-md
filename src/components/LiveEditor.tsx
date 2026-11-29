@@ -7,9 +7,10 @@ import {analyzeDocument,type SourceBlock,type SourceDocumentAnalysis} from '../d
 import {selectedMarkdown,setSelectedMarkdownDrag} from '../copySource';
 import type {LiveHistoryEditMeta} from '../noteHistory';
 import type {WritingOptions} from '../proofreading';
+import {proofreadingLanguage,type ProofreadingLanguage} from '../proofreadingCore';
 import type {ReaderAccessibilityPreference} from '../types';
 import {useTypewriterScroll} from '../typewriterScroll';
-import {LiveBlockShell} from './LiveBlockShell';
+import {LiveBlockShell,type LiveEntryClick} from './LiveBlockShell';
 import {
   createBlockHistoryState,
   diffTextSpan,
@@ -48,6 +49,8 @@ interface ActiveDraftContextValue {
   caret:number;
   spellCheck:boolean;
   grammarCheck:boolean;
+  language:ProofreadingLanguage;
+  entryClick?:LiveEntryClick;
   onChange:(value:string,target:HTMLTextAreaElement,meta?:LiveHistoryEditMeta)=>void;
   onBeforeInput:(inputType?:string)=>void;
   onSuggestionChange:(value:string)=>void;
@@ -71,7 +74,7 @@ function ActiveBlockEditor({appearance='prose'}:{appearance?:EditAppearance}){
 }
 
 function ActiveBlockEditorInner({draft,appearance}:{draft:ActiveDraftContextValue;appearance:EditAppearance}){
-  const {session,editorRef,sourceStart,text,caret,spellCheck,grammarCheck,onSuggestionChange,onSuggestionAction}=draft;
+  const {session,editorRef,sourceStart,text,caret,spellCheck,grammarCheck,language,onSuggestionChange,onSuggestionAction}=draft;
   const areaRef=useRef<HTMLTextAreaElement|null>(null);
   const draftRef=useRef(draft);
   draftRef.current=draft;
@@ -103,8 +106,19 @@ function ActiveBlockEditorInner({draft,appearance}:{draft:ActiveDraftContextValu
   useLayoutEffect(()=>{
     const area=areaRef.current;
     if(!area)return;
+    const host=area.parentElement;
     (draftRef.current.editorRef as {current:HTMLTextAreaElement|null}).current=area;
     let disposed=false;
+    let entryClick=draftRef.current.entryClick;
+    const preserveEntryCaret=(event:MouseEvent)=>{
+      // A second click can land on the new textarea, where raw Markdown
+      // occupies different coordinates from the rendered text it replaced.
+      if(!entryClick)return;
+      const repeatsEntry=event.timeStamp-entryClick.at<450&&
+        Math.hypot(event.clientX-entryClick.x,event.clientY-entryClick.y)<5;
+      if(repeatsEntry)event.preventDefault();
+      if(!repeatsEntry||event.type==="dblclick")entryClick=undefined;
+    };
     const onPaste=(event:ClipboardEvent)=>draftRef.current.onPaste(area,event);
     const onBeforeInput=(event:Event)=>draftRef.current.onBeforeInput((event as InputEvent).inputType);
     const onFocus=()=>draftRef.current.onRememberSelection(area);
@@ -130,6 +144,8 @@ function ActiveBlockEditorInner({draft,appearance}:{draft:ActiveDraftContextValu
       draftRef.current.onBlurSession(session,area,shouldClose,related instanceof Element?related:null);
     };
     area.addEventListener('paste',onPaste);
+    host?.addEventListener('mousedown',preserveEntryCaret);
+    host?.addEventListener('dblclick',preserveEntryCaret);
     area.addEventListener('beforeinput',onBeforeInput);
     area.addEventListener('focus',onFocus);
     area.addEventListener('select',onSelect);
@@ -142,6 +158,8 @@ function ActiveBlockEditorInner({draft,appearance}:{draft:ActiveDraftContextValu
     return()=>{
       disposed=true;
       area.removeEventListener('paste',onPaste);
+      host?.removeEventListener('mousedown',preserveEntryCaret);
+      host?.removeEventListener('dblclick',preserveEntryCaret);
       area.removeEventListener('beforeinput',onBeforeInput);
       area.removeEventListener('focus',onFocus);
       area.removeEventListener('select',onSelect);
@@ -168,7 +186,7 @@ function ActiveBlockEditorInner({draft,appearance}:{draft:ActiveDraftContextValu
   },[editorRef,sourceStart,text]);
   return (
     <div ref={setHostRef} className="live-active-block" data-appearance={appearance}>
-      <WritingSuggestions text={text} caret={caret} spellCheck={spellCheck} grammarCheck={grammarCheck} onChange={onSuggestionChange} onAction={onSuggestionAction}/>
+      {(spellCheck||grammarCheck)&&<WritingSuggestions text={text} caret={caret} spellCheck={spellCheck} grammarCheck={grammarCheck} language={language} onChange={onSuggestionChange} onAction={onSuggestionAction}/>}
     </div>
   );
 }
@@ -205,6 +223,7 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
   const activeTypewriter=useTypewriterScroll(typewriterScroll);
   const sessionCounter=useRef(0);
   const anchorTop=useRef<number|null>(null),editor=useRef<HTMLTextAreaElement>(null),rootRef=useRef<HTMLDivElement>(null);
+  const entryClick=useRef<LiveEntryClick|undefined>(undefined);
   const blockHistory=useRef<BlockHistoryState>(createBlockHistoryState());
   const lastSelection=useRef<{start:number;end:number;direction:SelectionDirection}>({start:0,end:0,direction:'none'});
   const pendingSelection=useRef<BlockSelection|null>(null);
@@ -222,6 +241,7 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
   const sourceAnalysis=useMemo(()=>({source:renderedSource,analysis:analyzeDocument(renderedSource)}),[renderedSource]);
   const blocks=sourceAnalysis.analysis.bodyBlocks;
   const frontmatter=sourceAnalysis.analysis.frontmatter;
+  const language=useMemo(()=>proofreadingLanguage(frontmatter?.entries.lang),[frontmatter]);
   const hasBodyNodes=sourceAnalysis.analysis.tree.children.some(node=>node.position?.start.offset!==undefined);
   const protectedSpans=useMemo(()=>sourceAnalysis.analysis.tree.children.filter(node=>['code','math','html','definition'].includes(node.type)&&node.position?.start.offset!==undefined&&node.position?.end.offset!==undefined).map(node=>[node.position!.start.offset!,node.position!.end.offset!] as const),[sourceAnalysis]);
   const latestRef=useRef<LiveEditorState>({markdown,onChange,onHistory,latexAutofix,activeTypewriter,editing,draftText,renderedSource,sourceAnalysis,frontmatter});
@@ -304,13 +324,15 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
     window.clearTimeout(outsidePressRef.current.timer);
     outsidePressRef.current={active:false,deferredClose:false,target:null,clientY:null,session,timer:0};
     closeAnchorRef.current=null;
+    entryClick.current=undefined;
   },[closeAnchorRef]);
 
-  const openDocBlock=useCallback((element:HTMLElement|null,start:number,end:number,baseDoc?:string,selection?:BlockSelection,protectedHint?:boolean)=>{
+  const openDocBlock=useCallback((element:HTMLElement|null,start:number,end:number,baseDoc?:string,selection?:BlockSelection,protectedHint?:boolean,click?:LiveEntryClick)=>{
     const {editing:currentEditing,markdown:latestMarkdown,sourceAnalysis:latestAnalysis}=latestRef.current;
     const resolvedDoc=baseDoc??(currentEditing?syncedMarkdownRef.current:latestMarkdown);
     const session=++sessionCounter.current;
     resetOutsidePress(session);
+    entryClick.current=click;
     anchorTop.current=element?element.getBoundingClientRect().top:null;
     blockHistory.current=createBlockHistoryState();
     pendingInputMetaRef.current=null;
@@ -318,7 +340,8 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
     pendingSelection.current=selection??null;
     const text=resolvedDoc.slice(start,end);
     const protectedBlock=Boolean(protectedHint)||(resolvedDoc===latestAnalysis.source?latestAnalysis.analysis:analyzeDocument(resolvedDoc)).tree.children.some(node=>['code','math','html','definition'].includes(node.type)&&(node.position?.start.offset??-1)>=start&&(node.position?.end.offset??Infinity)<=end);
-    const nextSession:EditingSession={session,prefix:resolvedDoc.slice(0,start),suffix:resolvedDoc.slice(end),baseMarkdown:resolvedDoc,baseSplitEnd:end,protectedBlock};
+    const blockHeight=element?.offsetHeight;
+    const nextSession:EditingSession={session,prefix:resolvedDoc.slice(0,start),suffix:resolvedDoc.slice(end),baseMarkdown:resolvedDoc,baseSplitEnd:end,protectedBlock,originalHeight:blockHeight||undefined};
     syncedMarkdownRef.current=resolvedDoc;
     latestRef.current.editing=nextSession;
     latestRef.current.draftText=text;
@@ -327,14 +350,14 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
     setEditing(nextSession);
   },[resetOutsidePress]);
 
-  const openRenderedBlock=useCallback((element:HTMLElement|null,renderedStart:number,renderedEnd:number,protectedHint?:boolean,caretRange?:Range|null)=>{
+  const openRenderedBlock=useCallback((element:HTMLElement|null,renderedStart:number,renderedEnd:number,protectedHint?:boolean,caretRange?:Range|null,click?:LiveEntryClick)=>{
     const {editing:currentEditing,markdown:latestMarkdown,renderedSource:frozenSource,sourceAnalysis:latestAnalysis}=latestRef.current;
     const activeDoc=currentEditing?syncedMarkdownRef.current:latestMarkdown;
     const [start,end]=translateRenderedRange(renderedStart,renderedEnd,currentEditing,activeDoc);
     const caretOffset=!protectedHint&&caretRange
       ?resolveLiveCaretOffset(element,caretRange,frozenSource,renderedStart,renderedEnd,latestAnalysis)
       :null;
-    openDocBlock(element,start,end,activeDoc,caretOffset!==null?{start:caretOffset,end:caretOffset}:undefined,protectedHint);
+    openDocBlock(element,start,end,activeDoc,caretOffset!==null?{start:caretOffset,end:caretOffset}:undefined,protectedHint,click);
   },[openDocBlock]);
 
   const openInsertedBlock=useCallback((baseDoc:string,insertPos:number,insertAfter:number|'end')=>{
@@ -683,6 +706,8 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
       caret,
       spellCheck,
       grammarCheck,
+      language,
+      entryClick:entryClick.current,
       onChange:handleTextareaChange,
       onBeforeInput:handleBeforeInput,
       onSuggestionChange:handleSuggestionChange,
@@ -694,7 +719,7 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
       onRememberSelection:handleRememberSelection,
       onBlurSession:blurSession,
     }:null,
-    [editing,draftText,caret,spellCheck,grammarCheck,handleTextareaChange,handleBeforeInput,handleSuggestionChange,handleSuggestionAction,syncTextareaCaret,paste,onEditorKeyDown,syncActiveCaretCenter,handleRememberSelection,blurSession],
+    [editing,draftText,caret,spellCheck,grammarCheck,language,handleTextareaChange,handleBeforeInput,handleSuggestionChange,handleSuggestionAction,syncTextareaCaret,paste,onEditorKeyDown,syncActiveCaretCenter,handleRememberSelection,blurSession],
   );
 
   const renderBlock=useCallback((entry:RenderedMarkdownBlock)=>{
@@ -717,7 +742,7 @@ export default function LiveEditor({noteId,markdown,onChange,onHistory,historyRe
     const appearance:EditAppearance=tag==='h1'||tag==='h2'||tag==='h3'?tag:prose?'prose':'source';
     return (
       <Fragment key={blockKey}>
-        <LiveBlockShell windowed={entry.windowed} estimate={entry.estimate} text={entry.text} headings={entry.headings} start={start} end={end} blockIndex={low} active={active} protectedHint={protectedHint} prose={prose} onOpen={openRenderedBlock} editor={<ActiveBlockEditor appearance={appearance}/>}>
+        <LiveBlockShell windowed={entry.windowed} estimate={entry.estimate} text={entry.text} headings={entry.headings} start={start} end={end} blockIndex={low} active={active} protectedHint={protectedHint} prose={prose} editingHeight={active?editing.originalHeight:undefined} onOpen={openRenderedBlock} editor={<ActiveBlockEditor appearance={appearance}/>}>
           {entry.content}
         </LiveBlockShell>
         {insertedBelow&&<section className="live-block" role="group" aria-label="New Markdown block"><ActiveBlockEditor/></section>}

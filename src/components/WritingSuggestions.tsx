@@ -1,6 +1,6 @@
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {checkWriting,type WritingIssue,type WritingOptions} from "../proofreading";
-import {PROOFREADING_MAX_CHARS,computeWindowBounds,selectProofreadingWindow} from "../proofreadingCore";
+import {PROOFREADING_MAX_CHARS,computeWindowBounds,proofreadingLanguages,selectProofreadingWindow} from "../proofreadingCore";
 import {addPersonalWord,hasPersonalWord,loadPersonalWords,normalizeDictionaryWord,subscribePersonalDictionary} from "../personalDictionary";
 
 interface CheckedState {
@@ -20,9 +20,10 @@ interface DismissedEntry {
 
 export default function WritingSuggestions({text,caret=0,onChange,onAction,...options}:WritingOptions&{text:string;caret?:number;onChange:(text:string)=>void;onAction?:(edit?:{from:number;to:number;insertLength:number})=>void}) {
   const enabled=Boolean(options.spellCheck||options.grammarCheck);
-  const optionKey=`${!!options.spellCheck}:${!!options.grammarCheck}`;
+  const optionKey=`${!!options.spellCheck}:${!!options.grammarCheck}:${options.language??"en"}`;
   const [checked,setChecked]=useState<CheckedState>();
   const [dictionaryRevision,setDictionaryRevision]=useState(0);
+  const panelRef=useRef<HTMLElement>(null);
   const [,setDismissRevision]=useState(0);
   const latest=useRef(text);latest.current=text;
   const latestCaret=useRef(caret);latestCaret.current=caret;
@@ -43,7 +44,7 @@ export default function WritingSuggestions({text,caret=0,onChange,onAction,...op
     setChecked(previous=>previous?.text===text&&previous.options===optionKey?previous:undefined);
     const timer=setTimeout(()=>{
       const win=selectProofreadingWindow(text,latestCaret.current);
-      const runOptions:WritingOptions={spellCheck:options.spellCheck,grammarCheck:options.grammarCheck};
+      const runOptions:WritingOptions={spellCheck:options.spellCheck,grammarCheck:options.grammarCheck,language:options.language};
       const request=win.blocked.length?checkWriting(win.text,runOptions,win.blocked):checkWriting(win.text,runOptions);
       void request.then(rawIssues=>{
         if(!active||latest.current!==text)return;
@@ -52,7 +53,7 @@ export default function WritingSuggestions({text,caret=0,onChange,onAction,...op
       }).catch(()=>{if(active)setChecked(undefined);});
     },600);
     return()=>{active=false;clearTimeout(timer);};
-  },[enabled,text,quickBounds.from,quickBounds.to,options.spellCheck,options.grammarCheck,fullQueueAtCap?dictionaryRevision:0]);
+  },[enabled,text,quickBounds.from,quickBounds.to,options.spellCheck,options.grammarCheck,options.language,fullQueueAtCap?dictionaryRevision:0]);
 
   // Never re-anchor stale ranges by searching: repeated words make that
   // ambiguous. Hide results in the same render that changes their source.
@@ -65,19 +66,50 @@ export default function WritingSuggestions({text,caret=0,onChange,onAction,...op
     return true;
   });
   const truncated=enabled&&text.length>PROOFREADING_MAX_CHARS;
-  if(!issues.length&&!truncated)return null;
+  const shown=issues.length>0||truncated;
+
+  useLayoutEffect(()=>{
+    const panel=panelRef.current;
+    const editor=panel?.parentElement;
+    const scroller=editor?.closest(".android-reading,.reading-scroll");
+    if(!panel||!editor||!scroller)return;
+    let frame=0;
+    const place=()=>{
+      frame=0;
+      const bounds=scroller.getBoundingClientRect();
+      const anchor=editor.getBoundingClientRect();
+      const height=panel.getBoundingClientRect().height;
+      if(!bounds.height||!editor.offsetHeight||!height)return;
+      const topEdge=bounds.top+8,bottomEdge=bounds.bottom-8;
+      const below=anchor.bottom+6,above=anchor.top-height-6;
+      const top=below+height<=bottomEdge?below
+        :above>=topEdge?above
+        :Math.max(topEdge,bottomEdge-height);
+      const scale=anchor.height/editor.offsetHeight;
+      if(scale>0)panel.style.insetBlockStart=`${Math.round((top-anchor.top)/scale)}px`;
+    };
+    const queue=()=>{if(!frame)frame=requestAnimationFrame(place);};
+    place();
+    scroller.addEventListener("scroll",queue,{passive:true});
+    const resize=typeof ResizeObserver!=="undefined"?new ResizeObserver(queue):undefined;
+    resize?.observe(scroller);
+    resize?.observe(panel);
+    return()=>{cancelAnimationFrame(frame);scroller.removeEventListener("scroll",queue);resize?.disconnect();};
+  },[shown]);
+
+  if(!shown)return null;
 
   const visible=issues.slice(0,6);
   const countText=issues.length>6?`${visible.length} of ${issues.length}`:`${issues.length}`;
   const rangeFrom=checked?.text===text?checked.windowFrom:quickBounds.from;
   const rangeTo=checked?.text===text?checked.windowTo:quickBounds.to;
 
-  return <aside className="writing-suggestions" aria-label="Writing suggestions" onMouseDown={event=>event.preventDefault()}>
+  return <aside ref={panelRef} className="writing-suggestions" aria-label="Writing suggestions" onMouseDown={event=>event.preventDefault()}>
     <header>
       <span>Writing suggestions</span>
       <small className="writing-suggestions-meta">
         {truncated&&<span className="proofreading-range-badge">12,000-character range ({(rangeFrom+1).toLocaleString("en-US")}–{rangeTo.toLocaleString("en-US")} of {text.length.toLocaleString("en-US")})</span>}
-        <span>English · {countText}</span>
+        <span>{proofreadingLanguages[options.language??"en"]} · {countText}</span>
       </small>
     </header>
     {visible.map(issue=>{

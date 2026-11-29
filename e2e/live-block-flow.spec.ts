@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-async function loadLiveNote(page: Page, content: string, mode: "live" | "reader" = "live") {
+async function loadLiveNote(page: Page, content: string, mode: "live" | "reader" = "live", grammarCheck = false) {
   await page.addInitScript(() => {
     (window as any).latestContent = null;
     window.SuperMD = {
@@ -21,7 +21,7 @@ async function loadLiveNote(page: Page, content: string, mode: "live" | "reader"
   await page.goto("/android-reader.html");
   await page.waitForFunction(() => typeof window.supermdLoad === "function");
   await page.evaluate(
-    ({ content, mode }) => {
+    ({ content, mode, grammarCheck }) => {
       document.documentElement.dataset.host = "qt";
       document.documentElement.dataset.platform = "desktop";
       window.supermdLoad?.({
@@ -35,11 +35,34 @@ async function loadLiveNote(page: Page, content: string, mode: "live" | "reader"
         font: "Manrope",
         size: 16,
         zoom: 100,
+        grammarCheck,
       });
     },
-    { content, mode },
+    { content, mode, grammarCheck },
   );
 }
+
+test("holds surrounding paragraphs in place while editing and showing French suggestions", async ({page})=>{
+  await loadLiveNote(page,"---\nlang: fr\n---\n\nUn premier paragraphe.\n\nBonjour bonjour, voici le texte.\n\nLe paragraphe suivant.","live",true);
+  const current=page.getByText("Bonjour bonjour, voici le texte.",{exact:true});
+  const before=page.getByText("Un premier paragraphe.",{exact:true});
+  const after=page.getByText("Le paragraphe suivant.",{exact:true});
+  const coordinates=async()=>[(await before.boundingBox())!.y,(await after.boundingBox())!.y];
+  await current.waitFor();
+  // Wait for the same font metrics before and after entering Live editing.
+  await page.evaluate(()=>document.fonts.ready);
+  const baseline=await coordinates();
+  await current.dblclick();
+  const editor=page.getByRole("textbox",{name:"Edit Markdown block"});
+  await expect(editor).toBeFocused();
+  const suggestions=page.getByRole("complementary",{name:"Writing suggestions"});
+  await expect(suggestions).toContainText("French");
+  await expect(suggestions).toContainText("Repeated word");
+  for(const [index,y] of (await coordinates()).entries()) expect(Math.abs(y-baseline[index])).toBeLessThan(2);
+  await editor.fill("Une nouvelle ligne.\n".repeat(8));
+  for(const [index,y] of (await coordinates()).entries()) expect(Math.abs(y-baseline[index])).toBeLessThan(2);
+  await expect(page.locator(".live-document")).not.toHaveAttribute("data-typewriter","true");
+});
 
 test("outlines nested CommonMark lists with Tab/Shift+Tab, preserves native undo, and navigates blocks by keyboard", async ({
   page,
