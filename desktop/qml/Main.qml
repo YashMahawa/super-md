@@ -796,8 +796,8 @@ ApplicationWindow {
                 text: studio.nativePdfExporting ? "Typesetting PDF…" : viewState.busy ? "Preparing document…" : viewState.message || "Local files. Automatic draft recovery."
                 elide: Text.ElideRight
                 Layout.fillWidth: true
-                color: viewState.colors.muted
-                font.pixelSize: 12
+                color: viewState.message && !viewState.busy ? viewState.colors.text : viewState.colors.muted
+                font.pixelSize: viewState.message && !viewState.busy ? 16 : 12
             }
             ExpressiveLoading { running: viewState.busy; implicitHeight: 24; implicitWidth: 24 }
             ActionButton { text: "Cancel"; visible: studio.nativePdfExporting; onClicked: studio.cancelNativePdfExport() }
