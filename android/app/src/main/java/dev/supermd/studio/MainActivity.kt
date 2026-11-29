@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -512,7 +513,15 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         state.mode == "reader" && activity.intent.getBooleanExtra("supermd.nativeRead", false) &&
             canOpenNativeAndroidRead(state.active)
     }
+    val nativeSource = state.mode == "editor" && state.active.id.isNotEmpty() && !state.active.portable &&
+        activity.intent.getBooleanExtra("supermd.nativeSource", false)
+    val nativeSurface = nativeRead || nativeSource
+    val nativePdfReady = nativeRead || (nativeSource && remember(state.active.content) {
+        canOpenNativeAndroidRead(state.active)
+    })
+    var sourceEditor by remember { mutableStateOf<NativeSourceEditor?>(null) }
     var nativeFindOpen by remember { mutableStateOf(false) }
+    var nativeReplaceOpen by remember { mutableStateOf(false) }
     var nativeQuery by remember(state.active.id) { mutableStateOf("") }
     var nativeSearchRequest by remember(state.active.id) { mutableIntStateOf(0) }
     var nativeSearchDirection by remember(state.active.id) { mutableIntStateOf(1) }
@@ -563,7 +572,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             }
         }
     }
-    DisposableEffect(activity, web, nativeRead) {
+    DisposableEffect(activity, web, nativeRead, nativeSource) {
         model.assetAccessRestored = { document, source ->
             web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('supermd-asset-access-restored',{detail:{documentPath:${JSONObject.quote(document)},source:${JSONObject.quote(source)}}}))", null)
         }
@@ -571,7 +580,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         activity.saveReaderPosition={web?.evaluateJavascript("window.supermdSavePosition?.()",null)}
         activity.openReaderFind = { replace ->
             menu = false
-            if (nativeRead) nativeFindOpen = true
+            if (nativeSurface) {
+                nativeReplaceOpen = replace && nativeSource
+                nativeFindOpen = true
+            }
             else {
                 findReplace = replace
                 findRequest++
@@ -579,7 +591,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         }
         activity.stepReaderFind = { direction ->
             menu = false
-            if (nativeRead) {
+            if (nativeSource) {
+                sourceEditor?.find(nativeQuery, direction)
+            } else if (nativeRead) {
                 nativeSearchDirection = if (direction < 0) -1 else 1
                 nativeSearchRequest++
             } else web?.let { reader ->
@@ -621,15 +635,19 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     }
     var readerReady by remember { mutableStateOf(false) }
     var readerGeneration by remember { mutableIntStateOf(0) }
-    DisposableEffect(model, readerReady, readerGeneration, web) {
+    DisposableEffect(model, readerReady, readerGeneration, web, nativeSurface, state.active.id) {
+        val nativeNoteId = state.active.id.takeIf { nativeSurface }
+        if (nativeNoteId != null) model.clearReaderEditProtocol(nativeNoteId)
         model.readerFlushRequester = { noteId ->
             val current = web
-            if (!readerReady || current == null) model.readerStateIsNativeAuthoritative(noteId)
+            if (noteId == nativeNoteId) true
+            else if (!readerReady || current == null) model.readerStateIsNativeAuthoritative(noteId)
             else (current.getTag(R.id.reader_bridge_tag) as? ReaderBridge)?.requestFlush(noteId) ?: false
         }
         model.readerFlushStatusRequester = { noteId ->
             val current = web
-            if (!readerReady || current == null) {
+            if (noteId == nativeNoteId) ReaderFlushStatus.ACKNOWLEDGED
+            else if (!readerReady || current == null) {
                 if (model.readerStateIsNativeAuthoritative(noteId)) ReaderFlushStatus.ACKNOWLEDGED
                 else ReaderFlushStatus.FAILED
             } else {
@@ -642,8 +660,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             model.readerFlushStatusRequester = null
         }
     }
-    DisposableEffect(activity, model, readerReady, nativeRead) {
-        val handler = if (readerReady || nativeRead) {
+    DisposableEffect(activity, model, readerReady, nativeSurface) {
+        val handler = if (readerReady || nativeSurface) {
             OpenIntentDispatcher.Handler<OpenDocumentTarget> { target, relative ->
                 model.openDocument(
                     target.uri,
@@ -957,7 +975,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if (uri != null) {
             model.setPdfDestination(uri)
             model.busy(true)
-            if (nativeRead) renderNativePdf(state.active, state.pdf)
+            if (nativePdfReady) renderNativePdf(state.active, state.pdf)
             else {
                 readerPdfOwnsProgress = true
                 web?.evaluateJavascript("window.supermdExport?.(${state.pdf})", null)
@@ -1176,7 +1194,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             wide = wide,
                             actualMode = actualMode,
                             centerLock = state.centerLock,
-                            readerReady = readerReady || nativeRead,
+                            readerReady = readerReady || nativeSurface,
+                            exportReady = readerReady || nativePdfReady,
+                            rendererActions = !nativeSurface,
                             busy = state.busy,
                             menuExpanded = menu,
                             onMenuExpandedChange = { menu = it },
@@ -1191,7 +1211,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onFind = { activity.openReaderFind?.invoke(false) },
                             onSave = saveAction,
                             onExport = {
-                                if (nativeRead) pdf.launch(noteStem(state.active.name).ifBlank { "Untitled" } + ".pdf")
+                                if (nativePdfReady) pdf.launch(noteStem(state.active.name).ifBlank { "Untitled" } + ".pdf")
                                 else { sharing = false; exporting = true }
                             },
                             onToggleFullscreen = { model.fullscreen(!state.fullscreen) },
@@ -1201,7 +1221,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onSaveAs = model::beginSaveAs,
                             onNewWindow = activity::newWindow,
                             onShare = {
-                                if (nativeRead) {
+                                if (nativePdfReady) {
                                     if (model.prepareShare("pdf")) renderNativePdf(state.active, state.pdf)
                                 } else { sharing = true; exporting = true }
                             },
@@ -1215,11 +1235,17 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             wide = wide,
                             actualMode = actualMode,
                             centerLock = state.centerLock,
-                            readerReady = readerReady || nativeRead,
+                            readerReady = readerReady || nativeSurface,
                             onShowContents = { contentsShown = true },
                             onSelectMode = model::mode,
-                            onUndo = { web?.evaluateJavascript("window.supermdHistory?.('undo')", null) },
-                            onRedo = { web?.evaluateJavascript("window.supermdHistory?.('redo')", null) },
+                            onUndo = {
+                                if (nativeSource) sourceEditor?.onTextContextMenuItem(android.R.id.undo)
+                                else web?.evaluateJavascript("window.supermdHistory?.('undo')", null)
+                            },
+                            onRedo = {
+                                if (nativeSource) sourceEditor?.onTextContextMenuItem(android.R.id.redo)
+                                else web?.evaluateJavascript("window.supermdHistory?.('redo')", null)
+                            },
                             onEnterFullscreen = { model.fullscreen(true) },
                             onToggleCenterLock = { model.centerLock(!state.centerLock) },
                         )
@@ -1268,7 +1294,31 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     }
                 }
                 Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f)) {
-                    if (nativeRead) key(state.active.id) {
+                    if (nativeSource) key(state.active.id) {
+                        val id = state.active.id
+                        val gutter = with(density) { 20.dp.roundToPx() }
+                        val sourceSize = with(density) { (maxOf(16f, state.size) * state.zoom / 100f).sp.toPx() }
+                        AndroidView(
+                            factory = { context ->
+                                NativeSourceEditor(context) { model.readerEdit(id, it) }.apply {
+                                    setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
+                                    setOnFocusChangeListener { _, focused -> model.editorFocus(focused) }
+                                    sourceEditor = this
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            update = { editor ->
+                                editor.bind(state.active.content, palette.onSurface.toArgb(),
+                                    sourceSize, state.lineHeight, chromeHeight + gutter, gutter)
+                            },
+                            onRelease = { editor ->
+                                if (sourceEditor === editor) {
+                                    sourceEditor = null
+                                    model.editorFocus(false)
+                                }
+                            },
+                        )
+                    } else if (nativeRead) key(state.active.id) {
                         NativeDocumentRead(
                             note = state.active,
                             chromeHeight = (chromeHeight / density.density).dp,
@@ -1398,13 +1448,18 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         frame.removeAllViews()
                     }) }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
-                    if (shouldShowNativeBusyOverlay(state.busy, readerReady || nativeRead, readerPdfOwnsProgress)) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text(if(state.busy) "Preparing your document…" else "Opening your workspace…") } }
+                    if (shouldShowNativeBusyOverlay(state.busy, readerReady || nativeSurface, readerPdfOwnsProgress)) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text(if(state.busy) "Preparing your document…" else "Opening your workspace…") } }
                 }
                 if (showFormattingBar) KeyboardFormattingBar(onFormat = { triggerFormat.value(it) }) }
             }
         }
     }
-    if (nativeRead && nativeFindOpen) {
+    if (nativeSource && nativeFindOpen) {
+        NativeSourceFindDialog(nativeQuery, { nativeQuery = it }, nativeReplaceOpen,
+            onFind = { sourceEditor?.find(nativeQuery, 1) == true },
+            onReplace = { sourceEditor?.replaceMatch(nativeQuery, it) == true },
+            onDismiss = { nativeFindOpen = false })
+    } else if (nativeRead && nativeFindOpen) {
         NativeReadFindDialog(nativeQuery, { nativeQuery = it; nativeSearchRequest = 0 },
             { nativeSearchDirection = 1; nativeSearchRequest++; nativeFindOpen = false }, { nativeFindOpen = false })
     }
@@ -1925,6 +1980,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     onSettings: () -> Unit,
     onFolderSearch: () -> Unit = {},
     onRestoreAccess: (() -> Unit)? = null,
+    exportReady: Boolean = readerReady,
+    rendererActions: Boolean = true,
 ) {
     val palette = MaterialTheme.colorScheme
     TopAppBar(
@@ -1955,7 +2012,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
         actions = {
             StudyIcon("Find in note", R.drawable.symbol_search, enabled = readerReady, action = onFind)
             IconButton(onClick = onSave, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_save), "Save note") }
-            IconButton(onClick = onExport, enabled = readerReady && !busy, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_export), "Export") }
+            IconButton(onClick = onExport, enabled = exportReady && !busy, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_export), "Export") }
             if (fullscreen || (wide && actualMode != "reader")) {
                 FullscreenAndCenterLockActions(fullscreen = fullscreen, centerLock = centerLock, onToggleFullscreen = onToggleFullscreen, onToggleCenterLock = onToggleCenterLock)
             }
@@ -1966,9 +2023,11 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     DropdownMenuItem(text = { Text("Save as") }, enabled = !busy, onClick = { onMenuExpandedChange(false); onSaveAs() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_save), null) })
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text("New window") }, onClick = { onMenuExpandedChange(false); onNewWindow() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_open_window), null) })
-                    DropdownMenuItem(text = { Text("Share note") }, enabled = readerReady && !busy, onClick = { onMenuExpandedChange(false); onShare() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_share), null) })
-                    DropdownMenuItem(text = { Text("Insert image or link") }, onClick = { onMenuExpandedChange(false); onInsertMedia() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_image), null) })
-                    DropdownMenuItem(text = { Text("Fix LaTeX") }, onClick = { onMenuExpandedChange(false); onFixLatex() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_bug), null) })
+                    DropdownMenuItem(text = { Text("Share note") }, enabled = exportReady && !busy, onClick = { onMenuExpandedChange(false); onShare() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_share), null) })
+                    if (rendererActions) {
+                        DropdownMenuItem(text = { Text("Insert image or link") }, onClick = { onMenuExpandedChange(false); onInsertMedia() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_image), null) })
+                        DropdownMenuItem(text = { Text("Fix LaTeX") }, onClick = { onMenuExpandedChange(false); onFixLatex() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_bug), null) })
+                    }
                     DropdownMenuItem(text = { Text("Rename note") }, onClick = { onMenuExpandedChange(false); onRename() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_rename), null) })
                     DropdownMenuItem(text = { Text("Settings") }, onClick = { onMenuExpandedChange(false); onSettings() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_settings), null) })
                 }

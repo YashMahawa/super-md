@@ -11,6 +11,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
@@ -18,7 +19,7 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class NativeDocumentReadTest {
     @Test
-    fun readPresentsTheNoteAndReleasesTheCompatibilityView() {
+    fun readAndSourceShareTheNoteWithoutTheCompatibilityView() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val preferences = context.getSharedPreferences("studio", 0)
@@ -63,6 +64,33 @@ class NativeDocumentReadTest {
                     throw AssertionError("Visible Android text: ${visibleText(accessibility.rootInActiveWindow)}", failure)
                 }
                 scenario.onActivity { assertTrue(!hasWebView(it.window.decorView)) }
+                scenario.onActivity { activity ->
+                    val model = ViewModelProvider(activity)[StudioViewModel::class.java]
+                    activity.intent.putExtra("supermd.nativeSource", true)
+                    model.mode("editor")
+                }
+                val editedBody = "This document has bold text."
+                await("The native Source editor did not mount") {
+                    var mounted = false
+                    scenario.onActivity { mounted = sourceEditor(it.window.decorView) != null }
+                    mounted
+                }
+                scenario.onActivity { activity ->
+                    val model = ViewModelProvider(activity)[StudioViewModel::class.java]
+                    val source = checkNotNull(sourceEditor(activity.window.decorView))
+                    assertTrue(!hasWebView(activity.window.decorView))
+                    assertTrue(source.find("paragraph", 1))
+                    assertTrue(source.replaceMatch("paragraph", "document"))
+                    assertTrue(model.state.value.active.content.contains("This document has **bold** text."))
+                    assertTrue(source.onTextContextMenuItem(android.R.id.undo))
+                    assertTrue(model.state.value.active.content.contains("This paragraph has **bold** text."))
+                    assertTrue(source.onTextContextMenuItem(android.R.id.redo))
+                    assertEquals(source.text.toString(), model.state.value.active.content)
+                    model.mode("reader")
+                }
+                await("Read did not display the edit from Source") {
+                    editedBody in visibleText(accessibility.rootInActiveWindow)
+                }
             }
         } finally {
             val editor = preferences.edit()
@@ -82,6 +110,12 @@ class NativeDocumentReadTest {
 
     private fun hasWebView(view: View): Boolean =
         view is WebView || view is ViewGroup && (0 until view.childCount).any { hasWebView(view.getChildAt(it)) }
+
+    private fun sourceEditor(view: View): NativeSourceEditor? = when (view) {
+        is NativeSourceEditor -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { sourceEditor(view.getChildAt(it)) }
+        else -> null
+    }
 
     private fun visibleText(root: AccessibilityNodeInfo?): Set<String> = buildSet {
         fun visit(node: AccessibilityNodeInfo) {
