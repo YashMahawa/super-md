@@ -52,13 +52,11 @@ impl Model {
         )
     }
 
-    pub(super) fn mount(self, view: &gtk::TextView) -> Table {
+    pub(super) fn mount(self, view: &gtk::TextView, font_size: f64) -> Table {
         let grid = gtk::Grid::new();
         grid.add_css_class("native-table");
         grid.set_column_spacing(1);
         grid.set_row_spacing(1);
-        let font_size =
-            crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
         let (_, column_count) = self.logical_size();
         let mut columns = Vec::with_capacity(column_count);
         columns.resize_with(column_count, Column::default);

@@ -223,7 +223,7 @@ impl GraphicsPreview {
                         &model.search_text(),
                         &["table-search"],
                     );
-                    reader.add_table(&anchor, model);
+                    reader.add_table(&anchor, model, self.font_scale * crate::fonts::DEFAULT_SIZE);
                     self.buffer.delete_mark(&item.start);
                     self.buffer.delete_mark(&item.end);
                 }

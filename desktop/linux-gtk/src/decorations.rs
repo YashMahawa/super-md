@@ -182,9 +182,14 @@ impl ReaderView {
         self.cancel_jump();
     }
 
-    pub(super) fn add_table(&self, anchor: &gtk::TextChildAnchor, model: crate::table::Model) {
+    pub(super) fn add_table(
+        &self,
+        anchor: &gtk::TextChildAnchor,
+        model: crate::table::Model,
+        font_size: f64,
+    ) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        let table = model.mount(self.upcast_ref());
+        let table = model.mount(self.upcast_ref(), font_size);
         table.resize(self.width() - self.left_margin() - self.right_margin());
         self.add_child_at_anchor(&table.widget, anchor);
         self.imp().tables.borrow_mut().push(table);

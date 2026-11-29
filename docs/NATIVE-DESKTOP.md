@@ -50,6 +50,9 @@ expressions. The sidebar provides a folder filter and a heading outline.
 Reading appearance lets you choose a system font, text size, width, vertical
 spacing, and touchpad scroll speed. Package `smd-core/fonts/Manrope.ttf` alongside
 the GTK binary for the same default reading font as the Qt edition.
+Each open tab has a 40–300% content zoom slider and editable percentage. The
+zoom applies to text, tables, and math. Ctrl++ and Ctrl+- change zoom and Ctrl+0
+resets the current tab while keeping the default reading size.
 
 The Appearance pane offers light, dark, and black palettes, the bundled presets,
 and import for Super MD theme JSON files. GTK applies palette colors and reader,

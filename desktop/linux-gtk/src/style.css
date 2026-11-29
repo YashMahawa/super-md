@@ -164,6 +164,19 @@
 }
 .expressive-slider:active slider { min-height: 36px; }
 .appearance-row .expressive-slider slider { box-shadow: 0 0 0 3px @smd_surface_high; }
+.content-zoom-slider { margin: 0 4px; }
+.content-zoom-percent {
+  min-height: 36px;
+  min-width: 60px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  box-shadow: none;
+  background: @smd_surface_high;
+  color: @smd_text;
+  font-size: 14px;
+}
+.content-zoom-percent:focus-within { border-color: @smd_accent; }
 
 .study-exit { margin: 16px 18px; min-width: 42px; min-height: 42px; border-radius: 22px; }
 .status-toast {

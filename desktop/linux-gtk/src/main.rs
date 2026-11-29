@@ -15,6 +15,7 @@ mod outline;
 mod table;
 mod tabs;
 mod workspace;
+mod zoom;
 
 use graphics::{Graphic, GraphicRange, GraphicsPreview};
 use gtk::prelude::*;
@@ -49,6 +50,8 @@ struct DocumentWindow {
     outline_revision: Cell<Option<u64>>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
     font_refresh: RefCell<Option<glib::SourceId>>,
+    font_anchor: Cell<Option<i32>>,
+    zoom: zoom::Zoom,
     editor: gtk::TextView,
     live: Rc<live::LiveEditor>,
     preview: gtk::TextView,
@@ -84,6 +87,7 @@ impl DocumentWindow {
         editor.buffer().set_enable_undo(true);
         let live = live::LiveEditor::attach(editor.buffer());
         let preview = text_view(false);
+        let zoom = zoom::Zoom::new(&editor, &preview);
         let source_pane = document_pane(&editor);
         let read_pane = document_pane(&preview);
         let source_viewport = chrome::cap_width(&editor, &source_pane);
@@ -148,7 +152,10 @@ impl DocumentWindow {
         let actions = gtk::CenterBox::new();
         actions.add_css_class("document-modes");
         actions.set_start_widget(Some(&modes));
-        actions.set_end_widget(Some(&fullscreen));
+        let view_controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        zoom.controls(&view_controls);
+        view_controls.append(&fullscreen);
+        actions.set_end_widget(Some(&view_controls));
         let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
         toolbar.append(&actions);
         let surface = gtk::Overlay::new();
@@ -256,6 +263,8 @@ impl DocumentWindow {
             outline_revision: Cell::new(None),
             preview_refresh: RefCell::new(None),
             font_refresh: RefCell::new(None),
+            font_anchor: Cell::new(None),
+            zoom,
             editor,
             live,
             preview,
@@ -282,6 +291,7 @@ impl DocumentWindow {
             settings.watch(&document);
             document.update_reading_appearance(settings, false);
         }
+        document.zoom.bind(&document, &note_actions);
         appearance.set_sensitive(reading_font.is_some());
         let target = Rc::downgrade(&document);
         appearance.connect_clicked(move |_| {
@@ -329,7 +339,11 @@ impl DocumentWindow {
         let weak = Rc::downgrade(&document);
         document.preview.connect_map(move |_| {
             if let Some(document) = weak.upgrade() {
-                document.load_visible_graphics();
+                if document.rendered_revision.get() != Some(document.revision.get()) {
+                    document.render();
+                } else {
+                    document.load_visible_graphics();
+                }
             }
         });
         let weak = Rc::downgrade(&document);
@@ -429,7 +443,14 @@ impl DocumentWindow {
     }
 
     fn update_reading_appearance(self: &Rc<Self>, font: &fonts::ReadingFont, resize_math: bool) {
-        let extra = (font.size() * (font.line_height() - 1.0) - 4.0)
+        let rerender = resize_math && self.preview.is_mapped();
+        if rerender && self.font_anchor.get().is_none() {
+            let viewport = self.preview.visible_rect();
+            let (visible, _) = self.preview.line_at_y(viewport.y().max(0));
+            self.font_anchor.set(Some(visible.line()));
+        }
+        self.zoom.apply(font.size());
+        let extra = (font.size() * self.zoom.factor() * (font.line_height() - 1.0) - 4.0)
             .max(0.0)
             .round() as i32;
         for view in [&self.preview, &self.editor] {
@@ -441,7 +462,7 @@ impl DocumentWindow {
         if resize_math {
             self.rendered_revision.set(None);
         }
-        if resize_math && matches!(self.mode.get(), Mode::Read | Mode::Split) {
+        if rerender {
             if let Some(timer) = self.font_refresh.take() {
                 timer.remove();
             }
@@ -451,18 +472,17 @@ impl DocumentWindow {
                 move || {
                     if let Some(document) = weak.upgrade() {
                         document.font_refresh.take();
-                        if matches!(document.mode.get(), Mode::Read | Mode::Split) {
-                            let viewport = document.preview.visible_rect();
-                            let (visible, _) = document.preview.line_at_y(viewport.y().max(0));
-                            let line = visible.line();
+                        let line = document.font_anchor.take().unwrap_or_default();
+                        if document.preview.is_mapped()
+                            && document.rendered_revision.get() != Some(document.revision.get())
+                        {
                             document.render();
-                            if line > 0 {
-                                if let Some(mut iter) = document.preview.buffer().iter_at_line(line)
-                                {
-                                    document
-                                        .preview
-                                        .scroll_to_iter(&mut iter, 0.0, true, 0.0, 0.0);
-                                }
+                            if let Some(iter) = document.preview.buffer().iter_at_line(line) {
+                                document
+                                    .preview
+                                    .downcast_ref::<decorations::ReaderView>()
+                                    .unwrap()
+                                    .jump(&iter, 0.0);
                             }
                         }
                     }
@@ -532,7 +552,9 @@ impl DocumentWindow {
     fn render(&self) {
         let text = self.text();
         let blocks = smd_document::rich_presentation(&text);
-        let (buffer, graphics, decorations, headings) = preview_buffer(&blocks);
+        let size = fonts::ReadingFont::get().map_or(fonts::DEFAULT_SIZE, |font| font.size())
+            * self.zoom.factor();
+        let (buffer, graphics, decorations, headings) = preview_buffer(&blocks, size);
         self.preview
             .downcast_ref::<decorations::ReaderView>()
             .unwrap()
@@ -546,7 +568,7 @@ impl DocumentWindow {
             graphics,
             self.file.clone(),
             self.format.clone(),
-            fonts::ReadingFont::get().map_or(fonts::DEFAULT_SIZE, |font| font.size()),
+            size,
         ));
         self.load_visible_graphics();
     }
@@ -700,6 +722,7 @@ fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
 
 fn preview_buffer(
     blocks: &[smd_document::Block],
+    reading_size: f64,
 ) -> (
     gtk::TextBuffer,
     Vec<GraphicRange>,
@@ -754,8 +777,7 @@ fn preview_buffer(
     ] {
         table.add(tag);
     }
-    let font_scale =
-        fonts::ReadingFont::get().map_or(1.0, |font| font.size() / fonts::DEFAULT_SIZE);
+    let font_scale = reading_size / fonts::DEFAULT_SIZE;
     let headings: Vec<_> = [
         (1.88, 800, 17.0, 14.0),
         (1.41, 745, 32.0, 18.0),
@@ -1093,6 +1115,12 @@ fn main() -> glib::ExitCode {
         ("note.mode-source", &["<Control><Alt>2"]),
         ("note.mode-read", &["<Control><Alt>3"]),
         ("note.mode-split", &["<Control><Alt>4"]),
+        (
+            "note.zoom-in",
+            &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+        ),
+        ("note.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
+        ("note.zoom-reset", &["<Control>0", "<Control>KP_0"]),
         ("win.study", &["F11"]),
     ] {
         app.set_accels_for_action(action, accelerators);
