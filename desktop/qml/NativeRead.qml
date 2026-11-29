@@ -11,6 +11,7 @@ FocusScope {
     required property real chromeInset
     property real restoredTop: 0
     property real restoredSourceOffset: 0
+    property string headingToken: ""
     property bool restoring: true
     property bool editing: false
     property bool initialized: false
@@ -26,6 +27,7 @@ FocusScope {
     signal sourceAttached(string tabId, var document)
     signal sourceEdited(string tabId, var document)
     signal sourceReplaceRequested(string tabId, int start, int end, string text)
+    signal linkRequested(string tabId, string href)
     signal fullReaderRequested()
 
     function focusText() { body.forceActiveFocus() }
@@ -52,6 +54,12 @@ FocusScope {
         const rect = body.positionToRectangle(position)
         const top = body.y + rect.y - surface.chromeInset - 16
         viewport.contentY = Math.max(0, Math.min(top, viewport.contentHeight - viewport.height))
+    }
+
+    function jumpToHeading(position) {
+        positionTimer.stop()
+        restoring = false
+        jumpTo(position)
     }
 
     function showFind(replace) {
@@ -130,6 +138,7 @@ FocusScope {
         else if (!editing) layoutTimer.restart()
     }
     onMarkdownChanged: if (!editing) layoutTimer.restart()
+    onHeadingTokenChanged: if (!editing && headingToken) layoutTimer.restart()
     onFontSizeChanged: if (!editing) layoutTimer.restart()
     onLineHeightChanged: if (!editing) layoutTimer.restart()
     Timer {
@@ -193,6 +202,7 @@ FocusScope {
             color: surface.viewState.colors.text
             selectionColor: surface.viewState.colors.primary
             selectedTextColor: surface.viewState.colors["on-primary"]
+            onLinkActivated: href => surface.linkRequested(surface.tabId, href)
             font.family: surface.editing ? "monospace" : surface.viewState.settings.font || "Noto Sans"
             font.pixelSize: surface.fontSize
             font.weight: Font.Normal

@@ -42,7 +42,10 @@ from documents import (
 import folder_ops
 from markdown_export import write_markdown_export, write_markdown_zip
 import offline_view
-from native_read import MAX_NATIVE_EDIT_CHARS, MAX_SOURCE_LINES, NativeSourceDocument, style_native_document, supports_native_read
+from native_read import (
+    MAX_NATIVE_EDIT_CHARS, MAX_SOURCE_LINES, NativeSourceDocument, heading_position,
+    style_native_document, supports_direct_export, supports_native_read,
+)
 from tab_placement import capture_tab_placement
 if __package__:
     from .core.headless_approval import has_legacy_background_markers, read_persisted_headless_approval
@@ -3081,7 +3084,7 @@ class Studio(QObject):
             self.experimentalNativeReader and not self.experimentalOpeningNote
             and self.settings.get("welcomed") and not self.settings.get("agentAccessEnabled")
             and self.session.custom_theme is None
-            and tab["id"] and not self._pending_seeded_find and not tab.get("pendingHeading")
+            and tab["id"] and not self._pending_seeded_find
         )
 
     def _native_read_available(self, tab):
@@ -3097,6 +3100,7 @@ class Studio(QObject):
     def _native_source_available(self, tab):
         if (not getattr(self, "_experimental_native_source", False)
                 or not self._native_surface_available(tab)
+                or tab.get("pendingHeading")
                 or self.settings.get("spellCheck") or self.settings.get("grammarCheck")):
             return False
         source = tab["content"]
@@ -3124,6 +3128,7 @@ class Studio(QObject):
             "editing": editing,
             "tabId": tab["id"],
             "markdown": "" if editing else source,
+            "headingToken": (tab.get("pendingHeading") or {}).get("token", ""),
             "top": location.get("top", 0) if self.settings.get("restorePosition") and location.get("mode") == self.mode else 0,
             "sourceOffset": location.get("offset", 0) if self.settings.get("restorePosition") and (editing or location.get("mode") in ("editor", "live", "split")) else 0,
         }
@@ -3189,6 +3194,37 @@ class Studio(QObject):
             tab["outline"] = entries
             self._outline_revision += 1
             self._notify_sidebar()
+        heading = tab.pop("pendingHeading", None)
+        if heading:
+            self._jump_to_native_heading(entries, heading["heading"])
+
+    def _jump_to_native_heading(self, entries, fragment):
+        position = heading_position(entries, fragment)
+        if position is not None:
+            self.nativeHeadingRequested.emit(position)
+        else:
+            self.message = "Linked heading not found."
+            self._emit(False)
+
+    @Slot(str, str)
+    def openNativeReaderLink(self, tab_id, href):
+        tab = self._current()
+        if self.ready or self.mode != "reader" or tab["id"] != tab_id or len(href) > 4096:
+            return
+        try:
+            address = urllib.parse.urlsplit(href)
+        except ValueError:
+            return
+        if address.scheme in ("https", "http", "mailto"):
+            self.post("native-link", "open_external_url", json.dumps({"url": href}))
+        elif not address.scheme and not address.netloc and not href.startswith("//"):
+            fragment = urllib.parse.unquote(address.fragment)
+            if address.path:
+                self.post("native-link", "open_workspace_link", json.dumps({
+                    "target": address.path, "fragment": fragment, "documentPath": tab["path"] or tab_id,
+                }))
+            elif fragment:
+                self._jump_to_native_heading(tab.get("outline", []), fragment)
 
     @Slot(str, float, int)
     def saveNativeReadPosition(self, tab_id, top, offset):
@@ -5474,8 +5510,10 @@ class Studio(QObject):
 
     @Property(bool, notify=changed)
     def canExportDirectly(self):
+        tab = self._current()
         return bool(getattr(self, "_experimental_native_source", False) and not self.ready
-                    and self.mode in ("reader", "editor") and self._native_read_available(self._current()))
+                    and self.mode in ("reader", "editor") and self._native_read_available(tab)
+                    and supports_direct_export(tab["content"]))
 
     @Property(bool, notify=changed)
     def nativePdfExporting(self):

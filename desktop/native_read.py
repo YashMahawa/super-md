@@ -1,9 +1,6 @@
-"""Admission rules for the experimental Qt text surface.
-
-Keep this a conservative filter, not a second Markdown parser. The full
-renderer owns document extensions and any input that can reference resources.
-"""
+"""Admission and presentation for the experimental Qt text surface."""
 import re
+from unicodedata import normalize
 
 from PySide6.QtGui import QFont, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument
 
@@ -13,10 +10,15 @@ MAX_SOURCE_LINES = 3_000
 # virtualized editor until the native surface can match its time to open.
 MAX_NATIVE_EDIT_CHARS = 64_000
 REQUIRES_FULL_READER = re.compile(
-    r'[\[\]<>$\\|~^\x00-\x08\x0b\x0c\x0e-\x1f]|\x60{3,}|'
-    r'^(?: {4}|\t)|%%|==|:::|\b(?:www\.|[a-z][a-z0-9+.-]*://)|'
-    r'[\w.+-]+@[\w.-]+\.[a-z]{2,}',
+    r'[<>$\\^\x00-\x08\x0b\x0c\x0e-\x1f]|\x60{3,}|~{3,}|[!\[]\[|\[!|'
+    r'^(?: {4}|\t)|%%|==|:::',
     re.IGNORECASE | re.MULTILINE,
+)
+# Direct export skips browser preparation. Keep the existing admitted subset
+# until the extra syntax has been checked against the export formats.
+NEEDS_EXPORT_PREPARATION = re.compile(
+    r'[\[\]|~]|\b(?:www\.|[a-z][a-z0-9+.-]*://)|[\w.+-]+@[\w.-]+\.[a-z]{2,}',
+    re.IGNORECASE,
 )
 
 
@@ -27,6 +29,28 @@ def supports_native_read(source: str) -> bool:
         and not source.lstrip("\ufeff\r\n").startswith(("---", "+++"))
         and not REQUIRES_FULL_READER.search(source)
     )
+
+
+def supports_direct_export(source: str) -> bool:
+    return supports_native_read(source) and not NEEDS_EXPORT_PREPARATION.search(source)
+
+
+def heading_slug(title: str) -> str:
+    normalized = normalize("NFKC", title).lower()
+    clean = "".join(char for char in normalized if char.isalnum() or char.isspace() or char in "_-")
+    return re.sub(r"\s", "-", clean.strip()) or "section"
+
+
+def heading_position(entries: list[dict], fragment: str) -> int | None:
+    if not fragment.strip():
+        return None
+    fragment = fragment.strip()
+    for value in (fragment, heading_slug(fragment)):
+        for entry in entries:
+            if entry.get("slug") == value:
+                return entry["offset"]
+    return None
+
 
 class NativeSourceDocument(QTextDocument):
     """Keep the native undo stack with the tab and make the draft authoritative."""
@@ -58,6 +82,7 @@ def style_native_document(document: QTextDocument, size: float, line_height: flo
     heading_format.setFontWeight(QFont.Weight.Bold)
     proportional = QTextBlockFormat.LineHeightTypes.ProportionalHeight.value
     headings = []
+    slug_counts = {}
     cursor.beginEditBlock()
     try:
         block = document.firstBlock()
@@ -73,7 +98,12 @@ def style_native_document(document: QTextDocument, size: float, line_height: flo
             cursor.setBlockFormat(style)
             if level:
                 if len(headings) < 2000:
-                    headings.append({"id": f"native:{position}", "title": block.text(), "level": level, "offset": position})
+                    title = block.text()
+                    slug = heading_slug(title)
+                    count = slug_counts.get(slug, 0)
+                    slug_counts[slug] = count + 1
+                    headings.append({"id": f"native:{position}", "title": title, "level": level,
+                                     "offset": position, "slug": f"{slug}-{count}" if count else slug})
                 cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
                 cursor.mergeCharFormat(heading_format)
             block = block.next()

@@ -408,7 +408,7 @@ ApplicationWindow {
             })
         }
         function onNativeHeadingRequested(position) {
-            if (nativeReaderLoader.item) nativeReaderLoader.item.jumpTo(position)
+            if (nativeReaderLoader.item) nativeReaderLoader.item.jumpToHeading(position)
         }
         function onNativeSourceHistory(action) {
             if (nativeReaderLoader.item) nativeReaderLoader.item.editAction(action)
@@ -765,6 +765,7 @@ ApplicationWindow {
         tabId: window.nativeDocument && window.nativeDocument.tabId || ""
         restoredTop: window.nativeDocument && window.nativeDocument.top || 0
         restoredSourceOffset: window.nativeDocument && window.nativeDocument.sourceOffset || 0
+        headingToken: window.nativeDocument && window.nativeDocument.headingToken || ""
         viewState: window.viewState
         chromeInset: window.readerVisibleChromeInset
         onScrolled: (tabId, top, offset) => studio.saveNativeReadPosition(tabId, top, offset)
@@ -772,6 +773,7 @@ ApplicationWindow {
         onSourceAttached: (tabId, document) => studio.attachNativeSource(tabId, document)
         onSourceEdited: (tabId, document) => studio.commitNativeSource(tabId, document)
         onSourceReplaceRequested: (tabId, start, end, text) => studio.replaceNativeSource(tabId, start, end, text)
+        onLinkRequested: (tabId, href) => studio.openNativeReaderLink(tabId, href)
         onFullReaderRequested: window.activateWebReader()
     }
     ContentsPopup {
