@@ -1,4 +1,4 @@
-"""Desktop fullscreen status banner and Studio messageRevision coverage."""
+"""Desktop status toast and Studio message revision coverage."""
 import json
 import os
 import tempfile
@@ -15,6 +15,7 @@ from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy
 
 ROOT = Path(__file__).resolve().parent
 import sys
@@ -35,6 +36,7 @@ class PaletteStub(QObject):
             "surface-high": "#eac1ac",
             "outline": "#88756b",
             "primary-container": "#e9cab8",
+            "on-primary-container": "#442610",
         }
 
     @Property(bool, constant=True)
@@ -42,7 +44,7 @@ class PaletteStub(QObject):
         return False
 
 
-class FullscreenStatusBannerTest(unittest.TestCase):
+class StatusToastTest(unittest.TestCase):
     def test_studio_snapshot_increments_message_revision_even_for_repeated_messages(self):
         _app = QGuiApplication.instance() or QGuiApplication(["studio message revision"])
         from studio import Studio
@@ -82,7 +84,7 @@ class FullscreenStatusBannerTest(unittest.TestCase):
                     studio.stop()
                     studio.pool.shutdown(wait=True)
 
-    def test_banner_displays_transient_messages_and_busy_state_only_while_footer_hidden(self):
+    def test_toast_displays_and_dismisses_messages_and_keeps_export_cancel_available(self):
         QQuickStyle.setStyle("Material")
         app = QGuiApplication.instance() or QGuiApplication(["fullscreen banner qml"])
         engine = QQmlEngine()
@@ -102,44 +104,40 @@ ApplicationWindow {
     height: 420
     visible: true
     color: "#fff8f5"
-    FullscreenStatusBanner {
+    StatusToast {
         id: banner
-        objectName: "fullscreenStatusBanner"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 20
         maxWidth: Math.min(680, parent.width - 48)
         dismissInterval: 140
-        footerHidden: false
         busy: false
         message: "Saved"
         messageRevision: 1
     }
 }
 """
-        component.setData(source, QUrl.fromLocalFile(str(qml_dir / "fullscreen-banner-test.qml")))
+        component.setData(source, QUrl.fromLocalFile(str(qml_dir / "status-toast-test.qml")))
         self.assertFalse(component.isError(), str(component.errors()))
         window = component.create()
         self.assertIsNotNone(window)
         try:
             QTest.qWait(30)
-            banner = window.findChild(QQuickItem, "fullscreenStatusBanner")
-            label = window.findChild(QObject, "fullscreenStatusLabel")
-            spinner = window.findChild(QQuickItem, "fullscreenStatusSpinner")
+            banner = window.findChild(QQuickItem, "statusToast")
+            label = window.findChild(QObject, "statusToastLabel")
+            spinner = window.findChild(QQuickItem, "statusToastSpinner")
+            cancel = window.findChild(QQuickItem, "statusToastCancel")
+            dismiss = window.findChild(QQuickItem, "statusToastDismiss")
             self.assertFalse(banner.property("visible"))
 
-            # Entering fullscreen does not flash stale pre-fullscreen status message
-            banner.setProperty("footerHidden", True)
-            QTest.qWait(30)
-            self.assertFalse(banner.property("visible"))
-
-            # Ask/Save/Error message in fullscreen shows banner with painted pixels, then auto-dismisses
+            # A new notification paints a floating panel and auto-dismisses.
             banner.setProperty("message", "Copied selected text. Paste it into ChatGPT in your browser.")
             banner.setProperty("messageRevision", 2)
             QTest.qWait(30)
             self.assertTrue(banner.property("visible"))
             self.assertEqual(label.property("text"), "Copied selected text. Paste it into ChatGPT in your browser.")
             self.assertFalse(spinner.property("visible"))
+            self.assertEqual(label.property("font").pixelSize(), 16)
 
             image = window.grabWindow()
             cx = int(banner.mapToScene(banner.boundingRect().center()).x())
@@ -163,16 +161,28 @@ ApplicationWindow {
             self.assertTrue(banner.property("visible"))
             self.assertEqual(label.property("text"), "Preparing document\u2026")
             self.assertTrue(spinner.property("visible"))
+            self.assertFalse(cancel.property("visible"))
+
+            banner.setProperty("exporting", True)
+            QTest.qWait(30)
+            self.assertEqual(label.property("text"), "Typesetting PDF\u2026")
+            self.assertTrue(cancel.property("visible"))
+            self.assertFalse(dismiss.property("visible"))
+            requested = QSignalSpy(banner.cancelRequested)
+            cancel.clicked.emit()
+            self.assertEqual(requested.count(), 1)
 
             banner.setProperty("message", "Exported Study.pdf")
             banner.setProperty("messageRevision", 4)
             banner.setProperty("busy", False)
+            banner.setProperty("exporting", False)
             QTest.qWait(30)
             self.assertTrue(banner.property("visible"))
             self.assertEqual(label.property("text"), "Exported Study.pdf")
             self.assertFalse(spinner.property("visible"))
-
-            QTest.qWait(220)
+            self.assertFalse(cancel.property("visible"))
+            self.assertTrue(dismiss.property("visible"))
+            dismiss.clicked.emit()
             self.assertFalse(banner.property("visible"))
         finally:
             window.close()

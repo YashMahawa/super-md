@@ -1,0 +1,10 @@
+[package]
+name = "smd-document"
+version = "0.6.34"
+edition = "2021"
+license = "MIT"
+description = "Super MD document data for native readers and editors"
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,291 @@
+//! Markdown presentation data shared by platform widget layers.
+//!
+//! Runs carry content and semantic styling. Hosts own shaping, selection,
+//! scrolling, and input. Presentation is never used as a save format.
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use serde::Serialize;
+
+pub const BOLD: u8 = 1;
+pub const ITALIC: u8 = 2;
+pub const STRIKE: u8 = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BlockKind {
+    #[default]
+    Paragraph,
+    Heading,
+    Code,
+    TableRow,
+    Rule,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunKind {
+    Text,
+    Code,
+    Math,
+    DisplayMath,
+    Image,
+}
+
+#[derive(Serialize)]
+pub struct Run {
+    pub text: String,
+    pub kind: RunKind,
+    pub marks: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Block {
+    pub kind: BlockKind,
+    pub level: u8,
+    pub quote_depth: u8,
+    pub list_depth: u8,
+    pub language: String,
+    pub runs: Vec<Run>,
+}
+
+#[derive(Default)]
+struct Reader {
+    output: Vec<Block>,
+    current: Block,
+    bold: u32,
+    italic: u32,
+    strike: u32,
+    link: Option<String>,
+    image: Option<(String, String)>,
+    lists: Vec<Option<u64>>,
+    quote_depth: u8,
+    table_head: bool,
+    table_cells: usize,
+}
+
+impl Reader {
+    fn flush(&mut self) {
+        if !self.current.runs.is_empty() || self.current.kind == BlockKind::Rule {
+            self.output.push(std::mem::take(&mut self.current));
+        }
+        self.current = Block {
+            quote_depth: self.quote_depth,
+            list_depth: self.lists.len().min(u8::MAX as usize) as u8,
+            ..Block::default()
+        };
+    }
+
+    fn push(&mut self, text: &str, kind: RunKind, target: Option<String>) {
+        if text.is_empty() && kind != RunKind::Image {
+            return;
+        }
+        if let Some((_, alt)) = &mut self.image {
+            alt.push_str(text);
+            return;
+        }
+        let marks = if self.bold > 0 || self.table_head {
+            BOLD
+        } else {
+            0
+        } | if self.italic > 0 { ITALIC } else { 0 }
+            | if self.strike > 0 { STRIKE } else { 0 };
+        let target = target.or_else(|| self.link.clone());
+        if kind == RunKind::Text {
+            if let Some(last) = self.current.runs.last_mut() {
+                if last.kind == kind && last.marks == marks && last.target == target {
+                    last.text.push_str(text);
+                    return;
+                }
+            }
+        }
+        self.current.runs.push(Run {
+            text: text.to_owned(),
+            kind,
+            marks,
+            target,
+        });
+    }
+
+    fn start(&mut self, tag: Tag) {
+        match tag {
+            Tag::Heading { level, .. } => {
+                self.flush();
+                self.current.kind = BlockKind::Heading;
+                self.current.level = level as u8;
+            }
+            Tag::CodeBlock(fence) => {
+                self.flush();
+                self.current.kind = BlockKind::Code;
+                if let CodeBlockKind::Fenced(info) = fence {
+                    self.current.language = info
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+            }
+            Tag::BlockQuote(_) => {
+                self.quote_depth = self.quote_depth.saturating_add(1);
+                self.flush();
+            }
+            Tag::List(start) => {
+                self.lists.push(start);
+                self.flush();
+            }
+            Tag::Item => {
+                self.flush();
+                let prefix = if let Some(Some(counter)) = self.lists.last_mut() {
+                    let label = format!("{counter}. ");
+                    *counter = counter.saturating_add(1);
+                    label
+                } else {
+                    "• ".into()
+                };
+                self.push(&prefix, RunKind::Text, None);
+            }
+            Tag::TableHead | Tag::TableRow => {
+                self.flush();
+                self.current.kind = BlockKind::TableRow;
+                self.table_head = matches!(tag, Tag::TableHead);
+                self.table_cells = 0;
+            }
+            Tag::TableCell => {
+                if self.table_cells > 0 {
+                    self.push("\t", RunKind::Text, None);
+                }
+                self.table_cells += 1;
+            }
+            Tag::Emphasis => self.italic += 1,
+            Tag::Strong => self.bold += 1,
+            Tag::Strikethrough => self.strike += 1,
+            Tag::Link { dest_url, .. } => self.link = Some(dest_url.into_string()),
+            Tag::Image { dest_url, .. } => {
+                self.image = Some((dest_url.into_string(), String::new()))
+            }
+            Tag::FootnoteDefinition(label) => {
+                self.flush();
+                self.push(&format!("[{label}] "), RunKind::Text, None);
+            }
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph
+            | TagEnd::Heading(_)
+            | TagEnd::CodeBlock
+            | TagEnd::Item
+            | TagEnd::FootnoteDefinition
+            | TagEnd::TableRow
+            | TagEnd::HtmlBlock => self.flush(),
+            TagEnd::TableHead => {
+                self.table_head = false;
+                self.flush();
+            }
+            TagEnd::List(_) => {
+                self.lists.pop();
+                self.flush();
+            }
+            TagEnd::BlockQuote(_) => {
+                self.quote_depth = self.quote_depth.saturating_sub(1);
+                self.flush();
+            }
+            TagEnd::Emphasis => self.italic -= 1,
+            TagEnd::Strong => self.bold -= 1,
+            TagEnd::Strikethrough => self.strike -= 1,
+            TagEnd::Link => self.link = None,
+            TagEnd::Image => {
+                if let Some((source, alt)) = self.image.take() {
+                    self.push(&alt, RunKind::Image, Some(source));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn presentation(source: &str) -> Vec<Block> {
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_MATH
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
+    let mut reader = Reader::default();
+    let mut metadata = false;
+    for event in Parser::new_ext(source, options) {
+        match event {
+            Event::Start(Tag::MetadataBlock(_)) => metadata = true,
+            Event::End(TagEnd::MetadataBlock(_)) => metadata = false,
+            _ if metadata => {}
+            Event::Start(tag) => reader.start(tag),
+            Event::End(tag) => reader.end(tag),
+            Event::Text(text) => {
+                let kind = if reader.current.kind == BlockKind::Code {
+                    RunKind::Code
+                } else {
+                    RunKind::Text
+                };
+                reader.push(&text, kind, None);
+            }
+            Event::Code(text) => reader.push(&text, RunKind::Code, None),
+            Event::InlineMath(text) => reader.push(&text, RunKind::Math, None),
+            Event::DisplayMath(text) => reader.push(&text, RunKind::DisplayMath, None),
+            Event::SoftBreak => reader.push(" ", RunKind::Text, None),
+            Event::HardBreak => reader.push("\n", RunKind::Text, None),
+            Event::Html(text) | Event::InlineHtml(text)
+                if !text.trim_start().starts_with("<!--") =>
+            {
+                reader.push(&text, RunKind::Text, None);
+            }
+            Event::Rule => {
+                reader.flush();
+                reader.current.kind = BlockKind::Rule;
+                reader.flush();
+            }
+            Event::TaskListMarker(done) => {
+                reader.push(if done { "☑ " } else { "☐ " }, RunKind::Text, None)
+            }
+            Event::FootnoteReference(label) => {
+                reader.push(&format!("[{label}]"), RunKind::Text, None)
+            }
+            _ => {}
+        }
+    }
+    reader.flush();
+    reader.output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_renderable_semantics_outside_the_widget_layer() {
+        let source = "---\ntitle: Hidden\n---\n\n# 模型 🧪\n\n> **strong _emphasis_** $x^2$ [site](https://example.com)\n\n1. One\n2. Two\n\n| A | B |\n|---|---|\n| C | D |\n\n![diagram](diagram.svg)\n\n```mermaid\nA --> B\n```\n";
+        let blocks = presentation(source);
+        assert_eq!(blocks[0].runs[0].text, "模型 🧪");
+        assert_eq!(blocks[0].level, 1);
+        assert_eq!(blocks[1].quote_depth, 1);
+        assert!(blocks[1]
+            .runs
+            .iter()
+            .any(|run| run.text == "emphasis" && run.marks == BOLD | ITALIC));
+        assert!(blocks[1]
+            .runs
+            .iter()
+            .any(|run| run.text == "x^2" && run.kind == RunKind::Math));
+        assert!(blocks[1]
+            .runs
+            .iter()
+            .any(|run| run.target.as_deref() == Some("https://example.com")));
+        assert_eq!(blocks[3].runs[0].text, "2. Two");
+        assert_eq!(blocks[4].runs[0].text, "A\tB");
+        assert_eq!(blocks[6].runs[0].target.as_deref(), Some("diagram.svg"));
+        assert_eq!(blocks[7].language, "mermaid");
+    }
+}

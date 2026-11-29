@@ -1,0 +1,30 @@
+.document-modes {
+  padding: 6px 16px 12px;
+  border-bottom: 1px solid alpha(currentColor, 0.12);
+}
+
+.mode-switcher {
+  padding: 4px;
+  border-radius: 24px;
+  background: alpha(currentColor, 0.07);
+}
+
+.mode-switcher button {
+  border-radius: 20px;
+  padding: 5px 18px;
+  min-height: 28px;
+  font-size: 15px;
+}
+
+.mode-switcher button:checked {
+  color: @accent_fg_color;
+  background: @accent_bg_color;
+}
+
+.document-read {
+  font-size: 18px;
+}
+
+.document-source {
+  font-size: 16px;
+}

@@ -27,7 +27,7 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--tls-probe
     sys.exit(0)
 ENGINE_COMMANDS = (
     "read", "inspect", "assets", "extract", "unpack", "pack",
-    "export", "export-json", "doctor", "validate-theme",
+    "export", "export-json", "doctor", "validate-theme", "reader-json", "formula-json",
 )
 
 if __name__ == "__main__":

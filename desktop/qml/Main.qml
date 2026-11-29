@@ -15,6 +15,7 @@ ApplicationWindow {
     readonly property var nativeDocument: experimentalReader && !readerActivated ? studio.nativeReadDocument : null
     readonly property bool nativeReading: Boolean(nativeDocument && nativeDocument.available)
     readonly property bool nativeEditing: nativeReading && Boolean(nativeDocument.editing)
+    readonly property bool nativeSplit: nativeEditing && Boolean(nativeDocument.split)
     property var pendingWebAction: null
 
     function activateWebReader() {
@@ -611,11 +612,112 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     active: window.nativeReading
                     visible: active
-                    sourceComponent: window.nativeEditing ? nativeSourceComponent : nativeReadComponent
+                    sourceComponent: window.nativeEditing && window.nativeDocument.live ? nativeLiveComponent
+                                     : window.nativeSplit ? nativeSplitComponent
+                                     : window.nativeEditing ? nativeSourceComponent : nativeReadComponent
                     onLoaded: item.focusText()
                 }
                 Component { id: nativeReadComponent; NativeSurface {} }
                 Component { id: nativeSourceComponent; NativeSurface { editing: true } }
+                Component {
+                    id: nativeLiveComponent
+                    NativeLive {
+                        tabId: window.nativeDocument && window.nativeDocument.tabId || ""
+                        viewState: window.viewState
+                        chromeInset: window.readerVisibleChromeInset
+                        restoredTop: window.nativeDocument && window.nativeDocument.top || 0
+                        onFullReaderRequested: window.activateWebReader()
+                    }
+                }
+                Component {
+                    id: nativeSplitComponent
+                    SplitView {
+                        id: split
+                        objectName: "nativeDocumentSplit"
+                        readonly property var document: window.nativeDocument
+                        readonly property bool textFocused: editor.textFocused
+                        property var rendered: null
+                        property bool previewWasFocused: false
+                        property bool findOnPreview: false
+
+                        function focusText() { editor.focusText() }
+                        function editAction(action) {
+                            if ((action === "copy" || action === "select_all") && previewWasFocused && preview.available) {
+                                preview.editAction(action)
+                            } else editor.editAction(action)
+                        }
+                        function savePosition() {
+                            editor.savePosition()
+                            if (preview.available) preview.savePosition()
+                        }
+                        function showFind(replace) {
+                            findOnPreview = !replace && previewWasFocused && preview.available
+                            if (findOnPreview) preview.showFind(false)
+                            else editor.showFind(replace)
+                        }
+                        function findStep(direction) {
+                            if (findOnPreview && preview.available) preview.findStep(direction)
+                            else editor.findStep(direction)
+                        }
+                        function hideFind() { return editor.hideFind() || preview.hideFind() }
+                        function jumpToHeading(position) { if (preview.available) preview.jumpToHeading(position) }
+                        function refreshPreview() {
+                            rendered = studio.nativeSplitPreview(document && document.tabId || "")
+                        }
+
+                        Component.onCompleted: refreshPreview()
+                        onDocumentChanged: updatePreview.restart()
+                        Timer { id: updatePreview; interval: 120; onTriggered: split.refreshPreview() }
+                        Connections {
+                            target: studio
+                            function onNativeSourceChanged(tabId) {
+                                if (split.document && tabId === split.document.tabId) updatePreview.restart()
+                            }
+                        }
+                        NativeSurface {
+                            id: editor
+                            objectName: "nativeSplitSource"
+                            editing: true
+                            SplitView.minimumWidth: 200
+                            SplitView.preferredWidth: split.width / 2
+                            onTextFocusedChanged: if (textFocused) split.previewWasFocused = false
+                        }
+                        Item {
+                            SplitView.minimumWidth: 200
+                            SplitView.fillWidth: true
+
+                            NativeSurface {
+                                id: preview
+                                property bool available: Boolean(split.rendered && split.rendered.available)
+                                objectName: "nativeSplitPreview"
+                                anchors.fill: parent
+                                visible: available
+                                markdown: available ? split.rendered.markdown : ""
+                                preparing: available && Boolean(split.rendered.preparing)
+                                restoredTop: split.document && split.document.previewTop || 0
+                                restoredSourceOffset: 0
+                                splitPreview: true
+                                onTextFocusedChanged: if (textFocused) split.previewWasFocused = true
+                            }
+                            ColumnLayout {
+                                anchors.centerIn: parent
+                                width: Math.min(300, parent.width - 32)
+                                visible: split.rendered && !preview.available
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: "This note uses Markdown extensions that need the full preview."
+                                    wrapMode: Text.WordWrap
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                                ActionButton {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: "Open full Split"
+                                    onClicked: window.activateWebReader()
+                                }
+                            }
+                        }
+                    }
+                }
                 Loader {
                     id: readerLoader
                     visible: !window.nativeReading
@@ -741,11 +843,6 @@ ApplicationWindow {
                 onCenterLockRequested: studio.setting("centerLock",JSON.stringify(!viewState.settings.centerLock))
                 onContentsRequested: contentsPopup.open(); onExitRequested: windowModes.setFullscreen(false); onSaveRequested: studio.saveSafely(); onExportRequested: window.showExport(false)
             }
-            FullscreenStatusBanner {
-                id: fullscreenStatusBanner; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 20
-                maxWidth: Math.min(680, Math.max(180, parent.width - 48)); footerHidden: (viewState.fullscreen || viewState.imageOverlay) && viewState.readerReady
-                busy: Boolean(viewState.busy); message: viewState.message || ""; messageRevision: viewState.messageRevision || 0
-            }
             Rectangle {
                 objectName: "readerLoadingOverlay"
                 anchors.fill: parent
@@ -761,15 +858,20 @@ ApplicationWindow {
         }
     }
     component NativeSurface: NativeRead {
+        property bool splitPreview: false
         markdown: window.nativeDocument && window.nativeDocument.markdown || ""
+        preparing: Boolean(window.nativeDocument && window.nativeDocument.preparing)
+        formulaCopy: (document, start, end) => studio.copyNativeReadFormulas(document, start, end)
         tabId: window.nativeDocument && window.nativeDocument.tabId || ""
         restoredTop: window.nativeDocument && window.nativeDocument.top || 0
         restoredSourceOffset: window.nativeDocument && window.nativeDocument.sourceOffset || 0
         headingToken: window.nativeDocument && window.nativeDocument.headingToken || ""
         viewState: window.viewState
         chromeInset: window.readerVisibleChromeInset
-        onScrolled: (tabId, top, offset) => studio.saveNativeReadPosition(tabId, top, offset)
-        onDocumentReady: (tabId, document, size, lineHeight) => studio.prepareNativeRead(tabId, document, size, lineHeight)
+        onScrolled: (tabId, top, offset) => studio.saveNativeReadPosition(tabId, top, offset, splitPreview)
+        onDocumentReady: (tabId, document, size, lineHeight) => {
+            if (visible) studio.prepareNativeRead(tabId, document, size, lineHeight)
+        }
         onSourceAttached: (tabId, document) => studio.attachNativeSource(tabId, document)
         onSourceEdited: (tabId, document) => studio.commitNativeSource(tabId, document)
         onSourceReplaceRequested: (tabId, start, end, text) => studio.replaceNativeSource(tabId, start, end, text)
@@ -786,22 +888,17 @@ ApplicationWindow {
         onClosed: settingsOpen = false
         SettingsPage { ownerPopup: settingsDialog; viewState: window.viewState; anchors.fill: parent; onBack: settingsOpen = false }
     }
-    footer: Pane {
-        visible: studio.nativePdfExporting || (!viewState.fullscreen && !viewState.imageOverlay)
-        padding: 6
-        RowLayout {
-            anchors.fill: parent
-            Label {
-                textFormat: Text.PlainText
-                text: studio.nativePdfExporting ? "Typesetting PDF…" : viewState.busy ? "Preparing document…" : viewState.message || "Local files. Automatic draft recovery."
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-                color: viewState.message && !viewState.busy ? viewState.colors.text : viewState.colors.muted
-                font.pixelSize: viewState.message && !viewState.busy ? 16 : 12
-            }
-            ExpressiveLoading { running: viewState.busy; implicitHeight: 24; implicitWidth: 24 }
-            ActionButton { text: "Cancel"; visible: studio.nativePdfExporting; onClicked: studio.cancelNativePdfExport() }
-        }
+    StatusToast {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 28
+        z: 10
+        maxWidth: Math.min(560, parent.width - 48)
+        busy: Boolean(viewState.busy) && (viewState.readerReady || window.nativeReading)
+        exporting: studio.nativePdfExporting
+        message: viewState.message || ""
+        messageRevision: viewState.messageRevision || 0
+        onCancelRequested: studio.cancelNativePdfExport()
     }
     FileDialog { id: openDialog; title: "Open note"; nameFilters: ["Notes (*.md *.smd *.fmd *.markdown *.txt)", "All files (*)"]; onAccepted: studio.openNote(selectedFile.toString()) }
     FolderDialog { id: folderDialog; title: "Open folder"; onAccepted: studio.openFolder(selectedFolder.toString()) }

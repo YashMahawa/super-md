@@ -25,7 +25,7 @@ export interface Speller {correct(word:string):boolean;suggest(word:string):stri
 export interface ProofreadingWindow {from:number;to:number;text:string;truncated:boolean;blocked:Array<[number,number]>}
 const markdown=unified().use(remarkParse).use(remarkMath);
 const grammar=unified().use(retextEnglish).use(repeatedWords).use(indefiniteArticle);
-const technical=new Set("markdown matplotlib numpy mermaid latex katex supermd smd fmd geogebra obsidian qt qml pdf cli api android linux macos javascript typescript python manrope github yash mahawar".split(" "));
+const technical=new Set("markdown matplotlib numpy mermaid latex katex supermd smd fmd geogebra obsidian qt qml pdf cli api android linux macos javascript typescript python manrope github distortionless yash mahawar".split(" "));
 const PROTECTED_NODE_TYPES=new Set(["code","inlineCode","math","inlineMath","html","image","link","linkReference","definition"]);
 const INLINE_PROTECTED_TYPES=new Set(["inlineCode","inlineMath","html","image","link","linkReference"]);
 

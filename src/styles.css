@@ -473,19 +473,24 @@ smd-expressive-button.primary-action { display: block; width: 100%; margin-top: 
 .writing-suggestions {
   position:absolute; z-index:10; inset-block-start:100%; inset-inline-end:0;
   width:min(100%,32rem); max-height:35dvh; overflow:auto; overscroll-behavior:contain;
-  padding:12px; background:var(--surface-high); border:1px solid var(--outline);
-  border-radius:14px; box-shadow:0 6px 20px #0003;
-  font:13px/1.45 var(--md-ref-typeface-plain);
+  padding:14px 16px; background:var(--surface-high); border:1px solid var(--outline);
+  border-radius:20px; box-shadow:0 6px 20px #0003;
+  font:15px/1.45 var(--md-ref-typeface-plain);
 }
 .writing-suggestions header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; font-weight: 650; }
-.writing-suggestions small { color: var(--muted); font-weight: 400; }
+.writing-suggestions small { color: var(--muted); font-size: 13px; font-weight: 500; }
 .writing-suggestions-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; font-variant-numeric: tabular-nums; }
-.proofreading-range-badge { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--outline); background: var(--surface); color: var(--text); font-size: 12px; }
-.writing-suggestions > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+.proofreading-range-badge { color: var(--muted); font-size: 13px; }
+.writing-suggestions > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 8px; }
+.writing-suggestions > div + div { border-block-start: 1px solid var(--outline); }
 .writing-suggestions > div > span { margin-right: auto; }
-.writing-suggestions button { padding: 5px 12px; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); border: 1px solid var(--outline); border-radius: 12px; cursor: pointer; }
-.writing-suggestions button.suggestion-secondary { background: transparent; color: var(--muted); }
+.writing-suggestions button { min-height: 36px; padding: 5px 13px; font:inherit; font-weight:550; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); border: 1px solid transparent; border-radius: 999px; cursor: pointer; }
+.writing-suggestions button.suggestion-secondary { background: transparent; color: var(--text); }
 .writing-suggestions button.suggestion-secondary:hover { background: var(--surface); color: var(--text); }
+@media (pointer: coarse) {
+  .writing-suggestions { max-height: 40dvh; }
+  .writing-suggestions button { min-height: 48px; }
+}
 .cm-tooltip-lint { background: var(--surface-high) !important; color: var(--text) !important; border: 1px solid var(--outline) !important; border-radius: 12px; padding: 8px; max-width: min(360px,80vw); }
 .cm-diagnosticAction { margin: 6px 6px 0 0 !important; padding: 4px 10px !important; border-radius: 999px !important; border: 1px solid var(--outline) !important; background: var(--surface) !important; color: var(--text) !important; cursor: pointer; }
 .cm-lintPoint-info, .cm-lintRange-info { text-decoration: underline wavy var(--primary); text-underline-offset: 4px; }

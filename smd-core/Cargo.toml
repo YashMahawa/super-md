@@ -10,6 +10,7 @@ repository = "https://github.com/YashMahawa/super-md"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+smd-document = { path = "document" }
 anyhow = "1"
 base64 = "0.22"
 flate2 = "1"
@@ -22,6 +23,8 @@ imagesize = "=0.14.0"
 mitex = "0.2.4"
 typst = "0.15"
 typst-pdf = "0.15"
+typst-layout = "0.15"
+typst-svg = "0.15"
 typst-kit = { version = "0.15", default-features = false, features = ["embedded-fonts", "datetime"] }
 unicode-normalization = "0.1"
 unicode-properties = "0.1"

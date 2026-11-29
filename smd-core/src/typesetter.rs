@@ -504,6 +504,19 @@ pub fn export_typst(
     compile_and_encode(world)
 }
 
+pub(crate) fn math_svg_pages(source: String) -> Result<Vec<(f64, f64, String)>> {
+    let _evict = EvictAfterPdf;
+    let world = ExportWorld::new(source, "", &HashMap::new(), None)?;
+    let document = typst::compile::<typst_layout::PagedDocument>(&world)
+        .output
+        .map_err(|errors| anyhow!("Formula typesetting failed: {errors:?}"))?;
+    let options = typst_svg::SvgOptions::default();
+    Ok(document.pages().iter().map(|page| {
+        let size = page.frame.size();
+        (size.x.to_pt(), size.y.to_pt(), typst_svg::svg(page, &options))
+    }).collect())
+}
+
 #[doc(hidden)]
 pub mod diagnostics {
     use super::*;

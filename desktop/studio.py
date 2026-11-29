@@ -42,8 +42,9 @@ from documents import (
 import folder_ops
 from markdown_export import write_markdown_export, write_markdown_zip
 import offline_view
+from native_formula import place_formulas, prepare_formulas, project_live_formulas, selected_formula_text, supports_formula_candidate
 from native_read import (
-    MAX_NATIVE_EDIT_CHARS, MAX_SOURCE_LINES, NativeSourceDocument, heading_position,
+    MAX_NATIVE_EDIT_CHARS, MAX_SOURCE_LINES, NativeSourceDocument, heading_position, heading_slug,
     style_native_document, supports_direct_export, supports_native_read,
 )
 from tab_placement import capture_tab_placement
@@ -1278,6 +1279,9 @@ class Studio(QObject):
     nativeHeadingRequested = Signal(int)
     nativeReaderRequested = Signal()
     nativeSourceHistory = Signal(str)
+    nativeSourceChanged = Signal(str)
+    nativeLiveLayoutReady = Signal(str)
+    nativeLiveDraftChanged = Signal(str, str)
     chromeRequested = Signal(str)
     replied = Signal(str, str, str)
     completed = Signal(object)
@@ -1429,7 +1433,12 @@ class Studio(QObject):
         self._agent_job_records = {}
         self.reader_edits = ReaderEdits()
         self._native_source_documents = {}
+        self._native_formula_prepared = None
+        self._native_formula_pending = None
         self._syncing_native_source = False
+        self._native_live_layout = None
+        self._native_live_pending = None
+        self._native_live_edit = None
         self._native_pdf_job = ""
         self.system_dark = None
         self.system_mode, self.system_colors = read_system_palette()
@@ -3092,10 +3101,32 @@ class Studio(QObject):
             self._native_read_candidate = None
             return False
         source = tab["content"]
+        prepared = self._native_formula_prepared
+        if prepared is not None and prepared[0] is source:
+            return prepared[1] is not None
         cached = getattr(self, "_native_read_candidate", None)
         if cached is None or cached[0] is not source:
-            cached = self._native_read_candidate = (source, supports_native_read(source))
+            cached = self._native_read_candidate = (source, supports_native_read(source) or supports_formula_candidate(source))
         return cached[1]
+
+    def _native_render_markdown(self, source):
+        if not supports_formula_candidate(source):
+            return source, False
+        prepared = self._native_formula_prepared
+        if prepared is not None and prepared[0] is source:
+            return (prepared[1]["markdown"], False) if prepared[1] is not None else ("", False)
+        if self._native_formula_pending is None:
+            request = self._native_formula_pending = (source,)
+
+            def done(result, error):
+                if self._native_formula_pending is request:
+                    self._native_formula_pending = None
+                    if self._current()["content"] is source:
+                        self._native_formula_prepared = (source, result)
+                    self._emit(False)
+
+            self._submit(lambda: prepare_formulas(self._engine(), source), done, False)
+        return "", True
 
     def _native_source_available(self, tab):
         if (not getattr(self, "_experimental_native_source", False)
@@ -3112,31 +3143,202 @@ class Studio(QObject):
             and "\r" not in source and "\u2029" not in source
         )
 
+    def _native_split_available(self, tab):
+        return self._native_source_available(tab) and (
+            self._native_read_available(tab) or tab["id"] in self._native_source_documents
+        )
+
+    def _native_live_available(self, tab):
+        edit = self._native_live_edit
+        if edit is not None and edit["id"] == tab["id"] and edit["content"] is tab["content"]:
+            return True
+        return self._native_source_available(tab) and self._native_read_available(tab)
+
     @Property("QVariantMap", notify=changed)
     def nativeReadDocument(self):
         tab = self._current()
-        editing = self.mode == "editor"
-        if self.ready or not (
-            editing and self._native_source_available(tab)
-            or self.mode == "reader" and self._native_read_available(tab)
-        ):
+        editing = self.mode in ("editor", "split", "live")
+        split = self.mode == "split"
+        if self.ready or not self._can_switch_native(self.mode, tab):
             return {"available": False}
         source = tab["content"]
         location = self.session.locations.get(tab["path"], {})
+        markdown, preparing = ("", False) if editing else self._native_render_markdown(source)
         return {
             "available": True,
             "editing": editing,
+            "split": split,
+            "live": self.mode == "live",
             "tabId": tab["id"],
-            "markdown": "" if editing else source,
+            "markdown": markdown,
+            "preparing": preparing,
             "headingToken": (tab.get("pendingHeading") or {}).get("token", ""),
             "top": location.get("top", 0) if self.settings.get("restorePosition") and location.get("mode") == self.mode else 0,
             "sourceOffset": location.get("offset", 0) if self.settings.get("restorePosition") and (editing or location.get("mode") in ("editor", "live", "split")) else 0,
+            "previewTop": location.get("previewTop", 0) if self.settings.get("restorePosition") and split else 0,
         }
+
+    @Slot(str, result="QVariantMap")
+    def nativeSplitPreview(self, tab_id):
+        tab = self._current()
+        available = not self.ready and self.mode == "split" and tab["id"] == tab_id and self._native_read_available(tab)
+        markdown, preparing = self._native_render_markdown(tab["content"]) if available else ("", False)
+        return {"available": bool(available), "markdown": markdown, "preparing": preparing}
+
+    @Slot(str, result="QVariantMap")
+    def nativeLiveSnapshot(self, tab_id):
+        tab = self._current()
+        if self.ready or self.mode != "live" or tab_id != tab["id"] or not self._native_live_available(tab):
+            return {}
+        source = tab["content"]
+        layout = self._native_live_layout
+        if layout is not None and layout[0] == tab_id and layout[1] is source:
+            return {"source": source, "blocks": layout[2], "error": layout[3], "ready": True}
+        if self._native_live_pending is not None:
+            return {}
+        request = self._native_live_pending = (tab_id, source)
+
+        def work():
+            engine = self._engine()
+            result = subprocess.run(
+                [str(engine), "reader-json"], input=source.encode("utf-8"), capture_output=True,
+                check=True, timeout=6,
+            )
+            blocks = json.loads(result.stdout) or [{"start": 0, "end": len(source.encode("utf-16-le")) // 2, "heading": 0}]
+            prepared = None
+            if supports_formula_candidate(source):
+                prepared = prepare_formulas(engine, source)
+                project_live_formulas(source, blocks, prepared)
+            return blocks, prepared
+
+        def done(result, error):
+            if self._native_live_pending is not request:
+                return
+            self._native_live_pending = None
+            current = self._current()
+            if not self.ready and self.mode == "live":
+                if current["id"] == tab_id and current["content"] is source:
+                    blocks, formulas = result if result else ([], None)
+                    self._native_live_layout = (tab_id, source, blocks, error or "", formulas)
+                    if formulas is not None:
+                        self._native_formula_prepared = (source, formulas)
+                    if not error:
+                        encoded = source.encode("utf-16-le")
+                        headings = []
+                        for index, block in enumerate(blocks):
+                            if block["heading"]:
+                                title = encoded[block["start"] * 2:block["end"] * 2].decode("utf-16-le")
+                                title = title.strip().splitlines()[0].strip("# ").strip()
+                                headings.append({"id": f"native:{index}", "title": title, "level": block["heading"],
+                                                 "offset": index, "slug": heading_slug(title)})
+                        if current.get("outline") != headings:
+                            current["outline"] = headings
+                            self._outline_revision += 1
+                            self._notify_sidebar()
+                        heading = current.pop("pendingHeading", None)
+                    else:
+                        heading = None
+                    self.nativeLiveLayoutReady.emit(tab_id)
+                    if heading:
+                        self._jump_to_native_heading(headings, heading["heading"])
+                else:
+                    self.nativeLiveLayoutReady.emit(current["id"])
+
+        self._submit(work, done, False)
+        return {}
+
+    @Slot(str, int, QObject, float)
+    def prepareNativeLiveBlock(self, tab_id, index, quick_document, size):
+        layout = self._native_live_layout
+        if (self.ready or self.mode != "live" or tab_id != self.active or layout is None or layout[0] != tab_id
+                or layout[4] is None or not 0 <= index < len(layout[2]) or not math.isfinite(size)):
+            return
+        block = layout[2][index]
+        spans = block.get("formulaSpans")
+        if spans and quick_document:
+            document = quick_document.textDocument()
+            if document is not None:
+                prepared = {"images": layout[4]["images"], "spans": spans}
+                place_formulas(document, prepared, min(150, max(7, size)), self._colors()["text"])
+
+    @Slot(str, int, result=bool)
+    def beginNativeLiveEdit(self, tab_id, index):
+        tab = self._current()
+        layout = self._native_live_layout
+        if (self.ready or self.mode != "live" or tab_id != tab["id"] or layout is None
+                or layout[0] != tab_id or layout[1] is not tab["content"] or not 0 <= index < len(layout[2])):
+            return False
+        block = layout[2][index]
+        encoded = tab["content"].encode("utf-16-le")
+        self._native_live_edit = {
+            "id": tab_id, "content": tab["content"],
+            "prefix": encoded[:block["start"] * 2].decode("utf-16-le"),
+            "suffix": encoded[block["end"] * 2:].decode("utf-16-le"),
+            "start": block["start"], "end": block["end"],
+        }
+        return True
+
+    @Slot(str, str)
+    def commitNativeLiveEdit(self, tab_id, markdown):
+        tab = self._current()
+        edit = self._native_live_edit
+        if (self.ready or self.mode != "live" or edit is None or tab_id != tab["id"]
+                or edit["id"] != tab_id or edit["content"] is not tab["content"]):
+            return
+        markdown = markdown.replace("\u2029", "\n")
+        next_content = edit["prefix"] + markdown + edit["suffix"]
+        if next_content == tab["content"]:
+            return
+        document = self._native_source_documents.get(tab_id)
+        if document is None:
+            document = self._native_source_documents[tab_id] = NativeSourceDocument(self, tab["content"])
+        else:
+            document.update_source(tab["content"])
+        cursor = QTextCursor(document)
+        cursor.setPosition(edit["start"])
+        cursor.setPosition(edit["end"], QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(markdown)
+        edit["end"] = edit["start"] + len(markdown.encode("utf-16-le")) // 2
+        document.source = edit["content"] = next_content
+        self._commit_document_edit(tab, next_content)
+
+    @Slot(str)
+    def endNativeLiveEdit(self, tab_id):
+        if self._native_live_edit and self._native_live_edit["id"] == tab_id:
+            self._native_live_edit = None
+            self._emit(False)
+
+    @Slot(str)
+    def nativeLiveHistory(self, action):
+        if self.ready or self.mode != "live":
+            return
+        tab = self._current()
+        document = self._native_source_documents.get(tab["id"])
+        if document is None or document.source != tab["content"] or action not in ("undo", "redo"):
+            return
+        getattr(document, action)()
+        updated = document.edited_source()
+        if updated == tab["content"]:
+            document.source = tab["content"]
+            return
+        edit = self._native_live_edit
+        if (edit is not None and edit["id"] == tab["id"] and updated.startswith(edit["prefix"])
+                and updated.endswith(edit["suffix"]) and len(updated) >= len(edit["prefix"]) + len(edit["suffix"])):
+            edit["content"] = updated
+            fragment = updated[len(edit["prefix"]):len(updated) - len(edit["suffix"])]
+            edit["end"] = edit["start"] + len(fragment.encode("utf-16-le")) // 2
+            self.nativeLiveDraftChanged.emit(tab["id"], fragment)
+        else:
+            self._native_live_edit = None
+        self._commit_document_edit(tab, updated)
+        if self._native_live_edit is None:
+            self._emit(False)
+            self.nativeLiveLayoutReady.emit(tab["id"])
 
     @Slot(str, QObject)
     def attachNativeSource(self, tab_id, quick_document):
         tab = self._current()
-        if self.ready or self.mode != "editor" or tab["id"] != tab_id or not self._native_source_available(tab):
+        if self.ready or self.mode not in ("editor", "split") or tab["id"] != tab_id or not self._native_source_available(tab):
             return
         document = self._native_source_documents.get(tab_id)
         self._syncing_native_source = True
@@ -3151,7 +3353,7 @@ class Studio(QObject):
 
     @Slot(str, QObject)
     def commitNativeSource(self, tab_id, quick_document):
-        if self._syncing_native_source or self.ready or self.mode != "editor":
+        if self._syncing_native_source or self.ready or self.mode not in ("editor", "split"):
             return
         tab = self._current()
         document = self._native_source_documents.get(tab_id)
@@ -3162,12 +3364,13 @@ class Studio(QObject):
         content = document.edited_source()
         if content != tab["content"]:
             self._commit_document_edit(tab, content)
+            self.nativeSourceChanged.emit(tab_id)
         else:
             document.source = tab["content"]
 
     @Slot(str, int, int, str)
     def replaceNativeSource(self, tab_id, start, end, text):
-        if self.ready or self.mode != "editor" or self.active != tab_id:
+        if self.ready or self.mode not in ("editor", "split") or self.active != tab_id:
             return
         document = self._native_source_documents.get(tab_id)
         if document is None or not 0 <= start < end < document.characterCount():
@@ -3189,6 +3392,9 @@ class Studio(QObject):
             return
         if not math.isfinite(size) or not math.isfinite(line_height):
             return
+        prepared = self._native_formula_prepared
+        if prepared is not None and prepared[0] is tab["content"] and prepared[1] is not None:
+            place_formulas(document, prepared[1], min(150, max(7, size)), self._colors()["text"])
         entries = style_native_document(document, min(150, max(7, size)), min(2.2, max(1.15, line_height)))
         if tab.get("outline") != entries:
             tab["outline"] = entries
@@ -3197,6 +3403,19 @@ class Studio(QObject):
         heading = tab.pop("pendingHeading", None)
         if heading:
             self._jump_to_native_heading(entries, heading["heading"])
+
+    @Slot(QObject, int, int, result=bool)
+    def copyNativeReadFormulas(self, quick_document, start, end):
+        if self.ready or quick_document is None or start >= end:
+            return False
+        document = quick_document.textDocument()
+        if document is None or not 0 <= start < end < document.characterCount():
+            return False
+        selection = selected_formula_text(document, start, end)
+        if selection is None:
+            return False
+        QGuiApplication.clipboard().setText(selection)
+        return True
 
     def _jump_to_native_heading(self, entries, fragment):
         position = heading_position(entries, fragment)
@@ -3209,7 +3428,7 @@ class Studio(QObject):
     @Slot(str, str)
     def openNativeReaderLink(self, tab_id, href):
         tab = self._current()
-        if self.ready or self.mode != "reader" or tab["id"] != tab_id or len(href) > 4096:
+        if self.ready or self.mode not in ("reader", "split", "live") or tab["id"] != tab_id or len(href) > 4096:
             return
         try:
             address = urllib.parse.urlsplit(href)
@@ -3227,13 +3446,21 @@ class Studio(QObject):
                 self._jump_to_native_heading(tab.get("outline", []), fragment)
 
     @Slot(str, float, int)
-    def saveNativeReadPosition(self, tab_id, top, offset):
+    @Slot(str, float, int, bool)
+    def saveNativeReadPosition(self, tab_id, top, offset, split_preview=False):
         if not self.experimentalNativeReader or self.ready or not self.settings.get("restorePosition"):
             return
         tab = self._current()
         if tab["id"] != tab_id or not tab["path"] or not math.isfinite(top) or top < 0:
             return
-        self._record_reading_location(tab["path"], {"top": top, "offset": offset, "zoom": self._reading_zoom(), "mode": self.mode})
+        location = {"top": top, "offset": offset, "zoom": self._reading_zoom(), "mode": self.mode}
+        previous = self.session.locations.get(tab["path"], {})
+        if self.mode == "split":
+            if split_preview:
+                location.update(top=previous.get("top", 0), offset=previous.get("offset", 0), previewTop=top)
+            else:
+                location["previewTop"] = previous.get("previewTop", 0)
+        self._record_reading_location(tab["path"], location)
 
     def _reading_zoom(self):
         return self.settings["fullZoom" if self.fullscreen else "normalZoom"]
@@ -4327,6 +4554,8 @@ class Studio(QObject):
             self._flush("mode", mode)
 
     def _apply_mode(self,mode):
+        if mode != "live":
+            self._native_live_edit = None
         self.mode=mode
         self.settings["readingMode"]=mode
         self.preference_timer.start(500)
@@ -4503,7 +4732,9 @@ class Studio(QObject):
 
     def _can_switch_native(self, mode, tab):
         return (mode == "reader" and self._native_read_available(tab)
-                or mode == "editor" and self._native_source_available(tab))
+                or mode == "editor" and self._native_source_available(tab)
+                or mode == "split" and self._native_split_available(tab)
+                or mode == "live" and self._native_live_available(tab))
 
     def _complete_native_switch(self, tab_id, views, mode="reader"):
         tab = self._current()
@@ -5512,7 +5743,7 @@ class Studio(QObject):
     def canExportDirectly(self):
         tab = self._current()
         return bool(getattr(self, "_experimental_native_source", False) and not self.ready
-                    and self.mode in ("reader", "editor") and self._native_read_available(tab)
+                    and self.mode in ("reader", "editor", "split", "live") and self._native_read_available(tab)
                     and supports_direct_export(tab["content"]))
 
     @Property(bool, notify=changed)
@@ -5526,7 +5757,10 @@ class Studio(QObject):
 
     @Slot(str)
     def command(self, action):
-        if not self.ready and self.mode == "editor" and action in ("undo", "redo") and self._native_source_available(self._current()):
+        if not self.ready and self.mode == "live" and action in ("undo", "redo") and self._native_live_available(self._current()):
+            self.nativeLiveHistory(action)
+            return
+        if not self.ready and self.mode in ("editor", "split") and action in ("undo", "redo") and self._native_source_available(self._current()):
             self.nativeSourceHistory.emit(action)
             return
         calls = {

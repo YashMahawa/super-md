@@ -19,6 +19,9 @@ FocusScope {
     property bool findVisible: false
     property bool replaceVisible: false
     property bool matchFound: false
+    property bool preparing: false
+    property var formulaCopy: null
+    readonly property color textColor: viewState.colors.text
     readonly property bool textFocused: body.activeFocus
     readonly property real fontSize: Math.max(7, (viewState.settings.size || 18) * viewState.zoom / 100)
     readonly property real lineHeight: viewState.settings.lineHeight || 1.65
@@ -32,7 +35,10 @@ FocusScope {
 
     function focusText() { body.forceActiveFocus() }
     function editAction(action) {
-        if (action === "copy") body.copy()
+        if (action === "copy") {
+            if (editing || !formulaCopy || !formulaCopy(body.textDocument, body.selectionStart, body.selectionEnd))
+                body.copy()
+        }
         else if (action === "select_all") { focusText(); body.selectAll() }
         else if (editing) {
             if (action === "cut") body.cut()
@@ -138,13 +144,15 @@ FocusScope {
         else if (!editing) layoutTimer.restart()
     }
     onMarkdownChanged: if (!editing) layoutTimer.restart()
+    onPreparingChanged: if (!editing && !preparing) layoutTimer.restart()
+    onTextColorChanged: if (!editing) layoutTimer.restart()
     onHeadingTokenChanged: if (!editing && headingToken) layoutTimer.restart()
     onFontSizeChanged: if (!editing) layoutTimer.restart()
     onLineHeightChanged: if (!editing) layoutTimer.restart()
     Timer {
         id: layoutTimer
         interval: 0
-        onTriggered: surface.documentReady(surface.tabId, body.textDocument, surface.fontSize, surface.lineHeight)
+        onTriggered: if (!surface.preparing) surface.documentReady(surface.tabId, body.textDocument, surface.fontSize, surface.lineHeight)
     }
     Timer { id: scrollTimer; interval: 160; onTriggered: surface.savePosition() }
     Component.onCompleted: {
@@ -199,7 +207,7 @@ FocusScope {
             readOnly: !surface.editing || !surface.sourceBound
             selectByMouse: true
             persistentSelection: true
-            color: surface.viewState.colors.text
+            color: surface.textColor
             selectionColor: surface.viewState.colors.primary
             selectedTextColor: surface.viewState.colors["on-primary"]
             onLinkActivated: href => surface.linkRequested(surface.tabId, href)
@@ -222,6 +230,11 @@ FocusScope {
 
             Keys.onPressed: function(event) {
                 if (surface.editing) return
+                if (event.matches(StandardKey.Copy)) {
+                    surface.editAction("copy")
+                    event.accepted = true
+                    return
+                }
                 let position
                 switch (event.key) {
                 case Qt.Key_PageDown: position = viewport.contentY + viewport.height * 0.88; break
@@ -241,7 +254,7 @@ FocusScope {
             NoteContextMenu {
                 id: noteMenu
                 NoteMenuItem { text: "Cut"; actionVisible: surface.editing; enabled: Boolean(body.selectedText); onTriggered: body.cut() }
-                NoteMenuItem { text: "Copy"; enabled: body.selectedText.length > 0; onTriggered: body.copy() }
+                NoteMenuItem { text: "Copy"; enabled: body.selectedText.length > 0; onTriggered: surface.editAction("copy") }
                 NoteMenuItem { text: "Paste"; actionVisible: surface.editing; enabled: body.canPaste; onTriggered: body.paste() }
                 NoteMenuItem { text: "Select all"; onTriggered: surface.editAction("select_all") }
                 MenuSeparator {}
@@ -263,6 +276,13 @@ FocusScope {
             viewport.contentY = Math.max(0, Math.min(maximum, viewport.contentY - event.pixelDelta.y * gain))
             event.accepted = true
         }
+    }
+
+    Label {
+        anchors.centerIn: parent
+        visible: surface.preparing
+        color: surface.viewState.colors.muted
+        text: "Typesetting formulas…"
     }
 
     ToolBar {

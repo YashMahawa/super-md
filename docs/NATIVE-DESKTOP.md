@@ -6,6 +6,23 @@ The installer retains application data separately; local per-user installs keep
 the previous launcher and binary available for rollback. Published releases are
 gated on CI and all platform installers, including the signed Android APK.
 
+## Linux GTK experiment
+
+The experimental Linux entry point lives in `desktop/linux-gtk`. Build it with
+`cargo build --release --locked --manifest-path desktop/linux-gtk/Cargo.toml`
+and run `supermd-linux path/to/note.md` from its target directory. It depends on
+GTK 4 and libadwaita 1.4 or newer. The shared `smd-document` crate produces
+styled Markdown runs. GTK owns text shaping, selection, undo, and scrolling.
+Source saves use a version-checked atomic replacement and reject an external
+file edit instead of overwriting it.
+
+On 2026-11-29, five paired launches on the same isolated Linux Wayland desktop
+showed a 35,101-byte Markdown note in a median 697 ms with GTK and 1,669 ms
+with the Qt preview at `3da42e36`. Median process-tree proportional memory
+after drawing the note was 66.7 MiB and 232.7 MiB respectively. This compares
+the two apps on plain Markdown Read. Rich rendering, Live editing, and workspace
+features still need parity before these figures apply to a replacement build.
+
 ## Architecture
 
 - PySide6 / Qt Quick provides native window management, tabs, file navigation,

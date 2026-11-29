@@ -1,0 +1,18 @@
+[package]
+name = "supermd-linux"
+version = "0.6.34"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11" }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_4"] }
+smd-document = { path = "../../smd-core/document" }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+debug = 0
+strip = true

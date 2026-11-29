@@ -5,6 +5,7 @@ pub mod slug;
 pub mod theme;
 pub mod pdf_assets;
 pub mod frontmatter;
+pub mod reader_plan;
 mod diagram;
 mod equations;
 mod math_compatibility;
@@ -12,6 +13,7 @@ mod step_grid;
 mod study;
 mod typesetter;
 pub use study::strip_percent_comments;
+pub use smd_document::{presentation as document_presentation, Block as DocumentBlock};
 #[doc(hidden)]
 pub use typesetter::{diagnostics, COMEMO_EVICT_MAX_AGE, CUSTOM_FONT_CACHE_MAX_BYTES, CUSTOM_FONT_CACHE_MAX_ENTRIES};
 pub(crate) use typesetter::{is_font_asset, validate_asset_path};
