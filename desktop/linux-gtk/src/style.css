@@ -100,6 +100,13 @@
   font-weight: 650;
   transition: background-color 140ms ease-out, color 140ms ease-out;
 }
+.supermd-window .document-mode-switcher button {
+  background: transparent;
+}
+.supermd-window .document-mode-switcher button:hover:not(:checked) {
+  background: @smd_surface_high;
+}
+.mode-indicator { color: @smd_accent; }
 
 .document-read, .document-source, .document-read text, .document-source text {
   color: @smd_text;

@@ -23,7 +23,8 @@ Live and Source share GTK's editable buffer and undo history. Live formats
 headings, emphasis, strikethrough, and inline code in place and reveals
 delimiters on the active line. Source highlights Markdown and LaTeX syntax.
 Formula and diagram previews are available in Read and on the reading side of
-Split.
+Split. The mode indicator uses a spring transition and follows GTK's animation
+preference.
 
 The reader paints callout boxes, tables, horizontal rules, native LaTeX,
 attached or embedded raster images, SVG, and Mermaid. Inline math uses the
@@ -80,8 +81,21 @@ frame, in the same isolated Linux Wayland session:
 
 With all three GTK tabs open, the median time from handling a warm tab click to
 GTK's next frame callback was 1.6–1.7 ms per tab. A sample embedded SVG decoded and
-painted in 39 ms and a sample PNG in 82 ms. These measure the current Linux
-reader, with its present feature coverage.
+painted in 39 ms and a sample PNG in 82 ms at that revision.
+
+The richer `fb3bf891` build measured the following in three interleaved runs
+per toolkit on 2026-11-30. The first number is time to the first visible
+reading frame. Memory is process-tree PSS 1.8 seconds later.
+
+| Note | GTK | Qt preview at `8291965b` |
+|---|---:|---:|
+| Quantum Physics Markdown | 350 ms / 103.2 MiB | 656 ms / 566.3 MiB |
+| DSA quiz 3 portable SMD | 318 ms / 101.9 MiB | 673 ms / 528.6 MiB |
+| DM Major Notes portable SMD | 311 ms / 107.4 MiB | 638 ms / 604.8 MiB |
+
+A same-session comparison against the early GTK preview `594419be` measured
+8.2–9.3 MiB more memory on the richer build. This controls for variation between
+the November 29 and November 30 runs.
 
 On 2026-11-29, five paired launches on the same isolated Linux Wayland desktop
 showed a 35,101-byte Markdown note in a median 697 ms with GTK and 1,669 ms
