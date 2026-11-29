@@ -119,7 +119,7 @@ impl ReadingFont {
                 format!("font-family: \"{DEFAULT_FAMILY}\", \"Noto Sans\", sans-serif;")
             });
         self.provider.load_from_data(&format!(
-            "textview.document-read, textview.document-live {{ {family} font-size: {}px; }}",
+            "textview.document-read, textview.document-live, .table-cell {{ {family} font-size: {}px; }}",
             font.size,
         ));
         drop(font);

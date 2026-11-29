@@ -211,9 +211,52 @@ pub fn formula_images(snippets: &[MathSnippet]) -> Result<Vec<FormulaImage>> {
     Ok(images)
 }
 
+pub fn formula_images_partial(snippets: &[MathSnippet]) -> Result<Vec<Option<FormulaImage>>> {
+    if snippets.is_empty() || snippets.len() > 128 {
+        bail!("Partial formula batch must contain between 1 and 128 formulas");
+    }
+    fn render(
+        snippets: &[MathSnippet],
+        output: &mut Vec<Option<FormulaImage>>,
+        remaining_svg: &mut usize,
+    ) {
+        match formula_images(snippets) {
+            Ok(images) => {
+                output.extend(images.into_iter().map(|image| {
+                    let remaining = remaining_svg.checked_sub(image.svg.len())?;
+                    *remaining_svg = remaining;
+                    Some(image)
+                }));
+            }
+            Err(_) if snippets.len() == 1 => output.push(None),
+            Err(_) => {
+                let (left, right) = snippets.split_at(snippets.len() / 2);
+                render(left, output, remaining_svg);
+                render(right, output, remaining_svg);
+            }
+        }
+    }
+    let mut output = Vec::with_capacity(snippets.len());
+    let mut remaining_svg = 10_000_000;
+    render(snippets, &mut output, &mut remaining_svg);
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unsupported_formula_does_not_suppress_valid_neighbors() {
+        let snippets = ["f(t)", r"\notARealSmdCommandXYZ", r"\frac{a}{b}"].map(|tex| MathSnippet {
+            tex: tex.into(),
+            display: false,
+        });
+        let images = formula_images_partial(&snippets).unwrap();
+        assert!(images[0].is_some());
+        assert!(images[1].is_none());
+        assert!(images[2].is_some());
+    }
 
     #[test]
     fn ranges_keep_complete_nested_blocks_and_utf16_prefixes() {

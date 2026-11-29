@@ -53,6 +53,11 @@
 .supermd-window button.header-action:hover { background: @smd_surface_high; }
 .supermd-window button.header-action:checked { background: @smd_accent; }
 .window-header button image, button.icon-button image { -gtk-icon-size: 22px; }
+.supermd-window .window-header .labeled-action { padding: 0 13px; font-size: 14px; }
+.window-header button {
+  transition: background-color 140ms ease-out, border-radius 150ms ease-out;
+}
+.window-header button:active, .mode-switcher button:active { border-radius: 12px; }
 .tab-strip { background: #1f160e; padding: 4px 12px; border-bottom: 1px solid @smd_line; }
 .note-tab { border-radius: 18px; }
 .note-tab.selected, .note-tab:hover { background: @smd_surface_high; }
@@ -66,6 +71,20 @@
 .tab-close image { -gtk-icon-size: 16px; }
 .supermd-window .note-tab button:hover, .supermd-window .tab-add:hover { background: @smd_line; }
 .supermd-window entry:focus-within { outline-color: @smd_accent; }
+.native-table { background: @smd_line; padding: 1px; }
+.table-cell { background: @smd_background; color: @smd_text; padding: 8px 12px; }
+.table-cell.table-header { background: @smd_surface_high; font-weight: 650; }
+.table-content, .table-content text { background: transparent; color: @smd_text; }
+.supermd-window switch {
+  border: 1px solid @smd_line;
+  border-radius: 100px;
+  background: @smd_line;
+  box-shadow: none;
+  transition: background-color 150ms ease-out;
+}
+.supermd-window switch:checked { background: @smd_accent; border-color: @smd_accent; }
+.supermd-window switch slider { background: @smd_secondary; box-shadow: none; }
+.supermd-window switch:checked slider { background: @smd_on_accent; }
 
 .document-modes {
   padding: 10px 12px;
@@ -89,7 +108,11 @@
 .document-read { font-size: 18px; }
 .document-source { font-size: 16px; }
 .document-source.document-live { font-size: 18px; }
-.document-read text selection, .document-source text selection {
+.document-read text selection {
+  color: @smd_on_accent;
+  background: @smd_accent;
+}
+.document-source text selection {
   color: @smd_text;
   background: #765431;
 }
@@ -169,10 +192,34 @@
   background: @smd_surface;
   border-right: 1px solid @smd_line;
 }
+.workspace-drawer {
+  padding: 12px 10px 0;
+  background: @smd_surface;
+  border-right: 1px solid @smd_line;
+}
+.workspace-drawer .workspace-browser { padding: 6px 0; border: none; }
+.workspace-drawer .workspace-title { margin: 4px 5px 2px; font-size: 19px; font-weight: 660; }
+.outline-list { background: transparent; color: @smd_text; }
+.outline-list row { border-radius: 14px; }
+.outline-list row:hover { background: @smd_surface_high; }
+.outline-list row:selected { background: @smd_line; }
+.outline-entry { min-height: 33px; color: @smd_text; font-size: 14px; padding-right: 8px; }
 .workspace-browser entry, .find-bar entry { padding: 6px 10px; }
 .workspace-browser entry image, .find-bar entry image { -gtk-icon-size: 20px; }
-.find-bar { padding: 8px 12px; border-bottom: 1px solid @smd_line; }
+.find-bar {
+  padding: 8px 12px;
+  border: 1px solid @smd_line;
+  border-radius: 24px;
+  background: @smd_surface_high;
+  box-shadow: 0 7px 24px rgba(0, 0, 0, .34);
+}
 .find-status { padding: 0 5px; }
+.supermd-window .find-option {
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0;
+  border-radius: 100px;
+}
 .reverse-icon image { transform: rotate(180deg); }
 .workspace-browser .workspace-list { background: transparent; color: @smd_text; }
 .workspace-list row { border-radius: 13px; }

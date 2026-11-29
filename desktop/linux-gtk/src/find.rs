@@ -6,72 +6,104 @@ pub(super) fn bar(
     editor: &gtk::TextView,
     preview: &gtk::TextView,
 ) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 7);
     row.add_css_class("find-bar");
+    row.set_valign(gtk::Align::Start);
+    row.set_halign(gtk::Align::Fill);
+    row.set_margin_start(36);
+    row.set_margin_end(36);
+    row.set_margin_top(12);
     row.set_visible(false);
-
-    let field = gtk::Entry::builder()
+    let input = gtk::Entry::builder()
         .placeholder_text("Find in note")
         .primary_icon_name("smd-find-symbolic")
         .hexpand(true)
         .build();
-    field.update_property(&[gtk::accessible::Property::Label("Find in note")]);
+    input.update_property(&[gtk::accessible::Property::Label("Find in note")]);
+    row.append(&input);
     let status = gtk::Label::new(None);
     status.add_css_class("find-status");
+    row.append(&status);
     let previous = crate::chrome::action_button("smd-caret-down-symbolic", "Previous match");
     previous.add_css_class("reverse-icon");
     let next = crate::chrome::action_button("smd-caret-down-symbolic", "Next match");
-    let close = crate::chrome::action_button("smd-close-symbolic", "Close find");
-    for button in [&previous, &next, &close] {
+    for button in [&previous, &next] {
         button.add_css_class("icon-button");
+        row.append(button);
     }
-    row.append(&field);
-    row.append(&status);
-    row.append(&previous);
-    row.append(&next);
+    let [case, word, pattern] = [
+        ("Aa", "Match case"),
+        ("ab", "Whole words"),
+        (".*", "Regular expression"),
+    ]
+    .map(|(label, hint)| {
+        let toggle = gtk::ToggleButton::with_label(label);
+        toggle.add_css_class("find-option");
+        toggle.set_tooltip_text(Some(hint));
+        toggle.update_property(&[gtk::accessible::Property::Label(hint)]);
+        row.append(&toggle);
+        toggle
+    });
+    let close = crate::chrome::action_button("smd-close-symbolic", "Close find");
+    close.add_css_class("icon-button");
     row.append(&close);
 
-    let editor = editor.clone();
-    let preview = preview.clone();
-    let active_view = move || {
-        if editor.is_mapped() {
-            editor.clone()
-        } else {
-            preview.clone()
-        }
+    let editor = editor.downgrade();
+    let preview = preview.downgrade();
+    let active = move || {
+        editor
+            .upgrade()
+            .filter(|view| view.is_mapped())
+            .or_else(|| preview.upgrade())
     };
-    let view = active_view.clone();
-    let result_label = status.downgrade();
-    let search = move |field: &gtk::Entry, movement: Movement| {
-        let text = field.text();
-        let result = if text.is_empty() || select_match(&view(), &text, movement) {
-            ""
-        } else {
-            "No matches"
+    let view = active.clone();
+    let label = status.downgrade();
+    let field = input.downgrade();
+    let options = [case.downgrade(), word.downgrade(), pattern.downgrade()];
+    let search = move |movement| {
+        let (Some(view), Some(input), Some(status)) = (view(), field.upgrade(), label.upgrade())
+        else {
+            return;
         };
-        if let Some(label) = result_label.upgrade() {
-            label.set_text(result);
-        }
+        let [case, word, pattern] = options
+            .each_ref()
+            .map(|button| button.upgrade().is_some_and(|button| button.is_active()));
+        let result = select_match(&view, &input.text(), movement, case, word, pattern);
+        status.set_text(&result);
     };
     let update = search.clone();
-    field.connect_changed(move |field| update(field, Movement::Update));
-    let advance = search.clone();
-    field.connect_activate(move |field| advance(field, Movement::Next));
-    for (button, movement) in [(previous, Movement::Previous), (next, Movement::Next)] {
-        let field = field.downgrade();
-        let search = search.clone();
-        button.connect_clicked(move |_| {
-            if let Some(field) = field.upgrade() {
-                search(&field, movement);
+    input.connect_changed(move |_| update(Movement::Update));
+    let update = search.clone();
+    input.connect_activate(move |_| update(Movement::Next));
+    for button in [case, word, pattern] {
+        let update = search.clone();
+        button.connect_toggled(move |_| update(Movement::Update));
+    }
+    for (id, button, step) in [
+        ("find-previous", previous, Movement::Previous),
+        ("find-next", next, Movement::Next),
+    ] {
+        let action = gio::SimpleAction::new(id, None);
+        let run = search.clone();
+        let panel = row.downgrade();
+        action.connect_activate(move |_, _| {
+            if let Some(panel) = panel.upgrade() {
+                panel.set_visible(true);
+                run(step);
             }
         });
+        actions.add_action(&action);
+        button.set_action_name(Some(&format!("note.{id}")));
     }
 
     let target = row.downgrade();
     let dismiss = move || {
         if let Some(row) = target.upgrade() {
             row.set_visible(false);
-            active_view().grab_focus();
+            if let Some(view) = active() {
+                clear_match(&view.buffer());
+                view.grab_focus();
+            }
         }
     };
     let close_bar = dismiss.clone();
@@ -86,12 +118,11 @@ pub(super) fn bar(
         }
     });
     row.add_controller(keys);
-
     let action = gio::SimpleAction::new("find", None);
     let target = row.downgrade();
-    let entry = field.downgrade();
+    let field = input.downgrade();
     action.connect_activate(move |_, _| {
-        if let (Some(row), Some(field)) = (target.upgrade(), entry.upgrade()) {
+        if let (Some(row), Some(field)) = (target.upgrade(), field.upgrade()) {
             row.set_visible(true);
             field.grab_focus();
             field.select_region(0, -1);
@@ -109,33 +140,105 @@ enum Movement {
     Previous,
 }
 
-fn select_match(view: &gtk::TextView, term: &str, movement: Movement) -> bool {
+fn select_match(
+    view: &gtk::TextView,
+    term: &str,
+    movement: Movement,
+    case: bool,
+    word: bool,
+    pattern: bool,
+) -> String {
     let buffer = view.buffer();
-    let cursor = buffer.iter_at_offset(buffer.cursor_position());
-    let flags = gtk::TextSearchFlags::CASE_INSENSITIVE
-        | gtk::TextSearchFlags::TEXT_ONLY
-        | gtk::TextSearchFlags::VISIBLE_ONLY;
-    let start = buffer.selection_bounds().map_or(cursor, |(start, end)| {
-        if matches!(movement, Movement::Next) {
-            end
-        } else {
-            start
-        }
-    });
-    let found = if matches!(movement, Movement::Previous) {
-        start
-            .backward_search(term, flags, None)
-            .or_else(|| buffer.end_iter().backward_search(term, flags, None))
+    if term.is_empty() {
+        clear_match(&buffer);
+        return String::new();
+    }
+    let term = if pattern {
+        term.to_owned()
     } else {
-        start
-            .forward_search(term, flags, None)
-            .or_else(|| buffer.start_iter().forward_search(term, flags, None))
+        regex::escape(term)
     };
-    if let Some((mut start, end)) = found {
-        buffer.select_range(&start, &end);
-        view.scroll_to_iter(&mut start, 0.12, false, 0.0, 0.0);
-        true
+    let source = if word {
+        format!(r"\b(?:{term})\b")
     } else {
-        false
+        term
+    };
+    let Ok(regex) = regex::RegexBuilder::new(&source)
+        .case_insensitive(!case)
+        .size_limit(1 << 20)
+        .build()
+    else {
+        clear_match(&buffer);
+        return "Invalid pattern".into();
+    };
+    let (head, tail) = buffer.bounds();
+    let text = buffer.slice(&head, &tail, true);
+    let mut previous = 0;
+    let mut offset = 0i32;
+    let matches: Vec<_> = regex
+        .find_iter(&text)
+        .filter(|found| !found.is_empty())
+        .map(|found| {
+            let start = offset + text[previous..found.start()].chars().count() as i32;
+            let end = start + text[found.range()].chars().count() as i32;
+            previous = found.end();
+            offset = end;
+            (start, end)
+        })
+        .collect();
+    if matches.is_empty() {
+        clear_match(&buffer);
+        return "No matches".into();
+    }
+    let cursor = buffer.cursor_position();
+    let offset_of = |name| {
+        buffer
+            .mark(name)
+            .map_or(cursor, |mark| buffer.iter_at_mark(&mark).offset())
+    };
+    let (start, end) = (offset_of("find-active-start"), offset_of("find-active-end"));
+    let index = match movement {
+        Movement::Update => matches.partition_point(|&(from, _)| from < start) % matches.len(),
+        Movement::Next => matches.partition_point(|&(from, _)| from < end) % matches.len(),
+        Movement::Previous => {
+            (matches.partition_point(|&(from, _)| from < start) + matches.len() - 1) % matches.len()
+        }
+    };
+    let (from, to) = matches[index];
+    let mut start = buffer.iter_at_offset(from);
+    let end = buffer.iter_at_offset(to);
+    clear_match(&buffer);
+    let tag = buffer.tag_table().lookup("find-active").unwrap_or_else(|| {
+        let tag = gtk::TextTag::builder()
+            .name("find-active")
+            .background("#f2c492")
+            .foreground("#38220f")
+            .build();
+        buffer.tag_table().add(&tag);
+        tag
+    });
+    buffer.apply_tag(&tag, &start, &end);
+    buffer.create_mark(Some("find-active-start"), &start, false);
+    buffer.create_mark(Some("find-active-end"), &end, true);
+    if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
+        reader.jump(&start, 0.14);
+    } else {
+        view.scroll_to_iter(&mut start, 0.12, false, 0.0, 0.0);
+    }
+    format!("{} / {}", index + 1, matches.len())
+}
+
+fn clear_match(buffer: &gtk::TextBuffer) {
+    if let (Some(start), Some(end)) = (
+        buffer.mark("find-active-start"),
+        buffer.mark("find-active-end"),
+    ) {
+        buffer.remove_tag_by_name(
+            "find-active",
+            &buffer.iter_at_mark(&start),
+            &buffer.iter_at_mark(&end),
+        );
+        buffer.delete_mark(&start);
+        buffer.delete_mark(&end);
     }
 }

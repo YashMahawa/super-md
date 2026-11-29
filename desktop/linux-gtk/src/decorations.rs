@@ -1,7 +1,9 @@
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
+use std::time::{Duration, Instant};
 
 pub(super) enum Kind {
     Rule,
+    HeadingRule,
     Callout(gdk::RGBA),
 }
 
@@ -36,6 +38,10 @@ mod imp {
     #[derive(Default)]
     pub struct ReaderView {
         pub(super) bands: RefCell<[Vec<Band>; 2]>,
+        pub(super) tables: RefCell<Vec<crate::table::Table>>,
+        pub(super) jump_started: std::cell::Cell<Option<Instant>>,
+        pub(super) jump_alignment: std::cell::Cell<f64>,
+        pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
     }
 
     #[glib::object_subclass]
@@ -48,6 +54,37 @@ mod imp {
     impl ObjectImpl for ReaderView {}
     impl WidgetImpl for ReaderView {}
     impl TextViewImpl for ReaderView {
+        fn copy_clipboard(&self) {
+            let view = self.obj();
+            let buffer = view.buffer();
+            let Some((from, end)) = buffer.selection_bounds() else {
+                return;
+            };
+            let math = self.copied_math.borrow();
+            let mut selected: Vec<_> = math
+                .iter()
+                .filter_map(|(mark, latex)| {
+                    let offset = buffer.iter_at_mark(mark).offset();
+                    (offset >= from.offset() && offset < end.offset()).then_some((offset, latex))
+                })
+                .collect();
+            if selected.is_empty() {
+                self.parent_copy_clipboard();
+                return;
+            }
+            selected.sort_by_key(|(offset, _)| *offset);
+            let mut text = String::new();
+            let mut cursor = from;
+            for (offset, latex) in selected {
+                let formula = buffer.iter_at_offset(offset);
+                text.push_str(&buffer.text(&cursor, &formula, true));
+                text.push_str(latex);
+                cursor = buffer.iter_at_offset(offset + 1);
+            }
+            text.push_str(&buffer.text(&cursor, &end, true));
+            view.clipboard().set_text(&text);
+        }
+
         fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
             self.parent_snapshot_layer(layer, snapshot.clone());
             if layer != gtk::TextViewLayer::BelowText {
@@ -72,10 +109,24 @@ mod imp {
                     let to = buffer.iter_at_mark(&band.end);
                     let (top, height) = view.line_yrange(&from);
                     match band.kind {
-                        Kind::Rule => snapshot.append_color(
-                            &gdk::RGBA::new(0.61, 0.52, 0.43, 0.44),
-                            &graphene::Rect::new(x, (top + height / 2) as f32, width, 1.0),
-                        ),
+                        Kind::Rule | Kind::HeadingRule => {
+                            let (y, thickness, color) = if matches!(band.kind, Kind::Rule) {
+                                (
+                                    (top + height / 2) as f32,
+                                    1.1,
+                                    gdk::RGBA::new(0.91, 0.85, 0.78, 0.69),
+                                )
+                            } else {
+                                let (bottom, line_height) = view.line_yrange(&to);
+                                (
+                                    (bottom + line_height - 10) as f32,
+                                    1.0,
+                                    gdk::RGBA::new(0.65, 0.55, 0.45, 0.37),
+                                )
+                            };
+                            snapshot
+                                .append_color(&color, &graphene::Rect::new(x, y, width, thickness));
+                        }
                         Kind::Callout(accent) => {
                             let (bottom, last_height) = view.line_yrange(&to);
                             let top = (top + 2) as f32;
@@ -126,5 +177,61 @@ impl ReaderView {
         }
         self.imp().bands.replace(bands);
         self.set_buffer(Some(buffer));
+        self.imp().tables.borrow_mut().clear();
+        self.imp().copied_math.borrow_mut().clear();
+        self.cancel_jump();
+    }
+
+    pub(super) fn add_table(&self, anchor: &gtk::TextChildAnchor, model: crate::table::Model) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let table = model.mount(self.upcast_ref());
+        table.resize(self.width() - self.left_margin() - self.right_margin());
+        self.add_child_at_anchor(&table.widget, anchor);
+        self.imp().tables.borrow_mut().push(table);
+    }
+
+    pub(super) fn resize_tables(&self, width: i32) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        for table in self.imp().tables.borrow().iter() {
+            table.resize(width);
+        }
+    }
+
+    pub(super) fn jump(&self, target: &gtk::TextIter, alignment: f64) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        if let Some(anchor) = buffer.mark("reader-jump") {
+            buffer.move_mark(&anchor, target);
+        } else {
+            buffer.create_mark(Some("reader-jump"), target, true);
+        }
+        self.imp().jump_started.set(Some(Instant::now()));
+        self.imp().jump_alignment.set(alignment);
+        self.keep_jump_visible();
+    }
+
+    pub(super) fn keep_jump_visible(&self) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        if self
+            .imp()
+            .jump_started
+            .get()
+            .is_some_and(|start| start.elapsed() < Duration::from_millis(800))
+        {
+            if let Some(anchor) = self.buffer().mark("reader-jump") {
+                self.scroll_to_mark(&anchor, 0.0, true, 0.0, self.imp().jump_alignment.get());
+            }
+        }
+    }
+
+    pub(super) fn cancel_jump(&self) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().jump_started.set(None);
+    }
+
+    pub(super) fn retain_formula_source(&self, position: gtk::TextIter, source: String) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let mark = self.buffer().create_mark(None, &position, false);
+        self.imp().copied_math.borrow_mut().push((mark, source));
     }
 }

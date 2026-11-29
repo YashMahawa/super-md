@@ -40,6 +40,18 @@ pub(super) fn action_button(icon: &str, label: &str) -> gtk::Button {
     button
 }
 
+pub(super) fn labeled_action(icon: &str, label: &str) -> gtk::Button {
+    let button = action_button(icon, label);
+    let contents = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    let image = gtk::Image::from_icon_name(icon);
+    image.set_pixel_size(22);
+    contents.append(&image);
+    contents.append(&gtk::Label::new(Some(label)));
+    button.set_child(Some(&contents));
+    button.add_css_class("labeled-action");
+    button
+}
+
 pub(super) fn header(window: &gtk::ApplicationWindow, title: &str) -> Header {
     let caption = gtk::Label::builder()
         .label(title)
@@ -135,6 +147,9 @@ pub(super) fn set_reading_margins(view: &gtk::TextView, width: i32, percent: f64
     if view.left_margin() != margin {
         view.set_left_margin(margin);
         view.set_right_margin(margin);
+    }
+    if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
+        reader.resize_tables(width - 2 * margin);
     }
 }
 

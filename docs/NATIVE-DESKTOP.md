@@ -25,9 +25,13 @@ delimiters on the active line. Source highlights Markdown and LaTeX syntax.
 Formula and diagram previews are available in Read and on the reading side of
 Split.
 
-The reader paints callout boxes, horizontal rules, native LaTeX, attached or
-embedded raster images, SVG, and Mermaid. Inline math uses the formula's typeset
-baseline and inline and display math scale with the reading font. Double-click
+The reader paints callout boxes, tables, horizontal rules, native LaTeX,
+attached or embedded raster images, SVG, and Mermaid. Inline math uses the
+formula's typeset baseline and inline and display math scale with the reading
+font. Copying a text selection that includes a rendered equation preserves its
+LaTeX source. One unsupported expression leaves valid equations visible.
+Offscreen images can release their textures and reload as the reader returns
+to them. Double-click
 an image to open a full-window viewer with fit, pan, and spring zoom around the
 pointer or pinch centre. F11 enters study
 fullscreen and Esc restores the document chrome without reloading the note.
@@ -40,12 +44,14 @@ place the Rust `smd-engine` binary next to `supermd-linux` or set
 font, margins, text and paragraph spacing, page numbers, and the light theme.
 
 Open a folder from the launcher or show the folder sidebar within a note.
-Use Ctrl+F to search the current document. The folder sidebar has its own filter.
+Use Ctrl+F to search the current document, F3 for the next match and Shift+F3
+for the previous one. Search supports case, whole words, and regular
+expressions. The sidebar provides a folder filter and a heading outline.
 Reading appearance lets you choose a system font, text size, width, vertical
 spacing, and touchpad scroll speed. Package `smd-core/fonts/Manrope.ttf` alongside
 the GTK binary for the same default reading font as the Qt edition.
 
-Three interleaved runs per toolkit on 2026-11-29 measured the launch-to-visible
+Three interleaved runs per toolkit at `594419be` on 2026-11-29 measured the launch-to-visible
 Read viewport and process-tree proportional memory 1.8 seconds after the first
 frame, in the same isolated Linux Wayland session:
 

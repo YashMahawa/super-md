@@ -50,13 +50,15 @@ pub enum RunKind {
     Image,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Run {
     pub text: String,
     pub kind: RunKind,
     pub marks: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    #[serde(skip)]
+    pub source_syntax: Option<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -72,6 +74,10 @@ pub struct Block {
     pub callout_start: Option<String>,
     #[serde(skip)]
     pub callout_end: bool,
+    #[serde(skip)]
+    pub table_header: bool,
+    #[serde(skip)]
+    pub heading_source: Option<usize>,
 }
 
 #[derive(Default)]
@@ -90,6 +96,14 @@ struct Reader {
 }
 
 impl Reader {
+    fn push_math(&mut self, text: &str, kind: RunKind, syntax: Option<&str>) {
+        let previous = self.current.runs.len();
+        self.push(text, kind, None);
+        if let Some(run) = self.current.runs.get_mut(previous) {
+            run.source_syntax = syntax.map(str::to_owned);
+        }
+    }
+
     fn flush(&mut self) {
         if !self.current.runs.is_empty() || self.current.kind == BlockKind::Rule {
             self.output.push(std::mem::take(&mut self.current));
@@ -129,6 +143,7 @@ impl Reader {
             kind,
             marks,
             target,
+            source_syntax: None,
         });
     }
 
@@ -173,6 +188,7 @@ impl Reader {
                 self.flush();
                 self.current.kind = BlockKind::TableRow;
                 self.table_head = matches!(tag, Tag::TableHead);
+                self.current.table_header = self.table_head;
                 self.table_cells = 0;
             }
             Tag::TableCell => {
@@ -258,6 +274,10 @@ fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
             Event::Start(Tag::MetadataBlock(_)) => metadata = true,
             Event::End(TagEnd::MetadataBlock(_)) => metadata = false,
             _ if metadata => {}
+            Event::Start(tag @ Tag::Heading { .. }) if callouts => {
+                reader.start(tag);
+                reader.current.heading_source = Some(span.start);
+            }
             Event::Start(tag @ Tag::BlockQuote(_)) if callouts && reader.quote_depth == 0 => {
                 reader.start(tag);
                 open_callout =
@@ -296,8 +316,12 @@ fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
                 reader.push(&text, kind, None);
             }
             Event::Code(text) => reader.push(&text, RunKind::Code, None),
-            Event::InlineMath(text) => reader.push(&text, RunKind::Math, None),
-            Event::DisplayMath(text) => reader.push(&text, RunKind::DisplayMath, None),
+            Event::InlineMath(text) => {
+                reader.push_math(&text, RunKind::Math, callouts.then(|| &source[span]))
+            }
+            Event::DisplayMath(text) => {
+                reader.push_math(&text, RunKind::DisplayMath, callouts.then(|| &source[span]))
+            }
             Event::SoftBreak => {
                 let heading = open_callout.as_mut().is_some_and(|(start, _, first)| {
                     *start == reader.output.len() && std::mem::replace(first, false)

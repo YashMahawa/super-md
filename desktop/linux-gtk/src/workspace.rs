@@ -143,7 +143,7 @@ pub(super) fn sidebar(
     });
     let browser = gtk::Box::new(gtk::Orientation::Vertical, 10);
     browser.add_css_class("workspace-browser");
-    browser.set_width_request(280);
+    browser.set_width_request(244);
     browser.set_vexpand(true);
     browser.append(&header);
     browser.append(&filter_entry);

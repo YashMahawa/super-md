@@ -140,17 +140,35 @@ impl Window {
                 host.window.unfullscreen();
                 return glib::Propagation::Stop;
             }
-            if state.contains(gdk::ModifierType::CONTROL_MASK) {
+            if state.contains(gdk::ModifierType::CONTROL_MASK)
+                && !state.contains(gdk::ModifierType::ALT_MASK)
+            {
                 match key {
                     gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
                         host.cycle(state.contains(gdk::ModifierType::SHIFT_MASK))
                     }
+                    gdk::Key::Page_Down => host.cycle(false),
+                    gdk::Key::Page_Up => host.cycle(true),
                     gdk::Key::w => {
-                        if let Some(id) = host.active.get() {
+                        if state.contains(gdk::ModifierType::SHIFT_MASK) {
+                            host.window.close();
+                        } else if let Some(id) = host.active.get() {
                             host.close_tab(id);
                         }
                     }
-                    _ => return glib::Propagation::Proceed,
+                    _ => {
+                        let Some(digit @ '1'..='9') = key.to_unicode() else {
+                            return glib::Propagation::Proceed;
+                        };
+                        let target = host
+                            .tabs
+                            .borrow()
+                            .get((digit as u8 - b'1') as usize)
+                            .map(|tab| tab.id);
+                        if let Some(id) = target {
+                            host.select(id, true);
+                        }
+                    }
                 }
                 return glib::Propagation::Stop;
             }
