@@ -1,5 +1,6 @@
 mod exports;
 mod graphics;
+mod live;
 mod mermaid;
 
 use adw::prelude::*;
@@ -14,6 +15,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Read,
+    Live,
     Source,
     Split,
 }
@@ -30,6 +32,7 @@ struct DocumentWindow {
     mode: Cell<Mode>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
     editor: gtk::TextView,
+    live: Rc<live::LiveEditor>,
     preview: gtk::TextView,
     graphics: RefCell<Option<Rc<GraphicsPreview>>>,
     source_pane: gtk::ScrolledWindow,
@@ -65,14 +68,10 @@ impl DocumentWindow {
         editor.buffer().set_enable_undo(false);
         editor.buffer().set_text(&text);
         editor.buffer().set_enable_undo(true);
+        let live = live::LiveEditor::attach(editor.buffer());
         let preview = text_view(false);
-        let source_pane = scroll(&editor);
-        let clamp = adw::ClampScrollable::builder()
-            .maximum_size(1220)
-            .tightening_threshold(1000)
-            .child(&preview)
-            .build();
-        let read_pane = scroll(&clamp);
+        let source_pane = document_pane(&editor);
+        let read_pane = document_pane(&preview);
         let body = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
             .start_child(&source_pane)
@@ -137,6 +136,7 @@ impl DocumentWindow {
             mode: Cell::new(Mode::Read),
             preview_refresh: RefCell::new(None),
             editor,
+            live,
             preview,
             graphics: RefCell::new(None),
             source_pane,
@@ -145,6 +145,7 @@ impl DocumentWindow {
         let mut group: Option<gtk::ToggleButton> = None;
         for (mode, label) in [
             (Mode::Read, "Read"),
+            (Mode::Live, "Live"),
             (Mode::Source, "Source"),
             (Mode::Split, "Split"),
         ] {
@@ -275,8 +276,17 @@ impl DocumentWindow {
     fn change_mode(&self, mode: Mode) {
         self.mode.set(mode);
         self.source_pane.set_visible(mode != Mode::Read);
-        self.read_pane.set_visible(mode != Mode::Source);
-        if mode != Mode::Source {
+        let displays_read = matches!(mode, Mode::Read | Mode::Split);
+        let live = mode == Mode::Live;
+        self.editor.set_monospace(!live);
+        if live {
+            self.editor.add_css_class("document-live");
+        } else {
+            self.editor.remove_css_class("document-live");
+        }
+        self.live.set_enabled(live);
+        self.read_pane.set_visible(displays_read);
+        if displays_read {
             self.render();
         } else {
             self.graphics.take();
@@ -420,12 +430,17 @@ fn document_toast(text: &str) -> adw::Toast {
     toast
 }
 
-fn scroll(view: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
+    let clamp = adw::ClampScrollable::builder()
+        .maximum_size(1220)
+        .tightening_threshold(1000)
+        .child(view)
+        .build();
     gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .child(view)
+        .child(&clamp)
         .build()
 }
 

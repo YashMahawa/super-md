@@ -5,6 +5,9 @@
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
+mod live;
+pub use live::{live_spans, LiveSpan, LiveStyle};
+
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
 pub const STRIKE: u8 = 4;
@@ -220,17 +223,20 @@ impl Reader {
     }
 }
 
-pub fn presentation(source: &str) -> Vec<Block> {
-    let options = Options::ENABLE_TABLES
+fn markdown_options() -> Options {
+    Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_MATH
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
+        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
+}
+
+pub fn presentation(source: &str) -> Vec<Block> {
     let mut reader = Reader::default();
     let mut metadata = false;
-    for event in Parser::new_ext(source, options) {
+    for event in Parser::new_ext(source, markdown_options()) {
         match event {
             Event::Start(Tag::MetadataBlock(_)) => metadata = true,
             Event::End(TagEnd::MetadataBlock(_)) => metadata = false,

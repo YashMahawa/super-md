@@ -30,6 +30,10 @@
   font-size: 16px;
 }
 
+.document-source.document-live {
+  font-size: 18px;
+}
+
 .document-toast-text {
   padding: 4px 2px;
   font-size: 16px;

@@ -16,6 +16,11 @@ styled Markdown runs. GTK owns text shaping, selection, undo, and scrolling.
 Source saves use a version-checked atomic replacement and reject an external
 file edit instead of overwriting it.
 
+Live and Source share GTK's editable buffer and undo history. Live formats
+headings, emphasis, strikethrough, and inline code in place and reveals
+delimiters on the active line. Formula and diagram previews are available in
+Read and on the reading side of Split.
+
 The reader paints native LaTeX, fenced SVG, and Mermaid around the viewport.
 Double-click a diagram to inspect the vector drawing with the zoom slider.
 Mermaid uses the Rust Ondine compiler with an adaptive light/dark palette.
