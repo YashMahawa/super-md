@@ -1,5 +1,6 @@
 mod exports;
 mod graphics;
+mod mermaid;
 
 use adw::prelude::*;
 use graphics::{Graphic, GraphicRange, GraphicsPreview};
@@ -474,15 +475,26 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<Graph
     let mut offset = 0_i32;
     for block in blocks {
         let start = offset;
-        if block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("svg") {
-            let svg: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-            const DIAGRAM: &str = "SVG diagram";
-            text.push_str(DIAGRAM);
-            offset += DIAGRAM.len() as i32;
+        let svg = block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("svg");
+        let mermaid =
+            block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("mermaid");
+        if svg || mermaid {
+            let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            let label = if svg {
+                "SVG diagram"
+            } else {
+                "Mermaid diagram"
+            };
+            text.push_str(label);
+            offset += label.len() as i32;
             graphics.push(GraphicRange {
                 start,
                 end: offset,
-                content: Graphic::Svg(svg),
+                content: if svg {
+                    Graphic::Svg(source)
+                } else {
+                    Graphic::Mermaid(source)
+                },
             });
             text.push('\n');
             offset += 1;

@@ -96,6 +96,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
+name = "compiler"
+version = "0.0.0"
+source = "git+https://github.com/wevm/ondine.git?rev=51ba8db369fd8b355ba30fe517ce9e345c427a21#51ba8db369fd8b355ba30fe517ce9e345c427a21"
+
+[[package]]
 name = "core_maths"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -963,9 +968,11 @@ dependencies = [
 name = "supermd-linux"
 version = "0.6.34"
 dependencies = [
+ "compiler",
  "gtk4",
  "libadwaita",
  "resvg",
+ "roxmltree 0.21.1",
  "serde_json",
  "smd-document",
 ]

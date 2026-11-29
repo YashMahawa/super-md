@@ -13,6 +13,7 @@ use std::time::Duration;
 pub enum Graphic {
     Formula(MathSnippet),
     Svg(String),
+    Mermaid(String),
 }
 
 pub struct GraphicRange {
@@ -50,7 +51,7 @@ impl GraphicsPreview {
         let engine = engine_path();
         let pending = graphics
             .into_iter()
-            .filter(|item| engine.is_some() || matches!(item.content, Graphic::Svg(_)))
+            .filter(|item| engine.is_some() || !matches!(item.content, Graphic::Formula(_)))
             .map(|item| PendingGraphic {
                 start: buffer.create_mark(None, &buffer.iter_at_offset(item.start), false),
                 end: buffer.create_mark(None, &buffer.iter_at_offset(item.end), true),
@@ -152,8 +153,18 @@ impl GraphicsPreview {
         }
         let rendered_diagrams = !diagrams.is_empty();
         for item in diagrams {
-            if let Graphic::Svg(svg) = item.content {
-                let width = f64::from((view.width() - 88).clamp(100, 980));
+            let (svg, max_width) = match item.content {
+                Graphic::Svg(svg) => (Some(svg), 980),
+                Graphic::Mermaid(source) => {
+                    let ink = view.style_context().color();
+                    let light_text =
+                        0.2126 * ink.red() + 0.7152 * ink.green() + 0.0722 * ink.blue() >= 0.5;
+                    (crate::mermaid::render(&source, light_text), 720)
+                }
+                Graphic::Formula(_) => unreachable!(),
+            };
+            if let Some(svg) = svg {
+                let width = f64::from((view.width() - 88).clamp(100, max_width));
                 if let Some(texture) = self.texture(&svg, width, 700.0, true) {
                     self.insert(&item.start, &item.end, &texture, true);
                     self.diagrams
