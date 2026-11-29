@@ -1,9 +1,9 @@
 import unittest
 
-from PySide6.QtGui import QTextDocument
+from PySide6.QtGui import QTextCursor, QTextDocument
 from PySide6.QtWidgets import QApplication
 
-from native_read import MAX_SOURCE_CHARS, MAX_SOURCE_LINES, style_native_document, supports_native_read
+from native_read import MAX_SOURCE_CHARS, MAX_SOURCE_LINES, NativeSourceDocument, style_native_document, supports_native_read
 
 
 class NativeReadAdmissionTests(unittest.TestCase):
@@ -39,3 +39,18 @@ class NativeReadAdmissionTests(unittest.TestCase):
                          [("Heading", 1), ("Second heading", 2)])
         self.assertEqual(outline[1]["offset"], plain.index("Second heading"))
         self.assertEqual(document.firstBlock().next().blockFormat().lineHeight(), 165)
+
+    def test_native_editor_preserves_unicode_whitespace_and_undo(self):
+        app = QApplication.instance() or QApplication([])
+        source = "# Té 🧭\n\nUne\u00a0ligne\u2028deux"
+        document = NativeSourceDocument(None, source)
+        cursor = QTextCursor(document)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertText("\nThree 🪶")
+        edited = source + "\nThree 🪶"
+        self.assertEqual(document.edited_source(), edited)
+        document.update_source(edited)
+        document.undo()
+        self.assertEqual(document.edited_source(), source)
+        document.update_source("# Changed outside Super MD")
+        self.assertFalse(document.isUndoAvailable())

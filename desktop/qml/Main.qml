@@ -14,6 +14,7 @@ ApplicationWindow {
     property bool readerActivated: !experimentalReader && !Boolean(studio.deferReaderActivation)
     readonly property var nativeDocument: experimentalReader && !readerActivated ? studio.nativeReadDocument : null
     readonly property bool nativeReading: Boolean(nativeDocument && nativeDocument.available)
+    readonly property bool nativeEditing: nativeReading && Boolean(nativeDocument.editing)
     property var pendingWebAction: null
 
     function activateWebReader() {
@@ -135,8 +136,8 @@ ApplicationWindow {
         window.runDocumentScript("document.documentElement.style.setProperty('--native-visible-chrome-inset','" + readerVisibleChromeInset + "px')")
     }
     function openFind(replace) {
-        if (!replace && nativeReaderLoader.item) {
-            nativeReaderLoader.item.showFind()
+        if (nativeReaderLoader.item && (!replace || nativeEditing)) {
+            nativeReaderLoader.item.showFind(Boolean(replace))
             return
         }
         withWebReader(function() {
@@ -188,7 +189,8 @@ ApplicationWindow {
         if (modalDialogCount > 0) return false
         if (["copy", "cut", "paste", "select_all"].includes(action) && window.nativeTextEditorFocused()) return false
         if (["bold", "italic", "inline_code", "link", "heading", "list", "quote", "inline_math"].includes(action)) {
-            return !modalDialogCount && !window.nativeTextEditorFocused() && !viewState.readerOverlay && viewState.mode !== "reader"
+            const documentFocused = nativeEditing && nativeReaderLoader.item && nativeReaderLoader.item.textFocused
+            return !modalDialogCount && (documentFocused || !window.nativeTextEditorFocused()) && !viewState.readerOverlay && viewState.mode !== "reader"
         }
         if (action === "undo" || action === "redo") return !modalDialogCount && !viewState.readerOverlay
         if (action === "mode_live" || action === "mode_editor" || action === "mode_reader" || action === "mode_split")
@@ -323,11 +325,9 @@ ApplicationWindow {
         dialog.open()
     }
     function showExport(share) {
-        withWebReader(function() {
-            sharing = share
-            outputFormat = "pdf"
-            exportDialog.open()
-        })
+        sharing = share
+        outputFormat = "pdf"
+        exportDialog.open()
     }
     function chooseExportDestination() {
         // A fresh native chooser for every operation: some portal helpers keep
@@ -372,7 +372,9 @@ ApplicationWindow {
         function onSaveConflictRequested(name) { flushDialog.close(); closeDialog.close(); saveConflictDialog.title = name + " changed on disk"; if (!saveConflictDialog.visible) { if (!window.visible) { window.show(); window.raise(); window.requestActivate() } saveConflictDialog.open() } }
         function onNoteLocationPickerRequested() { noteFolderDialog.open() }
         function onExportRequested(format) {
-            window.withWebReader(function() { sharing = false; outputFormat = format; exportDialog.open() })
+            sharing = false
+            outputFormat = format
+            exportDialog.open()
         }
         function onFolderPickerRequested() { folderDialog.open() }
         function onFontPickerRequested() { fontDialog.open() }
@@ -407,6 +409,9 @@ ApplicationWindow {
         }
         function onNativeHeadingRequested(position) {
             if (nativeReaderLoader.item) nativeReaderLoader.item.jumpTo(position)
+        }
+        function onNativeSourceHistory(action) {
+            if (nativeReaderLoader.item) nativeReaderLoader.item.editAction(action)
         }
         function onChromeRequested(action) { window.chromeAwake = action === "toggle" ? !window.chromeAwake : action === "show"; if(window.chromeAwake) chromeIdle.restart(); else { chromeIdle.stop(); window.focusReader() } }
         function onAgentRequest(payload) { window.routeAgentRequest(payload) }
@@ -606,19 +611,11 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     active: window.nativeReading
                     visible: active
-                    sourceComponent: NativeRead {
-                        markdown: window.nativeDocument && window.nativeDocument.markdown || ""
-                        tabId: window.nativeDocument && window.nativeDocument.tabId || ""
-                        restoredTop: window.nativeDocument && window.nativeDocument.top || 0
-                        restoredSourceOffset: window.nativeDocument && window.nativeDocument.sourceOffset || 0
-                        viewState: window.viewState
-                        chromeInset: window.readerVisibleChromeInset
-                        onScrolled: (tabId, top) => studio.saveNativeReadPosition(tabId, top)
-                        onDocumentReady: (tabId, document, size, lineHeight) => studio.prepareNativeRead(tabId, document, size, lineHeight)
-                        onFullReaderRequested: window.activateWebReader()
-                    }
+                    sourceComponent: window.nativeEditing ? nativeSourceComponent : nativeReadComponent
                     onLoaded: item.focusText()
                 }
+                Component { id: nativeReadComponent; NativeSurface {} }
+                Component { id: nativeSourceComponent; NativeSurface { editing: true } }
                 Loader {
                     id: readerLoader
                     visible: !window.nativeReading
@@ -763,6 +760,20 @@ ApplicationWindow {
             }
         }
     }
+    component NativeSurface: NativeRead {
+        markdown: window.nativeDocument && window.nativeDocument.markdown || ""
+        tabId: window.nativeDocument && window.nativeDocument.tabId || ""
+        restoredTop: window.nativeDocument && window.nativeDocument.top || 0
+        restoredSourceOffset: window.nativeDocument && window.nativeDocument.sourceOffset || 0
+        viewState: window.viewState
+        chromeInset: window.readerVisibleChromeInset
+        onScrolled: (tabId, top, offset) => studio.saveNativeReadPosition(tabId, top, offset)
+        onDocumentReady: (tabId, document, size, lineHeight) => studio.prepareNativeRead(tabId, document, size, lineHeight)
+        onSourceAttached: (tabId, document) => studio.attachNativeSource(tabId, document)
+        onSourceEdited: (tabId, document) => studio.commitNativeSource(tabId, document)
+        onSourceReplaceRequested: (tabId, start, end, text) => studio.replaceNativeSource(tabId, start, end, text)
+        onFullReaderRequested: window.activateWebReader()
+    }
     ContentsPopup {
         id: contentsPopup; windowWidth: window.width; windowHeight: window.height; viewState: window.viewState; sidebarState: window.sidebarState
         onHeadingChosen: { window.chromeAwake = false; window.focusReader() }
@@ -774,9 +785,21 @@ ApplicationWindow {
         SettingsPage { ownerPopup: settingsDialog; viewState: window.viewState; anchors.fill: parent; onBack: settingsOpen = false }
     }
     footer: Pane {
-        visible: !viewState.fullscreen && !viewState.imageOverlay
+        visible: studio.nativePdfExporting || (!viewState.fullscreen && !viewState.imageOverlay)
         padding: 6
-        RowLayout { anchors.fill: parent; Label { textFormat:Text.PlainText; text: viewState.busy ? "Preparing document…" : viewState.message || "Local files. Automatic draft recovery."; elide: Text.ElideRight; Layout.fillWidth: true; color: viewState.colors.muted; font.pixelSize: 12 } ExpressiveLoading { running: viewState.busy; implicitHeight: 24; implicitWidth: 24 } }
+        RowLayout {
+            anchors.fill: parent
+            Label {
+                textFormat: Text.PlainText
+                text: studio.nativePdfExporting ? "Typesetting PDF…" : viewState.busy ? "Preparing document…" : viewState.message || "Local files. Automatic draft recovery."
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+                color: viewState.colors.muted
+                font.pixelSize: 12
+            }
+            ExpressiveLoading { running: viewState.busy; implicitHeight: 24; implicitWidth: 24 }
+            ActionButton { text: "Cancel"; visible: studio.nativePdfExporting; onClicked: studio.cancelNativePdfExport() }
+        }
     }
     FileDialog { id: openDialog; title: "Open note"; nameFilters: ["Notes (*.md *.smd *.fmd *.markdown *.txt)", "All files (*)"]; onAccepted: studio.openNote(selectedFile.toString()) }
     FolderDialog { id: folderDialog; title: "Open folder"; onAccepted: studio.openFolder(selectedFolder.toString()) }
@@ -802,7 +825,13 @@ ApplicationWindow {
             fileMode: FileDialog.SaveFile
             defaultSuffix: exportFormat === "mdzip" ? "zip" : exportFormat
             nameFilters: exportFormat === "pdf" ? ["PDF (*.pdf)"] : exportFormat === "md" ? ["Markdown (*.md)"] : exportFormat === "mdzip" ? ["Markdown bundle (*.zip)"] : ["Portable Super MD (*.smd)"]
-            onAccepted: { studio.exportTo(selectedFile.toString(), exportFormat); destroy() }
+            onAccepted: {
+                const destination = selectedFile.toString()
+                const format = exportFormat
+                if (studio.canExportDirectly) studio.exportTo(destination, format)
+                else window.withWebReader(function() { studio.exportTo(destination, format) })
+                destroy()
+            }
             onRejected: destroy()
         }
     }

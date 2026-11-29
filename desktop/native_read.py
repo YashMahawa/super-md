@@ -9,6 +9,9 @@ from PySide6.QtGui import QFont, QTextBlockFormat, QTextCharFormat, QTextCursor,
 
 MAX_SOURCE_CHARS = 240_000
 MAX_SOURCE_LINES = 3_000
+# Qt Quick lays out the whole source document. Keep long notes on the
+# virtualized editor until the native surface can match its time to open.
+MAX_NATIVE_EDIT_CHARS = 64_000
 REQUIRES_FULL_READER = re.compile(
     r'[\[\]<>$\\|~^\x00-\x08\x0b\x0c\x0e-\x1f]|\x60{3,}|'
     r'^(?: {4}|\t)|%%|==|:::|\b(?:www\.|[a-z][a-z0-9+.-]*://)|'
@@ -24,6 +27,28 @@ def supports_native_read(source: str) -> bool:
         and not source.lstrip("\ufeff\r\n").startswith(("---", "+++"))
         and not REQUIRES_FULL_READER.search(source)
     )
+
+class NativeSourceDocument(QTextDocument):
+    """Keep the native undo stack with the tab and make the draft authoritative."""
+
+    def __init__(self, parent, source):
+        super().__init__(parent)
+        self.source = source
+        self.setPlainText(source)
+
+    def update_source(self, source):
+        if source == self.source:
+            self.source = source
+            return
+        self.source = source
+        self.setPlainText(source)
+
+    def edited_source(self):
+        # Qt stores newlines as paragraph separators. toPlainText() would also
+        # replace literal NBSPs and Unicode line separators in the note.
+        self.source = self.toRawText().replace("\u2029", "\n")
+        return self.source
+
 
 def style_native_document(document: QTextDocument, size: float, line_height: float) -> list[dict]:
     """Apply note typography and index headings in one pass through Qt's layout."""

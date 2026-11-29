@@ -60,6 +60,46 @@ def default_export_location(studio_obj, format: str):
     )
 
 
+def export_current_text(studio_obj, output: str, format: str) -> None:
+    """Export a document that needs neither renderer transforms nor assets."""
+    captured = dict(studio_obj._current())
+    if captured["path"] and folder_ops.same_path(output, captured["path"]):
+        studio_obj.pending_export = ""
+        studio_obj.message = "Export must not overwrite the original note"
+        studio_obj._emit(False)
+        return
+    args = {"content": captured["content"], "assets": {}}
+    job = None
+    if format == "pdf":
+        args["options"] = {
+            **studio_obj.settings["pdf"], "themeAccent": studio_obj._colors()["primary"],
+        }
+        job = studio_obj._export_jobs.register(uuid.uuid4().hex)
+        studio_obj._native_pdf_job = job.job_id
+    elif format == "mdzip":
+        args["archive"] = True
+
+    def result_at(path):
+        return {"path": str(path)}
+
+    def work():
+        if job is not None:
+            return execute_export_pdf_native(studio_obj, output, args, job, result_at, notify_publishing=False)
+        if format == "smd":
+            return execute_export_smd_native(output, args, result_at)
+        return execute_export_markdown_native(output, args, captured, result_at)
+
+    def done(result, error):
+        studio_obj.pending_export = ""
+        studio_obj._native_pdf_job = ""
+        if error:
+            studio_obj.message = error
+        else:
+            finalize_standalone_export(studio_obj, result["path"])
+
+    studio_obj._submit(work, done)
+
+
 def export_to(studio_obj, value: str, format: str) -> None:
     if studio_obj.pending_export:
         studio_obj.message = "An export is already in progress; finish or cancel it before choosing another destination"
@@ -73,7 +113,9 @@ def export_to(studio_obj, value: str, format: str) -> None:
         studio_obj.message = str(error)
         studio_obj._emit(False)
         return
-    if format in ("md", "mdzip"):
+    if studio_obj.canExportDirectly:
+        export_current_text(studio_obj, studio_obj.pending_export, format)
+    elif format in ("md", "mdzip"):
         studio_obj.readerCall.emit(f"window.supermdExportMarkdown?.({str(format == 'mdzip').lower()})")
     elif format == "smd":
         studio_obj.readerCall.emit("window.supermdPortable?.(false)")
@@ -282,7 +324,7 @@ def execute_export_smd_native(output: str, args: dict, export_result) -> dict:
     return result_data
 
 
-def execute_export_pdf_native(studio_obj, output: str, args: dict, export_job, export_result) -> dict:
+def execute_export_pdf_native(studio_obj, output: str, args: dict, export_job, export_result, *, notify_publishing=True) -> dict:
     job = export_job
     assert job is not None
     destination = Path(output)
@@ -337,11 +379,10 @@ def execute_export_pdf_native(studio_obj, output: str, args: dict, export_job, e
         with stage.open("rb") as generated:
             if generated.read(5) != b"%PDF-":
                 raise ValueError("PDF export produced an invalid file")
-        job.promote(
-            stage,
-            destination,
-            lambda: studio_obj.readerCall.emit("window.supermdExportPhase?.(" + json.dumps(job.job_id) + ",'publishing')"),
-        )
+        publish = None
+        if notify_publishing:
+            publish = lambda: studio_obj.readerCall.emit("window.supermdExportPhase?.(" + json.dumps(job.job_id) + ",'publishing')")
+        job.promote(stage, destination, publish)
         return export_result(output)
     finally:
         for owned in (stage, rust_temp):

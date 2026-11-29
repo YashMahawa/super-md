@@ -92,9 +92,11 @@ def main():
     parser.add_argument("--smoke-report", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--smoke-theme", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--native-reader", action="store_true", help="Enable the experimental Qt Read surface")
+    parser.add_argument("--native-source", action="store_true", help="Enable experimental Qt Read and Source surfaces")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("--safe-graphics", action="store_true", help="Use software graphics for Qt and the document renderer")
     args = parser.parse_args()
+    args.native_reader |= args.native_source
     if args.version:
         import json
         metadata=ROOT/"desktop/build-info.json" if getattr(sys,"frozen",False) else ROOT/"package.json"
@@ -227,6 +229,7 @@ def main():
         engine = QQmlApplicationEngine()
         studio = Studio(args.test_state,session)
         studio._experimental_native_reader = args.native_reader and not args.smoke
+        studio._experimental_native_source = args.native_source and not args.smoke
         studio._experimental_opening_note = bool(note and studio.experimentalNativeReader)
         if studio.experimentalNativeReader and note:
             studio.mode = "reader"

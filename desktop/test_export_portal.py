@@ -103,6 +103,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 ApplicationWindow {id: window; width: 500; height: 400; visible: true
 property string outputFormat: "pdf"
+function withWebReader(action) { action() }
 QtObject {id: exportDialog; function close() {}}
 ''' + factory + chooser + '}').encode(), QUrl.fromLocalFile(str(MAIN)))
     window = component.create()

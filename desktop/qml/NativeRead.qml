@@ -12,22 +12,36 @@ FocusScope {
     property real restoredTop: 0
     property real restoredSourceOffset: 0
     property bool restoring: true
+    property bool editing: false
+    property bool initialized: false
+    property bool sourceBound: false
     property bool findVisible: false
+    property bool replaceVisible: false
     property bool matchFound: false
+    readonly property bool textFocused: body.activeFocus
     readonly property real fontSize: Math.max(7, (viewState.settings.size || 18) * viewState.zoom / 100)
     readonly property real lineHeight: viewState.settings.lineHeight || 1.65
     signal documentReady(string tabId, var document, real size, real lineHeight)
-    signal scrolled(string tabId, real top)
+    signal scrolled(string tabId, real top, int offset)
+    signal sourceAttached(string tabId, var document)
+    signal sourceEdited(string tabId, var document)
+    signal sourceReplaceRequested(string tabId, int start, int end, string text)
     signal fullReaderRequested()
 
     function focusText() { body.forceActiveFocus() }
     function editAction(action) {
         if (action === "copy") body.copy()
         else if (action === "select_all") { focusText(); body.selectAll() }
+        else if (editing) {
+            if (action === "cut") body.cut()
+            if (action === "paste") body.paste()
+            if (action === "undo") body.undo()
+            if (action === "redo") body.redo()
+        }
     }
     function savePosition() {
         scrollTimer.stop()
-        if (!restoring) scrolled(tabId, viewport.contentY)
+        if (!restoring) scrolled(tabId, viewport.contentY, editing ? body.cursorPosition : 0)
     }
     function restorePosition() {
         restoring = true
@@ -40,7 +54,8 @@ FocusScope {
         viewport.contentY = Math.max(0, Math.min(top, viewport.contentHeight - viewport.height))
     }
 
-    function showFind() {
+    function showFind(replace) {
+        replaceVisible = Boolean(replace) && editing
         findVisible = true
         query.forceActiveFocus()
         query.selectAll()
@@ -84,15 +99,39 @@ FocusScope {
         }
     }
 
+    function replaceMatch() {
+        if (body.selectedText.toLowerCase() !== query.text.toLowerCase()) {
+            findStep(1, true)
+            return
+        }
+        const prefix = body.selectionStart
+        surface.sourceReplaceRequested(surface.tabId, prefix, body.selectionEnd, replacement.text)
+        body.cursorPosition = prefix + replacement.text.length
+        findStep(1)
+    }
+
+    function attachSource() {
+        // A TextEdit created inside a Loader briefly has width zero. Attaching
+        // a long document then lays it out at one pixel before the real resize.
+        if (!initialized || !editing || sourceBound || viewport.width < 80) return
+        sourceAttached(tabId, body.textDocument)
+        sourceBound = true
+        restorePosition()
+    }
+
     onTabIdChanged: {
         scrollTimer.stop()
         restorePosition()
         if (findVisible) hideFind()
-        layoutTimer.restart()
+        if (editing && initialized) {
+            sourceBound = false
+            attachSource()
+        }
+        else if (!editing) layoutTimer.restart()
     }
-    onMarkdownChanged: layoutTimer.restart()
-    onFontSizeChanged: layoutTimer.restart()
-    onLineHeightChanged: layoutTimer.restart()
+    onMarkdownChanged: if (!editing) layoutTimer.restart()
+    onFontSizeChanged: if (!editing) layoutTimer.restart()
+    onLineHeightChanged: if (!editing) layoutTimer.restart()
     Timer {
         id: layoutTimer
         interval: 0
@@ -100,7 +139,9 @@ FocusScope {
     }
     Timer { id: scrollTimer; interval: 160; onTriggered: surface.savePosition() }
     Component.onCompleted: {
-        layoutTimer.restart()
+        initialized = true
+        if (editing) Qt.callLater(attachSource)
+        else layoutTimer.restart()
         restorePosition()
     }
     Timer {
@@ -108,7 +149,10 @@ FocusScope {
         interval: 0
         onTriggered: {
             body.deselect()
-            if (surface.restoredSourceOffset > 0 && surface.markdown.length) {
+            if (surface.editing) {
+                body.cursorPosition = Math.min(surface.restoredSourceOffset, body.length)
+                viewport.contentY = Math.max(0, Math.min(surface.restoredTop, viewport.contentHeight - viewport.height))
+            } else if (surface.restoredSourceOffset > 0 && surface.markdown.length) {
                 const position = Math.round(body.length * Math.min(1, surface.restoredSourceOffset / surface.markdown.length))
                 surface.jumpTo(position)
             } else {
@@ -125,6 +169,7 @@ FocusScope {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
+        onWidthChanged: if (surface.editing && !surface.sourceBound) Qt.callLater(surface.attachSource)
         contentWidth: width
         contentHeight: body.y + body.height + height * 0.4
         onContentYChanged: if (!surface.restoring) scrollTimer.restart()
@@ -140,19 +185,33 @@ FocusScope {
                        viewport.width * (surface.viewState.settings.widthPercent || 90) / 100 - 24))
             height: implicitHeight
             text: surface.markdown
-            textFormat: TextEdit.MarkdownText
+            textFormat: surface.editing ? TextEdit.PlainText : TextEdit.MarkdownText
             wrapMode: TextEdit.Wrap
-            readOnly: true
+            readOnly: !surface.editing || !surface.sourceBound
             selectByMouse: true
             persistentSelection: true
             color: surface.viewState.colors.text
             selectionColor: surface.viewState.colors.primary
             selectedTextColor: surface.viewState.colors["on-primary"]
-            font.family: surface.viewState.settings.font || "Noto Sans"
+            font.family: surface.editing ? "monospace" : surface.viewState.settings.font || "Noto Sans"
             font.pixelSize: surface.fontSize
             font.weight: Font.Normal
+            onTextChanged: if (surface.editing) surface.sourceEdited(surface.tabId, body.textDocument)
+            onCursorRectangleChanged: {
+                if (!surface.editing || surface.restoring || !activeFocus) return
+                const cursorTop = y + cursorRectangle.y
+                if (surface.viewState.settings.typewriterScroll) {
+                    viewport.contentY = Math.max(0, Math.min(cursorTop - viewport.height * 0.45, viewport.contentHeight - viewport.height))
+                } else if (cursorTop < viewport.contentY + surface.chromeInset) {
+                    viewport.contentY = Math.max(0, cursorTop - surface.chromeInset)
+                } else if (cursorTop + cursorRectangle.height > viewport.contentY + viewport.height - 12) {
+                    viewport.contentY = Math.max(0, cursorTop + cursorRectangle.height - viewport.height + 12)
+                }
+                scrollTimer.restart()
+            }
 
             Keys.onPressed: function(event) {
+                if (surface.editing) return
                 let position
                 switch (event.key) {
                 case Qt.Key_PageDown: position = viewport.contentY + viewport.height * 0.88; break
@@ -171,10 +230,12 @@ FocusScope {
             }
             NoteContextMenu {
                 id: noteMenu
+                NoteMenuItem { text: "Cut"; actionVisible: surface.editing; enabled: Boolean(body.selectedText); onTriggered: body.cut() }
                 NoteMenuItem { text: "Copy"; enabled: body.selectedText.length > 0; onTriggered: body.copy() }
+                NoteMenuItem { text: "Paste"; actionVisible: surface.editing; enabled: body.canPaste; onTriggered: body.paste() }
                 NoteMenuItem { text: "Select all"; onTriggered: surface.editAction("select_all") }
                 MenuSeparator {}
-                NoteMenuItem { text: "Open full reader"; onTriggered: surface.fullReaderRequested() }
+                NoteMenuItem { text: surface.editing ? "Open full editor" : "Open full reader"; onTriggered: surface.fullReaderRequested() }
             }
         }
     }
@@ -203,7 +264,8 @@ FocusScope {
         anchors.right: parent.right
         padding: 8
         background: Rectangle { color: surface.viewState.colors["surface-high"] }
-        contentItem: RowLayout {
+        contentItem: ColumnLayout {
+          RowLayout {
             TextField {
                 id: query
                 objectName: "nativeFindQuery"
@@ -225,6 +287,19 @@ FocusScope {
             ActionButton { text: "Previous"; ToolTip.text: "Previous match"; enabled: surface.matchFound; onClicked: surface.findStep(-1) }
             ActionButton { text: "Next"; ToolTip.text: "Next match"; enabled: surface.matchFound; onClicked: surface.findStep(1) }
             ActionButton { glyph: "X"; ToolTip.text: "Close find"; onClicked: surface.hideFind() }
+          }
+          RowLayout {
+            visible: surface.replaceVisible
+            TextField {
+                id: replacement
+                objectName: "nativeFindReplacement"
+                Layout.fillWidth: true
+                placeholderText: "Replace with"
+                onAccepted: if (surface.matchFound) surface.replaceMatch()
+                Keys.onEscapePressed: surface.hideFind()
+            }
+            ActionButton { text: "Replace"; enabled: surface.matchFound; onClicked: surface.replaceMatch() }
+          }
         }
     }
 }

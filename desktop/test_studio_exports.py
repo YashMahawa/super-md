@@ -175,6 +175,28 @@ class StudioExportsSliceTest(unittest.TestCase):
             self.assertTrue(exported_pdf.read_bytes().startswith(b"%PDF-"))
             self.assertEqual(self.studio.message, "Exported Derived.pdf")
 
+    def test_experimental_native_export_uses_the_current_draft_without_loading_the_reader(self):
+        self.studio._experimental_native_reader = True
+        self.studio._experimental_native_source = True
+        self.studio.settings["welcomed"] = True
+        self.studio.mode = "editor"
+        draft = "# Unsaved native edit\n"
+        self.studio._current()["content"] = draft
+        reader_calls = []
+        self.studio.readerCall.connect(reader_calls.append)
+        destination = self.root / "Native.smd"
+
+        self.assertTrue(self.studio.canExportDirectly)
+        self.studio.exportTo(str(destination), "smd")
+        self._drain(lambda: not self.studio.pending_export)
+
+        self.assertEqual(open_note(destination)[0], draft)
+        self.assertEqual(reader_calls, [])
+        self.assertEqual(self.studio._current()["content"], draft)
+        self.assertFalse(self.studio.ready)
+        self.studio._current()["content"] += "\n![Local image](image.png)\n"
+        self.assertFalse(self.studio.canExportDirectly)
+
     def test_agent_export_revision_checks_chunk_streaming_and_tamper_guards(self):
         export_dir = self.root / "exports"
         export_dir.mkdir()

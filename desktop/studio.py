@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover
     shiboken6 = None
 from network_tls import client_context
 from PySide6.QtCore import QEvent, QObject, Property, Signal, Slot, QStandardPaths, QTimer, QUrl, QFileSystemWatcher, QProcess, Qt, QPointF, QRect, QMetaObject, QBuffer, QByteArray, QIODevice
-from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication, QImage, QDragEnterEvent, QDragLeaveEvent
+from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication, QImage, QDragEnterEvent, QDragLeaveEvent, QTextCursor
 from documents import (
     atomic_write, atomic_json, bundle, decode_base64_chunked,
     encode_base64_chunked, image_data, is_valid_asset_filename,
@@ -42,7 +42,7 @@ from documents import (
 import folder_ops
 from markdown_export import write_markdown_export, write_markdown_zip
 import offline_view
-from native_read import style_native_document, supports_native_read
+from native_read import MAX_NATIVE_EDIT_CHARS, MAX_SOURCE_LINES, NativeSourceDocument, style_native_document, supports_native_read
 from tab_placement import capture_tab_placement
 if __package__:
     from .core.headless_approval import has_legacy_background_markers, read_persisted_headless_approval
@@ -1274,6 +1274,7 @@ class Studio(QObject):
     readerReloadRequested = Signal()
     nativeHeadingRequested = Signal(int)
     nativeReaderRequested = Signal()
+    nativeSourceHistory = Signal(str)
     chromeRequested = Signal(str)
     replied = Signal(str, str, str)
     completed = Signal(object)
@@ -1424,6 +1425,9 @@ class Studio(QObject):
         self.session.agent_open_paths = self._agent_open_paths
         self._agent_job_records = {}
         self.reader_edits = ReaderEdits()
+        self._native_source_documents = {}
+        self._syncing_native_source = False
+        self._native_pdf_job = ""
         self.system_dark = None
         self.system_mode, self.system_colors = read_system_palette()
         self._theme_result = None
@@ -1677,6 +1681,17 @@ class Studio(QObject):
             return True
         return False
 
+    def _commit_document_edit(self, tab, content):
+        self._mark_tab_touched(tab["id"])
+        was_dirty = tab["content"] != tab["saved"]
+        tab["content"] = content
+        if self.ready and tab["id"] == self.active:
+            self._last_reader_text = (tab["id"], content)
+        self.recovery_timer.start(800)
+        self.autosave_timer.start(900)
+        if was_dirty != (content != tab["saved"]):
+            self._emit(False)
+
     def _mark_tab_touched(self, tab_id: str | None) -> None:
         if not tab_id:
             return
@@ -1785,12 +1800,23 @@ class Studio(QObject):
 
     def _emit(self, load=True):
         if self.retired: return
+        tab = self._current()
+        document = self._native_source_documents.get(tab["id"])
+        if document is not None and document.source is not tab["content"] and not self.ready:
+            self._syncing_native_source = True
+            try:
+                # Rebuild only after Qt can display the new source losslessly.
+                if self._native_source_available(tab):
+                    document.update_source(tab["content"])
+            finally:
+                self._syncing_native_source = False
         self._preview_jobs.retain_tabs(tab["id"] for tab in self.tabs)
         self._watch_notes()
         self._notify_sidebar()
         self._notify_tabs()
         self.changed.emit()
         if load and self.ready and self.tabs:
+            # A synchronous QML handler can select a different tab.
             tab = self._current()
             colors = self._colors()
             reading_settings={key:self.settings[key] for key in ("restorePosition","centerLock","imageAppearance","svgAppearance","imageContrast","fullDocumentAccessibility","latexAutofix","typewriterScroll")}
@@ -3050,13 +3076,16 @@ class Studio(QObject):
     def experimentalOpeningNote(self):
         return bool(getattr(self, "_experimental_opening_note", False))
 
+    def _native_surface_available(self, tab):
+        return (
+            self.experimentalNativeReader and not self.experimentalOpeningNote
+            and self.settings.get("welcomed") and not self.settings.get("agentAccessEnabled")
+            and self.session.custom_theme is None
+            and tab["id"] and not self._pending_seeded_find and not tab.get("pendingHeading")
+        )
+
     def _native_read_available(self, tab):
-        if (
-            not self.experimentalNativeReader or self.experimentalOpeningNote
-            or not self.settings.get("welcomed") or self.settings.get("agentAccessEnabled")
-            or self.session.custom_theme is not None
-            or not tab["id"] or tab.get("portable") or self._pending_seeded_find or tab.get("pendingHeading")
-        ):
+        if not self._native_surface_available(tab) or tab.get("portable"):
             self._native_read_candidate = None
             return False
         source = tab["content"]
@@ -3065,20 +3094,83 @@ class Studio(QObject):
             cached = self._native_read_candidate = (source, supports_native_read(source))
         return cached[1]
 
+    def _native_source_available(self, tab):
+        if (not getattr(self, "_experimental_native_source", False)
+                or not self._native_surface_available(tab)
+                or self.settings.get("spellCheck") or self.settings.get("grammarCheck")):
+            return False
+        source = tab["content"]
+        existing = self._native_source_documents.get(tab["id"])
+        if existing is not None and existing.source is source:
+            return True
+        return (
+            len(source) <= MAX_NATIVE_EDIT_CHARS and source.count("\n") <= MAX_SOURCE_LINES
+            and "\r" not in source and "\u2029" not in source
+        )
+
     @Property("QVariantMap", notify=changed)
     def nativeReadDocument(self):
         tab = self._current()
-        if self.ready or self.mode != "reader" or not self._native_read_available(tab):
+        editing = self.mode == "editor"
+        if self.ready or not (
+            editing and self._native_source_available(tab)
+            or self.mode == "reader" and self._native_read_available(tab)
+        ):
             return {"available": False}
         source = tab["content"]
         location = self.session.locations.get(tab["path"], {})
         return {
             "available": True,
+            "editing": editing,
             "tabId": tab["id"],
-            "markdown": source,
-            "top": location.get("top", 0) if self.settings.get("restorePosition") and location.get("mode") == "reader" else 0,
-            "sourceOffset": location.get("offset", 0) if self.settings.get("restorePosition") and location.get("mode") in ("editor", "live", "split") else 0,
+            "markdown": "" if editing else source,
+            "top": location.get("top", 0) if self.settings.get("restorePosition") and location.get("mode") == self.mode else 0,
+            "sourceOffset": location.get("offset", 0) if self.settings.get("restorePosition") and (editing or location.get("mode") in ("editor", "live", "split")) else 0,
         }
+
+    @Slot(str, QObject)
+    def attachNativeSource(self, tab_id, quick_document):
+        tab = self._current()
+        if self.ready or self.mode != "editor" or tab["id"] != tab_id or not self._native_source_available(tab):
+            return
+        document = self._native_source_documents.get(tab_id)
+        self._syncing_native_source = True
+        try:
+            if document is None:
+                document = self._native_source_documents[tab_id] = NativeSourceDocument(self, tab["content"])
+            else:
+                document.update_source(tab["content"])
+            quick_document.setTextDocument(document)
+        finally:
+            self._syncing_native_source = False
+
+    @Slot(str, QObject)
+    def commitNativeSource(self, tab_id, quick_document):
+        if self._syncing_native_source or self.ready or self.mode != "editor":
+            return
+        tab = self._current()
+        document = self._native_source_documents.get(tab_id)
+        if tab["id"] != tab_id or document is None or quick_document.textDocument() != document:
+            return
+        if document.source != tab["content"]:
+            return
+        content = document.edited_source()
+        if content != tab["content"]:
+            self._commit_document_edit(tab, content)
+        else:
+            document.source = tab["content"]
+
+    @Slot(str, int, int, str)
+    def replaceNativeSource(self, tab_id, start, end, text):
+        if self.ready or self.mode != "editor" or self.active != tab_id:
+            return
+        document = self._native_source_documents.get(tab_id)
+        if document is None or not 0 <= start < end < document.characterCount():
+            return
+        cursor = QTextCursor(document)
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(text)
 
     @Slot(str, QObject, float, float)
     def prepareNativeRead(self, tab_id, quick_document, size, line_height):
@@ -3098,14 +3190,14 @@ class Studio(QObject):
             self._outline_revision += 1
             self._notify_sidebar()
 
-    @Slot(str, float)
-    def saveNativeReadPosition(self, tab_id, top):
+    @Slot(str, float, int)
+    def saveNativeReadPosition(self, tab_id, top, offset):
         if not self.experimentalNativeReader or self.ready or not self.settings.get("restorePosition"):
             return
         tab = self._current()
         if tab["id"] != tab_id or not tab["path"] or not math.isfinite(top) or top < 0:
             return
-        self._record_reading_location(tab["path"], {"top": top, "offset": 0, "zoom": self._reading_zoom(), "mode": "reader"})
+        self._record_reading_location(tab["path"], {"top": top, "offset": offset, "zoom": self._reading_zoom(), "mode": self.mode})
 
     def _reading_zoom(self):
         return self.settings["fullZoom" if self.fullscreen else "normalZoom"]
@@ -3184,6 +3276,10 @@ class Studio(QObject):
         if target is self or not self._can_move() or not target._can_move(): return False
         note = next((t for t in self.tabs if t["id"] == tab_id), None)
         if not note: return False
+        document = self._native_source_documents.pop(tab_id, None)
+        if document is not None:
+            document.setParent(target)
+            target._native_source_documents[tab_id] = document
         self._python_jobs.cancel_tab(tab_id)
         old = self.tabs.index(note)
         self.tabs.remove(note)
@@ -4189,8 +4285,8 @@ class Studio(QObject):
     def setMode(self, mode):
         if mode not in ("live", "reader", "editor", "split"):
             return
-        if mode == "reader" and self.ready and self._can_move() and self._native_read_available(self._current()):
-            self._flush("switch_native", self.active)
+        if self.ready and self._can_move() and self._can_switch_native(mode, self._current()):
+            self._flush("switch_native", self.active, native_mode=mode)
         elif mode != self.mode:
             self._flush("mode", mode)
 
@@ -4369,9 +4465,13 @@ class Studio(QObject):
             self._recover()
             QTimer.singleShot(0,self.allowClose.emit)
 
-    def _complete_native_switch(self, tab_id, views):
+    def _can_switch_native(self, mode, tab):
+        return (mode == "reader" and self._native_read_available(tab)
+                or mode == "editor" and self._native_source_available(tab))
+
+    def _complete_native_switch(self, tab_id, views, mode="reader"):
         tab = self._current()
-        if tab_id != tab["id"] or not self._can_move() or not self._native_read_available(tab):
+        if tab_id != tab["id"] or not self._can_move() or not self._can_switch_native(mode, tab):
             return
         if not isinstance(views, dict) or any(not isinstance(view, dict) for view in views.values()):
             return
@@ -4387,7 +4487,7 @@ class Studio(QObject):
         self.reader_overlay = False
         self.image_overlay = False
         self._recover()
-        self._apply_mode("reader")
+        self._apply_mode(mode)
         self.nativeReaderRequested.emit()
 
     def _on_flush_timeout(self):
@@ -4408,10 +4508,11 @@ class Studio(QObject):
             return
         self.flushFailed.emit(bool(self.flush_operation and self.flush_operation["action"] == "close_window"))
 
-    def _flush(self,action,target=""):
+    def _flush(self,action,target="",*,native_mode="reader"):
         if self.retired or action=="close_window" and self.pending_close:return
         operation = {"action":action,"target":target,"token":uuid.uuid4().hex}
         if action == "switch_native":
+            operation["mode"] = native_mode
             operation["tabs"] = json.dumps([note["id"] for note in self.tabs])
         if not self.ready or not self.tabs:
             self._after_flush(operation)
@@ -5292,6 +5393,9 @@ class Studio(QObject):
         self.reader_edits.clear(id)
         current_index=next((i for i,tab in enumerate(self.tabs) if tab["id"]==id),None)
         if current_index is None:return
+        document = self._native_source_documents.pop(id, None)
+        if document is not None:
+            document.deleteLater()
         self.session.reader_assets.revoke_tab(self.window_id, id)
         self.tabs.pop(current_index)
         if not self.tabs:
@@ -5368,8 +5472,25 @@ class Studio(QObject):
     def exportTo(self, value, format):
         studio_exports.export_to(self, value, format)
 
+    @Property(bool, notify=changed)
+    def canExportDirectly(self):
+        return bool(getattr(self, "_experimental_native_source", False) and not self.ready
+                    and self.mode in ("reader", "editor") and self._native_read_available(self._current()))
+
+    @Property(bool, notify=changed)
+    def nativePdfExporting(self):
+        return bool(self._native_pdf_job)
+
+    @Slot()
+    def cancelNativePdfExport(self):
+        if self._native_pdf_job:
+            self._export_jobs.cancel(self._native_pdf_job)
+
     @Slot(str)
     def command(self, action):
+        if not self.ready and self.mode == "editor" and action in ("undo", "redo") and self._native_source_available(self._current()):
+            self.nativeSourceHistory.emit(action)
+            return
         calls = {
             "find": "window.supermdFind?.()",
             "replace": "window.supermdFind?.(true)",
@@ -7014,7 +7135,7 @@ class Studio(QObject):
                         self.message = str(args["error"])
                         self._emit(False)
                     elif target is not None and target["content"] == args.get("content"):
-                        self._complete_native_switch(operation["target"], args.get("views"))
+                        self._complete_native_switch(operation["target"], args.get("views"), operation["mode"])
                     self.replied.emit(id,"true","")
                     return
                 if target: target["content"] = args["content"]
@@ -7030,13 +7151,7 @@ class Studio(QObject):
             if command in ("document_sync", "document_patch", "document_resync"):
                 target = next((t for t in self.tabs if t["id"] == args.get("id")), None)
                 def commit_edit(content):
-                    self._mark_tab_touched(target["id"])
-                    was_dirty=target["content"]!=target["saved"]
-                    target["content"] = content
-                    if target["id"] == self.active:self._last_reader_text=(target["id"],content)
-                    self.recovery_timer.start(800)
-                    self.autosave_timer.start(900)
-                    if was_dirty != (content!=target["saved"]):self._emit(False)
+                    self._commit_document_edit(target, content)
                 result=self.reader_edits.apply(command,args,target["content"] if target else None,commit_edit)
                 if command == "document_resync" and not result["accepted"] and isinstance(args.get("content"),str):
                     draft=args["content"]
