@@ -16,12 +16,23 @@ styled Markdown runs. GTK owns text shaping, selection, undo, and scrolling.
 Source saves use a version-checked atomic replacement and reject an external
 file edit instead of overwriting it.
 
+The reader paints native LaTeX and fenced SVG from around the viewport.
+Double-click an SVG to inspect it with the zoom slider. For LaTeX and PDF,
+place the Rust `smd-engine` binary next to `supermd-linux` or set
+`SUPERMD_ENGINE_PATH` to its absolute path.
+
 On 2026-11-29, five paired launches on the same isolated Linux Wayland desktop
 showed a 35,101-byte Markdown note in a median 697 ms with GTK and 1,669 ms
 with the Qt preview at `3da42e36`. Median process-tree proportional memory
 after drawing the note was 66.7 MiB and 232.7 MiB respectively. This compares
 the two apps on plain Markdown Read. Rich rendering, Live editing, and workspace
 features still need parity before these figures apply to a replacement build.
+
+Five paired launches of the 218,516-byte `ECE.md` measured 810 ms to visible
+page content and 80.3 MiB of settled proportional memory in GTK. The installed
+Qt/WebEngine preview at `8291965b` measured 1,698 ms and 554.4 MiB. Memory
+was sampled 1.8 seconds after visible content. This measures the first reading
+viewport. GTK still needs complete rendering and editing parity across the note.
 
 ## Architecture
 

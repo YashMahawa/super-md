@@ -3,11 +3,24 @@
 //! Runs carry content and semantic styling. Hosts own shaping, selection,
 //! scrolling, and input. Presentation is never used as a save format.
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
 pub const STRIKE: u8 = 4;
+
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MathSnippet {
+    pub tex: String,
+    pub display: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct FormulaImage {
+    pub width: f64,
+    pub height: f64,
+    pub svg: String,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -1,7 +1,12 @@
+mod exports;
+mod graphics;
+
 use adw::prelude::*;
+use graphics::{Graphic, GraphicRange, GraphicsPreview};
 use gtk::{gdk, gio, glib, pango};
-use smd_document::{BlockKind, RunKind, BOLD, ITALIC, STRIKE};
+use smd_document::{BlockKind, MathSnippet, RunKind, BOLD, ITALIC, STRIKE};
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -19,10 +24,13 @@ struct DocumentWindow {
     etag: RefCell<Option<glib::GString>>,
     saved: RefCell<String>,
     saving: Cell<bool>,
+    exporting: Cell<bool>,
+    export_dialog: RefCell<Option<gtk::FileChooserNative>>,
     mode: Cell<Mode>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
     editor: gtk::TextView,
     preview: gtk::TextView,
+    graphics: RefCell<Option<Rc<GraphicsPreview>>>,
     source_pane: gtk::ScrolledWindow,
     read_pane: gtk::ScrolledWindow,
 }
@@ -58,7 +66,12 @@ impl DocumentWindow {
         editor.buffer().set_enable_undo(true);
         let preview = text_view(false);
         let source_pane = scroll(&editor);
-        let read_pane = scroll(&preview);
+        let clamp = adw::ClampScrollable::builder()
+            .maximum_size(1220)
+            .tightening_threshold(1000)
+            .child(&preview)
+            .build();
+        let read_pane = scroll(&clamp);
         let body = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
             .start_child(&source_pane)
@@ -86,6 +99,11 @@ impl DocumentWindow {
             .tooltip_text("Save note")
             .build();
         title_bar.pack_start(&open);
+        let export = gtk::Button::builder()
+            .icon_name("document-send-symbolic")
+            .tooltip_text("Export PDF")
+            .build();
+        title_bar.pack_end(&export);
         title_bar.pack_end(&save);
         let modes = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         modes.add_css_class("mode-switcher");
@@ -113,10 +131,13 @@ impl DocumentWindow {
             etag: RefCell::new(etag),
             saved: RefCell::new(text),
             saving: Cell::new(false),
+            exporting: Cell::new(false),
+            export_dialog: RefCell::new(None),
             mode: Cell::new(Mode::Read),
             preview_refresh: RefCell::new(None),
             editor,
             preview,
+            graphics: RefCell::new(None),
             source_pane,
             read_pane,
         });
@@ -144,6 +165,43 @@ impl DocumentWindow {
         }
         document.change_mode(Mode::Read);
         let weak = Rc::downgrade(&document);
+        document.preview.connect_map(move |_| {
+            if let Some(document) = weak.upgrade() {
+                document.load_visible_graphics();
+            }
+        });
+        let weak = Rc::downgrade(&document);
+        document
+            .read_pane
+            .vadjustment()
+            .connect_value_changed(move |_| {
+                if let Some(document) = weak.upgrade() {
+                    document.load_visible_graphics();
+                }
+            });
+        let weak = Rc::downgrade(&document);
+        document.read_pane.vadjustment().connect_changed(move |_| {
+            if let Some(document) = weak.upgrade() {
+                document.load_visible_graphics();
+            }
+        });
+        let diagram_click = gtk::GestureClick::new();
+        diagram_click.set_button(gdk::BUTTON_PRIMARY);
+        diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&document);
+        diagram_click.connect_pressed(move |gesture, presses, x, y| {
+            if presses == 2 {
+                if let Some(document) = weak.upgrade() {
+                    if let Some(graphics) = document.graphics.borrow().as_ref() {
+                        if graphics.open_diagram(&document.window, x, y) {
+                            gesture.set_state(gtk::EventSequenceState::Claimed);
+                        }
+                    }
+                }
+            }
+        });
+        document.preview.add_controller(diagram_click);
+        let weak = Rc::downgrade(&document);
         document.editor.buffer().connect_changed(move |_| {
             if let Some(document) = weak.upgrade() {
                 document.refresh_later();
@@ -153,6 +211,12 @@ impl DocumentWindow {
         save.connect_clicked(move |_| {
             if let Some(document) = weak.upgrade() {
                 document.save();
+            }
+        });
+        let weak = Rc::downgrade(&document);
+        export.connect_clicked(move |_| {
+            if let Some(document) = weak.upgrade() {
+                document.choose_pdf();
             }
         });
         let app = app.clone();
@@ -177,6 +241,10 @@ impl DocumentWindow {
             };
             if document.saving.get() {
                 document.notify("Finishing save…");
+                return glib::Propagation::Stop;
+            }
+            if document.exporting.get() {
+                document.notify("Finish or cancel the PDF export before closing.");
                 return glib::Propagation::Stop;
             }
             if !document.is_dirty() {
@@ -210,6 +278,7 @@ impl DocumentWindow {
         if mode != Mode::Source {
             self.render();
         } else {
+            self.graphics.take();
             self.editor.grab_focus();
         }
     }
@@ -237,13 +306,21 @@ impl DocumentWindow {
 
     fn render(&self) {
         let blocks = smd_document::presentation(&self.text());
-        self.preview.set_buffer(Some(&preview_buffer(&blocks)));
+        let (buffer, graphics) = preview_buffer(&blocks);
+        self.preview.set_buffer(Some(&buffer));
+        self.graphics
+            .replace(GraphicsPreview::new(&self.preview, &buffer, graphics));
+        self.load_visible_graphics();
+    }
+
+    fn load_visible_graphics(&self) {
+        if let Some(preview) = self.graphics.borrow().as_ref() {
+            preview.schedule();
+        }
     }
 
     fn notify(&self, text: &str) {
-        let toast = adw::Toast::new(text);
-        toast.set_use_markup(false);
-        self.toasts.add_toast(toast);
+        self.toasts.add_toast(document_toast(text));
     }
 
     fn save(self: &Rc<Self>) {
@@ -318,7 +395,31 @@ fn text_view(editable: bool) -> gtk::TextView {
     view
 }
 
-fn scroll(view: &gtk::TextView) -> gtk::ScrolledWindow {
+fn engine_path() -> Option<PathBuf> {
+    std::env::var_os("SUPERMD_ENGINE_PATH")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|path| path.with_file_name("smd-engine"))
+        })
+        .filter(|path| path.is_file())
+}
+
+fn document_toast(text: &str) -> adw::Toast {
+    let toast = adw::Toast::new(text);
+    toast.set_use_markup(false);
+    toast.set_timeout(5);
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class("document-toast-text");
+    label.set_wrap(true);
+    label.set_wrap_mode(pango::WrapMode::WordChar);
+    label.set_max_width_chars(48);
+    toast.set_custom_title(Some(&label));
+    toast
+}
+
+fn scroll(view: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
@@ -327,7 +428,7 @@ fn scroll(view: &gtk::TextView) -> gtk::ScrolledWindow {
         .build()
 }
 
-fn preview_buffer(blocks: &[smd_document::Block]) -> gtk::TextBuffer {
+fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<GraphicRange>) {
     let buffer = gtk::TextBuffer::new(None);
     let table = buffer.tag_table();
     let bold = gtk::TextTag::builder().weight(700).build();
@@ -338,7 +439,21 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> gtk::TextBuffer {
         .underline(pango::Underline::Single)
         .build();
     let paragraph = gtk::TextTag::builder().pixels_below_lines(12).build();
-    for tag in [&bold, &italic, &strike, &code, &link, &paragraph] {
+    let display_math = gtk::TextTag::builder()
+        .name("display-graphic")
+        .justification(gtk::Justification::Center)
+        .pixels_above_lines(9)
+        .pixels_below_lines(11)
+        .build();
+    for tag in [
+        &bold,
+        &italic,
+        &strike,
+        &code,
+        &link,
+        &paragraph,
+        &display_math,
+    ] {
         table.add(tag);
     }
     let headings: Vec<_> = (0..6)
@@ -355,14 +470,35 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> gtk::TextBuffer {
         .collect();
     let mut text = String::new();
     let mut ranges = Vec::new();
+    let mut graphics = Vec::new();
     let mut offset = 0_i32;
     for block in blocks {
         let start = offset;
+        if block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("svg") {
+            let svg: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            const DIAGRAM: &str = "SVG diagram";
+            text.push_str(DIAGRAM);
+            offset += DIAGRAM.len() as i32;
+            graphics.push(GraphicRange {
+                start,
+                end: offset,
+                content: Graphic::Svg(svg),
+            });
+            text.push('\n');
+            offset += 1;
+            ranges.push((&display_math, start, offset));
+            continue;
+        }
         if block.kind == BlockKind::Rule {
             text.push_str("────────");
             offset += 8;
         }
         for run in &block.runs {
+            let display = run.kind == RunKind::DisplayMath;
+            if display && !text.ends_with('\n') {
+                text.push('\n');
+                offset += 1;
+            }
             let start = offset;
             if run.kind == RunKind::Image && run.text.is_empty() {
                 text.push_str("[Image]");
@@ -370,6 +506,21 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> gtk::TextBuffer {
             } else {
                 text.push_str(&run.text);
                 offset += run.text.chars().count() as i32;
+            }
+            if matches!(run.kind, RunKind::Math | RunKind::DisplayMath) && run.text.len() <= 8192 {
+                graphics.push(GraphicRange {
+                    start,
+                    end: offset,
+                    content: Graphic::Formula(MathSnippet {
+                        tex: run.text.clone(),
+                        display,
+                    }),
+                });
+            }
+            if display {
+                text.push('\n');
+                offset += 1;
+                ranges.push((&display_math, start, offset));
             }
             if run.marks & BOLD != 0 {
                 ranges.push((&bold, start, offset));
@@ -387,8 +538,10 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> gtk::TextBuffer {
                 ranges.push((&link, start, offset));
             }
         }
-        text.push('\n');
-        offset += 1;
+        if !text.ends_with('\n') {
+            text.push('\n');
+            offset += 1;
+        }
         let tag = if block.kind == BlockKind::Heading {
             &headings[usize::from(block.level.saturating_sub(1))]
         } else {
@@ -404,7 +557,7 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> gtk::TextBuffer {
             &buffer.iter_at_offset(end),
         );
     }
-    buffer
+    (buffer, graphics)
 }
 
 fn show_error(app: &adw::Application, title: &str, detail: &str) {
@@ -430,12 +583,14 @@ fn choose_file(app: &adw::Application, parent: &impl IsA<gtk::Window>) {
         .accept_label("Open")
         .build();
     let app = app.clone();
+    let active = RefCell::new(Some(chooser.clone()));
     chooser.connect_response(move |chooser, response| {
         if response == gtk::ResponseType::Accept {
             if let Some(file) = chooser.file() {
                 DocumentWindow::show(&app, &file);
             }
         }
+        active.take();
         chooser.destroy();
     });
     chooser.show();

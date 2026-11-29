@@ -14,6 +14,7 @@
   padding: 5px 18px;
   min-height: 28px;
   font-size: 15px;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 
 .mode-switcher button:checked {
@@ -27,4 +28,35 @@
 
 .document-source {
   font-size: 16px;
+}
+
+.document-toast-text {
+  padding: 4px 2px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.diagram-zoom {
+  margin: 8px 24px 20px;
+  font-size: 15px;
+}
+
+.diagram-zoom trough, .diagram-zoom highlight {
+  min-height: 10px;
+  border-radius: 7px;
+}
+
+.diagram-zoom trough {
+  background: alpha(currentColor, 0.15);
+}
+
+.diagram-zoom highlight, .diagram-zoom slider {
+  background: @accent_bg_color;
+}
+
+.diagram-zoom slider {
+  min-width: 20px;
+  min-height: 26px;
+  border-radius: 10px;
+  box-shadow: none;
 }

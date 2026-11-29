@@ -2,6 +2,7 @@
 use anyhow::{bail, Result};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
 use serde::Serialize;
+use smd_document::{FormulaImage, MathSnippet};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -51,7 +52,9 @@ pub fn reader_blocks(source: &str) -> Result<Vec<ReaderBlock>> {
                 if depth != 0 {
                     continue;
                 }
-                let Some((start, heading)) = active.take() else { continue };
+                let Some((start, heading)) = active.take() else {
+                    continue;
+                };
                 (start, range.end, heading)
             }
             Event::Rule if depth == 0 => (range.start, range.end, 0),
@@ -79,13 +82,6 @@ pub fn reader_blocks(source: &str) -> Result<Vec<ReaderBlock>> {
         previous_end_utf16 = end_utf16 + (text.len() - trimmed.len());
     }
     Ok(blocks)
-}
-
-#[derive(Serialize)]
-pub struct FormulaImage {
-    width: f64,
-    height: f64,
-    svg: String,
 }
 
 #[derive(Serialize)]
@@ -131,47 +127,86 @@ pub fn reader_formulas(source: &str) -> Result<FormulaDocument> {
         if spans.len() >= 500 || formula.len() > 8_192 {
             bail!("Native formula complexity exceeds the preview budget");
         }
-        let key = (formula.to_string(), display);
+        let key = MathSnippet {
+            tex: formula.to_string(),
+            display,
+        };
         let image = if let Some(index) = seen.get(&key) {
             *index
         } else {
             let index = expressions.len();
-            let math = mitex::convert_math(&formula, None)
-                .map_err(|error| anyhow::anyhow!("LaTeX conversion failed: {error}"))?;
-            let expression = format!("${}{}{}$", if display { " " } else { "" },
-                crate::compatible_math(&math), if display { " " } else { "" });
-            expressions.push(format!("#eval({}, scope: smd-math-scope)",
-                serde_json::to_string(&expression)?));
+            expressions.push(key.clone());
             seen.insert(key, index);
             index
         };
         let token = format!("{prefix}{}End", spans.len());
         markdown.push_str(&source[end..range.start]);
-        if display { markdown.push_str("\n\n"); }
+        if display {
+            markdown.push_str("\n\n");
+        }
         markdown.push_str(&token);
-        if display { markdown.push_str("\n\n"); }
+        if display {
+            markdown.push_str("\n\n");
+        }
         let original = &source[range.clone()];
         let start_utf16 = end_utf16 + source[end..range.start].encode_utf16().count();
         end_utf16 = start_utf16 + original.encode_utf16().count();
-        spans.push(FormulaSpan { start: start_utf16, end: end_utf16, token, original: original.to_owned(), image, display });
+        spans.push(FormulaSpan {
+            start: start_utf16,
+            end: end_utf16,
+            token,
+            original: original.to_owned(),
+            image,
+            display,
+        });
         end = range.end;
     }
     if expressions.is_empty() {
         bail!("No typesettable LaTeX found");
     }
     markdown.push_str(&source[end..]);
+    let images = formula_images(&expressions)?;
+    Ok(FormulaDocument {
+        markdown,
+        spans,
+        images,
+    })
+}
+
+pub fn formula_images(snippets: &[MathSnippet]) -> Result<Vec<FormulaImage>> {
+    if snippets.is_empty()
+        || snippets.len() > 500
+        || snippets.iter().any(|part| part.tex.len() > 8_192)
+    {
+        bail!("Native formula complexity exceeds the preview budget");
+    }
+    let expressions = snippets
+        .iter()
+        .map(|part| {
+            let math = mitex::convert_math(&part.tex, None)
+                .map_err(|error| anyhow::anyhow!("LaTeX conversion failed: {error}"))?;
+            let gap = if part.display { " " } else { "" };
+            let expression = format!("${gap}{}{gap}$", crate::compatible_math(&math));
+            Ok(format!(
+                "#eval({}, scope: smd-math-scope)",
+                serde_json::to_string(&expression)?
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let document = format!(
-        "#import \"/mitex/standard.typ\": scope as mitex-scope\n#let smd-math-scope = mitex-scope + (sect: sym.inter,)\n#set page(width: auto, height: auto, margin: 0pt)\n#set text(size: 18pt)\n{}",
+        "#import \"/mitex/standard.typ\": scope as mitex-scope\n#let smd-math-scope = mitex-scope + (sect: sym.inter,)\n#set page(width: auto, height: auto, margin: 0pt, fill: none)\n#set text(size: 18pt)\n{}",
         expressions.join("\n#pagebreak()\n"),
     );
-    let images: Vec<_> = crate::typesetter::math_svg_pages(document)?.into_iter()
-        .map(|(width, height, svg)| FormulaImage { width, height, svg }).collect();
+    let images: Vec<_> = crate::typesetter::math_svg_pages(document)?
+        .into_iter()
+        .map(|(width, height, svg)| FormulaImage { width, height, svg })
+        .collect();
     if images.len() != expressions.len()
         || images.iter().map(|image| image.svg.len()).sum::<usize>() > 10_000_000
     {
         bail!("Native formula image output exceeds the preview budget");
     }
-    Ok(FormulaDocument { markdown, spans, images })
+    Ok(images)
 }
 
 #[cfg(test)]
@@ -187,7 +222,23 @@ mod tests {
             .iter()
             .map(|b| String::from_utf16(&utf16[b.start..b.end]).unwrap())
             .collect();
-        assert_eq!(slices, ["# 🎧 Notes", "- first\r\n  - nested", "After **the list**."]);
+        assert_eq!(
+            slices,
+            ["# 🎧 Notes", "- first\r\n  - nested", "After **the list**."]
+        );
         assert_eq!(blocks[0].heading, 1);
+    }
+
+    #[test]
+    fn formula_images_have_visible_glyphs_and_a_transparent_background() {
+        let batch = [MathSnippet {
+            tex: "\\frac{a}{b}".into(),
+            display: false,
+        }];
+        let rendered = formula_images(&batch).unwrap();
+        assert_eq!(rendered.len(), 1);
+        assert!(rendered[0].height > 0. && rendered[0].width > 0.);
+        assert!(rendered[0].svg.contains("#000000"));
+        assert!(!rendered[0].svg.contains("fill=\"#ffffff\""));
     }
 }
