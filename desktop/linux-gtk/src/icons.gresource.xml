@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
   <gresource prefix="/dev/supermd/icons">
+    <file alias="smd-add-symbolic.svg">Plus.svg</file>
     <file alias="smd-caret-down-symbolic.svg">CaretDown.svg</file>
     <file alias="smd-close-symbolic.svg">X.svg</file>
     <file alias="smd-export-symbolic.svg">Export.svg</file>

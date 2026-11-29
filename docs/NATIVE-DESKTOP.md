@@ -11,33 +11,54 @@ gated on CI and all platform installers, including the signed Android APK.
 The experimental Linux entry point lives in `desktop/linux-gtk`. Build it with
 `cargo build --release --locked --manifest-path desktop/linux-gtk/Cargo.toml`
 and run `supermd-linux path/to/note.md` from its target directory. It depends on
-GTK 4.10 or newer. The build bundles the same toolbar icon artwork as Qt using
+GTK 4.10 and Pango 1.56 or newer. The build bundles the same toolbar icon artwork as Qt using
 `glib-compile-resources` and `rsvg-convert`. The shared `smd-document` crate produces
 styled Markdown runs. GTK owns text shaping, selection, undo, and scrolling.
 Source saves use a version-checked atomic replacement and reject an external
-file edit instead of overwriting it.
+file edit instead of overwriting it. Portable SMD and legacy FMD open in the same
+tab strip as Markdown. Portable saves preserve the original envelope format and
+embedded assets. Ctrl+Tab switches tabs and Ctrl+W closes the current tab.
 
 Live and Source share GTK's editable buffer and undo history. Live formats
 headings, emphasis, strikethrough, and inline code in place and reveals
-delimiters on the active line. Formula and diagram previews are available in
-Read and on the reading side of Split.
+delimiters on the active line. Source highlights Markdown and LaTeX syntax.
+Formula and diagram previews are available in Read and on the reading side of
+Split.
 
-The reader paints native LaTeX, fenced SVG, and Mermaid around the viewport.
-Inline math uses the formula's typeset baseline, including room below the text
-for subscripts and fraction denominators. Double-click a diagram to open a
-full-window viewer with fit, pan, and spring zoom. F11 enters study
+The reader paints callout boxes, horizontal rules, native LaTeX, attached or
+embedded raster images, SVG, and Mermaid. Inline math uses the formula's typeset
+baseline and inline and display math scale with the reading font. Double-click
+an image to open a full-window viewer with fit, pan, and spring zoom around the
+pointer or pinch centre. F11 enters study
 fullscreen and Esc restores the document chrome without reloading the note.
 Mermaid uses the Rust Ondine compiler with an adaptive light/dark palette.
 Unsupported diagrams retain a placeholder. Clickable Mermaid nodes and
 embedded Mermaid images still need support. The PDF engine uses the same
 compiler to export Mermaid as vector graphics. For LaTeX and PDF,
 place the Rust `smd-engine` binary next to `supermd-linux` or set
-`SUPERMD_ENGINE_PATH` to its absolute path.
+`SUPERMD_ENGINE_PATH` to its absolute path. PDF export has controls for paper,
+font, margins, text and paragraph spacing, page numbers, and the light theme.
 
 Open a folder from the launcher or show the folder sidebar within a note.
 Use Ctrl+F to search the current document. The folder sidebar has its own filter.
-Reading appearance lets you choose a system font family and text size for
-Read and Live, with preferences shared across GTK windows.
+Reading appearance lets you choose a system font, text size, width, vertical
+spacing, and touchpad scroll speed. Package `smd-core/fonts/Manrope.ttf` alongside
+the GTK binary for the same default reading font as the Qt edition.
+
+Three interleaved runs per toolkit on 2026-11-29 measured the launch-to-visible
+Read viewport and process-tree proportional memory 1.8 seconds after the first
+frame, in the same isolated Linux Wayland session:
+
+| Note | GTK | Qt preview at `8291965b` |
+|---|---:|---:|
+| Quantum Physics Markdown | 237 ms / 66.6 MiB | 520 ms / 562.1 MiB |
+| DSA quiz 3 portable SMD | 272 ms / 66.3 MiB | 616 ms / 514.3 MiB |
+| DM Major Notes portable SMD | 270 ms / 71.3 MiB | 630 ms / 560.5 MiB |
+
+With all three GTK tabs open, the median time from handling a warm tab click to
+GTK's next frame callback was 1.6–1.7 ms per tab. A sample embedded SVG decoded and
+painted in 39 ms and a sample PNG in 82 ms. These measure the current Linux
+reader, with its present feature coverage.
 
 On 2026-11-29, five paired launches on the same isolated Linux Wayland desktop
 showed a 35,101-byte Markdown note in a median 697 ms with GTK and 1,669 ms

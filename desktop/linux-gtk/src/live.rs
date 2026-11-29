@@ -9,6 +9,7 @@ use std::time::Duration;
 pub(super) struct LiveEditor {
     buffer: gtk::TextBuffer,
     enabled: Cell<bool>,
+    live: Cell<bool>,
     pending: RefCell<Option<glib::SourceId>>,
     line_start: gtk::TextMark,
     line_end: gtk::TextMark,
@@ -18,6 +19,9 @@ pub(super) struct LiveEditor {
     italic: gtk::TextTag,
     strike: gtk::TextTag,
     code: gtk::TextTag,
+    math: gtk::TextTag,
+    math_command: gtk::TextTag,
+    link: gtk::TextTag,
     reveal: gtk::TextTag,
 }
 
@@ -29,6 +33,7 @@ impl LiveEditor {
             line_end: buffer.create_mark(None, &start, false),
             buffer,
             enabled: Cell::new(false),
+            live: Cell::new(false),
             pending: RefCell::new(None),
             marker: gtk::TextTag::builder().invisible(true).build(),
             heading: gtk::TextTag::builder().scale(1.28).weight(700).build(),
@@ -36,6 +41,9 @@ impl LiveEditor {
             italic: gtk::TextTag::builder().style(pango::Style::Italic).build(),
             strike: gtk::TextTag::builder().strikethrough(true).build(),
             code: gtk::TextTag::builder().family("monospace").build(),
+            math: gtk::TextTag::builder().foreground("#d7b3f2").build(),
+            math_command: gtk::TextTag::builder().foreground("#8ed6e6").build(),
+            link: gtk::TextTag::builder().foreground("#9ad8d0").build(),
             reveal: gtk::TextTag::builder().invisible(false).build(),
         });
         for tag in editor
@@ -49,7 +57,7 @@ impl LiveEditor {
         let weak = Rc::downgrade(&editor);
         editor.buffer.connect_mark_set(move |buffer, cursor, mark| {
             if *mark == buffer.get_insert() {
-                if let Some(editor) = weak.upgrade().filter(|editor| editor.enabled.get()) {
+                if let Some(editor) = weak.upgrade().filter(|editor| editor.live.get()) {
                     editor.reveal_line(*cursor);
                 }
             }
@@ -63,13 +71,24 @@ impl LiveEditor {
         editor
     }
 
-    pub(super) fn set_enabled(&self, enabled: bool) {
-        if self.enabled.replace(enabled) == enabled {
+    pub(super) fn set_mode(&self, enabled: bool, live: bool) {
+        let previous_enabled = self.enabled.replace(enabled);
+        let previous_live = self.live.replace(live);
+        if previous_enabled == enabled && previous_live == live {
             return;
         }
         if enabled {
+            self.marker.set_invisible(live);
+            let accent = gtk::gdk::RGBA::new(0.95, 0.74, 0.52, 1.0);
+            self.heading.set_scale(if live { 1.28 } else { 1.0 });
+            self.heading.set_foreground_rgba((!live).then_some(&accent));
+            self.marker.set_foreground_rgba((!live).then_some(&accent));
+            let code_ink = gtk::gdk::RGBA::new(0.62, 0.82, 0.71, 1.0);
+            self.code.set_foreground_rgba((!live).then_some(&code_ink));
             self.refresh();
-            self.reveal_line(self.buffer.iter_at_mark(&self.buffer.get_insert()));
+            if live {
+                self.reveal_line(self.buffer.iter_at_mark(&self.buffer.get_insert()));
+            }
         } else {
             if let Some(timer) = self.pending.take() {
                 timer.remove();
@@ -86,7 +105,7 @@ impl LiveEditor {
         }
     }
 
-    fn tags(&self) -> [(LiveStyle, &gtk::TextTag); 6] {
+    fn tags(&self) -> [(LiveStyle, &gtk::TextTag); 9] {
         [
             (LiveStyle::Marker, &self.marker),
             (LiveStyle::Heading, &self.heading),
@@ -94,6 +113,9 @@ impl LiveEditor {
             (LiveStyle::Italic, &self.italic),
             (LiveStyle::Strike, &self.strike),
             (LiveStyle::Code, &self.code),
+            (LiveStyle::Math, &self.math),
+            (LiveStyle::MathCommand, &self.math_command),
+            (LiveStyle::Link, &self.link),
         ]
     }
 
@@ -108,7 +130,9 @@ impl LiveEditor {
                 if let Some(editor) = weak.upgrade() {
                     editor.pending.take();
                     editor.refresh();
-                    editor.reveal_line(editor.buffer.iter_at_mark(&editor.buffer.get_insert()));
+                    if editor.live.get() {
+                        editor.reveal_line(editor.buffer.iter_at_mark(&editor.buffer.get_insert()));
+                    }
                 }
             },
         )));

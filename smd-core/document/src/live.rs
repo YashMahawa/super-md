@@ -9,6 +9,9 @@ pub enum LiveStyle {
     Italic,
     Strike,
     Code,
+    Math,
+    MathCommand,
+    Link,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -34,6 +37,46 @@ pub fn live_spans(source: &str) -> Vec<LiveSpan> {
                 text.bytes().take_while(|byte| *byte == b'`').count(),
                 LiveStyle::Code,
             )),
+            Event::InlineMath(_) | Event::DisplayMath(_) => {
+                spans.push(LiveSpan {
+                    bytes: range.clone(),
+                    style: LiveStyle::Math,
+                });
+                let mut bytes = text.bytes().enumerate().peekable();
+                while let Some((index, byte)) = bytes.next() {
+                    if byte != b'\\' {
+                        continue;
+                    }
+                    let mut end = index + 1;
+                    while bytes
+                        .peek()
+                        .is_some_and(|(_, byte)| byte.is_ascii_alphabetic())
+                    {
+                        end = bytes.next().unwrap().0 + 1;
+                    }
+                    if end > index + 1 {
+                        spans.push(LiveSpan {
+                            bytes: (range.start + index)..(range.start + end),
+                            style: LiveStyle::MathCommand,
+                        });
+                    }
+                }
+                None
+            }
+            Event::Start(Tag::CodeBlock(_)) => {
+                spans.push(LiveSpan {
+                    bytes: range.clone(),
+                    style: LiveStyle::Code,
+                });
+                None
+            }
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => {
+                spans.push(LiveSpan {
+                    bytes: range.clone(),
+                    style: LiveStyle::Link,
+                });
+                None
+            }
             Event::Start(Tag::Heading { .. }) => {
                 let text_without_indent = text.trim_start_matches([' ', '\t']);
                 let marks = text_without_indent

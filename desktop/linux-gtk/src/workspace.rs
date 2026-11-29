@@ -238,7 +238,7 @@ fn is_folder(info: &gio::FileInfo) -> bool {
 fn is_note(info: &gio::FileInfo) -> bool {
     info.file_type() == gio::FileType::Regular
         && info.name().extension().is_some_and(|suffix| {
-            ["md", "markdown", "txt"]
+            ["md", "markdown", "smd", "fmd", "txt"]
                 .iter()
                 .any(|extension| suffix.eq_ignore_ascii_case(extension))
         })

@@ -116,16 +116,26 @@ pub(super) fn cap_width(view: &gtk::TextView, scroll: &gtk::ScrolledWindow) -> g
     let weak = view.downgrade();
     size_tracker.connect_resize(move |_, width, _| {
         if let Some(view) = weak.upgrade() {
-            let base = (width / 15).clamp(16, 44);
-            let margin = base + (width - 1220).max(0) / 2;
-            if view.left_margin() != margin {
-                view.set_left_margin(margin);
-                view.set_right_margin(margin);
-            }
+            let percent = crate::fonts::ReadingFont::get().map_or(90.0, |font| font.width());
+            set_reading_margins(&view, width, percent);
         }
     });
     pane.add_overlay(&size_tracker);
     pane
+}
+
+pub(super) fn set_reading_margins(view: &gtk::TextView, width: i32, percent: f64) {
+    if width <= 0 {
+        return;
+    }
+    let padding = (width / 15).clamp(12, 44);
+    let available = (width - padding * 2).max(100);
+    let target = (f64::from(available.min(1440)) * percent / 100.0).round() as i32;
+    let margin = ((width - target) / 2).max(padding);
+    if view.left_margin() != margin {
+        view.set_left_margin(margin);
+        view.set_right_margin(margin);
+    }
 }
 
 pub(super) fn modal_open(root: &gtk::Overlay) -> bool {
@@ -170,7 +180,10 @@ pub(super) fn dialog(
     panel.set_overflow(gtk::Overflow::Hidden);
     let line = gtk::CenterBox::new();
     line.add_css_class("modal-heading");
-    let title = gtk::Label::new(Some(title));
+    let title = gtk::Label::builder()
+        .label(title)
+        .ellipsize(pango::EllipsizeMode::End)
+        .build();
     line.set_center_widget(Some(&title));
     let close_button = action_button("smd-close-symbolic", "Close");
     close_button.add_css_class("icon-button");

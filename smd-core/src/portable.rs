@@ -1,111 +1,8 @@
-//! Portable SMD v1: a bounded UTF-8 JSON envelope. Editors expose only `markdown`.
-//! The former FMD envelope remains readable, without silently renaming user files.
+//! Portable SMD packing and format re-exports for the core CLI.
 use anyhow::{bail, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use flate2::{bufread::GzDecoder, Compression, GzBuilder};
-use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io::{self, Cursor, Read, Write}};
+use std::collections::BTreeMap;
 
-pub const MAX_FILE: usize = 120_000_000;
-pub const MAX_IMAGE: usize = 25_000_000;
-pub const MAX_ASSET_FILENAME_LEN: usize = 150;
-pub const MAX_COMPAT_ASSET_FILENAME_LEN: usize = 159;
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PortableDocument {
-    pub format: String,
-    pub version: u32,
-    pub markdown: String,
-    pub assets: BTreeMap<String, String>,
-}
-pub fn asset_mime(name: &str) -> Option<&'static str> {
-    match name.rsplit('.').next()?.to_ascii_lowercase().as_str() { "png" => Some("image/png"), "jpg" | "jpeg" => Some("image/jpeg"), "svg" => Some("image/svg+xml"), "gif" => Some("image/gif"), "webp" => Some("image/webp"), "avif" => Some("image/avif"), _ => None }
-}
-fn valid_asset_basename(name: &str, max_len: usize) -> bool {
-    !name.is_empty() && name.len() <= max_len && name != "." && name != ".." && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-pub fn new_asset_name(name: &str) -> bool {
-    name.strip_prefix("assets/").is_some_and(|name| valid_asset_basename(name, MAX_ASSET_FILENAME_LEN))
-}
-pub fn asset_name(name: &str) -> bool {
-    name.strip_prefix("assets/").is_some_and(|name| valid_asset_basename(name, MAX_COMPAT_ASSET_FILENAME_LEN))
-}
-pub fn image_bytes(data: &str) -> Result<(&str, Vec<u8>)> {
-    let (header, encoded) = data.split_once(",").ok_or_else(|| anyhow::anyhow!("Invalid image data"))?;
-    let mime = header.strip_prefix("data:").and_then(|s| s.strip_suffix(";base64")).ok_or_else(|| anyhow::anyhow!("Expected a base64 image"))?;
-    if !["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml"].contains(&mime) { bail!("Unsupported image type: {mime}"); }
-    if encoded.len() > MAX_IMAGE * 4 / 3 + 4 { bail!("Image exceeds 25 MB"); }
-    let bytes = STANDARD.decode(encoded)?;
-    if bytes.len() > MAX_IMAGE { bail!("Image exceeds 25 MB"); }
-    Ok((mime, bytes))
-}
-impl PortableDocument {
-    pub fn new(markdown: String, assets: BTreeMap<String, String>) -> Self { Self { format: "supermd-smd".into(), version: 1, markdown, assets } }
-    pub fn validate(&self) -> Result<()> {
-        if !["supermd-smd", "supermd-fmd"].contains(&self.format.as_str()) || self.version != 1 { bail!("Unsupported portable SMD format/version"); }
-        if self.markdown.len() > 20_000_000 || self.assets.len() > 512 { bail!("FMD document is too large"); }
-        let mut total = 0;
-        for (name, data) in &self.assets {
-            if !asset_name(name) { bail!("Unsafe FMD asset name: {name}"); }
-            let (mime, bytes) = image_bytes(data)?;
-            if asset_mime(name) != Some(mime) { bail!("FMD image extension does not match its type: {name}"); }
-            total += bytes.len();
-            if total > 75_000_000 { bail!("FMD assets exceed 75 MB in total"); }
-        }
-        Ok(())
-    }
-    pub fn decode(input: &str) -> Result<Self> {
-        if input.len() > MAX_FILE { bail!("FMD file exceeds 120 MB"); }
-        let document: Self = serde_json::from_str(input)?;
-        document.validate()?;
-        Ok(document)
-    }
-    pub fn encode(&self) -> Result<String> { self.validate()?; let value = serde_json::to_string(self)?; if value.len() > MAX_FILE { bail!("FMD file exceeds 120 MB"); } Ok(value) }
-
-    /// Encode the unchanged v1 JSON envelope in a deterministic, single-member gzip stream.
-    pub fn encode_compressed(&self) -> Result<Vec<u8>> {
-        self.validate()?;
-        let mut output = Vec::new();
-        {
-            let mut gzip = GzBuilder::new().mtime(0).operating_system(255).write(&mut output, Compression::best());
-            struct Bounded<'a, W: Write> { inner: &'a mut W, bytes: usize }
-            impl<W: Write> Write for Bounded<'_, W> {
-                fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                    if self.bytes.saturating_add(bytes.len()) > MAX_FILE { return Err(io::Error::new(io::ErrorKind::InvalidData, "SMD JSON exceeds 120 MB")); }
-                    let written = self.inner.write(bytes)?; self.bytes += written; Ok(written)
-                }
-                fn flush(&mut self) -> io::Result<()> { self.inner.flush() }
-            }
-            let mut bounded = Bounded { inner: &mut gzip, bytes: 0 };
-            serde_json::to_writer(&mut bounded, self)?;
-            drop(bounded);
-            gzip.finish()?;
-        }
-        if output.len() > MAX_FILE { bail!("Compressed SMD file exceeds 120 MB"); }
-        Ok(output)
-    }
-
-    /// Decode legacy JSON or the default gzip-wrapped v1 envelope. Both limits are
-    /// applied before JSON parsing, and gzip must contain exactly one complete member.
-    pub fn decode_bytes(input: &[u8]) -> Result<Self> {
-        if input.len() > MAX_FILE { bail!("SMD file exceeds 120 MB"); }
-        if input.starts_with(&[0x1f, 0x8b]) {
-            let cursor = Cursor::new(input);
-            let mut decoder = GzDecoder::new(cursor);
-            let mut json = Vec::new();
-            decoder.by_ref().take((MAX_FILE + 1) as u64).read_to_end(&mut json)?;
-            if json.len() > MAX_FILE { bail!("Inflated SMD exceeds 120 MB"); }
-            let consumed = decoder.into_inner().position() as usize;
-            if consumed != input.len() { bail!("SMD gzip stream contains trailing or concatenated data"); }
-            let document: Self = serde_json::from_slice(&json)?;
-            document.validate()?;
-            Ok(document)
-        } else {
-            let text = std::str::from_utf8(input)?;
-            Self::decode(text)
-        }
-    }
-}
+pub use smd_portable::*;
 
 /// Offline CLI packing uses parser offsets so code and other Markdown are not
 /// reformatted. Reference-style images are replaced at their rendered use site.
@@ -138,6 +35,7 @@ pub fn pack(markdown: &str, mut load: impl FnMut(&str) -> Result<String>) -> Res
 }
 #[cfg(test)] mod tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
     #[test] fn round_trips_markdown_without_putting_bytes_in_the_editor() {
         let doc = PortableDocument::new("![Proof](assets/proof.svg)\n\n```mermaid\nA --> B\n```".into(), BTreeMap::from([("assets/proof.svg".into(), format!("data:image/svg+xml;base64,{}", STANDARD.encode(b"<svg xmlns='http://www.w3.org/2000/svg'/>")))]));
         let reopened = PortableDocument::decode(&doc.encode().unwrap()).unwrap();

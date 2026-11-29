@@ -2508,6 +2508,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smd-document",
+ "smd-portable",
  "typst",
  "typst-kit",
  "typst-layout",
@@ -2525,6 +2526,17 @@ dependencies = [
  "pulldown-cmark",
  "roxmltree 0.21.1",
  "serde",
+]
+
+[[package]]
+name = "smd-portable"
+version = "0.6.34"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "flate2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

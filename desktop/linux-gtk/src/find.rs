@@ -1,7 +1,7 @@
 use gtk::{gdk, gio, glib, prelude::*};
 
 pub(super) fn bar(
-    window: &gtk::ApplicationWindow,
+    actions: &gio::SimpleActionGroup,
     open: &gtk::Button,
     editor: &gtk::TextView,
     preview: &gtk::TextView,
@@ -97,8 +97,8 @@ pub(super) fn bar(
             field.select_region(0, -1);
         }
     });
-    window.add_action(&action);
-    open.set_action_name(Some("win.find"));
+    actions.add_action(&action);
+    open.set_action_name(Some("note.find"));
     row
 }
 

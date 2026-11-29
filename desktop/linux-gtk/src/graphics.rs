@@ -1,4 +1,4 @@
-use crate::engine_path;
+use crate::{assets::Image, engine_path, note};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use resvg::{tiny_skia, usvg};
@@ -8,12 +8,13 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub enum Graphic {
     Formula(MathSnippet),
     Svg(String),
     Mermaid(String),
+    Picture(String, String),
 }
 
 pub struct GraphicRange {
@@ -34,10 +35,14 @@ pub struct GraphicsPreview {
     pending: RefCell<Vec<PendingGraphic>>,
     engine: Option<PathBuf>,
     process: RefCell<Option<gio::Subprocess>>,
-    diagrams: RefCell<HashMap<gdk::Paintable, Rc<str>>>,
+    loading_pictures: Cell<bool>,
+    file: gio::File,
+    format: note::Format,
+    diagrams: RefCell<HashMap<gdk::Paintable, (Image, String)>>,
     baseline_tags: RefCell<HashMap<i32, gtk::TextTag>>,
     scheduled: Cell<bool>,
     remaining_bytes: Cell<u32>,
+    font_scale: f64,
 }
 
 impl GraphicsPreview {
@@ -45,6 +50,9 @@ impl GraphicsPreview {
         view: &gtk::TextView,
         buffer: &gtk::TextBuffer,
         graphics: Vec<GraphicRange>,
+        file: gio::File,
+        format: note::Format,
+        font_size: f64,
     ) -> Option<Rc<Self>> {
         if graphics.is_empty() {
             return None;
@@ -65,15 +73,20 @@ impl GraphicsPreview {
             pending: RefCell::new(pending),
             engine,
             process: RefCell::new(None),
+            loading_pictures: Cell::new(false),
+            file,
+            format,
             diagrams: RefCell::new(HashMap::new()),
             baseline_tags: RefCell::new(HashMap::new()),
             scheduled: Cell::new(false),
             remaining_bytes: Cell::new(28 * 1024 * 1024),
+            font_scale: font_size / crate::fonts::DEFAULT_SIZE,
         }))
     }
 
     pub fn schedule(self: &Rc<Self>) {
         if self.process.borrow().is_some()
+            || self.loading_pictures.get()
             || self.pending.borrow().is_empty()
             || self.remaining_bytes.get() == 0
             || self.scheduled.replace(true)
@@ -101,7 +114,15 @@ impl GraphicsPreview {
             return;
         }
         let (first, _) = view.line_at_y(viewport.y().saturating_sub(viewport.height() / 2).max(0));
-        let (last, _) = view.line_at_y(viewport.y() + viewport.height().saturating_mul(2));
+        let (mut last, _) = view.line_at_y(viewport.y() + viewport.height().saturating_mul(2));
+        // Immediately after a tab maps GTK can report the buffer end before
+        // laying out the actual viewport. Bound ahead-of-view decoding.
+        let line_limit = first.line() + (viewport.height() / 7).clamp(80, 260);
+        if last.line() > line_limit {
+            if let Some(iter) = self.buffer.iter_at_line(line_limit) {
+                last = iter;
+            }
+        }
         let mut batch = Vec::new();
         let mut indices = HashMap::new();
         let mut placements = Vec::new();
@@ -144,7 +165,7 @@ impl GraphicsPreview {
         let trace = std::env::var_os("SUPERMD_TRACE_GRAPHICS").is_some();
         if trace {
             eprintln!(
-                "Graphics viewport {}–{}, offsets {}–{}: {} math, {} SVG",
+                "Graphics viewport {}–{}, offsets {}–{}: {} math, {} pictures",
                 viewport.y(),
                 viewport.y() + viewport.height(),
                 first.offset(),
@@ -153,37 +174,10 @@ impl GraphicsPreview {
                 diagrams.len()
             );
         }
-        let rendered_diagrams = !diagrams.is_empty();
-        for item in diagrams {
-            let (svg, max_width) = match item.content {
-                Graphic::Svg(svg) => (Some(svg), 980),
-                Graphic::Mermaid(source) => {
-                    let ink = view.color();
-                    let light_text =
-                        0.2126 * ink.red() + 0.7152 * ink.green() + 0.0722 * ink.blue() >= 0.5;
-                    (smd_document::mermaid::render(&source, light_text), 720)
-                }
-                Graphic::Formula(_) => unreachable!(),
-            };
-            if let Some(svg) = svg {
-                let width = f64::from((view.width() - 88).clamp(100, max_width));
-                if let Some(texture) = self.texture(&svg, width, 700.0, true) {
-                    self.insert(&item.start, &item.end, &texture, true, 0);
-                    self.diagrams
-                        .borrow_mut()
-                        .insert(texture.clone().upcast(), Rc::from(svg));
-                    if trace {
-                        eprintln!("Painted SVG {}×{}", texture.width(), texture.height());
-                    }
-                }
-            }
-            self.buffer.delete_mark(&item.start);
-            self.buffer.delete_mark(&item.end);
+        if !diagrams.is_empty() {
+            self.load_pictures(diagrams, &view, trace);
         }
         let Some(engine) = self.engine.as_ref().filter(|_| !batch.is_empty()) else {
-            if rendered_diagrams {
-                self.schedule();
-            }
             return;
         };
         let Some(input) = serde_json::to_string(&batch).ok() else {
@@ -232,6 +226,100 @@ impl GraphicsPreview {
         });
     }
 
+    fn load_pictures(
+        self: &Rc<Self>,
+        items: Vec<PendingGraphic>,
+        view: &gtk::TextView,
+        trace: bool,
+    ) {
+        let ink = view.color();
+        let light_text = 0.2126 * ink.red() + 0.7152 * ink.green() + 0.0722 * ink.blue() >= 0.5;
+        let width = view.width() - view.left_margin() - view.right_margin();
+        let queued = Instant::now();
+        let mut placements = Vec::with_capacity(items.len());
+        let mut pictures = Vec::with_capacity(items.len());
+        for PendingGraphic {
+            start,
+            end,
+            content,
+        } in items
+        {
+            let (source, title, max_width) = match content {
+                Graphic::Svg(svg) => (
+                    Some(Image::Svg(svg.into())),
+                    String::from("SVG diagram"),
+                    980,
+                ),
+                Graphic::Mermaid(text) => {
+                    let source = smd_document::mermaid::render(&text, light_text)
+                        .map(|svg| Image::Svg(svg.into()));
+                    (source, String::from("Mermaid diagram"), 720)
+                }
+                Graphic::Picture(target, alt) => (
+                    Image::resolve(&self.file, &self.format, &target),
+                    if alt.is_empty() {
+                        String::from("Image")
+                    } else {
+                        alt
+                    },
+                    980,
+                ),
+                Graphic::Formula(_) => unreachable!(),
+            };
+            placements.push((start, end));
+            pictures.push((source, title, f64::from(width.clamp(100, max_width))));
+        }
+        self.loading_pictures.set(true);
+        let mut budget = self.remaining_bytes.get();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let output = gio::spawn_blocking(move || {
+                pictures
+                    .into_iter()
+                    .map(|(source, title, width)| {
+                        let source = source?;
+                        let start = Instant::now();
+                        let texture = source.texture(width, 700.0, budget)?;
+                        budget = budget.saturating_sub(texture_bytes(&texture));
+                        Some((texture, source, title, start.elapsed()))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await;
+            let Some(preview) = weak.upgrade() else {
+                return;
+            };
+            preview.loading_pictures.set(false);
+            if let Ok(output) = output {
+                for ((start, end), picture) in placements.iter().zip(output) {
+                    if let Some((texture, source, title, elapsed)) = picture {
+                        if preview.reserve_texture(&texture) {
+                            preview.insert(start, end, &texture, true, 0);
+                            if trace {
+                                eprintln!(
+                                    "Painted picture {}x{} in {:.2} ms (queued {:.2} ms)",
+                                    texture.width(),
+                                    texture.height(),
+                                    elapsed.as_secs_f64() * 1000.0,
+                                    queued.elapsed().as_secs_f64() * 1000.0
+                                );
+                            }
+                            preview
+                                .diagrams
+                                .borrow_mut()
+                                .insert(texture.upcast(), (source, title));
+                        }
+                    }
+                }
+            }
+            for (start, end) in placements {
+                preview.buffer.delete_mark(&start);
+                preview.buffer.delete_mark(&end);
+            }
+            preview.schedule();
+        });
+    }
+
     fn paint(
         &self,
         images: Vec<FormulaImage>,
@@ -251,16 +339,25 @@ impl GraphicsPreview {
             .iter()
             .map(|image| {
                 let svg = image.svg.replace("#000000", &ink);
-                let texture =
-                    self.texture(&svg, image.width.min(760.0), image.height.min(320.0), false)?;
+                let width = (image.width * self.font_scale).min(1200.0);
+                let height = (image.height * self.font_scale).min(520.0);
+                let density = f64::from(view.scale_factor().clamp(2, 4));
+                let (texture, density) = self
+                    .texture(&svg, width * density, height * density, false)
+                    .map(|texture| (texture, density))
+                    .or_else(|| {
+                        self.texture(&svg, width, height, false)
+                            .map(|texture| (texture, 1.0))
+                    })?;
+                let paintable = crate::formula_texture::FormulaTexture::new(texture, density);
                 let rise = image.baseline.map_or(0, |baseline| {
                     let descent = (1.0 - baseline / image.height).clamp(0.0, 1.0);
-                    let pixels = descent * f64::from(texture.height());
+                    let pixels = descent * f64::from(paintable.intrinsic_height());
                     // The reader font and the typesetter use different glyph outlines.
                     // Lift the formula slightly while retaining its measured descent.
-                    ((0.75 - pixels) * 2.0).round() as i32 * (pango::SCALE / 2)
+                    ((0.75 * self.font_scale - pixels) * 2.0).round() as i32 * (pango::SCALE / 2)
                 });
-                Some((texture, rise))
+                Some((paintable, rise))
             })
             .collect();
         for (start, end, index, display) in placements {
@@ -275,7 +372,7 @@ impl GraphicsPreview {
         &self,
         start: &gtk::TextMark,
         end: &gtk::TextMark,
-        texture: &gdk::Texture,
+        texture: &impl IsA<gdk::Paintable>,
         centered: bool,
         rise: i32,
     ) {
@@ -314,9 +411,19 @@ impl GraphicsPreview {
             diagram,
             self.remaining_bytes.get(),
         )?;
-        let bytes = (texture.width() * texture.height() * 4) as u32;
-        self.remaining_bytes.set(self.remaining_bytes.get() - bytes);
-        Some(texture)
+        self.reserve_texture(&texture).then_some(texture)
+    }
+
+    fn reserve_texture(&self, texture: &gdk::Texture) -> bool {
+        let Some(remaining) = self
+            .remaining_bytes
+            .get()
+            .checked_sub(texture_bytes(texture))
+        else {
+            return false;
+        };
+        self.remaining_bytes.set(remaining);
+        true
     }
 
     pub fn open_diagram(&self, root: &gtk::Overlay, x: f64, y: f64) -> bool {
@@ -330,12 +437,16 @@ impl GraphicsPreview {
         let Some(paintable) = iter.paintable() else {
             return false;
         };
-        let Some(svg) = self.diagrams.borrow().get(&paintable).cloned() else {
+        let Some((source, title)) = self.diagrams.borrow().get(&paintable).cloned() else {
             return false;
         };
-        crate::diagram_viewer::present(root, paintable, svg);
+        crate::diagram_viewer::present(root, paintable, source, &title);
         true
     }
+}
+
+fn texture_bytes(texture: &gdk::Texture) -> u32 {
+    texture.width() as u32 * texture.height() as u32 * 4
 }
 
 pub(crate) fn raster_texture(
@@ -357,7 +468,7 @@ pub(crate) fn raster_texture(
     let size = tree.size();
     let scale = (max_width / f64::from(size.width()))
         .min(max_height / f64::from(size.height()))
-        .min(if diagram { 4.0 } else { 1.0 }) as f32;
+        .min(if diagram { 4.0 } else { 8.0 }) as f32;
     let width = (size.width() * scale).ceil() as u32;
     let height = (size.height() * scale).ceil() as u32;
     let bytes = width * height * 4;

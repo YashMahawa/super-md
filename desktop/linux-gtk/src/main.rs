@@ -1,11 +1,16 @@
+mod assets;
 mod chrome;
+mod decorations;
 mod diagram_viewer;
 mod exports;
 mod find;
 mod fonts;
+mod formula_texture;
 mod graphics;
 mod live;
 mod motion;
+mod note;
+mod tabs;
 mod workspace;
 
 use graphics::{Graphic, GraphicRange, GraphicsPreview};
@@ -30,12 +35,14 @@ struct DocumentWindow {
     root: gtk::Overlay,
     file: gio::File,
     etag: RefCell<Option<glib::GString>>,
+    format: note::Format,
     saved: RefCell<String>,
     saving: Cell<bool>,
     exporting: Cell<bool>,
     export_dialog_open: Cell<bool>,
     mode: Cell<Mode>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
+    font_refresh: RefCell<Option<glib::SourceId>>,
     editor: gtk::TextView,
     live: Rc<live::LiveEditor>,
     preview: gtk::TextView,
@@ -44,42 +51,26 @@ struct DocumentWindow {
     source_viewport: gtk::Overlay,
     read_viewport: gtk::Overlay,
     read_pane: gtk::ScrolledWindow,
+    toolbar: gtk::Box,
+    exit_study: gtk::Button,
+    folders: gtk::ToggleButton,
 }
 
-impl DocumentWindow {
-    fn show(app: &gtk::Application, file: &gio::File) {
-        Self::show_in_workspace(app, file, file.parent().map(workspace::Location::new));
-    }
+type DocumentView = (
+    Rc<DocumentWindow>,
+    gtk::WindowHandle,
+    gtk::Box,
+    gio::SimpleActionGroup,
+);
 
-    fn show_in_workspace(
-        app: &gtk::Application,
+impl DocumentWindow {
+    fn create(
+        host: &Rc<tabs::Window>,
         file: &gio::File,
         location: Option<workspace::Location>,
-    ) {
+    ) -> Result<DocumentView, String> {
         let reading_font = fonts::ReadingFont::get();
-        let (bytes, etag) = match file.load_contents(gio::Cancellable::NONE) {
-            Ok(contents) => contents,
-            Err(error) => {
-                show_error(app, "Could not open note", &error.to_string());
-                return;
-            }
-        };
-        let Ok(text) = String::from_utf8(bytes.as_ref().to_vec()) else {
-            show_error(
-                app,
-                "Could not open note",
-                "The document is not valid UTF-8.",
-            );
-            return;
-        };
-        if text.contains('\0') {
-            show_error(
-                app,
-                "Could not open note",
-                "Open a Markdown or plain text document.",
-            );
-            return;
-        }
+        let (text, etag, format) = note::Format::open(file)?;
         let editor = text_view(true);
         editor.buffer().set_enable_undo(false);
         editor.buffer().set_text(&text);
@@ -99,12 +90,10 @@ impl DocumentWindow {
             .wide_handle(true)
             .position(500)
             .build();
-        let title = file.basename().map_or_else(
-            || "Super MD".to_owned(),
-            |path| path.to_string_lossy().into_owned(),
-        );
-        let window = chrome::window(app, &title, 1100, 820);
-        let header = chrome::header(&window, &title);
+        let window = host.window.clone();
+        let root = host.root.clone();
+        let note_actions = gio::SimpleActionGroup::new();
+        let header = chrome::header(&window, "");
         let open = chrome::action_button("smd-file-symbolic", "Open note");
         let save = chrome::action_button("smd-save-symbolic", "Save note");
         let folders = gtk::ToggleButton::builder()
@@ -154,9 +143,8 @@ impl DocumentWindow {
         actions.set_start_widget(Some(&modes));
         actions.set_end_widget(Some(&fullscreen));
         let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        toolbar.append(&header.handle);
         toolbar.append(&actions);
-        toolbar.append(&find::bar(&window, &find_button, &editor, &preview));
+        toolbar.append(&find::bar(&note_actions, &find_button, &editor, &preview));
         let surface = gtk::Overlay::new();
         surface.set_child(Some(&body));
         let exit_study = gtk::Button::builder()
@@ -176,13 +164,15 @@ impl DocumentWindow {
             .hexpand(false)
             .visible(false)
             .build();
-        let app_window = app.clone();
+        let target_window = Rc::downgrade(host);
         sidebar.set_child(Some(&workspace::sidebar(
             &window,
             &open_folder,
             location,
             move |file, location| {
-                Self::show_in_workspace(&app_window, &file, Some(location));
+                if let Some(host) = target_window.upgrade() {
+                    host.add(&file, Some(location));
+                }
             },
         )));
         let folder_toggle = folders.clone();
@@ -212,63 +202,20 @@ impl DocumentWindow {
         let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
         layout.append(&toolbar);
         layout.append(&workspace);
-        let root = gtk::Overlay::new();
-        root.set_child(Some(&layout));
-        window.set_child(Some(&root));
-        let study = gio::SimpleAction::new("study", None);
-        let target = window.downgrade();
-        let layer = root.downgrade();
-        study.connect_activate(move |_, _| {
-            if let Some(window) = target.upgrade().filter(|_| {
-                layer
-                    .upgrade()
-                    .is_none_or(|root| !chrome::modal_open(&root))
-            }) {
-                if window.is_fullscreen() {
-                    window.unfullscreen();
-                } else {
-                    window.fullscreen();
-                }
-            }
-        });
-        window.add_action(&study);
-        window.connect_fullscreened_notify(move |window| {
-            let fullscreen = window.is_fullscreen();
-            toolbar.set_visible(!fullscreen);
-            exit_study.set_visible(fullscreen);
-            if fullscreen {
-                folders.set_active(false);
-            }
-        });
-        let keys = gtk::EventControllerKey::new();
-        let target = window.downgrade();
-        let layer = root.downgrade();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                if let Some(window) = target.upgrade().filter(|window| {
-                    window.is_fullscreen()
-                        && layer
-                            .upgrade()
-                            .is_none_or(|root| !chrome::modal_open(&root))
-                }) {
-                    window.unfullscreen();
-                    return glib::Propagation::Stop;
-                }
-            }
-            glib::Propagation::Proceed
-        });
-        window.add_controller(keys);
+        layout.set_vexpand(true);
         let document = Rc::new(Self {
             window,
             root,
             file: file.clone(),
             etag: RefCell::new(etag),
+            format,
             saved: RefCell::new(text),
             saving: Cell::new(false),
             exporting: Cell::new(false),
             export_dialog_open: Cell::new(false),
             mode: Cell::new(Mode::Read),
             preview_refresh: RefCell::new(None),
+            font_refresh: RefCell::new(None),
             editor,
             live,
             preview,
@@ -277,7 +224,14 @@ impl DocumentWindow {
             source_viewport,
             read_viewport,
             read_pane,
+            toolbar,
+            folders,
+            exit_study,
         });
+        if let Some(settings) = reading_font.as_ref() {
+            settings.watch(&document);
+            document.update_reading_appearance(settings, false);
+        }
         appearance.set_sensitive(reading_font.is_some());
         let target = Rc::downgrade(&document);
         appearance.connect_clicked(move |_| {
@@ -369,11 +323,10 @@ impl DocumentWindow {
                 document.choose_pdf();
             }
         });
-        let app = app.clone();
-        let parent = document.window.downgrade();
+        let target_window = Rc::downgrade(host);
         open.connect_clicked(move |_| {
-            if let Some(parent) = parent.upgrade() {
-                choose_file(&app, &parent);
+            if let Some(host) = target_window.upgrade() {
+                host.choose_note();
             }
         });
         let save_action = gio::SimpleAction::new("save", None);
@@ -383,33 +336,56 @@ impl DocumentWindow {
                 document.save();
             }
         });
-        document.window.add_action(&save_action);
-        let weak = Rc::downgrade(&document);
-        document.window.connect_close_request(move |_| {
-            let Some(document) = weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            if document.saving.get() {
-                document.notify("Finishing save…");
-                return glib::Propagation::Stop;
+        note_actions.add_action(&save_action);
+        Ok((document, header.handle, layout, note_actions))
+    }
+
+    fn set_study(&self, fullscreen: bool) {
+        self.toolbar.set_visible(!fullscreen);
+        self.exit_study.set_visible(fullscreen);
+        if fullscreen {
+            self.folders.set_active(false);
+        }
+    }
+
+    fn update_reading_appearance(self: &Rc<Self>, font: &fonts::ReadingFont, resize_math: bool) {
+        let extra = (font.size() * (font.line_height() - 1.0) - 4.0)
+            .max(0.0)
+            .round() as i32;
+        for view in [&self.preview, &self.editor] {
+            chrome::set_reading_margins(view, view.width(), font.width());
+            view.set_pixels_inside_wrap(extra);
+            view.set_pixels_above_lines(extra / 2);
+            view.set_pixels_below_lines(extra - extra / 2);
+        }
+        if resize_math && matches!(self.mode.get(), Mode::Read | Mode::Split) {
+            if let Some(timer) = self.font_refresh.take() {
+                timer.remove();
             }
-            if document.exporting.get() {
-                document.notify("Finish or cancel the PDF export before closing.");
-                return glib::Propagation::Stop;
-            }
-            if !document.is_dirty() {
-                return glib::Propagation::Proceed;
-            }
-            document.confirm_close();
-            glib::Propagation::Stop
-        });
-        // Keep the controller alive with the window, then release it when the
-        // window leaves the app. Signal handlers above use weak references.
-        let controller = Cell::new(Some(Rc::clone(&document)));
-        document.window.connect_unrealize(move |_| {
-            controller.take();
-        });
-        document.window.present();
+            let weak = Rc::downgrade(self);
+            self.font_refresh.replace(Some(glib::timeout_add_local_once(
+                Duration::from_millis(110),
+                move || {
+                    if let Some(document) = weak.upgrade() {
+                        document.font_refresh.take();
+                        if matches!(document.mode.get(), Mode::Read | Mode::Split) {
+                            let viewport = document.preview.visible_rect();
+                            let (visible, _) = document.preview.line_at_y(viewport.y().max(0));
+                            let line = visible.line();
+                            document.render();
+                            if line > 0 {
+                                if let Some(mut iter) = document.preview.buffer().iter_at_line(line)
+                                {
+                                    document
+                                        .preview
+                                        .scroll_to_iter(&mut iter, 0.0, true, 0.0, 0.0);
+                                }
+                            }
+                        }
+                    }
+                },
+            )));
+        }
     }
 
     fn text(&self) -> glib::GString {
@@ -436,7 +412,7 @@ impl DocumentWindow {
         } else {
             self.editor.remove_css_class("document-live");
         }
-        self.live.set_enabled(live);
+        self.live.set_mode(displays_source, live);
         if displays_read {
             self.render();
         } else {
@@ -467,11 +443,20 @@ impl DocumentWindow {
     }
 
     fn render(&self) {
-        let blocks = smd_document::presentation(&self.text());
-        let (buffer, graphics) = preview_buffer(&blocks);
-        self.preview.set_buffer(Some(&buffer));
-        self.graphics
-            .replace(GraphicsPreview::new(&self.preview, &buffer, graphics));
+        let blocks = smd_document::rich_presentation(&self.text());
+        let (buffer, graphics, decorations) = preview_buffer(&blocks);
+        self.preview
+            .downcast_ref::<decorations::ReaderView>()
+            .unwrap()
+            .install(&buffer, decorations);
+        self.graphics.replace(GraphicsPreview::new(
+            &self.preview,
+            &buffer,
+            graphics,
+            self.file.clone(),
+            self.format.clone(),
+            fonts::ReadingFont::get().map_or(fonts::DEFAULT_SIZE, |font| font.size()),
+        ));
         self.load_visible_graphics();
     }
 
@@ -491,8 +476,30 @@ impl DocumentWindow {
         }
         let content = self.text().to_string();
         let weak = Rc::downgrade(self);
+        let format = self.format.clone();
+        glib::spawn_future_local(async move {
+            let (content, bytes) = gio::spawn_blocking(move || {
+                let bytes = format.encode(&content);
+                (content, bytes)
+            })
+            .await
+            .expect("encoding a note should not panic");
+            if let Some(document) = weak.upgrade() {
+                match bytes {
+                    Ok(bytes) => document.write_note(content, bytes),
+                    Err(error) => {
+                        document.saving.set(false);
+                        document.notify(&format!("Could not save note. {error}"));
+                    }
+                }
+            }
+        });
+    }
+
+    fn write_note(self: &Rc<Self>, content: String, bytes: Vec<u8>) {
+        let weak = Rc::downgrade(self);
         self.file.replace_contents_async(
-            content.clone().into_bytes(),
+            bytes,
             self.etag.borrow().as_deref(),
             true,
             gio::FileCreateFlags::NONE,
@@ -514,33 +521,31 @@ impl DocumentWindow {
         );
     }
 
-    fn confirm_close(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
+    fn confirm_close(&self, discard: impl FnOnce() + 'static) {
         chrome::prompt(
             &self.root,
             "Discard unsaved changes?",
             "Your edits have not been saved to the file.",
-            Some(("Discard changes", move || {
-                if let Some(document) = weak.upgrade() {
-                    document.window.destroy();
-                }
-            })),
+            Some(("Discard changes", discard)),
         );
     }
 }
 
 fn text_view(editable: bool) -> gtk::TextView {
-    let view = gtk::TextView::builder()
-        .editable(editable)
-        .cursor_visible(editable)
-        .monospace(editable)
-        .left_margin(44)
-        .right_margin(44)
-        .top_margin(26)
-        .bottom_margin(65)
-        .pixels_inside_wrap(5)
-        .wrap_mode(gtk::WrapMode::WordChar)
-        .build();
+    let view = if editable {
+        gtk::TextView::new()
+    } else {
+        decorations::ReaderView::new()
+    };
+    view.set_editable(editable);
+    view.set_cursor_visible(editable);
+    view.set_monospace(editable);
+    view.set_left_margin(44);
+    view.set_right_margin(44);
+    view.set_top_margin(26);
+    view.set_bottom_margin(65);
+    view.set_pixels_inside_wrap(5);
+    view.set_wrap_mode(gtk::WrapMode::WordChar);
     view.add_css_class(if editable {
         "document-source"
     } else {
@@ -561,15 +566,36 @@ fn engine_path() -> Option<PathBuf> {
 }
 
 fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
-    gtk::ScrolledWindow::builder()
+    let pane = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(view)
-        .build()
+        .build();
+    let input = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    input.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let adjustment = pane.vadjustment();
+    input.connect_scroll(move |controller, _, dy| {
+        let speed = fonts::ReadingFont::get().map_or(1.25, |font| font.touchpad_speed());
+        if controller.unit() == gdk::ScrollUnit::Surface && speed != 1.0 {
+            adjustment.set_value(adjustment.value() + dy * speed);
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    view.add_controller(input);
+    pane
 }
 
-fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<GraphicRange>) {
+fn preview_buffer(
+    blocks: &[smd_document::Block],
+) -> (
+    gtk::TextBuffer,
+    Vec<GraphicRange>,
+    Vec<decorations::Decoration>,
+) {
+    use decorations::{Decoration, Kind};
     let buffer = gtk::TextBuffer::new(None);
     let table = buffer.tag_table();
     let bold = gtk::TextTag::builder().weight(700).build();
@@ -580,6 +606,13 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<Graph
         .underline(pango::Underline::Single)
         .build();
     let paragraph = gtk::TextTag::builder().pixels_below_lines(12).build();
+    let quote = gtk::TextTag::builder()
+        .accumulative_margin(true)
+        .left_margin(24)
+        .right_margin(24)
+        .build();
+    let quote_start = gtk::TextTag::builder().pixels_above_lines(13).build();
+    let quote_end = gtk::TextTag::builder().pixels_below_lines(13).build();
     let display_math = gtk::TextTag::builder()
         .name("display-graphic")
         .justification(gtk::Justification::Center)
@@ -593,6 +626,9 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<Graph
         &code,
         &link,
         &paragraph,
+        &quote,
+        &quote_start,
+        &quote_end,
         &display_math,
     ] {
         table.add(tag);
@@ -612,9 +648,16 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<Graph
     let mut text = String::new();
     let mut ranges = Vec::new();
     let mut graphics = Vec::new();
+    let mut decorations = Vec::new();
+    let mut active_callout = None;
+    let mut callout_titles = Vec::new();
     let mut offset = 0_i32;
     for block in blocks {
         let start = offset;
+        let start_byte = text.len();
+        if let Some(kind) = block.callout_start.as_deref() {
+            active_callout = Some((start, decorations::callout_color(kind)));
+        }
         let svg = block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("svg");
         let mermaid =
             block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("mermaid");
@@ -639,55 +682,70 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<Graph
             text.push('\n');
             offset += 1;
             ranges.push((&display_math, start, offset));
-            continue;
-        }
-        if block.kind == BlockKind::Rule {
-            text.push_str("────────");
-            offset += 8;
-        }
-        for run in &block.runs {
-            let display = run.kind == RunKind::DisplayMath;
-            if display && !text.ends_with('\n') {
-                text.push('\n');
-                offset += 1;
-            }
-            let start = offset;
-            if run.kind == RunKind::Image && run.text.is_empty() {
-                text.push_str("[Image]");
-                offset += 7;
-            } else {
-                text.push_str(&run.text);
-                offset += run.text.chars().count() as i32;
-            }
-            if matches!(run.kind, RunKind::Math | RunKind::DisplayMath) && run.text.len() <= 8192 {
-                graphics.push(GraphicRange {
-                    start,
-                    end: offset,
-                    content: Graphic::Formula(MathSnippet {
-                        tex: run.text.clone(),
-                        display,
-                    }),
-                });
-            }
-            if display {
-                text.push('\n');
-                offset += 1;
-                ranges.push((&display_math, start, offset));
-            }
-            if run.marks & BOLD != 0 {
-                ranges.push((&bold, start, offset));
-            }
-            if run.marks & ITALIC != 0 {
-                ranges.push((&italic, start, offset));
-            }
-            if run.marks & STRIKE != 0 {
-                ranges.push((&strike, start, offset));
-            }
-            if run.kind != RunKind::Text && run.kind != RunKind::Image {
-                ranges.push((&code, start, offset));
-            }
-            if run.kind == RunKind::Text && run.target.is_some() {
-                ranges.push((&link, start, offset));
+        } else if block.kind == BlockKind::Rule {
+            text.push('\u{200b}');
+            offset += 1;
+            decorations.push(Decoration {
+                start,
+                end: start,
+                kind: Kind::Rule,
+            });
+        } else {
+            for run in &block.runs {
+                let display = matches!(run.kind, RunKind::DisplayMath | RunKind::Image);
+                if display && !text.ends_with('\n') {
+                    text.push('\n');
+                    offset += 1;
+                }
+                let start = offset;
+                if run.kind == RunKind::Image && run.text.is_empty() {
+                    text.push_str("[Image]");
+                    offset += 7;
+                } else {
+                    text.push_str(&run.text);
+                    offset += run.text.chars().count() as i32;
+                }
+                if matches!(run.kind, RunKind::Math | RunKind::DisplayMath)
+                    && run.text.len() <= 8192
+                {
+                    graphics.push(GraphicRange {
+                        start,
+                        end: offset,
+                        content: Graphic::Formula(MathSnippet {
+                            tex: run.text.clone(),
+                            display,
+                        }),
+                    });
+                }
+                if run.kind == RunKind::Image {
+                    if let Some(target) = run.target.as_ref() {
+                        graphics.push(GraphicRange {
+                            start,
+                            end: offset,
+                            content: Graphic::Picture(target.clone(), run.text.clone()),
+                        });
+                    }
+                }
+                if display {
+                    text.push('\n');
+                    offset += 1;
+                    ranges.push((&display_math, start, offset));
+                }
+                if run.marks & BOLD != 0 {
+                    ranges.push((&bold, start, offset));
+                }
+                if run.marks & ITALIC != 0 {
+                    ranges.push((&italic, start, offset));
+                }
+                if run.marks & STRIKE != 0 {
+                    ranges.push((&strike, start, offset));
+                }
+                if run.kind != RunKind::Text && run.kind != RunKind::Image {
+                    ranges.push((&code, start, offset));
+                }
+                if run.kind == RunKind::Text && run.target.is_some() {
+                    ranges.push((&link, start, offset));
+                }
             }
         }
         if !text.ends_with('\n') {
@@ -700,6 +758,31 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<Graph
             &paragraph
         };
         ranges.push((tag, start, offset));
+        if block.quote_depth > 0 {
+            ranges.push((&quote, start, offset));
+        }
+        if let Some((begin, accent)) = active_callout {
+            if begin == start {
+                ranges.push((&quote_start, start, offset));
+                let end = start
+                    + text[start_byte..]
+                        .split('\n')
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .count() as i32;
+                callout_titles.push((start, end, accent));
+            }
+            if block.callout_end {
+                ranges.push((&quote_end, start, offset));
+                decorations.push(Decoration {
+                    start: begin,
+                    end: offset.saturating_sub(1),
+                    kind: Kind::Callout(accent),
+                });
+                active_callout = None;
+            }
+        }
     }
     buffer.set_text(&text);
     for (tag, start, end) in ranges {
@@ -709,7 +792,20 @@ fn preview_buffer(blocks: &[smd_document::Block]) -> (gtk::TextBuffer, Vec<Graph
             &buffer.iter_at_offset(end),
         );
     }
-    (buffer, graphics)
+    for (start, end, color) in callout_titles {
+        let tag = gtk::TextTag::builder()
+            .weight(760)
+            .foreground_rgba(&color)
+            .build();
+        table.add(&tag);
+        buffer.apply_tag(
+            &tag,
+            &buffer.iter_at_offset(start),
+            &buffer.iter_at_offset(end),
+        );
+    }
+    decorations.sort_by_key(|band| band.start);
+    (buffer, graphics, decorations)
 }
 
 fn show_error(app: &gtk::Application, title: &str, detail: &str) {
@@ -737,19 +833,18 @@ fn show_error(app: &gtk::Application, title: &str, detail: &str) {
     });
 }
 
-fn choose_file(app: &gtk::Application, parent: &impl IsA<gtk::Window>) {
+fn pick_note(parent: &impl IsA<gtk::Window>, open: impl FnOnce(gio::File) + 'static) {
     let chooser = gtk::FileDialog::builder()
         .title("Open note")
         .modal(true)
         .accept_label("Open")
         .build();
-    let app = app.clone();
     chooser.open(
         Some(parent.as_ref()),
         gio::Cancellable::NONE,
         move |result| {
             if let Ok(file) = result {
-                DocumentWindow::show(&app, &file);
+                open(file);
             }
         },
     );
@@ -773,7 +868,7 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
         &choose,
         Some(workspace::Location::new(folder)),
         move |file, location| {
-            DocumentWindow::show_in_workspace(&app, &file, Some(location));
+            tabs::open(&app, &file, Some(location));
         },
     ));
     let root = gtk::Overlay::new();
@@ -787,14 +882,15 @@ fn main() -> glib::ExitCode {
         .application_id("dev.supermd.LinuxPreview")
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
-    app.set_accels_for_action("win.save", &["<Control>s"]);
-    app.set_accels_for_action("win.find", &["<Control>f"]);
+    app.set_accels_for_action("note.save", &["<Control>s"]);
+    app.set_accels_for_action("note.find", &["<Control>f"]);
     app.set_accels_for_action("win.study", &["F11"]);
     app.connect_startup(|_| {
         let provider = gtk::CssProvider::new();
         provider.load_from_data(include_str!("style.css"));
         if let Some(display) = gdk::Display::default() {
             chrome::load_icons(&display);
+            fonts::register_bundled();
             gtk::style_context_add_provider_for_display(
                 &display,
                 &provider,
@@ -809,7 +905,7 @@ fn main() -> glib::ExitCode {
             {
                 show_folder(app, file.clone());
             } else {
-                DocumentWindow::show(app, file);
+                tabs::open(app, file, None);
             }
         }
     });
@@ -828,7 +924,8 @@ fn main() -> glib::ExitCode {
         let weak = window.downgrade();
         button.connect_clicked(move |_| {
             if let Some(window) = weak.upgrade() {
-                choose_file(&open_app, &window);
+                let app = open_app.clone();
+                pick_note(&window, move |file| tabs::open(&app, &file, None));
             }
         });
         let folder = gtk::Button::with_label("Open folder");

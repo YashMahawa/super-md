@@ -11,6 +11,7 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 smd-document = { path = "document", features = ["mermaid"] }
+smd-portable = { path = "portable" }
 anyhow = "1"
 base64 = "0.22"
 flate2 = "1"

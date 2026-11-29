@@ -68,6 +68,10 @@ pub struct Block {
     pub list_depth: u8,
     pub language: String,
     pub runs: Vec<Run>,
+    #[serde(skip)]
+    pub callout_start: Option<String>,
+    #[serde(skip)]
+    pub callout_end: bool,
 }
 
 #[derive(Default)]
@@ -238,13 +242,49 @@ fn markdown_options() -> Options {
 }
 
 pub fn presentation(source: &str) -> Vec<Block> {
+    parse_presentation(source, false)
+}
+
+pub fn rich_presentation(source: &str) -> Vec<Block> {
+    parse_presentation(source, true)
+}
+
+fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
     let mut reader = Reader::default();
     let mut metadata = false;
-    for event in Parser::new_ext(source, markdown_options()) {
+    let mut open_callout: Option<(usize, String, bool)> = None;
+    for (event, span) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
         match event {
             Event::Start(Tag::MetadataBlock(_)) => metadata = true,
             Event::End(TagEnd::MetadataBlock(_)) => metadata = false,
             _ if metadata => {}
+            Event::Start(tag @ Tag::BlockQuote(_)) if callouts && reader.quote_depth == 0 => {
+                reader.start(tag);
+                open_callout =
+                    callout_kind(&source[span]).map(|kind| (reader.output.len(), kind, true));
+            }
+            Event::End(TagEnd::BlockQuote(_))
+                if open_callout.is_some() && reader.quote_depth == 1 =>
+            {
+                reader.end(TagEnd::BlockQuote(None));
+                let (start, kind, _) = open_callout.take().unwrap();
+                if let Some(block) = reader.output.get_mut(start) {
+                    if let Some(run) = block.runs.first_mut() {
+                        if let Some((_, title)) = run.text.split_once(']') {
+                            let title = title.strip_prefix(['+', '-']).unwrap_or(title);
+                            let title = title.trim_start_matches([' ', '\t']);
+                            run.text = if title.is_empty() || title.starts_with('\n') {
+                                let heading = kind[..1].to_ascii_uppercase() + &kind[1..];
+                                heading + title
+                            } else {
+                                title.into()
+                            };
+                            block.callout_start = Some(kind);
+                            reader.output.last_mut().unwrap().callout_end = true;
+                        }
+                    }
+                }
+            }
             Event::Start(tag) => reader.start(tag),
             Event::End(tag) => reader.end(tag),
             Event::Text(text) => {
@@ -258,7 +298,12 @@ pub fn presentation(source: &str) -> Vec<Block> {
             Event::Code(text) => reader.push(&text, RunKind::Code, None),
             Event::InlineMath(text) => reader.push(&text, RunKind::Math, None),
             Event::DisplayMath(text) => reader.push(&text, RunKind::DisplayMath, None),
-            Event::SoftBreak => reader.push(" ", RunKind::Text, None),
+            Event::SoftBreak => {
+                let heading = open_callout.as_mut().is_some_and(|(start, _, first)| {
+                    *start == reader.output.len() && std::mem::replace(first, false)
+                });
+                reader.push(if heading { "\n" } else { " " }, RunKind::Text, None);
+            }
             Event::HardBreak => reader.push("\n", RunKind::Text, None),
             Event::Html(text) | Event::InlineHtml(text)
                 if !text.trim_start().starts_with("<!--") =>
@@ -281,6 +326,22 @@ pub fn presentation(source: &str) -> Vec<Block> {
     }
     reader.flush();
     reader.output
+}
+
+fn callout_kind(source: &str) -> Option<String> {
+    let line = source
+        .lines()
+        .next()?
+        .trim_start()
+        .strip_prefix('>')?
+        .trim_start();
+    let (kind, _) = line.strip_prefix("[!")?.split_once(']')?;
+    (!kind.is_empty()
+        && kind.len() <= 24
+        && kind
+            .bytes()
+            .all(|byte| byte.is_ascii_alphabetic() || byte == b'-'))
+    .then(|| kind.to_ascii_lowercase())
 }
 
 #[cfg(test)]

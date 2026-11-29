@@ -34,7 +34,7 @@ mod imp {
             let width = widget.width() as f32;
             let height = widget.height() as f32;
             let (w, h) = widget.image_size();
-            let (x, y) = widget.clamp_pan(self.pan.get());
+            let (x, y) = self.pan.get();
             snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, width, height));
             snapshot.translate(&graphene::Point::new(
                 (width - w) / 2.0 + x,
@@ -78,21 +78,28 @@ impl Canvas {
         (height * aspect, height)
     }
 
-    fn clamp_pan(&self, (x, y): (f32, f32)) -> (f32, f32) {
-        let (width, height) = self.image_size();
-        let x_limit = ((width - self.width() as f32) / 2.0).max(0.0);
-        let y_limit = ((height - self.height() as f32) / 2.0).max(0.0);
-        (x.clamp(-x_limit, x_limit), y.clamp(-y_limit, y_limit))
-    }
-
-    fn set_zoom(&self, value: f64) {
+    fn zoom_at(&self, value: f64, focal: (f32, f32)) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        self.imp().zoom.set(value.clamp(0.5, 3.0));
-        self.imp().pan.set(self.clamp_pan(self.imp().pan.get()));
+        let value = value.clamp(0.25, 8.0);
+        let ratio = (value / self.imp().zoom.replace(value)) as f32;
+        let (x, y) = self.imp().pan.get();
+        let dx = focal.0 - self.width() as f32 / 2.0;
+        let dy = focal.1 - self.height() as f32 / 2.0;
+        self.imp()
+            .pan
+            .set((dx - (dx - x) * ratio, dy - (dy - y) * ratio));
         self.queue_draw();
     }
 
-    fn prepare_zoom_texture(&self, svg: &str) {
+    fn fit_animation(&self, value: f64, pan: (f32, f32), progress: f64) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().zoom.set(value.clamp(0.25, 8.0));
+        let left = (1.0 - progress) as f32;
+        self.imp().pan.set((pan.0 * left, pan.1 * left));
+        self.queue_draw();
+    }
+
+    fn prepare_zoom_texture(&self, source: &crate::assets::Image) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let (width, height) = self.image_size();
         let pixel_ratio = self.scale_factor() as f32;
@@ -107,17 +114,11 @@ impl Canvas {
             return;
         }
         self.imp().rendering_width.set(width);
-        let source = svg.to_owned();
+        let source = source.clone();
         let weak = self.downgrade();
         glib::MainContext::default().spawn_local(async move {
             let rendered = gtk::gio::spawn_blocking(move || {
-                crate::graphics::raster_texture(
-                    &source,
-                    f64::from(width),
-                    f64::from(height),
-                    true,
-                    20 * 1024 * 1024,
-                )
+                source.texture(f64::from(width), f64::from(height), 20 * 1024 * 1024)
             })
             .await;
             if let Some(canvas) = weak.upgrade() {
@@ -138,20 +139,25 @@ impl Canvas {
     }
 }
 
-pub(super) fn present(root: &gtk::Overlay, image: gdk::Paintable, svg: Rc<str>) {
+pub(super) fn present(
+    root: &gtk::Overlay,
+    image: gdk::Paintable,
+    source: crate::assets::Image,
+    title: &str,
+) {
     use gtk::subclass::prelude::ObjectSubclassIsExt;
     let canvas = Canvas::new(image);
     canvas.add_css_class("diagram-canvas");
     canvas.set_cursor_from_name(Some("grab"));
-    let source = svg.clone();
+    let initial = source.clone();
     canvas.add_tick_callback(move |canvas, _| {
         if canvas.width() < 40 || canvas.height() < 40 {
             return glib::ControlFlow::Continue;
         }
-        canvas.prepare_zoom_texture(&source);
+        canvas.prepare_zoom_texture(&initial);
         glib::ControlFlow::Break
     });
-    let zoom = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.5, 3.0, 0.05);
+    let zoom = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.25, 8.0, 0.01);
     zoom.set_value(1.0);
     zoom.set_hexpand(true);
     zoom.update_property(&[gtk::accessible::Property::Label("Diagram zoom")]);
@@ -173,23 +179,57 @@ pub(super) fn present(root: &gtk::Overlay, image: gdk::Paintable, svg: Rc<str>) 
         controls.append(&button);
     }
     zoom.add_css_class("diagram-zoom");
+    zoom.add_css_class("expressive-slider");
     controls.append(&zoom);
     controls.append(&amount);
     controls.append(&fit);
-    let scale = zoom.clone();
-    fit.connect_clicked(move |_| scale.set_value(1.0));
+    let focal = Rc::new(Cell::new(None));
+    let fitting = Rc::new(Cell::new(false));
+    let request_fit = {
+        let scale = zoom.clone();
+        let fitting = fitting.clone();
+        let surface = canvas.downgrade();
+        move || {
+            if scale.value() == 1.0 {
+                if let Some(canvas) = surface.upgrade() {
+                    canvas.fit_animation(1.0, (0.0, 0.0), 1.0);
+                }
+            } else {
+                fitting.set(true);
+                scale.set_value(1.0);
+            }
+        }
+    };
+    let reset = request_fit.clone();
+    fit.connect_clicked(move |_| reset());
     let click = gtk::GestureClick::new();
-    let scale = zoom.clone();
     click.connect_pressed(move |_, count, _, _| {
         if count == 2 {
-            scale.set_value(1.0);
+            request_fit();
         }
     });
     canvas.add_controller(click);
+    let pointer = Rc::new(Cell::new(None));
+    let motion = gtk::EventControllerMotion::new();
+    let position = pointer.clone();
+    motion.connect_motion(move |_, x, y| position.set(Some((x as f32, y as f32))));
+    let position = pointer.clone();
+    motion.connect_enter(move |_, x, y| position.set(Some((x as f32, y as f32))));
+    canvas.add_controller(motion);
     let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     let scale = zoom.clone();
-    scroll.connect_scroll(move |_, _, dy| {
-        scale.set_value(scale.value() * (-dy * 0.12).exp());
+    let focus = focal.clone();
+    scroll.connect_scroll(move |controller, _, dy| {
+        let multiplier = if controller.unit() == gdk::ScrollUnit::Surface {
+            0.006
+        } else {
+            0.15
+        };
+        let value = (scale.value() * (-dy * multiplier).exp()).clamp(0.25, 8.0);
+        if value != scale.value() {
+            focus.set(pointer.get());
+            scale.set_value(value);
+        }
         glib::Propagation::Stop
     });
     canvas.add_controller(scroll);
@@ -200,17 +240,14 @@ pub(super) fn present(root: &gtk::Overlay, image: gdk::Paintable, svg: Rc<str>) 
     let surface = canvas.downgrade();
     drag.connect_drag_begin(move |_, _, _| {
         if let Some(canvas) = surface.upgrade() {
-            start.set(canvas.clamp_pan(canvas.imp().pan.get()));
+            start.set(canvas.imp().pan.get());
         }
     });
     let surface = canvas.downgrade();
     drag.connect_drag_update(move |_, dx, dy| {
         if let Some(canvas) = surface.upgrade() {
             let (x, y) = anchor.get();
-            canvas
-                .imp()
-                .pan
-                .set(canvas.clamp_pan((x + dx as f32, y + dy as f32)));
+            canvas.imp().pan.set((x + dx as f32, y + dy as f32));
             canvas.queue_draw();
         }
     });
@@ -222,8 +259,17 @@ pub(super) fn present(root: &gtk::Overlay, image: gdk::Paintable, svg: Rc<str>) 
     let scale = zoom.clone();
     pinch.connect_begin(move |_, _| initial_zoom.set(scale.value()));
     let scale = zoom.clone();
-    pinch.connect_scale_changed(move |_, gesture_scale| {
-        scale.set_value(zoom_at_touch.get() * gesture_scale)
+    let focus = focal.clone();
+    pinch.connect_scale_changed(move |gesture, gesture_scale| {
+        let value = (zoom_at_touch.get() * gesture_scale).clamp(0.25, 8.0);
+        if value != scale.value() {
+            focus.set(
+                gesture
+                    .bounding_box_center()
+                    .map(|(x, y)| (x as f32, y as f32)),
+            );
+            scale.set_value(value);
+        }
     });
     canvas.add_controller(pinch);
 
@@ -238,21 +284,32 @@ pub(super) fn present(root: &gtk::Overlay, image: gdk::Paintable, svg: Rc<str>) 
         if let Some(animation) = running.take() {
             animation.remove();
         }
+        let point = focal
+            .take()
+            .unwrap_or((canvas.width() as f32 * 0.5, canvas.height() as f32 * 0.5));
+        let from = canvas.imp().zoom.get();
+        let from_pan = canvas.imp().pan.get();
+        let reset = fitting.replace(false);
         let weak = canvas.downgrade();
         let rendered = canvas.downgrade();
-        let svg = svg.clone();
+        let source = source.clone();
         let animation = crate::motion::spring(
             &canvas,
-            canvas.imp().zoom.get(),
-            value,
-            move |value| {
+            0.0,
+            1.0,
+            move |progress| {
                 if let Some(canvas) = weak.upgrade() {
-                    canvas.set_zoom(value);
+                    let current = from + (value - from) * progress;
+                    if reset {
+                        canvas.fit_animation(current, from_pan, progress);
+                    } else {
+                        canvas.zoom_at(current, point);
+                    }
                 }
             },
             move || {
                 if let Some(canvas) = rendered.upgrade() {
-                    canvas.prepare_zoom_texture(&svg);
+                    canvas.prepare_zoom_texture(&source);
                 }
             },
         );
@@ -262,11 +319,5 @@ pub(super) fn present(root: &gtk::Overlay, image: gdk::Paintable, svg: Rc<str>) 
     let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
     layout.append(&canvas);
     layout.append(&controls);
-    crate::chrome::dialog(
-        root,
-        "Diagram",
-        &layout,
-        crate::chrome::DialogSize::Full,
-        || {},
-    );
+    crate::chrome::dialog(root, title, &layout, crate::chrome::DialogSize::Full, || {});
 }

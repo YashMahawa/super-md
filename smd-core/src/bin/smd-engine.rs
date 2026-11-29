@@ -8,30 +8,15 @@ use std::{collections::HashMap, io::{self, Read, Write}, path::{Path, PathBuf}};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExportRequest { content: String, #[serde(default)] assets: HashMap<String, String>, #[serde(default)] options: PdfOptions }
-#[derive(Deserialize)]
-struct FormatMarker { format: Option<String> }
-
 fn read_note(path: &Path) -> Result<(String, Option<PortableDocument>)> {
     if std::fs::metadata(path)?.len() > portable::MAX_FILE as u64 { bail!("Note exceeds 120 MB"); }
     let mut raw = Vec::new();
     std::fs::File::open(path)?.take(portable::MAX_FILE as u64 + 1).read_to_end(&mut raw)?;
-    if raw.len() > portable::MAX_FILE { bail!("Note exceeds 120 MB"); }
-    if raw.starts_with(&[0x1f, 0x8b]) {
-        let note = PortableDocument::decode_bytes(&raw)?;
-        return Ok((note.markdown.clone(), Some(note)));
+    let extension = path.extension().and_then(|suffix| suffix.to_str()).unwrap_or("");
+    match portable::Note::decode(raw, extension)? {
+        portable::Note::Markdown { text, .. } => Ok((text, None)),
+        portable::Note::Portable { document, .. } => Ok((document.markdown.clone(), Some(document))),
     }
-    let mut content = String::from_utf8(raw)?;
-    if content.starts_with('\u{feff}') { content.drain(..3); }
-    // Content, not extension, distinguishes old text SMD from portable SMD.
-    let extension = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
-    // Ignore other JSON fields during probing: do not allocate a second copy
-    // of every asset just to recognize a provider-renamed envelope.
-    let portable = content.trim_start().starts_with('{') && (
-        serde_json::from_str::<FormatMarker>(&content).ok().is_some_and(|header| matches!(header.format.as_deref(), Some("supermd-smd" | "supermd-fmd")))
-        || matches!(extension.as_str(), "smd" | "fmd") && content.contains("\"format\"")
-    );
-    if portable { let note = PortableDocument::decode(&content)?; Ok((note.markdown.clone(), Some(note))) }
-    else { Ok((content, None)) }
 }
 fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
