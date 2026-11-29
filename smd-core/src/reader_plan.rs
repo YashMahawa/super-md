@@ -194,7 +194,7 @@ pub fn formula_images(snippets: &[MathSnippet]) -> Result<Vec<FormulaImage>> {
         })
         .collect::<Result<Vec<_>>>()?;
     let document = format!(
-        "#import \"/mitex/standard.typ\": scope as mitex-scope\n#let smd-math-scope = mitex-scope + (sect: sym.inter,)\n#set page(width: auto, height: auto, margin: 0pt, fill: none)\n#set text(size: 18pt)\n{}",
+        "#import \"/mitex/standard.typ\": scope as mitex-scope\n#let smd-math-scope = mitex-scope + (sect: sym.inter,)\n#set page(width: auto, height: auto, margin: (x: 0.5pt, y: 1pt), fill: none)\n#set text(size: 18pt, top-edge: \"bounds\", bottom-edge: \"bounds\")\n#show math.equation.where(block: false): set text(top-edge: \"bounds\", bottom-edge: \"bounds\")\n{}",
         expressions.join("\n#pagebreak()\n"),
     );
     let images: Vec<_> = crate::typesetter::math_svg_pages(document)?
@@ -231,14 +231,25 @@ mod tests {
 
     #[test]
     fn formula_images_have_visible_glyphs_and_a_transparent_background() {
-        let batch = [MathSnippet {
-            tex: "\\frac{a}{b}".into(),
-            display: false,
-        }];
+        let batch = [
+            MathSnippet {
+                tex: "\\frac{a}{b}".into(),
+                display: false,
+            },
+            MathSnippet {
+                tex: "\\frac{1 + \\frac{a}{b}}{1 + \\frac{c}{d}}".into(),
+                display: false,
+            },
+        ];
         let rendered = formula_images(&batch).unwrap();
-        assert_eq!(rendered.len(), 1);
+        assert_eq!(rendered.len(), 2);
         assert!(rendered[0].height > 0. && rendered[0].width > 0.);
-        assert!(rendered[0].svg.contains("#000000"));
-        assert!(!rendered[0].svg.contains("fill=\"#ffffff\""));
+        assert!(
+            rendered[1].height > 30.,
+            "the nested fraction needs its full ascent and descent"
+        );
+        assert!(rendered
+            .iter()
+            .all(|image| image.svg.contains("#000000") && !image.svg.contains("fill=\"#ffffff\"")));
     }
 }
