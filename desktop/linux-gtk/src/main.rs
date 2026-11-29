@@ -1,3 +1,4 @@
+mod appearance;
 mod assets;
 mod chrome;
 mod decorations;
@@ -1097,16 +1098,10 @@ fn main() -> glib::ExitCode {
         app.set_accels_for_action(action, accelerators);
     }
     app.connect_startup(|_| {
-        let provider = gtk::CssProvider::new();
-        provider.load_from_data(include_str!("style.css"));
         if let Some(display) = gdk::Display::default() {
             chrome::load_icons(&display);
             fonts::register_bundled();
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
+            appearance::Skin::install(&display);
         }
     });
     app.connect_open(|app, files, _| {

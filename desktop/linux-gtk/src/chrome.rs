@@ -227,6 +227,7 @@ pub(super) fn dialog(
         root.remove_overlay(&stage);
         if let Some(body) = root.child() {
             body.set_sensitive(true);
+            body.remove_css_class("modal-background");
         }
         if let Some(focus) = prior_focus.as_ref().and_then(glib::WeakRef::upgrade) {
             focus.grab_focus();
@@ -251,6 +252,9 @@ pub(super) fn dialog(
     stage.add_controller(key);
     if let Some(body) = root.child() {
         body.set_sensitive(false);
+        if !full {
+            body.add_css_class("modal-background");
+        }
     }
     root.add_overlay(&stage);
     close_button.grab_focus();

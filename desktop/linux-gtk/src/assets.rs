@@ -14,7 +14,65 @@ pub(super) enum Image {
     Local(PathBuf),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MediaMode {
+    Original,
+    Invert,
+    Auto,
+    Monochrome,
+    Contrast,
+}
+
+impl MediaMode {
+    pub(super) const CHOICES: [(&'static str, &'static str); 5] = [
+        ("Original", "original"),
+        ("Invert in dark themes", "invert"),
+        ("Auto adapt to theme", "auto"),
+        ("Theme monochrome", "monochrome"),
+        ("Separate from theme", "contrast"),
+    ];
+
+    pub(super) fn read(value: &str) -> Self {
+        match value {
+            "original" => Self::Original,
+            "invert" => Self::Invert,
+            "monochrome" => Self::Monochrome,
+            "contrast" => Self::Contrast,
+            _ => Self::Auto,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Look {
+    pub mode: MediaMode,
+    pub dark: bool,
+    pub paper: [u8; 3],
+    pub ink: [u8; 3],
+}
+
 impl Image {
+    pub(super) fn is_vector(&self) -> bool {
+        match self {
+            Self::Svg(_) => true,
+            Self::Embedded(data) => data.starts_with("data:image/svg+xml;"),
+            Self::Local(path) => path
+                .extension()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("svg")),
+        }
+    }
+
+    pub(super) fn themed(
+        &self,
+        width: f64,
+        height: f64,
+        budget: u32,
+        look: Look,
+    ) -> Option<gdk::Texture> {
+        self.texture(width, height, budget)
+            .map(|texture| look.apply(texture))
+    }
+
     pub(super) fn resolve(
         file: &gio::File,
         format: &crate::note::Format,
@@ -68,6 +126,82 @@ impl Image {
         )
         .ok()?;
         Some(gdk::Texture::for_pixbuf(&pixbuf))
+    }
+}
+
+impl Look {
+    fn apply(self, texture: gdk::Texture) -> gdk::Texture {
+        if self.mode == MediaMode::Original || self.mode == MediaMode::Invert && !self.dark {
+            return texture;
+        }
+        let mut downloader = gdk::TextureDownloader::new(&texture);
+        downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+        let (bytes, stride) = downloader.download_bytes();
+        let mut data = bytes.to_vec();
+        let lum = |pixel: &[u8]| {
+            (u32::from(pixel[0]) * 54 + u32::from(pixel[1]) * 183 + u32::from(pixel[2]) * 19) / 256
+        };
+        let (mut light, mut dark) = (0_usize, 0_usize);
+        for pixel in data
+            .chunks_exact(4)
+            .step_by(67)
+            .filter(|pixel| pixel[3] > 200)
+        {
+            let grayscale = lum(pixel);
+            light += usize::from(grayscale > 180);
+            dark += usize::from(grayscale < 76);
+        }
+        let source_is_dark_paper = dark > light * 4 && dark > data.len() / (4 * 67 * 2);
+        for pixel in data.chunks_exact_mut(4) {
+            if self.mode == MediaMode::Contrast {
+                for channel in 0..3 {
+                    let alpha = u32::from(pixel[3]);
+                    let backdrop = if self.dark { 235 } else { 246 };
+                    pixel[channel] = ((u32::from(pixel[channel]) * alpha
+                        + backdrop * (255 - alpha))
+                        / 255) as u8;
+                }
+                pixel[3] = 255;
+                continue;
+            }
+            if pixel[3] == 0 {
+                continue;
+            }
+            if self.mode == MediaMode::Invert {
+                for channel in &mut pixel[..3] {
+                    *channel = !*channel;
+                }
+                continue;
+            }
+            let range = pixel[..3].iter().max().unwrap() - pixel[..3].iter().min().unwrap();
+            let blend = if self.mode == MediaMode::Monochrome {
+                255
+            } else {
+                u32::from(34_u8.saturating_sub(range)) * 255 / 34
+            };
+            if blend == 0 {
+                continue;
+            }
+            let tone = if source_is_dark_paper {
+                lum(pixel)
+            } else {
+                255 - lum(pixel)
+            };
+            for (channel, value) in pixel[..3].iter_mut().enumerate() {
+                let tinted = (u32::from(self.ink[channel]) * tone
+                    + u32::from(self.paper[channel]) * (255 - tone))
+                    / 255;
+                *value = ((tinted * blend + u32::from(*value) * (255 - blend)) / 255) as u8;
+            }
+        }
+        gdk::MemoryTexture::new(
+            texture.width(),
+            texture.height(),
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(data),
+            stride,
+        )
+        .upcast()
     }
 }
 

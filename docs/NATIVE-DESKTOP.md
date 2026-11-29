@@ -51,6 +51,12 @@ Reading appearance lets you choose a system font, text size, width, vertical
 spacing, and touchpad scroll speed. Package `smd-core/fonts/Manrope.ttf` alongside
 the GTK binary for the same default reading font as the Qt edition.
 
+The Appearance pane offers light, dark, and black palettes, the bundled presets,
+and import for Super MD theme JSON files. GTK applies palette colors and reader,
+sidebar, and toolbar artwork. Images and diagrams have separate appearance
+settings that also apply in the diagram viewer. Settings blur the document and
+chrome behind the panel inside the application window.
+
 Three interleaved runs per toolkit at `594419be` on 2026-11-29 measured the launch-to-visible
 Read viewport and process-tree proportional memory 1.8 seconds after the first
 frame, in the same isolated Linux Wayland session:

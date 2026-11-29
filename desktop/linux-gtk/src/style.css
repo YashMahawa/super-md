@@ -58,7 +58,7 @@
   transition: background-color 140ms ease-out, border-radius 150ms ease-out;
 }
 .window-header button:active, .mode-switcher button:active { border-radius: 12px; }
-.tab-strip { background: #1f160e; padding: 4px 12px; border-bottom: 1px solid @smd_line; }
+.tab-strip { background: mix(@smd_background, @smd_surface, .45); padding: 4px 12px; border-bottom: 1px solid @smd_line; }
 .note-tab { border-radius: 18px; }
 .note-tab.selected, .note-tab:hover { background: @smd_surface_high; }
 .supermd-window .note-tab button, .supermd-window .tab-add {
@@ -113,14 +113,15 @@
   background: @smd_accent;
 }
 .document-source text selection {
-  color: @smd_text;
-  background: #765431;
+  color: @smd_on_accent;
+  background: @smd_accent;
 }
 .supermd-window paned > separator { background: @smd_line; }
 
 .modal-scrim { background: rgba(9, 6, 4, 0.58); }
+.modal-background { filter: blur(7px); }
 .modal-panel {
-  background: @smd_surface;
+  background: alpha(@smd_surface, .95);
   border: 1px solid @smd_line;
   border-radius: 27px;
   box-shadow: 0 16px 45px rgba(0, 0, 0, 0.42);

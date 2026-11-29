@@ -99,7 +99,7 @@ impl Canvas {
         self.queue_draw();
     }
 
-    fn prepare_zoom_texture(&self, source: &crate::assets::Image) {
+    fn prepare_zoom_texture(&self, source: &crate::assets::Image, look: crate::assets::Look) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let (width, height) = self.image_size();
         let pixel_ratio = self.scale_factor() as f32;
@@ -118,7 +118,7 @@ impl Canvas {
         let weak = self.downgrade();
         glib::MainContext::default().spawn_local(async move {
             let rendered = gtk::gio::spawn_blocking(move || {
-                source.texture(f64::from(width), f64::from(height), 20 * 1024 * 1024)
+                source.themed(f64::from(width), f64::from(height), 20 * 1024 * 1024, look)
             })
             .await;
             if let Some(canvas) = weak.upgrade() {
@@ -143,6 +143,7 @@ pub(super) fn present(
     root: &gtk::Overlay,
     image: gdk::Paintable,
     source: crate::assets::Image,
+    look: crate::assets::Look,
     title: &str,
 ) {
     use gtk::subclass::prelude::ObjectSubclassIsExt;
@@ -154,7 +155,7 @@ pub(super) fn present(
         if canvas.width() < 40 || canvas.height() < 40 {
             return glib::ControlFlow::Continue;
         }
-        canvas.prepare_zoom_texture(&initial);
+        canvas.prepare_zoom_texture(&initial, look);
         glib::ControlFlow::Break
     });
     let zoom = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.25, 8.0, 0.01);
@@ -309,7 +310,7 @@ pub(super) fn present(
             },
             move || {
                 if let Some(canvas) = rendered.upgrade() {
-                    canvas.prepare_zoom_texture(&source);
+                    canvas.prepare_zoom_texture(&source, look);
                 }
             },
         );

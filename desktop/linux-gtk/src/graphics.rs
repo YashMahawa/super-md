@@ -1,4 +1,9 @@
-use crate::{assets::Image, engine_path, formula_texture::FormulaTexture, note};
+use crate::{
+    assets::{Image, Look},
+    engine_path,
+    formula_texture::FormulaTexture,
+    note,
+};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use resvg::{tiny_skia, usvg};
@@ -36,6 +41,7 @@ const MAX_PICTURE_HEIGHT: f64 = 950.0;
 
 struct Picture {
     source: Image,
+    look: Look,
     title: String,
     position: gtk::TextMark,
     visual: FormulaTexture,
@@ -296,7 +302,7 @@ impl GraphicsPreview {
         });
     }
 
-    fn refill_pictures(&self, from: i32, to: i32) -> Vec<(Image, FormulaTexture)> {
+    fn refill_pictures(&self, from: i32, to: i32) -> Vec<(Image, Look, FormulaTexture)> {
         let diagrams = self.diagrams.borrow();
         let is_near = |picture: &Picture| {
             let pos = self.buffer.iter_at_mark(&picture.position).offset();
@@ -317,7 +323,7 @@ impl GraphicsPreview {
             .values()
             .filter(|picture| is_near(picture) && picture.visual.bitmap().is_none())
             .take(2)
-            .map(|picture| (picture.source.clone(), picture.visual.clone()))
+            .map(|picture| (picture.source.clone(), picture.look, picture.visual.clone()))
             .collect()
     }
 
@@ -337,7 +343,7 @@ impl GraphicsPreview {
     fn load_pictures(
         self: &Rc<Self>,
         items: Vec<PendingGraphic>,
-        reload: Vec<(Image, FormulaTexture)>,
+        reload: Vec<(Image, Look, FormulaTexture)>,
         view: &gtk::TextView,
         trace: bool,
     ) {
@@ -347,13 +353,13 @@ impl GraphicsPreview {
         let queued = Instant::now();
         let mut placements = Vec::with_capacity(items.len() + reload.len());
         let mut pictures = Vec::with_capacity(placements.capacity());
-        for (source, visual) in reload {
+        for (source, look, visual) in reload {
             let resolution = (
                 f64::from(visual.intrinsic_width()),
                 f64::from(visual.intrinsic_height()),
             );
             placements.push(PictureTarget::Restore(visual));
-            pictures.push((Some(source), String::new(), resolution));
+            pictures.push((Some((source, look)), String::new(), resolution));
         }
         for PendingGraphic {
             start,
@@ -379,6 +385,10 @@ impl GraphicsPreview {
                 Graphic::Formula(..) | Graphic::Table(_) => unreachable!(),
             };
             placements.push(PictureTarget::Fresh(start, end));
+            let source = source.map(|image| {
+                let look = crate::appearance::Skin::media_look(image.is_vector());
+                (image, look)
+            });
             pictures.push((
                 source,
                 title,
@@ -396,11 +406,11 @@ impl GraphicsPreview {
                 pictures
                     .into_iter()
                     .map(|(source, title, (width, height))| {
-                        let source = source?;
+                        let (source, look) = source?;
                         let start = Instant::now();
-                        let texture = source.texture(width, height, budget)?;
+                        let texture = source.themed(width, height, budget, look)?;
                         budget = budget.saturating_sub(texture_bytes(&texture));
-                        Some((texture, source, title, start.elapsed()))
+                        Some((texture, (source, look), title, start.elapsed()))
                     })
                     .collect::<Vec<_>>()
             })
@@ -423,7 +433,7 @@ impl GraphicsPreview {
                     match target {
                         PictureTarget::Fresh(start, end) => {
                             processed_fresh = true;
-                            if let Some((texture, source, title, elapsed)) = picture {
+                            if let Some((texture, (source, look), title, elapsed)) = picture {
                                 let visual = FormulaTexture::picture(texture);
                                 if let Some(at) = preview.insert(&start, &end, &visual, true, 0) {
                                     if trace {
@@ -442,6 +452,7 @@ impl GraphicsPreview {
                                         visual.clone().upcast(),
                                         Picture {
                                             source,
+                                            look,
                                             title,
                                             position,
                                             visual,
@@ -566,6 +577,7 @@ impl GraphicsPreview {
             root,
             bitmap.upcast(),
             picture.source.clone(),
+            picture.look,
             &picture.title,
         );
         true

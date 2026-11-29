@@ -103,6 +103,10 @@ impl ReadingFont {
         self.observers.borrow_mut().push(Rc::downgrade(document));
     }
 
+    pub(super) fn appearance_changed(&self) {
+        self.apply(true);
+    }
+
     fn apply(&self, resize_math: bool) {
         let font = self.current.borrow();
         let family = font
@@ -161,6 +165,7 @@ impl ReadingFont {
     }
 
     pub(super) fn present(self: &Rc<Self>, root: &gtk::Overlay, notify: impl Fn(&str) + 'static) {
+        let notify: Rc<dyn Fn(&str)> = Rc::new(notify);
         let current = self.current.borrow().clone();
         let family_dialog = gtk::FontDialog::builder()
             .title("Choose a reading font")
@@ -176,7 +181,6 @@ impl ReadingFont {
         reset.set_halign(gtk::Align::Start);
         reset.set_margin_top(10);
         let layout = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        layout.add_css_class("appearance-content");
         let font_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         font_row.add_css_class("appearance-row");
         font_row.append(
@@ -245,10 +249,42 @@ impl ReadingFont {
             draft.apply(false);
         });
         let saved = self.clone();
+        let pages = gtk::Stack::new();
+        pages.set_vhomogeneous(false);
+        pages.set_transition_type(gtk::StackTransitionType::Crossfade);
+        pages.add_named(
+            &crate::appearance::Skin::controls(root, notify.clone()),
+            Some("appearance"),
+        );
+        pages.add_named(&layout, Some("reading"));
+        let sections = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        sections.add_css_class("mode-switcher");
+        sections.set_halign(gtk::Align::Start);
+        let mut group: Option<gtk::ToggleButton> = None;
+        for (page, label) in [("appearance", "Appearance"), ("reading", "Reading")] {
+            let button = gtk::ToggleButton::with_label(label);
+            button.set_group(group.as_ref());
+            if group.is_none() {
+                group = Some(button.clone());
+            }
+            button.set_active(page == "reading");
+            let stack = pages.clone();
+            button.connect_toggled(move |button| {
+                if button.is_active() {
+                    stack.set_visible_child_name(page);
+                }
+            });
+            sections.append(&button);
+        }
+        pages.set_visible_child_name("reading");
+        let settings = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        settings.add_css_class("appearance-content");
+        settings.append(&sections);
+        settings.append(&pages);
         crate::chrome::dialog(
             root,
-            "Reading appearance",
-            &layout,
+            "Settings",
+            &settings,
             crate::chrome::DialogSize::Centered(495),
             move || {
                 if let Err(error) = saved.persist() {
