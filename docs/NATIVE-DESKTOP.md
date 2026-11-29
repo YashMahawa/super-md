@@ -42,6 +42,10 @@ compiler to export Mermaid as vector graphics. For LaTeX and PDF,
 place the Rust `smd-engine` binary next to `supermd-linux` or set
 `SUPERMD_ENGINE_PATH` to its absolute path. PDF export has controls for paper,
 font, margins, text and paragraph spacing, page numbers, and the light theme.
+The Export dialog also writes a compressed Portable SMD copy, Markdown with
+adjacent images, or a single Markdown ZIP. ZIP export includes supported
+Mermaid and SVG fences as linked vector images. Existing image files with
+different contents are preserved, and exports cannot overwrite the open note.
 
 Open a folder from the launcher or show the folder sidebar within a note.
 Use Ctrl+F to search the current document, F3 for the next match and Shift+F3

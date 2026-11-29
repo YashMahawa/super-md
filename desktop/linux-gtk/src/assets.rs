@@ -205,7 +205,7 @@ impl Look {
     }
 }
 
-fn read_image(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn read_image(path: &Path) -> Option<Vec<u8>> {
     let metadata = path.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > MAX_IMAGE as u64 {
         return None;

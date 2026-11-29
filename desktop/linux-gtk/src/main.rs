@@ -1,5 +1,6 @@
 mod appearance;
 mod assets;
+mod bundle;
 mod chrome;
 mod decorations;
 mod diagram_viewer;
@@ -428,7 +429,7 @@ impl DocumentWindow {
         let weak = Rc::downgrade(&document);
         export.connect_clicked(move |_| {
             if let Some(document) = weak.upgrade() {
-                document.choose_pdf();
+                document.choose_export();
             }
         });
         let target_window = Rc::downgrade(host);

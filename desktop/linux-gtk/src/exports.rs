@@ -1,4 +1,4 @@
-use crate::{chrome, engine_path, DocumentWindow};
+use crate::{bundle, chrome, engine_path, DocumentWindow};
 use gtk::prelude::*;
 use gtk::{gio, pango};
 use std::cell::Cell;
@@ -19,6 +19,30 @@ const PAPER: [(&str, &str); 11] = [
     ("Tabloid", "tabloid"),
     ("Executive", "executive"),
 ];
+
+#[derive(Clone, Copy)]
+enum Output {
+    Pdf,
+    Note(bundle::Export),
+}
+
+impl Output {
+    const OPTIONS: [(&'static str, Self); 4] = [
+        ("PDF", Self::Pdf),
+        ("Portable SMD", Self::Note(bundle::Export::Portable)),
+        ("Markdown", Self::Note(bundle::Export::Markdown)),
+        ("Markdown ZIP", Self::Note(bundle::Export::Archive)),
+    ];
+
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Note(bundle::Export::Portable) => "smd",
+            Self::Note(bundle::Export::Markdown) => "md",
+            Self::Note(bundle::Export::Archive) => "zip",
+        }
+    }
+}
 
 struct PdfControls {
     paper: gtk::DropDown,
@@ -162,14 +186,10 @@ fn save_options(options: &serde_json::Value) -> std::io::Result<()> {
 }
 
 impl DocumentWindow {
-    pub(super) fn choose_pdf(self: &Rc<Self>) {
+    pub(super) fn choose_export(self: &Rc<Self>) {
         if self.exporting.get() || self.export_dialog_open.get() {
             return;
         }
-        let Some(engine) = engine_path() else {
-            self.notify("The native PDF engine is unavailable.");
-            return;
-        };
         let options = std::fs::read(options_path())
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -184,7 +204,31 @@ impl DocumentWindow {
             .build();
         let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
         body.add_css_class("appearance-content");
+        let format = gtk::DropDown::from_strings(&Output::OPTIONS.map(|(name, _)| name));
+        add_field(&body, "Format", &format);
+        let description = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .visible(false)
+            .build();
+        body.append(&description);
         body.append(&scroll);
+        let pdf_controls = scroll.downgrade();
+        let note_format = description.downgrade();
+        format.connect_selected_notify(move |format| {
+            if let (Some(pdf), Some(description)) = (pdf_controls.upgrade(), note_format.upgrade())
+            {
+                let hint = match format.selected() {
+                    1 => "Editable Markdown and images in one .smd file.",
+                    2 => "Editable Markdown and an accompanying assets folder.",
+                    3 => "Markdown, images, and SVG diagrams in one archive.",
+                    _ => "",
+                };
+                description.set_text(hint);
+                description.set_visible(!hint.is_empty());
+                pdf.set_visible(hint.is_empty());
+            }
+        });
         let next = gtk::Button::with_label("Choose destination");
         next.add_css_class("pill");
         next.add_css_class("suggested-action");
@@ -193,7 +237,7 @@ impl DocumentWindow {
         self.export_dialog_open.set(true);
         let closed = chrome::dialog(
             &self.root,
-            "Export PDF",
+            "Export note",
             &body,
             chrome::DialogSize::Centered(625),
             move || {
@@ -205,46 +249,112 @@ impl DocumentWindow {
         let weak = Rc::downgrade(self);
         next.connect_clicked(move |_| {
             if let Some(document) = weak.upgrade() {
+                let (_, output) = Output::OPTIONS[format.selected().min(3) as usize];
                 let options = controls.options();
                 closed();
-                if let Err(error) = save_options(&options) {
-                    document.notify(&format!("Could not save PDF settings. {error}"));
+                if matches!(output, Output::Pdf) {
+                    if engine_path().is_none() {
+                        document.notify("The native PDF engine is unavailable.");
+                        return;
+                    }
+                    if let Err(error) = save_options(&options) {
+                        document.notify(&format!("Could not save PDF settings. {error}"));
+                    }
                 }
-                document.pick_pdf_output(&engine, options);
+                document.pick_export_destination(output, options);
             }
         });
     }
 
-    fn pick_pdf_output(self: &Rc<Self>, engine: &Path, options: serde_json::Value) {
+    fn pick_export_destination(self: &Rc<Self>, kind: Output, options: serde_json::Value) {
+        let extension = kind.extension();
+        let filter = gtk::FileFilter::new();
+        filter.add_suffix(extension);
         let dialog = gtk::FileDialog::builder()
-            .title("Export PDF")
+            .title("Export note")
             .modal(true)
             .accept_label("Export")
+            .default_filter(&filter)
             .build();
-        let name = self
-            .file
-            .basename()
-            .and_then(|path| {
-                path.file_stem()
-                    .map(|part| format!("{}.pdf", part.to_string_lossy()))
-            })
-            .unwrap_or_else(|| "Note.pdf".into());
+        let basename = self.file.basename().unwrap_or_default();
+        let stem = basename.file_stem().unwrap_or_else(|| OsStr::new("Note"));
+        let suffix = if basename
+            .extension()
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
+        {
+            " (export)"
+        } else {
+            ""
+        };
+        let name = format!("{}{suffix}.{extension}", stem.to_string_lossy());
         dialog.set_initial_name(Some(&name));
         if let Some(parent) = self.file.parent() {
             dialog.set_initial_folder(Some(&parent));
         }
         let weak = Rc::downgrade(self);
-        let engine = engine.to_owned();
         self.export_dialog_open.set(true);
         dialog.save(Some(&self.window), gio::Cancellable::NONE, move |result| {
             if let Some(document) = weak.upgrade() {
                 document.export_dialog_open.set(false);
                 if let Ok(file) = result {
-                    if let Some(output) = file.path() {
-                        document.export_pdf(&engine, &output, options);
-                    } else {
-                        document.notify("Choose a local folder for the PDF.");
+                    let Some(output) = file.path() else {
+                        document.notify("Choose a local folder for the export.");
+                        return;
+                    };
+                    if !output
+                        .extension()
+                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
+                    {
+                        document.notify(&format!("Choose a filename ending in .{extension}."));
+                        return;
                     }
+                    if document.file.equal(&file) {
+                        document.notify("Choose a different path to preserve the original note.");
+                        return;
+                    }
+                    match kind {
+                        Output::Pdf => {
+                            if let Some(engine) = engine_path() {
+                                document.export_pdf(&engine, &output, options);
+                            }
+                        }
+                        Output::Note(kind) => document.export_note(output, kind),
+                    }
+                }
+            }
+        });
+    }
+
+    fn export_note(self: &Rc<Self>, output: std::path::PathBuf, kind: bundle::Export) {
+        let Some(source) = self.file.path() else {
+            self.notify("Open the note from a local folder before exporting.");
+            return;
+        };
+        if self.exporting.replace(true) {
+            return;
+        }
+        let text = self.text().to_string();
+        let format = self.format.clone();
+        let name = output
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let dismiss = chrome::toast(&self.root, "Exporting note…", None::<(&str, fn())>);
+        let weak = Rc::downgrade(self);
+        gtk::glib::spawn_future_local(async move {
+            let result =
+                gio::spawn_blocking(move || bundle::write(&output, &source, text, format, kind))
+                    .await;
+            dismiss();
+            if let Some(document) = weak.upgrade() {
+                document.exporting.set(false);
+                match result {
+                    Ok(Ok(())) => document.notify(&format!("Exported {name}")),
+                    Ok(Err(error)) => {
+                        document.notify(&format!("Could not export the note. {error}"))
+                    }
+                    Err(_) => document.notify("Could not export the note."),
                 }
             }
         });
@@ -252,13 +362,6 @@ impl DocumentWindow {
 
     fn export_pdf(self: &Rc<Self>, engine: &Path, output: &Path, options: serde_json::Value) {
         let name = output.file_name().unwrap_or_default().to_string_lossy();
-        if !output
-            .extension()
-            .is_some_and(|suffix| suffix.eq_ignore_ascii_case("pdf"))
-        {
-            self.notify("Choose a filename ending in .pdf.");
-            return;
-        }
         if self.file.equal(&gio::File::for_path(output)) || self.exporting.get() {
             return;
         }
