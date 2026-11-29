@@ -391,6 +391,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "compiler"
+version = "0.0.0"
+source = "git+https://github.com/wevm/ondine.git?rev=51ba8db369fd8b355ba30fe517ce9e345c427a21#51ba8db369fd8b355ba30fe517ce9e345c427a21"
+
+[[package]]
 name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2516,7 +2521,9 @@ dependencies = [
 name = "smd-document"
 version = "0.6.34"
 dependencies = [
+ "compiler",
  "pulldown-cmark",
+ "roxmltree 0.21.1",
  "serde",
 ]
 

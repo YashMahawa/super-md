@@ -951,7 +951,9 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 name = "smd-document"
 version = "0.6.34"
 dependencies = [
+ "compiler",
  "pulldown-cmark",
+ "roxmltree 0.21.1",
  "serde",
 ]
 
@@ -968,11 +970,9 @@ dependencies = [
 name = "supermd-linux"
 version = "0.6.34"
 dependencies = [
- "compiler",
  "gtk4",
  "libadwaita",
  "resvg",
- "roxmltree 0.21.1",
  "serde_json",
  "smd-document",
 ]

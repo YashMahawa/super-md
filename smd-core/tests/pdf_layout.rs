@@ -579,7 +579,7 @@ fn html_images_with_angle_brackets_in_quoted_attributes_preserve_assets_and_widt
 }
 
 #[test]
-fn braced_python_and_mermaid_fences_match_standard_fence_highlighting_and_export_guards() {
+fn braced_python_and_mermaid_fences_export_natively() {
     let md = [
         "```{python, echo=false}",
         "def compute_wave(x):",
@@ -619,12 +619,18 @@ fn braced_python_and_mermaid_fences_match_standard_fence_highlighting_and_export
         "```{mermaid, fig-width=6}\ngraph TD; A-->B\n```",
         "~~~{mermaid echo=false}\ngraph TD; A-->B\n~~~",
     ] {
-        let err = source(mermaid_fence, &PdfOptions::default(), &HashMap::new()).unwrap_err().to_string();
+        let generated = source(mermaid_fence, &PdfOptions::default(), &HashMap::new()).unwrap();
         assert!(
-            err.contains("Export preparation did not render a mermaid block"),
-            "Headless export must guard braced Mermaid fence {mermaid_fence:?}, got: {err}"
+            generated.contains("ondine-flowchart") && generated.contains("#smd-image(bytes("),
+            "Headless export must draw a braced Mermaid fence {mermaid_fence:?} as a vector"
         );
     }
+    let pdf = export(
+        "Diagram below.\n\n```mermaid\nsequenceDiagram\nReader->>Export: Save PDF\n```\n",
+        &PdfOptions::default(),
+        &HashMap::new(),
+    ).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
 }
 
 #[test]

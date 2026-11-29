@@ -10,7 +10,7 @@ repository = "https://github.com/YashMahawa/super-md"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-smd-document = { path = "document" }
+smd-document = { path = "document", features = ["mermaid"] }
 anyhow = "1"
 base64 = "0.22"
 flate2 = "1"

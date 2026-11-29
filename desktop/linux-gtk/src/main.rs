@@ -1,7 +1,6 @@
 mod exports;
 mod graphics;
 mod live;
-mod mermaid;
 
 use adw::prelude::*;
 use graphics::{Graphic, GraphicRange, GraphicsPreview};

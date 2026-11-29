@@ -5,6 +5,11 @@ edition = "2021"
 license = "MIT"
 description = "Super MD document data for native readers and editors"
 
+[features]
+mermaid = ["dep:ondine", "dep:roxmltree"]
+
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
+ondine = { package = "compiler", git = "https://github.com/wevm/ondine.git", rev = "51ba8db369fd8b355ba30fe517ce9e345c427a21", optional = true }
+roxmltree = { version = "0.21", optional = true }

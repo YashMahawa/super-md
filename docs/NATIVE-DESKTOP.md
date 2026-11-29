@@ -24,8 +24,9 @@ Read and on the reading side of Split.
 The reader paints native LaTeX, fenced SVG, and Mermaid around the viewport.
 Double-click a diagram to inspect the vector drawing with the zoom slider.
 Mermaid uses the Rust Ondine compiler with an adaptive light/dark palette.
-Unsupported diagrams retain a placeholder. Clickable Mermaid nodes, embedded
-Mermaid images, and Mermaid PDF export still need support. For LaTeX and PDF,
+Unsupported diagrams retain a placeholder. Clickable Mermaid nodes and
+embedded Mermaid images still need support. The PDF engine uses the same
+compiler to export Mermaid as vector graphics. For LaTeX and PDF,
 place the Rust `smd-engine` binary next to `supermd-linux` or set
 `SUPERMD_ENGINE_PATH` to its absolute path.
 
@@ -36,9 +37,9 @@ after drawing the note was 66.7 MiB and 232.7 MiB respectively. This compares
 the two apps on plain Markdown Read. Rich rendering, Live editing, and workspace
 features still need parity before these figures apply to a replacement build.
 
-Five paired launches of the 218,516-byte `ECE.md` measured 810 ms to visible
-page content and 80.3 MiB of settled proportional memory in GTK. The installed
-Qt/WebEngine preview at `8291965b` measured 1,698 ms and 554.4 MiB. Memory
+Five interleaved launches of the 218,516-byte `ECE.md` measured 753 ms to visible
+page content and 107.6 MiB of settled proportional memory in GTK at `21f5285b`.
+The installed Qt/WebEngine preview at `8291965b` measured 1,696 ms and 584.2 MiB. Memory
 was sampled 1.8 seconds after visible content. This measures the first reading
 viewport. GTK still needs complete rendering and editing parity across the note.
 

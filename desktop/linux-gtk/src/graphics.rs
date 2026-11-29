@@ -159,7 +159,7 @@ impl GraphicsPreview {
                     let ink = view.style_context().color();
                     let light_text =
                         0.2126 * ink.red() + 0.7152 * ink.green() + 0.0722 * ink.blue() >= 0.5;
-                    (crate::mermaid::render(&source, light_text), 720)
+                    (smd_document::mermaid::render(&source, light_text), 720)
                 }
                 Graphic::Formula(_) => unreachable!(),
             };

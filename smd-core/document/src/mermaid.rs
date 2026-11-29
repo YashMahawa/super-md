@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) fn render(markdown: &str, dark: bool) -> Option<String> {
+pub fn render(markdown: &str, dark: bool) -> Option<String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()?
@@ -130,8 +130,6 @@ mod tests {
                 node.attributes()
                     .all(|attribute| !attribute.value().contains("var("))
             }));
-        let layout = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).unwrap();
-        assert!(!layout.root().children().is_empty());
     }
 
     #[test]

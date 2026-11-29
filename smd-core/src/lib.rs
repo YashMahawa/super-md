@@ -18,7 +18,7 @@ pub use smd_document::{presentation as document_presentation, Block as DocumentB
 pub use typesetter::{diagnostics, COMEMO_EVICT_MAX_AGE, CUSTOM_FONT_CACHE_MAX_BYTES, CUSTOM_FONT_CACHE_MAX_ENTRIES};
 pub(crate) use typesetter::{is_font_asset, validate_asset_path};
 use math_compatibility::compatible_math;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -1211,7 +1211,14 @@ impl<'a> Renderer<'a> {
                                 out.push_str(&step_grid::render(&code, self.assets)?);
                                 continue;
                             }
-                            if ["mermaid", "smd-chart"].contains(&lang.as_str()) { bail!("Export preparation did not render a {lang} block"); }
+                            if lang == "mermaid" {
+                                let svg = smd_document::mermaid::render(&code, false)
+                                    .context("Could not render the Mermaid diagram for PDF")?;
+                                let svg = diagram::validate_svg(&svg)?;
+                                out.push_str(&format!("\n#smd-image(bytes({}), format: \"svg\")\n\n", string(&svg)));
+                                continue;
+                            }
+                            if lang == "smd-chart" { bail!("Export preparation did not render a {lang} block"); }
                             let raw_svg_fence = (lang.is_empty() || ["xml", "html", "svg+xml", "image/svg+xml"].contains(&lang.as_str()))
                                 && diagram::looks_like_svg(&code);
                             if ["svg", "smd-tree", "smd-diagram"].contains(&lang.as_str()) || raw_svg_fence {

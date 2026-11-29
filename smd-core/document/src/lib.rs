@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 mod live;
 pub use live::{live_spans, LiveSpan, LiveStyle};
+#[cfg(feature = "mermaid")]
+pub mod mermaid;
 
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
