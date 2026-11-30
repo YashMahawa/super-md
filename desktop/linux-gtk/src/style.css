@@ -70,6 +70,14 @@
 .supermd-window .tab-close { min-width: 30px; padding: 0; }
 .tab-close image { -gtk-icon-size: 16px; }
 .supermd-window .note-tab button:hover, .supermd-window .tab-add:hover { background: @smd_line; }
+.supermd-window .tab-menu > contents {
+  padding: 6px;
+  border: 1px solid @smd_line;
+  border-radius: 19px;
+  background: @smd_surface;
+  box-shadow: 0 5px 18px rgba(0, 0, 0, .35);
+}
+.supermd-window .tab-menu button:focus-visible { outline-color: @smd_accent; }
 .supermd-window entry:focus-within { outline-color: @smd_accent; }
 .native-table { background: @smd_line; padding: 1px; }
 .live-table .table-edit {

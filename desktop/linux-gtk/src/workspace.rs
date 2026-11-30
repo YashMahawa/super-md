@@ -19,7 +19,6 @@ impl Location {
 }
 
 pub(super) fn sidebar(
-    window: &gtk::ApplicationWindow,
     choose: &gtk::Button,
     actions: &gio::SimpleActionGroup,
     current: Rc<RefCell<Option<Location>>>,
@@ -220,9 +219,8 @@ pub(super) fn sidebar(
     let location = current.clone();
     search.connect_activate(move |_, _| search_notes(location.borrow().clone()));
     actions.add_action(&search);
-    let parent = window.downgrade();
-    choose.connect_clicked(move |_| {
-        let Some(parent) = parent.upgrade() else {
+    choose.connect_clicked(move |button| {
+        let Some(parent) = button.root().and_downcast::<gtk::Window>() else {
             return;
         };
         let dialog = gtk::FileDialog::builder()

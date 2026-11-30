@@ -18,6 +18,7 @@ mod motion;
 mod note;
 mod outline;
 mod recent;
+mod tab_placement;
 mod table;
 mod tabs;
 mod workspace;
@@ -31,7 +32,7 @@ use gtk::{gdk, gio, glib, pango};
 use smd_document::{BlockKind, MathSnippet, RunKind, BOLD, ITALIC, STRIKE};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,8 +44,7 @@ enum Mode {
 }
 
 struct DocumentWindow {
-    window: gtk::ApplicationWindow,
-    root: gtk::Overlay,
+    owner: Rc<RefCell<Weak<tabs::Window>>>,
     file: gio::File,
     workspace_location: Rc<RefCell<Option<workspace::Location>>>,
     link_request: Cell<u64>,
@@ -115,10 +115,9 @@ impl DocumentWindow {
             .wide_handle(true)
             .position(500)
             .build();
-        let window = host.window.clone();
-        let root = host.root.clone();
+        let owner = Rc::new(RefCell::new(Rc::downgrade(host)));
         let note_actions = gio::SimpleActionGroup::new();
-        let header = chrome::header(&window, "");
+        let header = chrome::header("");
         let open = chrome::labeled_action("smd-file-symbolic", "Open note");
         let save = chrome::action_button("smd-save-symbolic", "Save note");
         let folders = gtk::ToggleButton::builder()
@@ -200,21 +199,20 @@ impl DocumentWindow {
             .hexpand(false)
             .visible(false)
             .build();
-        let target_window = Rc::downgrade(host);
+        let target_window = owner.clone();
         let search_window = target_window.clone();
         let workspace_location = Rc::new(RefCell::new(location));
         let folder_page = workspace::sidebar(
-            &window,
             &open_folder,
             &note_actions,
             workspace_location.clone(),
             move |file, location| {
-                if let Some(host) = target_window.upgrade() {
+                if let Some(host) = target_window.borrow().upgrade() {
                     host.add(&file, Some(location));
                 }
             },
             move |location| {
-                if let Some(host) = search_window.upgrade() {
+                if let Some(host) = search_window.borrow().upgrade() {
                     let target = Rc::downgrade(&host);
                     workspace_search::present(
                         &host.root,
@@ -260,9 +258,9 @@ impl DocumentWindow {
         );
         sidebar_panel.append(&switcher);
         sidebar_panel.append(&pages);
-        let target = Rc::downgrade(host);
+        let target = owner.clone();
         sidebar_panel.append(&recent::panel(move |file| {
-            if let Some(host) = target.upgrade() {
+            if let Some(host) = target.borrow().upgrade() {
                 host.add(&file, None);
             }
         }));
@@ -285,10 +283,10 @@ impl DocumentWindow {
             folder_toggle.set_active(true);
         });
         let target = sidebar.downgrade();
-        let target_window = Rc::downgrade(host);
+        let target_window = owner.clone();
         folders.connect_toggled(move |button| {
             let open = button.is_active();
-            if let Some(host) = target_window.upgrade() {
+            if let Some(host) = target_window.borrow().upgrade() {
                 if !host.window.is_fullscreen() {
                     host.sidebar_open.set(open);
                 }
@@ -317,8 +315,7 @@ impl DocumentWindow {
         layout.append(&workspace);
         layout.set_vexpand(true);
         let document = Rc::new(Self {
-            window,
-            root,
+            owner,
             file: file.clone(),
             workspace_location,
             link_request: Cell::new(0),
@@ -369,8 +366,9 @@ impl DocumentWindow {
         let target = Rc::downgrade(&document);
         appearance.connect_clicked(move |_| {
             if let (Some(document), Some(settings)) = (target.upgrade(), reading_font.as_ref()) {
+                let Some(host) = document.host() else { return };
                 let weak = Rc::downgrade(&document);
-                settings.present(&document.root, move |text| {
+                settings.present(&host.root, move |text| {
                     if let Some(document) = weak.upgrade() {
                         document.notify(text);
                     }
@@ -450,8 +448,9 @@ impl DocumentWindow {
         diagram_click.connect_pressed(move |gesture, presses, x, y| {
             if presses == 2 {
                 if let Some(document) = weak.upgrade() {
+                    let Some(host) = document.host() else { return };
                     if let Some(graphics) = document.graphics.borrow().as_ref() {
-                        if graphics.open_diagram(&document.root, x, y) {
+                        if graphics.open_diagram(&host.root, x, y) {
                             gesture.set_state(gtk::EventSequenceState::Claimed);
                         }
                     }
@@ -462,14 +461,11 @@ impl DocumentWindow {
         links::connect_reader(&document.preview);
         let follow_link = gio::SimpleAction::new("follow-link", Some(glib::VariantTy::STRING));
         let target = Rc::downgrade(&document);
-        let target_window = Rc::downgrade(host);
         follow_link.connect_activate(move |_, parameter| {
-            if let (Some(document), Some(host), Some(href)) = (
-                target.upgrade(),
-                target_window.upgrade(),
-                parameter.and_then(glib::Variant::str),
-            ) {
-                document.follow_link(&host, href);
+            if let (Some(document), Some(href)) =
+                (target.upgrade(), parameter.and_then(glib::Variant::str))
+            {
+                document.follow_link(href);
             }
         });
         note_actions.add_action(&follow_link);
@@ -495,7 +491,10 @@ impl DocumentWindow {
                             }
                         }
                     }
-                    if projection.click_media(&document.root, presses, x, y) {
+                    if document
+                        .host()
+                        .is_some_and(|host| projection.click_media(&host.root, presses, x, y))
+                    {
                         gesture.set_state(gtk::EventSequenceState::Claimed);
                     }
                 }
@@ -523,9 +522,9 @@ impl DocumentWindow {
                 document.choose_export();
             }
         });
-        let target_window = Rc::downgrade(host);
+        let target = Rc::downgrade(&document);
         open.connect_clicked(move |_| {
-            if let Some(host) = target_window.upgrade() {
+            if let Some(host) = target.upgrade().and_then(|document| document.host()) {
                 host.choose_note();
             }
         });
@@ -757,7 +756,13 @@ impl DocumentWindow {
     }
 
     fn notify(&self, text: &str) {
-        chrome::toast(&self.root, text, None::<(&str, fn())>);
+        if let Some(host) = self.host() {
+            chrome::toast(&host.root, text, None::<(&str, fn())>);
+        }
+    }
+
+    fn host(&self) -> Option<Rc<tabs::Window>> {
+        self.owner.borrow().upgrade()
     }
 
     fn open_heading(&self, heading: &str) {
@@ -798,7 +803,8 @@ impl DocumentWindow {
         });
     }
 
-    fn follow_link(self: &Rc<Self>, host: &Rc<tabs::Window>, href: &str) {
+    fn follow_link(self: &Rc<Self>, href: &str) {
+        let Some(host) = self.host() else { return };
         if chrome::modal_open(&host.root) || !host.is_active(self) {
             return;
         }
@@ -808,7 +814,7 @@ impl DocumentWindow {
             Some(links::Destination::External(uri)) => {
                 let target = Rc::downgrade(self);
                 gtk::UriLauncher::new(&uri).launch(
-                    Some(&self.window),
+                    Some(&host.window),
                     gio::Cancellable::NONE,
                     move |result| {
                         if let (Err(error), Some(document)) = (result, target.upgrade()) {
@@ -832,7 +838,7 @@ impl DocumentWindow {
                     return;
                 };
                 let target = Rc::downgrade(self);
-                let window = Rc::downgrade(host);
+                let window = Rc::downgrade(&host);
                 glib::spawn_future_local(async move {
                     let workspace = root.clone();
                     let path = gio::spawn_blocking(move || {
@@ -918,8 +924,9 @@ impl DocumentWindow {
     }
 
     fn confirm_close(&self, discard: impl FnOnce() + 'static) {
+        let Some(host) = self.host() else { return };
         chrome::prompt(
-            &self.root,
+            &host.root,
             "Discard unsaved changes?",
             "Your edits have not been saved to the file.",
             Some(("Discard changes", discard)),
@@ -1305,7 +1312,7 @@ fn show_error(app: &gtk::Application, title: &str, detail: &str) {
     }
     let window = chrome::window(app, title, 590, 320);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    body.append(&chrome::header(&window, title).handle);
+    body.append(&chrome::header(title).handle);
     let root = gtk::Overlay::new();
     root.set_child(Some(&body));
     window.set_child(Some(&root));
@@ -1342,7 +1349,7 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
         .unwrap_or_else(|| "Super MD".into());
     let window = chrome::window(app, &title, 600, 640);
     let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let header = chrome::header(&window, &title);
+    let header = chrome::header(&title);
     let choose = chrome::action_button("smd-folder-symbolic", "Open folder");
     choose.add_css_class("header-action");
     header.start.append(&choose);
@@ -1354,7 +1361,6 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     let root = gtk::Overlay::new();
     let search_root = root.downgrade();
     toolbar.append(&workspace::sidebar(
-        &window,
         &choose,
         &actions,
         Rc::new(RefCell::new(Some(workspace::Location::new(folder)))),
@@ -1437,10 +1443,11 @@ fn show_launcher(app: &gtk::Application) {
     launcher.append(&choices);
     launcher.append(&recent::panel(move |file| open(file)));
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&chrome::header(&window, "Super MD").handle);
+    content.append(&chrome::header("Super MD").handle);
     content.append(&launcher);
     root.set_child(Some(&content));
     window.set_child(Some(&root));
+    tabs::connect_launcher_drop(&window);
     window.present();
 }
 

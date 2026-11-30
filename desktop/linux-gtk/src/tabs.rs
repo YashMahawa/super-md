@@ -8,6 +8,7 @@ use std::{
 
 thread_local! {
     static WINDOWS: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
+    static NEXT_TAB: Cell<u64> = const { Cell::new(0) };
 }
 
 pub(super) struct Window {
@@ -19,7 +20,6 @@ pub(super) struct Window {
     items: gtk::Box,
     active: Cell<Option<u64>>,
     pub(super) sidebar_open: Cell<bool>,
-    next: Cell<u64>,
     tabs: RefCell<Vec<Tab>>,
 }
 
@@ -36,6 +36,14 @@ struct Tab {
 struct DraggedTab {
     host: Weak<Window>,
     id: u64,
+}
+
+impl DraggedTab {
+    fn from_value(value: &glib::Value) -> Option<(Rc<Window>, u64)> {
+        let value = value.get::<glib::BoxedAnyObject>().ok()?;
+        let tab = value.try_borrow::<Self>().ok()?;
+        Some((tab.host.upgrade()?, tab.id))
+    }
 }
 
 pub(super) fn open(
@@ -71,6 +79,35 @@ pub(super) fn open_new(
     None
 }
 
+pub(super) fn connect_launcher_drop(window: &gtk::ApplicationWindow) {
+    let drop = gtk::DropTarget::new(glib::BoxedAnyObject::static_type(), gdk::DragAction::MOVE);
+    let launcher = window.downgrade();
+    drop.connect_drop(move |drop, value, _, _| {
+        let Some((source, id)) = DraggedTab::from_value(value) else {
+            return false;
+        };
+        let launcher = launcher.clone();
+        let source = Rc::downgrade(&source);
+        let drop = drop.downgrade();
+        glib::idle_add_local_once(move || {
+            let (Some(launcher), Some(source), Some(drop)) =
+                (launcher.upgrade(), source.upgrade(), drop.upgrade())
+            else {
+                return;
+            };
+            if source.movable_tab(id).is_some() && launcher.is_mapped() {
+                launcher.remove_controller(&drop);
+                let destination = Window::install(launcher);
+                if source.transfer_tab(id, &destination, 0) {
+                    source.finish_transfer(&destination);
+                }
+            }
+        });
+        true
+    });
+    window.add_controller(drop);
+}
+
 impl Window {
     #[cfg(test)]
     pub(super) fn active_document(&self) -> Rc<DocumentWindow> {
@@ -91,7 +128,10 @@ impl Window {
     }
 
     fn new(app: &gtk::Application) -> Rc<Self> {
-        let window = chrome::window(app, "Super MD GTK", 1100, 820);
+        Self::install(chrome::window(app, "Super MD GTK", 1100, 820))
+    }
+
+    fn install(window: gtk::ApplicationWindow) -> Rc<Self> {
         let root = gtk::Overlay::new();
         let headers = gtk::Stack::new();
         headers.set_hhomogeneous(false);
@@ -128,7 +168,6 @@ impl Window {
             items,
             active: Cell::new(None),
             sidebar_open: Cell::new(false),
-            next: Cell::new(0),
             tabs: RefCell::new(Vec::new()),
         });
         WINDOWS.with(|known| known.borrow_mut().push(Rc::downgrade(&host)));
@@ -326,8 +365,7 @@ impl Window {
                 return false;
             }
         };
-        let id = self.next.get();
-        self.next.set(id + 1);
+        let id = NEXT_TAB.with(|next| next.replace(next.get() + 1));
         let label = gtk::Label::builder()
             .label(&title)
             .max_width_chars(30)
@@ -345,32 +383,33 @@ impl Window {
         button.add_css_class("note-tab");
         button.append(&select);
         button.append(&close);
-        let target = Rc::downgrade(self);
+        let target = Rc::downgrade(&document);
         select.connect_clicked(move |_| {
-            if let Some(host) = target.upgrade() {
+            if let Some(host) = target.upgrade().and_then(|document| document.host()) {
                 host.select(id, true);
             }
         });
-        self.connect_tab_drag(id, &select, &button);
-        let target = Rc::downgrade(self);
+        Self::connect_tab_drag(&document, id, &select, &button);
+        let target = Rc::downgrade(&document);
         close.connect_clicked(move |_| {
-            if let Some(host) = target.upgrade() {
+            if let Some(host) = target.upgrade().and_then(|document| document.host()) {
                 host.close_tab(id);
             }
         });
-        self.items.append(&button);
-        self.headers.add_child(&header);
-        self.documents.add_child(&page);
-        self.tabs.borrow_mut().push(Tab {
-            id,
-            title,
-            document,
-            header,
-            page,
-            actions,
-            button,
-        });
-        self.select(id, false);
+        Self::connect_tab_menu(&document, id, &button);
+        let before = self.tabs.borrow().len();
+        self.mount(
+            Tab {
+                id,
+                title,
+                document,
+                header,
+                page,
+                actions,
+                button,
+            },
+            before,
+        );
         self.window.present();
         recent::remember(file);
         if std::env::var_os("SUPERMD_TRACE_GRAPHICS").is_some() {
@@ -432,18 +471,24 @@ impl Window {
         self.select(target, true);
     }
 
-    fn connect_tab_drag(self: &Rc<Self>, id: u64, label: &gtk::Button, tab: &gtk::Box) {
+    fn connect_tab_drag(
+        document: &Rc<DocumentWindow>,
+        id: u64,
+        label: &gtk::Button,
+        tab: &gtk::Box,
+    ) {
         let drag = gtk::DragSource::new();
         drag.set_actions(gdk::DragAction::MOVE);
         drag.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let target = Rc::downgrade(self);
+        let target = Rc::downgrade(document);
         drag.connect_prepare(move |_, _, _| {
-            let host = target.upgrade()?;
+            let document = target.upgrade()?;
+            let host = document.host()?;
             if chrome::modal_open(&host.root) {
                 return None;
             }
             let data = glib::BoxedAnyObject::new(DraggedTab {
-                host: target.clone(),
+                host: Rc::downgrade(&host),
                 id,
             });
             Some(gdk::ContentProvider::for_value(&data.to_value()))
@@ -455,7 +500,62 @@ impl Window {
                 source.set_icon(Some(&icon), tab.width() / 2, tab.height() / 2);
             }
         });
+        let target = Rc::downgrade(document);
+        drag.connect_drag_cancel(move |_, _, reason| {
+            if reason != gdk::DragCancelReason::NoTarget {
+                return false;
+            }
+            let target = target.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(host) = target.upgrade().and_then(|document| document.host()) {
+                    host.detach_tab(id);
+                }
+            });
+            true
+        });
         label.add_controller(drag);
+    }
+
+    fn connect_tab_menu(document: &Rc<DocumentWindow>, id: u64, tab: &gtk::Box) {
+        let menu_click = gtk::GestureClick::new();
+        menu_click.set_button(gdk::BUTTON_SECONDARY);
+        let target = Rc::downgrade(document);
+        menu_click.connect_released(move |gesture, _, x, y| {
+            let Some(tab) = gesture.widget() else { return };
+            let Some(document) = target.upgrade() else {
+                return;
+            };
+            if document
+                .host()
+                .is_none_or(|host| chrome::modal_open(&host.root))
+            {
+                return;
+            }
+            let popover = gtk::Popover::new();
+            popover.add_css_class("tab-menu");
+            popover.set_has_arrow(false);
+            popover.set_parent(&tab);
+            popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+            let button = gtk::Button::with_label("Move to new window");
+            button.add_css_class("pill");
+            popover.set_child(Some(&button));
+            popover.connect_closed(|popover| popover.unparent());
+            let menu = popover.downgrade();
+            let target = target.clone();
+            button.connect_clicked(move |_| {
+                if let Some(menu) = menu.upgrade() {
+                    menu.popdown();
+                }
+                let target = target.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(host) = target.upgrade().and_then(|document| document.host()) {
+                        host.detach_tab(id);
+                    }
+                });
+            });
+            popover.popup();
+        });
+        tab.add_controller(menu_click);
     }
 
     fn connect_tab_drops(self: &Rc<Self>, row: &gtk::Box) {
@@ -471,37 +571,49 @@ impl Window {
             let Some(row) = drop.widget() else {
                 return false;
             };
-            let Ok(value) = value.get::<glib::BoxedAnyObject>() else {
+            let Some((source, id)) = DraggedTab::from_value(value) else {
                 return false;
             };
-            let Ok(tab) = value.try_borrow::<DraggedTab>() else {
-                return false;
-            };
-            if !tab
-                .host
-                .upgrade()
-                .is_some_and(|source| Rc::ptr_eq(&source, &host))
-            {
-                return false;
+            let before = host.tab_index_at(&row, x as f32);
+            if Rc::ptr_eq(&source, &host) {
+                return host.reorder(id, before);
             }
-            host.reorder_at(tab.id, &row, x as f32)
+            let target = Rc::downgrade(&host);
+            let origin = Rc::downgrade(&source);
+            glib::idle_add_local_once(move || {
+                if let (Some(source), Some(destination)) = (origin.upgrade(), target.upgrade()) {
+                    if source.transfer_tab(id, &destination, before) {
+                        source.finish_transfer(&destination);
+                    }
+                }
+            });
+            true
         });
         row.add_controller(drop);
     }
 
-    fn reorder_at(&self, id: u64, row: &gtk::Widget, x: f32) -> bool {
+    fn tab_index_at(&self, row: &gtk::Widget, x: f32) -> usize {
+        let tabs = self.tabs.borrow();
+        let right_to_left = row.direction() == gtk::TextDirection::Rtl;
+        tabs.iter()
+            .position(|tab| {
+                tab.button.compute_bounds(row).is_some_and(|bounds| {
+                    let middle = bounds.x() + bounds.width() / 2.0;
+                    if right_to_left {
+                        x > middle
+                    } else {
+                        x < middle
+                    }
+                })
+            })
+            .unwrap_or(tabs.len())
+    }
+
+    fn reorder(&self, id: u64, before: usize) -> bool {
         let mut tabs = self.tabs.borrow_mut();
         let Some(from) = tabs.iter().position(|tab| tab.id == id) else {
             return false;
         };
-        let before = tabs
-            .iter()
-            .position(|tab| {
-                tab.button
-                    .compute_bounds(row)
-                    .is_some_and(|bounds| x < bounds.x() + bounds.width() / 2.0)
-            })
-            .unwrap_or(tabs.len());
         let to = before - usize::from(from < before);
         if from != to {
             let tab = tabs.remove(from);
@@ -510,6 +622,92 @@ impl Window {
             tabs.insert(to, tab);
         }
         true
+    }
+
+    fn mount(self: &Rc<Self>, tab: Tab, before: usize) {
+        let id = tab.id;
+        tab.document.owner.replace(Rc::downgrade(self));
+        let mut tabs = self.tabs.borrow_mut();
+        let index = before.min(tabs.len());
+        let previous = index.checked_sub(1).map(|i| &tabs[i].button);
+        self.items.insert_child_after(&tab.button, previous);
+        self.headers.add_child(&tab.header);
+        self.documents.add_child(&tab.page);
+        tabs.insert(index, tab);
+        drop(tabs);
+        self.select(id, false);
+    }
+
+    fn detach_tab(self: &Rc<Self>, id: u64) {
+        if self.movable_tab(id).is_none() {
+            return;
+        }
+        let target = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let placement = crate::tab_placement::Placement::at_pointer().await;
+            if let Some(source) = target.upgrade() {
+                source.detach_at(id, placement);
+            }
+        });
+    }
+
+    fn detach_at(self: &Rc<Self>, id: u64, placement: Option<crate::tab_placement::Placement>) {
+        let Some(app) = self.window.application() else {
+            return;
+        };
+        let destination = Window::new(&app);
+        if self.transfer_tab(id, &destination, 0) {
+            if let Some(placement) = placement {
+                placement.place(&destination.window);
+            }
+            self.finish_transfer(&destination);
+        } else {
+            destination.window.destroy();
+        }
+    }
+
+    fn movable_tab(&self, id: u64) -> Option<Rc<DocumentWindow>> {
+        if chrome::modal_open(&self.root) {
+            return None;
+        }
+        self.tabs
+            .borrow()
+            .iter()
+            .find(|tab| tab.id == id)
+            .map(|tab| tab.document.clone())
+            .filter(|doc| {
+                !(doc.saving.get() || doc.exporting.get() || doc.export_dialog_open.get())
+            })
+    }
+
+    fn transfer_tab(self: &Rc<Self>, id: u64, destination: &Rc<Self>, before: usize) -> bool {
+        let Some(document) = self.movable_tab(id) else {
+            return false;
+        };
+        if chrome::modal_open(&destination.root) {
+            return false;
+        }
+        if destination
+            .tabs
+            .borrow()
+            .iter()
+            .any(|tab| tab.document.file.equal(&document.file))
+        {
+            document.notify("This note is already open in the destination window.");
+            return false;
+        }
+        let Some(tab) = self.take_tab(id) else {
+            return false;
+        };
+        destination.mount(tab, before);
+        true
+    }
+
+    fn finish_transfer(&self, destination: &Window) {
+        destination.window.present();
+        if self.tabs.borrow().is_empty() {
+            self.window.close();
+        }
     }
 
     fn close_tab(self: &Rc<Self>, id: u64) {
@@ -538,11 +736,15 @@ impl Window {
     }
 
     fn remove(&self, id: u64) {
+        if self.take_tab(id).is_some() && self.tabs.borrow().is_empty() {
+            self.window.close();
+        }
+    }
+
+    fn take_tab(&self, id: u64) -> Option<Tab> {
         let (tab, next) = {
             let mut tabs = self.tabs.borrow_mut();
-            let Some(index) = tabs.iter().position(|tab| tab.id == id) else {
-                return;
-            };
+            let index = tabs.iter().position(|tab| tab.id == id)?;
             let removed = tabs.remove(index);
             let next = tabs.get(index).or_else(|| tabs.last()).map(|tab| tab.id);
             (removed, next)
@@ -555,8 +757,10 @@ impl Window {
             if let Some(next) = next {
                 self.select(next, false);
             } else {
-                self.window.close();
+                self.window
+                    .insert_action_group("note", gio::ActionGroup::NONE);
             }
         }
+        Some(tab)
     }
 }

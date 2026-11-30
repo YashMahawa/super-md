@@ -52,7 +52,18 @@ pub(super) fn labeled_action(icon: &str, label: &str) -> gtk::Button {
     button
 }
 
-pub(super) fn header(window: &gtk::ApplicationWindow, title: &str) -> Header {
+fn update_maximize(button: &gtk::Button, window: &gtk::Window) {
+    let (icon, label) = if window.is_maximized() {
+        ("smd-restore-symbolic", "Restore window")
+    } else {
+        ("smd-maximize-symbolic", "Maximize")
+    };
+    button.set_icon_name(icon);
+    button.set_tooltip_text(Some(label));
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+}
+
+pub(super) fn header(title: &str) -> Header {
     let caption = gtk::Label::builder()
         .label(title)
         .ellipsize(pango::EllipsizeMode::Middle)
@@ -63,15 +74,13 @@ pub(super) fn header(window: &gtk::ApplicationWindow, title: &str) -> Header {
     let minimize = action_button("smd-minimize-symbolic", "Minimize");
     let maximize = action_button("smd-maximize-symbolic", "Maximize");
     let close = action_button("smd-close-symbolic", "Close window");
-    let target = window.downgrade();
-    minimize.connect_clicked(move |_| {
-        if let Some(window) = target.upgrade() {
+    minimize.connect_clicked(|button| {
+        if let Some(window) = button.root().and_downcast::<gtk::Window>() {
             window.minimize();
         }
     });
-    let target = window.downgrade();
-    maximize.connect_clicked(move |_| {
-        if let Some(window) = target.upgrade() {
+    maximize.connect_clicked(|button| {
+        if let Some(window) = button.root().and_downcast::<gtk::Window>() {
             if window.is_maximized() {
                 window.unmaximize();
             } else {
@@ -79,9 +88,8 @@ pub(super) fn header(window: &gtk::ApplicationWindow, title: &str) -> Header {
             }
         }
     });
-    let target = window.downgrade();
-    close.connect_clicked(move |_| {
-        if let Some(window) = target.upgrade() {
+    close.connect_clicked(|button| {
+        if let Some(window) = button.root().and_downcast::<gtk::Window>() {
             window.close();
         }
     });
@@ -94,17 +102,22 @@ pub(super) fn header(window: &gtk::ApplicationWindow, title: &str) -> Header {
     controls.append(&minimize);
     controls.append(&maximize);
     controls.append(&close);
-    let button = maximize.downgrade();
-    window.connect_maximized_notify(move |window| {
-        if let Some(button) = button.upgrade() {
-            let (icon, label) = if window.is_maximized() {
-                ("smd-restore-symbolic", "Restore window")
-            } else {
-                ("smd-maximize-symbolic", "Maximize")
-            };
-            button.set_icon_name(icon);
-            button.set_tooltip_text(Some(label));
-            button.update_property(&[gtk::accessible::Property::Label(label)]);
+    let previous = RefCell::new(None::<(glib::WeakRef<gtk::Window>, glib::SignalHandlerId)>);
+    maximize.connect_root_notify(move |button| {
+        if let Some((window, handler)) = previous.take() {
+            if let Some(window) = window.upgrade() {
+                window.disconnect(handler);
+            }
+        }
+        if let Some(window) = button.root().and_downcast::<gtk::Window>() {
+            update_maximize(button, &window);
+            let target = button.downgrade();
+            let handler = window.connect_maximized_notify(move |window| {
+                if let Some(button) = target.upgrade() {
+                    update_maximize(&button, window);
+                }
+            });
+            previous.replace(Some((window.downgrade(), handler)));
         }
     });
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);

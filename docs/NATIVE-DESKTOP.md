@@ -55,7 +55,9 @@ different contents are preserved, and exports cannot overwrite the open note.
 Open a folder from the launcher or show the folder sidebar within a note.
 Both keep a shared list of recently opened notes and let you pin entries.
 Ctrl+N or Ctrl+Shift+N opens a separate window.
-Drag tabs to change their order within a window.
+Drag tabs to change their order or drop one onto a different Super MD window.
+Right-click a tab and choose Move to new window to give it its own window.
+Edits and undo history move with the tab.
 In Read and the Split preview, click an inline Markdown link to go to a
 heading, open a linked workspace note in a tab, or open a web or email link.
 In Live, hold Ctrl while clicking the link.

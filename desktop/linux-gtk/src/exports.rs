@@ -190,6 +190,7 @@ impl DocumentWindow {
         if self.exporting.get() || self.export_dialog_open.get() {
             return;
         }
+        let Some(host) = self.host() else { return };
         let options = std::fs::read(options_path())
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -198,7 +199,7 @@ impl DocumentWindow {
         let controls = PdfControls::new(&form, &options);
         let scroll = gtk::ScrolledWindow::builder()
             .child(&form)
-            .max_content_height((self.root.height() - 190).max(220).min(585))
+            .max_content_height((host.root.height() - 190).clamp(220, 585))
             .propagate_natural_height(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
@@ -236,7 +237,7 @@ impl DocumentWindow {
         let weak = Rc::downgrade(self);
         self.export_dialog_open.set(true);
         let closed = chrome::dialog(
-            &self.root,
+            &host.root,
             "Export note",
             &body,
             chrome::DialogSize::Centered(625),
@@ -267,6 +268,7 @@ impl DocumentWindow {
     }
 
     fn pick_export_destination(self: &Rc<Self>, kind: Output, options: serde_json::Value) {
+        let Some(host) = self.host() else { return };
         let extension = kind.extension();
         let filter = gtk::FileFilter::new();
         filter.add_suffix(extension);
@@ -293,7 +295,7 @@ impl DocumentWindow {
         }
         let weak = Rc::downgrade(self);
         self.export_dialog_open.set(true);
-        dialog.save(Some(&self.window), gio::Cancellable::NONE, move |result| {
+        dialog.save(Some(&host.window), gio::Cancellable::NONE, move |result| {
             if let Some(document) = weak.upgrade() {
                 document.export_dialog_open.set(false);
                 if let Ok(file) = result {
@@ -326,6 +328,7 @@ impl DocumentWindow {
     }
 
     fn export_note(self: &Rc<Self>, output: std::path::PathBuf, kind: bundle::Export) {
+        let Some(host) = self.host() else { return };
         let Some(source) = self.file.path() else {
             self.notify("Open the note from a local folder before exporting.");
             return;
@@ -340,7 +343,7 @@ impl DocumentWindow {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let dismiss = chrome::toast(&self.root, "Exporting note…", None::<(&str, fn())>);
+        let dismiss = chrome::toast(&host.root, "Exporting note…", None::<(&str, fn())>);
         let weak = Rc::downgrade(self);
         gtk::glib::spawn_future_local(async move {
             let result =
@@ -361,6 +364,7 @@ impl DocumentWindow {
     }
 
     fn export_pdf(self: &Rc<Self>, engine: &Path, output: &Path, options: serde_json::Value) {
+        let Some(host) = self.host() else { return };
         let name = output.file_name().unwrap_or_default().to_string_lossy();
         if self.file.equal(&gio::File::for_path(output)) || self.exporting.get() {
             return;
@@ -390,7 +394,7 @@ impl DocumentWindow {
         let cancel = cancelled.clone();
         let worker = process.clone();
         let dismiss = chrome::toast(
-            &self.root,
+            &host.root,
             "Typesetting PDF…",
             Some(("Cancel", move || {
                 cancel.set(true);
