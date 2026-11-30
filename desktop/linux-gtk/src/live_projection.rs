@@ -1,43 +1,64 @@
 //! GTK edits a view buffer containing text and paintables. Its edit signals
 //! apply the corresponding operations to the Markdown buffer's native history.
-use crate::{formula_texture::FormulaTexture, live::LiveEditor};
+use crate::{
+    assets::{Image, Look},
+    formula_texture::FormulaTexture,
+    live::LiveEditor,
+    note,
+};
 use gtk::{gdk, gio, glib, prelude::*};
-use smd_document::MathSnippet;
+use smd_document::{LiveElement, MathSnippet};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const BUDGET: u32 = 8 * 1024 * 1024;
+const MEDIA_BUDGET: u32 = 16 * 1024 * 1024;
 const MAX_BATCH: usize = 24;
-type Formulas = Vec<(Range<i32>, MathSnippet)>;
+type Elements = Vec<(Range<i32>, LiveElement)>;
+
+#[derive(Clone)]
+struct Media {
+    source: Image,
+    look: Look,
+    title: String,
+}
+
+enum PendingMedia {
+    Resolved(Media),
+    Mermaid(std::sync::Arc<str>, Look),
+}
 
 #[derive(Clone)]
 struct Visual {
     glyph: FormulaTexture,
     rise: i32,
+    media: Option<Media>,
 }
 
 struct Placement {
     view: gtk::TextMark,
     start: gtk::TextMark,
     end: gtk::TextMark,
-    formula: MathSnippet,
+    element: LiveElement,
 }
 
 pub(super) struct Projection {
     view: glib::WeakRef<gtk::TextView>,
     source: gtk::TextBuffer,
+    file: gio::File,
+    format: note::Format,
     buffer: gtk::TextBuffer,
     styling: Rc<LiveEditor>,
     placements: RefCell<Vec<Placement>>,
-    cached: RefCell<HashMap<MathSnippet, Option<Visual>>>,
+    cached: RefCell<HashMap<LiveElement, Option<Visual>>>,
     rise_tags: RefCell<HashMap<i32, gtk::TextTag>>,
     display: gtk::TextTag,
-    formulas: RefCell<Formulas>,
+    elements: RefCell<Elements>,
     active: Cell<bool>,
     applying: Cell<bool>,
     mirroring: Cell<bool>,
@@ -47,11 +68,19 @@ pub(super) struct Projection {
     parsed_version: Cell<Option<u64>>,
     pending: RefCell<Option<glib::SourceId>>,
     worker: RefCell<Option<gio::Subprocess>>,
+    loading_media: Cell<bool>,
+    palette_version: Cell<u64>,
+    defer_reveal: Cell<Option<Instant>>,
     size: Cell<f64>,
 }
 
 impl Projection {
-    pub(super) fn new(view: &gtk::TextView, source: &gtk::TextBuffer) -> Rc<Self> {
+    pub(super) fn new(
+        view: &gtk::TextView,
+        source: &gtk::TextBuffer,
+        file: gio::File,
+        format: note::Format,
+    ) -> Rc<Self> {
         let buffer = gtk::TextBuffer::new(None);
         buffer.set_enable_undo(false);
         let styling = LiveEditor::attach(buffer.clone());
@@ -62,13 +91,15 @@ impl Projection {
         let projection = Rc::new(Self {
             view: view.downgrade(),
             source: source.clone(),
+            file,
+            format,
             buffer,
             styling,
             placements: RefCell::new(Vec::new()),
             cached: RefCell::new(HashMap::new()),
             rise_tags: RefCell::new(HashMap::new()),
             display,
-            formulas: RefCell::new(Vec::new()),
+            elements: RefCell::new(Vec::new()),
             active: Cell::new(false),
             applying: Cell::new(false),
             mirroring: Cell::new(false),
@@ -78,6 +109,9 @@ impl Projection {
             parsed_version: Cell::new(None),
             pending: RefCell::new(None),
             worker: RefCell::new(None),
+            loading_media: Cell::new(false),
+            palette_version: Cell::new(0),
+            defer_reveal: Cell::new(None),
             size: Cell::new(crate::fonts::DEFAULT_SIZE),
         });
         projection.connect(view);
@@ -214,6 +248,8 @@ impl Projection {
     pub(super) fn appearance(self: &Rc<Self>, size: f64) {
         self.size.set(size);
         if self.active.get() {
+            self.palette_version
+                .set(self.palette_version.get().wrapping_add(1));
             self.cached.borrow_mut().clear();
             if let Some(view) = self.view.upgrade() {
                 self.reset_buffer(&view);
@@ -269,7 +305,7 @@ impl Projection {
         source - shift
     }
 
-    fn to_source(&self, position: i32) -> i32 {
+    pub(super) fn to_source(&self, position: i32) -> i32 {
         let mut shift = 0;
         for entry in self.placements.borrow().iter() {
             let start = self.buffer.iter_at_mark(&entry.view).offset();
@@ -340,8 +376,11 @@ impl Projection {
         self.delete_all_placements();
         self.buffer.set_text("");
         self.cached.borrow_mut().clear();
-        self.formulas.borrow_mut().clear();
+        self.elements.borrow_mut().clear();
         self.parsed_version.set(None);
+        self.palette_version
+            .set(self.palette_version.get().wrapping_add(1));
+        self.defer_reveal.set(None);
     }
 
     fn schedule(self: &Rc<Self>) {
@@ -393,13 +432,22 @@ impl Projection {
                 .as_ref()
                 .is_some_and(|line| line.start < range.end && range.start < line.end)
         };
-        let formulas = self.formulas.borrow();
-        let first = formulas.partition_point(|(range, _)| range.start < *nearby.start());
-        let desired: HashMap<_, _> = formulas[first..]
+        let defer_media = self
+            .defer_reveal
+            .get()
+            .is_some_and(|time| time > Instant::now());
+        let elements = self.elements.borrow();
+        let first = elements.partition_point(|(range, _)| range.end <= *nearby.start());
+        let nearby_elements = elements[first..]
             .iter()
-            .take_while(|(range, _)| nearby.contains(&range.start))
-            .filter(|(range, _)| !intersects_active(range))
-            .map(|(range, formula)| (range.start, (range, formula)))
+            .take_while(|(range, _)| range.start <= *nearby.end());
+        let desired: HashMap<_, _> = nearby_elements
+            .clone()
+            .filter(|(range, element)| {
+                !intersects_active(range)
+                    || defer_media && !matches!(element, LiveElement::Formula(_))
+            })
+            .map(|(range, element)| (range.start, (range, element)))
             .collect();
 
         self.applying.set(true);
@@ -412,7 +460,7 @@ impl Projection {
                 ..self.source.iter_at_mark(&entry.end).offset();
             if desired
                 .get(&bounds.start)
-                .is_some_and(|(range, formula)| **range == bounds && **formula == entry.formula)
+                .is_some_and(|(range, element)| **range == bounds && **element == entry.element)
             {
                 occupied.insert(bounds.start);
                 live.push(entry);
@@ -422,31 +470,37 @@ impl Projection {
             }
         }
         self.placements.replace(live);
-        let mut requested = Vec::new();
+        let mut formulas = Vec::new();
+        let mut media = Vec::new();
         let mut known = HashSet::new();
         let mut order: Vec<_> = desired.into_values().collect();
         order.sort_unstable_by_key(|(range, _)| range.start);
-        let nearby_keys: HashSet<_> = order.iter().map(|(_, formula)| *formula).collect();
+        let nearby_keys: HashSet<_> = nearby_elements.map(|(_, element)| element).collect();
         self.cached
             .borrow_mut()
             .retain(|key, _| nearby_keys.contains(key));
-        for (range, formula) in order {
+        for (range, element) in order {
             if occupied.contains(&range.start) {
                 continue;
             }
-            match self.cached.borrow().get(formula) {
+            match self.cached.borrow().get(element) {
                 Some(Some(visual)) => {
-                    self.project(range, formula, visual);
+                    self.project(range, element, visual);
                     changed = true;
                 }
                 Some(None) => {}
-                None if requested.len() < MAX_BATCH && known.insert(formula.clone()) => {
-                    requested.push(formula.clone())
-                }
+                None if known.insert(element) => match element {
+                    LiveElement::Formula(formula) if formulas.len() < MAX_BATCH => {
+                        formulas.push(formula.clone())
+                    }
+                    LiveElement::Formula(_) => {}
+                    _ if media.len() < 2 => media.push(element.clone()),
+                    _ => {}
+                },
                 None => {}
             }
         }
-        drop(formulas);
+        drop(elements);
         if changed {
             self.restore_selection();
         }
@@ -456,7 +510,8 @@ impl Projection {
                 .unwrap()
                 .keep_jump_visible();
         }
-        self.request(requested);
+        self.request(formulas);
+        self.request_media(&view, media);
     }
 
     fn parse(self: &Rc<Self>) {
@@ -468,11 +523,11 @@ impl Projection {
         let version = self.source_version.get();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let formulas = gio::spawn_blocking(move || smd_document::live_formulas(&text)).await;
+            let elements = gio::spawn_blocking(move || smd_document::live_elements(&text)).await;
             if let Some(editor) = weak.upgrade() {
                 editor.scanning.set(false);
                 if editor.active.get() && editor.source_version.get() == version {
-                    editor.formulas.replace(formulas.unwrap_or_default());
+                    editor.elements.replace(elements.unwrap_or_default());
                     editor.parsed_version.set(Some(version));
                 }
                 editor.schedule();
@@ -495,14 +550,8 @@ impl Projection {
             let Some(view) = editor.view.upgrade().filter(|_| editor.active.get()) else {
                 return;
             };
+            let mut budget = BUDGET.saturating_sub(editor.bytes(false));
             let mut cached = editor.cached.borrow_mut();
-            let used: u32 = cached
-                .values()
-                .filter_map(Option::as_ref)
-                .filter_map(|item| item.glyph.bitmap())
-                .map(|texture| texture.width() as u32 * texture.height() as u32 * 4)
-                .sum();
-            let mut budget = BUDGET.saturating_sub(used);
             let images = result.unwrap_or_default();
             let mut paintables = crate::graphics::formula_paintables(
                 &images,
@@ -513,11 +562,12 @@ impl Projection {
             )
             .into_iter();
             for key in keys {
-                let value = paintables
-                    .next()
-                    .flatten()
-                    .map(|(glyph, rise)| Visual { glyph, rise });
-                cached.insert(key, value);
+                let value = paintables.next().flatten().map(|(glyph, rise)| Visual {
+                    glyph,
+                    rise,
+                    media: None,
+                });
+                cached.insert(LiveElement::Formula(key), value);
             }
             drop(cached);
             editor.schedule();
@@ -525,14 +575,176 @@ impl Projection {
         self.worker.replace(process);
     }
 
-    fn project(&self, source: &Range<i32>, formula: &MathSnippet, visual: &Visual) {
+    fn bytes(&self, media: bool) -> u32 {
+        self.cached
+            .borrow()
+            .values()
+            .filter_map(Option::as_ref)
+            .filter(|visual| visual.media.is_some() == media)
+            .filter_map(|visual| visual.glyph.bitmap())
+            .map(|texture| texture.width() as u32 * texture.height() as u32 * 4)
+            .sum()
+    }
+
+    fn request_media(self: &Rc<Self>, view: &gtk::TextView, batch: Vec<LiveElement>) {
+        if batch.is_empty() || self.loading_media.replace(true) {
+            return;
+        }
+        let dark = view.color().red() + view.color().green() + view.color().blue() > 1.5;
+        let mut budget = MEDIA_BUDGET.saturating_sub(self.bytes(true));
+        let width =
+            f64::from((view.width() - view.left_margin() - view.right_margin()).clamp(100, 1700));
+        let make_media = |source: Image, title| {
+            let look = crate::appearance::Skin::media_look(source.is_vector());
+            PendingMedia::Resolved(Media {
+                source,
+                look,
+                title,
+            })
+        };
+        let input: Vec<_> = batch
+            .into_iter()
+            .map(|element| {
+                let source = match &element {
+                    LiveElement::Diagram {
+                        source,
+                        mermaid: false,
+                    } => Some(make_media(Image::Svg(source.clone()), "SVG diagram".into())),
+                    LiveElement::Diagram {
+                        source,
+                        mermaid: true,
+                    } => Some(PendingMedia::Mermaid(
+                        source.clone(),
+                        crate::appearance::Skin::media_look(true),
+                    )),
+                    LiveElement::Image { target, title, .. } => {
+                        Image::resolve(&self.file, &self.format, target).map(|source| {
+                            make_media(
+                                source,
+                                if title.is_empty() {
+                                    "Image".into()
+                                } else {
+                                    title.to_string()
+                                },
+                            )
+                        })
+                    }
+                    LiveElement::Formula(_) => None,
+                };
+                (element, source)
+            })
+            .collect();
+        let version = self.palette_version.get();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let output = gio::spawn_blocking(move || {
+                input
+                    .into_iter()
+                    .map(|(element, source)| {
+                        let result = source.and_then(|source| {
+                            let media = match source {
+                                PendingMedia::Resolved(media) => media,
+                                PendingMedia::Mermaid(source, look) => Media {
+                                    source: Image::Svg(
+                                        smd_document::mermaid::render(&source, dark)?.into(),
+                                    ),
+                                    look,
+                                    title: "Mermaid diagram".into(),
+                                },
+                            };
+                            let (width, height) = if element.display() {
+                                (width, 950.0)
+                            } else {
+                                (width.min(260.0), 150.0)
+                            };
+                            let texture = media.source.themed(width, height, budget, media.look)?;
+                            budget = budget.saturating_sub(
+                                texture.width() as u32 * texture.height() as u32 * 4,
+                            );
+                            Some((texture, media))
+                        });
+                        (element, result)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await;
+            if let Some(editor) = weak.upgrade() {
+                editor.loading_media.set(false);
+                if editor.active.get() && editor.palette_version.get() == version {
+                    let mut cached = editor.cached.borrow_mut();
+                    for (element, media) in output.unwrap_or_default() {
+                        let visual = media.map(|(texture, media)| Visual {
+                            glyph: FormulaTexture::picture(texture),
+                            rise: 0,
+                            media: Some(media),
+                        });
+                        cached.insert(element, visual);
+                    }
+                }
+                editor.schedule();
+            }
+        });
+    }
+
+    pub(super) fn click_media(
+        self: &Rc<Self>,
+        root: &gtk::Overlay,
+        presses: i32,
+        x: f64,
+        y: f64,
+    ) -> bool {
+        let Some(view) = self.view.upgrade().filter(|_| self.active.get()) else {
+            return false;
+        };
+        let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        let Some((iter, _)) = view.iter_at_position(x, y) else {
+            return false;
+        };
+        let Some(target) = iter.paintable() else {
+            return false;
+        };
+        let cached = self.cached.borrow();
+        let Some(visual) = cached.values().filter_map(Option::as_ref).find(|visual| {
+            visual.media.is_some() && visual.glyph.upcast_ref::<gdk::Paintable>() == &target
+        }) else {
+            return false;
+        };
+        if presses == 1 {
+            let delay = Duration::from_millis(
+                gtk::Settings::default().map_or(250, |settings| {
+                    settings.property::<i32>("gtk-double-click-time").max(150) as u64
+                }) + 30,
+            );
+            self.defer_reveal.set(Some(Instant::now() + delay));
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local_once(delay, move || {
+                if let Some(editor) = weak.upgrade() {
+                    editor.schedule();
+                }
+            });
+        } else if presses == 2 {
+            if let (Some(media), Some(bitmap)) = (visual.media.as_ref(), visual.glyph.bitmap()) {
+                crate::diagram_viewer::present(
+                    root,
+                    bitmap.upcast(),
+                    media.source.clone(),
+                    media.look,
+                    &media.title,
+                );
+                return true;
+            }
+        }
+        false
+    }
+
+    fn project(&self, source: &Range<i32>, element: &LiveElement, visual: &Visual) {
         let position = self.to_view(source.start);
         let mut start = self.buffer.iter_at_offset(position);
         let mut end = self.buffer.iter_at_offset(self.to_view(source.end));
         self.buffer.delete(&mut start, &mut end);
         self.buffer.insert_paintable(&mut start, &visual.glyph);
         let left = self.buffer.iter_at_offset(position);
-        if formula.display {
+        if element.display() {
             self.buffer.apply_tag(&self.display, &left, &start);
         } else {
             let mut tags = self.rise_tags.borrow_mut();
@@ -551,7 +763,7 @@ impl Projection {
             end: self
                 .source
                 .create_mark(None, &self.source.iter_at_offset(source.end), true),
-            formula: formula.clone(),
+            element: element.clone(),
         };
         let mut installed = self.placements.borrow_mut();
         let index = installed
@@ -610,16 +822,20 @@ mod tests {
             .into()
     }
 
-    #[test]
+    #[gtk::test]
     fn native_undo_tracks_unicode_edits_and_formula_selection() {
-        gtk::init().unwrap();
         let source = gtk::TextBuffer::new(None);
         let original = "π $x^2$ and $y$\n";
         source.set_text(original);
         source.set_enable_undo(true);
         let view = crate::decorations::ReaderView::new();
         view.set_buffer(Some(&source));
-        let projected = Projection::new(&view, &source);
+        let projected = Projection::new(
+            &view,
+            &source,
+            gio::File::for_path("/tmp/supermd-live-test.md"),
+            note::Format::Markdown { utf8_bom: false },
+        );
         projected.toggle(true, 18.0);
 
         let bytes = glib::Bytes::from_static(&[0, 0, 0, 255]);
@@ -627,10 +843,11 @@ mod tests {
         let visual = Visual {
             glyph: FormulaTexture::new(glyph.upcast(), 1.0),
             rise: 0,
+            media: None,
         };
         projected.applying.set(true);
-        for (range, formula) in smd_document::live_formulas(original) {
-            projected.project(&range, &formula, &visual);
+        for (range, element) in smd_document::live_elements(original) {
+            projected.project(&range, &element, &visual);
         }
         projected.applying.set(false);
         let buffer = view.buffer();

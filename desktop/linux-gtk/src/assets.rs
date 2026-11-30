@@ -47,6 +47,7 @@ impl MediaMode {
 pub(super) struct Look {
     pub mode: MediaMode,
     pub dark: bool,
+    pub vector: bool,
     pub paper: [u8; 3],
     pub ink: [u8; 3],
 }
@@ -152,6 +153,12 @@ impl Look {
             dark += usize::from(grayscale < 76);
         }
         let source_is_dark_paper = dark > light * 4 && dark > data.len() / (4 * 67 * 2);
+        let light_diagram = self.vector
+            && self.dark
+            && self.mode == MediaMode::Auto
+            && light > dark * 4
+            && light > data.len() / (4 * 67 * 2);
+        let minimum_ink = (lum(&self.paper) + 100).min(180);
         for pixel in data.chunks_exact_mut(4) {
             if self.mode == MediaMode::Contrast {
                 for channel in 0..3 {
@@ -173,25 +180,38 @@ impl Look {
                 }
                 continue;
             }
-            let range = pixel[..3].iter().max().unwrap() - pixel[..3].iter().min().unwrap();
-            let blend = if self.mode == MediaMode::Monochrome {
+            let maximum = *pixel[..3].iter().max().unwrap();
+            let range = maximum - pixel[..3].iter().min().unwrap();
+            let original_ink = light_diagram && lum(pixel) < 135;
+            let blend = if self.mode == MediaMode::Monochrome
+                || original_ink && maximum < 105 && range <= 42
+            {
                 255
             } else {
                 u32::from(34_u8.saturating_sub(range)) * 255 / 34
             };
-            if blend == 0 {
-                continue;
+            if blend != 0 {
+                let tone = if source_is_dark_paper {
+                    lum(pixel)
+                } else {
+                    255 - lum(pixel)
+                };
+                for (channel, value) in pixel[..3].iter_mut().enumerate() {
+                    let tinted = (u32::from(self.ink[channel]) * tone
+                        + u32::from(self.paper[channel]) * (255 - tone))
+                        / 255;
+                    *value = ((tinted * blend + u32::from(*value) * (255 - blend)) / 255) as u8;
+                }
             }
-            let tone = if source_is_dark_paper {
-                lum(pixel)
-            } else {
-                255 - lum(pixel)
-            };
-            for (channel, value) in pixel[..3].iter_mut().enumerate() {
-                let tinted = (u32::from(self.ink[channel]) * tone
-                    + u32::from(self.paper[channel]) * (255 - tone))
-                    / 255;
-                *value = ((tinted * blend + u32::from(*value) * (255 - blend)) / 255) as u8;
+            if original_ink {
+                let current = lum(pixel);
+                if current < minimum_ink {
+                    let amount = minimum_ink - current;
+                    for value in &mut pixel[..3] {
+                        let channel = u32::from(*value);
+                        *value = (channel + (255 - channel) * amount / (255 - current)) as u8;
+                    }
+                }
             }
         }
         gdk::MemoryTexture::new(

@@ -58,6 +58,17 @@ pub(super) fn open(
 }
 
 impl Window {
+    #[cfg(test)]
+    pub(super) fn active_document(&self) -> Rc<DocumentWindow> {
+        self.tabs
+            .borrow()
+            .iter()
+            .find(|tab| Some(tab.id) == self.active.get())
+            .unwrap()
+            .document
+            .clone()
+    }
+
     fn new(app: &gtk::Application) -> Rc<Self> {
         let window = chrome::window(app, "Super MD GTK", 1100, 820);
         let root = gtk::Overlay::new();

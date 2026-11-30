@@ -21,6 +21,7 @@ mod tabs;
 mod workspace;
 mod workspace_search;
 mod zoom;
+mod zoom_surface;
 
 use graphics::{Graphic, GraphicRange, GraphicsPreview};
 use gtk::prelude::*;
@@ -55,7 +56,7 @@ struct DocumentWindow {
     outline_revision: Cell<Option<u64>>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
     font_refresh: RefCell<Option<glib::SourceId>>,
-    font_anchor: Cell<Option<i32>>,
+    font_anchor: Cell<Option<(i32, f64)>>,
     zoom: zoom::Zoom,
     editor: gtk::TextView,
     source: gtk::TextBuffer,
@@ -64,8 +65,8 @@ struct DocumentWindow {
     preview: gtk::TextView,
     graphics: RefCell<Option<Rc<GraphicsPreview>>>,
     body: gtk::Paned,
-    source_viewport: gtk::Overlay,
-    read_viewport: gtk::Overlay,
+    source_viewport: zoom_surface::Surface,
+    read_viewport: zoom_surface::Surface,
     read_pane: gtk::ScrolledWindow,
     toolbar: gtk::Box,
     exit_study: gtk::Button,
@@ -99,8 +100,8 @@ impl DocumentWindow {
         let zoom = zoom::Zoom::new(&editor, &preview);
         let source_pane = document_pane(&editor);
         let read_pane = document_pane(&preview);
-        let source_viewport = chrome::cap_width(&editor, &source_pane);
-        let read_viewport = chrome::cap_width(&preview, &read_pane);
+        let source_viewport = zoom_surface::Surface::new(&chrome::cap_width(&editor, &source_pane));
+        let read_viewport = zoom_surface::Surface::new(&chrome::cap_width(&preview, &read_pane));
         let body = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
             .start_child(&source_viewport)
@@ -433,6 +434,20 @@ impl DocumentWindow {
             }
         });
         document.preview.add_controller(diagram_click);
+        let diagram_click = gtk::GestureClick::new();
+        diagram_click.set_button(gdk::BUTTON_PRIMARY);
+        diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&document);
+        diagram_click.connect_pressed(move |gesture, presses, x, y| {
+            if let Some(document) = weak.upgrade() {
+                if let Some(projection) = document.projection.get() {
+                    if projection.click_media(&document.root, presses, x, y) {
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                    }
+                }
+            }
+        });
+        document.editor.add_controller(diagram_click);
         let weak = Rc::downgrade(&document);
         document.source.connect_changed(move |_| {
             if let Some(document) = weak.upgrade() {
@@ -494,7 +509,7 @@ impl DocumentWindow {
         if rerender && self.font_anchor.get().is_none() {
             let viewport = self.preview.visible_rect();
             let (visible, _) = self.preview.line_at_y(viewport.y().max(0));
-            self.font_anchor.set(Some(visible.line()));
+            self.font_anchor.set(Some((visible.line(), 0.0)));
         }
         self.zoom.apply(font.size());
         if resize_math {
@@ -524,7 +539,7 @@ impl DocumentWindow {
                 move || {
                     if let Some(document) = weak.upgrade() {
                         document.font_refresh.take();
-                        let line = document.font_anchor.take().unwrap_or_default();
+                        let (line, alignment) = document.font_anchor.take().unwrap_or_default();
                         if document.preview.is_mapped()
                             && document.rendered_revision.get() != Some(document.revision.get())
                         {
@@ -534,7 +549,7 @@ impl DocumentWindow {
                                     .preview
                                     .downcast_ref::<decorations::ReaderView>()
                                     .unwrap()
-                                    .jump(&iter, 0.0);
+                                    .jump(&iter, alignment);
                             }
                         }
                     }
@@ -565,7 +580,12 @@ impl DocumentWindow {
         if live {
             self.editor.add_css_class("document-live");
             let projection = self.projection.get_or_init(|| {
-                let projection = live_projection::Projection::new(&self.editor, &self.source);
+                let projection = live_projection::Projection::new(
+                    &self.editor,
+                    &self.source,
+                    self.file.clone(),
+                    self.format.clone(),
+                );
                 self.editor
                     .downcast_ref::<decorations::ReaderView>()
                     .unwrap()
@@ -639,6 +659,28 @@ impl DocumentWindow {
     fn reading_size(&self) -> f64 {
         fonts::ReadingFont::get().map_or(fonts::DEFAULT_SIZE, |font| font.size())
             * self.zoom.factor()
+    }
+
+    fn finish_pinch(self: &Rc<Self>, view: &gtk::TextView, offset: i32, alignment: f64) {
+        let Some(font) = fonts::ReadingFont::get() else {
+            return;
+        };
+        if *view == self.preview {
+            let line = view.buffer().iter_at_offset(offset).line();
+            self.font_anchor.set(Some((line, alignment)));
+        }
+        self.update_reading_appearance(&font, true);
+        let position = if *view == self.editor {
+            self.projection
+                .get()
+                .map_or(offset, |projection| projection.to_view(offset))
+        } else {
+            offset
+        };
+        let iter = view.buffer().iter_at_offset(position);
+        view.downcast_ref::<decorations::ReaderView>()
+            .unwrap()
+            .jump(&iter, alignment);
     }
 
     fn refresh_source_outline(&self) {

@@ -62,6 +62,7 @@ impl Skin {
                 return Look {
                     mode: MediaMode::Original,
                     dark: true,
+                    vector,
                     paper: [23, 18, 14],
                     ink: [244, 232, 219],
                 };
@@ -88,6 +89,7 @@ impl Skin {
                         .unwrap_or("auto"),
                 ),
                 dark,
+                vector,
                 paper: color("surface", if dark { [23, 18, 14] } else { [253, 247, 238] }),
                 ink: color("text", if dark { [244, 232, 219] } else { [35, 27, 20] }),
             }

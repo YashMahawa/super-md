@@ -1,5 +1,5 @@
-use pulldown_cmark::{Event, Parser, Tag};
-use std::ops::Range;
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveStyle {
@@ -20,31 +20,104 @@ pub struct LiveSpan {
     pub style: LiveStyle,
 }
 
-/// Locate native formula runs in the editable Markdown source. Positions use
-/// Unicode character offsets, matching the desktop text buffer.
-pub fn live_formulas(source: &str) -> Vec<(Range<i32>, crate::MathSnippet)> {
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum LiveElement {
+    Formula(crate::MathSnippet),
+    Diagram {
+        source: Arc<str>,
+        mermaid: bool,
+    },
+    Image {
+        target: Arc<str>,
+        title: Arc<str>,
+        display: bool,
+    },
+}
+
+impl LiveElement {
+    pub fn display(&self) -> bool {
+        match self {
+            Self::Formula(formula) => formula.display,
+            Self::Diagram { .. } => true,
+            Self::Image { display, .. } => *display,
+        }
+    }
+}
+
+/// Positions use Unicode character offsets in the untouched Markdown.
+pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
+    let mut events = Parser::new_ext(source, crate::markdown_options()).into_offset_iter();
+    let mut elements = Vec::new();
     let mut previous = 0;
+    let mut previous_end = 0;
     let mut offset = 0;
-    Parser::new_ext(source, crate::markdown_options())
-        .into_offset_iter()
-        .filter_map(|(event, range)| {
-            let display = matches!(event, Event::DisplayMath(_));
-            let tex = match event {
-                Event::InlineMath(tex) | Event::DisplayMath(tex) if tex.len() <= 8192 => tex,
-                _ => return None,
-            };
-            offset += source[previous..range.start].chars().count() as i32;
-            previous = range.start;
-            let end = offset + source[range].trim_end_matches(['\r', '\n']).chars().count() as i32;
-            Some((
-                offset..end,
-                crate::MathSnippet {
+    while let Some((event, range)) = events.next() {
+        if range.start < previous_end {
+            continue;
+        }
+        let display = matches!(event, Event::DisplayMath(_));
+        let element = match event {
+            Event::InlineMath(tex) | Event::DisplayMath(tex) if tex.len() <= 8192 => {
+                LiveElement::Formula(crate::MathSnippet {
                     tex: tex.into_string(),
                     display,
-                },
-            ))
-        })
-        .collect()
+                })
+            }
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                let language = info.split_whitespace().next().unwrap_or_default();
+                let mermaid = language.eq_ignore_ascii_case("mermaid");
+                if (!mermaid && !language.eq_ignore_ascii_case("svg")) || range.len() > 1_000_000 {
+                    continue;
+                }
+                let body = element_text(&mut events, TagEnd::CodeBlock);
+                LiveElement::Diagram {
+                    source: body.into(),
+                    mermaid,
+                }
+            }
+            Event::Start(Tag::Image {
+                dest_url, title, ..
+            }) => {
+                let before = source[..range.start]
+                    .rsplit('\n')
+                    .next()
+                    .unwrap_or_default();
+                let after = source[range.end..].split('\n').next().unwrap_or_default();
+                let description = element_text(&mut events, TagEnd::Image);
+                LiveElement::Image {
+                    target: dest_url.into_string().into(),
+                    title: if description.is_empty() {
+                        title.into_string().into()
+                    } else {
+                        description.into()
+                    },
+                    display: before.trim().is_empty() && after.trim().is_empty(),
+                }
+            }
+            _ => continue,
+        };
+        offset += source[previous..range.start].chars().count() as i32;
+        previous = range.start;
+        previous_end = range.end;
+        let end = offset + source[range].trim_end_matches(['\r', '\n']).chars().count() as i32;
+        elements.push((offset..end, element));
+    }
+    elements
+}
+
+fn element_text<'a>(
+    events: &mut impl Iterator<Item = (Event<'a>, Range<usize>)>,
+    terminator: TagEnd,
+) -> String {
+    let mut text = String::new();
+    for (event, _) in events {
+        match event {
+            Event::End(end) if end == terminator => break,
+            Event::Text(value) => text.push_str(&value),
+            _ => {}
+        }
+    }
+    text
 }
 
 /// Byte ranges refer to the original note, so native editors can decorate a
@@ -167,7 +240,7 @@ mod tests {
     #[test]
     fn locates_visible_formulas_with_character_offsets() {
         let note = "é 🧪 $x^2$ here, then `$literal$`.\n\n$$\n\\frac{1}{2}\n$$\n";
-        let formulas = live_formulas(note);
+        let formulas = live_elements(note);
         let selection = |range: &Range<i32>| {
             note.chars()
                 .skip(range.start as usize)
@@ -176,9 +249,32 @@ mod tests {
         };
         assert_eq!(formulas.len(), 2);
         assert_eq!(selection(&formulas[0].0), "$x^2$");
-        assert!(!formulas[0].1.display);
+        assert!(!formulas[0].1.display());
         assert_eq!(selection(&formulas[1].0), "$$\n\\frac{1}{2}\n$$");
-        assert!(formulas[1].1.display);
+        assert!(formulas[1].1.display());
+    }
+
+    #[test]
+    fn locates_only_renderable_graphic_ranges() {
+        let note = "λ\n\n```svg\n<svg/>\n```\n\n```mermaid\nA --> B\n```\n\n![chart][img]\n\n[img]: figures/chart.svg\n\nHere is ![icon](icon.png).\n";
+        let elements = live_elements(note);
+        let selection = |range: &Range<i32>| {
+            note.chars()
+                .skip(range.start as usize)
+                .take(range.len())
+                .collect::<String>()
+        };
+        assert_eq!(elements.len(), 4);
+        assert_eq!(selection(&elements[0].0), "```svg\n<svg/>\n```");
+        assert!(matches!(
+            &elements[1].1,
+            LiveElement::Diagram { mermaid: true, .. }
+        ));
+        assert_eq!(selection(&elements[2].0), "![chart][img]");
+        assert!(
+            matches!(&elements[2].1, LiveElement::Image { target, display: true, .. } if target.as_ref() == "figures/chart.svg")
+        );
+        assert!(!elements[3].1.display());
     }
 
     #[test]

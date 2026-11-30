@@ -20,12 +20,12 @@ tab strip as Markdown. Portable saves preserve the original envelope format and
 embedded assets. Ctrl+Tab switches tabs and Ctrl+W closes the current tab.
 
 Live and Source share GTK's Markdown undo history. Live formats headings,
-emphasis, strikethrough, and inline code, and renders inline and display
-LaTeX near the viewport. The active line reveals its Markdown. Selecting or
-cutting rendered math copies the original LaTeX, including its delimiters.
-Source highlights Markdown and LaTeX syntax. Diagram previews are available in
-Read and on the reading side of Split. The mode indicator uses a spring
-transition and follows GTK's animation preference.
+emphasis, strikethrough, and inline code. It renders inline and display LaTeX,
+SVG, Mermaid, and local or embedded images near the viewport. The active line
+reveals its Markdown. Selecting or cutting rendered content copies the original
+source, including its delimiters. Source highlights Markdown and LaTeX syntax.
+The mode indicator uses a spring transition and follows GTK's animation
+preference.
 
 The reader paints callout boxes, tables, horizontal rules, native LaTeX,
 attached or embedded raster images, SVG, and Mermaid. Inline math uses the
@@ -34,8 +34,9 @@ font. Copying a text selection that includes a rendered equation preserves its
 LaTeX source. One unsupported expression leaves valid equations visible.
 Offscreen images can release their textures and reload as the reader returns
 to them. Double-click
-an image to open a full-window viewer with fit, pan, and spring zoom around the
-pointer or pinch centre. F11 enters study
+an image in Read, Live, or the reading side of Split to open the full-window
+viewer. Pinch follows the gesture immediately and prepares higher-resolution
+detail once the gesture ends. Zoom buttons and Fit use a spring. F11 enters study
 fullscreen and Esc restores the document chrome without reloading the note.
 Mermaid uses the Rust Ondine compiler with an adaptive light/dark palette.
 Unsupported diagrams retain a placeholder. Clickable Mermaid nodes and
@@ -61,8 +62,10 @@ Reading appearance lets you choose a system font, text size, width, vertical
 spacing, and touchpad scroll speed. Package `smd-core/fonts/Manrope.ttf` alongside
 the GTK binary for the same default reading font as the Qt edition.
 Each open tab has a 40–300% content zoom slider and editable percentage. The
-zoom applies to text, tables, and math. Ctrl++ and Ctrl+- change zoom and Ctrl+0
-resets the current tab while keeping the default reading size.
+zoom applies to text, tables, and math. You can also pinch on a note. The
+viewport previews the scale during the gesture and reflows at the final zoom.
+Ctrl++ and Ctrl+- change zoom and Ctrl+0 resets the current tab while keeping
+the default reading size.
 
 The Appearance pane offers light, dark, and black palettes, the bundled presets,
 and import for Super MD theme JSON files. GTK applies palette colors and reader,

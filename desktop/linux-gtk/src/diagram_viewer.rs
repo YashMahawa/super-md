@@ -14,6 +14,7 @@ mod imp {
         pub zoom: Cell<f64>,
         pub pan: Cell<(f32, f32)>,
         pub rendering_width: Cell<f32>,
+        pub refresh_detail: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -105,16 +106,21 @@ impl Canvas {
         let pixel_ratio = self.scale_factor() as f32;
         let width = (width * pixel_ratio).min(2400.0);
         let height = (height * pixel_ratio).min(2000.0);
-        if self.imp().rendering_width.get() >= width
-            || self.imp().image.borrow().as_ref().is_some_and(|image| {
-                width <= image.intrinsic_width() as f32 * 1.05
-                    && height <= image.intrinsic_height() as f32 * 1.05
-            })
-        {
+        if self.imp().image.borrow().as_ref().is_some_and(|image| {
+            width <= image.intrinsic_width() as f32 * 1.05
+                && height <= image.intrinsic_height() as f32 * 1.05
+        }) {
+            return;
+        }
+        if self.imp().rendering_width.get() > 0.0 {
+            if self.imp().rendering_width.get() < width {
+                self.imp().refresh_detail.set(true);
+            }
             return;
         }
         self.imp().rendering_width.set(width);
         let source = source.clone();
+        let latest_source = source.clone();
         let weak = self.downgrade();
         glib::MainContext::default().spawn_local(async move {
             let rendered = gtk::gio::spawn_blocking(move || {
@@ -125,14 +131,18 @@ impl Canvas {
                 if canvas.imp().rendering_width.get() == width {
                     canvas.imp().rendering_width.set(0.0);
                 }
-                let Ok(Some(image)) = rendered else { return };
-                let mut current = canvas.imp().image.borrow_mut();
-                if current
-                    .as_ref()
-                    .is_some_and(|old| image.width() > old.intrinsic_width())
-                {
-                    *current = Some(image.upcast());
-                    canvas.queue_draw();
+                if let Ok(Some(image)) = rendered {
+                    let mut current = canvas.imp().image.borrow_mut();
+                    if current
+                        .as_ref()
+                        .is_some_and(|old| image.width() > old.intrinsic_width())
+                    {
+                        *current = Some(image.upcast());
+                        canvas.queue_draw();
+                    }
+                }
+                if canvas.imp().refresh_detail.replace(false) {
+                    canvas.prepare_zoom_texture(&latest_source, look);
                 }
             }
         });
@@ -185,6 +195,8 @@ pub(super) fn present(
     controls.append(&amount);
     controls.append(&fit);
     let focal = Rc::new(Cell::new(None));
+    let pinching = Rc::new(Cell::new(false));
+    let smooth_scrolling = Rc::new(Cell::new(false));
     let fitting = Rc::new(Cell::new(false));
     let request_fit = {
         let scale = zoom.clone();
@@ -220,16 +232,36 @@ pub(super) fn present(
     let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     let scale = zoom.clone();
     let focus = focal.clone();
+    let continuous = smooth_scrolling.clone();
+    let details = RefCell::new(None::<glib::SourceId>);
+    let detail_source = source.clone();
+    let surface = canvas.downgrade();
     scroll.connect_scroll(move |controller, _, dy| {
-        let multiplier = if controller.unit() == gdk::ScrollUnit::Surface {
-            0.006
-        } else {
-            0.15
-        };
+        let smooth = controller.unit() == gdk::ScrollUnit::Surface;
+        let multiplier = if smooth { 0.006 } else { 0.15 };
         let value = (scale.value() * (-dy * multiplier).exp()).clamp(0.25, 8.0);
         if value != scale.value() {
             focus.set(pointer.get());
+            continuous.set(smooth);
             scale.set_value(value);
+            continuous.set(false);
+            if smooth {
+                if let Some(timer) = details.take() {
+                    if let Some(active) = glib::MainContext::default().find_source_by_id(&timer) {
+                        active.destroy();
+                    }
+                }
+                let target = surface.clone();
+                let source = detail_source.clone();
+                details.replace(Some(glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(140),
+                    move || {
+                        if let Some(canvas) = target.upgrade() {
+                            canvas.prepare_zoom_texture(&source, look);
+                        }
+                    },
+                )));
+            }
         }
         glib::Propagation::Stop
     });
@@ -245,8 +277,9 @@ pub(super) fn present(
         }
     });
     let surface = canvas.downgrade();
+    let touch = pinching.clone();
     drag.connect_drag_update(move |_, dx, dy| {
-        if let Some(canvas) = surface.upgrade() {
+        if let Some(canvas) = surface.upgrade().filter(|_| !touch.get()) {
             let (x, y) = anchor.get();
             canvas.imp().pan.set((x + dx as f32, y + dy as f32));
             canvas.queue_draw();
@@ -255,15 +288,30 @@ pub(super) fn present(
     canvas.add_controller(drag);
 
     let pinch = gtk::GestureZoom::new();
-    let zoom_at_touch = Rc::new(Cell::new(1.0));
-    let initial_zoom = zoom_at_touch.clone();
+    pinch.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let initial_zoom = Rc::new(Cell::new(1.0));
+    let baseline = initial_zoom.clone();
     let scale = zoom.clone();
-    pinch.connect_begin(move |_, _| initial_zoom.set(scale.value()));
+    let surface = canvas.downgrade();
+    let touch = pinching.clone();
+    pinch.connect_begin(move |gesture, _| {
+        if let Some(canvas) = surface.upgrade() {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            touch.set(true);
+            let current = canvas.imp().zoom.get();
+            baseline.set(current);
+            scale.set_value(current);
+        }
+    });
     let scale = zoom.clone();
     let focus = focal.clone();
+    let touch = pinching.clone();
     pinch.connect_scale_changed(move |gesture, gesture_scale| {
-        let value = (zoom_at_touch.get() * gesture_scale).clamp(0.25, 8.0);
-        if value != scale.value() {
+        if !gesture_scale.is_finite() || gesture_scale <= 0.0 {
+            return;
+        }
+        let value = (initial_zoom.get() * gesture_scale).clamp(0.25, 8.0);
+        if touch.get() && value != scale.value() {
             focus.set(
                 gesture
                     .bounding_box_center()
@@ -272,6 +320,21 @@ pub(super) fn present(
             scale.set_value(value);
         }
     });
+    let finish_pinch = {
+        let touch = pinching.clone();
+        let surface = canvas.downgrade();
+        let source = source.clone();
+        move || {
+            if touch.replace(false) {
+                if let Some(canvas) = surface.upgrade() {
+                    canvas.prepare_zoom_texture(&source, look);
+                }
+            }
+        }
+    };
+    let touch_end = finish_pinch.clone();
+    pinch.connect_end(move |_, _| touch_end());
+    pinch.connect_cancel(move |_, _| finish_pinch());
     canvas.add_controller(pinch);
 
     let running = RefCell::new(None::<gtk::TickCallbackId>);
@@ -288,6 +351,10 @@ pub(super) fn present(
         let point = focal
             .take()
             .unwrap_or((canvas.width() as f32 * 0.5, canvas.height() as f32 * 0.5));
+        if pinching.get() || smooth_scrolling.get() {
+            canvas.zoom_at(value, point);
+            return;
+        }
         let from = canvas.imp().zoom.get();
         let from_pan = canvas.imp().pan.get();
         let reset = fitting.replace(false);
@@ -321,4 +388,48 @@ pub(super) fn present(
     layout.append(&canvas);
     layout.append(&controls);
     crate::chrome::dialog(root, title, &layout, crate::chrome::DialogSize::Full, || {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gtk::subclass::prelude::ObjectSubclassIsExt;
+
+    fn canvas_in(widget: &gtk::Widget) -> Option<Canvas> {
+        if let Some(canvas) = widget.downcast_ref::<Canvas>() {
+            return Some(canvas.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(widget) = child {
+            if let Some(canvas) = canvas_in(&widget) {
+                return Some(canvas);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+
+    #[gtk::test]
+    fn rapid_pinch_updates_move_the_canvas_before_the_gesture_ends() {
+        let root = gtk::Overlay::new();
+        let bytes = glib::Bytes::from_static(&[255, 255, 255, 255]);
+        let image = gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::R8g8b8a8, &bytes, 4);
+        let source = crate::assets::Image::Svg(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#.into(),
+        );
+        let look = crate::appearance::Skin::media_look(true);
+        present(&root, image.upcast(), source, look, "Test zoom");
+        let canvas = canvas_in(root.upcast_ref()).unwrap();
+        let controllers = canvas.observe_controllers();
+        let gesture = (0..controllers.n_items())
+            .find_map(|index| controllers.item(index).and_downcast::<gtk::GestureZoom>())
+            .unwrap();
+        gesture.emit_by_name::<()>("begin", &[&None::<gdk::EventSequence>]);
+        for amount in [1.12, 1.44, 2.15, 1.38, 3.25] {
+            gesture.emit_by_name::<()>("scale-changed", &[&amount]);
+            assert!((canvas.imp().zoom.get() - amount).abs() < 0.0001);
+        }
+        gesture.emit_by_name::<()>("end", &[&None::<gdk::EventSequence>]);
+        assert!((canvas.imp().zoom.get() - 3.25).abs() < 0.0001);
+    }
 }
