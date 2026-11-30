@@ -29,14 +29,16 @@ struct Band {
 }
 
 pub(super) fn callout_color(kind: &str) -> gdk::RGBA {
-    let rgb = match kind {
-        "tip" | "hint" | "success" | "check" => (0.47, 0.78, 0.63),
-        "warning" | "caution" => (0.91, 0.66, 0.33),
-        "error" | "danger" | "failure" => (0.95, 0.52, 0.55),
-        "example" | "abstract" | "summary" => (0.78, 0.66, 0.93),
-        _ => (0.95, 0.70, 0.43),
+    let (light_mode, primary) = crate::appearance::Skin::callout_appearance();
+    let (dark, light) = match kind {
+        "tip" | "success" | "check" => ("#39aa7a", "#1b6948"),
+        "warning" | "caution" => ("#d49a3d", "#7d520d"),
+        "error" | "danger" | "failure" => ("#df6f72", "#a52b30"),
+        "info" | "question" => ("#65a7e6", "#245d92"),
+        "example" | "abstract" | "summary" => ("#ad8be3", "#6b3998"),
+        _ => return primary,
     };
-    gdk::RGBA::new(rgb.0, rgb.1, rgb.2, 1.0)
+    gdk::RGBA::parse(if light_mode { light } else { dark }).unwrap()
 }
 
 mod imp {
@@ -148,20 +150,18 @@ mod imp {
                             {
                                 continue;
                             }
-                            let (y, thickness, color) = if matches!(band.kind, Kind::Rule) {
-                                (
-                                    (top + height / 2) as f32,
-                                    1.1,
-                                    gdk::RGBA::new(0.91, 0.85, 0.78, 0.69),
-                                )
+                            let mut color = view.color();
+                            let (y, thickness) = if matches!(band.kind, Kind::Rule) {
+                                color.set_alpha(0.72);
+                                ((top + height / 2) as f32, 1.1)
                             } else {
+                                color.set_alpha(0.25);
                                 let (bottom, line_height) = view.line_yrange(&to);
                                 let text = view.iter_location(&to);
                                 (
                                     (text.y() + text.height() + 4).min(bottom + line_height - 1)
                                         as f32,
                                     1.0,
-                                    gdk::RGBA::new(0.65, 0.55, 0.45, 0.37),
                                 )
                             };
                             snapshot

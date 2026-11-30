@@ -60,6 +60,15 @@ impl Model {
         let mut columns = Vec::with_capacity(column_count);
         columns.resize_with(column_count, Column::default);
         let measure = view.create_pango_layout(None);
+        let leading = crate::fonts::ReadingFont::get()
+            .map_or(crate::fonts::DEFAULT_LEADING, |font| font.line_height());
+        let line_height = (font_size * leading).ceil() as i32;
+        let label_spacing = pango::AttrList::new();
+        label_spacing.insert(pango::AttrInt::new_line_height_absolute(
+            line_height * pango::SCALE,
+        ));
+        measure.set_text("Mg");
+        let extra = (line_height - measure.pixel_size().1).max(0);
         let mut formulas = Formulas::default();
         for (row, cells) in self.rows.into_iter().enumerate() {
             for (column, runs) in cells.into_iter().enumerate() {
@@ -94,7 +103,9 @@ impl Model {
                     editor.set_cursor_visible(false);
                     editor.set_wrap_mode(gtk::WrapMode::WordChar);
                     editor.set_accepts_tab(false);
-                    editor.set_vexpand(true);
+                    editor.set_pixels_inside_wrap(extra);
+                    editor.set_pixels_above_lines(extra / 2);
+                    editor.set_pixels_below_lines(extra - extra / 2);
                     editor.add_css_class("table-content");
                     populate_cell(&editor, &runs, &mut formulas);
                     if has_links {
@@ -108,9 +119,12 @@ impl Model {
                         .wrap_mode(pango::WrapMode::WordChar)
                         .xalign(0.0)
                         .build();
+                    line.set_attributes(Some(&label_spacing));
                     line.set_markup(&runs.iter().map(markup).collect::<String>());
                     line.upcast()
                 };
+                elem.set_valign(gtk::Align::Center);
+                elem.set_vexpand(true);
                 label.append(&elem);
                 columns[column].cells.push(label.clone());
                 grid.attach(&label, column as i32, row as i32, 1, 1);
@@ -123,6 +137,8 @@ impl Model {
             .propagate_natural_height(true)
             .build();
         slide.add_css_class("native-table-scroll");
+        slide.set_margin_top(font_size.round() as i32);
+        slide.set_margin_bottom((font_size * 0.43).round() as i32);
         if !formulas.sources.is_empty() {
             let formulas = std::cell::RefCell::new(Some(formulas));
             slide.connect_map(move |slide| {

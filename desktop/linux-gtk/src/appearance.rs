@@ -55,6 +55,23 @@ pub(super) struct Skin {
 }
 
 impl Skin {
+    pub(super) fn callout_appearance() -> (bool, gdk::RGBA) {
+        SKIN.with(|slot| {
+            let value = slot.get().map(|skin| skin.value.borrow());
+            let empty = Value::Null;
+            let value = value.as_deref().unwrap_or(&empty);
+            let scheme = Self::scheme(value);
+            let accent = Self::color(
+                Self::variant(value, scheme),
+                scheme,
+                "primary",
+                "#f2c492",
+                "#79522d",
+            );
+            (scheme == "light", gdk::RGBA::parse(accent).unwrap())
+        })
+    }
+
     pub(super) fn media_look(vector: bool) -> crate::assets::Look {
         use crate::assets::{Look, MediaMode};
         SKIN.with(|slot| {
@@ -69,12 +86,7 @@ impl Skin {
             };
             let value = skin.value.borrow();
             let scheme = Self::scheme(&value);
-            let desired = &value["theme"]["variants"][scheme];
-            let variant = if scheme == "black" && desired.is_null() {
-                &value["theme"]["variants"]["dark"]
-            } else {
-                desired
-            };
+            let variant = Self::variant(&value, scheme);
             let color = |role: &str, fallback| {
                 variant["colors"][role]
                     .as_str()
@@ -127,25 +139,41 @@ impl Skin {
             .unwrap_or("dark")
     }
 
+    fn variant<'a>(value: &'a Value, scheme: &str) -> &'a Value {
+        let available = &value["theme"]["variants"];
+        let desired = &available[scheme];
+        if scheme == "black" && desired.is_null() {
+            &available["dark"]
+        } else {
+            desired
+        }
+    }
+
+    fn color<'a>(
+        variant: &'a Value,
+        scheme: &str,
+        role: &str,
+        dark: &'a str,
+        light: &'a str,
+    ) -> &'a str {
+        variant["colors"][role]
+            .as_str()
+            .filter(|ink| is_hex(ink))
+            .unwrap_or(match (scheme, role) {
+                ("light", _) => light,
+                ("black", "surface") => "#101010",
+                _ => dark,
+            })
+    }
+
     fn apply(&self) {
         let value = self.value.borrow();
         let scheme = Self::scheme(&value);
         let theme = &value["theme"];
-        let mut variant = &theme["variants"][scheme];
-        if scheme == "black" && variant.is_null() {
-            variant = &theme["variants"]["dark"];
-        }
+        let variant = Self::variant(&value, scheme);
         let mut css = String::from(include_str!("style.css"));
         for &(token, role, dark, light) in ROLES {
-            let default = match (scheme, role) {
-                ("light", _) => light,
-                ("black", "surface") => "#101010",
-                _ => dark,
-            };
-            let color = variant["colors"][role]
-                .as_str()
-                .filter(|ink| is_hex(ink))
-                .unwrap_or(default);
+            let color = Self::color(variant, scheme, role, dark, light);
             writeln!(css, "@define-color {token} {color};").unwrap();
         }
         for (area, selector) in [

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 pub(super) const DEFAULT_SIZE: f64 = 18.0;
+pub(super) const DEFAULT_LEADING: f64 = 1.65;
 const DEFAULT_FAMILY: &str = "Manrope";
 
 pub(super) fn register_bundled() {
@@ -68,7 +69,7 @@ impl ReadingFont {
                 .map(|family| family.to_string()),
             size: number("FontSize", 6.0..=38.0, DEFAULT_SIZE),
             width: number("WidthPercent", 50.0..=150.0, 90.0),
-            line_height: number("LineHeight", 1.15..=2.2, 1.65),
+            line_height: number("LineHeight", 1.15..=2.2, DEFAULT_LEADING),
             touchpad: number("TouchpadScrollSpeed", 50.0..=200.0, 125.0),
         };
         let fonts = Rc::new(Self {

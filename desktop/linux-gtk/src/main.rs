@@ -971,6 +971,12 @@ fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(view)
         .build();
+    // Prose wraps to the pane. Wide tables scroll inside their own widgets.
+    pane.hadjustment().connect_value_changed(|scroll| {
+        if scroll.value() != scroll.lower() {
+            scroll.set_value(scroll.lower());
+        }
+    });
     let input = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     input.set_propagation_phase(gtk::PropagationPhase::Capture);
     let adjustment = pane.vadjustment();

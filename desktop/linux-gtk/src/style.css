@@ -87,7 +87,7 @@
   transition: opacity 140ms ease-out;
 }
 .live-table:hover .table-edit, .live-table:focus-within .table-edit { opacity: 1; }
-.table-cell { background: @smd_background; color: @smd_text; padding: 8px 12px; }
+.table-cell { background: @smd_background; color: @smd_text; padding: 9px 12px; }
 .table-cell.table-header { background: @smd_surface_high; font-weight: 650; }
 .table-content, .table-content text { background: transparent; color: @smd_text; }
 .supermd-window switch {
