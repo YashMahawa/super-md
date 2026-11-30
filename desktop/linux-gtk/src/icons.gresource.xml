@@ -14,6 +14,7 @@
     <file alias="smd-fullscreen-exit-symbolic.svg">FullscreenExit.svg</file>
     <file alias="smd-maximize-symbolic.symbolic.png">Maximize.symbolic.png</file>
     <file alias="smd-minimize-symbolic.symbolic.png">Minimize.symbolic.png</file>
+    <file alias="smd-pin-symbolic.symbolic.png">PinLight.symbolic.png</file>
     <file alias="smd-redo-symbolic.svg">Redo.svg</file>
     <file alias="smd-restore-symbolic.symbolic.png">Restore.symbolic.png</file>
     <file alias="smd-save-symbolic.svg">FloppyDisk.svg</file>

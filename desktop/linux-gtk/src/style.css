@@ -246,6 +246,23 @@
 }
 .workspace-drawer .workspace-browser { padding: 6px 0; border: none; }
 .workspace-drawer .workspace-title { margin: 4px 5px 2px; font-size: 19px; font-weight: 660; }
+.recent-notes { border-top: 1px solid @smd_line; padding-top: 10px; }
+.recent-title { margin-left: 6px; color: @smd_text; font-size: 14px; font-weight: 660; }
+.recent-list, .recent-list row { background: transparent; color: @smd_text; }
+.supermd-window .recent-row button {
+  min-height: 36px;
+  border-radius: 12px;
+  padding: 0 8px;
+  background: transparent;
+  font-size: 14px;
+}
+.supermd-window .recent-row button:hover { background: @smd_surface_high; }
+.supermd-window .recent-row button:active { background: @smd_line; color: @smd_text; }
+.recent-pin { opacity: 0; }
+.recent-row:hover .recent-pin, .recent-pin:focus-visible, .recent-pin.pinned { opacity: 1; }
+.recent-pin.pinned { color: @smd_accent; }
+.new-window { margin: 0 3px 10px; }
+.launcher-choices { min-width: 276px; margin: 16px; }
 .outline-list { background: transparent; color: @smd_text; }
 .outline-list row { border-radius: 14px; }
 .outline-list row:hover { background: @smd_surface_high; }

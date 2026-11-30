@@ -1,4 +1,4 @@
-use crate::{chrome, workspace, DocumentWindow};
+use crate::{chrome, recent, workspace, DocumentWindow};
 use gtk::{gdk, gio, glib, pango, prelude::*};
 use std::{
     cell::{Cell, RefCell},
@@ -18,6 +18,7 @@ pub(super) struct Window {
     strip: gtk::ScrolledWindow,
     items: gtk::Box,
     active: Cell<Option<u64>>,
+    pub(super) sidebar_open: Cell<bool>,
     next: Cell<u64>,
     tabs: RefCell<Vec<Tab>>,
 }
@@ -46,14 +47,22 @@ pub(super) fn open(
             .filter_map(Weak::upgrade)
             .find(|host| window.as_ref() == Some(host.window.upcast_ref()))
     });
-    let reused = host.is_some();
-    let host = host.unwrap_or_else(|| Window::new(app));
+    if let Some(host) = host {
+        return host.add(file, location).then_some(host);
+    }
+    open_new(app, file, location)
+}
+
+pub(super) fn open_new(
+    app: &gtk::Application,
+    file: &gio::File,
+    location: Option<workspace::Location>,
+) -> Option<Rc<Window>> {
+    let host = Window::new(app);
     if host.add(file, location) {
         return Some(host);
     }
-    if !reused {
-        host.window.destroy();
-    }
+    host.window.destroy();
     None
 }
 
@@ -106,6 +115,7 @@ impl Window {
             strip,
             items,
             active: Cell::new(None),
+            sidebar_open: Cell::new(false),
             next: Cell::new(0),
             tabs: RefCell::new(Vec::new()),
         });
@@ -138,7 +148,8 @@ impl Window {
                 host.headers.set_visible(!window.is_fullscreen());
                 host.strip.set_visible(!window.is_fullscreen());
                 for tab in host.tabs.borrow().iter() {
-                    tab.document.set_study(window.is_fullscreen());
+                    tab.document
+                        .set_study(window.is_fullscreen(), host.sidebar_open.get());
                 }
             }
         });
@@ -277,6 +288,7 @@ impl Window {
         if let Some(id) = existing {
             self.select(id, false);
             self.window.present();
+            recent::remember(file);
             return true;
         }
         let title = file.basename().map_or_else(
@@ -335,7 +347,6 @@ impl Window {
         self.items.append(&button);
         self.headers.add_child(&header);
         self.documents.add_child(&page);
-        document.set_study(self.window.is_fullscreen());
         self.tabs.borrow_mut().push(Tab {
             id,
             title,
@@ -347,6 +358,7 @@ impl Window {
         });
         self.select(id, false);
         self.window.present();
+        recent::remember(file);
         if std::env::var_os("SUPERMD_TRACE_GRAPHICS").is_some() {
             eprintln!(
                 "Prepared note {} in {:.2} ms",
@@ -367,6 +379,8 @@ impl Window {
             return;
         };
         self.active.set(Some(id));
+        tab.document
+            .set_study(self.window.is_fullscreen(), self.sidebar_open.get());
         self.window.set_title(Some(&tab.title));
         self.window.insert_action_group("note", Some(&tab.actions));
         self.headers.set_visible_child(&tab.header);

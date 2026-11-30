@@ -16,6 +16,7 @@ mod mode_switcher;
 mod motion;
 mod note;
 mod outline;
+mod recent;
 mod table;
 mod tabs;
 mod workspace;
@@ -255,6 +256,18 @@ impl DocumentWindow {
         );
         sidebar_panel.append(&switcher);
         sidebar_panel.append(&pages);
+        let target = Rc::downgrade(host);
+        sidebar_panel.append(&recent::panel(move |file| {
+            if let Some(host) = target.upgrade() {
+                host.add(&file, None);
+            }
+        }));
+        let new_window = gtk::Button::with_label("New window");
+        new_window.add_css_class("pill");
+        new_window.add_css_class("new-window");
+        new_window.set_action_name(Some("app.new-window"));
+        new_window.set_tooltip_text(Some("New window (Ctrl+N)"));
+        sidebar_panel.append(&new_window);
         sidebar.set_child(Some(&sidebar_panel));
         let folder_stack = pages.clone();
         file_section.connect_toggled(move |button| {
@@ -268,9 +281,15 @@ impl DocumentWindow {
             folder_toggle.set_active(true);
         });
         let target = sidebar.downgrade();
+        let target_window = Rc::downgrade(host);
         folders.connect_toggled(move |button| {
+            let open = button.is_active();
+            if let Some(host) = target_window.upgrade() {
+                if !host.window.is_fullscreen() {
+                    host.sidebar_open.set(open);
+                }
+            }
             if let Some(sidebar) = target.upgrade() {
-                let open = button.is_active();
                 if open {
                     sidebar.set_visible(true);
                 }
@@ -496,12 +515,10 @@ impl DocumentWindow {
         Ok((document, header.handle, layout, note_actions))
     }
 
-    fn set_study(&self, fullscreen: bool) {
+    fn set_study(&self, fullscreen: bool, sidebar_open: bool) {
         self.toolbar.set_visible(!fullscreen);
         self.exit_study.set_visible(fullscreen);
-        if fullscreen {
-            self.folders.set_active(false);
-        }
+        self.folders.set_active(!fullscreen && sidebar_open);
     }
 
     fn update_reading_appearance(self: &Rc<Self>, font: &fonts::ReadingFont, resize_math: bool) {
@@ -1217,6 +1234,68 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     window.present();
 }
 
+fn show_launcher(app: &gtk::Application) {
+    let window = chrome::window(app, "Super MD", 680, 450);
+    let root = gtk::Overlay::new();
+    let app = app.downgrade();
+    let target = window.downgrade();
+    let open = Rc::new(move |file: gio::File| {
+        if let (Some(app), Some(window)) = (app.upgrade(), target.upgrade()) {
+            if tabs::open_new(&app, &file, None).is_some() {
+                window.close();
+            }
+        }
+    });
+    let button = gtk::Button::with_label("Open note");
+    button.add_css_class("suggested-action");
+    button.add_css_class("pill");
+    let target = window.downgrade();
+    let pick = open.clone();
+    button.connect_clicked(move |_| {
+        if let Some(window) = target.upgrade() {
+            let pick = pick.clone();
+            pick_note(&window, move |file| pick(file));
+        }
+    });
+    let folder = gtk::Button::with_label("Open folder");
+    folder.add_css_class("pill");
+    let target = window.downgrade();
+    folder.connect_clicked(move |_| {
+        let Some(window) = target.upgrade() else {
+            return;
+        };
+        let target = target.clone();
+        let dialog = gtk::FileDialog::builder()
+            .title("Open workspace folder")
+            .build();
+        dialog.select_folder(Some(&window), gio::Cancellable::NONE, move |result| {
+            if let (Ok(folder), Some(window)) = (result, target.upgrade()) {
+                if let Some(app) = window.application() {
+                    show_folder(&app, folder);
+                    window.close();
+                }
+            }
+        });
+    });
+    let choices = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    choices.set_halign(gtk::Align::Center);
+    choices.append(&button);
+    choices.append(&folder);
+    let launcher = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    launcher.add_css_class("launcher-choices");
+    launcher.set_halign(gtk::Align::Center);
+    launcher.set_valign(gtk::Align::Center);
+    launcher.set_vexpand(true);
+    launcher.append(&choices);
+    launcher.append(&recent::panel(move |file| open(file)));
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&chrome::header(&window, "Super MD").handle);
+    content.append(&launcher);
+    root.set_child(Some(&content));
+    window.set_child(Some(&root));
+    window.present();
+}
+
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder()
         .application_id("dev.supermd.LinuxPreview")
@@ -1241,6 +1320,7 @@ fn main() -> glib::ExitCode {
         ),
         ("note.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
         ("note.zoom-reset", &["<Control>0", "<Control>KP_0"]),
+        ("app.new-window", &["<Control>n", "<Control><Shift>n"]),
         ("win.study", &["F11"]),
     ] {
         app.set_accels_for_action(action, accelerators);
@@ -1263,56 +1343,20 @@ fn main() -> glib::ExitCode {
             }
         }
     });
+    let new_window = gio::SimpleAction::new("new-window", None);
+    let target = app.downgrade();
+    new_window.connect_activate(move |_, _| {
+        if let Some(app) = target.upgrade() {
+            show_launcher(&app);
+        }
+    });
+    app.add_action(&new_window);
     app.connect_activate(|app| {
         if let Some(window) = app.active_window() {
             window.present();
-            return;
+        } else {
+            show_launcher(app);
         }
-        let window = chrome::window(app, "Super MD", 680, 450);
-        let button = gtk::Button::with_label("Open note");
-        button.add_css_class("suggested-action");
-        button.add_css_class("pill");
-        button.set_halign(gtk::Align::Center);
-        button.set_valign(gtk::Align::Center);
-        let open_app = app.clone();
-        let weak = window.downgrade();
-        button.connect_clicked(move |_| {
-            if let Some(window) = weak.upgrade() {
-                let app = open_app.clone();
-                pick_note(&window, move |file| {
-                    tabs::open(&app, &file, None);
-                });
-            }
-        });
-        let folder = gtk::Button::with_label("Open folder");
-        folder.add_css_class("pill");
-        let app = app.clone();
-        let weak = window.downgrade();
-        folder.connect_clicked(move |_| {
-            let Some(window) = weak.upgrade() else { return };
-            let app = app.clone();
-            let dialog = gtk::FileDialog::builder()
-                .title("Open workspace folder")
-                .build();
-            dialog.select_folder(Some(&window), gio::Cancellable::NONE, move |result| {
-                if let Ok(folder) = result {
-                    show_folder(&app, folder);
-                }
-            });
-        });
-        let choices = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        choices.set_halign(gtk::Align::Center);
-        choices.set_valign(gtk::Align::Center);
-        choices.append(&button);
-        choices.append(&folder);
-        choices.set_vexpand(true);
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        content.append(&chrome::header(&window, "Super MD").handle);
-        content.append(&choices);
-        let root = gtk::Overlay::new();
-        root.set_child(Some(&content));
-        window.set_child(Some(&root));
-        window.present();
     });
     app.run()
 }

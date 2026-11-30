@@ -53,6 +53,8 @@ Mermaid and SVG fences as linked vector images. Existing image files with
 different contents are preserved, and exports cannot overwrite the open note.
 
 Open a folder from the launcher or show the folder sidebar within a note.
+Both keep a shared list of recently opened notes and let you pin entries.
+Ctrl+N or Ctrl+Shift+N opens a separate window.
 Use Ctrl+F to search the current document, F3 for the next match and Shift+F3
 for the previous one. Search supports case, whole words, and regular
 expressions. The sidebar provides a folder filter and a heading outline.

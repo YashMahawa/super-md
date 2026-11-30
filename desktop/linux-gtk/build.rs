@@ -16,6 +16,7 @@ fn main() {
         "MagnifyingGlass",
         "Maximize",
         "Minimize",
+        "PinLight",
         "Restore",
     ] {
         let status = Command::new("rsvg-convert")
