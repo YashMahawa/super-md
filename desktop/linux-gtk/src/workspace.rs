@@ -22,11 +22,10 @@ pub(super) fn sidebar(
     window: &gtk::ApplicationWindow,
     choose: &gtk::Button,
     actions: &gio::SimpleActionGroup,
-    initial: Option<Location>,
+    current: Rc<RefCell<Option<Location>>>,
     open_note: impl Fn(gio::File, Location) + 'static,
     search_notes: impl Fn(Option<Location>) + 'static,
 ) -> gtk::Box {
-    let current = Rc::new(RefCell::new(initial));
     let heading = gtk::Label::builder()
         .label("Folder")
         .xalign(0.0)

@@ -508,9 +508,13 @@ impl GraphicsPreview {
         let mut start = self.buffer.iter_at_mark(start);
         let mut end = self.buffer.iter_at_mark(end);
         if start.offset() < end.offset() {
+            let links: Vec<_> = crate::links::tags(&start).collect();
             self.buffer.delete(&mut start, &mut end);
             self.buffer.insert_paintable(&mut start, texture);
             let first = self.buffer.iter_at_offset(start.offset() - 1);
+            for link in links {
+                self.buffer.apply_tag(&link, &first, &start);
+            }
             if centered {
                 self.buffer
                     .apply_tag_by_name("display-graphic", &first, &start);

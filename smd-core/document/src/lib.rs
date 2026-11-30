@@ -304,6 +304,20 @@ pub fn rich_presentation(source: &str) -> Vec<Block> {
     parse_presentation(source, true)
 }
 
+pub fn link_at(source: &str, character: i32) -> Option<String> {
+    let (offset, _) = source
+        .char_indices()
+        .nth(usize::try_from(character).ok()?)?;
+    Parser::new_ext(source, markdown_options())
+        .into_offset_iter()
+        .find_map(|(event, span)| match event {
+            Event::Start(Tag::Link { dest_url, .. }) if span.contains(&offset) => {
+                Some(dest_url.into_string())
+            }
+            _ => None,
+        })
+}
+
 fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
     let mut reader = Reader::default();
     let mut metadata = false;

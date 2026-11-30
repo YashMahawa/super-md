@@ -1,5 +1,5 @@
-use gtk::{pango, prelude::*};
-use std::{cell::RefCell, rc::Rc};
+use gtk::{glib, pango, prelude::*};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub(super) struct Heading {
     pub level: u8,
@@ -9,6 +9,7 @@ pub(super) struct Heading {
 }
 
 struct Entry {
+    id: String,
     source: i32,
     preview: Option<gtk::TextMark>,
 }
@@ -78,21 +79,7 @@ impl Outline {
             let Some(entry) = entries.get(index as usize) else {
                 return;
             };
-            if reader.is_mapped() {
-                if let (Some(mark), Some(reader)) = (
-                    entry.preview.as_ref(),
-                    reader.downcast_ref::<crate::decorations::ReaderView>(),
-                ) {
-                    reader.jump(&reader.buffer().iter_at_mark(mark), 0.06);
-                    reader.grab_focus();
-                }
-            } else if editor.is_mapped() {
-                let buffer = editor.buffer();
-                let mut iter = buffer.iter_at_offset(editor_offset(entry.source));
-                buffer.place_cursor(&iter);
-                editor.scroll_to_iter(&mut iter, 0.0, true, 0.0, 0.06);
-                editor.grab_focus();
-            }
+            jump(entry, &editor, &reader, &editor_offset);
         });
         outline
     }
@@ -105,6 +92,7 @@ impl Outline {
     ) {
         let mut previous = 0;
         let mut source = 0;
+        let mut counts = HashMap::new();
         let (labels, entries): (Vec<_>, Vec<_>) = headings
             .into_iter()
             .map(|heading| {
@@ -113,9 +101,21 @@ impl Outline {
                 let preview = reading_buffer.map(|buffer| {
                     buffer.create_mark(None, &buffer.iter_at_offset(heading.preview), true)
                 });
+                let slug = heading_slug(&heading.title);
+                let prior = counts.entry(slug.clone()).or_insert(0);
+                let id = if *prior == 0 {
+                    slug
+                } else {
+                    format!("{slug}-{prior}")
+                };
+                *prior += 1;
                 (
                     format!("{}\t{}", heading.level, heading.title),
-                    Entry { source, preview },
+                    Entry {
+                        id,
+                        source,
+                        preview,
+                    },
                 )
             })
             .unzip();
@@ -125,5 +125,82 @@ impl Outline {
             self.rows.n_items(),
             &labels.iter().map(String::as_str).collect::<Vec<_>>(),
         );
+    }
+
+    pub(super) fn open_heading(
+        &self,
+        fragment: &str,
+        editor: &gtk::TextView,
+        reader: &gtk::TextView,
+        editor_offset: impl Fn(i32) -> i32,
+    ) -> bool {
+        let fragment = fragment.trim();
+        if fragment.is_empty() {
+            return false;
+        }
+        let entries = self.entries.borrow();
+        let slug = heading_slug(fragment);
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == fragment)
+            .or_else(|| entries.iter().find(|entry| entry.id == slug));
+        if let Some(entry) = entry {
+            jump(entry, editor, reader, editor_offset);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn jump(
+    entry: &Entry,
+    editor: &gtk::TextView,
+    reader: &gtk::TextView,
+    editor_offset: impl Fn(i32) -> i32,
+) {
+    if reader.is_mapped() {
+        if let (Some(mark), Some(reader)) = (
+            entry.preview.as_ref(),
+            reader.downcast_ref::<crate::decorations::ReaderView>(),
+        ) {
+            reader.jump(&reader.buffer().iter_at_mark(mark), 0.06);
+            reader.grab_focus();
+        }
+    } else if editor.is_mapped() {
+        let buffer = editor.buffer();
+        let iter = buffer.iter_at_offset(editor_offset(entry.source));
+        editor.grab_focus();
+        buffer.place_cursor(&iter);
+        let reader = editor
+            .downcast_ref::<crate::decorations::ReaderView>()
+            .unwrap();
+        reader.jump(&iter, 0.06);
+        let target = reader.downgrade();
+        // A caret move can reveal Markdown and change the scroll range in Live.
+        glib::timeout_add_local_once(std::time::Duration::from_millis(90), move || {
+            if let Some(reader) = target.upgrade().filter(|reader| reader.is_mapped()) {
+                reader.keep_jump_visible();
+            }
+        });
+    }
+}
+
+fn heading_slug(title: &str) -> String {
+    let normalized = glib::normalize(title, glib::NormalizeMode::AllCompose);
+    let clean: String = normalized
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '_' | '-'))
+        .collect();
+    let slug: String = clean
+        .trim()
+        .chars()
+        .map(|c| if c.is_whitespace() { '-' } else { c })
+        .collect();
+    if slug.is_empty() {
+        "section".into()
+    } else {
+        slug
     }
 }

@@ -69,13 +69,20 @@ pub(super) fn open_new(
 impl Window {
     #[cfg(test)]
     pub(super) fn active_document(&self) -> Rc<DocumentWindow> {
+        self.selected_document().unwrap()
+    }
+
+    pub(super) fn selected_document(&self) -> Option<Rc<DocumentWindow>> {
         self.tabs
             .borrow()
             .iter()
             .find(|tab| Some(tab.id) == self.active.get())
-            .unwrap()
-            .document
-            .clone()
+            .map(|tab| tab.document.clone())
+    }
+
+    pub(super) fn is_active(&self, document: &DocumentWindow) -> bool {
+        self.selected_document()
+            .is_some_and(|active| std::ptr::eq(active.as_ref(), document))
     }
 
     fn new(app: &gtk::Application) -> Rc<Self> {

@@ -10,6 +10,7 @@ mod fonts;
 mod formula_job;
 mod formula_texture;
 mod graphics;
+mod links;
 mod live;
 mod live_projection;
 mod mode_switcher;
@@ -45,6 +46,8 @@ struct DocumentWindow {
     window: gtk::ApplicationWindow,
     root: gtk::Overlay,
     file: gio::File,
+    workspace_location: Rc<RefCell<Option<workspace::Location>>>,
+    link_request: Cell<u64>,
     etag: RefCell<Option<glib::GString>>,
     format: note::Format,
     saved: RefCell<String>,
@@ -199,11 +202,12 @@ impl DocumentWindow {
             .build();
         let target_window = Rc::downgrade(host);
         let search_window = target_window.clone();
+        let workspace_location = Rc::new(RefCell::new(location));
         let folder_page = workspace::sidebar(
             &window,
             &open_folder,
             &note_actions,
-            location,
+            workspace_location.clone(),
             move |file, location| {
                 if let Some(host) = target_window.upgrade() {
                     host.add(&file, Some(location));
@@ -316,6 +320,8 @@ impl DocumentWindow {
             window,
             root,
             file: file.clone(),
+            workspace_location,
+            link_request: Cell::new(0),
             etag: RefCell::new(etag),
             format,
             saved: RefCell::new(text),
@@ -453,6 +459,20 @@ impl DocumentWindow {
             }
         });
         document.preview.add_controller(diagram_click);
+        links::connect_reader(&document.preview);
+        let follow_link = gio::SimpleAction::new("follow-link", Some(glib::VariantTy::STRING));
+        let target = Rc::downgrade(&document);
+        let target_window = Rc::downgrade(host);
+        follow_link.connect_activate(move |_, parameter| {
+            if let (Some(document), Some(host), Some(href)) = (
+                target.upgrade(),
+                target_window.upgrade(),
+                parameter.and_then(glib::Variant::str),
+            ) {
+                document.follow_link(&host, href);
+            }
+        });
+        note_actions.add_action(&follow_link);
         let diagram_click = gtk::GestureClick::new();
         diagram_click.set_button(gdk::BUTTON_PRIMARY);
         diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -460,6 +480,21 @@ impl DocumentWindow {
         diagram_click.connect_pressed(move |gesture, presses, x, y| {
             if let Some(document) = weak.upgrade() {
                 if let Some(projection) = document.projection.get() {
+                    if presses == 1
+                        && document.mode.get() == Mode::Live
+                        && gesture
+                            .current_event_state()
+                            .contains(gdk::ModifierType::CONTROL_MASK)
+                    {
+                        if let Some(iter) = links::iter_at(&document.editor, x, y) {
+                            let offset = projection.to_source(iter.offset());
+                            if let Some(href) = smd_document::link_at(&document.text(), offset) {
+                                links::activate(&document.editor, &href);
+                                gesture.set_state(gtk::EventSequenceState::Claimed);
+                                return;
+                            }
+                        }
+                    }
                     if projection.click_media(&document.root, presses, x, y) {
                         gesture.set_state(gtk::EventSequenceState::Claimed);
                     }
@@ -725,6 +760,112 @@ impl DocumentWindow {
         chrome::toast(&self.root, text, None::<(&str, fn())>);
     }
 
+    fn open_heading(&self, heading: &str) {
+        if heading.trim().is_empty() {
+            return;
+        }
+        if self.preview.is_mapped() && self.rendered_revision.get() != Some(self.revision.get()) {
+            self.render();
+        } else {
+            self.refresh_source_outline();
+        }
+        if !self
+            .outline
+            .open_heading(heading, &self.editor, &self.preview, |offset| {
+                self.projection
+                    .get()
+                    .map_or(offset, |projection| projection.to_view(offset))
+            })
+        {
+            self.notify("Linked heading not found.");
+        }
+    }
+
+    fn reveal_linked_heading(self: &Rc<Self>, heading: String) {
+        if heading.trim().is_empty() {
+            return;
+        }
+        let view = match self.mode.get() {
+            Mode::Read | Mode::Split => &self.preview,
+            Mode::Live | Mode::Source => &self.editor,
+        };
+        let target = Rc::downgrade(self);
+        view.add_tick_callback(move |_, _| {
+            if let Some(document) = target.upgrade() {
+                document.open_heading(&heading);
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn follow_link(self: &Rc<Self>, host: &Rc<tabs::Window>, href: &str) {
+        if chrome::modal_open(&host.root) || !host.is_active(self) {
+            return;
+        }
+        let request = self.link_request.get().wrapping_add(1);
+        self.link_request.set(request);
+        match links::Destination::parse(href) {
+            Some(links::Destination::External(uri)) => {
+                let target = Rc::downgrade(self);
+                gtk::UriLauncher::new(&uri).launch(
+                    Some(&self.window),
+                    gio::Cancellable::NONE,
+                    move |result| {
+                        if let (Err(error), Some(document)) = (result, target.upgrade()) {
+                            document.notify(&format!("Could not open link. {error}"));
+                        }
+                    },
+                );
+            }
+            Some(links::Destination::Heading(heading)) => self.reveal_linked_heading(heading),
+            Some(links::Destination::Note { relative, heading }) => {
+                let Some(source) = self.file.path() else {
+                    return;
+                };
+                let Some(root) = self
+                    .workspace_location
+                    .borrow()
+                    .as_ref()
+                    .and_then(|loc| loc.root.path())
+                    .or_else(|| source.parent().map(std::path::Path::to_path_buf))
+                else {
+                    return;
+                };
+                let target = Rc::downgrade(self);
+                let window = Rc::downgrade(host);
+                glib::spawn_future_local(async move {
+                    let workspace = root.clone();
+                    let path = gio::spawn_blocking(move || {
+                        links::resolve_note(&source, &workspace, &relative)
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    let (Some(document), Some(host)) = (target.upgrade(), window.upgrade()) else {
+                        return;
+                    };
+                    if document.link_request.get() != request || !host.is_active(&document) {
+                        return;
+                    }
+                    let Some(path) = path else {
+                        document.notify("Could not find the linked note in this workspace.");
+                        return;
+                    };
+                    let mut location = workspace::Location::new(gio::File::for_path(root));
+                    if let Some(folder) = path.parent() {
+                        location.folder = gio::File::for_path(folder);
+                    }
+                    if host.add(&gio::File::for_path(path), Some(location)) {
+                        if let Some(target) = host.selected_document() {
+                            target.reveal_linked_heading(heading);
+                        }
+                    }
+                });
+            }
+            None => self.notify("This link format is unsupported."),
+        }
+    }
+
     fn save(self: &Rc<Self>) {
         if self.saving.replace(true) {
             return;
@@ -859,9 +1000,6 @@ fn preview_buffer(
     let italic = gtk::TextTag::builder().style(pango::Style::Italic).build();
     let strike = gtk::TextTag::builder().strikethrough(true).build();
     let code = gtk::TextTag::builder().family("monospace").build();
-    let link = gtk::TextTag::builder()
-        .underline(pango::Underline::Single)
-        .build();
     let paragraph = gtk::TextTag::builder().pixels_below_lines(12).build();
     let rule_spacing = gtk::TextTag::builder()
         .pixels_above_lines(8)
@@ -889,7 +1027,6 @@ fn preview_buffer(
         &italic,
         &strike,
         &code,
-        &link,
         &paragraph,
         &rule_spacing,
         &table_search,
@@ -916,6 +1053,7 @@ fn preview_buffer(
         .collect();
     let mut text = String::new();
     let mut ranges = Vec::new();
+    let mut links = Vec::new();
     let mut graphics = Vec::new();
     let mut decorations = Vec::new();
     let mut active_callout = None;
@@ -1062,8 +1200,10 @@ fn preview_buffer(
                 if run.kind != RunKind::Text && run.kind != RunKind::Image {
                     ranges.push((&code, start, offset));
                 }
-                if run.kind == RunKind::Text && run.target.is_some() {
-                    ranges.push((&link, start, offset));
+                if run.kind != RunKind::Image {
+                    if let Some(target) = run.target.as_deref() {
+                        links.push((target, start, offset));
+                    }
                 }
             }
         }
@@ -1118,6 +1258,14 @@ fn preview_buffer(
             tag,
             &buffer.iter_at_offset(start),
             &buffer.iter_at_offset(end),
+        );
+    }
+    for (href, start, end) in links {
+        links::tag_range(
+            &buffer,
+            &buffer.iter_at_offset(start),
+            &buffer.iter_at_offset(end),
+            href,
         );
     }
     for (start, end, color) in callout_titles {
@@ -1209,7 +1357,7 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
         &window,
         &choose,
         &actions,
-        Some(workspace::Location::new(folder)),
+        Rc::new(RefCell::new(Some(workspace::Location::new(folder)))),
         move |file, location| {
             tabs::open(&app, &file, Some(location));
         },

@@ -81,9 +81,13 @@ impl Model {
                 columns[column].desired = columns[column]
                     .desired
                     .max(natural_width.clamp(minimum, 680));
-                let elem: gtk::Widget = if runs
+                let has_links = runs
                     .iter()
-                    .any(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
+                    .any(|run| run.kind != RunKind::Image && run.target.is_some());
+                let elem: gtk::Widget = if has_links
+                    || runs
+                        .iter()
+                        .any(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
                 {
                     let editor = crate::decorations::ReaderView::new();
                     editor.set_editable(false);
@@ -93,6 +97,9 @@ impl Model {
                     editor.set_vexpand(true);
                     editor.add_css_class("table-content");
                     populate_cell(&editor, &runs, &mut formulas);
+                    if has_links {
+                        crate::links::connect_reader(&editor);
+                    }
                     editor.upcast()
                 } else {
                     let line = gtk::Label::builder()
@@ -197,6 +204,11 @@ fn populate_cell(editor: &gtk::TextView, runs: &[Run], formulas: &mut Formulas) 
         let mut end = buffer.end_iter();
         let from = end.offset();
         buffer.insert_markup(&mut end, &markup(run));
+        if run.kind != RunKind::Image {
+            if let Some(href) = run.target.as_deref() {
+                crate::links::tag_range(&buffer, &buffer.iter_at_offset(from), &end, href);
+            }
+        }
         if matches!(run.kind, RunKind::Math | RunKind::DisplayMath) && run.text.len() <= 8192 {
             let formula = MathSnippet {
                 tex: run.text.clone(),
@@ -249,11 +261,15 @@ impl Formulas {
                 if let Some(Some((paintable, rise))) = paintables.get(index) {
                     let mut from = buffer.iter_at_mark(&start);
                     let mut to = buffer.iter_at_mark(&end);
+                    let links: Vec<_> = crate::links::tags(&from).collect();
                     buffer.delete(&mut from, &mut to);
                     buffer.insert_paintable(&mut from, paintable);
                     let tag = gtk::TextTag::builder().rise(*rise).build();
                     buffer.tag_table().add(&tag);
                     let offset = buffer.iter_at_offset(from.offset() - 1);
+                    for link in links {
+                        buffer.apply_tag(&link, &offset, &from);
+                    }
                     buffer.apply_tag(&tag, &offset, &from);
                     if let Some(reader) = editor.downcast_ref::<crate::decorations::ReaderView>() {
                         reader.retain_formula_source(offset, original);

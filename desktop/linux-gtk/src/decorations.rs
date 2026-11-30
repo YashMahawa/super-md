@@ -308,7 +308,19 @@ impl ReaderView {
             .is_some_and(|start| start.elapsed() < Duration::from_millis(800))
         {
             if let Some(anchor) = self.buffer().mark("reader-jump") {
-                self.scroll_to_mark(&anchor, 0.0, true, 0.0, self.imp().jump_alignment.get());
+                let alignment = self.imp().jump_alignment.get();
+                if let Some(scroll) = self.vadjustment().filter(|_| self.is_editable()) {
+                    // GtkTextView's mark scrolling can stop at estimated line heights
+                    // while Live is adding or removing rendered content.
+                    let iter = self.buffer().iter_at_mark(&anchor);
+                    let viewport = self.visible_rect();
+                    let line = self.iter_location(&iter);
+                    let delta = f64::from(line.y() - viewport.y())
+                        - f64::from((viewport.height() - line.height()).max(0)) * alignment;
+                    scroll.set_value(scroll.value() + delta);
+                } else {
+                    self.scroll_to_mark(&anchor, 0.0, true, 0.0, alignment);
+                }
             }
         }
     }
