@@ -19,6 +19,7 @@ use std::{
 const BUDGET: u32 = 8 * 1024 * 1024;
 const MEDIA_BUDGET: u32 = 16 * 1024 * 1024;
 const MAX_BATCH: usize = 24;
+const FIND_MARKS: [&str; 2] = ["live-find-start", "live-find-end"];
 type Elements = Vec<(Range<i32>, LiveElement)>;
 
 #[derive(Clone)]
@@ -45,6 +46,7 @@ struct Placement {
     start: gtk::TextMark,
     end: gtk::TextMark,
     element: LiveElement,
+    table: Option<crate::table::Table>,
 }
 
 pub(super) struct Projection {
@@ -75,6 +77,69 @@ pub(super) struct Projection {
 }
 
 impl Projection {
+    pub(super) fn is_active(&self) -> bool {
+        self.active.get()
+    }
+
+    pub(super) fn source_buffer(&self) -> &gtk::TextBuffer {
+        &self.source
+    }
+
+    pub(super) fn find_range(&self) -> Option<Range<i32>> {
+        let start = self
+            .source
+            .iter_at_mark(&self.source.mark(FIND_MARKS[0])?)
+            .offset();
+        let end = self
+            .source
+            .iter_at_mark(&self.source.mark(FIND_MARKS[1])?)
+            .offset();
+        Some(start..end)
+    }
+
+    pub(super) fn clear_find(self: &Rc<Self>) {
+        let mut changed = false;
+        for name in FIND_MARKS {
+            if let Some(mark) = self.source.mark(name) {
+                self.source.delete_mark(&mark);
+                changed = true;
+            }
+        }
+        if changed {
+            self.schedule();
+        }
+    }
+
+    pub(super) fn reveal_find(self: &Rc<Self>, range: Range<i32>) -> Range<i32> {
+        self.clear_find();
+        for (name, offset, left_gravity) in [
+            (FIND_MARKS[0], range.start, false),
+            (FIND_MARKS[1], range.end, true),
+        ] {
+            self.source.create_mark(
+                Some(name),
+                &self.source.iter_at_offset(offset),
+                left_gravity,
+            );
+        }
+        self.applying.set(true);
+        let installed = self.placements.take();
+        let mut kept = Vec::with_capacity(installed.len());
+        for entry in installed {
+            let bounds = self.source_bounds(&entry);
+            if bounds.start < range.end && range.start < bounds.end {
+                self.unproject(entry, bounds);
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.placements.replace(kept);
+        self.restore_selection();
+        self.applying.set(false);
+        self.schedule();
+        self.to_view(range.start)..self.to_view(range.end)
+    }
+
     pub(super) fn new(
         view: &gtk::TextView,
         source: &gtk::TextBuffer,
@@ -83,7 +148,7 @@ impl Projection {
     ) -> Rc<Self> {
         let buffer = gtk::TextBuffer::new(None);
         buffer.set_enable_undo(false);
-        let styling = LiveEditor::attach(buffer.clone());
+        let styling = LiveEditor::attach(buffer.clone(), view);
         let display = gtk::TextTag::builder()
             .justification(gtk::Justification::Center)
             .build();
@@ -236,6 +301,7 @@ impl Projection {
         } else {
             self.sync_selection();
             self.active.set(false);
+            self.clear_find();
             self.styling.set_mode(false, false);
             if let Some(timer) = self.pending.take() {
                 timer.remove();
@@ -432,6 +498,7 @@ impl Projection {
                 .as_ref()
                 .is_some_and(|line| line.start < range.end && range.start < line.end)
         };
+        let found = self.find_range();
         let defer_media = self
             .defer_reveal
             .get()
@@ -444,8 +511,15 @@ impl Projection {
         let desired: HashMap<_, _> = nearby_elements
             .clone()
             .filter(|(range, element)| {
-                !intersects_active(range)
-                    || defer_media && !matches!(element, LiveElement::Formula(_))
+                !found
+                    .as_ref()
+                    .is_some_and(|hit| hit.start < range.end && range.start < hit.end)
+                    && (!intersects_active(range)
+                        || defer_media
+                            && matches!(
+                                element,
+                                LiveElement::Diagram { .. } | LiveElement::Image { .. }
+                            ))
             })
             .map(|(range, element)| (range.start, (range, element)))
             .collect();
@@ -456,8 +530,7 @@ impl Projection {
         let mut live = Vec::with_capacity(installed.len());
         let mut occupied = HashSet::new();
         for entry in installed {
-            let bounds = self.source.iter_at_mark(&entry.start).offset()
-                ..self.source.iter_at_mark(&entry.end).offset();
+            let bounds = self.source_bounds(&entry);
             if desired
                 .get(&bounds.start)
                 .is_some_and(|(range, element)| **range == bounds && **element == entry.element)
@@ -481,6 +554,16 @@ impl Projection {
             .retain(|key, _| nearby_keys.contains(key));
         for (range, element) in order {
             if occupied.contains(&range.start) {
+                continue;
+            }
+            if let LiveElement::Table(rows) = element {
+                self.project_table(
+                    &view,
+                    range,
+                    element,
+                    crate::table::Model::from_blocks(rows),
+                );
+                changed = true;
                 continue;
             }
             match self.cached.borrow().get(element) {
@@ -629,7 +712,7 @@ impl Projection {
                             )
                         })
                     }
-                    LiveElement::Formula(_) => None,
+                    LiveElement::Formula(_) | LiveElement::Table(_) => None,
                 };
                 (element, source)
             })
@@ -738,23 +821,92 @@ impl Projection {
     }
 
     fn project(&self, source: &Range<i32>, element: &LiveElement, visual: &Visual) {
+        self.replace_range(source, element, |start| {
+            let position = start.offset();
+            self.buffer.insert_paintable(start, &visual.glyph);
+            let left = self.buffer.iter_at_offset(position);
+            if element.display() {
+                self.buffer.apply_tag(&self.display, &left, start);
+            } else {
+                let mut tags = self.rise_tags.borrow_mut();
+                let tag = tags.entry(visual.rise).or_insert_with(|| {
+                    let tag = gtk::TextTag::builder().rise(visual.rise).build();
+                    self.buffer.tag_table().add(&tag);
+                    tag
+                });
+                self.buffer.apply_tag(tag, &left, start);
+            }
+            None
+        });
+    }
+
+    fn project_table(
+        self: &Rc<Self>,
+        view: &gtk::TextView,
+        source: &Range<i32>,
+        element: &LiveElement,
+        model: crate::table::Model,
+    ) {
+        let table = model.mount(view, self.size.get());
+        table.resize(view.width() - view.left_margin() - view.right_margin());
+        let widget = gtk::Overlay::new();
+        widget.add_css_class("live-table");
+        widget.set_child(Some(&table.widget));
+        let edit = crate::chrome::action_button("smd-code-symbolic", "Edit table Markdown");
+        edit.add_css_class("icon-button");
+        edit.add_css_class("table-edit");
+        edit.set_halign(gtk::Align::End);
+        edit.set_valign(gtk::Align::Start);
+        edit.set_margin_top(4);
+        edit.set_margin_end(4);
+        widget.add_overlay(&edit);
+        let mark = self.replace_range(source, element, |start| {
+            let anchor = self.buffer.create_child_anchor(start);
+            view.add_child_at_anchor(&widget, &anchor);
+            Some(table)
+        });
+        let weak = Rc::downgrade(self);
+        let mark = mark.downgrade();
+        let content = view.downgrade();
+        edit.connect_clicked(move |_| {
+            if let (Some(editor), Some(view), Some(mark)) =
+                (weak.upgrade(), content.upgrade(), mark.upgrade())
+            {
+                if mark.is_deleted() {
+                    return;
+                }
+                let offset = editor.source.iter_at_mark(&mark).offset();
+                editor
+                    .buffer
+                    .place_cursor(&editor.buffer.iter_at_offset(editor.to_view(offset)));
+                editor.refresh();
+                view.grab_focus();
+                let mut iter = editor.buffer.iter_at_offset(editor.to_view(offset));
+                view.scroll_to_iter(&mut iter, 0.12, false, 0.0, 0.0);
+            }
+        });
+    }
+
+    pub(super) fn resize_tables(&self, width: i32) {
+        for placement in self.placements.borrow().iter() {
+            if let Some(table) = &placement.table {
+                table.resize(width);
+            }
+        }
+    }
+
+    fn replace_range(
+        &self,
+        source: &Range<i32>,
+        element: &LiveElement,
+        insert: impl FnOnce(&mut gtk::TextIter) -> Option<crate::table::Table>,
+    ) -> gtk::TextMark {
         let position = self.to_view(source.start);
         let mut start = self.buffer.iter_at_offset(position);
         let mut end = self.buffer.iter_at_offset(self.to_view(source.end));
         self.buffer.delete(&mut start, &mut end);
-        self.buffer.insert_paintable(&mut start, &visual.glyph);
+        let table = insert(&mut start);
         let left = self.buffer.iter_at_offset(position);
-        if element.display() {
-            self.buffer.apply_tag(&self.display, &left, &start);
-        } else {
-            let mut tags = self.rise_tags.borrow_mut();
-            let tag = tags.entry(visual.rise).or_insert_with(|| {
-                let tag = gtk::TextTag::builder().rise(visual.rise).build();
-                self.buffer.tag_table().add(&tag);
-                tag
-            });
-            self.buffer.apply_tag(tag, &left, &start);
-        }
         let entry = Placement {
             view: self.buffer.create_mark(None, &left, false),
             start: self
@@ -764,11 +916,14 @@ impl Projection {
                 .source
                 .create_mark(None, &self.source.iter_at_offset(source.end), true),
             element: element.clone(),
+            table,
         };
+        let source_mark = entry.start.clone();
         let mut installed = self.placements.borrow_mut();
         let index = installed
             .partition_point(|item| self.buffer.iter_at_mark(&item.view).offset() < position);
         installed.insert(index, entry);
+        source_mark
     }
 
     fn unproject(&self, entry: Placement, source: Range<i32>) {
@@ -783,6 +938,11 @@ impl Projection {
         self.buffer.delete(&mut start, &mut end);
         self.buffer.insert(&mut start, &original);
         self.delete_marks(&entry);
+    }
+
+    fn source_bounds(&self, entry: &Placement) -> Range<i32> {
+        self.source.iter_at_mark(&entry.start).offset()
+            ..self.source.iter_at_mark(&entry.end).offset()
     }
 
     fn scroll_anchor(&self, view: &gtk::TextView) -> (i32, i32) {
@@ -820,6 +980,59 @@ mod tests {
         buffer
             .text(&buffer.start_iter(), &buffer.end_iter(), true)
             .into()
+    }
+
+    #[gtk::test]
+    fn table_anchor_copies_source_and_reveals_exact_find_match() {
+        let source = gtk::TextBuffer::new(None);
+        let original = "π\n\n| Signal | Value |\n| --- | --- |\n| α | needle |\n\nEnd\n";
+        source.set_text(original);
+        let view = crate::decorations::ReaderView::new();
+        view.set_buffer(Some(&source));
+        let projected = Projection::new(
+            &view,
+            &source,
+            gio::File::for_path("/tmp/supermd-live-table-test.md"),
+            note::Format::Markdown { utf8_bom: false },
+        );
+        projected.toggle(true, 18.0);
+        let (range, table) = smd_document::live_elements(original).pop().unwrap();
+        let LiveElement::Table(rows) = &table else {
+            panic!("expected a table")
+        };
+        projected.applying.set(true);
+        projected.project_table(
+            &view,
+            &range,
+            &table,
+            crate::table::Model::from_blocks(rows),
+        );
+        projected.applying.set(false);
+        let buffer = view.buffer();
+        assert!(buffer.iter_at_offset(range.start).child_anchor().is_some());
+        let copied: String = original
+            .chars()
+            .skip(range.start as usize)
+            .take(range.len())
+            .collect();
+        assert_eq!(
+            projected.text_at(range.start, range.start + 1).unwrap(),
+            copied
+        );
+
+        let start = original[..original.find("needle").unwrap()].chars().count() as i32;
+        let hit = projected.reveal_find(start..start + 6);
+        assert_eq!(
+            buffer.text(
+                &buffer.iter_at_offset(hit.start),
+                &buffer.iter_at_offset(hit.end),
+                true
+            ),
+            "needle"
+        );
+        assert_eq!(text(&source), original);
+        projected.clear_find();
+        assert!(projected.find_range().is_none());
     }
 
     #[gtk::test]

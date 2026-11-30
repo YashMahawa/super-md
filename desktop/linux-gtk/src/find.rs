@@ -101,7 +101,7 @@ pub(super) fn bar(
         if let Some(row) = target.upgrade() {
             row.set_visible(false);
             if let Some(view) = active() {
-                clear_match(&view.buffer());
+                clear_view_match(&view);
                 view.grab_focus();
             }
         }
@@ -149,8 +149,12 @@ fn select_match(
     pattern: bool,
 ) -> String {
     let buffer = view.buffer();
+    let projection = active_projection(view);
+    let search_buffer = projection
+        .as_ref()
+        .map_or(&buffer, |projection| projection.source_buffer());
     if term.is_empty() {
-        clear_match(&buffer);
+        clear_view_match(view);
         return String::new();
     }
     let term = if pattern {
@@ -168,11 +172,11 @@ fn select_match(
         .size_limit(1 << 20)
         .build()
     else {
-        clear_match(&buffer);
+        clear_view_match(view);
         return "Invalid pattern".into();
     };
-    let (head, tail) = buffer.bounds();
-    let text = buffer.slice(&head, &tail, true);
+    let (head, tail) = search_buffer.bounds();
+    let text = search_buffer.slice(&head, &tail, true);
     let mut previous = 0;
     let mut offset = 0i32;
     let matches: Vec<_> = regex
@@ -187,16 +191,22 @@ fn select_match(
         })
         .collect();
     if matches.is_empty() {
-        clear_match(&buffer);
+        clear_view_match(view);
         return "No matches".into();
     }
-    let cursor = buffer.cursor_position();
+    let cursor = search_buffer.cursor_position();
     let offset_of = |name| {
         buffer
             .mark(name)
             .map_or(cursor, |mark| buffer.iter_at_mark(&mark).offset())
     };
-    let (start, end) = (offset_of("find-active-start"), offset_of("find-active-end"));
+    let (start, end) = if let Some(projection) = projection.as_ref() {
+        projection
+            .find_range()
+            .map_or((cursor, cursor), |range| (range.start, range.end))
+    } else {
+        (offset_of("find-active-start"), offset_of("find-active-end"))
+    };
     let index = match movement {
         Movement::Update => matches.partition_point(|&(from, _)| from < start) % matches.len(),
         Movement::Next => matches.partition_point(|&(from, _)| from < end) % matches.len(),
@@ -205,9 +215,10 @@ fn select_match(
         }
     };
     let (from, to) = matches[index];
-    let mut start = buffer.iter_at_offset(from);
-    let end = buffer.iter_at_offset(to);
     clear_match(&buffer);
+    let range = projection.map_or_else(|| from..to, |projection| projection.reveal_find(from..to));
+    let mut start = buffer.iter_at_offset(range.start);
+    let end = buffer.iter_at_offset(range.end);
     let tag = buffer.tag_table().lookup("find-active").unwrap_or_else(|| {
         let tag = gtk::TextTag::builder()
             .name("find-active")
@@ -226,6 +237,20 @@ fn select_match(
         view.scroll_to_iter(&mut start, 0.12, false, 0.0, 0.0);
     }
     format!("{} / {}", index + 1, matches.len())
+}
+
+fn active_projection(
+    view: &gtk::TextView,
+) -> Option<std::rc::Rc<crate::live_projection::Projection>> {
+    view.downcast_ref::<crate::decorations::ReaderView>()?
+        .active_projection()
+}
+
+fn clear_view_match(view: &gtk::TextView) {
+    clear_match(&view.buffer());
+    if let Some(projection) = active_projection(view) {
+        projection.clear_find();
+    }
 }
 
 fn clear_match(buffer: &gtk::TextBuffer) {

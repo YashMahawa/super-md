@@ -94,7 +94,7 @@ impl DocumentWindow {
         source.set_enable_undo(false);
         source.set_text(&text);
         source.set_enable_undo(true);
-        let live = live::LiveEditor::attach(source.clone());
+        let live = live::LiveEditor::attach(source.clone(), &editor);
         let projection = Rc::new(OnceCell::<Rc<live_projection::Projection>>::new());
         let preview = text_view(false);
         let zoom = zoom::Zoom::new(&editor, &preview);
@@ -884,26 +884,19 @@ fn preview_buffer(
         table.add(tag);
     }
     let font_scale = reading_size / fonts::DEFAULT_SIZE;
-    let headings: Vec<_> = [
-        (1.88, 800, 17.0, 14.0),
-        (1.41, 745, 32.0, 18.0),
-        (1.14, 730, 28.0, 17.0),
-        (1.01, 710, 21.0, 13.0),
-        (0.98, 690, 17.0, 11.0),
-        (0.96, 675, 15.0, 10.0),
-    ]
-    .into_iter()
-    .map(|(scale, weight, above, below)| {
-        let tag = gtk::TextTag::builder()
-            .weight(weight)
-            .scale(scale)
-            .pixels_above_lines((above * font_scale).round() as i32)
-            .pixels_below_lines((below * font_scale).round() as i32)
-            .build();
-        table.add(&tag);
-        tag
-    })
-    .collect();
+    let headings: Vec<_> = decorations::HEADINGS
+        .into_iter()
+        .map(|(scale, weight, above, below)| {
+            let tag = gtk::TextTag::builder()
+                .weight(weight)
+                .scale(scale)
+                .pixels_above_lines((above * font_scale).round() as i32)
+                .pixels_below_lines((below * font_scale).round() as i32)
+                .build();
+            table.add(&tag);
+            tag
+        })
+        .collect();
     let mut text = String::new();
     let mut ranges = Vec::new();
     let mut graphics = Vec::new();

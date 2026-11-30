@@ -6,7 +6,9 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
 mod live;
-pub use live::{live_elements, live_spans, LiveElement, LiveSpan, LiveStyle};
+pub use live::{
+    live_elements, live_layout, live_spans, LiveDecoration, LiveElement, LiveSpan, LiveStyle,
+};
 #[cfg(feature = "mermaid")]
 pub mod mermaid;
 
@@ -29,7 +31,7 @@ pub struct FormulaImage {
     pub svg: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BlockKind {
     #[default]
@@ -40,7 +42,7 @@ pub enum BlockKind {
     Rule,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunKind {
     Text,
@@ -50,7 +52,7 @@ pub enum RunKind {
     Image,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Run {
     pub text: String,
     pub kind: RunKind,
@@ -61,7 +63,7 @@ pub struct Run {
     pub source_syntax: Option<String>,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
     pub kind: BlockKind,
@@ -96,6 +98,43 @@ struct Reader {
 }
 
 impl Reader {
+    fn event(&mut self, event: Event<'_>, math_source: Option<&str>) {
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) => {
+                let kind = if self.current.kind == BlockKind::Code {
+                    RunKind::Code
+                } else {
+                    RunKind::Text
+                };
+                self.push(&text, kind, None);
+            }
+            Event::Code(text) => self.push(&text, RunKind::Code, None),
+            Event::InlineMath(text) => self.push_math(&text, RunKind::Math, math_source),
+            Event::DisplayMath(text) => self.push_math(&text, RunKind::DisplayMath, math_source),
+            Event::SoftBreak => self.push(" ", RunKind::Text, None),
+            Event::HardBreak => self.push("\n", RunKind::Text, None),
+            Event::Html(text) | Event::InlineHtml(text)
+                if !text.trim_start().starts_with("<!--") =>
+            {
+                self.push(&text, RunKind::Text, None);
+            }
+            Event::Rule => {
+                self.flush();
+                self.current.kind = BlockKind::Rule;
+                self.flush();
+            }
+            Event::TaskListMarker(done) => {
+                self.push(if done { "☑ " } else { "☐ " }, RunKind::Text, None)
+            }
+            Event::FootnoteReference(label) => {
+                self.push(&format!("[{label}]"), RunKind::Text, None)
+            }
+            _ => {}
+        }
+    }
+
     fn push_math(&mut self, text: &str, kind: RunKind, syntax: Option<&str>) {
         let previous = self.current.runs.len();
         self.push(text, kind, None);
@@ -305,47 +344,13 @@ fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
                     }
                 }
             }
-            Event::Start(tag) => reader.start(tag),
-            Event::End(tag) => reader.end(tag),
-            Event::Text(text) => {
-                let kind = if reader.current.kind == BlockKind::Code {
-                    RunKind::Code
-                } else {
-                    RunKind::Text
-                };
-                reader.push(&text, kind, None);
-            }
-            Event::Code(text) => reader.push(&text, RunKind::Code, None),
-            Event::InlineMath(text) => {
-                reader.push_math(&text, RunKind::Math, callouts.then(|| &source[span]))
-            }
-            Event::DisplayMath(text) => {
-                reader.push_math(&text, RunKind::DisplayMath, callouts.then(|| &source[span]))
-            }
             Event::SoftBreak => {
                 let heading = open_callout.as_mut().is_some_and(|(start, _, first)| {
                     *start == reader.output.len() && std::mem::replace(first, false)
                 });
                 reader.push(if heading { "\n" } else { " " }, RunKind::Text, None);
             }
-            Event::HardBreak => reader.push("\n", RunKind::Text, None),
-            Event::Html(text) | Event::InlineHtml(text)
-                if !text.trim_start().starts_with("<!--") =>
-            {
-                reader.push(&text, RunKind::Text, None);
-            }
-            Event::Rule => {
-                reader.flush();
-                reader.current.kind = BlockKind::Rule;
-                reader.flush();
-            }
-            Event::TaskListMarker(done) => {
-                reader.push(if done { "☑ " } else { "☐ " }, RunKind::Text, None)
-            }
-            Event::FootnoteReference(label) => {
-                reader.push(&format!("[{label}]"), RunKind::Text, None)
-            }
-            _ => {}
+            event => reader.event(event, callouts.then(|| &source[span])),
         }
     }
     reader.flush();

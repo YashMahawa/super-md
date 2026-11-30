@@ -1,6 +1,7 @@
+use crate::decorations::{self, Decoration, Kind, ReaderView};
 use gtk::prelude::*;
 use gtk::{glib, pango};
-use smd_document::{live_spans, LiveStyle};
+use smd_document::{live_layout, LiveDecoration, LiveStyle};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -8,13 +9,18 @@ use std::time::Duration;
 
 pub(super) struct LiveEditor {
     buffer: gtk::TextBuffer,
+    view: glib::WeakRef<gtk::TextView>,
     enabled: Cell<bool>,
     live: Cell<bool>,
     pending: RefCell<Option<glib::SourceId>>,
     line_start: gtk::TextMark,
     line_end: gtk::TextMark,
     marker: gtk::TextTag,
-    heading: gtk::TextTag,
+    headings: [gtk::TextTag; 6],
+    quote: gtk::TextTag,
+    callout_title: gtk::TextTag,
+    callout_top: gtk::TextTag,
+    callout_bottom: gtk::TextTag,
     bold: gtk::TextTag,
     italic: gtk::TextTag,
     strike: gtk::TextTag,
@@ -26,17 +32,27 @@ pub(super) struct LiveEditor {
 }
 
 impl LiveEditor {
-    pub(super) fn attach(buffer: gtk::TextBuffer) -> Rc<Self> {
+    pub(super) fn attach(buffer: gtk::TextBuffer, view: &gtk::TextView) -> Rc<Self> {
         let start = buffer.start_iter();
         let editor = Rc::new(Self {
             line_start: buffer.create_mark(None, &start, true),
             line_end: buffer.create_mark(None, &start, false),
             buffer,
+            view: view.downgrade(),
             enabled: Cell::new(false),
             live: Cell::new(false),
             pending: RefCell::new(None),
             marker: gtk::TextTag::builder().invisible(true).build(),
-            heading: gtk::TextTag::builder().scale(1.28).weight(700).build(),
+            headings: decorations::HEADINGS
+                .map(|(_, weight, _, _)| gtk::TextTag::builder().weight(weight).build()),
+            quote: gtk::TextTag::builder()
+                .accumulative_margin(true)
+                .left_margin(24)
+                .right_margin(24)
+                .build(),
+            callout_title: gtk::TextTag::builder().weight(700).build(),
+            callout_top: gtk::TextTag::builder().pixels_above_lines(13).build(),
+            callout_bottom: gtk::TextTag::builder().pixels_below_lines(13).build(),
             bold: gtk::TextTag::builder().weight(700).build(),
             italic: gtk::TextTag::builder().style(pango::Style::Italic).build(),
             strike: gtk::TextTag::builder().strikethrough(true).build(),
@@ -44,7 +60,10 @@ impl LiveEditor {
             math: gtk::TextTag::builder().foreground("#d7b3f2").build(),
             math_command: gtk::TextTag::builder().foreground("#8ed6e6").build(),
             link: gtk::TextTag::builder().foreground("#9ad8d0").build(),
-            reveal: gtk::TextTag::builder().invisible(false).build(),
+            reveal: gtk::TextTag::builder()
+                .name("live-source-line")
+                .invisible(false)
+                .build(),
         });
         for tag in editor
             .tags()
@@ -80,8 +99,21 @@ impl LiveEditor {
         if enabled {
             self.marker.set_invisible(live);
             let accent = gtk::gdk::RGBA::new(0.95, 0.74, 0.52, 1.0);
-            self.heading.set_scale(if live { 1.28 } else { 1.0 });
-            self.heading.set_foreground_rgba((!live).then_some(&accent));
+            for (tag, (scale, _, above, below)) in self.headings.iter().zip(decorations::HEADINGS) {
+                tag.set_scale(if live { scale } else { 1.0 });
+                tag.set_pixels_above_lines(if live {
+                    (above * 0.45).round() as i32
+                } else {
+                    0
+                });
+                tag.set_pixels_below_lines(if live {
+                    (below * 0.45).round() as i32
+                } else {
+                    0
+                });
+                tag.set_foreground_rgba((!live).then_some(&accent));
+            }
+            self.callout_title.set_foreground_rgba(Some(&accent));
             self.marker.set_foreground_rgba((!live).then_some(&accent));
             let code_ink = gtk::gdk::RGBA::new(0.62, 0.82, 0.71, 1.0);
             self.code.set_foreground_rgba((!live).then_some(&code_ink));
@@ -90,6 +122,11 @@ impl LiveEditor {
                 self.reveal_line(self.buffer.iter_at_mark(&self.buffer.get_insert()));
             }
         } else {
+            if previous_live {
+                if let Some(view) = self.view.upgrade().and_downcast::<ReaderView>() {
+                    view.update_decorations(&self.buffer, Vec::new());
+                }
+            }
             if let Some(timer) = self.pending.take() {
                 timer.remove();
             }
@@ -105,10 +142,9 @@ impl LiveEditor {
         }
     }
 
-    fn tags(&self) -> [(LiveStyle, &gtk::TextTag); 9] {
+    fn tags(&self) -> impl Iterator<Item = (LiveStyle, &gtk::TextTag)> {
         [
             (LiveStyle::Marker, &self.marker),
-            (LiveStyle::Heading, &self.heading),
             (LiveStyle::Bold, &self.bold),
             (LiveStyle::Italic, &self.italic),
             (LiveStyle::Strike, &self.strike),
@@ -116,7 +152,18 @@ impl LiveEditor {
             (LiveStyle::Math, &self.math),
             (LiveStyle::MathCommand, &self.math_command),
             (LiveStyle::Link, &self.link),
+            (LiveStyle::Quote, &self.quote),
+            (LiveStyle::CalloutTitle, &self.callout_title),
+            (LiveStyle::CalloutTop, &self.callout_top),
+            (LiveStyle::CalloutBottom, &self.callout_bottom),
         ]
+        .into_iter()
+        .chain(
+            self.headings
+                .iter()
+                .enumerate()
+                .map(|(index, tag)| (LiveStyle::Heading((index + 1) as u8), tag)),
+        )
     }
 
     fn schedule(self: &Rc<Self>) {
@@ -141,10 +188,15 @@ impl LiveEditor {
     fn refresh(&self) {
         let (start, end) = self.buffer.bounds();
         let text = self.buffer.slice(&start, &end, true);
-        let spans = live_spans(&text);
+        let (spans, bands) = live_layout(&text, self.live.get());
         let mut boundaries: Vec<_> = spans
             .iter()
             .flat_map(|span| [span.bytes.start, span.bytes.end])
+            .chain(
+                bands
+                    .iter()
+                    .flat_map(|band| [band.range().start, band.range().end]),
+            )
             .collect();
         boundaries.sort_unstable();
         boundaries.dedup();
@@ -177,6 +229,28 @@ impl LiveEditor {
                 }
             }
             self.update_tag(tag, &merged);
+        }
+        if self.live.get() {
+            if let Some(view) = self.view.upgrade().and_downcast::<ReaderView>() {
+                let decorations = bands
+                    .into_iter()
+                    .map(|band| {
+                        let (range, kind) = match band {
+                            LiveDecoration::Rule(range) => (range, Kind::Rule),
+                            LiveDecoration::HeadingRule(range) => (range, Kind::HeadingRule),
+                            LiveDecoration::Callout(range, kind) => {
+                                (range, Kind::Callout(decorations::callout_color(&kind)))
+                            }
+                        };
+                        Decoration {
+                            start: offset_at(range.start),
+                            end: offset_at(range.end),
+                            kind,
+                        }
+                    })
+                    .collect();
+                view.update_decorations(&self.buffer, decorations);
+            }
         }
     }
 

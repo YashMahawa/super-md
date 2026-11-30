@@ -1,6 +1,15 @@
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use std::time::{Duration, Instant};
 
+pub(super) const HEADINGS: [(f64, i32, f64, f64); 6] = [
+    (1.88, 800, 17.0, 14.0),
+    (1.41, 745, 32.0, 18.0),
+    (1.14, 730, 28.0, 17.0),
+    (1.01, 710, 21.0, 13.0),
+    (0.98, 690, 17.0, 11.0),
+    (0.96, 675, 15.0, 10.0),
+];
+
 pub(super) enum Kind {
     Rule,
     HeadingRule,
@@ -121,6 +130,7 @@ mod imp {
             let x = view.left_margin() as f32;
             let first = view.line_at_y(viewport.y()).0.offset();
             let last = view.line_at_y(viewport.y() + viewport.height()).0.offset();
+            let source_line = buffer.tag_table().lookup("live-source-line");
             for series in bands.iter().rev() {
                 let visible =
                     series.partition_point(|band| buffer.iter_at_mark(&band.end).offset() < first);
@@ -133,6 +143,11 @@ mod imp {
                     let (top, height) = view.line_yrange(&from);
                     match band.kind {
                         Kind::Rule | Kind::HeadingRule => {
+                            if matches!(band.kind, Kind::Rule)
+                                && source_line.as_ref().is_some_and(|tag| from.has_tag(tag))
+                            {
+                                continue;
+                            }
                             let (y, thickness, color) = if matches!(band.kind, Kind::Rule) {
                                 (
                                     (top + height / 2) as f32,
@@ -141,8 +156,10 @@ mod imp {
                                 )
                             } else {
                                 let (bottom, line_height) = view.line_yrange(&to);
+                                let text = view.iter_location(&to);
                                 (
-                                    (bottom + line_height - 10) as f32,
+                                    (text.y() + text.height() + 4).min(bottom + line_height - 1)
+                                        as f32,
                                     1.0,
                                     gdk::RGBA::new(0.65, 0.55, 0.45, 0.37),
                                 )
@@ -198,15 +215,32 @@ impl ReaderView {
     }
 
     fn projected_text(&self, first: &gtk::TextIter, last: &gtk::TextIter) -> Option<glib::GString> {
-        use gtk::subclass::prelude::ObjectSubclassIsExt;
-        self.imp()
-            .projection
-            .borrow()
-            .upgrade()?
+        self.active_projection()?
             .text_at(first.offset(), last.offset())
     }
 
+    pub(super) fn active_projection(
+        &self,
+    ) -> Option<std::rc::Rc<crate::live_projection::Projection>> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let projection = self.imp().projection.borrow().upgrade()?;
+        projection.is_active().then_some(projection)
+    }
+
     pub(super) fn install(&self, buffer: &gtk::TextBuffer, decorations: Vec<Decoration>) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.update_decorations(buffer, decorations);
+        self.set_buffer(Some(buffer));
+        self.imp().tables.borrow_mut().clear();
+        self.imp().copied_math.borrow_mut().clear();
+        self.cancel_jump();
+    }
+
+    pub(super) fn update_decorations(
+        &self,
+        buffer: &gtk::TextBuffer,
+        decorations: Vec<Decoration>,
+    ) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let mut bands = [Vec::new(), Vec::new()];
         for item in decorations {
@@ -217,11 +251,16 @@ impl ReaderView {
                 kind: item.kind,
             });
         }
-        self.imp().bands.replace(bands);
-        self.set_buffer(Some(buffer));
-        self.imp().tables.borrow_mut().clear();
-        self.imp().copied_math.borrow_mut().clear();
-        self.cancel_jump();
+        for series in &mut bands {
+            series.sort_by_key(|band| buffer.iter_at_mark(&band.start).offset());
+        }
+        for band in self.imp().bands.replace(bands).into_iter().flatten() {
+            if let Some(buffer) = band.start.buffer() {
+                buffer.delete_mark(&band.start);
+                buffer.delete_mark(&band.end);
+            }
+        }
+        self.queue_draw();
     }
 
     pub(super) fn add_table(
@@ -241,6 +280,9 @@ impl ReaderView {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         for table in self.imp().tables.borrow().iter() {
             table.resize(width);
+        }
+        if let Some(projection) = self.imp().projection.borrow().upgrade() {
+            projection.resize_tables(width);
         }
     }
 

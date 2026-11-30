@@ -20,9 +20,11 @@ tab strip as Markdown. Portable saves preserve the original envelope format and
 embedded assets. Ctrl+Tab switches tabs and Ctrl+W closes the current tab.
 
 Live and Source share GTK's Markdown undo history. Live formats headings,
-emphasis, strikethrough, and inline code. It renders inline and display LaTeX,
-SVG, Mermaid, and local or embedded images near the viewport. The active line
-reveals its Markdown. Selecting or cutting rendered content copies the original
+emphasis, strikethrough, callouts, and horizontal rules. It renders inline and
+display LaTeX, tables, SVG, Mermaid, and local or embedded images near the
+viewport. The active line reveals its Markdown. The code button on a table opens
+its Markdown for editing in the same document. Find can reveal matches inside
+projected content. Selecting or cutting rendered content copies the original
 source, including its delimiters. Source highlights Markdown and LaTeX syntax.
 The mode indicator uses a spring transition and follows GTK's animation
 preference.

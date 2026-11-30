@@ -71,7 +71,16 @@ impl Model {
                 let text: String = runs.iter().map(|run| run.text.as_str()).collect();
                 measure.set_text(&text);
                 let natural_width = measure.pixel_size().0.saturating_add(29);
-                columns[column].desired = columns[column].desired.max(natural_width.clamp(76, 680));
+                let longest_word = text
+                    .split_whitespace()
+                    .max_by_key(|word| word.chars().count())
+                    .unwrap_or("");
+                measure.set_text(longest_word);
+                let minimum = (measure.pixel_size().0 + 32).clamp(76, 210);
+                columns[column].minimum = columns[column].minimum.max(minimum);
+                columns[column].desired = columns[column]
+                    .desired
+                    .max(natural_width.clamp(minimum, 680));
                 let elem: gtk::Widget = if runs
                     .iter()
                     .any(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
@@ -126,6 +135,7 @@ impl Model {
 #[derive(Default)]
 struct Column {
     desired: i32,
+    minimum: i32,
     cells: Vec<gtk::Box>,
 }
 
@@ -138,15 +148,18 @@ pub(super) struct Table {
 impl Table {
     pub(super) fn resize(&self, width: i32) {
         let desired: i32 = self.columns.iter().map(|column| column.desired).sum();
+        let minimum: i32 = self.columns.iter().map(|column| column.minimum).sum();
         let spacing = self.columns.len() as i32 + 1;
         let width = width.max(180).min(desired + spacing);
         if self.width.replace(width) == width {
             return;
         }
         self.widget.set_width_request(width);
-        let ratio = f64::from(width - spacing) / f64::from(desired.max(1));
+        let extra = (width - spacing - minimum).max(0);
+        let ratio = f64::from(extra) / f64::from((desired - minimum).max(1));
         for column in &self.columns {
-            let width = (f64::from(column.desired) * ratio).floor().max(76.0) as i32;
+            let width = column.minimum
+                + (f64::from(column.desired - column.minimum) * ratio).floor() as i32;
             for cell in &column.cells {
                 cell.set_width_request(width);
             }

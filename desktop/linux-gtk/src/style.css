@@ -72,6 +72,13 @@
 .supermd-window .note-tab button:hover, .supermd-window .tab-add:hover { background: @smd_line; }
 .supermd-window entry:focus-within { outline-color: @smd_accent; }
 .native-table { background: @smd_line; padding: 1px; }
+.live-table .table-edit {
+  opacity: 0;
+  min-width: 32px;
+  min-height: 32px;
+  transition: opacity 140ms ease-out;
+}
+.live-table:hover .table-edit, .live-table:focus-within .table-edit { opacity: 1; }
 .table-cell { background: @smd_background; color: @smd_text; padding: 8px 12px; }
 .table-cell.table-header { background: @smd_surface_high; font-weight: 650; }
 .table-content, .table-content text { background: transparent; color: @smd_text; }
@@ -163,6 +170,7 @@
 .expressive-slider trough { background: @smd_line; border: none; }
 .expressive-slider highlight, .expressive-slider slider { background: @smd_accent; border: none; }
 .expressive-slider slider {
+  margin: 0;
   min-width: 6px;
   min-height: 31px;
   border-radius: 3px;

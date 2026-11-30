@@ -4,7 +4,7 @@ use std::{ops::Range, sync::Arc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveStyle {
     Marker,
-    Heading,
+    Heading(u8),
     Bold,
     Italic,
     Strike,
@@ -12,6 +12,10 @@ pub enum LiveStyle {
     Math,
     MathCommand,
     Link,
+    Quote,
+    CalloutTitle,
+    CalloutTop,
+    CalloutBottom,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -20,9 +24,24 @@ pub struct LiveSpan {
     pub style: LiveStyle,
 }
 
+pub enum LiveDecoration {
+    Rule(Range<usize>),
+    HeadingRule(Range<usize>),
+    Callout(Range<usize>, String),
+}
+
+impl LiveDecoration {
+    pub fn range(&self) -> &Range<usize> {
+        match self {
+            Self::Rule(range) | Self::HeadingRule(range) | Self::Callout(range, _) => range,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum LiveElement {
     Formula(crate::MathSnippet),
+    Table(Arc<[crate::Block]>),
     Diagram {
         source: Arc<str>,
         mermaid: bool,
@@ -38,7 +57,7 @@ impl LiveElement {
     pub fn display(&self) -> bool {
         match self {
             Self::Formula(formula) => formula.display,
-            Self::Diagram { .. } => true,
+            Self::Diagram { .. } | Self::Table(_) => true,
             Self::Image { display, .. } => *display,
         }
     }
@@ -62,6 +81,23 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
                     tex: tex.into_string(),
                     display,
                 })
+            }
+            Event::Start(Tag::Table(_)) => {
+                let mut reader = crate::Reader::default();
+                let mut cells = 0;
+                for (event, span) in events.by_ref() {
+                    if event == Event::End(TagEnd::Table) {
+                        break;
+                    }
+                    cells += usize::from(matches!(event, Event::Start(Tag::TableCell)));
+                    if range.len() <= 64_000 && cells <= 512 {
+                        reader.event(event, Some(&source[span]));
+                    }
+                }
+                if cells > 512 || reader.output.is_empty() {
+                    continue;
+                }
+                LiveElement::Table(reader.output.into())
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
                 let language = info.split_whitespace().next().unwrap_or_default();
@@ -123,10 +159,39 @@ fn element_text<'a>(
 /// Byte ranges refer to the original note, so native editors can decorate a
 /// single editable buffer and keep selections and undo on the source text.
 pub fn live_spans(source: &str) -> Vec<LiveSpan> {
+    live_layout(source, false).0
+}
+
+pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecoration>) {
     let mut spans = Vec::new();
+    let mut decorations = Vec::new();
+    let mut quotes = 0;
     for (event, range) in Parser::new_ext(source, crate::markdown_options()).into_offset_iter() {
         let text = &source[range.clone()];
+        let line_range = range.start..range.start + text.trim_end_matches(['\r', '\n']).len();
         let delimiter = match event {
+            Event::Start(Tag::BlockQuote(_)) if rich => {
+                if quotes == 0 {
+                    decorate_quote(text, range.start, &mut spans);
+                    if let Some(kind) = crate::callout_kind(text) {
+                        decorations.push(LiveDecoration::Callout(line_range, kind));
+                    }
+                }
+                quotes += 1;
+                None
+            }
+            Event::End(TagEnd::BlockQuote(_)) if rich => {
+                quotes -= 1;
+                None
+            }
+            Event::Rule if rich => {
+                spans.push(LiveSpan {
+                    bytes: line_range.clone(),
+                    style: LiveStyle::Marker,
+                });
+                decorations.push(LiveDecoration::Rule(line_range));
+                None
+            }
             Event::Start(Tag::Strong) => Some((2, LiveStyle::Bold)),
             Event::Start(Tag::Emphasis) => Some((1, LiveStyle::Italic)),
             Event::Start(Tag::Strikethrough) => Some((
@@ -177,7 +242,7 @@ pub fn live_spans(source: &str) -> Vec<LiveSpan> {
                 });
                 None
             }
-            Event::Start(Tag::Heading { .. }) => {
+            Event::Start(Tag::Heading { level, .. }) => {
                 let text_without_indent = text.trim_start_matches([' ', '\t']);
                 let marks = text_without_indent
                     .bytes()
@@ -201,8 +266,11 @@ pub fn live_spans(source: &str) -> Vec<LiveSpan> {
                     });
                     spans.push(LiveSpan {
                         bytes: range.start + body..range.end,
-                        style: LiveStyle::Heading,
+                        style: LiveStyle::Heading(level as u8),
                     });
+                    if rich && level == pulldown_cmark::HeadingLevel::H2 {
+                        decorations.push(LiveDecoration::HeadingRule(line_range));
+                    }
                 }
                 None
             }
@@ -230,12 +298,123 @@ pub fn live_spans(source: &str) -> Vec<LiveSpan> {
             ]);
         }
     }
-    spans
+    (spans, decorations)
 }
 
+fn decorate_quote(text: &str, offset: usize, spans: &mut Vec<LiveSpan>) {
+    spans.push(LiveSpan {
+        bytes: offset..offset + text.len(),
+        style: LiveStyle::Quote,
+    });
+    let callout = crate::callout_kind(text).is_some();
+    if callout {
+        let body = text.trim_end_matches(['\r', '\n']);
+        let first_end = body.find('\n').unwrap_or(body.len());
+        let last_start = body.rfind('\n').map_or(0, |index| index + 1);
+        spans.extend([
+            LiveSpan {
+                bytes: offset..offset + first_end,
+                style: LiveStyle::CalloutTop,
+            },
+            LiveSpan {
+                bytes: offset + last_start..offset + body.len(),
+                style: LiveStyle::CalloutBottom,
+            },
+        ]);
+    }
+    let mut start = offset;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        if let Some(body) = trimmed.strip_prefix('>') {
+            let body = body.trim_start_matches([' ', '\t']);
+            let content = start + line.len() - body.len();
+            spans.push(LiveSpan {
+                bytes: start..content,
+                style: LiveStyle::Marker,
+            });
+            if index == 0 && callout {
+                if let Some(close) = body.find(']') {
+                    let title = &body[close + 1..];
+                    let text = title.strip_prefix(['+', '-']).unwrap_or(title);
+                    let text = text.trim_start_matches([' ', '\t']);
+                    let line_end = start + line.trim_end_matches(['\r', '\n']).len();
+                    if text.trim().is_empty() {
+                        spans.extend([
+                            LiveSpan {
+                                bytes: content..content + 2,
+                                style: LiveStyle::Marker,
+                            },
+                            LiveSpan {
+                                bytes: content + close..line_end,
+                                style: LiveStyle::Marker,
+                            },
+                            LiveSpan {
+                                bytes: content + 2..content + close,
+                                style: LiveStyle::CalloutTitle,
+                            },
+                        ]);
+                    } else {
+                        let title_start = start + line.len() - text.len();
+                        spans.extend([
+                            LiveSpan {
+                                bytes: content..title_start,
+                                style: LiveStyle::Marker,
+                            },
+                            LiveSpan {
+                                bytes: title_start..line_end,
+                                style: LiveStyle::CalloutTitle,
+                            },
+                        ]);
+                    }
+                }
+            }
+        }
+        start += line.len();
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_table_rows_and_formula_source_in_nested_callouts() {
+        let note = "θ\n\n> [!TIP]+ Working with fractions\n>\n> | Label | Formula |\n> | --- | --- |\n> | α | $x^2$ |\n\n---\n";
+        let elements = live_elements(note);
+        assert_eq!(elements.len(), 1);
+        let (range, table) = &elements[0];
+        let original: String = note
+            .chars()
+            .skip(range.start as usize)
+            .take(range.len())
+            .collect();
+        assert_eq!(
+            original,
+            "| Label | Formula |\n> | --- | --- |\n> | α | $x^2$ |"
+        );
+        let LiveElement::Table(rows) = table else {
+            panic!("expected a table")
+        };
+        assert!(rows[0].table_header);
+        assert_eq!(
+            rows[1].runs.last().unwrap().source_syntax.as_deref(),
+            Some("$x^2$")
+        );
+
+        let (spans, bands) = live_layout(note, true);
+        assert!(bands
+            .iter()
+            .any(|band| matches!(band, LiveDecoration::Callout(_, kind) if kind == "tip")));
+        assert!(bands.iter().any(
+            |band| matches!(band, LiveDecoration::Rule(range) if &note[range.clone()] == "---")
+        ));
+        assert!(spans
+            .iter()
+            .any(|span| span.style == LiveStyle::CalloutTitle
+                && &note[span.bytes.clone()] == "Working with fractions"));
+        assert!(!live_spans(note)
+            .iter()
+            .any(|span| span.style == LiveStyle::CalloutTitle));
+    }
 
     #[test]
     fn locates_visible_formulas_with_character_offsets() {
@@ -286,7 +465,7 @@ mod tests {
             .map(|span| (span.style, &note[span.bytes.clone()]))
             .collect();
         assert!(segments.contains(&(LiveStyle::Marker, "# ")));
-        assert!(segments.contains(&(LiveStyle::Heading, "Heading\n")));
+        assert!(segments.contains(&(LiveStyle::Heading(1), "Heading\n")));
         assert!(segments.contains(&(LiveStyle::Bold, "bold _with é_")));
         assert!(segments.contains(&(LiveStyle::Italic, "with é")));
         assert!(segments.contains(&(LiveStyle::Code, "inline")));
