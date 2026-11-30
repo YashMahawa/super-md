@@ -20,6 +20,33 @@ pub struct LiveSpan {
     pub style: LiveStyle,
 }
 
+/// Locate native formula runs in the editable Markdown source. Positions use
+/// Unicode character offsets, matching the desktop text buffer.
+pub fn live_formulas(source: &str) -> Vec<(Range<i32>, crate::MathSnippet)> {
+    let mut previous = 0;
+    let mut offset = 0;
+    Parser::new_ext(source, crate::markdown_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            let display = matches!(event, Event::DisplayMath(_));
+            let tex = match event {
+                Event::InlineMath(tex) | Event::DisplayMath(tex) if tex.len() <= 8192 => tex,
+                _ => return None,
+            };
+            offset += source[previous..range.start].chars().count() as i32;
+            previous = range.start;
+            let end = offset + source[range].trim_end_matches(['\r', '\n']).chars().count() as i32;
+            Some((
+                offset..end,
+                crate::MathSnippet {
+                    tex: tex.into_string(),
+                    display,
+                },
+            ))
+        })
+        .collect()
+}
+
 /// Byte ranges refer to the original note, so native editors can decorate a
 /// single editable buffer and keep selections and undo on the source text.
 pub fn live_spans(source: &str) -> Vec<LiveSpan> {
@@ -136,6 +163,23 @@ pub fn live_spans(source: &str) -> Vec<LiveSpan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locates_visible_formulas_with_character_offsets() {
+        let note = "é 🧪 $x^2$ here, then `$literal$`.\n\n$$\n\\frac{1}{2}\n$$\n";
+        let formulas = live_formulas(note);
+        let selection = |range: &Range<i32>| {
+            note.chars()
+                .skip(range.start as usize)
+                .take(range.len())
+                .collect::<String>()
+        };
+        assert_eq!(formulas.len(), 2);
+        assert_eq!(selection(&formulas[0].0), "$x^2$");
+        assert!(!formulas[0].1.display);
+        assert_eq!(selection(&formulas[1].0), "$$\n\\frac{1}{2}\n$$");
+        assert!(formulas[1].1.display);
+    }
 
     #[test]
     fn decorates_source_ranges_without_hiding_escaped_text_or_math() {

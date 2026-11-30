@@ -1,8 +1,7 @@
-use gtk::{gio, glib, pango, prelude::*};
-use smd_document::{Block, FormulaImage, MathSnippet, Run, RunKind, BOLD, ITALIC, STRIKE};
+use gtk::{glib, pango, prelude::*};
+use smd_document::{Block, MathSnippet, Run, RunKind, BOLD, ITALIC, STRIKE};
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::ffi::OsStr;
 
 pub(super) struct Model {
     rows: Vec<Vec<Vec<Run>>>,
@@ -219,78 +218,41 @@ impl Formulas {
         let Some(engine) = crate::engine_path() else {
             return;
         };
-        let Ok(input) = serde_json::to_string(&self.sources) else {
-            return;
-        };
-        let Ok(worker) = gio::Subprocess::newv(
-            &[
-                engine.as_os_str(),
-                OsStr::new("formula-images-partial-json"),
-            ],
-            gio::SubprocessFlags::STDIN_PIPE
-                | gio::SubprocessFlags::STDOUT_PIPE
-                | gio::SubprocessFlags::STDERR_SILENCE,
-        ) else {
-            return;
-        };
         let target = widget.downgrade();
-        let completed = worker.clone();
-        let watchdog = worker.clone();
-        let timeout = glib::timeout_add_local_once(std::time::Duration::from_secs(10), move || {
-            watchdog.force_exit();
-        });
-        worker.communicate_utf8_async(Some(input), gio::Cancellable::NONE, move |response| {
-            if let Some(source) = glib::MainContext::default().find_source_by_id(&timeout) {
-                source.destroy();
-            }
+        crate::formula_job::start(&engine, &self.sources, move |result| {
             let Some(widget) = target.upgrade() else {
                 return;
             };
-            if let Ok((Some(json), _)) = response {
-                if completed.is_successful() {
-                    if let Ok(images) = serde_json::from_str::<Vec<Option<FormulaImage>>>(&json) {
-                        let density = f64::from(widget.scale_factor().clamp(2, 4));
-                        let mut budget = 4 * 1024 * 1024;
-                        let paintables = crate::graphics::formula_paintables(
-                            &images,
-                            &widget.color(),
-                            font_size / crate::fonts::DEFAULT_SIZE,
-                            density,
-                            &mut budget,
-                        );
-                        for (editor, start, end, index, original) in self.placements {
-                            let buffer = editor.buffer();
-                            if let Some(Some((paintable, rise))) = paintables.get(index) {
-                                let mut from = buffer.iter_at_mark(&start);
-                                let mut to = buffer.iter_at_mark(&end);
-                                buffer.delete(&mut from, &mut to);
-                                buffer.insert_paintable(&mut from, paintable);
-                                let tag = gtk::TextTag::builder().rise(*rise).build();
-                                buffer.tag_table().add(&tag);
-                                buffer.apply_tag(
-                                    &tag,
-                                    &buffer.iter_at_offset(from.offset() - 1),
-                                    &from,
-                                );
-                                if let Some(reader) =
-                                    editor.downcast_ref::<crate::decorations::ReaderView>()
-                                {
-                                    reader.retain_formula_source(
-                                        buffer.iter_at_offset(from.offset() - 1),
-                                        original,
-                                    );
-                                }
-                                editor.set_height_request(
-                                    editor
-                                        .height_request()
-                                        .max(paintable.intrinsic_height() + 2),
-                                );
-                            }
-                            buffer.delete_mark(&start);
-                            buffer.delete_mark(&end);
-                        }
+            let density = f64::from(widget.scale_factor().clamp(2, 4));
+            let paintables = crate::graphics::formula_paintables(
+                &result.unwrap_or_default(),
+                &widget.color(),
+                font_size / crate::fonts::DEFAULT_SIZE,
+                density,
+                &mut (4 * 1024 * 1024),
+            );
+            for (editor, start, end, index, original) in self.placements {
+                let buffer = editor.buffer();
+                if let Some(Some((paintable, rise))) = paintables.get(index) {
+                    let mut from = buffer.iter_at_mark(&start);
+                    let mut to = buffer.iter_at_mark(&end);
+                    buffer.delete(&mut from, &mut to);
+                    buffer.insert_paintable(&mut from, paintable);
+                    let tag = gtk::TextTag::builder().rise(*rise).build();
+                    buffer.tag_table().add(&tag);
+                    let offset = buffer.iter_at_offset(from.offset() - 1);
+                    buffer.apply_tag(&tag, &offset, &from);
+                    if let Some(reader) = editor.downcast_ref::<crate::decorations::ReaderView>() {
+                        reader.retain_formula_source(offset, original);
                     }
+                    editor.set_height_request(
+                        editor
+                            .height_request()
+                            .max(paintable.intrinsic_height() + 2),
+                    );
                 }
+                buffer.delete_mark(&start);
+                buffer.delete_mark(&end);
             }
         });
     }

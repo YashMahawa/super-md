@@ -132,6 +132,7 @@ impl Window {
             }
         });
         let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let target = Rc::downgrade(&host);
         keys.connect_key_pressed(move |_, key, _, state| {
             let Some(host) = target
@@ -236,7 +237,7 @@ impl Window {
             return;
         };
         let (document, actions) = tab;
-        let buffer = document.editor.buffer();
+        let buffer = document.source.clone();
         let mut start = buffer.iter_at_offset(span.start);
         let end = buffer.iter_at_offset(span.end);
         if buffer.text(&start, &end, true).as_str() != expected {

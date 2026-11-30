@@ -20,7 +20,11 @@ pub(super) struct Outline {
 }
 
 impl Outline {
-    pub(super) fn new(editor: &gtk::TextView, reader: &gtk::TextView) -> Rc<Self> {
+    pub(super) fn new(
+        editor: &gtk::TextView,
+        reader: &gtk::TextView,
+        editor_offset: impl Fn(i32) -> i32 + 'static,
+    ) -> Rc<Self> {
         let rows = gtk::StringList::new(&[]);
         let selection = gtk::SingleSelection::new(Some(rows.clone()));
         selection.set_autoselect(false);
@@ -84,7 +88,7 @@ impl Outline {
                 }
             } else if editor.is_mapped() {
                 let buffer = editor.buffer();
-                let mut iter = buffer.iter_at_offset(entry.source);
+                let mut iter = buffer.iter_at_offset(editor_offset(entry.source));
                 buffer.place_cursor(&iter);
                 editor.scroll_to_iter(&mut iter, 0.0, true, 0.0, 0.06);
                 editor.grab_focus();

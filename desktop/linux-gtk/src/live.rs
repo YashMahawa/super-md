@@ -140,7 +140,7 @@ impl LiveEditor {
 
     fn refresh(&self) {
         let (start, end) = self.buffer.bounds();
-        let text = self.buffer.text(&start, &end, true);
+        let text = self.buffer.slice(&start, &end, true);
         let spans = live_spans(&text);
         let mut boundaries: Vec<_> = spans
             .iter()

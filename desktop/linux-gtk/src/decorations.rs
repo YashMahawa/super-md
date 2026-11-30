@@ -42,6 +42,7 @@ mod imp {
         pub(super) jump_started: std::cell::Cell<Option<Instant>>,
         pub(super) jump_alignment: std::cell::Cell<f64>,
         pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
+        pub(super) projection: RefCell<std::rc::Weak<crate::live_projection::Projection>>,
     }
 
     #[glib::object_subclass]
@@ -60,6 +61,10 @@ mod imp {
             let Some((from, end)) = buffer.selection_bounds() else {
                 return;
             };
+            if let Some(text) = view.projected_text(&from, &end) {
+                view.clipboard().set_text(&text);
+                return;
+            }
             let math = self.copied_math.borrow();
             let mut selected: Vec<_> = math
                 .iter()
@@ -85,15 +90,33 @@ mod imp {
             view.clipboard().set_text(&text);
         }
 
+        fn cut_clipboard(&self) {
+            let view = self.obj();
+            let buffer = view.buffer();
+            if let Some((start, end)) = buffer.selection_bounds() {
+                if let Some(text) = view.projected_text(&start, &end) {
+                    if view.is_editable() {
+                        view.clipboard().set_text(&text);
+                        buffer.delete_selection(true, true);
+                    }
+                    return;
+                }
+            }
+            self.parent_cut_clipboard();
+        }
+
         fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
             self.parent_snapshot_layer(layer, snapshot.clone());
             if layer != gtk::TextViewLayer::BelowText {
                 return;
             }
+            let bands = self.bands.borrow();
+            if bands.iter().all(Vec::is_empty) {
+                return;
+            }
             let view = self.obj();
             let viewport = view.visible_rect();
             let buffer = view.buffer();
-            let bands = self.bands.borrow();
             let width = (view.width() - view.left_margin() - view.right_margin()).max(1) as f32;
             let x = view.left_margin() as f32;
             let first = view.line_at_y(viewport.y()).0.offset();
@@ -162,6 +185,25 @@ glib::wrapper! {
 impl ReaderView {
     pub(super) fn new() -> gtk::TextView {
         glib::Object::new::<Self>().upcast()
+    }
+
+    pub(super) fn attach_projection(
+        &self,
+        projection: &std::rc::Rc<crate::live_projection::Projection>,
+    ) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp()
+            .projection
+            .replace(std::rc::Rc::downgrade(projection));
+    }
+
+    fn projected_text(&self, first: &gtk::TextIter, last: &gtk::TextIter) -> Option<glib::GString> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp()
+            .projection
+            .borrow()
+            .upgrade()?
+            .text_at(first.offset(), last.offset())
     }
 
     pub(super) fn install(&self, buffer: &gtk::TextBuffer, decorations: Vec<Decoration>) {

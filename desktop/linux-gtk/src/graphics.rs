@@ -10,7 +10,6 @@ use resvg::{tiny_skia, usvg};
 use smd_document::{FormulaImage, MathSnippet};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -253,44 +252,17 @@ impl GraphicsPreview {
             }
             return;
         };
-        let Some(input) = serde_json::to_string(&batch).ok() else {
-            return;
-        };
-        let Ok(process) = gio::Subprocess::newv(
-            &[
-                engine.as_os_str(),
-                OsStr::new("formula-images-partial-json"),
-            ],
-            gio::SubprocessFlags::STDIN_PIPE
-                | gio::SubprocessFlags::STDOUT_PIPE
-                | gio::SubprocessFlags::STDERR_SILENCE,
-        ) else {
-            self.pending.borrow_mut().clear();
-            return;
-        };
-        self.process.replace(Some(process.clone()));
-        let watchdog = process.clone();
-        let timeout =
-            glib::timeout_add_local_once(Duration::from_secs(10), move || watchdog.force_exit());
         let weak = Rc::downgrade(self);
-        let completed = process.clone();
-        process.communicate_utf8_async(Some(input), gio::Cancellable::NONE, move |result| {
-            if let Some(source) = glib::MainContext::default().find_source_by_id(&timeout) {
-                source.destroy();
-            }
+        let process = crate::formula_job::start(engine, &batch, move |result| {
             let Some(preview) = weak.upgrade() else {
                 return;
             };
             preview.process.take();
-            if completed.is_successful() {
-                if let Ok((Some(output), _)) = result {
-                    if let Ok(images) = serde_json::from_str::<Vec<Option<FormulaImage>>>(&output) {
-                        if trace {
-                            eprintln!("Received {} native formula images", images.len());
-                        }
-                        preview.paint(images, &placements);
-                    }
+            if let Some(images) = result {
+                if trace {
+                    eprintln!("Received {} native formula images", images.len());
                 }
+                preview.paint(images, &placements);
             } else if trace {
                 eprintln!("Native formula batch failed");
             }
@@ -300,6 +272,7 @@ impl GraphicsPreview {
             }
             preview.schedule();
         });
+        self.process.replace(process);
     }
 
     fn refill_pictures(&self, from: i32, to: i32) -> Vec<(Image, Look, FormulaTexture)> {

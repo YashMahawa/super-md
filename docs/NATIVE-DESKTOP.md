@@ -19,12 +19,13 @@ file edit instead of overwriting it. Portable SMD and legacy FMD open in the sam
 tab strip as Markdown. Portable saves preserve the original envelope format and
 embedded assets. Ctrl+Tab switches tabs and Ctrl+W closes the current tab.
 
-Live and Source share GTK's editable buffer and undo history. Live formats
-headings, emphasis, strikethrough, and inline code in place and reveals
-delimiters on the active line. Source highlights Markdown and LaTeX syntax.
-Formula and diagram previews are available in Read and on the reading side of
-Split. The mode indicator uses a spring transition and follows GTK's animation
-preference.
+Live and Source share GTK's Markdown undo history. Live formats headings,
+emphasis, strikethrough, and inline code, and renders inline and display
+LaTeX near the viewport. The active line reveals its Markdown. Selecting or
+cutting rendered math copies the original LaTeX, including its delimiters.
+Source highlights Markdown and LaTeX syntax. Diagram previews are available in
+Read and on the reading side of Split. The mode indicator uses a spring
+transition and follows GTK's animation preference.
 
 The reader paints callout boxes, tables, horizontal rules, native LaTeX,
 attached or embedded raster images, SVG, and Mermaid. Inline math uses the

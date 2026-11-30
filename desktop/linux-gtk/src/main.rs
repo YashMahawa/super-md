@@ -7,9 +7,11 @@ mod diagram_viewer;
 mod exports;
 mod find;
 mod fonts;
+mod formula_job;
 mod formula_texture;
 mod graphics;
 mod live;
+mod live_projection;
 mod mode_switcher;
 mod motion;
 mod note;
@@ -24,7 +26,7 @@ use graphics::{Graphic, GraphicRange, GraphicsPreview};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use smd_document::{BlockKind, MathSnippet, RunKind, BOLD, ITALIC, STRIKE};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -56,7 +58,9 @@ struct DocumentWindow {
     font_anchor: Cell<Option<i32>>,
     zoom: zoom::Zoom,
     editor: gtk::TextView,
+    source: gtk::TextBuffer,
     live: Rc<live::LiveEditor>,
+    projection: Rc<OnceCell<Rc<live_projection::Projection>>>,
     preview: gtk::TextView,
     graphics: RefCell<Option<Rc<GraphicsPreview>>>,
     body: gtk::Paned,
@@ -85,10 +89,12 @@ impl DocumentWindow {
         let reading_font = fonts::ReadingFont::get();
         let (text, etag, format) = note::Format::open(file)?;
         let editor = text_view(true);
-        editor.buffer().set_enable_undo(false);
-        editor.buffer().set_text(&text);
-        editor.buffer().set_enable_undo(true);
-        let live = live::LiveEditor::attach(editor.buffer());
+        let source = editor.buffer();
+        source.set_enable_undo(false);
+        source.set_text(&text);
+        source.set_enable_undo(true);
+        let live = live::LiveEditor::attach(source.clone());
+        let projection = Rc::new(OnceCell::<Rc<live_projection::Projection>>::new());
         let preview = text_view(false);
         let zoom = zoom::Zoom::new(&editor, &preview);
         let source_pane = document_pane(&editor);
@@ -131,9 +137,19 @@ impl DocumentWindow {
                 .sync_create()
                 .build();
         }
-        let edit_buffer = buffer.clone();
-        undo.connect_clicked(move |_| edit_buffer.undo());
-        redo.connect_clicked(move |_| buffer.redo());
+        for (button, redo) in [(&undo, false), (&redo, true)] {
+            let source = source.clone();
+            let projection = projection.clone();
+            button.connect_clicked(move |_| {
+                if let Some(editor) = projection.get() {
+                    editor.history(redo);
+                } else if redo {
+                    source.redo();
+                } else {
+                    source.undo();
+                }
+            });
+        }
         let find_button = chrome::action_button("smd-find-symbolic", "Find in note");
         find_button.add_css_class("header-action");
         header.end.append(&find_button);
@@ -209,7 +225,12 @@ impl DocumentWindow {
                 }
             },
         );
-        let outline = outline::Outline::new(&editor, &preview);
+        let source_position = projection.clone();
+        let outline = outline::Outline::new(&editor, &preview, move |offset| {
+            source_position
+                .get()
+                .map_or(offset, |editor| editor.to_view(offset))
+        });
         let pages = gtk::Stack::new();
         pages.set_vexpand(true);
         pages.add_named(&folder_page, Some("folder"));
@@ -290,7 +311,9 @@ impl DocumentWindow {
             font_anchor: Cell::new(None),
             zoom,
             editor,
+            source,
             live,
+            projection,
             preview,
             graphics: RefCell::new(None),
             body,
@@ -411,7 +434,7 @@ impl DocumentWindow {
         });
         document.preview.add_controller(diagram_click);
         let weak = Rc::downgrade(&document);
-        document.editor.buffer().connect_changed(move |_| {
+        document.source.connect_changed(move |_| {
             if let Some(document) = weak.upgrade() {
                 document
                     .revision
@@ -474,6 +497,11 @@ impl DocumentWindow {
             self.font_anchor.set(Some(visible.line()));
         }
         self.zoom.apply(font.size());
+        if resize_math {
+            if let Some(editor) = self.projection.get() {
+                editor.appearance(font.size() * self.zoom.factor());
+            }
+        }
         let extra = (font.size() * self.zoom.factor() * (font.line_height() - 1.0) - 4.0)
             .max(0.0)
             .round() as i32;
@@ -516,7 +544,7 @@ impl DocumentWindow {
     }
 
     fn text(&self) -> glib::GString {
-        let buffer = self.editor.buffer();
+        let buffer = &self.source;
         buffer.text(&buffer.start_iter(), &buffer.end_iter(), true)
     }
 
@@ -536,10 +564,22 @@ impl DocumentWindow {
         self.editor.set_monospace(!live);
         if live {
             self.editor.add_css_class("document-live");
+            let projection = self.projection.get_or_init(|| {
+                let projection = live_projection::Projection::new(&self.editor, &self.source);
+                self.editor
+                    .downcast_ref::<decorations::ReaderView>()
+                    .unwrap()
+                    .attach_projection(&projection);
+                projection
+            });
+            projection.toggle(true, self.reading_size());
         } else {
             self.editor.remove_css_class("document-live");
+            if let Some(projection) = self.projection.get() {
+                projection.toggle(false, self.reading_size());
+            }
         }
-        self.live.set_mode(displays_source, live);
+        self.live.set_mode(displays_source && !live, false);
         if displays_read {
             if self.rendered_revision.get() != Some(self.revision.get()) {
                 self.render();
@@ -576,8 +616,7 @@ impl DocumentWindow {
     fn render(&self) {
         let text = self.text();
         let blocks = smd_document::rich_presentation(&text);
-        let size = fonts::ReadingFont::get().map_or(fonts::DEFAULT_SIZE, |font| font.size())
-            * self.zoom.factor();
+        let size = self.reading_size();
         let (buffer, graphics, decorations, headings) = preview_buffer(&blocks, size);
         self.preview
             .downcast_ref::<decorations::ReaderView>()
@@ -595,6 +634,11 @@ impl DocumentWindow {
             size,
         ));
         self.load_visible_graphics();
+    }
+
+    fn reading_size(&self) -> f64 {
+        fonts::ReadingFont::get().map_or(fonts::DEFAULT_SIZE, |font| font.size())
+            * self.zoom.factor()
     }
 
     fn refresh_source_outline(&self) {
@@ -684,11 +728,7 @@ impl DocumentWindow {
 }
 
 fn text_view(editable: bool) -> gtk::TextView {
-    let view = if editable {
-        gtk::TextView::new()
-    } else {
-        decorations::ReaderView::new()
-    };
+    let view = decorations::ReaderView::new();
     view.set_editable(editable);
     view.set_cursor_visible(editable);
     view.set_monospace(editable);

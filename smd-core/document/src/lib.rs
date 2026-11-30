@@ -6,7 +6,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
 mod live;
-pub use live::{live_spans, LiveSpan, LiveStyle};
+pub use live::{live_formulas, live_spans, LiveSpan, LiveStyle};
 #[cfg(feature = "mermaid")]
 pub mod mermaid;
 
