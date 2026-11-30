@@ -33,6 +33,11 @@ struct Tab {
     button: gtk::Box,
 }
 
+struct DraggedTab {
+    host: Weak<Window>,
+    id: u64,
+}
+
 pub(super) fn open(
     app: &gtk::Application,
     file: &gio::File,
@@ -127,6 +132,7 @@ impl Window {
             tabs: RefCell::new(Vec::new()),
         });
         WINDOWS.with(|known| known.borrow_mut().push(Rc::downgrade(&host)));
+        host.connect_tab_drops(&row);
 
         let target = Rc::downgrade(&host);
         add.connect_clicked(move |_| {
@@ -345,6 +351,7 @@ impl Window {
                 host.select(id, true);
             }
         });
+        self.connect_tab_drag(id, &select, &button);
         let target = Rc::downgrade(self);
         close.connect_clicked(move |_| {
             if let Some(host) = target.upgrade() {
@@ -423,6 +430,86 @@ impl Window {
             tabs[(index + step) % tabs.len()].id
         };
         self.select(target, true);
+    }
+
+    fn connect_tab_drag(self: &Rc<Self>, id: u64, label: &gtk::Button, tab: &gtk::Box) {
+        let drag = gtk::DragSource::new();
+        drag.set_actions(gdk::DragAction::MOVE);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let target = Rc::downgrade(self);
+        drag.connect_prepare(move |_, _, _| {
+            let host = target.upgrade()?;
+            if chrome::modal_open(&host.root) {
+                return None;
+            }
+            let data = glib::BoxedAnyObject::new(DraggedTab {
+                host: target.clone(),
+                id,
+            });
+            Some(gdk::ContentProvider::for_value(&data.to_value()))
+        });
+        let target = tab.downgrade();
+        drag.connect_drag_begin(move |source, _| {
+            if let Some(tab) = target.upgrade() {
+                let icon = gtk::WidgetPaintable::new(Some(&tab));
+                source.set_icon(Some(&icon), tab.width() / 2, tab.height() / 2);
+            }
+        });
+        label.add_controller(drag);
+    }
+
+    fn connect_tab_drops(self: &Rc<Self>, row: &gtk::Box) {
+        let drop = gtk::DropTarget::new(glib::BoxedAnyObject::static_type(), gdk::DragAction::MOVE);
+        let target = Rc::downgrade(self);
+        drop.connect_drop(move |drop, value, x, _| {
+            let Some(host) = target
+                .upgrade()
+                .filter(|host| !chrome::modal_open(&host.root))
+            else {
+                return false;
+            };
+            let Some(row) = drop.widget() else {
+                return false;
+            };
+            let Ok(value) = value.get::<glib::BoxedAnyObject>() else {
+                return false;
+            };
+            let Ok(tab) = value.try_borrow::<DraggedTab>() else {
+                return false;
+            };
+            if !tab
+                .host
+                .upgrade()
+                .is_some_and(|source| Rc::ptr_eq(&source, &host))
+            {
+                return false;
+            }
+            host.reorder_at(tab.id, &row, x as f32)
+        });
+        row.add_controller(drop);
+    }
+
+    fn reorder_at(&self, id: u64, row: &gtk::Widget, x: f32) -> bool {
+        let mut tabs = self.tabs.borrow_mut();
+        let Some(from) = tabs.iter().position(|tab| tab.id == id) else {
+            return false;
+        };
+        let before = tabs
+            .iter()
+            .position(|tab| {
+                tab.button
+                    .compute_bounds(row)
+                    .is_some_and(|bounds| x < bounds.x() + bounds.width() / 2.0)
+            })
+            .unwrap_or(tabs.len());
+        let to = before - usize::from(from < before);
+        if from != to {
+            let tab = tabs.remove(from);
+            let previous = to.checked_sub(1).map(|i| &tabs[i].button);
+            self.items.reorder_child_after(&tab.button, previous);
+            tabs.insert(to, tab);
+        }
+        true
     }
 
     fn close_tab(self: &Rc<Self>, id: u64) {
