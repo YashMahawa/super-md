@@ -17,7 +17,7 @@ pub use smd_document::{presentation as document_presentation, Block as DocumentB
 #[doc(hidden)]
 pub use typesetter::{diagnostics, COMEMO_EVICT_MAX_AGE, CUSTOM_FONT_CACHE_MAX_BYTES, CUSTOM_FONT_CACHE_MAX_ENTRIES};
 pub(crate) use typesetter::{is_font_asset, validate_asset_path};
-use math_compatibility::compatible_math;
+use math_compatibility::{compatible_math, operator_spacing, spaced_cases};
 use anyhow::{bail, Context, Result};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
@@ -1126,7 +1126,7 @@ impl<'a> Renderer<'a> {
                     } else {
                         equations::DisplayEquationPlan { clean_tex: value.to_string(), tag: None, anchor_ids: Vec::new() }
                     };
-                    let (prepared_tex, replacements) = equations::prepare_math_refs_for_mitex(&plan.clean_tex, &self.equations);
+                    let (prepared_tex, replacements) = equations::prepare_math_refs_for_mitex(&operator_spacing(&spaced_cases(&plan.clean_tex)), &self.equations);
                     let math = mitex::convert_math(&prepared_tex, None).map_err(|e| anyhow::anyhow!("LaTeX conversion failed for {value}: {e}"))?;
                     let resolved_math = equations::apply_mitex_ref_replacements(&compatible_math(&math), &replacements);
                     let expression = format!("#eval({}, scope: smd-math-scope)", string(&format!("${resolved_math}$")));
@@ -1258,17 +1258,9 @@ impl<'a> Renderer<'a> {
                             }
                         },
                         Tag::Table(columns) => {
-                            let mut lengths = vec![0usize; columns.len()]; let mut counts = vec![0usize; columns.len()]; let mut column = 0; let mut length = 0;
-                            for event in self.events.clone() {
-                                match event {
-                                    Event::End(TagEnd::Table) => break,
-                                    Event::Start(Tag::TableCell) => length = 0,
-                                    Event::Text(value) | Event::Code(value) | Event::InlineMath(value) | Event::DisplayMath(value) => length += value.chars().count(),
-                                    Event::End(TagEnd::TableCell) => { lengths[column] += length.min(180); counts[column] += 1; column = (column + 1) % columns.len(); },
-                                    _ => {},
-                                }
-                            }
-                            let widths = lengths.iter().zip(&counts).map(|(len, count)| format!("{:.2}fr,", ((*len as f64 / (*count).max(1) as f64).max(8.)).sqrt().min(12.))).collect::<String>();
+                            // Size columns to their content like the reader's auto table
+                            // layout; Typst shrinks auto columns fairly when they overflow.
+                            let widths = "auto,".repeat(columns.len());
                             let alignments = columns.iter().map(|column| match column {
                                 Alignment::Center => "center,",
                                 Alignment::Right => "right,",
@@ -1312,7 +1304,7 @@ impl<'a> Renderer<'a> {
                                 let body = self.render(Some(TagEnd::Paragraph))? + "\n\n" + &self.render(Some(close))?;
                                 let accent = match kind.as_str() { "tip" | "hint" | "success" | "check" | "done" => "#14735b", "warning" | "caution" => "#946200", "danger" | "error" | "failure" | "fail" | "missing" => "#b3261e", _ => "#315d99" };
                                 let icon = match kind.as_str() {"tip"|"hint"=>"tip","warning"|"caution"=>"warning","danger"|"error"=>"error","success"|"check"|"done"=>"success","question"|"faq"=>"question","answer"|"solution"=>"answer","example"=>"example","quote"|"cite"=>"quote",_=>"info"};
-                                (format!("#block(sticky: true, below: 6pt)[#text(weight: \"bold\", fill: rgb(\"{accent}\"))[#box(image(\"__smd_icon_{icon}.svg\", width: 11pt)) #h(4pt) {}]]\n\n{body}", text(&title)), accent)
+                                (format!("#block(sticky: true, below: .7em)[#text(weight: \"bold\", fill: rgb(\"{accent}\"))[#box(image(\"__smd_icon_{icon}.svg\", width: 11pt)) #h(4pt) {}]]\n\n{body}", text(&title)), accent)
                             } else { (self.render(Some(close))?, "#315d99") };
                             out.push_str(&format!("\n#block(width: 100%, breakable: true, fill: if smd-themed {{ smd-callout-fill }} else {{ color.mix((white, 94%), (rgb(\"{accent}\"), 6%)) }}, stroke: (left: 2pt + rgb(\"{accent}\")), inset: 10pt, radius: 4pt)[{body}]\n\n"));
                         },

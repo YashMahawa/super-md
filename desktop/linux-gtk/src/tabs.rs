@@ -46,6 +46,53 @@ impl DraggedTab {
     }
 }
 
+/// One open tab as the agent bridge addresses it.
+pub(super) struct AgentTab {
+    pub(super) window: String,
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) active: bool,
+    pub(super) document: Rc<DocumentWindow>,
+    host: Weak<Window>,
+    tab: u64,
+}
+
+/// Every tab in every window, for Live Agent Access.
+pub(super) fn agent_tabs() -> Vec<AgentTab> {
+    WINDOWS.with(|registry| {
+        registry
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .flat_map(|host| {
+                let window = format!("w{:x}", Rc::as_ptr(&host) as usize & 0xffff_ffff);
+                let visible = host.window.is_visible();
+                host.tabs
+                    .borrow()
+                    .iter()
+                    .map(|tab| AgentTab {
+                        window: window.clone(),
+                        id: format!("t{}", tab.id),
+                        title: tab.title.clone(),
+                        active: visible && host.active.get() == Some(tab.id),
+                        document: tab.document.clone(),
+                        host: Rc::downgrade(&host),
+                        tab: tab.id,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    })
+}
+
+/// Bring an agent-addressed tab to the front.
+pub(super) fn agent_activate(tab: &AgentTab) {
+    if let Some(host) = tab.host.upgrade() {
+        host.select(tab.tab, true);
+        host.window.present();
+    }
+}
+
 pub(super) fn open(
     app: &gtk::Application,
     file: &gio::File,
@@ -108,7 +155,22 @@ pub(super) fn connect_launcher_drop(window: &gtk::ApplicationWindow) {
     window.add_controller(drop);
 }
 
+thread_local! {
+    /// Recently closed notes, newest last (Qt's "Reopen closed tab").
+    static CLOSED: RefCell<Vec<gio::File>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Window {
+    /// Reopen the most recently closed note that still exists.
+    pub(super) fn reopen_closed(self: &Rc<Self>) -> bool {
+        while let Some(file) = CLOSED.with(|closed| closed.borrow_mut().pop()) {
+            if file.query_exists(gio::Cancellable::NONE) {
+                return self.add(&file, None);
+            }
+        }
+        false
+    }
+
     #[cfg(test)]
     pub(super) fn active_document(&self) -> Rc<DocumentWindow> {
         self.selected_document().unwrap()
@@ -196,6 +258,7 @@ impl Window {
         host.window.add_action(&study);
         let target = Rc::downgrade(&host);
         host.window.connect_fullscreened_notify(move |window| {
+            crate::appearance::Skin::set_fullscreen(window.is_fullscreen());
             if let Some(host) = target.upgrade() {
                 host.headers.set_visible(!window.is_fullscreen());
                 host.strip.set_visible(!window.is_fullscreen());
@@ -370,7 +433,7 @@ impl Window {
             .label(&title)
             .max_width_chars(30)
             .ellipsize(pango::EllipsizeMode::End)
-            .xalign(0.0)
+            .xalign(0.5)
             .build();
         let select = gtk::Button::builder()
             .child(&label)
@@ -736,6 +799,21 @@ impl Window {
     }
 
     fn remove(&self, id: u64) {
+        let closing = self
+            .tabs
+            .borrow()
+            .iter()
+            .find(|tab| tab.id == id)
+            .map(|tab| tab.document.file.clone());
+        if let Some(file) = closing {
+            CLOSED.with(|closed| {
+                let mut closed = closed.borrow_mut();
+                closed.retain(|known: &gio::File| !known.equal(&file));
+                closed.push(file);
+                let excess = closed.len().saturating_sub(20);
+                closed.drain(..excess);
+            });
+        }
         if self.take_tab(id).is_some() && self.tabs.borrow().is_empty() {
             self.window.close();
         }

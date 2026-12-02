@@ -102,10 +102,23 @@ impl Canvas {
 
     fn prepare_zoom_texture(&self, source: &crate::assets::Image, look: crate::assets::Look) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
+        // Vector diagrams are drawn as GSK paths at any zoom: no bitmaps.
+        if self
+            .imp()
+            .image
+            .borrow()
+            .as_ref()
+            .and_then(|image| image.downcast_ref::<crate::formula_texture::FormulaTexture>())
+            .is_some_and(crate::formula_texture::FormulaTexture::is_vector)
+        {
+            return;
+        }
         let (width, height) = self.image_size();
         let pixel_ratio = self.scale_factor() as f32;
-        let width = (width * pixel_ratio).min(2400.0);
-        let height = (height * pixel_ratio).min(2000.0);
+        // Render at the on-screen size, bounded to a 48 MB bitmap.
+        let (width, height) = (width * pixel_ratio, height * pixel_ratio);
+        let bound = (12_000_000.0 / (width * height).max(1.0)).sqrt().min(1.0);
+        let (width, height) = (width * bound, height * bound);
         if self.imp().image.borrow().as_ref().is_some_and(|image| {
             width <= image.intrinsic_width() as f32 * 1.05
                 && height <= image.intrinsic_height() as f32 * 1.05
@@ -124,7 +137,7 @@ impl Canvas {
         let weak = self.downgrade();
         glib::MainContext::default().spawn_local(async move {
             let rendered = gtk::gio::spawn_blocking(move || {
-                source.themed(f64::from(width), f64::from(height), 20 * 1024 * 1024, look)
+                source.themed(f64::from(width), f64::from(height), 48 * 1024 * 1024, look)
             })
             .await;
             if let Some(canvas) = weak.upgrade() {
@@ -168,32 +181,35 @@ pub(super) fn present(
         canvas.prepare_zoom_texture(&initial, look);
         glib::ControlFlow::Break
     });
-    let zoom = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.25, 8.0, 0.01);
-    zoom.set_value(1.0);
-    zoom.set_hexpand(true);
-    zoom.update_property(&[gtk::accessible::Property::Label("Diagram zoom")]);
+    // The zoom level; the viewer shows it as a percentage like the Qt
+    // reader's image viewer rather than with stock spin or slider controls.
+    let zoom = gtk::Adjustment::new(1.0, 0.25, 8.0, 0.01, 0.1, 0.0);
     let amount = gtk::Label::new(Some("100%"));
-    amount.set_width_chars(5);
+    amount.add_css_class("viewer-zoom");
+    amount.update_property(&[gtk::accessible::Property::Label("Diagram zoom")]);
     let fit = gtk::Button::with_label("Fit");
     fit.add_css_class("pill");
-    let controls = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    controls.add_css_class("diagram-controls");
-    for (icon, label, delta) in [
-        ("zoom-out-symbolic", "Zoom out", -0.25),
-        ("zoom-in-symbolic", "Zoom in", 0.25),
-    ] {
-        let button = gtk::Button::from_icon_name(icon);
-        button.set_tooltip_text(Some(label));
-        button.add_css_class("circular");
-        let scale = zoom.clone();
-        button.connect_clicked(move |_| scale.set_value(scale.value() + delta));
-        controls.append(&button);
-    }
-    zoom.add_css_class("diagram-zoom");
-    zoom.add_css_class("expressive-slider");
-    controls.append(&zoom);
+    fit.set_tooltip_text(Some("Fit to window (Ctrl+0 or double-click)"));
+    let controls = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    controls.add_css_class("viewer-bar");
+    controls.add_css_class("viewer-footer");
     controls.append(&amount);
     controls.append(&fit);
+    let heading = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    heading.add_css_class("viewer-bar");
+    heading.add_css_class("viewer-header");
+    let caption = gtk::Label::builder()
+        .label(title)
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .css_classes(["viewer-title"])
+        .build();
+    let close = gtk::Button::with_label("Close");
+    close.add_css_class("pill");
+    close.update_property(&[gtk::accessible::Property::Label("Close diagram viewer")]);
+    heading.append(&caption);
+    heading.append(&close);
     let focal = Rc::new(Cell::new(None));
     let pinching = Rc::new(Cell::new(false));
     let smooth_scrolling = Rc::new(Cell::new(false));
@@ -229,15 +245,29 @@ pub(super) fn present(
     let position = pointer.clone();
     motion.connect_enter(move |_, x, y| position.set(Some((x as f32, y as f32))));
     canvas.add_controller(motion);
-    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
     let scale = zoom.clone();
     let focus = focal.clone();
     let continuous = smooth_scrolling.clone();
     let details = RefCell::new(None::<glib::SourceId>);
     let detail_source = source.clone();
     let surface = canvas.downgrade();
-    scroll.connect_scroll(move |controller, _, dy| {
+    let panned = canvas.downgrade();
+    scroll.connect_scroll(move |controller, dx, dy| {
         let smooth = controller.unit() == gdk::ScrollUnit::Surface;
+        let zooming = controller
+            .current_event_state()
+            .contains(gdk::ModifierType::CONTROL_MASK);
+        if smooth && !zooming {
+            // Two-finger touchpad movement pans, as in the Qt viewer; pinch
+            // or Ctrl+scroll zooms.
+            if let Some(canvas) = panned.upgrade() {
+                let (x, y) = canvas.imp().pan.get();
+                canvas.imp().pan.set((x - dx as f32, y - dy as f32));
+                canvas.queue_draw();
+            }
+            return glib::Propagation::Stop;
+        }
         let multiplier = if smooth { 0.006 } else { 0.15 };
         let value = (scale.value() * (-dy * multiplier).exp()).clamp(0.25, 8.0);
         if value != scale.value() {
@@ -384,10 +414,30 @@ pub(super) fn present(
         running.replace(animation);
     });
 
+    let keys = gtk::EventControllerKey::new();
+    let scale = zoom.clone();
+    let reset = fit.clone();
+    keys.connect_key_pressed(move |_, key, _, state| {
+        if !state.contains(gdk::ModifierType::CONTROL_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        match key {
+            gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => scale.set_value(scale.value() * 1.25),
+            gdk::Key::minus | gdk::Key::KP_Subtract => scale.set_value(scale.value() / 1.25),
+            gdk::Key::_0 | gdk::Key::KP_0 => reset.emit_clicked(),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
     let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    layout.add_css_class("diagram-viewer");
+    layout.add_controller(keys);
+    layout.append(&heading);
     layout.append(&canvas);
     layout.append(&controls);
-    crate::chrome::dialog(root, title, &layout, crate::chrome::DialogSize::Full, || {});
+    let dismiss = crate::chrome::dialog(root, title, &layout, crate::chrome::DialogSize::Bare, || {});
+    close.connect_clicked(move |_| dismiss());
+    close.grab_focus();
 }
 
 #[cfg(test)]

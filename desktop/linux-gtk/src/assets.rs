@@ -70,8 +70,48 @@ impl Image {
         budget: u32,
         look: Look,
     ) -> Option<gdk::Texture> {
+        let adaptive = matches!(look.mode, MediaMode::Auto | MediaMode::Monochrome);
+        if adaptive && self.is_vector() {
+            // Recolour paint by paint like the Qt build, so labels keep
+            // their contrast against the node they sit on.
+            if let Some(svg) = self.svg_source() {
+                let monochrome = look.mode == MediaMode::Monochrome;
+                if let Some(themed) = crate::svg_theme::adapt(&svg, look.paper, look.ink, monochrome) {
+                    return crate::graphics::raster_texture(&themed, width, height, true, budget);
+                }
+            }
+        }
         self.texture(width, height, budget)
             .map(|texture| look.apply(texture))
+    }
+
+    /// The themed SVG as a vector tree, when its look needs no pixel
+    /// processing (Original, Auto and Monochrome are per-element).
+    pub(super) fn vector_tree(&self, look: Look) -> Option<resvg::usvg::Tree> {
+        if !self.is_vector() {
+            return None;
+        }
+        let svg = self.svg_source()?;
+        let svg = match look.mode {
+            MediaMode::Auto | MediaMode::Monochrome => {
+                crate::svg_theme::adapt(&svg, look.paper, look.ink, look.mode == MediaMode::Monochrome)?
+            }
+            MediaMode::Original => svg,
+            MediaMode::Invert if !look.dark => svg,
+            _ => return None,
+        };
+        crate::graphics::diagram_tree(&svg)
+    }
+
+    fn svg_source(&self) -> Option<String> {
+        match self {
+            Self::Svg(svg) => Some(svg.to_string()),
+            Self::Embedded(data) => {
+                let (mime, bytes) = image_bytes(data).ok()?;
+                (mime == "image/svg+xml").then(|| String::from_utf8(bytes).ok()).flatten()
+            }
+            Self::Local(path) => String::from_utf8(read_image(path)?).ok(),
+        }
     }
 
     pub(super) fn resolve(

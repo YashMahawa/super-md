@@ -66,6 +66,10 @@ def read_discovery(path: str | os.PathLike[str]) -> dict[str, Any]:
     return data
 
 
+# Actions the source-v1 (GTK) bridge leaves to this client.
+_SOURCE_V1_LOCAL = frozenset({"read_tab", "search_tab", "outline_tab", "patch_tab"})
+
+
 class LiveTabClient:
     """Synchronous MCP adapter for the desktop's authenticated local bridge."""
 
@@ -75,6 +79,55 @@ class LiveTabClient:
         self.base_url = f"http://127.0.0.1:{self.discovery['port']}/v1/request"
 
     def _call(self, action: str, _timeout: float | None = None, **params: Any) -> dict[str, Any]:
+        if self.discovery.get("protocol") == "source-v1" and action in _SOURCE_V1_LOCAL:
+            return self._source_call(action, **params)
+        return self._native_call(action, _timeout, **params)
+
+    def _source_call(self, action: str, **params: Any) -> dict[str, Any]:
+        """The GTK edition serves raw tab source; pages, search, outline and
+        patches use the same pure source operations as closed files."""
+        try:
+            from .agent.source_ops import outline_source, read_source, search_source
+            from .agent_documents import AgentDocumentError, apply_patch_operations_detailed
+        except ImportError:
+            from agent.source_ops import outline_source, read_source, search_source
+            from agent_documents import AgentDocumentError, apply_patch_operations_detailed
+        where = {key: params[key] for key in ("tabId", "windowId") if key in params}
+        snapshot = self._native_call("get_source", None, **where)
+        source = snapshot.get("source")
+        if not isinstance(source, str):
+            raise LiveBridgeError("Live desktop returned an invalid tab snapshot")
+        base = {"tabId": snapshot.get("tabId", params.get("tabId")), "revision": snapshot.get("revision"),
+                "sourceLength": len(source)}
+        try:
+            if action == "read_tab":
+                page = read_source(source, offset=params.get("offset", 0), limit=params.get("limit", MAX_SOURCE_PAGE),
+                                   heading=params.get("heading"), view=params.get("view", "prose"))
+                return {**base, **page}
+            if action == "search_tab":
+                found = search_source(source, params["query"], params.get("limit", 10), params.get("context", 100),
+                                      params.get("offset", 0), bool(params.get("caseSensitive")),
+                                      bool(params.get("wholeWord")), bool(params.get("regex")),
+                                      bool(params.get("excludeDiagrams")))
+                return {**base, "query": params["query"], **found}
+            if action == "outline_tab":
+                return {**base, **outline_source(source, params.get("offset", 0), params.get("limit", 80))}
+            # patch_tab
+            if params.get("expectedRevision") != base["revision"]:
+                raise LiveBridgeError("Revision conflict: the note changed; read it again before editing")
+            edited, results = apply_patch_operations_detailed(source, params.get("operations") or [])
+        except AgentDocumentError as error:
+            raise LiveBridgeError(str(error)[:1000]) from None
+        if edited == source:
+            return {**base, "baseRevision": base["revision"], "changed": False, "applied": 0,
+                    "operations": results, "isDirty": snapshot.get("isDirty", False)}
+        written = self._native_call("set_source", None, expectedRevision=base["revision"], source=edited, **where)
+        return {**base, "baseRevision": base["revision"], "baseSourceLength": len(source),
+                "revision": written.get("revision"), "sourceLength": len(edited), "changed": True,
+                "applied": len(results),
+                "operations": results, "isDirty": written.get("isDirty", True)}
+
+    def _native_call(self, action: str, _timeout: float | None = None, **params: Any) -> dict[str, Any]:
         payload = json.dumps({"action": action, **params}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(payload) > MAX_BODY:
             raise LiveBridgeError("Live tab request exceeds the 2 MB limit")

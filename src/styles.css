@@ -294,7 +294,7 @@ smd-expressive-button.primary-action { display: block; width: 100%; margin-top: 
 .cm-search input { background: var(--surface); color: var(--text); border: 1px solid var(--outline); border-radius: 12px; padding: 8px 10px; }
 .cm-search input:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .cm-search button { min-height: 32px; padding: 6px 12px; border-radius: 999px; border: 0 !important; background: var(--surface-low) !important; background-image: none !important; color: var(--text) !important; font: inherit !important; }
-.markdown-body { width: min(var(--reader-width), calc(100% - 92px)); margin: 0 auto; padding: 48px 0 30vh; font-family: var(--reader-font, 'Noto Sans Variable', 'Noto Sans', Arial, sans-serif); font-size: var(--reader-size); line-height: var(--reader-leading,1.65); overflow-wrap: break-word; }
+.markdown-body { width: min(var(--reader-width), calc(100% - 92px)); margin: 0 auto; padding: 48px 0 30vh; font-family: var(--reader-font, 'Noto Sans Variable', 'Noto Sans', Arial, sans-serif); font-size: var(--reader-size); line-height: var(--reader-leading,1.65); overflow-wrap: break-word; font-variant-ligatures: no-common-ligatures; }
 .document-properties { margin: 0 0 1.65em; padding: 14px 18px; border-radius: 16px; background: var(--surface-low); border: 1px solid var(--outline); font-family: "Manrope Variable", "Noto Sans Variable", "Noto Sans", system-ui, sans-serif; font-size: max(13px, .86em); line-height: 1.45; display: grid; gap: 10px; }
 .document-properties-heading { display: grid; gap: 3px; }
 .document-properties-heading:has(+ .document-properties-list) { padding-bottom: 10px; border-bottom: 1px solid color-mix(in srgb, var(--outline) 65%, transparent); }

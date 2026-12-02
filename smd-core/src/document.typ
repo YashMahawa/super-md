@@ -1,5 +1,7 @@
 #set heading(numbering: none)
 #set text(fill: rgb("#202020"))
+// Manrope's standard ligatures rewrite "(c)" as ©, "->" as → and "--" as a dash.
+#set text(ligatures: false)
 #show heading: set text(weight: "bold")
 // Print hierarchy and whitespace stay distinct even in compact export presets.
 #show heading.where(level: 1): set text(size: 1.6em)
@@ -7,11 +9,12 @@
 #show heading.where(level: 3): set text(size: 1.15em)
 #show heading: set block(above: 1.6em, below: .85em)
 #show table: set block(above: 1em, below: 1em)
-#set list(spacing: .42em, indent: 1.25em, body-indent: .38em)
-#set enum(spacing: .42em, indent: 1.25em, body-indent: .38em)
-// Allow long cell labels to wrap when generated fractional columns are narrow.
-#show table.cell: set text(hyphenate: true)
+#set list(spacing: auto, indent: 1.25em, body-indent: .5em)
+#set enum(spacing: auto, indent: 1.25em, body-indent: .5em)
 #show raw: set text(font: "DejaVu Sans Mono", size: .86em)
+// KaTeX sets math at 1.21em of the text; Computer Modern's small x-height
+// otherwise looks a size smaller than the sans body text.
+#show math.equation: set text(size: 1.2em)
 // Reserve the full height and depth of inline math on consecutive lines.
 #show math.equation.where(block: false): set text(top-edge: "bounds", bottom-edge: "bounds")
 #show math.equation.where(block: false): equation => context {

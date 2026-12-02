@@ -34,7 +34,9 @@ struct PendingGraphic {
     content: Graphic,
 }
 
-const PICTURE_BUDGET: u32 = 28 * 1024 * 1024;
+const PICTURE_BUDGET: u32 = 112 * 1024 * 1024;
+/// One picture's bitmap never exceeds this, whatever the zoom.
+const PICTURE_BYTES: u32 = 28 * 1024 * 1024;
 const MAX_PICTURE_WIDTH: i32 = 1700;
 const MAX_PICTURE_HEIGHT: f64 = 950.0;
 
@@ -45,11 +47,19 @@ struct Picture {
     position: gtk::TextMark,
     visual: FormulaTexture,
     aspect: f64,
+    /// Widest logical width: portrait SVGs stop at their own width, as the
+    /// Qt reader's `--svg-width` cap; landscape ones fill the column.
+    cap: f64,
 }
 
 enum PictureTarget {
     Fresh(gtk::TextMark, gtk::TextMark),
     Restore(FormulaTexture),
+}
+
+enum Rendered {
+    Raster(gdk::Texture),
+    Vector(usvg::Tree),
 }
 
 pub struct GraphicsPreview {
@@ -91,7 +101,7 @@ impl GraphicsPreview {
                 content: item.content,
             })
             .collect();
-        Some(Rc::new(Self {
+        let preview = Rc::new(Self {
             view: view.downgrade(),
             buffer: buffer.clone(),
             pending: RefCell::new(pending),
@@ -106,7 +116,22 @@ impl GraphicsPreview {
             scheduled: Cell::new(false),
             remaining_bytes: Cell::new(20 * 1024 * 1024),
             font_scale: font_size / crate::fonts::DEFAULT_SIZE,
-        }))
+        });
+        let weak = Rc::downgrade(&preview);
+        crate::formula_texture::on_density_change(move || {
+            let Some(preview) = weak.upgrade() else {
+                return false;
+            };
+            preview.schedule();
+            true
+        });
+        Some(preview)
+    }
+
+    fn stale(picture: &Picture) -> bool {
+        !picture.visual.is_vector()
+            && picture.visual.bitmap().is_none()
+            || picture.visual.density() + 0.05 < crate::formula_texture::device_density().min(picture_density_cap())
     }
 
     pub fn schedule(self: &Rc<Self>) {
@@ -117,7 +142,7 @@ impl GraphicsPreview {
                     .diagrams
                     .borrow()
                     .values()
-                    .any(|picture| picture.visual.bitmap().is_none()))
+                    .any(Self::stale))
             || self.scheduled.replace(true)
         {
             return;
@@ -215,13 +240,13 @@ impl GraphicsPreview {
                 if let Graphic::Table(model) = item.content {
                     let mut from = self.buffer.iter_at_mark(&item.start);
                     let mut to = self.buffer.iter_at_mark(&item.end);
+                    let tags = from.tags();
                     self.buffer.delete(&mut from, &mut to);
                     let anchor = self.buffer.create_child_anchor(&mut from);
-                    self.buffer.insert_with_tags_by_name(
-                        &mut from,
-                        &model.search_text(),
-                        &["table-search"],
-                    );
+                    let placed = self.buffer.iter_at_offset(from.offset() - 1);
+                    for tag in tags {
+                        self.buffer.apply_tag(&tag, &placed, &from);
+                    }
                     reader.add_table(&anchor, model, self.font_scale * crate::fonts::DEFAULT_SIZE);
                     self.buffer.delete_mark(&item.start);
                     self.buffer.delete_mark(&item.end);
@@ -294,7 +319,7 @@ impl GraphicsPreview {
         }
         diagrams
             .values()
-            .filter(|picture| is_near(picture) && picture.visual.bitmap().is_none())
+            .filter(|picture| is_near(picture) && Self::stale(picture))
             .take(2)
             .map(|picture| (picture.source.clone(), picture.look, picture.visual.clone()))
             .collect()
@@ -303,7 +328,8 @@ impl GraphicsPreview {
     pub(super) fn resize_pictures(&self, width: i32) {
         let width = width.clamp(100, MAX_PICTURE_WIDTH);
         for picture in self.diagrams.borrow().values() {
-            let height = (f64::from(width) / picture.aspect)
+            let width = f64::from(width).min(picture.cap);
+            let height = (width / picture.aspect)
                 .min(MAX_PICTURE_HEIGHT)
                 .round()
                 .max(1.0);
@@ -326,10 +352,11 @@ impl GraphicsPreview {
         let queued = Instant::now();
         let mut placements = Vec::with_capacity(items.len() + reload.len());
         let mut pictures = Vec::with_capacity(placements.capacity());
+        let density = crate::formula_texture::device_density().min(picture_density_cap());
         for (source, look, visual) in reload {
             let resolution = (
-                f64::from(visual.intrinsic_width()),
-                f64::from(visual.intrinsic_height()),
+                f64::from(visual.intrinsic_width()) * density,
+                f64::from(visual.intrinsic_height()) * density,
             );
             placements.push(PictureTarget::Restore(visual));
             pictures.push((Some((source, look)), String::new(), resolution));
@@ -366,8 +393,8 @@ impl GraphicsPreview {
                 source,
                 title,
                 (
-                    f64::from(width.clamp(100, MAX_PICTURE_WIDTH)),
-                    MAX_PICTURE_HEIGHT,
+                    f64::from(width.clamp(100, MAX_PICTURE_WIDTH)) * density,
+                    MAX_PICTURE_HEIGHT * density,
                 ),
             ));
         }
@@ -381,9 +408,14 @@ impl GraphicsPreview {
                     .map(|(source, title, (width, height))| {
                         let (source, look) = source?;
                         let start = Instant::now();
-                        let texture = source.themed(width, height, budget, look)?;
+                        // SVG diagrams stay vectors (GSK paths), sharp at any
+                        // zoom; photos and pixel-processed looks use bitmaps.
+                        if let Some(tree) = source.vector_tree(look) {
+                            return Some((Rendered::Vector(tree), (source, look), title, start.elapsed()));
+                        }
+                        let texture = source.themed(width, height, budget.min(PICTURE_BYTES), look)?;
                         budget = budget.saturating_sub(texture_bytes(&texture));
-                        Some((texture, (source, look), title, start.elapsed()))
+                        Some((Rendered::Raster(texture), (source, look), title, start.elapsed()))
                     })
                     .collect::<Vec<_>>()
             })
@@ -396,9 +428,10 @@ impl GraphicsPreview {
                 let mut progress = false;
                 let mut processed_fresh = false;
                 for (target, picture) in placements.into_iter().zip(output) {
-                    let texture_bytes = picture
-                        .as_ref()
-                        .map_or(0, |result| texture_bytes(&result.0));
+                    let texture_bytes = picture.as_ref().map_or(0, |result| match &result.0 {
+                        Rendered::Raster(texture) => texture_bytes(texture),
+                        Rendered::Vector(_) => 0,
+                    });
                     if let Some(bytes) = preview.picture_bytes.get().checked_sub(texture_bytes) {
                         preview.picture_bytes.set(bytes);
                         progress |= texture_bytes > 0;
@@ -406,8 +439,29 @@ impl GraphicsPreview {
                     match target {
                         PictureTarget::Fresh(start, end) => {
                             processed_fresh = true;
-                            if let Some((texture, (source, look), title, elapsed)) = picture {
-                                let visual = FormulaTexture::picture(texture);
+                            if let Some((rendered, (source, look), title, elapsed)) = picture {
+                                let mut cap = f64::INFINITY;
+                                let visual = match rendered {
+                                    Rendered::Raster(texture) => FormulaTexture::picture(texture),
+                                    Rendered::Vector(tree) => {
+                                        let size = tree.size();
+                                        if size.width() < size.height() {
+                                            cap = f64::from(size.width()).max(100.0);
+                                        }
+                                        FormulaTexture::vector(crate::formula_texture::VectorTexture::new(
+                                            std::rc::Rc::new(tree),
+                                            f64::from(size.width()),
+                                            f64::from(size.height()),
+                                        ))
+                                    }
+                                };
+                                // Lay the picture out at its logical size; the
+                                // bitmap carries the extra zoom density.
+                                let logical_width = f64::from(width.clamp(100, MAX_PICTURE_WIDTH)).min(cap);
+                                let aspect = f64::from(visual.intrinsic_width())
+                                    / f64::from(visual.intrinsic_height().max(1));
+                                let height = (logical_width / aspect).min(MAX_PICTURE_HEIGHT).round().max(1.0);
+                                visual.resize_picture(((height * aspect).round() as i32).max(1), height as i32);
                                 if let Some(at) = preview.insert(&start, &end, &visual, true, 0) {
                                     if trace {
                                         eprintln!(
@@ -430,6 +484,7 @@ impl GraphicsPreview {
                                             position,
                                             visual,
                                             aspect,
+                                            cap,
                                         },
                                     );
                                 }
@@ -438,9 +493,12 @@ impl GraphicsPreview {
                             preview.buffer.delete_mark(&end);
                         }
                         PictureTarget::Restore(visual) => {
-                            if let Some((texture, _, _, _)) = picture {
+                            if let Some((Rendered::Raster(texture), _, _, _)) = picture {
                                 if trace {
                                     eprintln!("Restored an offscreen picture");
+                                }
+                                if let Some(old) = visual.bitmap() {
+                                    preview.picture_bytes.set(preview.picture_bytes.get() + crate::graphics::texture_bytes(&old));
                                 }
                                 visual.set_bitmap(texture);
                             }
@@ -508,12 +566,14 @@ impl GraphicsPreview {
         let mut start = self.buffer.iter_at_mark(start);
         let mut end = self.buffer.iter_at_mark(end);
         if start.offset() < end.offset() {
-            let links: Vec<_> = crate::links::tags(&start).collect();
+            // Line spacing, line height and links live in tags; the new
+            // character would otherwise start its line without them.
+            let tags = start.tags();
             self.buffer.delete(&mut start, &mut end);
             self.buffer.insert_paintable(&mut start, texture);
             let first = self.buffer.iter_at_offset(start.offset() - 1);
-            for link in links {
-                self.buffer.apply_tag(&link, &first, &start);
+            for tag in tags {
+                self.buffer.apply_tag(&tag, &first, &start);
             }
             if centered {
                 self.buffer
@@ -536,8 +596,7 @@ impl GraphicsPreview {
         let Some(view) = self.view.upgrade() else {
             return false;
         };
-        let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
-        let Some((iter, _)) = view.iter_at_position(x, y) else {
+        let Some(iter) = crate::links::iter_at(&view, x, y) else {
             return false;
         };
         let Some(paintable) = iter.paintable() else {
@@ -561,6 +620,8 @@ impl GraphicsPreview {
     }
 }
 
+const MATH_SCALE: f64 = 1.19;
+
 pub(super) fn formula_paintables(
     images: &[Option<FormulaImage>],
     color: &gdk::RGBA,
@@ -579,17 +640,20 @@ pub(super) fn formula_paintables(
         .map(|image| {
             let image = image.as_ref()?;
             let svg = image.svg.replace("#000000", &ink);
+            // KaTeX in the Qt reader sets math at 1.21em; the engine's output
+            // measures about 1.19x smaller at the same reading size.
+            let scale = scale * MATH_SCALE;
             let width = (image.width * scale).min(1200.0);
             let height = (image.height * scale).min(520.0);
-            let (texture, density) =
-                raster_texture(&svg, width * density, height * density, false, *budget)
-                    .map(|texture| (texture, density))
-                    .or_else(|| {
-                        raster_texture(&svg, width, height, false, *budget)
-                            .map(|texture| (texture, 1.0))
-                    })?;
-            *budget = budget.saturating_sub(texture_bytes(&texture));
-            let paintable = crate::formula_texture::FormulaTexture::new(texture, density);
+            // Keep formulas as vectors: rasterised on draw at the current
+            // zoom, so they never run out of a bitmap budget or blur.
+            let _ = (density, &budget);
+            let tree = usvg::Tree::from_str(&svg, &local_svg_options()).ok()?;
+            let fit = (width / f64::from(tree.size().width())).min(height / f64::from(tree.size().height()));
+            let (width, height) = (f64::from(tree.size().width()) * fit, f64::from(tree.size().height()) * fit);
+            let paintable = crate::formula_texture::FormulaTexture::vector(
+                crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height),
+            );
             let rise = image.baseline.map_or(0, |baseline| {
                 let descent = (1.0 - baseline / image.height).clamp(0.0, 1.0);
                 let pixels = descent * f64::from(paintable.intrinsic_height());
@@ -599,6 +663,11 @@ pub(super) fn formula_paintables(
             Some((paintable, rise))
         })
         .collect()
+}
+
+/// Pictures follow the zoom up to 3x device pixels; beyond that GTK scales.
+fn picture_density_cap() -> f64 {
+    3.0
 }
 
 fn texture_bytes(texture: &gdk::Texture) -> u32 {
@@ -630,7 +699,7 @@ pub(crate) fn raster_texture(
         } else {
             f64::INFINITY
         })
-        .min(if diagram { 4.0 } else { 8.0 }) as f32;
+        .min(if diagram { 12.0 } else { 8.0 }) as f32;
     let width = (size.width() * scale).ceil() as u32;
     let height = (size.height() * scale).ceil() as u32;
     let bytes = width * height * 4;
@@ -656,6 +725,14 @@ pub(crate) fn raster_texture(
     )
 }
 
+/// Parse a diagram SVG with the system font fallbacks used for rendering.
+pub(crate) fn diagram_tree(svg: &str) -> Option<usvg::Tree> {
+    if svg.len() > 1_000_000 {
+        return None;
+    }
+    SVG_OPTIONS.with(|options| usvg::Tree::from_str(svg, options)).ok()
+}
+
 fn local_svg_options() -> usvg::Options<'static> {
     let mut options = usvg::Options::default();
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
@@ -665,7 +742,38 @@ fn local_svg_options() -> usvg::Options<'static> {
 thread_local! {
     static SVG_OPTIONS: usvg::Options<'static> = {
         let mut options = local_svg_options();
-        options.fontdb_mut().load_system_fonts();
+        let database = options.fontdb_mut();
+        database.load_system_fonts();
+        // Generic families as fontconfig resolves them, so unstyled SVG text
+        // matches a browser instead of landing on a symbol font.
+        let pick = |database: &resvg::usvg::fontdb::Database, generic: &str, fallbacks: &[&str]| {
+            let configured = std::process::Command::new("fc-match")
+                .args(["-f", "%{family[0]}", generic])
+                .output()
+                .ok()
+                .and_then(|output| String::from_utf8(output.stdout).ok())
+                .filter(|family| !family.trim().is_empty());
+            configured
+                .into_iter()
+                .chain(fallbacks.iter().map(|family| (*family).to_owned()))
+                .find(|family| {
+                    database.faces().any(|face| face.families.iter().any(|(name, _)| name == family))
+                })
+        };
+        let serif = pick(database, "serif", &["Noto Serif", "DejaVu Serif", "Liberation Serif"]);
+        let sans = pick(database, "sans-serif", &["Noto Sans", "DejaVu Sans", "Liberation Sans"]);
+        let mono = pick(database, "monospace", &["Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono"]);
+        if let Some(family) = &serif {
+            database.set_serif_family(family.clone());
+        }
+        if let Some(family) = &sans {
+            database.set_sans_serif_family(family.clone());
+        }
+        if let Some(family) = mono {
+            database.set_monospace_family(family);
+        }
+        // An SVG drawn as an image defaults to the browser's serif face.
+        options.font_family = serif.or(sans).unwrap_or_else(|| "serif".to_owned());
         options
     };
 }

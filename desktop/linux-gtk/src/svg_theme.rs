@@ -1,0 +1,708 @@
+//! Per-element SVG theming, ported from the Qt build's `svgTheme.ts`
+//! (`adaptValidatedSvg`). Vector diagrams are recoloured paint by paint
+//! instead of pixel-tinted: neutral paper/ink follow the theme, coloured
+//! nodes stay coloured, and every label is contrasted against the shape it
+//! actually sits on, so light text on a dark node stays light.
+use std::collections::HashMap;
+use std::str::FromStr;
+
+type Rgb = [f64; 3];
+type Matrix = [f64; 6];
+type Bounds = [f64; 4];
+const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+const PAINTED: [&str; 10] = [
+    "path", "rect", "circle", "ellipse", "polygon", "polyline", "line", "text", "tspan", "use",
+];
+const SKIPPED: [&str; 8] = [
+    "defs", "clipPath", "mask", "pattern", "metadata", "style", "title", "desc",
+];
+
+fn hex(color: Rgb) -> String {
+    let [r, g, b] = color.map(|value| value.clamp(0.0, 255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn rgb(value: &str) -> Option<Rgb> {
+    let value = value.trim();
+    if value.is_empty() || value.starts_with("url(") || value.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let color = svgtypes::Color::from_str(value).ok()?;
+    (color.alpha > 0).then_some([f64::from(color.red), f64::from(color.green), f64::from(color.blue)])
+}
+
+fn neutral(color: Rgb) -> bool {
+    let high = color.iter().copied().fold(f64::MIN, f64::max);
+    let low = color.iter().copied().fold(f64::MAX, f64::min);
+    high - low <= 12.0 || (high < 100.0 && high - low <= 32.0)
+}
+
+fn lowest(color: Rgb) -> f64 {
+    color.iter().copied().fold(f64::MAX, f64::min)
+}
+
+fn highest(color: Rgb) -> f64 {
+    color.iter().copied().fold(f64::MIN, f64::max)
+}
+
+fn luminance(color: Rgb) -> f64 {
+    let channel = |value: f64| {
+        let value = (value / 255.0).round_to_byte();
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    channel(color[0]) * 0.2126 + channel(color[1]) * 0.7152 + channel(color[2]) * 0.0722
+}
+
+trait RoundToByte {
+    fn round_to_byte(self) -> f64;
+}
+
+impl RoundToByte for f64 {
+    fn round_to_byte(self) -> f64 {
+        (self.clamp(0.0, 1.0) * 255.0).round() / 255.0
+    }
+}
+
+pub(super) fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// Move only lightness until `color` reaches `minimum` contrast on `backdrop`.
+fn readable(color: &str, backdrop: Rgb, minimum: f64) -> String {
+    let Some(source) = rgb(color) else { return color.to_owned() };
+    if contrast(source, backdrop) >= minimum {
+        return color.to_owned();
+    }
+    let target = if contrast([0.0; 3], backdrop) > contrast([255.0; 3], backdrop) { 0.0 } else { 255.0 };
+    for step in 1..=40 {
+        let next = source.map(|value| value + (target - value) * f64::from(step) / 40.0);
+        if contrast(next, backdrop) >= minimum {
+            return hex(next);
+        }
+    }
+    hex([target; 3])
+}
+
+fn multiply(a: Matrix, b: Matrix) -> Matrix {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
+
+fn point(m: Matrix, x: f64, y: f64) -> (f64, f64) {
+    (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+}
+
+fn transform(value: Option<&str>) -> Matrix {
+    value
+        .and_then(|value| svgtypes::Transform::from_str(value).ok())
+        .map_or(IDENTITY, |t| [t.a, t.b, t.c, t.d, t.e, t.f])
+}
+
+/// A filled outline flattened to polygons, for label hit tests on curved
+/// shapes (pie slices, rounded silhouettes), like Qt's `Path2D` test.
+struct Outline {
+    rings: Vec<Vec<(f64, f64)>>,
+    even_odd: bool,
+}
+
+impl Outline {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        let mut winding = 0_i32;
+        let mut crossings = 0_u32;
+        for ring in &self.rings {
+            for (index, &(x0, y0)) in ring.iter().enumerate() {
+                let (x1, y1) = ring[(index + 1) % ring.len()];
+                if (y0 <= y) != (y1 <= y) {
+                    let cross = x0 + (y - y0) / (y1 - y0) * (x1 - x0);
+                    if x < cross {
+                        crossings += 1;
+                        winding += if y1 > y0 { 1 } else { -1 };
+                    }
+                }
+            }
+        }
+        if self.even_odd {
+            crossings % 2 == 1
+        } else {
+            winding != 0
+        }
+    }
+}
+
+/// Points of a path when it only has straight segments, plus a flattened
+/// outline when it is closed (curved or not).
+fn path_geometry(d: &str) -> (Option<Vec<f64>>, Option<Vec<Vec<(f64, f64)>>>) {
+    if d.len() > 20_000 {
+        return (None, None);
+    }
+    let mut straight = true;
+    let mut points = Vec::new();
+    let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut ring: Vec<(f64, f64)> = Vec::new();
+    let mut closed = false;
+    let mut last = (0.0, 0.0);
+    for segment in svgtypes::SimplifyingPathParser::from(d) {
+        let Ok(segment) = segment else { return (None, None) };
+        match segment {
+            svgtypes::SimplePathSegment::MoveTo { x, y } => {
+                if ring.len() > 2 {
+                    rings.push(std::mem::take(&mut ring));
+                }
+                ring.clear();
+                ring.push((x, y));
+                points.extend([x, y]);
+                last = (x, y);
+            }
+            svgtypes::SimplePathSegment::LineTo { x, y } => {
+                ring.push((x, y));
+                points.extend([x, y]);
+                last = (x, y);
+            }
+            svgtypes::SimplePathSegment::CurveTo { x1, y1, x2, y2, x, y } => {
+                straight = false;
+                for step in 1..=8 {
+                    let t = f64::from(step) / 8.0;
+                    let u = 1.0 - t;
+                    let px = u * u * u * last.0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x;
+                    let py = u * u * u * last.1 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y;
+                    ring.push((px, py));
+                }
+                last = (x, y);
+            }
+            svgtypes::SimplePathSegment::Quadratic { x1, y1, x, y } => {
+                straight = false;
+                for step in 1..=8 {
+                    let t = f64::from(step) / 8.0;
+                    let u = 1.0 - t;
+                    ring.push((u * u * last.0 + 2.0 * u * t * x1 + t * t * x, u * u * last.1 + 2.0 * u * t * y1 + t * t * y));
+                }
+                last = (x, y);
+            }
+            svgtypes::SimplePathSegment::ClosePath => {
+                closed = true;
+                if ring.len() > 2 {
+                    rings.push(std::mem::take(&mut ring));
+                }
+            }
+        }
+    }
+    if ring.len() > 2 {
+        rings.push(ring);
+    }
+    let points = (straight && points.len() >= 6).then_some(points);
+    let outline = (closed && !straight && !rings.is_empty()).then_some(rings);
+    (points, outline)
+}
+
+fn number(node: roxmltree::Node, key: &str) -> f64 {
+    node.attribute(key)
+        .and_then(|value| value.trim().trim_end_matches("px").parse().ok())
+        .unwrap_or(0.0)
+}
+
+fn bounds(node: roxmltree::Node, matrix: Matrix) -> Option<Bounds> {
+    let name = node.tag_name().name();
+    let points: Vec<f64> = match name {
+        "rect" => {
+            let (x, y) = (number(node, "x"), number(node, "y"));
+            vec![x, y, x + number(node, "width"), y + number(node, "height")]
+        }
+        "circle" | "ellipse" => {
+            let (x, y) = (number(node, "cx"), number(node, "cy"));
+            let rx = number(node, if name == "circle" { "r" } else { "rx" });
+            let ry = number(node, if name == "circle" { "r" } else { "ry" });
+            vec![x - rx, y - ry, x + rx, y + ry]
+        }
+        "polygon" => node
+            .attribute("points")
+            .unwrap_or("")
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|part| !part.is_empty())
+            .map(|part| part.parse().unwrap_or(f64::NAN))
+            .collect(),
+        "path" => path_geometry(node.attribute("d").unwrap_or("")).0.unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if points.len() < 4 || points.len() > 20_000 || points.len() % 2 == 1 || points.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let mut result = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for pair in points.chunks_exact(2) {
+        let (x, y) = point(matrix, pair[0], pair[1]);
+        result = [result[0].min(x), result[1].min(y), result[2].max(x), result[3].max(y)];
+    }
+    Some(result)
+}
+
+/// `simplecss` selector matching over the inert XML tree.
+#[derive(Clone, Copy)]
+struct Element<'a, 'input>(roxmltree::Node<'a, 'input>);
+
+impl simplecss::Element for Element<'_, '_> {
+    fn parent_element(&self) -> Option<Self> {
+        self.0.parent_element().map(Element)
+    }
+
+    fn prev_sibling_element(&self) -> Option<Self> {
+        self.0.prev_sibling_element().map(Element)
+    }
+
+    fn has_local_name(&self, name: &str) -> bool {
+        self.0.tag_name().name() == name
+    }
+
+    fn attribute_matches(&self, local_name: &str, operator: simplecss::AttributeOperator<'_>) -> bool {
+        self.0.attribute(local_name).is_some_and(|value| operator.matches(value))
+    }
+
+    fn pseudo_class_matches(&self, class: simplecss::PseudoClass<'_>) -> bool {
+        matches!(class, simplecss::PseudoClass::FirstChild) && self.0.prev_sibling_element().is_none()
+    }
+}
+
+const PAINT_KEYS: [&str; 4] = ["fill", "stroke", "stroke-width", "filter"];
+
+fn without_comments_and_keyframes(css: &str) -> Option<String> {
+    let mut plain = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        plain.push_str(&rest[..start]);
+        rest = rest[start + 2..].find("*/").map_or("", |end| &rest[start + 2 + end + 2..]);
+    }
+    plain.push_str(rest);
+    let lower = plain.to_ascii_lowercase();
+    if ["@media", "@supports", "@layer"].iter().any(|rule| lower.contains(rule)) {
+        return None;
+    }
+    let mut result = String::with_capacity(plain.len());
+    let mut offset = 0;
+    while let Some(found) = lower[offset..].find("keyframes") {
+        let at = lower[..offset + found].rfind('@')?;
+        let open = offset + lower[offset + found..].find('{')? + found;
+        result.push_str(&plain[offset..at]);
+        let mut depth = 1;
+        let mut index = open + 1;
+        for (position, ch) in plain[open + 1..].char_indices() {
+            index = open + 1 + position + ch.len_utf8();
+            match ch {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+        if depth != 0 {
+            return None;
+        }
+        offset = index;
+    }
+    result.push_str(&plain[offset..]);
+    Some(result)
+}
+
+fn inline_style(node: roxmltree::Node) -> Vec<(String, String)> {
+    node.attribute("style")
+        .unwrap_or("")
+        .split(';')
+        .filter_map(|declaration| {
+            let (key, value) = declaration.split_once(':')?;
+            Some((key.trim().to_ascii_lowercase(), value.trim().to_owned()))
+        })
+        .collect()
+}
+
+struct Paint {
+    node: roxmltree::NodeId,
+    index: usize,
+    fill: String,
+    stroke: String,
+    bounds: Option<Bounds>,
+    label: bool,
+    paper: bool,
+    new_fill: String,
+    x: f64,
+    y: f64,
+}
+
+struct Context<'a, 'input> {
+    cascade: HashMap<roxmltree::NodeId, HashMap<&'static str, String>>,
+    paints: Vec<Paint>,
+    outlines: HashMap<roxmltree::NodeId, Outline>,
+    paper: Rgb,
+    ink: Rgb,
+    monochrome: bool,
+    view_area: f64,
+    has_drawing: bool,
+    document: &'a roxmltree::Document<'input>,
+}
+
+impl Context<'_, '_> {
+    fn value(&self, node: roxmltree::Node, key: &str) -> Option<String> {
+        self.cascade.get(&node.id()).and_then(|values| values.get(key)).cloned()
+    }
+
+    fn visit(&mut self, node: roxmltree::Node, mut fill: String, mut stroke: String, matrix: Matrix, mut label: bool) {
+        let name = node.tag_name().name();
+        if SKIPPED.contains(&name) {
+            return;
+        }
+        if let Some(own) = self.value(node, "fill").filter(|value| value != "inherit") {
+            fill = own;
+        }
+        if let Some(own) = self.value(node, "stroke").filter(|value| value != "inherit") {
+            stroke = own;
+        }
+        let matrix = multiply(matrix, transform(node.attribute("transform")));
+        label = label
+            || name == "text"
+            || name == "tspan"
+            || node.attribute("id").is_some_and(|id| id.starts_with("text_") || id.starts_with("text-"));
+        if PAINTED.contains(&name) {
+            let shape = if label { None } else { bounds(node, matrix) };
+            let area = shape.map_or(0.0, |b| (b[2] - b[0]) * (b[3] - b[1]));
+            let color = rgb(&fill);
+            let is_paper = shape.is_some()
+                && self.view_area > 0.0
+                && area >= self.view_area * 0.65
+                && color.is_some_and(|c| neutral(c) && (lowest(c) > 180.0 || self.has_drawing));
+            let mut new_fill = fill.clone();
+            if let (Some(c), false) = (color, label) {
+                if is_paper {
+                    new_fill = hex(self.paper);
+                } else if self.monochrome {
+                    new_fill = hex(if shape.is_some() { self.paper } else { self.ink });
+                } else if neutral(c) {
+                    new_fill = hex(if lowest(c) > 180.0 { self.paper } else { self.ink });
+                } else if shape.is_some() && lowest(c) > 215.0 && highest(c) - lowest(c) < 64.0 {
+                    let average = (c[0] + c[1] + c[2]) / 3.0;
+                    new_fill = hex([0, 1, 2].map(|i| self.paper[i] + (c[i] - average) * 1.3));
+                } else if shape.is_some() && highest(c) < 180.0 && contrast(c, self.paper) < 1.6 {
+                    new_fill = readable(&fill, self.paper, 3.0);
+                }
+            }
+            if !label && shape.is_none() && name == "path" && color.is_some() {
+                let d = node.attribute("d").unwrap_or("");
+                if d.trim_end().ends_with(['z', 'Z']) {
+                    if let (_, Some(rings)) = path_geometry(d) {
+                        let rings = rings
+                            .into_iter()
+                            .map(|ring| ring.into_iter().map(|(x, y)| point(matrix, x, y)).collect())
+                            .collect();
+                        let even_odd = self.value(node, "fill-rule").as_deref() == Some("evenodd");
+                        self.outlines.insert(node.id(), Outline { rings, even_odd });
+                    }
+                }
+            }
+            let (x, y) = match shape {
+                Some(b) => ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0),
+                None => point(matrix, number(node, "x"), number(node, "y")),
+            };
+            self.paints.push(Paint {
+                node: node.id(),
+                index: self.paints.len(),
+                fill: fill.clone(),
+                stroke: stroke.clone(),
+                bounds: shape,
+                label,
+                paper: is_paper,
+                new_fill,
+                x,
+                y,
+            });
+        }
+        for child in node.children().filter(roxmltree::Node::is_element) {
+            self.visit(child, fill.clone(), stroke.clone(), matrix, label);
+        }
+    }
+}
+
+/// Recolour a validated SVG for the theme. `None` keeps the source as is
+/// (too large, unsupported stylesheet, or not SVG).
+pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool) -> Option<String> {
+    if source.len() > 1_000_000 {
+        return None;
+    }
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let document = roxmltree::Document::parse_with_options(source, options).ok()?;
+    let root = document.root_element();
+    if root.tag_name().name() != "svg" {
+        return None;
+    }
+    let nodes: Vec<roxmltree::Node> = root.descendants().filter(roxmltree::Node::is_element).collect();
+    if nodes.len() > 6000 {
+        return None;
+    }
+    // Resolve ordinary embedded paint rules (Mermaid, Matplotlib, Graphviz).
+    let mut css = String::new();
+    for style in nodes.iter().filter(|node| node.tag_name().name() == "style") {
+        let text: String = style.children().filter_map(|child| child.text()).collect();
+        css.push_str(&without_comments_and_keyframes(&text)?);
+        css.push('\n');
+    }
+    let sheet = simplecss::StyleSheet::parse(&css);
+    if sheet.rules.len() > 256 {
+        return None;
+    }
+    let mut cascade: HashMap<roxmltree::NodeId, HashMap<&'static str, String>> = HashMap::new();
+    for &node in &nodes {
+        let mut values: HashMap<&'static str, String> = HashMap::new();
+        for key in ["fill", "stroke", "stroke-width", "filter", "fill-rule"] {
+            if let Some(value) = node.attribute(key) {
+                values.insert(key, value.trim().to_owned());
+            }
+        }
+        let mut chosen: HashMap<&'static str, (u32, bool)> = HashMap::new();
+        for rule in &sheet.rules {
+            if !rule.selector.matches(&Element(node)) {
+                continue;
+            }
+            let [a, b, c] = rule.selector.specificity();
+            let weight = u32::from(a) * 10_000 + u32::from(b) * 100 + u32::from(c);
+            for declaration in &rule.declarations {
+                let Some(&key) = PAINT_KEYS.iter().find(|&&key| key == declaration.name) else { continue };
+                let prior = chosen.get(key).copied();
+                let wins = match prior {
+                    None => true,
+                    Some((w, important)) => (declaration.important && !important) || (declaration.important == important && weight >= w),
+                };
+                if wins {
+                    chosen.insert(key, (weight, declaration.important));
+                    values.insert(key, declaration.value.trim().to_owned());
+                }
+            }
+        }
+        for (key, value) in inline_style(node) {
+            if let Some(&key) = ["fill", "stroke", "stroke-width", "filter", "fill-rule"].iter().find(|&&k| k == key) {
+                if chosen.get(key).is_some_and(|&(_, important)| important) {
+                    continue;
+                }
+                values.insert(key, value.trim_end_matches("!important").trim().to_owned());
+            }
+        }
+        if !values.is_empty() {
+            cascade.insert(node.id(), values);
+        }
+    }
+    let to_rgb = |c: [u8; 3]| c.map(f64::from);
+    let view: Vec<f64> = root
+        .attribute("viewBox")
+        .map(|v| v.split(|c: char| c.is_whitespace() || c == ',').filter(|p| !p.is_empty()).filter_map(|p| p.parse().ok()).collect())
+        .unwrap_or_else(|| vec![0.0, 0.0, number(root, "width"), number(root, "height")]);
+    let view_area = if view.len() == 4 { view[2] * view[3] } else { 0.0 };
+    let has_drawing = nodes
+        .iter()
+        .filter(|node| {
+            ["path", "rect", "circle", "ellipse", "polygon", "line", "text", "use"].contains(&node.tag_name().name())
+                && !node.ancestors().any(|a| a.tag_name().name() == "defs")
+        })
+        .count()
+        > 1;
+    let mut context = Context {
+        cascade,
+        paints: Vec::new(),
+        outlines: HashMap::new(),
+        paper: to_rgb(paper),
+        ink: to_rgb(ink),
+        monochrome,
+        view_area,
+        has_drawing,
+        document: &document,
+    };
+    context.visit(root, "#000000".into(), "none".into(), IDENTITY, false);
+    let (paper, ink) = (context.paper, context.ink);
+    let mut edits: HashMap<roxmltree::NodeId, Vec<(&'static str, String)>> = HashMap::new();
+    // Keep pie slices and similar categories apart in monochrome.
+    if monochrome {
+        let tones: HashMap<String, f64> = context
+            .paints
+            .iter()
+            .filter(|p| !p.label && context.outlines.contains_key(&p.node))
+            .filter_map(|p| rgb(&p.fill).map(|c| (hex(c), (c[0] + c[1] + c[2]) / 765.0)))
+            .collect();
+        let low = tones.values().copied().fold(f64::MAX, f64::min);
+        let high = tones.values().copied().fold(f64::MIN, f64::max);
+        if high - low > 0.02 {
+            for paint in context.paints.iter_mut().filter(|p| !p.label && !p.paper) {
+                if let Some(&tone) = rgb(&paint.fill).and_then(|c| tones.get(&hex(c))) {
+                    let t = 0.15 + 0.65 * (tone - low) / (high - low);
+                    paint.new_fill = hex([0, 1, 2].map(|i| ink[i] * (1.0 - t) + paper[i] * t));
+                }
+            }
+        }
+    }
+    let shapes: Vec<usize> = (0..context.paints.len())
+        .filter(|&i| {
+            let p = &context.paints[i];
+            (p.bounds.is_some() || context.outlines.contains_key(&p.node)) && rgb(&p.fill).is_some()
+        })
+        .collect();
+    let contains = |p: &Paint, x: f64, y: f64| match p.bounds {
+        Some(b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3],
+        None => context.outlines.get(&p.node).is_some_and(|outline| outline.contains(x, y)),
+    };
+    for paint in &context.paints {
+        let node = context.document.get_node(paint.node).unwrap();
+        let mut set: Vec<(&'static str, String)> = Vec::new();
+        if context.value(node, "filter").is_some_and(|f| f.contains("drop-shadow(")) {
+            set.push(("filter", "none".into()));
+        }
+        let local = if paint.bounds.is_some() || paint.label {
+            shapes
+                .iter()
+                .rev()
+                .map(|&i| &context.paints[i])
+                .find(|p| p.index < paint.index && contains(p, paint.x, paint.y))
+        } else {
+            None
+        };
+        let background = local.and_then(|p| rgb(&p.new_fill)).unwrap_or(paper);
+        if let Some(c) = rgb(&paint.fill) {
+            let intended = if paint.label {
+                if monochrome || neutral(c) { hex(ink) } else { paint.fill.clone() }
+            } else {
+                paint.new_fill.clone()
+            };
+            let faint = !paint.label
+                && paint.bounds.is_some()
+                && !paint.paper
+                && paint.stroke == "none"
+                && rgb(&intended).is_some_and(|i| contrast(i, background) < 1.6);
+            let fill = if paint.label {
+                readable(&intended, background, 7.0)
+            } else if faint {
+                readable(&intended, background, 1.6)
+            } else {
+                intended
+            };
+            set.push(("fill", fill));
+        }
+        if let Some(edge) = rgb(&paint.stroke) {
+            let width: f64 = context
+                .value(node, "stroke-width")
+                .and_then(|w| w.trim_end_matches("px").trim().parse().ok())
+                .unwrap_or(1.0);
+            let halo = neutral(edge) && lowest(edge) > 230.0 && width >= 4.0;
+            let stroke = if halo {
+                hex(paper)
+            } else {
+                let intended = if monochrome || neutral(edge) { hex(ink) } else { paint.stroke.clone() };
+                readable(&intended, background, 3.0)
+            };
+            set.push(("stroke", stroke));
+        }
+        if !set.is_empty() {
+            edits.entry(paint.node).or_default().extend(set);
+        }
+    }
+    // Arrowheads live in <defs>; give them the same legible edge colour.
+    for marker in nodes.iter().filter(|n| n.tag_name().name() == "marker") {
+        for node in marker.descendants().filter(roxmltree::Node::is_element) {
+            for key in ["fill", "stroke"] {
+                let value = context.value(node, key);
+                let value = match (value, node == *marker && key == "fill") {
+                    (Some(value), _) => value,
+                    (None, true) => hex(ink),
+                    (None, false) => continue,
+                };
+                if let Some(c) = rgb(&value) {
+                    let intended = if monochrome || neutral(c) { hex(ink) } else { value };
+                    edits.entry(node.id()).or_default().push((key, readable(&intended, paper, 3.0)));
+                }
+            }
+        }
+    }
+    edits.entry(root.id()).or_default().push(("color", hex(ink)));
+    Some(rewrite(source, &document, edits))
+}
+
+fn escape(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+}
+
+/// Splice the new paints into each element's `style` (inline style with
+/// `!important` wins over presentation attributes and class rules).
+fn rewrite(
+    source: &str,
+    document: &roxmltree::Document,
+    edits: HashMap<roxmltree::NodeId, Vec<(&'static str, String)>>,
+) -> String {
+    let mut splices: Vec<(std::ops::Range<usize>, String)> = Vec::with_capacity(edits.len());
+    for (id, values) in edits {
+        let node = document.get_node(id).unwrap();
+        let mut declarations: Vec<String> = node
+            .attribute("style")
+            .unwrap_or("")
+            .split(';')
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .filter(|d| {
+                let key = d.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+                !values.iter().any(|(k, _)| *k == key)
+            })
+            .map(str::to_owned)
+            .collect();
+        declarations.extend(values.iter().map(|(key, value)| format!("{key}:{value} !important")));
+        let style = escape(&declarations.join(";"));
+        if let Some(attribute) = node.attributes().find(|a| a.name() == "style" && a.namespace().is_none()) {
+            splices.push((attribute.range_value(), style));
+        } else {
+            let start = node.range().start;
+            let name_end = source[start + 1..]
+                .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
+                .map_or(start + 1, |offset| start + 1 + offset);
+            splices.push((name_end..name_end, format!(" style=\"{style}\"")));
+        }
+    }
+    splices.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    let mut result = source.to_owned();
+    for (range, text) in splices {
+        result.replace_range(range, &text);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn light_label_on_dark_node_stays_light() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><circle cx="50" cy="50" r="30" fill="#153d4b"/><text x="50" y="55" fill="#e9f3f9">35</text></svg>"##;
+        let out = adapt(svg, [18, 18, 20], [220, 200, 240], false).unwrap();
+        let text_style = out.split("<text").nth(1).unwrap();
+        let fill = text_style.split("fill:").nth(1).unwrap().split(' ').next().unwrap();
+        let color = rgb(fill).unwrap();
+        assert!(luminance(color) > 0.6, "label became {fill}");
+        assert!(roxmltree::Document::parse(&out).is_ok());
+    }
+
+    /// `SMD_SVG_IN=file SMD_SVG_OUT=file cargo test adapt_file -- --ignored`
+    #[test]
+    #[ignore]
+    fn adapt_file() {
+        let source = std::fs::read_to_string(std::env::var("SMD_SVG_IN").unwrap()).unwrap();
+        let out = adapt(&source, [0x17, 0x13, 0x1b], [0xd9, 0xc4, 0xf2], false).unwrap();
+        std::fs::write(std::env::var("SMD_SVG_OUT").unwrap(), out).unwrap();
+    }
+
+    #[test]
+    fn neutral_paper_and_ink_follow_theme() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><style>.a{fill:#ffffff}</style><rect class="a" width="10" height="10"/><path d="M1 1L9 9" stroke="#000"/></svg>"##;
+        let out = adapt(svg, [10, 10, 10], [240, 240, 240], false).unwrap();
+        assert!(out.contains("fill:#0a0a0a !important"), "{out}");
+        assert!(out.contains("stroke:#f0f0f0 !important"), "{out}");
+    }
+}

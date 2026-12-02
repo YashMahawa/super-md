@@ -2524,6 +2524,7 @@ version = "0.6.34"
 dependencies = [
  "compiler",
  "pulldown-cmark",
+ "regex",
  "roxmltree 0.21.1",
  "serde",
 ]

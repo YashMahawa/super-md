@@ -8,15 +8,16 @@ pub(super) fn bar(
 ) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 7);
     row.add_css_class("find-bar");
+    // Qt's reading search: a floating card, centred, at most 960 px wide.
     row.set_valign(gtk::Align::Start);
-    row.set_halign(gtk::Align::Fill);
-    row.set_margin_start(36);
-    row.set_margin_end(36);
+    row.set_halign(gtk::Align::Center);
+    row.set_margin_start(24);
+    row.set_margin_end(24);
     row.set_margin_top(12);
     row.set_visible(false);
     let input = gtk::Entry::builder()
-        .placeholder_text("Find in note")
-        .primary_icon_name("smd-find-symbolic")
+        .placeholder_text("Find in this note")
+        .width_chars(40)
         .hexpand(true)
         .build();
     input.update_property(&[gtk::accessible::Property::Label("Find in note")]);
@@ -24,28 +25,28 @@ pub(super) fn bar(
     let status = gtk::Label::new(None);
     status.add_css_class("find-status");
     row.append(&status);
-    let previous = crate::chrome::action_button("smd-caret-down-symbolic", "Previous match");
-    previous.add_css_class("reverse-icon");
-    let next = crate::chrome::action_button("smd-caret-down-symbolic", "Next match");
+    let previous = crate::chrome::action_button("smd-find-previous-symbolic", "Previous match (Shift+Enter)");
+    let next = crate::chrome::action_button("smd-find-next-symbolic", "Next match (Enter)");
     for button in [&previous, &next] {
-        button.add_css_class("icon-button");
+        button.add_css_class("find-option");
         row.append(button);
     }
     let [case, word, pattern] = [
-        ("Aa", "Match case"),
-        ("ab", "Whole words"),
-        (".*", "Regular expression"),
+        ("smd-match-case-symbolic", "Match case"),
+        ("smd-whole-word-symbolic", "Match whole word"),
+        ("smd-regex-symbolic", "Regular expression"),
     ]
-    .map(|(label, hint)| {
-        let toggle = gtk::ToggleButton::with_label(label);
+    .map(|(icon, hint)| {
+        let toggle = gtk::ToggleButton::new();
+        toggle.set_icon_name(icon);
         toggle.add_css_class("find-option");
         toggle.set_tooltip_text(Some(hint));
         toggle.update_property(&[gtk::accessible::Property::Label(hint)]);
         row.append(&toggle);
         toggle
     });
-    let close = crate::chrome::action_button("smd-close-symbolic", "Close find");
-    close.add_css_class("icon-button");
+    let close = crate::chrome::action_button("smd-close-symbolic", "Close search (Esc)");
+    close.add_css_class("find-option");
     row.append(&close);
 
     let editor = editor.downgrade();
@@ -109,9 +110,16 @@ pub(super) fn bar(
     let close_bar = dismiss.clone();
     close.connect_clicked(move |_| close_bar());
     let keys = gtk::EventControllerKey::new();
-    keys.connect_key_pressed(move |_, key, _, _| {
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let back = search.clone();
+    keys.connect_key_pressed(move |_, key, _, state| {
         if key == gdk::Key::Escape {
             dismiss();
+            glib::Propagation::Stop
+        } else if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
+            && state.contains(gdk::ModifierType::SHIFT_MASK)
+        {
+            back(Movement::Previous);
             glib::Propagation::Stop
         } else {
             glib::Propagation::Proceed

@@ -11,6 +11,7 @@ pub use live::{
 };
 #[cfg(feature = "mermaid")]
 pub mod mermaid;
+pub mod repair;
 
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
@@ -294,6 +295,7 @@ fn markdown_options() -> Options {
         | Options::ENABLE_MATH
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
+        | Options::ENABLE_WIKILINKS
 }
 
 pub fn presentation(source: &str) -> Vec<Block> {
@@ -318,7 +320,108 @@ pub fn link_at(source: &str, character: i32) -> Option<String> {
         })
 }
 
+/// GFM splits table cells at every unescaped `|`, even inside `$…$`, so
+/// `$|x(t)|^2$` in a table breaks the row apart. Escape those pipes the way
+/// the PDF typesetter does. Returns the new text and the byte positions (in
+/// the new text) of each inserted backslash, to map offsets back.
+pub fn escape_table_math_pipes(input: &str) -> Option<(String, Vec<usize>)> {
+    if !input.contains('|') || !input.contains('$') {
+        return None;
+    }
+    let mut starts = Vec::new();
+    let mut offset = 0;
+    let lines: Vec<&str> = input
+        .split_inclusive('\n')
+        .map(|line| {
+            starts.push(offset);
+            offset += line.len();
+            line.trim_end_matches(['\r', '\n'])
+        })
+        .collect();
+    let mut rows = vec![false; lines.len()];
+    for i in 1..lines.len() {
+        let cells: Vec<&str> = lines[i]
+            .trim()
+            .trim_start_matches('>')
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        let delimiter = !cells.is_empty()
+            && cells.iter().all(|cell| {
+                cell.contains('-') && cell.chars().all(|c| c == '-' || c == ':')
+            });
+        if delimiter && lines[i - 1].contains('|') {
+            rows[i - 1] = true;
+            for j in i + 1..lines.len() {
+                if lines[j].trim().is_empty() || !lines[j].contains('|') {
+                    break;
+                }
+                rows[j] = true;
+            }
+        }
+    }
+    if !rows.iter().any(|row| *row) {
+        return None;
+    }
+    // Find math spans per table row by scanning `$` delimiters outside code.
+    let mut inserts = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if !rows[index] {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let mut at = 0;
+        let mut math: Option<usize> = None;
+        let mut code = 0usize;
+        while at < bytes.len() {
+            match bytes[at] {
+                b'\\' => {
+                    at += 2;
+                    continue;
+                }
+                b'`' if math.is_none() => {
+                    let run = bytes[at..].iter().take_while(|b| **b == b'`').count();
+                    code = if code == run { 0 } else if code == 0 { run } else { code };
+                    at += run;
+                    continue;
+                }
+                b'$' if code == 0 => {
+                    let run = if bytes.get(at + 1) == Some(&b'$') { 2 } else { 1 };
+                    math = if math.is_some() { None } else { Some(run) };
+                    at += run;
+                    continue;
+                }
+                b'|' if math.is_some() => inserts.push(starts[index] + at),
+                _ => {}
+            }
+            at += 1;
+        }
+    }
+    if inserts.is_empty() {
+        return None;
+    }
+    let mut output = String::with_capacity(input.len() + inserts.len());
+    let mut positions = Vec::with_capacity(inserts.len());
+    let mut last = 0;
+    for at in inserts {
+        output.push_str(&input[last..at]);
+        positions.push(output.len());
+        output.push('\\');
+        last = at;
+    }
+    output.push_str(&input[last..]);
+    Some((output, positions))
+}
+
 fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
+    let escaped = escape_table_math_pipes(source);
+    let (source, inserted) = match &escaped {
+        Some((text, positions)) => (text.as_str(), positions.as_slice()),
+        None => (source, &[][..]),
+    };
+    let original = |offset: usize| offset - inserted.partition_point(|at| *at < offset);
     let mut reader = Reader::default();
     let mut metadata = false;
     let mut open_callout: Option<(usize, String, bool)> = None;
@@ -329,7 +432,7 @@ fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
             _ if metadata => {}
             Event::Start(tag @ Tag::Heading { .. }) if callouts => {
                 reader.start(tag);
-                reader.current.heading_source = Some(span.start);
+                reader.current.heading_source = Some(original(span.start));
             }
             Event::Start(tag @ Tag::BlockQuote(_)) if callouts && reader.quote_depth == 0 => {
                 reader.start(tag);
@@ -385,6 +488,27 @@ fn callout_kind(source: &str) -> Option<String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphabetic() || byte == b'-'))
     .then(|| kind.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod table_math_tests {
+    use super::*;
+
+    #[test]
+    fn pipes_inside_table_math_stay_in_one_cell() {
+        let note = "| Name | Formula |\n| --- | --- |\n| Parseval | $\\int |x(t)|^2\\,dt$ |\n\n# After\n";
+        let blocks = rich_presentation(note);
+        let math: Vec<_> = blocks
+            .iter()
+            .flat_map(|block| block.runs.iter())
+            .filter(|run| run.kind == RunKind::Math)
+            .map(|run| run.text.clone())
+            .collect();
+        assert!(math.iter().any(|tex| tex.contains("|x(t)|")), "{math:?}");
+        let heading = blocks.iter().find(|block| block.kind == BlockKind::Heading).unwrap();
+        assert_eq!(heading.heading_source, note.find("# After"));
+        assert!(escape_table_math_pipes("no table $|x|$").is_none());
+    }
 }
 
 #[cfg(test)]

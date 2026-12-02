@@ -1,3 +1,4 @@
+mod agent_bridge;
 mod appearance;
 mod assets;
 mod bundle;
@@ -6,6 +7,7 @@ mod decorations;
 mod diagram_viewer;
 mod exports;
 mod find;
+mod frontmatter;
 mod fonts;
 mod formula_job;
 mod formula_texture;
@@ -17,6 +19,17 @@ mod mode_switcher;
 mod motion;
 mod note;
 mod outline;
+mod reader_layout;
+mod slider;
+mod spell;
+mod source_chrome;
+mod step_cards;
+mod vector_render;
+mod settings;
+mod qt_import;
+mod svg_theme;
+mod choice;
+mod repair_panel;
 mod recent;
 mod tab_placement;
 mod table;
@@ -70,6 +83,9 @@ struct DocumentWindow {
     graphics: RefCell<Option<Rc<GraphicsPreview>>>,
     body: gtk::Paned,
     source_viewport: zoom_surface::Surface,
+    source_column: gtk::Box,
+    source_chrome: Rc<source_chrome::SourceChrome>,
+    spell: Rc<spell::Checker>,
     read_viewport: zoom_surface::Surface,
     read_pane: gtk::ScrolledWindow,
     toolbar: gtk::Box,
@@ -99,16 +115,31 @@ impl DocumentWindow {
         source.set_text(&text);
         source.set_enable_undo(true);
         let live = live::LiveEditor::attach(source.clone(), &editor);
+        editor.connect_paste_clipboard(paste_with_repairs);
         let projection = Rc::new(OnceCell::<Rc<live_projection::Projection>>::new());
         let preview = text_view(false);
-        let zoom = zoom::Zoom::new(&editor, &preview);
+        let zoom = zoom::Zoom::new();
         let source_pane = document_pane(&editor);
         let read_pane = document_pane(&preview);
-        let source_viewport = zoom_surface::Surface::new(&chrome::cap_width(&editor, &source_pane));
-        let read_viewport = zoom_surface::Surface::new(&chrome::cap_width(&preview, &read_pane));
+        let source_viewport = zoom_surface::Surface::new(
+            &chrome::cap_width(&editor, &source_pane),
+            &source_pane,
+            &editor,
+        );
+        let source_chrome = source_chrome::SourceChrome::attach(&editor, &source_pane);
+        let spell = spell::Checker::attach(&editor);
+        let source_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        source_viewport.set_vexpand(true);
+        source_column.append(&source_viewport);
+        source_column.append(&source_chrome.status);
+        let read_viewport = zoom_surface::Surface::new(
+            &chrome::cap_width(&preview, &read_pane),
+            &read_pane,
+            &preview,
+        );
         let body = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
-            .start_child(&source_viewport)
+            .start_child(&source_column)
             .end_child(&read_viewport)
             .resize_start_child(true)
             .resize_end_child(true)
@@ -134,13 +165,6 @@ impl DocumentWindow {
             button.add_css_class("header-action");
             header.start.append(button);
         }
-        let buffer = editor.buffer();
-        for (button, property) in [(&undo, "can-undo"), (&redo, "can-redo")] {
-            buffer
-                .bind_property(property, button, "sensitive")
-                .sync_create()
-                .build();
-        }
         for (button, redo) in [(&undo, false), (&redo, true)] {
             let source = source.clone();
             let projection = projection.clone();
@@ -157,6 +181,29 @@ impl DocumentWindow {
         let find_button = chrome::action_button("smd-find-symbolic", "Find in note");
         find_button.add_css_class("header-action");
         header.end.append(&find_button);
+        // As the Qt toolbar: insert media, LaTeX repair, share and a menu of
+        // less frequent note actions.
+        let insert = chrome::action_button("smd-image-symbolic", "Insert image or link");
+        let repair = chrome::action_button("smd-bug-symbolic", "Fix LaTeX");
+        let share = chrome::action_button("smd-share-symbolic", "Share note");
+        let more = chrome::action_button("smd-more-symbolic", "More note actions");
+        insert.set_action_name(Some("note.insert-media"));
+        repair.set_action_name(Some("note.latex-repair"));
+        share.set_action_name(Some("note.share"));
+        for button in [&insert, &repair, &share, &more] {
+            button.add_css_class("header-action");
+            header.end.append(button);
+        }
+        more.connect_clicked(|button| {
+            chrome::action_menu(
+                button,
+                &[
+                    ("smd-undo-symbolic", "Reopen closed tab", "Ctrl+Shift+T", "note.reopen-tab"),
+                    ("smd-save-symbolic", "Save as", "Ctrl+Shift+S", "note.save-as"),
+                    ("smd-file-symbolic", "Quick switcher", "Ctrl+P", "note.search-workspace"),
+                ],
+            );
+        });
         let export = chrome::labeled_action("smd-export-symbolic", "Export");
         export.add_css_class("suggested-action");
         header.end.append(&export);
@@ -176,6 +223,34 @@ impl DocumentWindow {
         let view_controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         zoom.controls(&view_controls);
         view_controls.append(&fullscreen);
+        let center_lock = gtk::ToggleButton::new();
+        center_lock.add_css_class("icon-button");
+        center_lock.add_css_class("center-lock");
+        let locked = fonts::ReadingFont::get().is_none_or(|font| font.center_lock());
+        center_lock.set_active(locked);
+        zoom_surface::set_center_lock(locked);
+        let describe = |button: &gtk::ToggleButton| {
+            let (icon, tip) = if button.is_active() {
+                ("smd-lock-symbolic", "Centre locked · click to allow horizontal movement")
+            } else {
+                ("smd-lock-open-symbolic", "Lock document to centre")
+            };
+            button.set_icon_name(icon);
+            button.set_tooltip_text(Some(tip));
+            button.update_property(&[gtk::accessible::Property::Label(tip)]);
+        };
+        describe(&center_lock);
+        center_lock.connect_toggled(move |button| {
+            describe(button);
+            zoom_surface::set_center_lock(button.is_active());
+            if let Some(font) = fonts::ReadingFont::get() {
+                font.set_center_lock(button.is_active());
+            }
+            if let Some(window) = button.root() {
+                zoom_surface::relayout_all(&window);
+            }
+        });
+        view_controls.append(&center_lock);
         actions.set_end_widget(Some(&view_controls));
         let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
         toolbar.append(&actions);
@@ -341,6 +416,9 @@ impl DocumentWindow {
             graphics: RefCell::new(None),
             body,
             source_viewport,
+            source_column,
+            source_chrome,
+            spell,
             read_viewport,
             read_pane,
             toolbar,
@@ -536,6 +614,29 @@ impl DocumentWindow {
             }
         });
         note_actions.add_action(&save_action);
+        let actions: [(&str, fn(&Rc<DocumentWindow>)); 5] = [
+            ("insert-media", DocumentWindow::insert_media),
+            ("latex-repair", DocumentWindow::review_latex),
+            ("share", DocumentWindow::share),
+            ("save-as", DocumentWindow::save_as),
+            ("reopen-tab", |document| {
+                if let Some(host) = document.host() {
+                    if !host.reopen_closed() {
+                        document.notify("No recently closed notes.");
+                    }
+                }
+            }),
+        ];
+        for (name, run) in actions {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(&document);
+            action.connect_activate(move |_, _| {
+                if let Some(document) = weak.upgrade() {
+                    run(&document);
+                }
+            });
+            note_actions.add_action(&action);
+        }
         for (name, button) in [("open", &open), ("settings", &appearance), ("redo", &redo)] {
             let action = gio::SimpleAction::new(name, None);
             let target = button.downgrade();
@@ -562,21 +663,17 @@ impl DocumentWindow {
             let (visible, _) = self.preview.line_at_y(viewport.y().max(0));
             self.font_anchor.set(Some((visible.line(), 0.0)));
         }
-        self.zoom.apply(font.size());
         if resize_math {
             if let Some(editor) = self.projection.get() {
-                editor.appearance(font.size() * self.zoom.factor());
+                editor.appearance(font.size());
             }
         }
-        let extra = (font.size() * self.zoom.factor() * (font.line_height() - 1.0) - 4.0)
-            .max(0.0)
-            .round() as i32;
-        for view in [&self.preview, &self.editor] {
-            chrome::set_reading_margins(view, view.width(), font.width());
-            view.set_pixels_inside_wrap(extra);
-            view.set_pixels_above_lines(extra / 2);
-            view.set_pixels_below_lines(extra - extra / 2);
-        }
+        chrome::set_reading_margins(&self.preview, self.preview.width(), font.width());
+        self.apply_editor_spacing(font);
+        // Read spacing comes from line-height and block tags (`reader_layout`).
+        self.preview.set_pixels_inside_wrap(0);
+        self.preview.set_pixels_above_lines(0);
+        self.preview.set_pixels_below_lines(0);
         if resize_math {
             self.rendered_revision.set(None);
         }
@@ -609,9 +706,42 @@ impl DocumentWindow {
         }
     }
 
+    /// Live uses the reading font and line height; Source is the Qt code
+    /// editor: monospace at 0.8× the reading size with a 1.7 leading,
+    /// full-width with a gutter.
+    fn apply_editor_spacing(&self, font: &fonts::ReadingFont) {
+        let source = self.editor.has_css_class("source-code");
+        let extra = if source {
+            // Pango's natural mono line is ≈1.3 em; CodeMirror's leading 1.7.
+            (font.size() * fonts::SOURCE_SCALE * 0.3).round() as i32
+        } else {
+            (font.size() * (font.line_height() - 1.0) - 4.0).max(0.0).round() as i32
+        };
+        if source {
+            self.editor.set_left_margin(24);
+            self.editor.set_right_margin(24);
+            self.editor.set_top_margin(24);
+        } else {
+            self.editor.set_top_margin(26);
+            chrome::set_reading_margins(&self.editor, self.editor.width(), font.width());
+        }
+        self.editor.set_pixels_inside_wrap(if source { extra / 2 } else { extra });
+        self.editor.set_pixels_above_lines(extra / 2);
+        self.editor.set_pixels_below_lines(extra - extra / 2);
+    }
+
     fn text(&self) -> glib::GString {
         let buffer = &self.source;
         buffer.text(&buffer.start_iter(), &buffer.end_iter(), true)
+    }
+
+    fn mode_name(&self) -> &'static str {
+        match self.mode.get() {
+            Mode::Read => "read",
+            Mode::Live => "live",
+            Mode::Source => "source",
+            Mode::Split => "split",
+        }
     }
 
     fn is_dirty(&self) -> bool {
@@ -623,7 +753,7 @@ impl DocumentWindow {
         let displays_read = matches!(mode, Mode::Read | Mode::Split);
         let displays_source = mode != Mode::Read;
         self.body
-            .set_start_child(displays_source.then_some(&self.source_viewport));
+            .set_start_child(displays_source.then_some(&self.source_column));
         self.body
             .set_end_child(displays_read.then_some(&self.read_viewport));
         let live = mode == Mode::Live;
@@ -651,6 +781,12 @@ impl DocumentWindow {
             }
         }
         self.live.set_mode(displays_source && !live, false);
+        self.live.colour();
+        self.source_chrome.set_enabled(displays_source && !live);
+        self.spell.set_active(displays_source);
+        if let Some(font) = fonts::ReadingFont::get() {
+            self.apply_editor_spacing(&font);
+        }
         if displays_read {
             if self.rendered_revision.get() != Some(self.revision.get()) {
                 self.render();
@@ -685,14 +821,23 @@ impl DocumentWindow {
     }
 
     fn render(&self) {
+        self.graphics.take();
         let text = self.text();
         let blocks = smd_document::rich_presentation(&text);
         let size = self.reading_size();
-        let (buffer, graphics, decorations, headings) = preview_buffer(&blocks, size);
-        self.preview
-            .downcast_ref::<decorations::ReaderView>()
-            .unwrap()
-            .install(&buffer, decorations);
+        let properties = frontmatter::parse(&text);
+        let (buffer, graphics, decorations, headings, code) =
+            preview_buffer(&blocks, size, properties.is_some(), text.encode_utf16().count() > 80_000);
+        let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
+        reader.install(&buffer, decorations);
+        if let Some(properties) = &properties {
+            reader.mount_properties(frontmatter::widget(properties));
+        }
+        let (steps, code): (Vec<_>, Vec<_>) =
+            code.into_iter().partition(|header| header.language == "smd-steps");
+        reader.mount_code(code);
+        let (file, format) = (self.file.clone(), self.format.clone());
+        reader.mount_steps(steps, &move |target| assets::Image::resolve(&file, &format, target));
         self.outline.install(&text, Some(&buffer), headings);
         self.rendered_revision.set(Some(self.revision.get()));
         self.outline_revision.set(Some(self.revision.get()));
@@ -709,29 +854,6 @@ impl DocumentWindow {
 
     fn reading_size(&self) -> f64 {
         fonts::ReadingFont::get().map_or(fonts::DEFAULT_SIZE, |font| font.size())
-            * self.zoom.factor()
-    }
-
-    fn finish_pinch(self: &Rc<Self>, view: &gtk::TextView, offset: i32, alignment: f64) {
-        let Some(font) = fonts::ReadingFont::get() else {
-            return;
-        };
-        if *view == self.preview {
-            let line = view.buffer().iter_at_offset(offset).line();
-            self.font_anchor.set(Some((line, alignment)));
-        }
-        self.update_reading_appearance(&font, true);
-        let position = if *view == self.editor {
-            self.projection
-                .get()
-                .map_or(offset, |projection| projection.to_view(offset))
-        } else {
-            offset
-        };
-        let iter = view.buffer().iter_at_offset(position);
-        view.downcast_ref::<decorations::ReaderView>()
-            .unwrap()
-            .jump(&iter, alignment);
     }
 
     fn refresh_source_outline(&self) {
@@ -759,6 +881,148 @@ impl DocumentWindow {
         if let Some(host) = self.host() {
             chrome::toast(&host.root, text, None::<(&str, fn())>);
         }
+    }
+
+    /// Insert an image (or any file) link at the caret, like the Qt
+    /// toolbar's "Insert image or link".
+    fn insert_media(self: &Rc<Self>) {
+        let Some(host) = self.host() else { return };
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Images"));
+        for suffix in ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"] {
+            filter.add_suffix(suffix);
+        }
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let any = gtk::FileFilter::new();
+        any.set_name(Some("All files"));
+        any.add_pattern("*");
+        filters.append(&any);
+        let dialog = gtk::FileDialog::builder()
+            .title("Insert image or link")
+            .modal(true)
+            .filters(&filters)
+            .default_filter(&filter)
+            .build();
+        if let Some(parent) = self.file.parent() {
+            dialog.set_initial_folder(Some(&parent));
+        }
+        let weak = Rc::downgrade(self);
+        dialog.open(Some(&host.window), gio::Cancellable::NONE, move |result| {
+            let (Some(document), Ok(file)) = (weak.upgrade(), result) else { return };
+            let Some(path) = file.path() else { return };
+            let target = document
+                .file
+                .parent()
+                .and_then(|folder| folder.relative_path(&file))
+                .unwrap_or(path.clone());
+            let target = target.to_string_lossy().replace('\\', "/");
+            let target = if target.contains([' ', '(', ')']) { format!("<{target}>") } else { target };
+            let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+            let image = path
+                .extension()
+                .and_then(|suffix| suffix.to_str())
+                .is_some_and(|suffix| {
+                    ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"]
+                        .contains(&suffix.to_ascii_lowercase().as_str())
+                });
+            let markdown = if image { format!("![{name}]({target})") } else { format!("[{name}]({target})") };
+            document.insert_markdown(&markdown);
+            document.refresh_reader();
+        });
+    }
+
+    /// Put `markdown` at the caret (or the end of the note in Read mode) on
+    /// a line of its own.
+    fn insert_markdown(&self, markdown: &str) {
+        let source = &self.source;
+        let mut at = match self.mode.get() {
+            Mode::Source | Mode::Split => source.iter_at_mark(&source.get_insert()),
+            Mode::Live => {
+                let caret = self.editor.buffer();
+                let offset = caret.iter_at_mark(&caret.get_insert()).offset();
+                let offset = self.projection.get().map_or(offset, |editor| editor.to_source(offset));
+                source.iter_at_offset(offset)
+            }
+            Mode::Read => source.end_iter(),
+        };
+        let mut text = String::new();
+        if !at.starts_line() {
+            text.push('\n');
+        }
+        text.push_str(markdown);
+        text.push('\n');
+        source.insert(&mut at, &text);
+        self.notify("Inserted link to the file.");
+    }
+
+    pub(crate) fn source_text(&self) -> String {
+        self.text().to_string()
+    }
+
+    pub(crate) fn source_buffer(&self) -> gtk::TextBuffer {
+        self.source.clone()
+    }
+
+    /// Re-render a visible reader after a programmatic source change.
+    pub(crate) fn refresh_reader(&self) {
+        if self.preview.is_mapped() && self.rendered_revision.get() != Some(self.revision.get()) {
+            self.render();
+        }
+    }
+
+    pub(crate) fn notify_text(&self, text: &str) {
+        self.notify(text);
+    }
+
+    /// Qt's "Fix LaTeX": review validated LaTeX and Markdown repairs.
+    fn review_latex(self: &Rc<Self>) {
+        if let Some(host) = self.host() {
+            repair_panel::present(self, &host.root);
+        }
+    }
+
+    fn share(self: &Rc<Self>) {
+        self.choose_export_as(true);
+    }
+
+    /// Write the note to a new file and open that copy, as Qt's "Save as".
+    fn save_as(self: &Rc<Self>) {
+        let Some(host) = self.host() else { return };
+        let dialog = gtk::FileDialog::builder()
+            .title("Save note as")
+            .modal(true)
+            .accept_label("Save")
+            .build();
+        if let Some(name) = self.file.basename() {
+            dialog.set_initial_name(Some(&name.to_string_lossy()));
+        }
+        if let Some(parent) = self.file.parent() {
+            dialog.set_initial_folder(Some(&parent));
+        }
+        let weak = Rc::downgrade(self);
+        dialog.save(Some(&host.window), gio::Cancellable::NONE, move |result| {
+            let (Some(document), Ok(file)) = (weak.upgrade(), result) else { return };
+            if file.equal(&document.file) {
+                document.save();
+                return;
+            }
+            let text = document.text();
+            match file.replace_contents(
+                text.as_bytes(),
+                None,
+                false,
+                gio::FileCreateFlags::NONE,
+                gio::Cancellable::NONE,
+            ) {
+                Ok(_) => {
+                    if let Some(host) = document.host() {
+                        host.add(&file, None);
+                    }
+                }
+                Err(error) => document.notify(&format!("Could not save a copy. {error}")),
+            }
+        });
     }
 
     fn host(&self) -> Option<Rc<tabs::Window>> {
@@ -941,8 +1205,8 @@ fn text_view(editable: bool) -> gtk::TextView {
     view.set_monospace(editable);
     view.set_left_margin(44);
     view.set_right_margin(44);
-    view.set_top_margin(26);
-    view.set_bottom_margin(65);
+    view.set_top_margin(if editable { 26 } else { 22 });
+    view.set_bottom_margin(if editable { 65 } else { 340 });
     view.set_pixels_inside_wrap(5);
     view.set_wrap_mode(gtk::WrapMode::WordChar);
     view.add_css_class(if editable {
@@ -997,82 +1261,170 @@ fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
     pane
 }
 
+/// Paste text with validated LaTeX/Markdown repairs (chat exports), when
+/// "Fix LaTeX on paste" is on. Non-text clipboards paste normally.
+fn paste_with_repairs(view: &gtk::TextView) {
+    if !fonts::ReadingFont::get().is_none_or(|font| font.latex_autofix()) {
+        return;
+    }
+    let clipboard = view.clipboard();
+    let formats = clipboard.formats();
+    if !formats.contains_type(glib::GString::static_type()) && !formats.contain_mime_type("text/plain;charset=utf-8") && !formats.contain_mime_type("text/plain") {
+        return;
+    }
+    if formats.contain_mime_type("image/png") && !formats.contain_mime_type("text/plain") {
+        return;
+    }
+    view.stop_signal_emission_by_name("paste-clipboard");
+    let target = view.downgrade();
+    clipboard.read_text_async(gio::Cancellable::NONE, move |result| {
+        let Some(view) = target.upgrade() else { return };
+        let Ok(Some(text)) = result else { return };
+        let buffer = view.buffer();
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        let mut from = caret;
+        from.backward_chars(16_384);
+        let before = buffer.text(&from, &caret, false);
+        let repaired = smd_document::repair::repair_pasted(&text, &before);
+        buffer.begin_user_action();
+        buffer.delete_selection(true, view.is_editable());
+        buffer.insert_interactive_at_cursor(&repaired, view.is_editable());
+        buffer.end_user_action();
+        view.scroll_mark_onscreen(&buffer.get_insert());
+    });
+}
+
 fn preview_buffer(
     blocks: &[smd_document::Block],
     reading_size: f64,
+    properties: bool,
+    separated: bool,
 ) -> (
     gtk::TextBuffer,
     Vec<GraphicRange>,
     Vec<decorations::Decoration>,
     Vec<outline::Heading>,
+    Vec<decorations::CodeHeader>,
 ) {
-    use decorations::{Decoration, Kind};
+    use decorations::{CodeHeader, Decoration, Kind};
+    use reader_layout::{Flow, Gap};
+    let em = reading_size;
+    let leading = fonts::ReadingFont::get().map_or(fonts::DEFAULT_LEADING, |font| font.line_height());
+    let metrics = reader_layout::Metrics::new(em);
     let buffer = gtk::TextBuffer::new(None);
     let table = buffer.tag_table();
+    // Created first, so every later tag overrides it.
+    // Manrope's `liga` turns "(c)" into ©, "->" into → and "--" into a dash,
+    // which changes what notes say.
+    let body = gtk::TextTag::builder()
+        .line_height(metrics.line_factor(leading) as f32)
+        .font_features("liga 0")
+        .build();
     let bold = gtk::TextTag::builder().weight(700).build();
     let italic = gtk::TextTag::builder().style(pango::Style::Italic).build();
     let strike = gtk::TextTag::builder().strikethrough(true).build();
-    let code = gtk::TextTag::builder().family("monospace").build();
-    let paragraph = gtk::TextTag::builder().pixels_below_lines(12).build();
-    let rule_spacing = gtk::TextTag::builder()
-        .pixels_above_lines(8)
-        .pixels_below_lines(8)
+    let code = gtk::TextTag::builder()
+        .family(reader_layout::MONO)
+        .scale(0.9)
+        .background_rgba(&reader_layout::code_background())
         .build();
-    let table_search = gtk::TextTag::builder()
-        .name("table-search")
-        .invisible(true)
+    let code_block = gtk::TextTag::builder()
+        .family(reader_layout::MONO)
+        .scale(0.88)
+        .wrap_mode(gtk::WrapMode::None)
+        .left_margin(18)
+        .right_margin(18)
+        .accumulative_margin(true)
         .build();
+    let math_source = gtk::TextTag::builder().family(reader_layout::MONO).build();
+    let rule_line = gtk::TextTag::builder().scale(0.08).line_height(1.0).build();
     let quote = gtk::TextTag::builder()
         .accumulative_margin(true)
-        .left_margin(24)
-        .right_margin(24)
+        .left_margin(23)
+        .right_margin(20)
         .build();
-    let quote_start = gtk::TextTag::builder().pixels_above_lines(13).build();
-    let quote_end = gtk::TextTag::builder().pixels_below_lines(13).build();
     let display_math = gtk::TextTag::builder()
         .name("display-graphic")
         .justification(gtk::Justification::Center)
-        .pixels_above_lines(9)
-        .pixels_below_lines(11)
+        .line_height(1.0)
+        .build();
+    // Tables and the properties card are widgets: the reading line height
+    // would otherwise add half-leading around their whole height.
+    let widget_line = gtk::TextTag::builder().line_height(1.0).build();
+    // Chromium's disc is about .36em across; Manrope's bullet is smaller.
+    let bullet_tag = gtk::TextTag::builder()
+        .scale(reader_layout::BULLET_SCALE)
+        .rise(-(em * 0.06 * f64::from(pango::SCALE)) as i32)
+        .build();
+    // `.code-disclosure > summary` spans the box; the copy button sits 8 px in.
+    let code_header = gtk::TextTag::builder()
+        .left_margin(8)
+        .right_margin(8)
+        .accumulative_margin(true)
+        .line_height(1.0)
+        .build();
+    let mut code_headers = Vec::new();
+    let callout_title = gtk::TextTag::builder()
+        .scale(0.89)
+        .weight(820)
+        .build();
+    // Room for the 1.15em icon and its .5em gap (`.callout-title::before`).
+    let callout_title_indent = gtk::TextTag::builder()
+        .indent((1.65 * 0.89 * em).round() as i32)
         .build();
     for tag in [
+        &body,
         &bold,
         &italic,
         &strike,
         &code,
-        &paragraph,
-        &rule_spacing,
-        &table_search,
+        &code_block,
+        &math_source,
+        &rule_line,
         &quote,
-        &quote_start,
-        &quote_end,
         &display_math,
+        &widget_line,
+        &callout_title,
+        &callout_title_indent,
+        &code_header,
+        &bullet_tag,
     ] {
         table.add(tag);
     }
-    let font_scale = reading_size / fonts::DEFAULT_SIZE;
-    let headings: Vec<_> = decorations::HEADINGS
-        .into_iter()
-        .map(|(scale, weight, above, below)| {
+    let headings: Vec<_> = reader_layout::HEADINGS
+        .iter()
+        .map(|style| {
             let tag = gtk::TextTag::builder()
-                .weight(weight)
-                .scale(scale)
-                .pixels_above_lines((above * font_scale).round() as i32)
-                .pixels_below_lines((below * font_scale).round() as i32)
+                .weight(style.weight)
+                .scale(style.scale)
+                .line_height(metrics.line_factor(style.leading.unwrap_or(leading)) as f32)
                 .build();
             table.add(&tag);
             tag
         })
         .collect();
+    let mut flows: Vec<Flow> = Vec::new();
     let mut text = String::new();
     let mut ranges = Vec::new();
     let mut links = Vec::new();
     let mut graphics = Vec::new();
     let mut decorations = Vec::new();
-    let mut active_callout = None;
+    let mut active_callout: Option<(i32, gdk::RGBA, usize, &'static str)> = None;
     let mut callout_titles = Vec::new();
     let mut outline = Vec::new();
     let mut offset = 0_i32;
+    if properties {
+        // A placeholder line that `ReaderView::mount_properties` turns into the card.
+        text.push_str("\u{fffc}\n");
+        offset = 2;
+        let mut flow = Flow::new(0, 0, em);
+        flow.top = Gap::default();
+        // `margin: 0 0 1.65em` at the card's max(13px, .86em) font size.
+        flow.bottom = Gap::margin(1.65 * (0.86 * em).max(13.0));
+        flow.end = offset;
+        flows.push(flow);
+        ranges.push((widget_line.clone(), 0, offset));
+    }
     let mut rows = blocks.iter().enumerate().peekable();
     while let Some((index, block)) = rows.next() {
         let start = offset;
@@ -1081,8 +1433,9 @@ fn preview_buffer(
         }
         let start_byte = text.len();
         if let Some(kind) = block.callout_start.as_deref() {
-            active_callout = Some((start, decorations::callout_color(kind)));
+            active_callout = Some((start, decorations::callout_color(kind), flows.len(), decorations::callout_icon(kind)));
         }
+        let mut flow = Flow::new(start, block.list_depth, em);
         if block.kind == BlockKind::TableRow && block.table_header {
             let end = blocks[index + 1..]
                 .iter()
@@ -1106,17 +1459,21 @@ fn preview_buffer(
                 });
                 text.push('\n');
                 offset += 1;
-                ranges.push((&paragraph, start, offset));
+                ranges.push((widget_line.clone(), start, offset));
                 if block.quote_depth > 0 {
-                    ranges.push((&quote, start, offset));
+                    ranges.push(((quote).clone(), start, offset));
                 }
+                flow.top = Gap::margin(1.4 * em);
+                flow.bottom = Gap::margin(1.4 * em);
+                flow.end = offset;
+                flows.push(flow);
                 if blocks[end - 1].callout_end {
-                    if let Some((begin, accent)) = active_callout.take() {
-                        ranges.push((&quote_end, start, offset));
+                    if let Some((begin, accent, first, icon)) = active_callout.take() {
+                        reader_layout::close_callout(&mut flows, first, em, decorations.len());
                         decorations.push(Decoration {
                             start: begin,
                             end: offset - 1,
-                            kind: Kind::Callout(accent),
+                            kind: Kind::Callout(accent, 0.0, 0.0, Some(icon)),
                         });
                     }
                 }
@@ -1126,7 +1483,25 @@ fn preview_buffer(
         let svg = block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("svg");
         let mermaid =
             block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("mermaid");
-        if svg || mermaid {
+        let step_source: Option<String> = (block.kind == BlockKind::Code
+            && block.language.eq_ignore_ascii_case("smd-steps"))
+        .then(|| block.runs.iter().map(|run| run.text.as_str()).collect::<String>())
+        .filter(|source| step_cards::valid(source));
+        let steps = step_source.is_some();
+        if let Some(source) = step_source {
+            // `ReaderView::mount_steps` mounts the deck at this placeholder.
+            text.push_str("\u{fffc}\n");
+            offset += 2;
+            ranges.push((widget_line.clone(), start, offset));
+            code_headers.push(CodeHeader {
+                offset: start,
+                end: offset,
+                language: "smd-steps".to_owned(),
+                source,
+            });
+            flow.top = Gap::margin(1.45 * em);
+            flow.bottom = Gap::margin(1.45 * em);
+        } else if svg || mermaid {
             let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
             let label = if svg {
                 "SVG diagram"
@@ -1146,7 +1521,9 @@ fn preview_buffer(
             });
             text.push('\n');
             offset += 1;
-            ranges.push((&display_math, start, offset));
+            ranges.push(((display_math).clone(), start, offset));
+            flow.top = Gap::margin(1.5 * em);
+            flow.bottom = Gap::margin(1.5 * em);
         } else if block.kind == BlockKind::Rule {
             text.push('\u{200b}');
             offset += 1;
@@ -1155,17 +1532,38 @@ fn preview_buffer(
                 end: start,
                 kind: Kind::Rule,
             });
+            flow.top = Gap::margin(0.5 * em);
+            flow.bottom = Gap::margin(0.5 * em);
         } else {
-            for run in &block.runs {
+            if block.kind == BlockKind::Code {
+                // The disclosure summary; `ReaderView::mount_code` mounts it.
+                text.push_str("\u{fffc}\n");
+                offset += 2;
+                ranges.push((widget_line.clone(), start, offset));
+                ranges.push((code_header.clone(), start, offset));
+                flow.inner.push((offset, Gap { fixed: 17.0, margin: 0.0 }));
+            }
+            let runs = &block.runs;
+            for (position, run) in runs.iter().enumerate() {
                 let display = matches!(run.kind, RunKind::DisplayMath | RunKind::Image);
                 if display && !text.ends_with('\n') {
                     text.push('\n');
                     offset += 1;
                 }
                 let start = offset;
+                if display && start > flow.start {
+                    flow.inner.push((start, metrics.display_gap()));
+                }
                 if run.kind == RunKind::Image && run.text.is_empty() {
                     text.push_str("[Image]");
                     offset += 7;
+                } else if position == 0 && block.list_depth > 0 && run.text.starts_with("• ") {
+                    // Chromium's outside disc sits further from the text.
+                    text.push(reader_layout::bullet(block.list_depth));
+                    text.push('\u{2002}');
+                    ranges.push((bullet_tag.clone(), start, start + 1));
+                    text.push_str(&run.text["• ".len()..]);
+                    offset += run.text.chars().count() as i32;
                 } else {
                     text.push_str(&run.text);
                     offset += run.text.chars().count() as i32;
@@ -1199,19 +1597,37 @@ fn preview_buffer(
                 if display {
                     text.push('\n');
                     offset += 1;
-                    ranges.push((&display_math, start, offset));
+                    ranges.push(((display_math).clone(), start, offset));
+                    if position == 0 {
+                        flow.top = metrics.display_gap();
+                    }
+                    if position + 1 == runs.len() {
+                        flow.bottom = metrics.display_gap();
+                    } else {
+                        flow.inner.push((offset, metrics.display_gap()));
+                    }
                 }
                 if run.marks & BOLD != 0 {
-                    ranges.push((&bold, start, offset));
+                    ranges.push(((bold).clone(), start, offset));
                 }
                 if run.marks & ITALIC != 0 {
-                    ranges.push((&italic, start, offset));
+                    ranges.push(((italic).clone(), start, offset));
                 }
                 if run.marks & STRIKE != 0 {
-                    ranges.push((&strike, start, offset));
+                    ranges.push(((strike).clone(), start, offset));
                 }
                 if run.kind != RunKind::Text && run.kind != RunKind::Image {
-                    ranges.push((&code, start, offset));
+                    ranges.push((
+                        if block.kind == BlockKind::Code {
+                            code_block.clone()
+                        } else if run.kind == RunKind::Code {
+                            code.clone()
+                        } else {
+                            math_source.clone()
+                        },
+                        start,
+                        offset,
+                    ));
                 }
                 if run.kind != RunKind::Image {
                     if let Some(target) = run.target.as_deref() {
@@ -1224,27 +1640,51 @@ fn preview_buffer(
             text.push('\n');
             offset += 1;
         }
-        let tag = if block.kind == BlockKind::Heading {
-            &headings[usize::from(block.level.saturating_sub(1))]
+        flow.end = offset;
+        if block.kind == BlockKind::Heading {
+            let level = usize::from(block.level.clamp(1, 6) - 1);
+            ranges.push(((headings[level]).clone(), start, offset));
+            let style = &reader_layout::HEADINGS[level];
+            let size = style.scale * em;
+            flow.top = Gap::margin(style.above * size);
+            flow.bottom = Gap {
+                fixed: if block.level == 2 { 0.36 * size + 1.0 } else { 0.0 },
+                margin: style.below * size,
+            };
+            if block.level == 2 {
+                decorations.push(Decoration {
+                    start,
+                    end: offset.saturating_sub(1),
+                    kind: Kind::HeadingRule(0.36 * size as f32),
+                });
+            }
         } else if block.kind == BlockKind::Rule {
-            &rule_spacing
-        } else {
-            &paragraph
-        };
-        ranges.push((tag, start, offset));
-        if block.kind == BlockKind::Heading && block.level == 2 {
+            ranges.push(((rule_line).clone(), start, offset));
+        } else if block.kind == BlockKind::Code && !svg && !mermaid && !steps {
+            flow.code_box(em, decorations.len());
+            let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            code_headers.push(CodeHeader {
+                offset: start,
+                end: offset,
+                language: block.language.clone(),
+                source: source.trim_end_matches('\n').to_owned(),
+            });
             decorations.push(Decoration {
                 start,
                 end: offset.saturating_sub(1),
-                kind: Kind::HeadingRule,
+                kind: Kind::Code(0.0, 0.0),
             });
+        } else if block.list_depth > 0 {
+            if let Some(marker) = reader_layout::list_marker(block) {
+                let tag = metrics.list_tag(&table, block.list_depth, &marker);
+                ranges.push((tag, start, offset));
+            }
         }
         if block.quote_depth > 0 {
-            ranges.push((&quote, start, offset));
+            ranges.push(((quote).clone(), start, offset));
         }
-        if let Some((begin, accent)) = active_callout {
+        if let Some((begin, accent, first, icon)) = active_callout {
             if begin == start {
-                ranges.push((&quote_start, start, offset));
                 let end = start
                     + text[start_byte..]
                         .split('\n')
@@ -1253,22 +1693,35 @@ fn preview_buffer(
                         .chars()
                         .count() as i32;
                 callout_titles.push((start, end, accent));
+                ranges.push((callout_title.clone(), start, end));
+                ranges.push((callout_title_indent.clone(), start, end));
+                flow.top = Gap::margin(0.25 * 0.89 * em);
+                if end + 1 < offset {
+                    flow.inner.insert(0, (end + 1, Gap::margin(0.55 * 0.89 * em).max(0.4 * em)));
+                }
+            } else if block.kind == BlockKind::Paragraph && block.list_depth == 0 {
+                flow.top = Gap::margin(0.4 * em);
+                flow.bottom = Gap::margin(0.45 * em);
             }
+            flows.push(flow);
             if block.callout_end {
-                ranges.push((&quote_end, start, offset));
+                reader_layout::close_callout(&mut flows, first, em, decorations.len());
                 decorations.push(Decoration {
                     start: begin,
                     end: offset.saturating_sub(1),
-                    kind: Kind::Callout(accent),
+                    kind: Kind::Callout(accent, 0.0, 0.0, Some(icon)),
                 });
                 active_callout = None;
             }
+            continue;
         }
+        flows.push(flow);
     }
     buffer.set_text(&text);
+    buffer.apply_tag(&body, &buffer.start_iter(), &buffer.end_iter());
     for (tag, start, end) in ranges {
         buffer.apply_tag(
-            tag,
+            &tag,
             &buffer.iter_at_offset(start),
             &buffer.iter_at_offset(end),
         );
@@ -1282,10 +1735,7 @@ fn preview_buffer(
         );
     }
     for (start, end, color) in callout_titles {
-        let tag = gtk::TextTag::builder()
-            .weight(760)
-            .foreground_rgba(&color)
-            .build();
+        let tag = gtk::TextTag::builder().foreground_rgba(&color).build();
         table.add(&tag);
         buffer.apply_tag(
             &tag,
@@ -1293,8 +1743,9 @@ fn preview_buffer(
             &buffer.iter_at_offset(end),
         );
     }
+    reader_layout::apply(&buffer, &flows, &mut decorations, separated);
     decorations.sort_by_key(|band| band.start);
-    (buffer, graphics, decorations, outline)
+    (buffer, graphics, decorations, outline, code_headers)
 }
 
 fn heading(block: &smd_document::Block, preview: i32) -> Option<outline::Heading> {
@@ -1395,7 +1846,7 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
 }
 
 fn show_launcher(app: &gtk::Application) {
-    let window = chrome::window(app, "Super MD", 680, 450);
+    let window = chrome::window(app, "Super MD", 900, 640);
     let root = gtk::Overlay::new();
     let app = app.downgrade();
     let target = window.downgrade();
@@ -1438,16 +1889,43 @@ fn show_launcher(app: &gtk::Application) {
         });
     });
     let choices = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    choices.set_halign(gtk::Align::Center);
+    choices.set_halign(gtk::Align::Start);
     choices.append(&button);
     choices.append(&folder);
+    // The Qt `WelcomePane`: a headline, what Super MD does, then actions.
     let launcher = gtk::Box::new(gtk::Orientation::Vertical, 18);
     launcher.add_css_class("launcher-choices");
     launcher.set_halign(gtk::Align::Center);
     launcher.set_valign(gtk::Align::Center);
     launcher.set_vexpand(true);
+    launcher.set_width_request(540);
+    launcher.append(
+        &gtk::Label::builder()
+            .label("Your notes. More room to think.")
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["welcome-title"])
+            .build(),
+    );
+    launcher.append(
+        &gtk::Label::builder()
+            .label("Open a Markdown note, or keep images together in a portable .smd. No vault or import process.")
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(52)
+            .css_classes(["welcome-lead"])
+            .build(),
+    );
     launcher.append(&choices);
     launcher.append(&recent::panel(move |file| open(file)));
+    launcher.append(
+        &gtk::Label::builder()
+            .label("PDFs are typeset locally with the native engine. Drop a note here to open it.")
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["settings-note"])
+            .build(),
+    );
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&chrome::header("Super MD").handle);
     content.append(&launcher);
@@ -1468,7 +1946,9 @@ fn main() -> glib::ExitCode {
         ("note.settings", &["<Control>comma"]),
         ("note.redo", &["<Control>y"]),
         ("note.find", &["<Control>f"]),
-        ("note.search-workspace", &["<Control><Shift>f"]),
+        ("note.search-workspace", &["<Control><Shift>f", "<Control>p"]),
+        ("note.reopen-tab", &["<Control><Shift>t"]),
+        ("note.save-as", &["<Control><Shift>s"]),
         ("note.find-next", &["F3"]),
         ("note.find-previous", &["<Shift>F3"]),
         ("note.mode-live", &["<Control><Alt>1"]),
@@ -1490,9 +1970,16 @@ fn main() -> glib::ExitCode {
         if let Some(display) = gdk::Display::default() {
             chrome::load_icons(&display);
             fonts::register_bundled();
+            qt_import::run();
             appearance::Skin::install(&display);
         }
+        if agent_bridge::enabled_setting() {
+            if let Err(error) = agent_bridge::set_enabled(true) {
+                eprintln!("Live Agent Access could not start: {error}");
+            }
+        }
     });
+    app.connect_shutdown(|_| agent_bridge::stop());
     app.connect_open(|app, files, _| {
         for file in files {
             if file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)

@@ -1,5 +1,15 @@
-use gtk::{glib, graphene, prelude::*};
+//! Page-style magnification matching the Qt reader (`src/documentZoom.ts`).
+//!
+//! The document is laid out once at the pane width and then magnified as a
+//! whole, so wrapping, math and tables keep their relative positions like a
+//! PDF. Vertical position lives in the scrolled window's adjustment (document
+//! units); horizontal position is a screen-space pan with a reading margin on
+//! either side once the page is wider than the pane. Scrollbars stay unscaled.
+use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+type Point = (f64, f64);
 
 mod imp {
     use super::*;
@@ -8,7 +18,19 @@ mod imp {
     #[derive(Default)]
     pub struct Surface {
         pub(super) child: RefCell<Option<gtk::Widget>>,
-        pub(super) transform: Cell<Option<(f32, f32, f32)>>,
+        pub(super) view: glib::WeakRef<gtk::TextView>,
+        pub(super) scroll: glib::WeakRef<gtk::Adjustment>,
+        pub(super) horizontal: RefCell<Option<gtk::Adjustment>>,
+        pub(super) vbar: RefCell<Option<gtk::Scrollbar>>,
+        pub(super) hbar: RefCell<Option<gtk::Scrollbar>>,
+        pub(super) scale: Cell<Option<f64>>,
+        pub(super) pending_top: Cell<Option<f64>>,
+        pub(super) pending_left: Cell<Option<f64>>,
+        pub(super) pointer: Cell<Option<Point>>,
+        pub(super) focus: Cell<Option<Point>>,
+        pub(super) glide: Cell<Option<(f64, Point, Point)>>,
+        pub(super) glide_tick: RefCell<Option<gtk::TickCallbackId>>,
+        pub(super) last_frame: Cell<i64>,
     }
 
     #[glib::object_subclass]
@@ -16,14 +38,16 @@ mod imp {
         const NAME: &'static str = "SuperMdZoomSurface";
         type Type = super::Surface;
         type ParentType = gtk::Widget;
-
-        fn class_init(class: &mut Self::Class) {
-            class.set_layout_manager_type::<gtk::BinLayout>();
-        }
     }
 
     impl ObjectImpl for Surface {
         fn dispose(&self) {
+            if let Some(tick) = self.glide_tick.take() {
+                tick.remove();
+            }
+            for bar in [self.vbar.take(), self.hbar.take()].into_iter().flatten() {
+                bar.unparent();
+            }
             if let Some(child) = self.child.take() {
                 child.unparent();
             }
@@ -31,26 +55,75 @@ mod imp {
     }
 
     impl WidgetImpl for Surface {
-        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            self.child
+                .borrow()
+                .as_ref()
+                .map_or((0, 0, -1, -1), |child| child.measure(orientation, for_size))
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _: i32) {
             let Some(child) = self.child.borrow().clone() else {
                 return;
             };
             let surface = self.obj();
-            if let Some((ratio, x, y)) = self.transform.get() {
-                snapshot.push_clip(&graphene::Rect::new(
+            let scale = surface.scale();
+            let (_, space, _) = surface.layout(width, scale);
+            if let Some(horizontal) = self.horizontal.borrow().as_ref() {
+                let value = self
+                    .pending_left
+                    .take()
+                    .unwrap_or_else(|| horizontal.value())
+                    .clamp(0.0, (space - f64::from(width)).max(0.0));
+                horizontal.configure(
+                    value,
                     0.0,
-                    0.0,
-                    surface.width() as f32,
-                    surface.height() as f32,
-                ));
-                snapshot.save();
-                snapshot.translate(&graphene::Point::new(x, y));
-                snapshot.scale(ratio, ratio);
-                surface.snapshot_child(&child, snapshot);
-                snapshot.restore();
-                snapshot.pop();
-            } else {
-                surface.snapshot_child(&child, snapshot);
+                    space.max(f64::from(width)),
+                    f64::from(width) * 0.1,
+                    f64::from(width) * 0.9,
+                    f64::from(width),
+                );
+            }
+            let x = surface.translation(width, scale);
+            crate::formula_texture::set_device_scale(scale * f64::from(surface.scale_factor()));
+            let transform = gsk::Transform::new()
+                .translate(&graphene::Point::new(x as f32, 0.0))
+                .scale(scale as f32, scale as f32);
+            // Layout stays at the pane width; only the visible document height changes.
+            child.allocate(
+                width,
+                (f64::from(height) / scale).ceil() as i32,
+                -1,
+                Some(transform),
+            );
+            if let (Some(top), Some(scroll)) = (self.pending_top.take(), self.scroll.upgrade()) {
+                scroll.set_value(top.clamp(scroll.lower(), (scroll.upper() - scroll.page_size()).max(0.0)));
+            }
+            if let Some(bar) = self.vbar.borrow().as_ref() {
+                let (_, natural, _, _) = bar.measure(gtk::Orientation::Horizontal, -1);
+                bar.allocate(natural, height, -1, Some(gsk::Transform::new().translate(
+                    &graphene::Point::new((width - natural) as f32, 0.0),
+                )));
+            }
+            if let Some(bar) = self.hbar.borrow().as_ref() {
+                let overflow = space > f64::from(width) + 0.5;
+                bar.set_child_visible(overflow);
+                if overflow {
+                    let (_, natural, _, _) = bar.measure(gtk::Orientation::Vertical, -1);
+                    bar.allocate(width, natural, -1, Some(gsk::Transform::new().translate(
+                        &graphene::Point::new(0.0, (height - natural) as f32),
+                    )));
+                }
+            }
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let surface = self.obj();
+            if let Some(child) = self.child.borrow().as_ref() {
+                surface.snapshot_child(child, snapshot);
+            }
+            for bar in [self.vbar.borrow().clone(), self.hbar.borrow().clone()].into_iter().flatten() {
+                surface.snapshot_child(&bar, snapshot);
             }
         }
     }
@@ -61,26 +134,395 @@ glib::wrapper! {
         @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+use gtk::subclass::prelude::ObjectSubclassIsExt;
+
 impl Surface {
-    pub(super) fn new(child: &impl IsA<gtk::Widget>) -> Self {
-        use gtk::subclass::prelude::ObjectSubclassIsExt;
+    pub(super) fn new(
+        child: &impl IsA<gtk::Widget>,
+        pane: &gtk::ScrolledWindow,
+        view: &gtk::TextView,
+    ) -> Self {
         let surface: Self = glib::Object::new();
         surface.set_hexpand(true);
         surface.set_vexpand(true);
+        surface.set_overflow(gtk::Overflow::Hidden);
         child.set_parent(&surface);
-        surface.imp().child.replace(Some(child.clone().upcast()));
+        let imp = surface.imp();
+        imp.child.replace(Some(child.clone().upcast()));
+        let scroll = pane.vadjustment();
+        imp.scroll.set(Some(&scroll));
+        imp.view.set(Some(view));
+        // The pane's own scrollbar would be magnified with the page.
+        pane.set_vscrollbar_policy(gtk::PolicyType::External);
+        let vbar = gtk::Scrollbar::new(gtk::Orientation::Vertical, Some(&scroll));
+        vbar.add_css_class("document-scrollbar");
+        vbar.set_parent(&surface);
+        imp.vbar.replace(Some(vbar));
+        let horizontal = gtk::Adjustment::new(0.0, 0.0, 1.0, 1.0, 1.0, 1.0);
+        let target = surface.downgrade();
+        horizontal.connect_value_changed(move |_| {
+            if let Some(surface) = target.upgrade() {
+                surface.queue_allocate();
+            }
+        });
+        let hbar = gtk::Scrollbar::new(gtk::Orientation::Horizontal, Some(&horizontal));
+        hbar.add_css_class("document-scrollbar");
+        hbar.set_parent(&surface);
+        hbar.set_child_visible(false);
+        imp.hbar.replace(Some(hbar));
+        imp.horizontal.replace(Some(horizontal));
+        surface.install_input();
         surface
     }
 
-    pub(super) fn transform(&self, transform: Option<(f32, f32, f32)>) {
-        use gtk::subclass::prelude::ObjectSubclassIsExt;
-        self.imp().transform.set(transform);
-        self.queue_draw();
+    pub(super) fn scale(&self) -> f64 {
+        self.imp().scale.get().unwrap_or(1.0)
     }
 
-    #[cfg(test)]
-    pub(super) fn preview_scale(&self) -> Option<f32> {
-        use gtk::subclass::prelude::ObjectSubclassIsExt;
-        self.imp().transform.get().map(|(ratio, _, _)| ratio)
+    /// The reading column inside the unscaled child: (left, width).
+    fn column(&self, width: i32) -> (f64, f64) {
+        let width = f64::from(width);
+        self.imp().view.upgrade().map_or((0.0, width), |view| {
+            let left = f64::from(view.left_margin());
+            let right = f64::from(view.right_margin());
+            (left, (width - left - right).max(1.0))
+        })
+    }
+
+    /// (column screen left at pan 0, horizontal space, side room), as in
+    /// `applyDocumentZoom`: a magnified page can slide until either edge has a
+    /// reading margin; a page narrower than the pane stays centred.
+    fn layout(&self, width: i32, scale: f64) -> (f64, f64, f64) {
+        let viewport = f64::from(width);
+        let scaled = self.column(width).1 * scale;
+        if scaled + 32.0 > viewport {
+            let room = (viewport * 0.25).max(16.0);
+            (room, scaled + 2.0 * room, room)
+        } else {
+            (((viewport - scaled) / 2.0).max(16.0), viewport, 0.0)
+        }
+    }
+
+    fn pan(&self) -> f64 {
+        self.imp().pending_left.get().unwrap_or_else(|| {
+            self.imp()
+                .horizontal
+                .borrow()
+                .as_ref()
+                .map_or(0.0, gtk::Adjustment::value)
+        })
+    }
+
+    fn translation(&self, width: i32, scale: f64) -> f64 {
+        let (left, space, _) = self.layout(width, scale);
+        let pan = if center_locked() {
+            ((space - f64::from(width)) / 2.0).max(0.0)
+        } else {
+            self.pan().clamp(0.0, (space - f64::from(width)).max(0.0))
+        };
+        left - pan - self.column(width).0 * scale
+    }
+
+    fn top(&self) -> f64 {
+        self.imp().pending_top.get().unwrap_or_else(|| {
+            self.imp()
+                .scroll
+                .upgrade()
+                .map_or(0.0, |scroll| scroll.value())
+        })
+    }
+
+    /// The unscaled document point under a surface point.
+    pub(super) fn anchor_at(&self, (x, y): Point) -> Point {
+        let scale = self.scale();
+        (
+            (x - self.translation(self.width(), scale)) / scale,
+            self.top() + y / scale,
+        )
+    }
+
+    fn apply(&self, scale: f64, focus: Option<Point>, anchor: Option<Point>) {
+        let width = self.width();
+        let height = f64::from(self.height());
+        let old = self.scale();
+        let (old_left, _, _) = self.layout(width, old);
+        let visible_left = old_left - self.pan();
+        let top = self.top();
+        let target = focus.unwrap_or((
+            f64::from(width) / 2.0,
+            if top < 1.0 { 0.0 } else { height * 0.35 },
+        ));
+        let point = anchor.unwrap_or_else(|| self.anchor_at(target));
+        self.imp().scale.set(Some(scale));
+        let (left, space, room) = self.layout(width, scale);
+        let column = self.column(width).0;
+        let mut pan = left - column * scale + point.0 * scale - target.0;
+        // Keyboard and slider zoom has no focal point: keep line starts where
+        // they were instead of pushing them off the left edge.
+        if focus.is_none() && space > f64::from(width) && visible_left >= 0.0 {
+            pan = left - visible_left.min(room);
+        }
+        self.imp()
+            .pending_left
+            .set(Some(pan.clamp(0.0, (space - f64::from(width)).max(0.0))));
+        self.imp()
+            .pending_top
+            .set(Some((point.1 - target.1 / scale).max(0.0)));
+        self.queue_allocate();
+    }
+
+    /// Glide to a new scale like the Qt reader: notches and key steps animate,
+    /// continuous pinch frames apply directly. The focal document point stays
+    /// fixed throughout.
+    pub(super) fn zoom_to(&self, scale: f64, focus: Option<Point>, anchor: Option<Point>) {
+        let imp = self.imp();
+        let current = imp.glide.get().map(|(goal, _, _)| goal).unwrap_or(self.scale());
+        if (current - scale).abs() < f64::EPSILON && imp.glide.get().is_none() {
+            return;
+        }
+        let animate = (scale / self.scale()).ln().abs() > 0.03
+            && self.is_mapped()
+            && crate::motion::enabled(self.upcast_ref());
+        let target = focus.unwrap_or((
+            f64::from(self.width()) / 2.0,
+            if self.top() < 1.0 { 0.0 } else { f64::from(self.height()) * 0.35 },
+        ));
+        if !animate {
+            self.stop_glide();
+            self.apply(scale, focus, anchor);
+            return;
+        }
+        let anchor = match imp.glide.get() {
+            Some((_, previous, held)) if previous == target && anchor.is_none() => held,
+            _ => anchor.unwrap_or_else(|| self.anchor_at(target)),
+        };
+        // Line-start preservation applies to unfocused steps at their final scale.
+        imp.glide.set(Some((scale, target, anchor)));
+        imp.focus.set(focus);
+        if imp.glide_tick.borrow().is_some() {
+            return;
+        }
+        imp.last_frame.set(0);
+        let tick = self.add_tick_callback(|surface, clock| {
+            let imp = surface.imp();
+            let Some((goal, target, anchor)) = imp.glide.get() else {
+                imp.glide_tick.take();
+                return glib::ControlFlow::Break;
+            };
+            let now = clock.frame_time();
+            let elapsed = if imp.last_frame.get() == 0 {
+                1000.0 / 60.0
+            } else {
+                ((now - imp.last_frame.get()) as f64 / 1000.0).clamp(0.0, 100.0)
+            };
+            imp.last_frame.set(now);
+            let current = surface.scale();
+            let mut next = current + (goal - current) * (1.0 - 0.68_f64.powf(elapsed / (1000.0 / 60.0)));
+            if (goal - next).abs() * 100.0 < 0.08 {
+                next = goal;
+            }
+            let done = next == goal;
+            let focus = imp.focus.get();
+            if done && focus.is_none() {
+                surface.apply(next, None, Some(anchor));
+            } else {
+                surface.apply(next, Some(target), Some(anchor));
+            }
+            if done {
+                imp.glide.set(None);
+                imp.glide_tick.take();
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+        imp.glide_tick.replace(Some(tick));
+    }
+
+    fn stop_glide(&self) {
+        let imp = self.imp();
+        imp.glide.set(None);
+        if let Some(tick) = imp.glide_tick.take() {
+            tick.remove();
+        }
+    }
+
+    /// The last pointer position over this surface, used as the keyboard focus.
+    pub(super) fn pointer(&self) -> Option<Point> {
+        self.imp().pointer.get()
+    }
+
+    /// Apply immediately about a focal point (pinch frames, touchpad deltas).
+    pub(super) fn zoom_now(&self, scale: f64, focus: Point, anchor: Option<Point>) {
+        self.stop_glide();
+        self.apply(scale, Some(focus), anchor);
+    }
+
+    /// A hidden pane (the Source half outside Split) follows without animation.
+    pub(super) fn zoom_now_unfocused(&self, scale: f64) {
+        self.stop_glide();
+        if self.width() > 0 {
+            self.apply(scale, None, None);
+        } else {
+            self.imp().scale.set(Some(scale));
+        }
+    }
+
+    pub(super) fn zoom_centered(&self, scale: f64) {
+        self.zoom_to(scale, self.pointer(), None);
+    }
+
+    fn scroll_by(&self, dx: f64, dy: f64) {
+        let scale = self.scale();
+        if dy != 0.0 {
+            if let Some(scroll) = self.imp().scroll.upgrade() {
+                self.stop_glide();
+                let top = (scroll.value() + dy / scale)
+                    .clamp(scroll.lower(), (scroll.upper() - scroll.page_size()).max(0.0));
+                scroll.set_value(top);
+            }
+        }
+        if dx != 0.0 && !center_locked() {
+            if let Some(horizontal) = self.imp().horizontal.borrow().as_ref() {
+                horizontal.set_value(
+                    (horizontal.value() + dx)
+                        .clamp(0.0, (horizontal.upper() - horizontal.page_size()).max(0.0)),
+                );
+            }
+        }
+    }
+
+    fn install_input(&self) {
+        let motion = gtk::EventControllerMotion::new();
+        let target = self.downgrade();
+        motion.connect_motion(move |_, x, y| {
+            if let Some(surface) = target.upgrade() {
+                surface.imp().pointer.set(Some((x, y)));
+            }
+        });
+        let target = self.downgrade();
+        motion.connect_leave(move |_| {
+            if let Some(surface) = target.upgrade() {
+                surface.imp().pointer.set(None);
+            }
+        });
+        self.add_controller(motion);
+
+        // Scroll distances are screen pixels, as in Qt, whatever the zoom.
+        let input = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+        input.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let target = self.downgrade();
+        input.connect_scroll(move |input, dx, dy| {
+            let Some(surface) = target.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if input
+                .current_event_state()
+                .contains(gdk::ModifierType::CONTROL_MASK)
+            {
+                // Zoom::bind handles modifier zoom.
+                return glib::Propagation::Proceed;
+            }
+            let space = surface
+                .imp()
+                .horizontal
+                .borrow()
+                .as_ref()
+                .map_or(0.0, |h| h.upper() - h.page_size());
+            let scale = surface.scale();
+            if (scale - 1.0).abs() < 1e-6 && space <= 0.0 {
+                return glib::Propagation::Proceed;
+            }
+            let (dx, dy) = if input.unit() == gdk::ScrollUnit::Wheel {
+                let step = f64::from(surface.height()).max(1.0).powf(2.0 / 3.0);
+                (dx * step, dy * step)
+            } else {
+                let speed = crate::fonts::ReadingFont::get().map_or(1.25, |font| font.touchpad_speed());
+                (dx * speed, dy * speed)
+            };
+            surface.scroll_by(if space > 0.0 { dx } else { 0.0 }, dy);
+            glib::Propagation::Stop
+        });
+        self.add_controller(input);
+
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(gdk::BUTTON_MIDDLE);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let start = Rc::new(Cell::new((0.0, 0.0)));
+        let target = self.downgrade();
+        let origin = start.clone();
+        drag.connect_drag_begin(move |gesture, _, _| {
+            let Some(surface) = target.upgrade() else {
+                return;
+            };
+            let space = surface
+                .imp()
+                .horizontal
+                .borrow()
+                .as_ref()
+                .map_or(0.0, |h| h.upper() - h.page_size());
+            if space <= 0.0 && surface.scale() <= 1.0 {
+                gesture.set_state(gtk::EventSequenceState::Denied);
+                return;
+            }
+            origin.set((surface.pan(), surface.top()));
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        });
+        let target = self.downgrade();
+        drag.connect_drag_update(move |_, dx, dy| {
+            let Some(surface) = target.upgrade() else {
+                return;
+            };
+            let (pan, top) = start.get();
+            if let Some(horizontal) = surface.imp().horizontal.borrow().as_ref() {
+                horizontal.set_value(
+                    (pan - dx).clamp(0.0, (horizontal.upper() - horizontal.page_size()).max(0.0)),
+                );
+            }
+            if let Some(scroll) = surface.imp().scroll.upgrade() {
+                scroll.set_value(top - dy / surface.scale());
+            }
+        });
+        self.add_controller(drag);
+    }
+}
+
+/// Wheel-notch zoom factor matching Chromium's `exp(-deltaY * .002)` with a
+/// 100 px notch.
+pub(super) fn wheel_factor(unit: gdk::ScrollUnit, dy: f64) -> f64 {
+    if unit == gdk::ScrollUnit::Wheel {
+        (-dy * 0.2).exp()
+    } else {
+        (-dy * 0.01).exp()
+    }
+}
+
+thread_local! {
+    static CENTER_LOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The Qt "Lock document to centre" toggle: a magnified page stays centred
+/// and horizontal scrolling is ignored.
+pub(super) fn set_center_lock(locked: bool) {
+    CENTER_LOCK.with(|cell| cell.set(locked));
+}
+
+fn center_locked() -> bool {
+    CENTER_LOCK.with(std::cell::Cell::get)
+}
+
+/// Lay out every zoom surface under `root` again (after the lock changes).
+pub(super) fn relayout_all(root: &impl IsA<gtk::Widget>) {
+    let mut stack = vec![root.as_ref().clone()];
+    while let Some(widget) = stack.pop() {
+        if let Some(surface) = widget.downcast_ref::<Surface>() {
+            surface.queue_allocate();
+            surface.queue_draw();
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            stack.push(next.clone());
+            child = next.next_sibling();
+        }
     }
 }

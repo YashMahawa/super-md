@@ -183,7 +183,8 @@ pub fn formula_images(snippets: &[MathSnippet]) -> Result<Vec<FormulaImage>> {
     let expressions = snippets
         .iter()
         .map(|part| {
-            let math = mitex::convert_math(&part.tex, None)
+            let tex = crate::math_compatibility::operator_spacing(&crate::math_compatibility::spaced_cases(&part.tex)).into_owned();
+            let math = mitex::convert_math(&tex, None)
                 .map_err(|error| anyhow::anyhow!("LaTeX conversion failed: {error}"))?;
             let gap = if part.display { " " } else { "" };
             let expression = format!("${gap}{}{gap}$", crate::compatible_math(&math));

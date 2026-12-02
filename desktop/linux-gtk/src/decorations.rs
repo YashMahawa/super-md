@@ -1,19 +1,28 @@
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// Live-mode heading scale, weight and spacing; Read uses `reader_layout::HEADINGS`.
 pub(super) const HEADINGS: [(f64, i32, f64, f64); 6] = [
-    (1.88, 800, 17.0, 14.0),
-    (1.41, 745, 32.0, 18.0),
-    (1.14, 730, 28.0, 17.0),
-    (1.01, 710, 21.0, 13.0),
-    (0.98, 690, 17.0, 11.0),
-    (0.96, 675, 15.0, 10.0),
+    (2.0, 800, 17.0, 14.0),
+    (1.5, 700, 32.0, 18.0),
+    (1.17, 700, 28.0, 17.0),
+    (1.0, 700, 21.0, 13.0),
+    (0.83, 700, 17.0, 11.0),
+    (0.67, 700, 15.0, 10.0),
 ];
 
 pub(super) enum Kind {
     Rule,
-    HeadingRule,
-    Callout(gdk::RGBA),
+    /// Distance below the heading's line box, or negative for Live's text-based rule.
+    HeadingRule(f32),
+    /// Accent, top inset from the first line box, bottom trim from the last,
+    /// and the title icon.
+    Callout(gdk::RGBA, f32, f32, Option<&'static str>),
+    /// A fenced code block box with the same insets.
+    Code(f32, f32),
 }
 
 pub(super) struct Decoration {
@@ -26,6 +35,54 @@ struct Band {
     start: gtk::TextMark,
     end: gtk::TextMark,
     kind: Kind,
+}
+
+struct MountedTable {
+    anchor: gtk::TextChildAnchor,
+    text: Rc<str>,
+    table: crate::table::Table,
+}
+
+/// `.callout-title::before` icons from the shared reader.
+pub(super) fn callout_icon(kind: &str) -> &'static str {
+    match kind {
+        "tip" | "hint" => include_str!("../../../public/icons/CalloutTip.svg"),
+        "warning" | "caution" => include_str!("../../../public/icons/CalloutWarning.svg"),
+        "error" | "danger" => include_str!("../../../public/icons/CalloutError.svg"),
+        "success" => include_str!("../../../public/icons/CalloutSuccess.svg"),
+        "question" | "faq" => include_str!("../../../public/icons/CalloutQuestion.svg"),
+        "answer" | "solution" => include_str!("../../../public/icons/CalloutAnswer.svg"),
+        "example" => include_str!("../../../public/icons/CalloutExample.svg"),
+        "quote" => include_str!("../../../public/icons/CalloutQuote.svg"),
+        _ => include_str!("../../../public/icons/CalloutInfo.svg"),
+    }
+}
+
+fn icon_texture(svg: &'static str, accent: &gdk::RGBA, size: f64) -> Option<gdk::Texture> {
+    thread_local! {
+        static ICONS: RefCell<HashMap<(usize, String, u32), Option<gdk::Texture>>> =
+            RefCell::new(HashMap::new());
+    }
+    let ink = format!(
+        "#{:02x}{:02x}{:02x}",
+        (accent.red() * 255.0).round() as u8,
+        (accent.green() * 255.0).round() as u8,
+        (accent.blue() * 255.0).round() as u8
+    );
+    let key = (svg.as_ptr() as usize, ink.clone(), size.round() as u32);
+    ICONS.with(|icons| {
+        icons
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                let tinted = regex::Regex::new(r##"fill="#[0-9a-fA-F]{3,6}""##)
+                    .unwrap()
+                    .replace_all(svg, format!("fill=\"{ink}\"").as_str())
+                    .into_owned();
+                crate::graphics::raster_texture(&tinted, size, size, false, u32::MAX)
+            })
+            .clone()
+    })
 }
 
 pub(super) fn callout_color(kind: &str) -> gdk::RGBA {
@@ -44,16 +101,18 @@ pub(super) fn callout_color(kind: &str) -> gdk::RGBA {
 mod imp {
     use super::*;
     use gtk::subclass::prelude::*;
-    use std::cell::RefCell;
 
     #[derive(Default)]
     pub struct ReaderView {
         pub(super) bands: RefCell<[Vec<Band>; 2]>,
-        pub(super) tables: RefCell<Vec<crate::table::Table>>,
+        pub(super) tables: RefCell<Vec<MountedTable>>,
         pub(super) jump_started: std::cell::Cell<Option<Instant>>,
         pub(super) jump_alignment: std::cell::Cell<f64>,
         pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
         pub(super) projection: RefCell<std::rc::Weak<crate::live_projection::Projection>>,
+        pub(super) properties: RefCell<Option<gtk::Widget>>,
+        pub(super) code: RefCell<Vec<gtk::Widget>>,
+        pub(super) steps: RefCell<Vec<gtk::Widget>>,
     }
 
     #[glib::object_subclass]
@@ -144,45 +203,82 @@ mod imp {
                     let to = buffer.iter_at_mark(&band.end);
                     let (top, height) = view.line_yrange(&from);
                     match band.kind {
-                        Kind::Rule | Kind::HeadingRule => {
+                        Kind::Rule | Kind::HeadingRule(_) => {
                             if matches!(band.kind, Kind::Rule)
                                 && source_line.as_ref().is_some_and(|tag| from.has_tag(tag))
                             {
                                 continue;
                             }
                             let mut color = view.color();
-                            let (y, thickness) = if matches!(band.kind, Kind::Rule) {
-                                color.set_alpha(0.72);
-                                ((top + height / 2) as f32, 1.1)
-                            } else {
-                                color.set_alpha(0.25);
-                                let (bottom, line_height) = view.line_yrange(&to);
-                                let text = view.iter_location(&to);
-                                (
-                                    (text.y() + text.height() + 4).min(bottom + line_height - 1)
-                                        as f32,
-                                    1.0,
-                                )
+                            let (y, thickness) = match band.kind {
+                                Kind::Rule => {
+                                    color.set_alpha(0.72);
+                                    ((top + height / 2) as f32, 1.1)
+                                }
+                                Kind::HeadingRule(offset) if offset >= 0.0 => {
+                                    color = crate::appearance::Skin::role("outline");
+                                    let (bottom, line_height) = view.line_yrange(&to);
+                                    ((bottom + line_height) as f32 + offset, 1.0)
+                                }
+                                _ => {
+                                    color.set_alpha(0.25);
+                                    let (bottom, line_height) = view.line_yrange(&to);
+                                    let text = view.iter_location(&to);
+                                    (
+                                        (text.y() + text.height() + 4).min(bottom + line_height - 1)
+                                            as f32,
+                                        1.0,
+                                    )
+                                }
                             };
                             snapshot
                                 .append_color(&color, &graphene::Rect::new(x, y, width, thickness));
                         }
-                        Kind::Callout(accent) => {
+                        Kind::Callout(accent, inset, trim, icon) => {
                             let (bottom, last_height) = view.line_yrange(&to);
-                            let top = (top + 2) as f32;
-                            let height = ((bottom + last_height) as f32 - top - 4.0).max(1.0);
+                            let top = top as f32 + inset;
+                            let height = ((bottom + last_height) as f32 - trim - top).max(1.0);
                             let area = graphene::Rect::new(x, top, width, height);
-                            let shape = gsk::RoundedRect::from_rect(area, 15.0);
+                            let shape = gsk::RoundedRect::from_rect(area, 14.0);
                             let mut fill = accent;
-                            fill.set_alpha(0.073);
+                            fill.set_alpha(0.08);
                             let mut edge = accent;
-                            edge.set_alpha(0.42);
+                            edge.set_alpha(0.36);
                             snapshot.push_rounded_clip(&shape);
+                            snapshot.append_color(&crate::appearance::Skin::role("surface"), &area);
                             snapshot.append_color(&fill, &area);
-                            snapshot.append_color(
-                                &accent,
-                                &graphene::Rect::new(x, top + 9.0, 4.0, (height - 18.0).max(1.0)),
-                            );
+                            snapshot.pop();
+                            snapshot.append_border(&shape, &[1.0; 4], &[edge; 4]);
+                            // `.callout::before`: 4 px, 12 px from each edge, rounded outside.
+                            let bar = graphene::Rect::new(x, top + 12.0, 4.0, (height - 24.0).max(1.0));
+                            let corner = graphene::Size::new(4.0, 4.0);
+                            let none = graphene::Size::zero();
+                            snapshot.push_rounded_clip(&gsk::RoundedRect::new(bar, none, corner, corner, none));
+                            snapshot.append_color(&accent, &bar);
+                            snapshot.pop();
+                            if let Some(svg) = icon {
+                                let title = view.iter_location(&from);
+                                let font = crate::fonts::ReadingFont::get()
+                                    .map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
+                                let size = (1.15 * 0.89 * font) as f32;
+                                let density = view.scale_factor().max(1) as f64 * 2.0;
+                                if let Some(texture) = icon_texture(svg, &accent, f64::from(size) * density) {
+                                    let left = (view.left_margin() + 23) as f32;
+                                    let y = title.y() as f32 + (title.height() as f32 - size) / 2.0 + 0.5;
+                                    snapshot.append_texture(&texture, &graphene::Rect::new(left, y, size, size));
+                                }
+                            }
+                        }
+                        Kind::Code(inset, trim) => {
+                            let (bottom, last_height) = view.line_yrange(&to);
+                            let top = top as f32 + inset;
+                            let height = ((bottom + last_height) as f32 - trim - top).max(1.0);
+                            let area = graphene::Rect::new(x, top, width, height);
+                            let shape = gsk::RoundedRect::from_rect(area, 16.0);
+                            let mut edge = crate::appearance::Skin::role("outline");
+                            edge.set_alpha(0.6);
+                            snapshot.push_rounded_clip(&shape);
+                            snapshot.append_color(&crate::reader_layout::code_background(), &area);
                             snapshot.pop();
                             snapshot.append_border(&shape, &[1.0; 4], &[edge; 4]);
                         }
@@ -191,6 +287,67 @@ mod imp {
             }
         }
     }
+}
+
+/// A code block's summary line, mounted at its U+FFFC placeholder.
+pub(super) struct CodeHeader {
+    pub offset: i32,
+    pub end: i32,
+    pub language: String,
+    pub source: String,
+}
+
+fn code_header(language: &str, lines: usize, source: &str) -> gtk::Widget {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let chevron = gtk::Image::from_icon_name("smd-caret-down-symbolic");
+    chevron.add_css_class("code-chevron");
+    row.append(&chevron);
+    let name = if language.is_empty() { "code".to_owned() } else { language.to_lowercase() };
+    row.append(&gtk::Label::builder().label(name).css_classes(["code-language"]).build());
+    let count = if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") };
+    row.append(&gtk::Label::builder().label(count).css_classes(["code-lines"]).build());
+    let summary = gtk::Button::builder()
+        .child(&row)
+        .hexpand(true)
+        .css_classes(["code-summary"])
+        .build();
+    summary.set_cursor_from_name(Some("pointer"));
+    summary.update_property(&[gtk::accessible::Property::Label(&format!(
+        "{} code, {}",
+        if language.is_empty() { "Untitled" } else { language },
+        if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") }
+    ))]);
+    let copy = gtk::Button::builder()
+        .label("Copy code")
+        .valign(gtk::Align::Center)
+        .css_classes(["code-copy"])
+        .build();
+    copy.set_cursor_from_name(Some("pointer"));
+    let source = source.to_owned();
+    let reset: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    copy.connect_clicked(move |button| {
+        button.clipboard().set_text(&source);
+        button.set_label("Copied");
+        if let Some(previous) = reset.borrow_mut().take() {
+            previous.remove();
+        }
+        let weak = button.downgrade();
+        let slot = reset.clone();
+        *reset.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(1600), move || {
+            slot.borrow_mut().take();
+            if let Some(button) = weak.upgrade() {
+                button.set_label("Copy code");
+            }
+        }));
+    });
+    let header = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .css_classes(["code-header"])
+        .build();
+    header.append(&summary);
+    header.append(&copy);
+    header.upcast()
 }
 
 glib::wrapper! {
@@ -230,9 +387,12 @@ impl ReaderView {
     pub(super) fn install(&self, buffer: &gtk::TextBuffer, decorations: Vec<Decoration>) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         self.update_decorations(buffer, decorations);
-        self.set_buffer(Some(buffer));
         self.imp().tables.borrow_mut().clear();
+        self.imp().properties.replace(None);
+        self.imp().code.borrow_mut().clear();
+        self.imp().steps.borrow_mut().clear();
         self.imp().copied_math.borrow_mut().clear();
+        self.set_buffer(Some(buffer));
         self.cancel_jump();
     }
 
@@ -244,7 +404,7 @@ impl ReaderView {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let mut bands = [Vec::new(), Vec::new()];
         for item in decorations {
-            let index = usize::from(matches!(item.kind, Kind::Callout(_)));
+            let index = usize::from(matches!(item.kind, Kind::Callout(..) | Kind::Code(..)));
             bands[index].push(Band {
                 start: buffer.create_mark(None, &buffer.iter_at_offset(item.start), true),
                 end: buffer.create_mark(None, &buffer.iter_at_offset(item.end), false),
@@ -270,16 +430,200 @@ impl ReaderView {
         font_size: f64,
     ) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let text = model.search_text().into();
         let table = model.mount(self.upcast_ref(), font_size);
         table.resize(self.width() - self.left_margin() - self.right_margin());
         self.add_child_at_anchor(&table.widget, anchor);
-        self.imp().tables.borrow_mut().push(table);
+        self.imp().tables.borrow_mut().push(MountedTable { anchor: anchor.clone(), text, table });
+    }
+
+    pub(super) fn searchable_tables(&self) -> Vec<(i32, Rc<str>)> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let mut tables: Vec<_> = self.imp().tables.borrow().iter()
+            .filter(|table| !table.anchor.is_deleted())
+            .map(|table| (buffer.iter_at_child_anchor(&table.anchor).offset(), table.text.clone()))
+            .collect();
+        tables.sort_unstable_by_key(|(offset, _)| *offset);
+        tables
+    }
+
+    pub(super) fn highlight_table_match(&self, range: Option<std::ops::Range<i32>>) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        for table in self.imp().tables.borrow().iter().filter(|table| !table.anchor.is_deleted()) {
+            let offset = buffer.iter_at_child_anchor(&table.anchor).offset();
+            if range.as_ref().is_some_and(|range| range.contains(&offset)) {
+                table.table.widget.add_css_class("table-match");
+            } else {
+                table.table.widget.remove_css_class("table-match");
+            }
+        }
+    }
+
+    /// Replace the placeholder at the start of the reading buffer with the
+    /// document properties card.
+    pub(super) fn mount_properties(&self, card: gtk::Widget) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let mut start = buffer.start_iter();
+        if start.char() != '\u{fffc}' || start.child_anchor().is_some() {
+            return;
+        }
+        let tags = start.tags();
+        let mut end = start;
+        end.forward_char();
+        buffer.delete(&mut start, &mut end);
+        let anchor = buffer.create_child_anchor(&mut start);
+        let placed = buffer.start_iter();
+        for tag in tags {
+            buffer.apply_tag(&tag, &placed, &start);
+        }
+        card.set_size_request((self.width() - self.left_margin() - self.right_margin()).max(1), -1);
+        self.add_child_at_anchor(&card, &anchor);
+        self.imp().properties.replace(Some(card));
+    }
+
+    /// Mount each `smd-steps` deck at its U+FFFC placeholder.
+    pub(super) fn mount_steps(&self, decks: Vec<CodeHeader>, resolve: &dyn Fn(&str) -> Option<crate::assets::Image>) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let width = (self.width() - self.left_margin() - self.right_margin()).max(1);
+        for deck in decks {
+            let mut start = buffer.iter_at_offset(deck.offset);
+            if start.char() != '\u{fffc}' || start.child_anchor().is_some() {
+                continue;
+            }
+            let Some(widget) = crate::step_cards::widget(&deck.source, resolve) else { continue };
+            let tags = start.tags();
+            let mut end = start;
+            end.forward_char();
+            buffer.delete(&mut start, &mut end);
+            let anchor = buffer.create_child_anchor(&mut start);
+            let placed = buffer.iter_at_offset(deck.offset);
+            for tag in &tags {
+                buffer.apply_tag(tag, &placed, &start);
+            }
+            crate::step_cards::resize(&widget, width);
+            self.add_child_at_anchor(&widget, &anchor);
+            self.imp().steps.borrow_mut().push(widget);
+        }
+    }
+
+    /// Mount each code block's disclosure summary and copy button
+    /// (`MarkdownPreview.tsx` `code-container`); long blocks start folded.
+    pub(super) fn mount_code(&self, headers: Vec<CodeHeader>) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let table = buffer.tag_table();
+        let collapsed = table.lookup("code-collapsed").unwrap_or_else(|| {
+            let tag = gtk::TextTag::builder().name("code-collapsed").invisible(true).build();
+            table.add(&tag);
+            tag
+        });
+        let width = (self.width() - self.left_margin() - self.right_margin() - 16).max(1);
+        for header in headers {
+            let mut start = buffer.iter_at_offset(header.offset);
+            if start.char() != '\u{fffc}' || start.child_anchor().is_some() {
+                continue;
+            }
+            let tags = start.tags();
+            let mut end = start;
+            end.forward_char();
+            buffer.delete(&mut start, &mut end);
+            let anchor = buffer.create_child_anchor(&mut start);
+            let placed = buffer.iter_at_offset(header.offset);
+            for tag in &tags {
+                buffer.apply_tag(tag, &placed, &start);
+            }
+            // While folded, the header line carries the box's bottom padding.
+            let mut last = buffer.iter_at_offset(header.end - 1);
+            last.set_line_offset(0);
+            let below = last
+                .tags()
+                .iter()
+                .filter(|tag| tag.is_pixels_below_lines_set())
+                .map(|tag| tag.pixels_below_lines())
+                .max()
+                .unwrap_or(0);
+            // `pre`'s 16 px padding goes with the folded body.
+            let below = (below - 16).max(0);
+            let folded_below = format!("code-folded-below-{below}");
+            let folded_below = table.lookup(&folded_below).unwrap_or_else(|| {
+                let tag = gtk::TextTag::builder()
+                    .name(folded_below.as_str())
+                    .pixels_below_lines(below)
+                    .build();
+                table.add(&tag);
+                tag
+            });
+            let body_start = buffer.create_mark(None, &buffer.iter_at_offset(header.offset + 2), true);
+            let body_end = buffer.create_mark(None, &buffer.iter_at_offset(header.end), false);
+            let header_line = buffer.create_mark(None, &buffer.iter_at_offset(header.offset), true);
+            let lines = header.source.split('\n').count();
+            let widget = code_header(&header.language, lines, &header.source);
+            let chevron = widget.first_child().and_then(|summary| summary.first_child()).and_then(|row| row.first_child());
+            let set_open = {
+                let buffer = buffer.clone();
+                let collapsed = collapsed.clone();
+                let summary = widget.first_child();
+                move |open: bool| {
+                    let start = buffer.iter_at_mark(&body_start);
+                    let end = buffer.iter_at_mark(&body_end);
+                    let mut header_start = buffer.iter_at_mark(&header_line);
+                    header_start.set_line_offset(0);
+                    let mut header_end = header_start;
+                    header_end.forward_line();
+                    if open {
+                        buffer.remove_tag(&collapsed, &start, &end);
+                        buffer.remove_tag(&folded_below, &header_start, &header_end);
+                    } else {
+                        buffer.apply_tag(&collapsed, &start, &end);
+                        buffer.apply_tag(&folded_below, &header_start, &header_end);
+                    }
+                    if let Some(summary) = &summary {
+                        summary.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
+                        if open {
+                            summary.add_css_class("open");
+                        } else {
+                            summary.remove_css_class("open");
+                        }
+                    }
+                    // `.open` on the summary turns the caret via CSS.
+                    let _ = &chevron;
+                }
+            };
+            let open = std::rc::Rc::new(std::cell::Cell::new(lines <= 12));
+            set_open(open.get());
+            if let Some(summary) = widget.first_child().and_downcast::<gtk::Button>() {
+                let view = self.downgrade();
+                summary.connect_clicked(move |_| {
+                    open.set(!open.get());
+                    set_open(open.get());
+                    if let Some(view) = view.upgrade() {
+                        view.queue_draw();
+                    }
+                });
+            }
+            widget.set_size_request(width, -1);
+            self.add_child_at_anchor(&widget, &anchor);
+            self.imp().code.borrow_mut().push(widget);
+        }
     }
 
     pub(super) fn resize_tables(&self, width: i32) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
+        if let Some(card) = self.imp().properties.borrow().as_ref() {
+            card.set_size_request(width.max(1), -1);
+        }
+        for header in self.imp().code.borrow().iter() {
+            header.set_size_request((width - 16).max(1), -1);
+        }
+        for deck in self.imp().steps.borrow().iter() {
+            crate::step_cards::resize(deck, width);
+        }
         for table in self.imp().tables.borrow().iter() {
-            table.resize(width);
+            table.table.resize(width);
         }
         if let Some(projection) = self.imp().projection.borrow().upgrade() {
             projection.resize_tables(width);

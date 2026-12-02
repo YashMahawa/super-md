@@ -140,7 +140,7 @@ pub(super) fn cap_width(view: &gtk::TextView, scroll: &gtk::ScrolledWindow) -> g
     size_tracker.set_can_target(false);
     let weak = view.downgrade();
     size_tracker.connect_resize(move |_, width, _| {
-        if let Some(view) = weak.upgrade() {
+        if let Some(view) = weak.upgrade().filter(|view| !view.has_css_class("source-code")) {
             let percent = crate::fonts::ReadingFont::get().map_or(90.0, |font| font.width());
             set_reading_margins(&view, width, percent);
         }
@@ -153,10 +153,10 @@ pub(super) fn set_reading_margins(view: &gtk::TextView, width: i32, percent: f64
     if width <= 0 {
         return;
     }
-    let padding = (width / 15).clamp(12, 44);
-    let available = (width - padding * 2).max(100);
-    let target = (f64::from(available.min(1440)) * percent / 100.0).round() as i32;
-    let margin = ((width - target) / 2).max(padding);
+    // As the Qt reader: the page is `percent` of the pane less a 16 px gutter
+    // each side and the scrollbar, never narrower than 240 px.
+    let target = (f64::from(width - 48) * percent / 100.0).max(240.0).round() as i32;
+    let margin = ((width - target) / 2).max(8);
     if view.left_margin() != margin {
         view.set_left_margin(margin);
         view.set_right_margin(margin);
@@ -181,7 +181,11 @@ pub(super) type Close = Rc<dyn Fn()>;
 
 pub(super) enum DialogSize {
     Centered(i32),
-    Full,
+    /// Full window with no heading row; the contents bring their own.
+    Bare,
+    /// A centred pop-up sheet (width, max height) whose contents bring their
+    /// own heading, like the Qt Settings pop-up.
+    Sheet(i32, i32),
 }
 
 pub(super) fn dialog(
@@ -198,7 +202,8 @@ pub(super) fn dialog(
     stage.set_child(Some(&shade));
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
     panel.add_css_class("modal-panel");
-    let full = matches!(size, DialogSize::Full);
+    let full = matches!(size, DialogSize::Bare);
+    let bare = matches!(size, DialogSize::Bare | DialogSize::Sheet(..));
     if full {
         panel.add_css_class("full-viewer");
     } else {
@@ -216,11 +221,18 @@ pub(super) fn dialog(
     let close_button = action_button("smd-close-symbolic", "Close");
     close_button.add_css_class("icon-button");
     line.set_end_widget(Some(&close_button));
-    panel.append(&line);
+    if !bare {
+        panel.append(&line);
+    }
     panel.append(contents);
     stage.add_overlay(&panel);
     if let DialogSize::Centered(width) = size {
         panel.set_width_request(width.min((root.width() - 42).max(260)));
+    }
+    if let DialogSize::Sheet(width, height) = size {
+        panel.add_css_class("sheet");
+        panel.set_width_request(width.min((root.width() - 42).max(320)));
+        panel.set_height_request(height.min((root.height() - 120).max(320)));
     }
     let prior_focus = root
         .root()
@@ -270,7 +282,9 @@ pub(super) fn dialog(
         }
     }
     root.add_overlay(&stage);
-    close_button.grab_focus();
+    if !bare {
+        close_button.grab_focus();
+    }
     let weak = panel.downgrade();
     crate::motion::spring(
         &panel,
@@ -391,4 +405,59 @@ pub(super) fn toast(
         || {},
     );
     close
+}
+
+/// A Material menu of note actions under `anchor`, as the Qt
+/// `NoteContextMenu`: icon, label and shortcut per row.
+pub(super) fn action_menu(anchor: &gtk::Button, items: &[(&str, &str, &str, &str)]) {
+    let popover = gtk::Popover::builder()
+        .has_arrow(false)
+        .autohide(true)
+        .position(gtk::PositionType::Bottom)
+        .css_classes(["smd-menu"])
+        .build();
+    popover.set_parent(anchor);
+    popover.set_offset(0, 6);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    list.set_width_request(250);
+    for &(icon, label, shortcut, action) in items {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let image = gtk::Image::from_icon_name(icon);
+        image.set_pixel_size(20);
+        row.append(&image);
+        row.append(
+            &gtk::Label::builder()
+                .label(label)
+                .xalign(0.0)
+                .hexpand(true)
+                .build(),
+        );
+        if !shortcut.is_empty() {
+            row.append(
+                &gtk::Label::builder()
+                    .label(shortcut)
+                    .css_classes(["menu-shortcut"])
+                    .build(),
+            );
+        }
+        let button = gtk::Button::builder()
+            .child(&row)
+            .action_name(action)
+            .css_classes(["menu-row"])
+            .build();
+        button.update_property(&[gtk::accessible::Property::Label(label)]);
+        let owner = popover.downgrade();
+        button.connect_clicked(move |_| {
+            if let Some(popover) = owner.upgrade() {
+                popover.popdown();
+            }
+        });
+        list.append(&button);
+    }
+    popover.set_child(Some(&list));
+    popover.connect_closed(|popover| {
+        let popover = popover.clone();
+        glib::idle_add_local_once(move || popover.unparent());
+    });
+    popover.popup();
 }

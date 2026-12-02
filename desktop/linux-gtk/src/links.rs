@@ -3,6 +3,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 const LINK_TAG: &str = "smd-link:";
+const LINK_INDEX: &str = "smd-link-index";
 
 pub(super) enum Destination {
     External(String),
@@ -74,6 +75,9 @@ pub(super) fn tag_range(
     }
     let name = format!("{LINK_TAG}{href}");
     let table = buffer.tag_table();
+    if table.lookup(LINK_INDEX).is_none() {
+        table.add(&gtk::TextTag::new(Some(LINK_INDEX)));
+    }
     let tag = table.lookup(&name).unwrap_or_else(|| {
         let tag = gtk::TextTag::builder()
             .name(&name)
@@ -92,8 +96,23 @@ pub(super) fn tags(iter: &gtk::TextIter) -> impl Iterator<Item = gtk::TextTag> {
 }
 
 pub(super) fn iter_at(view: &gtk::TextView, x: f64, y: f64) -> Option<gtk::TextIter> {
+    if !view.is_mapped() || !(0.0..f64::from(view.width())).contains(&x)
+        || !(0.0..f64::from(view.height())).contains(&y)
+    {
+        return None;
+    }
     let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+    let (line, _) = view.line_at_y(y);
+    let (top, height) = view.line_yrange(&line);
+    if line.is_end() || !(top..top.saturating_add(height)).contains(&y) {
+        return None;
+    }
     view.iter_at_position(x, y).map(|(iter, _)| iter)
+}
+
+fn link_at_position(view: &gtk::TextView, x: f64, y: f64) -> Option<String> {
+    view.buffer().tag_table().lookup(LINK_INDEX)?;
+    href(&iter_at(view, x, y)?)
 }
 
 fn href(iter: &gtk::TextIter) -> Option<String> {
@@ -107,7 +126,7 @@ pub(super) fn connect_reader(view: &gtk::TextView) {
     let target = view.downgrade();
     motion.connect_motion(move |_, x, y| {
         if let Some(view) = target.upgrade() {
-            let link = iter_at(&view, x, y).is_some_and(|iter| tags(&iter).next().is_some());
+            let link = link_at_position(&view, x, y).is_some();
             if previous.replace(link) != link {
                 view.set_cursor_from_name(link.then_some("pointer"));
             }
@@ -131,8 +150,7 @@ pub(super) fn connect_reader(view: &gtk::TextView) {
         let next = target
             .upgrade()
             .filter(|_| count == 1)
-            .and_then(|view| iter_at(&view, x, y))
-            .and_then(|iter| href(&iter));
+            .and_then(|view| link_at_position(&view, x, y));
         start.replace(next.map(|href| (href, x, y)));
     });
     let target = view.downgrade();
@@ -143,7 +161,7 @@ pub(super) fn connect_reader(view: &gtk::TextView) {
         let Some(view) = target.upgrade() else { return };
         if (x - was_x).hypot(y - was_y) <= 6.0
             && !view.buffer().has_selection()
-            && iter_at(&view, x, y).and_then(|iter| href(&iter)).as_ref() == Some(&destination)
+            && link_at_position(&view, x, y).as_ref() == Some(&destination)
         {
             activate(&view, &destination);
             gesture.set_state(gtk::EventSequenceState::Claimed);

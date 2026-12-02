@@ -98,7 +98,9 @@ impl LiveEditor {
         }
         if enabled {
             self.marker.set_invisible(live);
-            let accent = gtk::gdk::RGBA::new(0.95, 0.74, 0.52, 1.0);
+            // A tag that merely *sets* visibility makes GTK lay out lines it
+            // covers even when a Source fold hides them; unset it there.
+            self.marker.set_property("invisible-set", live);
             for (tag, (scale, _, above, below)) in self.headings.iter().zip(decorations::HEADINGS) {
                 tag.set_scale(if live { scale } else { 1.0 });
                 tag.set_pixels_above_lines(if live {
@@ -111,12 +113,8 @@ impl LiveEditor {
                 } else {
                     0
                 });
-                tag.set_foreground_rgba((!live).then_some(&accent));
             }
-            self.callout_title.set_foreground_rgba(Some(&accent));
-            self.marker.set_foreground_rgba((!live).then_some(&accent));
-            let code_ink = gtk::gdk::RGBA::new(0.62, 0.82, 0.71, 1.0);
-            self.code.set_foreground_rgba((!live).then_some(&code_ink));
+            self.colour();
             self.refresh();
             if live {
                 self.reveal_line(self.buffer.iter_at_mark(&self.buffer.get_insert()));
@@ -140,6 +138,31 @@ impl LiveEditor {
                 self.buffer.remove_tag(tag, &start, &end);
             }
         }
+    }
+
+    /// Syntax colours. Source follows the Qt CodeMirror theme (One Dark in
+    /// dark schemes: coral headings, sage markers, muted underlined links).
+    pub(super) fn colour(&self) {
+        let live = self.live.get();
+        let (light, accent) = crate::appearance::Skin::callout_appearance();
+        let rgba = |hex: &str| gtk::gdk::RGBA::parse(hex).unwrap();
+        let (heading, marker, link, code, math, command) = if light {
+            (accent, rgba("#4f7a28"), rgba("#6a737d"), rgba("#2f6f5e"), rgba("#7a3e9d"), rgba("#1f6f8b"))
+        } else {
+            (rgba("#e06c75"), rgba("#98c379"), rgba("#7d8799"), rgba("#98c379"), rgba("#c678dd"), rgba("#56b6c2"))
+        };
+        for tag in &self.headings {
+            tag.set_foreground_rgba((!live).then_some(&heading));
+        }
+        self.callout_title.set_foreground_rgba(Some(&accent));
+        self.marker.set_foreground_rgba((!live).then_some(&marker));
+        self.code.set_foreground_rgba((!live).then_some(&code));
+        self.math.set_foreground_rgba(Some(&if live { rgba("#d7b3f2") } else { math }));
+        self.math_command.set_foreground_rgba(Some(&if live { rgba("#8ed6e6") } else { command }));
+        self.link.set_foreground_rgba(Some(&if live { rgba("#9ad8d0") } else { link }));
+        self.link.set_underline(if live { pango::Underline::None } else { pango::Underline::Single });
+        self.quote.set_left_margin(if live { 24 } else { 0 });
+        self.quote.set_right_margin(if live { 24 } else { 0 });
     }
 
     fn tags(&self) -> impl Iterator<Item = (LiveStyle, &gtk::TextTag)> {
@@ -237,9 +260,9 @@ impl LiveEditor {
                     .map(|band| {
                         let (range, kind) = match band {
                             LiveDecoration::Rule(range) => (range, Kind::Rule),
-                            LiveDecoration::HeadingRule(range) => (range, Kind::HeadingRule),
+                            LiveDecoration::HeadingRule(range) => (range, Kind::HeadingRule(-1.0)),
                             LiveDecoration::Callout(range, kind) => {
-                                (range, Kind::Callout(decorations::callout_color(&kind)))
+                                (range, Kind::Callout(decorations::callout_color(&kind), 2.0, 2.0, None))
                             }
                         };
                         Decoration {

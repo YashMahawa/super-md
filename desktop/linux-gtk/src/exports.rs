@@ -1,6 +1,6 @@
 use crate::{bundle, chrome, engine_path, DocumentWindow};
 use gtk::prelude::*;
-use gtk::{gio, pango};
+use gtk::{gio, glib};
 use std::cell::Cell;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -45,31 +45,24 @@ impl Output {
 }
 
 struct PdfControls {
-    paper: gtk::DropDown,
-    font: gtk::FontDialogButton,
-    margin: gtk::Scale,
-    text: gtk::Scale,
-    line: gtk::Scale,
-    paragraph: gtk::Scale,
+    paper: crate::choice::ChoiceField,
+    font: crate::choice::FontField,
+    margin: crate::slider::Slider,
+    text: crate::slider::Slider,
+    line: crate::slider::Slider,
+    paragraph: crate::slider::Slider,
     page_numbers: gtk::Switch,
     themed: gtk::Switch,
 }
 
 impl PdfControls {
     fn new(form: &gtk::Box, options: &serde_json::Value) -> Self {
-        let paper = gtk::DropDown::from_strings(&PAPER.map(|(name, _)| name));
+        let paper = crate::choice::ChoiceField::from_strings(&PAPER.map(|(name, _)| name));
         let code = options["pageSize"].as_str().unwrap_or("a4");
         paper.set_selected(PAPER.iter().position(|(_, key)| *key == code).unwrap_or(1) as u32);
-        add_field(form, "Page size", &paper);
-        let picker = gtk::FontDialog::builder().title("Document font").build();
-        let font = gtk::FontDialogButton::new(Some(picker));
-        font.set_level(gtk::FontLevel::Family);
-        font.set_use_size(false);
-        let family = options["fontFamily"].as_str().unwrap_or("Manrope");
-        let mut description = pango::FontDescription::new();
-        description.set_family(family);
-        font.set_font_desc(&description);
-        add_field(form, "Document font", &font);
+        add_field(form, "Page size", paper.widget());
+        let font = crate::choice::FontField::new(options["fontFamily"].as_str().unwrap_or("Manrope"));
+        add_field(form, "Document font", font.widget());
         let margin = slider(
             form,
             "Margins (mm)",
@@ -119,7 +112,7 @@ impl PdfControls {
     }
 
     fn options(&self) -> serde_json::Value {
-        let font = self.font.font_desc().and_then(|font| font.family());
+        let font = Some(self.font.family()).filter(|family| !family.is_empty());
         serde_json::json!({
             "pageSize": PAPER[self.paper.selected().min(PAPER.len() as u32 - 1) as usize].1,
             "fontFamily": font.as_deref().unwrap_or("Manrope"),
@@ -152,15 +145,13 @@ fn slider(
     range: (f64, f64, f64),
     value: f64,
     digits: i32,
-) -> gtk::Scale {
-    let control = gtk::Scale::with_range(gtk::Orientation::Horizontal, range.0, range.1, range.2);
-    control.add_css_class("expressive-slider");
-    control.set_width_request(305);
-    control.set_draw_value(true);
-    control.set_value_pos(gtk::PositionType::Right);
-    control.set_digits(digits);
+) -> crate::slider::Slider {
+    let control = crate::slider::Slider::with_range(range.0, range.1, range.2);
     control.set_value(value);
-    add_field(form, label, &control);
+    control.update_property(&[gtk::accessible::Property::Label(label)]);
+    let row = control.labelled(digits.max(0) as usize, "");
+    row.set_width_request(305);
+    add_field(form, label, &row);
     control
 }
 
@@ -187,6 +178,12 @@ fn save_options(options: &serde_json::Value) -> std::io::Result<()> {
 
 impl DocumentWindow {
     pub(super) fn choose_export(self: &Rc<Self>) {
+        self.choose_export_as(false);
+    }
+
+    /// The export dialog; `sharing` matches Qt's "Share note": a portable
+    /// single-file copy by default.
+    pub(super) fn choose_export_as(self: &Rc<Self>, sharing: bool) {
         if self.exporting.get() || self.export_dialog_open.get() {
             return;
         }
@@ -205,8 +202,14 @@ impl DocumentWindow {
             .build();
         let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
         body.add_css_class("appearance-content");
-        let format = gtk::DropDown::from_strings(&Output::OPTIONS.map(|(name, _)| name));
-        add_field(&body, "Format", &format);
+        let format = crate::choice::ChoiceField::from_strings(&Output::OPTIONS.map(|(name, _)| name));
+        add_field(&body, "Format", format.widget());
+        if sharing {
+            glib::idle_add_local_once({
+                let format = format.clone();
+                move || format.set_selected(1)
+            });
+        }
         let description = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
@@ -230,7 +233,7 @@ impl DocumentWindow {
                 pdf.set_visible(hint.is_empty());
             }
         });
-        let next = gtk::Button::with_label("Choose destination");
+        let next = gtk::Button::with_label(if sharing { "Prepare share copy" } else { "Choose destination" });
         next.add_css_class("pill");
         next.add_css_class("suggested-action");
         body.append(&next);
@@ -238,7 +241,7 @@ impl DocumentWindow {
         self.export_dialog_open.set(true);
         let closed = chrome::dialog(
             &host.root,
-            "Export note",
+            if sharing { "Share note" } else { "Export note" },
             &body,
             chrome::DialogSize::Centered(625),
             move || {

@@ -1,5 +1,5 @@
 use gtk::prelude::*;
-use gtk::{gio, glib, pango};
+use gtk::{gio, glib};
 use std::cell::{OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
@@ -36,6 +36,27 @@ struct Font {
     width: f64,
     line_height: f64,
     touchpad: f64,
+    center_lock: bool,
+    latex_autofix: bool,
+}
+
+/// Source mode's monospace size relative to the reading size (Qt's editor).
+pub(super) const SOURCE_SCALE: f64 = 0.8;
+
+pub(super) fn settings_path() -> PathBuf {
+    glib::user_config_dir().join("super-md/native-gtk.ini")
+}
+
+/// Change a few keys in the GTK settings file, keeping everything else.
+pub(super) fn update_settings(change: impl FnOnce(&glib::KeyFile)) {
+    let path = settings_path();
+    let file = glib::KeyFile::new();
+    let _ = file.load_from_file(&path, glib::KeyFileFlags::KEEP_COMMENTS);
+    change(&file);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = file.save_to_file(&path);
 }
 
 pub(super) struct ReadingFont {
@@ -52,7 +73,7 @@ impl ReadingFont {
     }
 
     fn install(display: &gtk::gdk::Display) -> Rc<Self> {
-        let path = glib::user_config_dir().join("super-md/native-gtk.ini");
+        let path = settings_path();
         let file = glib::KeyFile::new();
         let _ = file.load_from_file(&path, glib::KeyFileFlags::NONE);
         let number = |key, allowed: std::ops::RangeInclusive<f64>, default| {
@@ -71,6 +92,8 @@ impl ReadingFont {
             width: number("WidthPercent", 50.0..=150.0, 90.0),
             line_height: number("LineHeight", 1.15..=2.2, DEFAULT_LEADING),
             touchpad: number("TouchpadScrollSpeed", 50.0..=200.0, 125.0),
+            center_lock: file.boolean("Reading", "CenterLock").unwrap_or(true),
+            latex_autofix: file.boolean("Reading", "LatexAutofix").unwrap_or(true),
         };
         let fonts = Rc::new(Self {
             current: RefCell::new(current),
@@ -85,6 +108,30 @@ impl ReadingFont {
         );
         fonts.apply(false);
         fonts
+    }
+
+    /// Repair ChatGPT-style LaTeX and Markdown when pasting (Qt's
+    /// "latexAutofix").
+    pub(super) fn latex_autofix(&self) -> bool {
+        self.current.borrow().latex_autofix
+    }
+
+    pub(super) fn set_latex_autofix(&self, on: bool) {
+        self.current.borrow_mut().latex_autofix = on;
+        let _ = self.persist();
+    }
+
+    pub(super) fn center_lock(&self) -> bool {
+        self.current.borrow().center_lock
+    }
+
+    pub(super) fn set_center_lock(&self, locked: bool) {
+        self.current.borrow_mut().center_lock = locked;
+        let _ = self.persist();
+    }
+
+    pub(super) fn family(&self) -> Option<String> {
+        self.current.borrow().family.clone()
     }
 
     pub(super) fn size(&self) -> f64 {
@@ -124,8 +171,10 @@ impl ReadingFont {
                 format!("font-family: \"{DEFAULT_FAMILY}\", \"Noto Sans\", sans-serif;")
             });
         self.provider.load_from_data(&format!(
-            "textview.document-read, textview.document-live, .table-cell {{ {family} font-size: {}px; }}",
+            "textview.document-read, textview.document-live, .table-cell {{ {family} font-size: {}px; }}\
+             textview.document-source.source-code {{ font-family: \"JetBrains Mono\", \"JetBrainsMono Nerd Font Mono\", \"Noto Sans Mono\", monospace; font-size: {:.1}px; }}",
             font.size,
+            font.size * SOURCE_SCALE,
         ));
         drop(font);
         self.observers.borrow_mut().retain(|watcher| {
@@ -140,6 +189,8 @@ impl ReadingFont {
 
     fn persist(&self) -> Result<(), String> {
         let file = glib::KeyFile::new();
+        // Keep keys other parts own (zoom, the one-time Qt import marker).
+        let _ = file.load_from_file(&self.path, glib::KeyFileFlags::KEEP_COMMENTS);
         let font = self.current.borrow();
         file.set_string(
             "Reading",
@@ -150,6 +201,8 @@ impl ReadingFont {
         file.set_double("Reading", "WidthPercent", font.width);
         file.set_double("Reading", "LineHeight", font.line_height);
         file.set_double("Reading", "TouchpadScrollSpeed", font.touchpad);
+        file.set_boolean("Reading", "CenterLock", font.center_lock);
+        file.set_boolean("Reading", "LatexAutofix", font.latex_autofix);
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
@@ -168,21 +221,17 @@ impl ReadingFont {
     pub(super) fn present(self: &Rc<Self>, root: &gtk::Overlay, notify: impl Fn(&str) + 'static) {
         let notify: Rc<dyn Fn(&str)> = Rc::new(notify);
         let current = self.current.borrow().clone();
-        let family_dialog = gtk::FontDialog::builder()
-            .title("Choose a reading font")
-            .build();
-        let family = gtk::FontDialogButton::new(Some(family_dialog));
-        family.set_level(gtk::FontLevel::Family);
-        family.set_use_size(false);
-        let mut description = pango::FontDescription::new();
-        description.set_family(current.family.as_deref().unwrap_or(DEFAULT_FAMILY));
-        family.set_font_desc(&description);
+        let family = crate::choice::FontField::new(current.family.as_deref().unwrap_or(DEFAULT_FAMILY));
         let reset = gtk::Button::with_label("Use default font");
         reset.add_css_class("pill");
         reset.set_halign(gtk::Align::Start);
-        reset.set_margin_top(10);
-        let layout = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        let font_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let reading = crate::settings::section();
+        reading.append(&crate::settings::heading("Reading"));
+        reading.append(&crate::settings::note(
+            "Read and Live use these. Width adapts to this window and fullscreen, without a fixed pixel limit.",
+        ));
+        let layout = crate::settings::card();
+        let font_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
         font_row.add_css_class("appearance-row");
         font_row.append(
             &gtk::Label::builder()
@@ -191,36 +240,16 @@ impl ReadingFont {
                 .xalign(0.0)
                 .build(),
         );
-        font_row.append(&family);
+        font_row.append(family.widget());
         layout.append(&font_row);
-        self.setting_slider(
-            &layout,
-            "Text size",
-            (6.0, 38.0, 1.0),
-            current.size,
-            |font, value| {
-                font.size = value;
-            },
-            true,
-        );
-        self.setting_slider(
-            &layout,
-            "Reading width",
-            (50.0, 150.0, 1.0),
-            current.width,
-            |font, value| {
-                font.width = value;
-            },
-            false,
-        );
+        self.setting_slider(&layout, "Text size", (6.0, 38.0, 1.0), current.size, |font, value| font.size = value, true);
+        self.setting_slider(&layout, "Reading width", (50.0, 150.0, 1.0), current.width, |font, value| font.width = value, false);
         self.setting_slider(
             &layout,
             "Vertical spacing",
             (1.15, 2.2, 0.05),
             current.line_height,
-            |font, value| {
-                font.line_height = value;
-            },
+            |font, value| font.line_height = value,
             false,
         );
         self.setting_slider(
@@ -228,65 +257,58 @@ impl ReadingFont {
             "Touchpad scroll speed",
             (50.0, 200.0, 5.0),
             current.touchpad,
-            |font, value| {
-                font.touchpad = value;
-            },
+            |font, value| font.touchpad = value,
             false,
         );
-        layout.append(&reset);
+        reading.append(&layout);
+        reading.append(&reset);
         let draft = self.clone();
-        family.connect_font_desc_notify(move |button| {
-            let name = button
-                .font_desc()
-                .and_then(|desc| desc.family())
-                .map(|name| name.to_string());
-            draft.current.borrow_mut().family = name;
+        family.connect_chosen(move |name| {
+            draft.current.borrow_mut().family = Some(name.to_owned());
             draft.apply(false);
         });
         let draft = self.clone();
         reset.connect_clicked(move |_| {
-            family.set_font_desc(&pango::FontDescription::from_string(DEFAULT_FAMILY));
+            family.show(DEFAULT_FAMILY);
             draft.current.borrow_mut().family = None;
             draft.apply(false);
         });
-        let saved = self.clone();
-        let pages = gtk::Stack::new();
-        pages.set_vhomogeneous(false);
-        pages.set_transition_type(gtk::StackTransitionType::Crossfade);
-        pages.add_named(
-            &crate::appearance::Skin::controls(root, notify.clone()),
-            Some("appearance"),
-        );
-        pages.add_named(&layout, Some("reading"));
-        let sections = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        sections.add_css_class("mode-switcher");
-        sections.set_halign(gtk::Align::Start);
-        let mut group: Option<gtk::ToggleButton> = None;
-        for (page, label) in [("appearance", "Appearance"), ("reading", "Reading")] {
-            let button = gtk::ToggleButton::with_label(label);
-            button.set_group(group.as_ref());
-            if group.is_none() {
-                group = Some(button.clone());
-            }
-            button.set_active(page == "reading");
-            let stack = pages.clone();
-            button.connect_toggled(move |button| {
-                if button.is_active() {
-                    stack.set_visible_child_name(page);
-                }
-            });
-            sections.append(&button);
+        let writing = crate::settings::section();
+        writing.append(&crate::settings::heading("Writing assistance"));
+        let assistance = crate::settings::card();
+        let owner = self.clone();
+        assistance.append(&crate::settings::switch_row(
+            "LaTeX autofix on paste",
+            Some("Repairs validated LaTeX and escaped Markdown in pasted text (ChatGPT-style \\( \\) and \\[ \\] delimiters) in Source, Split and Live. Code, links and currency are protected; Undo restores the paste."),
+            current.latex_autofix,
+            move |on| owner.set_latex_autofix(on),
+        ));
+        let (spell, grammar) = crate::spell::settings();
+        for (title, description, key, active) in [
+            ("Spell check", "Offline spelling in English, French and Spanish. Set the note’s lang property to en, fr or es to override the system language.", "SpellCheck", spell),
+            ("Grammar check", "Repeated words and a/an checks in English.", "GrammarCheck", grammar),
+        ] {
+            assistance.append(&crate::settings::switch_row(title, Some(description), active, move |on| {
+                update_settings(|file| file.set_boolean("Writing", key, on));
+                crate::spell::settings_changed();
+            }));
         }
-        pages.set_visible_child_name("reading");
-        let settings = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        settings.add_css_class("appearance-content");
-        settings.append(&sections);
-        settings.append(&pages);
-        crate::chrome::dialog(
+        writing.append(&assistance);
+        writing.append(&crate::settings::note(
+            "Review LaTeX repairs (the bug button in the toolbar) lists every suggested fix in the open note before anything changes.",
+        ));
+        let appearance = crate::settings::section();
+        appearance.append(&crate::appearance::Skin::controls(root, notify.clone()));
+        let saved = self.clone();
+        crate::settings::present(
             root,
-            "Settings",
-            &settings,
-            crate::chrome::DialogSize::Centered(495),
+            vec![
+                ("appearance", "Appearance", appearance.upcast()),
+                ("reading", "Reading", reading.upcast()),
+                ("writing", "Writing", writing.upcast()),
+                ("agents", "AI agents", crate::agent_bridge::settings_page(notify.clone())),
+            ],
+            "appearance",
             move || {
                 if let Err(error) = saved.persist() {
                     notify(&format!("Could not save reading appearance. {error}"));
@@ -306,14 +328,27 @@ impl ReadingFont {
     ) {
         let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
         row.add_css_class("appearance-row");
-        row.append(&gtk::Label::builder().label(label).xalign(0.0).build());
-        let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, range.0, range.1, range.2);
-        scale.add_css_class("expressive-slider");
-        scale.set_draw_value(true);
-        scale.set_value_pos(gtk::PositionType::Right);
-        scale.set_digits(if range.2 < 1.0 { 2 } else { 0 });
+        let caption = gtk::Label::builder().xalign(0.0).build();
+        row.append(&caption);
+        let scale = crate::slider::Slider::with_range(range.0, range.1, range.2);
         scale.update_property(&[gtk::accessible::Property::Label(label)]);
         scale.set_value(initial);
+        let suffix = match label {
+            "Text size" => " px",
+            "Reading width" | "Touchpad scroll speed" => "%",
+            _ => "",
+        };
+        let digits = if range.2 < 1.0 { 2 } else { 0 };
+        let name = label.to_owned();
+        let show = move |value: f64| format!("{name}: {value:.digits$}{suffix}");
+        caption.set_text(&show(initial));
+        let target = caption.downgrade();
+        scale.connect_value_changed(move |scale| {
+            if let Some(caption) = target.upgrade() {
+                caption.set_text(&show(scale.value()));
+            }
+        });
+        scale.set_hexpand(true);
         row.append(&scale);
         layout.append(&row);
         let settings = self.clone();

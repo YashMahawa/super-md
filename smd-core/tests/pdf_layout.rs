@@ -147,8 +147,8 @@ fn headings_and_lists_keep_breathing_room_in_typeset_output() {
     let markdown="# Topic\n\nShort intro.\n\n- First item\n- Second item\n\n## Detail\n\nAnother paragraph.";
     let generated=source(markdown,&PdfOptions::default(),&HashMap::new()).unwrap();
     assert!(generated.contains("#show heading: set block(above: 1.6em, below: .85em)"));
-    assert!(generated.contains("#set list(spacing: .42em, indent: 1.25em, body-indent: .38em)"));
-    assert!(generated.contains("#set enum(spacing: .42em, indent: 1.25em, body-indent: .38em)"));
+    assert!(generated.contains("#set list(spacing: auto, indent: 1.25em, body-indent: .5em)"));
+    assert!(generated.contains("#set enum(spacing: auto, indent: 1.25em, body-indent: .5em)"));
     assert!(export(markdown,&PdfOptions::default(),&HashMap::new()).unwrap().starts_with(b"%PDF-"));
 }
 

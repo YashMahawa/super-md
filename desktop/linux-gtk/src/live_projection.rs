@@ -740,11 +740,18 @@ impl Projection {
                             } else {
                                 (width.min(260.0), 150.0)
                             };
+                            if let Some(tree) = media.source.vector_tree(media.look) {
+                                // Vector diagrams: fit the box, drawn as GSK paths.
+                                let size = tree.size();
+                                let fit = (width / f64::from(size.width())).min(height / f64::from(size.height()));
+                                let logical = (f64::from(size.width()) * fit, f64::from(size.height()) * fit);
+                                return Some((LiveRender::Vector(tree, logical), media));
+                            }
                             let texture = media.source.themed(width, height, budget, media.look)?;
                             budget = budget.saturating_sub(
                                 texture.width() as u32 * texture.height() as u32 * 4,
                             );
-                            Some((texture, media))
+                            Some((LiveRender::Raster(texture), media))
                         });
                         (element, result)
                     })
@@ -756,8 +763,13 @@ impl Projection {
                 if editor.active.get() && editor.palette_version.get() == version {
                     let mut cached = editor.cached.borrow_mut();
                     for (element, media) in output.unwrap_or_default() {
-                        let visual = media.map(|(texture, media)| Visual {
-                            glyph: FormulaTexture::picture(texture),
+                        let visual = media.map(|(rendered, media)| Visual {
+                            glyph: match rendered {
+                                LiveRender::Raster(texture) => FormulaTexture::picture(texture),
+                                LiveRender::Vector(tree, (width, height)) => FormulaTexture::vector(
+                                    crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height),
+                                ),
+                            },
                             rise: 0,
                             media: Some(media),
                         });
@@ -779,8 +791,7 @@ impl Projection {
         let Some(view) = self.view.upgrade().filter(|_| self.active.get()) else {
             return false;
         };
-        let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
-        let Some((iter, _)) = view.iter_at_position(x, y) else {
+        let Some(iter) = crate::links::iter_at(&view, x, y) else {
             return false;
         };
         let Some(target) = iter.paintable() else {
@@ -1091,4 +1102,9 @@ mod tests {
         projected.toggle(false, 18.0);
         assert_eq!(view.buffer(), source);
     }
+}
+
+enum LiveRender {
+    Raster(gtk::gdk::Texture),
+    Vector(resvg::usvg::Tree, (f64, f64)),
 }

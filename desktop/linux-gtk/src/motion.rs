@@ -41,3 +41,8 @@ pub(super) fn spring(
         glib::ControlFlow::Continue
     }))
 }
+
+pub(super) fn enabled(_widget: &gtk::Widget) -> bool {
+    gtk::Settings::default()
+        .is_some_and(|settings| settings.property::<bool>("gtk-enable-animations"))
+}

@@ -8,7 +8,10 @@
 @define-color smd_on_accent #38220f;
 
 .supermd-window {
-  background: @smd_background;
+  font-size: 16px;
+  /* Just below opaque: GTK then declares no opaque region, so compositors
+     such as Hyprland blur the wallpaper behind the window like the Qt build. */
+  background: alpha(@smd_background, 0.99);
   color: @smd_text;
   font-family: "Noto Sans", sans-serif;
 }
@@ -39,10 +42,11 @@
 
 .window-header {
   background: @smd_background;
-  padding: 5px 12px;
+  /* Room from the window corners, like the Qt header. */
+  padding: 14px 14px 8px 14px;
 }
 
-.window-caption { font-size: 14px; font-weight: 600; }
+.window-caption { font-size: 16px; font-weight: 600; }
 .window-header button, button.icon-button {
   border-radius: 100px;
   min-width: 40px;
@@ -53,7 +57,7 @@
 .supermd-window button.header-action:hover { background: @smd_surface_high; }
 .supermd-window button.header-action:checked { background: @smd_accent; }
 .window-header button image, button.icon-button image { -gtk-icon-size: 22px; }
-.supermd-window .window-header .labeled-action { padding: 0 13px; font-size: 14px; }
+.supermd-window .window-header .labeled-action { padding: 0 13px; font-size: 16px; }
 .window-header button {
   transition: background-color 140ms ease-out, border-radius 150ms ease-out;
 }
@@ -66,7 +70,7 @@
   border-radius: 20px;
   min-height: 35px;
 }
-.supermd-window .tab-select { padding: 0 14px; font-size: 14px; }
+.supermd-window .tab-select { padding: 0 14px; font-size: 16px; }
 .supermd-window .tab-close { min-width: 30px; padding: 0; }
 .tab-close image { -gtk-icon-size: 16px; }
 .supermd-window .note-tab button:hover, .supermd-window .tab-add:hover { background: @smd_line; }
@@ -80,6 +84,7 @@
 .supermd-window .tab-menu button:focus-visible { outline-color: @smd_accent; }
 .supermd-window entry:focus-within { outline-color: @smd_accent; }
 .native-table { background: @smd_line; padding: 1px; }
+.native-table-scroll.table-match { outline: 2px solid @smd_accent; }
 .live-table .table-edit {
   opacity: 0;
   min-width: 32px;
@@ -91,15 +96,80 @@
 .table-cell.table-header { background: @smd_surface_high; font-weight: 650; }
 .table-content, .table-content text { background: transparent; color: @smd_text; }
 .supermd-window switch {
-  border: 1px solid @smd_line;
+  /* Material 3 switch: 52x32 track, 16px handle growing to 24px when on. */
+  min-width: 52px;
+  min-height: 32px;
+  padding: 0;
+  border: 2px solid @smd_secondary;
   border-radius: 100px;
-  background: @smd_line;
+  background: @smd_surface_high;
   box-shadow: none;
-  transition: background-color 150ms ease-out;
+  transition: background-color 160ms ease-out, border-color 160ms ease-out;
 }
 .supermd-window switch:checked { background: @smd_accent; border-color: @smd_accent; }
-.supermd-window switch slider { background: @smd_secondary; box-shadow: none; }
-.supermd-window switch:checked slider { background: @smd_on_accent; }
+.supermd-window switch slider {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 6px;
+  border-radius: 100px;
+  background: @smd_secondary;
+  box-shadow: none;
+  transition: all 160ms cubic-bezier(.2, 0, 0, 1);
+}
+.supermd-window switch:checked slider { min-width: 24px; min-height: 24px; margin: 2px; background: @smd_on_accent; }
+.supermd-window switch:hover slider { background: @smd_text; }
+.supermd-window switch:checked:hover slider { background: @smd_primary_container; }
+.supermd-window switch image { color: transparent; }
+
+/* Pick-lists (`choice.rs`), as the Qt ChoiceField/FontField. */
+.supermd-window button.choice-field {
+  min-height: 48px;
+  min-width: 200px;
+  padding: 0 12px 0 16px;
+  border-radius: 18px;
+  background: @smd_surface_high;
+  color: @smd_text;
+  font-size: 16px;
+  font-weight: 500;
+  transition: border-radius 160ms ease-out, background-color 140ms ease-out;
+}
+.supermd-window button.choice-field.open { border-radius: 14px; background: shade(@smd_surface_high, 1.15); }
+.choice-caret { transition: -gtk-icon-transform 160ms ease-out; }
+.choice-field.open .choice-caret { -gtk-icon-transform: rotate(180deg); }
+popover.smd-menu { background: transparent; box-shadow: none; padding: 0; }
+popover.smd-menu > contents {
+  padding: 8px;
+  border-radius: 24px;
+  background: @smd_surface;
+  border: 1px solid @smd_line;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .38);
+  color: @smd_text;
+}
+popover.smd-menu scrollbar { background: transparent; border: none; }
+popover.smd-menu button.menu-row {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: transparent;
+  color: @smd_text;
+  font-size: 16px;
+  font-weight: 500;
+}
+popover.smd-menu button.menu-row:hover, popover.smd-menu button.menu-row:focus-visible { background: @smd_surface_high; }
+popover.smd-menu button.menu-row.chosen { background: @smd_primary_container; color: @smd_on_primary_container; }
+popover.smd-menu entry.menu-search {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: none;
+  background: @smd_surface_high;
+  color: @smd_text;
+  box-shadow: none;
+  outline: none;
+}
+popover.smd-menu entry.menu-search:focus-within { box-shadow: inset 0 0 0 2px @smd_accent; }
+.code-chevron { -gtk-icon-transform: rotate(-90deg); transition: -gtk-icon-transform 160ms ease-out; }
+.code-summary.open .code-chevron { -gtk-icon-transform: none; }
 
 .document-modes {
   padding: 10px 12px;
@@ -165,28 +235,26 @@
 }
 .full-viewer .modal-heading label { font-size: 16px; }
 .diagram-canvas { background: @smd_background; }
-.diagram-controls {
-  padding: 10px 24px;
-  background: @smd_surface;
+/* Image/diagram viewer, as the Qt reader's `.image-viewer`. */
+.diagram-viewer { background: mix(@smd_surface, @smd_background, .04); }
+.viewer-bar {
+  padding: 16px 24px;
+  background: mix(@smd_background, @smd_surface, .55);
   font-size: 16px;
 }
-.diagram-controls button { border-radius: 100px; min-width: 38px; min-height: 38px; }
-.diagram-controls button:hover { background: @smd_line; }
-.diagram-zoom { margin: 0 7px; }
-.expressive-slider { min-height: 40px; }
-.expressive-slider trough, .expressive-slider highlight { min-height: 16px; border-radius: 8px; }
-.expressive-slider trough { background: @smd_line; border: none; }
-.expressive-slider highlight, .expressive-slider slider { background: @smd_accent; border: none; }
-.expressive-slider slider {
-  margin: 0;
-  min-width: 6px;
-  min-height: 31px;
-  border-radius: 3px;
-  box-shadow: 0 0 0 3px @smd_surface;
-  transition: min-height 140ms ease-out;
+.viewer-title { font-size: 16px; font-weight: 700; }
+.viewer-zoom { font-feature-settings: "tnum"; min-width: 44px; }
+.supermd-window .viewer-bar button.pill {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 24px;
+  background: @smd_surface_high;
+  color: @smd_text;
+  font-weight: 600;
 }
-.expressive-slider:active slider { min-height: 36px; }
-.appearance-row .expressive-slider slider { box-shadow: 0 0 0 3px @smd_surface_high; }
+.supermd-window .viewer-bar button.pill:hover { background: shade(@smd_surface_high, 1.22); }
+expressive-slider { min-height: 44px; }
+.expressive-slider-value { color: @smd_secondary; font-weight: 600; font-feature-settings: "tnum"; }
 .content-zoom-slider { margin: 0 4px; }
 .content-zoom-percent {
   min-height: 36px;
@@ -197,7 +265,7 @@
   box-shadow: none;
   background: @smd_surface_high;
   color: @smd_text;
-  font-size: 14px;
+  font-size: 16px;
 }
 .content-zoom-percent:focus-within { border-color: @smd_accent; }
 .workspace-search { padding: 0 18px 18px; }
@@ -209,7 +277,7 @@
   background: @smd_background;
   color: @smd_text;
 }
-.workspace-search-status { color: @smd_secondary; font-size: 14px; }
+.workspace-search-status { color: @smd_secondary; font-size: 16px; }
 .workspace-search-results {
   background: @smd_background;
   color: @smd_text;
@@ -255,14 +323,17 @@
 .workspace-drawer .workspace-browser { padding: 6px 0; border: none; }
 .workspace-drawer .workspace-title { margin: 4px 5px 2px; font-size: 19px; font-weight: 660; }
 .recent-notes { border-top: 1px solid @smd_line; padding-top: 10px; }
-.recent-title { margin-left: 6px; color: @smd_text; font-size: 14px; font-weight: 660; }
+.launcher-choices .recent-notes { border-top: none; padding: 10px 8px 8px; border-radius: 24px; background: @smd_surface; }
+.welcome-title { font-size: 32px; font-weight: 650; }
+.welcome-lead { font-size: 17px; opacity: .8; }
+.recent-title { margin-left: 6px; color: @smd_text; font-size: 16px; font-weight: 660; }
 .recent-list, .recent-list row { background: transparent; color: @smd_text; }
 .supermd-window .recent-row button {
   min-height: 36px;
   border-radius: 12px;
   padding: 0 8px;
   background: transparent;
-  font-size: 14px;
+  font-size: 16px;
 }
 .supermd-window .recent-row button:hover { background: @smd_surface_high; }
 .supermd-window .recent-row button:active { background: @smd_line; color: @smd_text; }
@@ -275,7 +346,7 @@
 .outline-list row { border-radius: 14px; }
 .outline-list row:hover { background: @smd_surface_high; }
 .outline-list row:selected { background: @smd_line; }
-.outline-entry { min-height: 33px; color: @smd_text; font-size: 14px; padding-right: 8px; }
+.outline-entry { min-height: 33px; color: @smd_text; font-size: 16px; padding-right: 8px; }
 .workspace-browser entry, .find-bar entry { padding: 6px 10px; }
 .workspace-browser entry image, .find-bar entry image { -gtk-icon-size: 20px; }
 .find-bar {
@@ -298,3 +369,339 @@
 .workspace-list row:hover { background: @smd_surface_high; }
 .workspace-list row:selected { background: @smd_line; color: @smd_text; }
 .workspace-item { min-height: 39px; padding: 0 8px; font-size: 15px; }
+
+/* Document properties card: src/styles.css `.document-properties`. */
+.document-properties {
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: @smd_surface;
+  border: 1px solid @smd_line;
+  font-family: "Manrope", "Noto Sans", sans-serif;
+  font-size: 15.5px;
+}
+.document-properties-heading.with-rows {
+  padding-bottom: 10px;
+  border-bottom: 1px solid alpha(@smd_line, 0.65);
+}
+.document-properties-title { font-size: 1.18em; font-weight: 750; color: @smd_text; }
+.document-properties-subtitle { font-size: 0.95em; color: @smd_secondary; }
+.document-property-label { color: @smd_secondary; font-size: 0.82em; font-weight: 650; letter-spacing: 0.03em; }
+.document-property-value { color: @smd_text; }
+.document-property-badges flowboxchild { padding: 0; min-height: 0; background: none; }
+.document-property-badge {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.86em;
+  font-weight: 600;
+  background: @smd_primary_container;
+  color: @smd_on_primary_container;
+}
+.document-property-badge--subtle { background: @smd_surface_high; color: @smd_secondary; font-weight: 500; }
+
+/* Code disclosure summary and copy button: src/styles.css `.code-disclosure`. */
+.code-header { min-height: 44px; }
+.code-header button.code-summary {
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: none;
+  box-shadow: none;
+  color: @smd_accent;
+  font-size: 15px;
+  font-weight: 650;
+}
+.code-header button.code-summary:hover { background: alpha(@smd_accent, 0.06); }
+.code-header button.code-summary image { -gtk-icon-size: 14px; }
+.code-header .code-language { letter-spacing: 0.02em; }
+.code-header .code-lines { color: @smd_secondary; font-weight: 500; }
+.code-header button.code-copy {
+  min-height: 20px;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: alpha(@smd_accent, 0.14);
+  color: @smd_text;
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: none;
+  transition: border-radius 180ms cubic-bezier(0.2, 0, 0, 1), background-color 180ms ease;
+}
+.code-header button.code-copy:hover { background: alpha(@smd_accent, 0.24); }
+.code-header button.code-copy:active { border-radius: 10px; }
+
+/* Expressive scrollbars like the Qt `ExpressiveScrollBar`: a rounded muted
+   thumb that turns primary under the pointer, on a hover-only track. */
+.supermd-window scrollbar { background: transparent; border: none; }
+.supermd-window scrollbar trough { background: transparent; border-radius: 100px; margin: 3px; transition: background-color 140ms ease-out; }
+.supermd-window scrollbar:hover trough { background: alpha(@smd_surface_high, .6); }
+.supermd-window scrollbar slider {
+  min-width: 6px;
+  min-height: 6px;
+  border: none;
+  border-radius: 100px;
+  background: alpha(@smd_secondary, .45);
+  transition: background-color 140ms ease-out, min-width 140ms ease-out, min-height 140ms ease-out;
+}
+.supermd-window scrollbar.vertical:hover slider { min-width: 10px; }
+.supermd-window scrollbar.horizontal:hover slider { min-height: 10px; }
+.supermd-window scrollbar:hover slider { background: alpha(@smd_accent, .8); }
+.supermd-window scrollbar slider:active { background: @smd_accent; }
+.supermd-window scrollbar button { min-width: 0; min-height: 0; padding: 0; background: none; }
+tooltip {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: alpha(@smd_surface_high, .97);
+  color: @smd_text;
+  border: 1px solid @smd_line;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .3);
+}
+tooltip label { font-size: 15px; }
+popover.smd-menu .menu-shortcut { color: @smd_secondary; font-size: 15px; }
+
+/* Review LaTeX repairs (Qt `.math-repair-panel`). */
+.repair-panel { padding: 4px 22px 20px; }
+.repair-count, .repair-line { color: @smd_secondary; font-size: 15px; }
+.repair-intro { color: @smd_text; font-size: 16px; }
+.repair-item {
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: @smd_surface_high;
+}
+.repair-reason { font-weight: 700; font-size: 16px; }
+.repair-code {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: mix(@smd_background, @smd_surface, .5);
+  font-family: "JetBrains Mono", "Noto Sans Mono", monospace;
+  font-size: 15px;
+}
+.supermd-window button.repair-toggle {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 100px;
+  background: transparent;
+  color: @smd_accent;
+  font-size: 15px;
+  font-weight: 600;
+}
+.supermd-window button.repair-toggle:hover { background: alpha(@smd_accent, .1); }
+
+/* Material 3 checkbox. */
+.supermd-window checkbutton { padding: 4px; border-radius: 100px; }
+.supermd-window checkbutton:hover { background: alpha(@smd_text, .08); }
+.supermd-window checkbutton check {
+  min-width: 18px;
+  min-height: 18px;
+  margin: 0;
+  border: 2px solid @smd_secondary;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  -gtk-icon-source: none;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.supermd-window checkbutton check:checked {
+  border-color: @smd_accent;
+  background: @smd_accent;
+  color: @smd_on_accent;
+  -gtk-icon-source: -gtk-icontheme("smd-check-symbolic");
+  -gtk-icon-size: 16px;
+}
+
+/* Settings page, as the Qt `SettingsPage.qml`: big title, section chips,
+ * a centred column of grouped tonal cards (M3 Expressive list groups). */
+.settings-page { padding: 26px 26px 0 28px; background: transparent; }
+.modal-panel.sheet {
+  border-radius: 32px;
+  background: alpha(mix(@smd_surface, @smd_background, .35), .92);
+}
+.settings-title { font-size: 30px; font-weight: 650; }
+.settings-heading { font-size: 22px; font-weight: 650; margin-top: 18px; }
+.settings-note { color: @smd_secondary; font-size: 16px; }
+.settings-strong { font-size: 18px; font-weight: 650; }
+.settings-chips { margin: 0 0 4px -4px; }
+.settings-chips flowboxchild { padding: 0; background: none; }
+.supermd-window button.settings-chip {
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 100px;
+  background: transparent;
+  color: @smd_text;
+  box-shadow: none;
+  font-size: 16px;
+  font-weight: 500;
+  transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+.supermd-window button.settings-chip:hover:not(:checked) { background: alpha(@smd_text, .07); }
+.supermd-window button.settings-chip:checked {
+  background: alpha(@smd_text, .08);
+  color: @smd_text;
+  box-shadow: inset 0 0 0 1px alpha(@smd_text, .28);
+}
+.settings-column { padding: 0 18px 40px 0; }
+.settings-card > .appearance-row {
+  background: transparent;
+  border-radius: 0;
+  padding: 8px 0;
+  font-size: 16px;
+}
+.settings-card > .switch-row { border-radius: 18px; padding: 10px 12px; margin: 0 -12px; transition: background-color 140ms ease-out; }
+.settings-card > .switch-row:hover { background: alpha(@smd_text, .05); }
+.settings-card button.choice-field { min-height: 48px; border-radius: 100px; }
+.settings-modes { background: alpha(@smd_text, .05); }
+.settings-modes button { min-height: 40px; }
+.keycap {
+  padding: 4px 11px;
+  border-radius: 10px;
+  background: @smd_background;
+  box-shadow: inset 0 -2px 0 alpha(@smd_line, .9), inset 0 0 0 1px @smd_line;
+  font-size: 15px;
+  font-weight: 650;
+  font-feature-settings: "tnum";
+}
+/* Qt's document mode switcher has no container, only the selected pill. */
+.supermd-window .mode-switcher.document-mode-switcher { background: transparent; }
+.supermd-window .document-mode-switcher button { font-weight: 500; font-size: 16px; }
+
+/* Source mode: the Qt CodeMirror editor's gutter, caret and status bar. */
+.document-source.source-code text { caret-color: @smd_accent; }
+.source-gutter { background: transparent; }
+.source-status {
+  min-height: 42px;
+  padding: 4px 18px;
+  color: @smd_secondary;
+  background: alpha(@smd_surface, 0.72);
+  border-top: 1px solid alpha(@smd_line, 0.6);
+  font-size: 15px;
+}
+.supermd-window .source-status button {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  background: transparent;
+  color: @smd_secondary;
+  font-weight: 400;
+}
+.supermd-window .source-status button:hover { background: alpha(@smd_surface_high, 0.9); }
+.supermd-window .source-status button:checked {
+  background: alpha(@smd_accent, 0.22);
+  color: @smd_text;
+}
+.document-source.source-code border { background: transparent; }
+
+/* Chrome weights and shapes as the Qt ActionButton/TabStrip/ModeZoomBar:
+   Noto Sans Medium labels, tonal (surface-high + outline) round buttons. */
+.supermd-window button, .supermd-window button label { font-weight: 500; }
+.supermd-window .window-header .labeled-action,
+.supermd-window button.suggested-action { font-weight: 500; font-size: 15px; }
+.tab-strip { min-height: 48px; padding: 4px 16px; }
+.supermd-window .note-tab {
+  min-height: 40px;
+  border-radius: 18px;
+  background: @smd_background;
+  margin-right: 4px;
+}
+.supermd-window .note-tab.selected { background: @smd_surface_high; }
+.supermd-window .note-tab:hover:not(.selected) { background: mix(@smd_background, @smd_surface_high, .5); }
+.supermd-window .note-tab button { min-height: 36px; }
+.supermd-window .tab-select { padding: 0 26px 0 34px; font-size: 15px; font-weight: 500; }
+.supermd-window .tab-close { min-width: 36px; }
+.supermd-window .document-mode-switcher button { font-weight: 500; font-size: 15px; }
+.supermd-window button.icon-button.tonal,
+.supermd-window .document-modes button.icon-button {
+  background: @smd_surface_high;
+  box-shadow: inset 0 0 0 1px @smd_line;
+  color: @smd_text;
+  min-width: 40px;
+  min-height: 36px;
+}
+.supermd-window .document-modes button.center-lock:not(:checked) {
+  background: transparent;
+  box-shadow: none;
+}
+.supermd-window .document-modes button.icon-button:hover { background: shade(@smd_surface_high, 1.2); }
+/* Qt ThemeSurface: the toolbar and mode bar are surface-low; tabs sit on
+   the surface between them. */
+.window-header { background: @smd_surface; }
+.tab-strip { background: @smd_background; border-bottom: none; }
+.document-modes { background: @smd_surface; border-bottom: 1px solid alpha(@smd_line, .4); }
+/* Qt reading search (src/styles.css `.reading-search`). */
+.find-bar {
+  padding: 14px;
+  border: 1px solid @smd_line;
+  border-radius: 24px;
+  background: @smd_surface_high;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .34);
+  font-size: 16px;
+}
+.supermd-window .find-bar entry {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid @smd_line;
+  border-radius: 14px;
+  background: @smd_surface;
+  font-size: 16px;
+}
+.find-status { color: @smd_secondary; min-width: 60px; font-feature-settings: "tnum"; }
+.supermd-window .find-bar button.find-option {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 100px;
+  background: @smd_surface;
+  color: @smd_text;
+  box-shadow: none;
+}
+.supermd-window .find-bar button.find-option image { -gtk-icon-size: 20px; }
+.supermd-window .find-bar button.find-option:hover { background: shade(@smd_surface, 1.3); }
+.supermd-window .find-bar button.find-option:checked { background: @smd_accent; color: @smd_on_accent; }
+/* Step decks (src/styles.css `.step-cards`). */
+.step-cards {
+  padding: 14px 17px 12px;
+  border-radius: 18px;
+  border: 1px solid @smd_line;
+  background: @smd_background;
+  box-shadow: 0 5px 22px rgba(0, 0, 0, .28);
+  font-family: "Manrope", "Noto Sans", sans-serif;
+  color: @smd_text;
+}
+.step-cards:focus-visible { outline: 2px solid @smd_accent; outline-offset: 3px; }
+.step-cards-title { font-size: 1.06em; font-weight: 780; }
+.step-cards-progress { color: @smd_secondary; font-weight: 700; font-feature-settings: "tnum"; }
+.step-cards-step-title { color: @smd_accent; font-weight: 750; margin: 10px 0 9px; }
+.step-cards-stage { margin-bottom: 10px; }
+.step-cards-description { color: @smd_secondary; margin: 4px 0 8px; }
+.step-cards-controls { margin-top: 9px; padding-top: 10px; border-top: 1px solid @smd_line; }
+.supermd-window button.step-cards-arrow {
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid @smd_line;
+  background: @smd_surface_high;
+  font-weight: 700;
+  font-size: 16px;
+}
+.supermd-window button.step-cards-arrow:hover { background: mix(@smd_surface_high, @smd_accent, .13); }
+.supermd-window button.step-cards-arrow:disabled { opacity: .38; }
+.step-cards-glyph { font-size: 1.5em; font-weight: 400; margin-top: -3px; }
+/* Text context menus (cut/copy/paste, spelling) as the app's menus. */
+popover.menu { background: transparent; box-shadow: none; }
+popover.menu > contents {
+  padding: 8px;
+  border-radius: 20px;
+  background: @smd_surface;
+  border: 1px solid @smd_line;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .38);
+  color: @smd_text;
+}
+popover.menu modelbutton {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  color: @smd_text;
+  font-size: 15px;
+}
+popover.menu modelbutton:hover, popover.menu modelbutton:focus { background: @smd_surface_high; }
+popover.menu modelbutton:disabled { color: alpha(@smd_text, .4); }
+popover.menu modelbutton accelerator { color: @smd_secondary; margin-left: 24px; }
+popover.menu separator { margin: 4px 6px; background: alpha(@smd_line, .7); min-height: 1px; }
+popover.menu arrow { background: transparent; border: none; }

@@ -16,6 +16,14 @@ pub(super) enum Format {
 }
 
 impl Format {
+    /// The live-tab format name the agent bridge reports.
+    pub(super) fn agent_name(&self) -> &'static str {
+        match self {
+            Self::Markdown { .. } => "markdown",
+            Self::Portable { .. } => "smd",
+        }
+    }
+
     pub(super) fn open(file: &gio::File) -> Result<(String, Option<glib::GString>, Self), String> {
         let info = file
             .query_info(

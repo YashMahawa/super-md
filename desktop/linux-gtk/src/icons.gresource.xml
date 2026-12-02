@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
   <gresource prefix="/dev/supermd/icons">
+    <file alias="smd-find-previous-symbolic.svg">FindPrevious.svg</file>
+    <file alias="smd-find-next-symbolic.svg">FindNext.svg</file>
+    <file alias="smd-match-case-symbolic.svg">MatchCase.svg</file>
+    <file alias="smd-whole-word-symbolic.svg">WholeWord.svg</file>
+    <file alias="smd-regex-symbolic.svg">Regex.svg</file>
     <file alias="smd-add-symbolic.svg">Plus.svg</file>
     <file alias="smd-caret-down-symbolic.svg">CaretDown.svg</file>
     <file alias="smd-close-symbolic.svg">X.svg</file>
@@ -21,5 +26,15 @@
     <file alias="smd-settings-symbolic.svg">GearSix.svg</file>
     <file alias="smd-sidebar-symbolic.svg">SidebarSimple.svg</file>
     <file alias="smd-undo-symbolic.svg">Undo.svg</file>
+    <file alias="smd-image-symbolic.svg">Image.svg</file>
+    <file alias="smd-bug-symbolic.svg">Bug.svg</file>
+    <file alias="smd-share-symbolic.svg">ShareNetwork.svg</file>
+    <file alias="smd-more-symbolic.svg">More.svg</file>
+    <file alias="smd-lock-symbolic.symbolic.png">Lock.symbolic.png</file>
+    <file alias="smd-lock-open-symbolic.symbolic.png">LockOpen.symbolic.png</file>
+    <file alias="smd-arrows-out-symbolic.svg">ArrowsOut.svg</file>
+    <file alias="smd-reset-symbolic.svg">ArrowClockwise.svg</file>
+    <file alias="smd-download-symbolic.svg">DownloadSimple.svg</file>
+    <file alias="smd-check-symbolic.svg">Check.svg</file>
   </gresource>
 </gresources>
