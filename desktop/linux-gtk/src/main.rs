@@ -17,6 +17,7 @@ mod links;
 mod live;
 mod math_break;
 mod python_cell;
+mod quick_switcher;
 mod syntax;
 mod live_projection;
 mod mode_switcher;
@@ -227,7 +228,7 @@ impl DocumentWindow {
             let mut items = vec![
                 ("smd-undo-symbolic", "Reopen closed tab", reopen.as_str(), "note.reopen-tab"),
                 ("smd-save-symbolic", "Save as", save_as.as_str(), "note.save-as"),
-                ("smd-file-symbolic", "Quick switcher", switcher.as_str(), "note.search-workspace"),
+                ("smd-file-symbolic", "Quick switcher", switcher.as_str(), "note.quick-switcher"),
             ];
             if narrow.get() {
                 items.extend([
@@ -359,6 +360,45 @@ impl DocumentWindow {
                 }
             },
         );
+        let switcher = gio::SimpleAction::new("quick-switcher", None);
+        let (switch_window, switch_location) = (owner.clone(), workspace_location.clone());
+        switcher.connect_activate(move |_, _| {
+            let Some(host) = switch_window.borrow().upgrade() else { return };
+            let root = switch_location.borrow().as_ref().and_then(|location| location.root.path());
+            let mut known = Vec::new();
+            for tab in tabs::agent_tabs() {
+                if tab.document.untitled.get() {
+                    continue;
+                }
+                if let Some(path) = tab.document.file.path() {
+                    let mut item = quick_switcher::Candidate::new(path, root.as_deref());
+                    item.open = true;
+                    item.active = tab.active;
+                    known.push(item);
+                }
+            }
+            for (rank, file) in recent::files().into_iter().enumerate() {
+                if let Some(path) = file.path().filter(|path| path.is_file()) {
+                    let mut item = quick_switcher::Candidate::new(path, root.as_deref());
+                    item.recent = Some(rank);
+                    known.push(item);
+                }
+            }
+            let target = Rc::downgrade(&host);
+            let location = switch_location.clone();
+            quick_switcher::present(&host.root, root, known, move |file| {
+                if let Some(host) = target.upgrade() {
+                    let folder = location.borrow().clone().filter(|active| {
+                        active.root.path().zip(file.path()).is_some_and(|(root, path)| path.starts_with(root))
+                    });
+                    host.add(&file, folder.map(|active| workspace::Location {
+                        folder: file.parent().unwrap_or_else(|| active.folder.clone()),
+                        root: active.root,
+                    }));
+                }
+            });
+        });
+        note_actions.add_action(&switcher);
         let source_position = projection.clone();
         let outline = outline::Outline::new(&editor, &preview, move |offset| {
             source_position

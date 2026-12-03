@@ -32,7 +32,7 @@ pub(super) const SHORTCUTS: &[Shortcut] = &[
     entry("find", "Find in note", "note.find", &["<Control>f"]),
     entry("find_next", "Find next match", "note.find-next", &["F3"]),
     entry("find_previous", "Find previous match", "note.find-previous", &["<Shift>F3"]),
-    entry("quick_switcher", "Quick switcher", "note.search-workspace", &["<Control>p"]),
+    entry("quick_switcher", "Quick switcher", "note.quick-switcher", &["<Control>p"]),
     entry("search_folder", "Search across notes", "note.search-workspace", &["<Control><Shift>f"]),
     entry("close_tab", "Close note tab", "win.close-tab", &["<Control>w"]),
     entry("next_tab", "Next tab", "win.next-tab", &["<Control>Tab", "<Control>Page_Down"]),

@@ -78,6 +78,15 @@ fn persist(notes: &[Entry]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Recent notes, most recent (and pinned) first.
+pub(super) fn files() -> Vec<gio::File> {
+    let model = model();
+    (0..model.n_items())
+        .filter_map(|i| model.item(i).and_downcast::<glib::BoxedAnyObject>())
+        .map(|note| gio::File::for_uri(&note.borrow::<Entry>().0))
+        .collect()
+}
+
 pub(super) fn remember(file: &gio::File) {
     if file.is_native() {
         replace(&file.uri(), false);
