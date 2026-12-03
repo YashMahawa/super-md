@@ -291,7 +291,8 @@ mod imp {
                                 let font = crate::fonts::ReadingFont::get()
                                     .map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
                                 let size = (1.15 * 0.89 * font) as f32;
-                                let density = view.scale_factor().max(1) as f64 * 2.0;
+                                // Oversampled 2x at the zoomed device density, so zoom stays sharp.
+                                let density = (crate::formula_texture::device_density() * 2.0).max(2.0);
                                 if let Some(texture) = icon_texture(svg, &accent, f64::from(size) * density) {
                                     let left = (view.left_margin() + 23) as f32;
                                     let y = title.y() as f32 + (title.height() as f32 - size) / 2.0 + 0.5;
