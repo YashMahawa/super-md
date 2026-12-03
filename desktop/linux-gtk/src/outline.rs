@@ -17,6 +17,8 @@ struct Entry {
 pub(super) struct Outline {
     pub widget: gtk::ScrolledWindow,
     rows: gtk::StringList,
+    selection: gtk::SingleSelection,
+    list: gtk::ListView,
     entries: RefCell<Vec<Entry>>,
     reader: glib::WeakRef<gtk::TextView>,
     editor_offset: Rc<dyn Fn(i32) -> i32>,
@@ -48,8 +50,14 @@ impl Outline {
                 let label = item.child().and_downcast::<gtk::Label>().unwrap();
                 label.set_label(title);
                 label.set_tooltip_text(Some(title));
-                label
-                    .set_margin_start(8 + 11 * level.parse::<i32>().unwrap_or(1).saturating_sub(1));
+                let level = level.parse::<i32>().unwrap_or(1).clamp(1, 6);
+                label.set_margin_start(8 + 14 * (level - 1));
+                // Weight and tone step down with depth so the outline reads
+                // as a hierarchy at a glance.
+                for depth in 1..=3 {
+                    label.remove_css_class(&format!("outline-h{depth}"));
+                }
+                label.add_css_class(&format!("outline-h{}", level.min(3)));
             }
         });
         let list = gtk::ListView::builder()
@@ -67,12 +75,16 @@ impl Outline {
         let outline = Rc::new(Self {
             widget,
             rows,
+            selection: selection.clone(),
+            list: list.clone(),
             entries: RefCell::new(Vec::new()),
             reader: reader.downgrade(),
             editor_offset: editor_offset.clone(),
         });
         let target = Rc::downgrade(&outline);
+        let editor_view = editor.clone();
         let editor = editor.downgrade();
+        let reader_view = reader.clone();
         let reader = reader.downgrade();
         list.connect_activate(move |_, index| {
             let (Some(outline), Some(editor), Some(reader)) =
@@ -86,7 +98,72 @@ impl Outline {
             };
             jump(entry, &editor, &reader, &*editor_offset);
         });
+        // The heading of the section in view stays highlighted while
+        // reading or writing, as a "you are here" marker.
+        {
+            // Opening Contents marks the section already in view.
+            let target = Rc::downgrade(&outline);
+            let views = [editor_view.downgrade(), reader_view.downgrade()];
+            outline.widget.connect_map(move |_| {
+                let Some(outline) = target.upgrade() else { return };
+                for view in views.iter().filter_map(glib::WeakRef::upgrade) {
+                    if view.is_mapped() {
+                        outline.follow(&view);
+                    }
+                }
+                // Once laid out, bring the marked heading into view.
+                let target = Rc::downgrade(&outline);
+                glib::idle_add_local_once(move || {
+                    if let Some(outline) = target.upgrade() {
+                        let selected = outline.selection.selected();
+                        if selected != gtk::INVALID_LIST_POSITION {
+                            outline.list.scroll_to(selected, gtk::ListScrollFlags::NONE, None);
+                        }
+                    }
+                });
+            });
+        }
+        for view in [editor_view, reader_view] {
+            let pending = Rc::new(std::cell::Cell::new(false));
+            let target = Rc::downgrade(&outline);
+            let watch = move |view: &gtk::TextView| {
+                let Some(adjustment) = view.vadjustment() else { return };
+                let (target, pending, weak) = (target.clone(), pending.clone(), view.downgrade());
+                adjustment.connect_value_changed(move |_| {
+                    if pending.replace(true) {
+                        return;
+                    }
+                    let (target, pending, weak) = (target.clone(), pending.clone(), weak.clone());
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+                        pending.set(false);
+                        if let (Some(outline), Some(view)) = (target.upgrade(), weak.upgrade()) {
+                            outline.follow(&view);
+                        }
+                    });
+                });
+            };
+            watch(&view);
+            view.connect_vadjustment_notify(move |view| watch(view));
+        }
         outline
+    }
+
+    /// Highlight the heading of the section at the top of `view`.
+    fn follow(&self, view: &gtk::TextView) {
+        if !view.is_mapped() {
+            return;
+        }
+        let Some(adjustment) = view.vadjustment() else { return };
+        let (iter, _) = view.line_at_y(adjustment.value() as i32 + 32);
+        let index = self.index_at(view, iter.offset());
+        let position = index.map_or(gtk::INVALID_LIST_POSITION, |index| index as u32);
+        if self.selection.selected() == position {
+            return;
+        }
+        self.selection.set_selected(position);
+        if let Some(index) = index.filter(|_| self.widget.is_mapped()) {
+            self.list.scroll_to(index as u32, gtk::ListScrollFlags::NONE, None);
+        }
     }
 
     pub(super) fn install(
@@ -134,10 +211,16 @@ impl Outline {
 
     /// Title of the last heading at or before `offset` in `view`'s buffer.
     pub(super) fn section_at(&self, view: &gtk::TextView, offset: i32) -> Option<String> {
+        let index = self.index_at(view, offset)?;
+        let row = self.rows.string(index as u32)?;
+        Some(row.split_once('\t').map_or(row.to_string(), |(_, title)| title.to_owned()))
+    }
+
+    fn index_at(&self, view: &gtk::TextView, offset: i32) -> Option<usize> {
         let reading = self.reader.upgrade().as_ref() == Some(view);
         let buffer = view.buffer();
         let entries = self.entries.borrow();
-        let index = entries
+        entries
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
@@ -148,9 +231,7 @@ impl Outline {
                 };
                 (at <= offset).then_some(index)
             })
-            .last()?;
-        let row = self.rows.string(index as u32)?;
-        Some(row.split_once('\t').map_or(row.to_string(), |(_, title)| title.to_owned()))
+            .last()
     }
 
     pub(super) fn open_heading(

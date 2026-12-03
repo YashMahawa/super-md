@@ -136,7 +136,18 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
         let button = row.first_child().and_downcast::<gtk::Button>().unwrap();
         let label = button.child().and_downcast::<gtk::Label>().unwrap();
         let name = file.basename().unwrap_or_default();
-        label.set_text(&name.to_string_lossy());
+        // The folder follows in a quieter tone, so two notes with the same
+        // name (DC.md in two courses) can be told apart.
+        let folder = file
+            .parent()
+            .and_then(|parent| parent.basename())
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        label.set_markup(&format!(
+            "{}<span alpha=\"55%\" size=\"88%\">  {}</span>",
+            glib::markup_escape_text(&name.to_string_lossy()),
+            glib::markup_escape_text(&folder)
+        ));
         button.set_tooltip_text(Some(&file.parse_name()));
         let pin = row.last_child().and_downcast::<gtk::Button>().unwrap();
         let action = if data.1 { "Unpin note" } else { "Pin note" };

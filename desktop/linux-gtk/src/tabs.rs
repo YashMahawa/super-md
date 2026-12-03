@@ -53,7 +53,7 @@ pub(super) struct AgentTab {
     pub(super) title: String,
     pub(super) active: bool,
     pub(super) document: Rc<DocumentWindow>,
-    host: Weak<Window>,
+    pub(super) host: Weak<Window>,
     tab: u64,
 }
 

@@ -1035,3 +1035,25 @@ popover.menu arrow { background: transparent; border: none; }
 }
 .supermd-window checkbutton radio:checked { border-color: @smd_accent; box-shadow: inset 0 0 0 3px @smd_surface, inset 0 0 0 10px @smd_accent; }
 .settings-card button.settings-tonal { background: alpha(@smd_background, .55); box-shadow: none; }
+
+/* Sidebar: Folder and Contents, M3 Expressive navigation-drawer rows. The
+ * open note and the section in view wear the secondary-container pill. */
+.workspace-list row, .outline-list row { border-radius: 100px; margin: 1px 0; transition: background-color 140ms ease-out; }
+.workspace-list row:hover, .outline-list row:hover { background: alpha(@smd_text, .07); }
+.workspace-list row:selected, .outline-list row:selected { background: alpha(@smd_accent, .24); color: @smd_text; }
+.workspace-list row:selected .workspace-item, .outline-list row:selected .outline-entry { font-weight: 650; }
+.workspace-list row:selected image { color: @smd_accent; }
+.workspace-item { min-height: 40px; padding: 0 12px; font-size: 15px; }
+.workspace-item image { color: @smd_secondary; }
+.workspace-empty { color: @smd_secondary; font-size: 14px; padding: 4px 8px; }
+.outline-entry { min-height: 36px; padding-right: 10px; }
+.outline-entry.outline-h1 { font-size: 15px; font-weight: 700; }
+.outline-entry.outline-h2 { font-size: 15px; font-weight: 450; }
+.outline-entry.outline-h3 { font-size: 14px; color: @smd_secondary; }
+.outline-list row:selected .outline-entry.outline-h3 { color: @smd_text; }
+popover.name-prompt > contents { padding: 16px; border-radius: 24px; background: @smd_surface_high; }
+.name-prompt-title { font-size: 16px; font-weight: 650; }
+popover.name-prompt entry { min-height: 44px; border-radius: 14px; padding: 0 12px; font-size: 15px; }
+popover.name-prompt entry.error { box-shadow: inset 0 0 0 2px #e5534b; }
+popover.name-prompt button { min-height: 40px; padding: 0 20px; border-radius: 100px; font-weight: 600; }
+popover.name-prompt button:not(.flat) { background: @smd_accent; color: @smd_on_accent; }

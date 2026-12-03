@@ -223,6 +223,36 @@ pub(super) fn walk(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Fuzzy match of every query word against one name, for the folder
+/// filter: the score and the matched letters, or None.
+pub(super) fn match_name(name: &str, query: &str) -> Option<(i64, Vec<usize>)> {
+    let raw: Vec<char> = name.chars().collect();
+    let folded = fold(name);
+    let mut total = 0;
+    let mut letters = Vec::new();
+    for token in query.split_whitespace() {
+        let needle = fold(token);
+        let (score, positions) = subsequence(&needle, &raw, &folded)?;
+        total += score;
+        letters.extend(positions);
+    }
+    Some((total, letters))
+}
+
+/// `name` as Pango markup with `letters` bold and underlined.
+pub(super) fn marked(name: &str, letters: &[usize]) -> String {
+    let mut out = String::new();
+    for (index, letter) in name.chars().enumerate() {
+        let escaped = glib::markup_escape_text(&letter.to_string());
+        if letters.contains(&index) {
+            out.push_str(&format!("<b><span underline=\"single\">{escaped}</span></b>"));
+        } else {
+            out.push_str(&escaped);
+        }
+    }
+    out
+}
+
 fn row_markup(item: &Candidate, letters: &[usize]) -> String {
     let mut name = String::new();
     for (index, letter) in item.name.chars().enumerate() {

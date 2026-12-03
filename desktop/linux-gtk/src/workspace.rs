@@ -1,5 +1,5 @@
 use gtk::prelude::*;
-use gtk::{gio, pango};
+use gtk::{gdk, gio, glib, pango};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -25,6 +25,7 @@ pub(super) fn sidebar(
     open_note: impl Fn(gio::File, Location) + 'static,
     search_notes: impl Fn(Option<Location>) + 'static,
 ) -> gtk::Box {
+    let open_note: Rc<dyn Fn(gio::File, Location)> = Rc::new(open_note);
     let heading = gtk::Label::builder()
         .label("Folder")
         .xalign(0.0)
@@ -57,24 +58,28 @@ pub(super) fn sidebar(
         if !is_folder(info) && !is_note(info) {
             return false;
         }
-        info.display_name()
-            .to_lowercase()
-            .contains(term.borrow().as_str())
+        let term = term.borrow();
+        term.trim().is_empty() || crate::quick_switcher::match_name(&info.display_name(), &term).is_some()
     });
     let filter_change = filter.clone();
-    filter_entry.connect_changed(move |field| {
-        query.replace(field.text().to_lowercase());
-        filter_change.changed(gtk::FilterChange::Different);
-    });
+    let typed = query.clone();
     let filtered = gtk::FilterListModel::new(Some(directory.clone()), Some(filter));
-    let order = gtk::CustomSorter::new(|a, b| {
+    let ranking = query.clone();
+    let order = gtk::CustomSorter::new(move |a, b| {
         let Some(a) = a.downcast_ref::<gio::FileInfo>() else {
             return gtk::Ordering::Equal;
         };
         let Some(b) = b.downcast_ref::<gio::FileInfo>() else {
             return gtk::Ordering::Equal;
         };
-        match is_folder(b).cmp(&is_folder(a)).then_with(|| {
+        // While filtering, the best match leads, as in the quick switcher;
+        // otherwise folders first, then names.
+        let term = ranking.borrow();
+        let score = |info: &gio::FileInfo| {
+            crate::quick_switcher::match_name(&info.display_name(), &term).map_or(0, |(score, _)| score)
+        };
+        let best = if term.trim().is_empty() { std::cmp::Ordering::Equal } else { score(b).cmp(&score(a)) };
+        match best.then_with(|| is_folder(b).cmp(&is_folder(a))).then_with(|| {
             a.display_name()
                 .to_lowercase()
                 .cmp(&b.display_name().to_lowercase())
@@ -84,7 +89,7 @@ pub(super) fn sidebar(
             std::cmp::Ordering::Greater => gtk::Ordering::Larger,
         }
     });
-    let children = gtk::SortListModel::new(Some(filtered), Some(order));
+    let children = gtk::SortListModel::new(Some(filtered.clone()), Some(order.clone()));
     let rows = gtk::SingleSelection::new(Some(children));
     rows.set_autoselect(false);
     rows.set_can_unselect(true);
@@ -103,7 +108,8 @@ pub(super) fn sidebar(
         );
         item.set_child(Some(&row));
     });
-    factory.connect_bind(|_, object| {
+    let marking = query.clone();
+    factory.connect_bind(move |_, object| {
         let item = object.downcast_ref::<gtk::ListItem>().unwrap();
         let Some(info) = item.item().and_downcast::<gio::FileInfo>() else {
             return;
@@ -116,10 +122,40 @@ pub(super) fn sidebar(
         } else {
             "smd-file-symbolic"
         }));
-        label.set_text(&info.display_name());
-        row.set_tooltip_text(Some(&info.display_name()));
+        let name = info.display_name();
+        let term = marking.borrow();
+        match crate::quick_switcher::match_name(&name, &term).filter(|_| !term.trim().is_empty()) {
+            Some((_, letters)) => label.set_markup(&crate::quick_switcher::marked(&name, &letters)),
+            None => label.set_text(&name),
+        }
+        row.set_tooltip_text(Some(&name));
     });
-    let list = gtk::ListView::new(Some(rows.clone()), Some(factory));
+    let list = gtk::ListView::new(Some(rows.clone()), Some(factory.clone()));
+    {
+        // Typing re-filters, re-ranks and re-marks the matched letters.
+        let (list, factory) = (list.downgrade(), factory.clone());
+        filter_entry.connect_changed(move |field| {
+            typed.replace(field.text().to_lowercase());
+            filter_change.changed(gtk::FilterChange::Different);
+            order.changed(gtk::SorterChange::Different);
+            if let Some(list) = list.upgrade() {
+                list.set_factory(None::<&gtk::ListItemFactory>);
+                list.set_factory(Some(&factory));
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        let field = filter_entry.downgrade();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                if let Some(field) = field.upgrade().filter(|field| !field.text().is_empty()) {
+                    field.set_text("");
+                    return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        filter_entry.add_controller(keys);
+    }
     list.set_single_click_activate(true);
     list.add_css_class("workspace-list");
     let scroll = gtk::ScrolledWindow::builder()
@@ -141,6 +177,21 @@ pub(super) fn sidebar(
             list_status.set_visible(false);
         }
     });
+    let empty = gtk::Label::builder()
+        .label("No names here match. Search across notes looks inside every note.")
+        .wrap(true)
+        .xalign(0.0)
+        .visible(false)
+        .css_classes(["workspace-empty"])
+        .build();
+    {
+        let (empty, field) = (empty.downgrade(), filter_entry.downgrade());
+        filtered.connect_items_changed(move |model, _, _, _| {
+            if let (Some(empty), Some(field)) = (empty.upgrade(), field.upgrade()) {
+                empty.set_visible(model.n_items() == 0 && !field.text().trim().is_empty());
+            }
+        });
+    }
     let browser = gtk::Box::new(gtk::Orientation::Vertical, 10);
     browser.add_css_class("workspace-browser");
     browser.set_width_request(244);
@@ -153,7 +204,10 @@ pub(super) fn sidebar(
     search.set_tooltip_text(Some("Search across notes (Ctrl+Shift+F)"));
     browser.append(&search);
     browser.append(&status);
+    browser.append(&empty);
     browser.append(&scroll);
+    track_active_note(&browser, &rows, current.clone());
+    entry_menu(&list, &rows, current.clone(), open_note.clone());
 
     let up_button = up.downgrade();
     let apply = Rc::new(move |location: Option<Location>| {
@@ -212,7 +266,7 @@ pub(super) fn sidebar(
                 folder: file,
             });
         } else if is_note(&info) {
-            open_note(file, active);
+            open_note.as_ref()(file, active);
         }
     });
     let search = gio::SimpleAction::new("search-workspace", None);
@@ -237,6 +291,253 @@ pub(super) fn sidebar(
         });
     });
     browser
+}
+
+/// Select the note open in this window's active tab, so the folder list
+/// shows where you are, as Qt highlights the current note.
+fn track_active_note(browser: &gtk::Box, rows: &gtk::SingleSelection, current: Rc<RefCell<Option<Location>>>) {
+    let (browser, rows) = (browser.downgrade(), rows.downgrade());
+    let last = RefCell::new(None::<(String, u32)>);
+    glib::timeout_add_local(std::time::Duration::from_millis(400), move || {
+        let (Some(browser), Some(rows)) = (browser.upgrade(), rows.upgrade()) else {
+            return glib::ControlFlow::Break;
+        };
+        if !browser.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        let window = browser.root().and_downcast::<gtk::Window>();
+        let active = crate::tabs::agent_tabs().into_iter().find(|tab| {
+            tab.active
+                && tab.host.upgrade().is_some_and(|host| Some(host.window.upcast_ref::<gtk::Window>()) == window.as_ref())
+        });
+        let file = active.filter(|tab| !tab.document.untitled.get()).map(|tab| tab.document.file.clone());
+        let folder = current.borrow().as_ref().map(|location| location.folder.clone());
+        let name = file
+            .as_ref()
+            .filter(|file| file.parent().zip(folder.as_ref()).is_some_and(|(parent, folder)| parent.equal(folder)))
+            .and_then(gio::File::basename);
+        let position = name
+            .as_ref()
+            .and_then(|name| {
+                (0..rows.n_items()).find(|&index| {
+                    rows.item(index).and_downcast::<gio::FileInfo>().is_some_and(|info| info.name() == *name)
+                })
+            })
+            .unwrap_or(gtk::INVALID_LIST_POSITION);
+        let key = (file.map(|file| file.uri().to_string()).unwrap_or_default(), position);
+        if last.borrow().as_ref() != Some(&key) || rows.selected() != position {
+            rows.set_selected(position);
+            last.replace(Some(key));
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// Right-click on a folder entry, as Qt's `folderEntryMenu`: open, new
+/// note or folder here, rename, show in Files and copy the path.
+fn entry_menu(
+    list: &gtk::ListView,
+    rows: &gtk::SingleSelection,
+    current: Rc<RefCell<Option<Location>>>,
+    open_note: Rc<dyn Fn(gio::File, Location)>,
+) {
+    let target: Rc<RefCell<Option<(gio::File, bool)>>> = Rc::default();
+    let actions = gio::SimpleActionGroup::new();
+    let anchor: Rc<RefCell<(f64, f64)>> = Rc::default();
+    let add = |name: &str, run: Rc<dyn Fn(&gtk::ListView, gio::File, bool)>| {
+        let action = gio::SimpleAction::new(name, None);
+        let (list, target) = (list.downgrade(), target.clone());
+        action.connect_activate(move |_, _| {
+            let picked = target.borrow().clone();
+            if let (Some(list), Some((file, folder))) = (list.upgrade(), picked) {
+                run(&list, file, folder);
+            }
+        });
+        actions.add_action(&action);
+    };
+    add("open", Rc::new(|list, file, _| {
+        // Same as clicking the row: open the note or browse into the folder.
+        let Some(rows) = list.model() else { return };
+        let name = file.basename();
+        let position = (0..rows.n_items()).find(|&index| {
+            rows.item(index).and_downcast::<gio::FileInfo>().is_some_and(|info| Some(info.name()) == name)
+        });
+        if let Some(position) = position {
+            let _ = list.activate_action("list.activate-item", Some(&position.to_variant()));
+        }
+    }));
+    add("reveal", Rc::new(|list, file, _| {
+        let window = list.root().and_downcast::<gtk::Window>();
+        gtk::FileLauncher::new(Some(&file)).open_containing_folder(window.as_ref(), gio::Cancellable::NONE, |_| {});
+    }));
+    add("copy-path", Rc::new(|list, file, _| {
+        list.clipboard().set_text(&file.parse_name());
+        notify(list, "Path copied.");
+    }));
+    let point = anchor.clone();
+    add("rename", Rc::new(move |list, file, _| {
+        let is_open = crate::tabs::agent_tabs().iter().any(|tab| tab.document.file.equal(&file));
+        if is_open {
+            notify(list, "Close this note before renaming it.");
+            return;
+        }
+        let name = file.basename().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let target = file.clone();
+        ask_name(list, *point.borrow(), "Rename", &name, "Rename", move |list, next| {
+            if let Err(error) = target.set_display_name(&next, gio::Cancellable::NONE) {
+                notify(list, &format!("Could not rename: {}", error.message()));
+            }
+        });
+    }));
+    let (point, location, opener) = (anchor.clone(), current.clone(), open_note.clone());
+    add("new-note", Rc::new(move |list, file, folder| {
+        let Some(active) = location.borrow().clone() else { return };
+        let parent = if folder { file } else { file.parent().unwrap_or(active.folder.clone()) };
+        let opener = opener.clone();
+        ask_name(list, *point.borrow(), "New note", "Untitled.md", "Create", move |list, name| {
+            let name = if is_note_path(std::path::Path::new(&name)) { name } else { format!("{name}.md") };
+            let note = parent.child(&name);
+            match note.create(gio::FileCreateFlags::NONE, gio::Cancellable::NONE) {
+                Ok(_) => opener.as_ref()(note, Location { root: active.root.clone(), folder: parent.clone() }),
+                Err(error) => notify(list, &format!("Could not create the note: {}", error.message())),
+            }
+        });
+    }));
+    let (point, location) = (anchor.clone(), current.clone());
+    add("new-folder", Rc::new(move |list, file, folder| {
+        let Some(active) = location.borrow().clone() else { return };
+        let parent = if folder { file } else { file.parent().unwrap_or(active.folder) };
+        ask_name(list, *point.borrow(), "New folder", "New folder", "Create", move |list, name| {
+            if let Err(error) = parent.child(&name).make_directory(gio::Cancellable::NONE) {
+                notify(list, &format!("Could not create the folder: {}", error.message()));
+            }
+        });
+    }));
+    list.insert_action_group("entry", Some(&actions));
+
+    let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    let rows = rows.downgrade();
+    click.connect_pressed(move |gesture, _, x, y| {
+        let (Some(list), Some(rows)) = (gesture.widget().and_downcast::<gtk::ListView>(), rows.upgrade()) else {
+            return;
+        };
+        let Some(active) = current.borrow().clone() else { return };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        // The row under the pointer; empty space means the folder itself.
+        let picked = list
+            .pick(x, y, gtk::PickFlags::DEFAULT)
+            .and_then(|widget| {
+                std::iter::successors(Some(widget), |widget| widget.parent())
+                    .find(|widget| widget.has_css_class("workspace-item"))
+            })
+            .and_then(|row| row.tooltip_text())
+            .and_then(|name| {
+                (0..rows.n_items()).find_map(|index| {
+                    let info = rows.item(index).and_downcast::<gio::FileInfo>()?;
+                    (info.display_name() == name).then(|| (active.folder.child(info.name()), is_folder(&info)))
+                })
+            });
+        let on_entry = picked.is_some();
+        let (file, folder) = picked.unwrap_or((active.folder.clone(), true));
+        target.replace(Some((file, folder)));
+        anchor.replace((x, y));
+        let menu = gio::Menu::new();
+        if on_entry {
+            let first = gio::Menu::new();
+            first.append(Some(if folder { "Open folder" } else { "Open note" }), Some("entry.open"));
+            menu.append_section(None, &first);
+        }
+        let create = gio::Menu::new();
+        create.append(Some(if folder && on_entry { "New note in this folder…" } else { "New note…" }), Some("entry.new-note"));
+        create.append(Some(if folder && on_entry { "New folder inside…" } else { "New folder…" }), Some("entry.new-folder"));
+        menu.append_section(None, &create);
+        let manage = gio::Menu::new();
+        if on_entry {
+            manage.append(Some("Rename…"), Some("entry.rename"));
+        }
+        manage.append(Some("Show in Files"), Some("entry.reveal"));
+        manage.append(Some("Copy path"), Some("entry.copy-path"));
+        menu.append_section(None, &manage);
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.add_css_class("note-context-menu");
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        popover.set_parent(&list);
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
+    });
+    list.add_controller(click);
+}
+
+/// A small name prompt anchored where the menu opened.
+fn ask_name(
+    list: &gtk::ListView,
+    (x, y): (f64, f64),
+    title: &str,
+    initial: &str,
+    confirm: &str,
+    done: impl Fn(&gtk::ListView, String) + 'static,
+) {
+    let popover = gtk::Popover::new();
+    popover.add_css_class("name-prompt");
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    column.append(&gtk::Label::builder().label(title).xalign(0.0).css_classes(["name-prompt-title"]).build());
+    let entry = gtk::Entry::builder().text(initial).width_chars(24).activates_default(true).build();
+    column.append(&entry);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    cancel.add_css_class("flat");
+    let ok = gtk::Button::with_label(confirm);
+    ok.add_css_class("export-primary");
+    buttons.append(&cancel);
+    buttons.append(&ok);
+    column.append(&buttons);
+    popover.set_child(Some(&column));
+    popover.set_parent(list);
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    popover.connect_closed(|popover| {
+        let popover = popover.clone();
+        glib::idle_add_local_once(move || popover.unparent());
+    });
+    let done = Rc::new(done);
+    let submit = {
+        let (popover, entry, list) = (popover.downgrade(), entry.downgrade(), list.downgrade());
+        Rc::new(move || {
+            let (Some(popover), Some(entry), Some(list)) = (popover.upgrade(), entry.upgrade(), list.upgrade()) else {
+                return;
+            };
+            let name = entry.text().trim().to_owned();
+            if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+                entry.add_css_class("error");
+                return;
+            }
+            popover.popdown();
+            done(&list, name);
+        })
+    };
+    let run = submit.clone();
+    entry.connect_activate(move |_| run());
+    ok.connect_clicked(move |_| submit());
+    let closer = popover.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(popover) = closer.upgrade() {
+            popover.popdown();
+        }
+    });
+    popover.popup();
+    // Select the name without its extension, as file managers do.
+    let stem = initial.rsplit_once('.').map_or(initial.chars().count(), |(stem, _)| stem.chars().count());
+    entry.grab_focus();
+    entry.select_region(0, stem as i32);
+}
+
+fn notify(widget: &impl IsA<gtk::Widget>, message: &str) {
+    let _ = widget.activate_action("note.notify", Some(&message.to_variant()));
 }
 
 fn is_folder(info: &gio::FileInfo) -> bool {
