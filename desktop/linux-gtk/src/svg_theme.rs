@@ -584,7 +584,17 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
                 && intended != hex(paper)
                 && paint.stroke == "none"
                 && rgb(&intended).is_some_and(|i| contrast(i, background) < 1.6);
-            let fill = if paint.label {
+            // A paper-coloured card (the SVG's own background, or a panel
+            // with a border) is just backdrop: leave it clear, so the note's
+            // own surface (translucent windows included) shows through
+            // rather than a slightly different shaded box.
+            let card = !paint.label
+                && (paint.paper || intended == hex(paper))
+                && paint.bounds.is_some()
+                && (covers_view(paint, context.view_area) || paint.stroke != "none");
+            let fill = if card {
+                "none".to_owned()
+            } else if paint.label {
                 readable(&intended, background, 7.0)
             } else if faint {
                 readable(&intended, background, 1.6)
@@ -599,8 +609,18 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
                 .and_then(|w| w.trim_end_matches("px").trim().parse().ok())
                 .unwrap_or(1.0);
             let halo = neutral(edge) && lowest(edge) > 230.0 && width >= 4.0;
+            // Pale grey-blue card borders (#e2e8f0, #cbd5e1) are quiet
+            // dividers on white; keep them quiet instead of bright lines.
+            let pale = !paint.label
+                && lowest(edge) >= 180.0
+                && highest(edge) - lowest(edge) <= 40.0;
             let stroke = if halo {
                 hex(paper)
+            } else if pale && paint.paper && covers_view(paint, context.view_area) {
+                // The reader frames the picture; a second outer box is noise.
+                "none".to_owned()
+            } else if pale {
+                hex([0, 1, 2].map(|i| paper[i] * 0.84 + ink[i] * 0.16))
             } else {
                 let intended = if monochrome || neutral(edge) { hex(ink) } else { paint.stroke.clone() };
                 readable(&intended, background, 3.0)
@@ -630,6 +650,11 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
     }
     edits.entry(root.id()).or_default().push(("color", hex(ink)));
     Some(rewrite(source, &document, edits))
+}
+
+/// Whether a shape is the picture's own background (most of the view).
+fn covers_view(paint: &Paint, view_area: f64) -> bool {
+    paint.bounds.is_some_and(|b| view_area > 0.0 && (b[2] - b[0]) * (b[3] - b[1]) >= 0.85 * view_area)
 }
 
 fn escape(value: &str) -> String {
@@ -703,10 +728,22 @@ mod tests {
     }
 
     #[test]
+    fn card_borders_stay_quiet_and_backdrops_clear() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect x="2" y="2" width="96" height="46" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/><rect x="6" y="6" width="40" height="38" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/><text x="10" y="20" fill="#0F172A">Label</text></svg>"##;
+        let out = adapt(svg, [23, 18, 14], [244, 232, 219], false).unwrap();
+        let rects: Vec<&str> = out.split("<rect").skip(1).collect();
+        assert!(rects[0].contains("fill:none") && rects[0].contains("stroke:none"), "{out}");
+        assert!(rects[1].contains("fill:none"), "{out}");
+        let stroke = rects[1].split("stroke:").nth(1).unwrap().split(' ').next().unwrap();
+        assert!(luminance(rgb(stroke).unwrap()) < 0.15, "panel border became {stroke}");
+    }
+
+    #[test]
     fn neutral_paper_and_ink_follow_theme() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><style>.a{fill:#ffffff}</style><rect class="a" width="10" height="10"/><path d="M1 1L9 9" stroke="#000"/></svg>"##;
         let out = adapt(svg, [10, 10, 10], [240, 240, 240], false).unwrap();
-        assert!(out.contains("fill:#0a0a0a !important"), "{out}");
+        // The full-size white background clears to the note's surface.
+        assert!(out.contains("fill:none !important"), "{out}");
         assert!(out.contains("stroke:#f0f0f0 !important"), "{out}");
     }
 }
