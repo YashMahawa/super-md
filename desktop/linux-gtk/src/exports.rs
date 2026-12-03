@@ -1,6 +1,6 @@
 use crate::{bundle, chrome, engine_path, DocumentWindow};
 use gtk::prelude::*;
-use gtk::{gio, glib};
+use gtk::gio;
 use std::cell::Cell;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -57,48 +57,36 @@ struct PdfControls {
 
 impl PdfControls {
     fn new(form: &gtk::Box, options: &serde_json::Value) -> Self {
+        let page = card(form, "Page");
         let paper = crate::choice::ChoiceField::from_strings(&PAPER.map(|(name, _)| name));
         let code = options["pageSize"].as_str().unwrap_or("a4");
         paper.set_selected(PAPER.iter().position(|(_, key)| *key == code).unwrap_or(1) as u32);
-        add_field(form, "Page size", paper.widget());
+        add_field(&page, "Page size", paper.widget());
+        let margin = slider(&page, "Margins", " mm", (4.0, 60.0, 1.0), options["margin"].as_f64().unwrap_or(14.0), 0);
+        let text_card = card(form, "Text");
         let font = crate::choice::FontField::new(options["fontFamily"].as_str().unwrap_or("Manrope"));
-        add_field(form, "Document font", font.widget());
-        let margin = slider(
-            form,
-            "Margins (mm)",
-            (4.0, 60.0, 1.0),
-            options["margin"].as_f64().unwrap_or(14.0),
-            0,
-        );
-        let text = slider(
-            form,
-            "Text size (pt)",
-            (5.0, 24.0, 0.5),
-            options["fontSize"].as_f64().unwrap_or(10.5),
-            1,
-        );
-        let line = slider(
-            form,
-            "Line spacing",
-            (0.9, 2.2, 0.05),
-            options["lineHeight"].as_f64().unwrap_or(1.5),
-            2,
-        );
+        add_field(&text_card, "Document font", font.widget());
+        let text = slider(&text_card, "Text size", " pt", (5.0, 24.0, 0.5), options["fontSize"].as_f64().unwrap_or(10.5), 1);
+        let line = slider(&text_card, "Line spacing", "×", (0.9, 2.2, 0.05), options["lineHeight"].as_f64().unwrap_or(1.5), 2);
         let paragraph = slider(
-            form,
+            &text_card,
             "Paragraph spacing",
+            " em",
             (0.0, 3.0, 0.1),
             options["paragraphSpacing"].as_f64().unwrap_or(0.65),
             2,
         );
+        let extras = card(form, "Extras");
         let page_numbers = gtk::Switch::builder()
             .active(options["pageNumbers"].as_bool().unwrap_or(true))
+            .valign(gtk::Align::Center)
             .build();
-        add_field(form, "Page numbers", &page_numbers);
+        add_switch(&extras, "Page numbers", "Centred in the footer of every page.", &page_numbers);
         let themed = gtk::Switch::builder()
             .active(options["themed"].as_bool().unwrap_or(false))
+            .valign(gtk::Align::Center)
             .build();
-        add_field(form, "Light Material theme", &themed);
+        add_switch(&extras, "Light Material theme", "Page, code and callouts tinted with the theme accent instead of plain white.", &themed);
         Self {
             paper,
             font,
@@ -123,9 +111,18 @@ impl PdfControls {
     }
 }
 
+/// A titled group of export options (an M3 filled card).
+fn card(form: &gtk::Box, title: &str) -> gtk::Box {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    card.add_css_class("export-card");
+    card.append(&gtk::Label::builder().label(title).xalign(0.0).css_classes(["export-card-title"]).build());
+    form.append(&card);
+    card
+}
+
 fn add_field(form: &gtk::Box, label: &str, field: &impl IsA<gtk::Widget>) {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    row.add_css_class("appearance-row");
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    row.add_css_class("export-row");
     let title = gtk::Label::builder()
         .label(label)
         .hexpand(true)
@@ -139,19 +136,67 @@ fn add_field(form: &gtk::Box, label: &str, field: &impl IsA<gtk::Widget>) {
     form.append(&row);
 }
 
+fn add_switch(form: &gtk::Box, label: &str, detail: &str, switch: &gtk::Switch) {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    row.add_css_class("export-row");
+    row.add_css_class("export-switch-row");
+    let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    text.set_hexpand(true);
+    text.append(&gtk::Label::builder().label(label).xalign(0.0).build());
+    text.append(&gtk::Label::builder().label(detail).xalign(0.0).wrap(true).css_classes(["export-detail"]).build());
+    switch.update_property(&[gtk::accessible::Property::Label(label)]);
+    row.append(&text);
+    row.append(switch);
+    // The whole row toggles, as an M3 list item with a trailing switch.
+    let click = gtk::GestureClick::new();
+    let target = switch.downgrade();
+    click.connect_released(move |gesture, _, x, y| {
+        let Some(switch) = target.upgrade() else { return };
+        let row = gesture.widget();
+        if let Some(row) = row {
+            if let Some(point) = row.compute_point(&switch, &gtk::graphene::Point::new(x as f32, y as f32)) {
+                if switch.contains(f64::from(point.x()), f64::from(point.y())) {
+                    return;
+                }
+            }
+        }
+        switch.set_active(!switch.is_active());
+    });
+    row.add_controller(click);
+    form.append(&row);
+}
+
+/// Label and value on one line, the expressive slider full width below.
 fn slider(
     form: &gtk::Box,
     label: &str,
+    suffix: &'static str,
     range: (f64, f64, f64),
     value: f64,
-    digits: i32,
+    digits: usize,
 ) -> crate::slider::Slider {
     let control = crate::slider::Slider::with_range(range.0, range.1, range.2);
     control.set_value(value);
+    control.set_hexpand(true);
     control.update_property(&[gtk::accessible::Property::Label(label)]);
-    let row = control.labelled(digits.max(0) as usize, "");
-    row.set_width_request(305);
-    add_field(form, label, &row);
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    row.add_css_class("export-row");
+    row.add_css_class("export-slider-row");
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    header.append(&gtk::Label::builder().label(label).hexpand(true).xalign(0.0).build());
+    let shown = gtk::Label::builder().css_classes(["export-value", "numeric"]).build();
+    let format = move |value: f64| format!("{value:.digits$}{suffix}");
+    shown.set_label(&format(value));
+    let target = shown.downgrade();
+    control.connect_value_changed(move |slider| {
+        if let Some(label) = target.upgrade() {
+            label.set_label(&format(slider.value()));
+        }
+    });
+    header.append(&shown);
+    row.append(&header);
+    row.append(&control);
+    form.append(&row);
     control
 }
 
@@ -192,68 +237,110 @@ impl DocumentWindow {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let form = gtk::Box::new(gtk::Orientation::Vertical, 7);
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 12);
         let controls = PdfControls::new(&form, &options);
         let scroll = gtk::ScrolledWindow::builder()
             .child(&form)
-            .max_content_height((host.root.height() - 190).clamp(220, 585))
+            .max_content_height((host.root.height() - 300).clamp(220, 560))
             .propagate_natural_height(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        body.add_css_class("appearance-content");
-        let format = crate::choice::ChoiceField::from_strings(&Output::OPTIONS.map(|(name, _)| name));
-        add_field(&body, "Format", format.widget());
-        if sharing {
-            glib::idle_add_local_once({
-                let format = format.clone();
-                move || format.set_selected(1)
-            });
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        body.add_css_class("export-dialog");
+        // Format: an M3 connected button group with icons.
+        let formats = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        formats.add_css_class("export-formats");
+        formats.set_homogeneous(true);
+        let chosen = Rc::new(Cell::new(if sharing { 1usize } else { 0 }));
+        let mut group: Option<gtk::ToggleButton> = None;
+        let mut buttons = Vec::new();
+        for (index, (label, icon)) in [
+            ("PDF", "smd-file-symbolic"),
+            ("Portable", "smd-share-symbolic"),
+            ("Markdown", "smd-file-symbolic"),
+            ("ZIP", "smd-folder-symbolic"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            content.set_halign(gtk::Align::Center);
+            content.append(&gtk::Image::from_icon_name(icon));
+            content.append(&gtk::Label::new(Some(label)));
+            let button = gtk::ToggleButton::builder().child(&content).build();
+            button.set_tooltip_text(Some(Output::OPTIONS[index].0));
+            button.set_group(group.as_ref());
+            group.get_or_insert_with(|| button.clone());
+            buttons.push(button.clone());
+            formats.append(&button);
         }
+        body.append(&formats);
         let description = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
-            .visible(false)
+            .css_classes(["export-detail"])
             .build();
         body.append(&description);
         body.append(&scroll);
-        let pdf_controls = scroll.downgrade();
-        let note_format = description.downgrade();
-        format.connect_selected_notify(move |format| {
-            if let (Some(pdf), Some(description)) = (pdf_controls.upgrade(), note_format.upgrade())
-            {
-                let hint = match format.selected() {
-                    1 => "Editable Markdown and images in one .smd file.",
-                    2 => "Editable Markdown and an accompanying assets folder.",
-                    3 => "Markdown, images, and SVG diagrams in one archive.",
-                    _ => "",
-                };
-                description.set_text(hint);
-                description.set_visible(!hint.is_empty());
-                pdf.set_visible(hint.is_empty());
-            }
-        });
-        let next = gtk::Button::with_label(if sharing { "Prepare share copy" } else { "Choose destination" });
+        let next = gtk::Button::new();
         next.add_css_class("pill");
         next.add_css_class("suggested-action");
-        body.append(&next);
+        next.add_css_class("export-primary");
+        let cancel = gtk::Button::with_label("Cancel");
+        cancel.add_css_class("settings-text-button");
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        actions.set_halign(gtk::Align::End);
+        actions.add_css_class("export-actions");
+        actions.append(&cancel);
+        actions.append(&next);
+        body.append(&actions);
+        let show = {
+            let (pdf, description, next) = (scroll.downgrade(), description.downgrade(), next.downgrade());
+            move |index: usize| {
+                let (Some(pdf), Some(description), Some(next)) = (pdf.upgrade(), description.upgrade(), next.upgrade()) else {
+                    return;
+                };
+                let (hint, action) = match index {
+                    1 => ("Editable Markdown and its images in one .smd file.", if sharing { "Prepare share copy" } else { "Export SMD…" }),
+                    2 => ("Editable Markdown with an accompanying assets folder.", "Export Markdown…"),
+                    3 => ("Markdown, images and SVG diagrams in one archive.", "Export ZIP…"),
+                    _ => ("A print-ready PDF with vector maths and diagrams.", "Export PDF…"),
+                };
+                description.set_text(hint);
+                pdf.set_visible(index == 0);
+                next.set_label(action);
+            }
+        };
+        show(chosen.get());
+        buttons[chosen.get()].set_active(true);
+        for (index, button) in buttons.iter().enumerate() {
+            let (chosen, show) = (chosen.clone(), show.clone());
+            button.connect_toggled(move |button| {
+                if button.is_active() {
+                    chosen.set(index);
+                    show(index);
+                }
+            });
+        }
         let weak = Rc::downgrade(self);
         self.export_dialog_open.set(true);
         let closed = chrome::dialog(
             &host.root,
             if sharing { "Share note" } else { "Export note" },
             &body,
-            chrome::DialogSize::Centered(625),
+            chrome::DialogSize::Centered(640),
             move || {
                 if let Some(document) = weak.upgrade() {
                     document.export_dialog_open.set(false);
                 }
             },
         );
+        let dismiss = closed.clone();
+        cancel.connect_clicked(move |_| dismiss());
         let weak = Rc::downgrade(self);
         next.connect_clicked(move |_| {
             if let Some(document) = weak.upgrade() {
-                let (_, output) = Output::OPTIONS[format.selected().min(3) as usize];
+                let (_, output) = Output::OPTIONS[chosen.get().min(3)];
                 let options = controls.options();
                 closed();
                 if matches!(output, Output::Pdf) {

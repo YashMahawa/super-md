@@ -101,33 +101,42 @@
 .table-cell.table-header { background: @smd_surface_high; font-weight: 650; }
 .table-content, .table-content text { background: transparent; color: @smd_text; }
 .supermd-window switch {
-  /* A compact switch: slim track, a handle that slides and grows a little
-     when on, and a soft halo instead of a colour flip on hover. */
-  min-width: 44px;
-  min-height: 24px;
+  /* Material 3 (Expressive) switch: a 52x32 track, outlined when off with
+     a small handle, filled when on with a large handle in the on-primary
+     colour; the handle widens while pressed and a state layer rings it on
+     hover. */
+  min-width: 40px;
+  min-height: 28px;
   padding: 0;
-  border: 1px solid alpha(@smd_text, .26);
+  border: 2px solid alpha(@smd_text, .42);
   border-radius: 100px;
-  background: alpha(@smd_text, .10);
+  background: alpha(@smd_text, .07);
   box-shadow: none;
-  transition: background-color 180ms ease-out, border-color 180ms ease-out, box-shadow 180ms ease-out;
+  transition: background-color 220ms cubic-bezier(.2, 0, 0, 1), border-color 220ms cubic-bezier(.2, 0, 0, 1);
 }
-.supermd-window switch:hover { box-shadow: 0 0 0 4px alpha(@smd_text, .06); }
-.supermd-window switch:focus-visible { box-shadow: 0 0 0 3px alpha(@smd_accent, .45); }
+.supermd-window switch:focus-visible { outline: 3px solid alpha(@smd_accent, .7); outline-offset: 2px; }
 .supermd-window switch:checked { background: @smd_accent; border-color: @smd_accent; }
-.supermd-window switch:checked:hover { box-shadow: 0 0 0 4px alpha(@smd_accent, .16); }
-.supermd-window switch:disabled { opacity: .45; }
+.supermd-window switch:disabled { opacity: .38; }
 .supermd-window switch slider {
   min-width: 16px;
   min-height: 16px;
-  margin: 3px 4px;
+  margin: 6px;
   border-radius: 100px;
-  background: alpha(@smd_text, .72);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
-  transition: all 200ms cubic-bezier(.2, 0, 0, 1);
+  background: alpha(@smd_text, .62);
+  box-shadow: none;
+  transition: all 260ms cubic-bezier(.34, 1.36, .64, 1);
 }
-.supermd-window switch:checked slider { min-width: 18px; min-height: 18px; margin: 2px 3px; background: #fffdf9; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
-.supermd-window switch:active slider { min-width: 22px; }
+.supermd-window switch:hover slider { background: alpha(@smd_text, .78); box-shadow: 0 0 0 8px alpha(@smd_text, .08); }
+.supermd-window switch:checked slider {
+  min-width: 24px;
+  min-height: 24px;
+  margin: 2px;
+  background: @smd_on_accent;
+}
+.supermd-window switch:checked:hover slider { background: @smd_on_primary_container; box-shadow: 0 0 0 6px alpha(@smd_accent, .14); }
+.supermd-window switch:checked:hover slider { background: shade(@smd_on_accent, 1.25); }
+.supermd-window switch:active slider { min-width: 28px; min-height: 28px; margin: 0; }
+.supermd-window switch:checked:active slider { min-width: 28px; min-height: 28px; margin: 0; }
 .supermd-window switch image { color: transparent; }
 
 /* Pick-lists (`choice.rs`), as the Qt ChoiceField/FontField. */
@@ -905,3 +914,64 @@ popover.menu arrow { background: transparent; border: none; }
 }
 .switcher-hint { font-size: 13px; color: @smd_secondary; padding: 2px 4px 0; }
 .quick-switcher .workspace-search-results row { border-radius: 14px; margin: 1px 4px; }
+
+/* Export dialog: M3 Expressive groups */
+.export-dialog { padding: 4px 22px 20px; }
+.export-formats {
+  padding: 4px;
+  border-radius: 100px;
+  background: alpha(@smd_text, .06);
+}
+.supermd-window .export-formats button {
+  min-height: 44px;
+  border-radius: 100px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: @smd_secondary;
+  transition: background-color 200ms cubic-bezier(.2, 0, 0, 1), border-radius 260ms cubic-bezier(.34, 1.36, .64, 1);
+}
+.supermd-window .export-formats button:hover:not(:checked) { background: alpha(@smd_text, .07); color: @smd_text; }
+.supermd-window .export-formats button:active { border-radius: 14px; }
+.supermd-window .export-formats button:checked { background: @smd_accent; color: @smd_on_accent; }
+.export-detail { color: @smd_secondary; font-size: 13px; }
+.export-dialog > .export-detail { padding: 0 6px; }
+.export-card {
+  padding: 14px 18px 10px;
+  border-radius: 24px;
+  background: alpha(@smd_text, .045);
+}
+.export-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: @smd_accent;
+  margin-bottom: 4px;
+}
+.export-row { min-height: 48px; font-size: 15px; }
+.export-slider-row { padding: 6px 0 4px; }
+.export-switch-row { padding: 6px 0; }
+.export-value {
+  font-size: 13px;
+  font-weight: 650;
+  padding: 3px 10px;
+  border-radius: 100px;
+  background: alpha(@smd_accent, .16);
+  color: @smd_accent;
+  font-feature-settings: "tnum";
+}
+.export-actions { margin-top: 4px; }
+.supermd-window button.export-primary { min-height: 48px; padding: 0 28px; font-size: 15px; font-weight: 650; border-radius: 100px; }
+.supermd-window button.export-primary:active { border-radius: 16px; }
+/* In export cards the font picker and page size read as one family of
+   filled fields, each half the row. */
+.export-card button.choice-field, .export-card button.font-field {
+  min-height: 48px;
+  min-width: 260px;
+  border-radius: 100px;
+  border: none;
+  box-shadow: none;
+  background: alpha(@smd_text, .07);
+}
+.export-card button.choice-field:hover, .export-card button.font-field:hover { background: alpha(@smd_text, .11); }
