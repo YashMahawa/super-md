@@ -32,6 +32,7 @@ mod settings;
 mod qt_import;
 mod svg_theme;
 mod choice;
+mod context_menu;
 mod repair_panel;
 mod recent;
 mod session;
@@ -657,6 +658,16 @@ impl DocumentWindow {
             }
         });
         note_actions.add_action(&follow_link);
+        let notify = gio::SimpleAction::new("notify", Some(glib::VariantTy::STRING));
+        let target = Rc::downgrade(&document);
+        notify.connect_activate(move |_, parameter| {
+            if let (Some(document), Some(text)) = (target.upgrade(), parameter.and_then(glib::Variant::str)) {
+                document.notify(text);
+            }
+        });
+        note_actions.add_action(&notify);
+        context_menu::attach(&document.editor);
+        context_menu::attach(&document.preview);
         let diagram_click = gtk::GestureClick::new();
         diagram_click.set_button(gdk::BUTTON_PRIMARY);
         diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -758,7 +769,7 @@ impl DocumentWindow {
             });
             note_actions.add_action(&action);
         }
-        for (name, button) in [("open", &open), ("settings", &appearance), ("redo", &redo)] {
+        for (name, button) in [("open", &open), ("settings", &appearance), ("undo", &undo), ("redo", &redo)] {
             let action = gio::SimpleAction::new(name, None);
             let target = button.downgrade();
             action.connect_activate(move |_, _| {

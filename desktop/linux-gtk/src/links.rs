@@ -115,6 +115,10 @@ fn link_at_position(view: &gtk::TextView, x: f64, y: f64) -> Option<String> {
     href(&iter_at(view, x, y)?)
 }
 
+pub(super) fn href_at(iter: &gtk::TextIter) -> Option<String> {
+    href(iter)
+}
+
 fn href(iter: &gtk::TextIter) -> Option<String> {
     tags(iter).find_map(|tag| tag.name()?.strip_prefix(LINK_TAG).map(str::to_owned))
 }
