@@ -224,13 +224,30 @@ pub(crate) fn ordinary_bars(tex: &str) -> std::borrow::Cow<'_, str> {
                 end += 1;
             }
             if end == start {
-                // `\|`, `\{` …: copy the escaped character as is.
+                // A bare `\|` is an ordinary symbol in KaTeX, as `|` is;
+                // as a fence it gained a gap after the opening one (`‖ u‖`).
+                if chars.get(start) == Some(&'|') && !SIZED.contains(&command.as_str()) {
+                    out.push_str("\\mathord{\\|}");
+                    changed = true;
+                    index = start + 1;
+                    command.clear();
+                    continue;
+                }
+                // `\{`, `\,` …: copy the escaped character as is.
                 out.extend(&chars[index..(start + 1).min(chars.len())]);
                 index = start + 1;
                 command.clear();
                 continue;
             }
+            let sized = SIZED.contains(&command.as_str());
             command = chars[start..end].iter().collect();
+            if matches!(command.as_str(), "Vert" | "vert") && !sized {
+                out.push_str(&format!("\\mathord{{\\{command}}}"));
+                changed = true;
+                index = end;
+                command.clear();
+                continue;
+            }
             out.extend(&chars[index..end]);
             index = end;
             // `\begin{array}{c|c}`: copy the column specification whole.
@@ -318,7 +335,10 @@ mod tests {
     #[test]
     fn bare_bars_are_ordinary_but_sized_ones_stay() {
         assert_eq!(ordinary_bars(r"|V_t| > |a|"), r"\mathord{|}V_t\mathord{|} > \mathord{|}a\mathord{|}");
-        assert_eq!(ordinary_bars(r"\left| x \right| + \|v\| + \big| y"), r"\left| x \right| + \|v\| + \big| y");
+        assert_eq!(ordinary_bars(r"\left| x \right| + \big| y"), r"\left| x \right| + \big| y");
+        // Norms: bare `\|` and `\Vert` are ordinary too; sized ones stay fences.
+        assert_eq!(ordinary_bars(r"\|\mathbf{u}\|_0"), r"\mathord{\|}\mathbf{u}\mathord{\|}_0");
+        assert_eq!(ordinary_bars(r"\Vert v\Vert + \left\| w \right\|"), r"\mathord{\Vert} v\mathord{\Vert} + \left\| w \right\|");
         assert_eq!(ordinary_bars(r"\begin{array}{c|c} a & |b| \end{array}"), r"\begin{array}{c|c} a & \mathord{|}b\mathord{|} \end{array}");
     }
 

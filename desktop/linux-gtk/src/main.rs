@@ -1736,6 +1736,10 @@ fn preview_buffer(
     // The larger bullet must not set the line box: Pango multiplies each
     // run's own font height by the line-height factor, so a full factor
     // here would make every item's first line 1.4 times as tall.
+    // Chromium's hollow `circle` marker is a hairline ring; Manrope's ◦ at
+    // its regular weight reads as a bold "o", so it is drawn at the
+    // thinnest weight (advance unchanged, so the hanging indent holds).
+    let hollow_tag = gtk::TextTag::builder().weight(200).build();
     let bullet_tag = gtk::TextTag::builder()
         .scale(reader_layout::BULLET_SCALE)
         .line_height(0.5)
@@ -1773,6 +1777,7 @@ fn preview_buffer(
         &callout_title_indent,
         &code_header,
         &bullet_tag,
+        &hollow_tag,
         &code_pad,
         &dash_glue,
         &cell_slot,
@@ -1954,6 +1959,9 @@ fn preview_buffer(
                     text.push(reader_layout::bullet(block.list_depth));
                     text.push('\u{2002}');
                     ranges.push((bullet_tag.clone(), start, start + 1));
+                    if reader_layout::bullet(block.list_depth) != '•' {
+                        ranges.push((hollow_tag.clone(), start, start + 1));
+                    }
                     text.push_str(&run.text["• ".len()..]);
                     offset += run.text.chars().count() as i32;
                 } else if run.kind == RunKind::Code && block.kind != BlockKind::Code && !run.text.is_empty() {

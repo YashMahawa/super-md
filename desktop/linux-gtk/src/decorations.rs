@@ -59,6 +59,12 @@ fn draw_bullet(view: &gtk::TextView, snapshot: &gtk::Snapshot, at: &gtk::TextIte
     scale.set_start_index(0);
     scale.set_end_index(glyph.len_utf8() as u32);
     attributes.insert(scale);
+    if glyph != '•' {
+        let mut weight = pango::AttrInt::new_weight(pango::Weight::Ultralight);
+        weight.set_start_index(0);
+        weight.set_end_index(glyph.len_utf8() as u32);
+        attributes.insert(weight);
+    }
     layout.set_attributes(Some(&attributes));
     let width = layout.pixel_size().0;
     let text = view.create_pango_layout(Some("x"));
@@ -305,7 +311,20 @@ mod imp {
                             let (y, thickness) = match band.kind {
                                 Kind::Rule => {
                                     color.set_alpha(0.72);
-                                    ((top + height / 2) as f32, 1.1)
+                                    // The middle of the rule's own text box: the line's
+                                    // range also holds the gaps above and below, which
+                                    // differ (a heading after a rule has a large one)
+                                    // and pushed the line off centre.
+                                    let own = view.iter_location(&from);
+                                    let mut y = f64::from(if own.height() > 0 { own.y() + own.height() / 2 } else { top + height / 2 });
+                                    // Read's rule (a hairline box between collapsed margins)
+                                    // splits the space as Chromium's `hr` does: about 40/60
+                                    // between the text above and a heading below.
+                                    if own.height() < 8 {
+                                        let em = crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
+                                        y += 0.4 * em;
+                                    }
+                                    (y as f32, 1.1)
                                 }
                                 Kind::HeadingRule(offset) if offset >= 0.0 => {
                                     color = crate::appearance::Skin::role("outline");
