@@ -202,12 +202,13 @@ impl FontField {
         let label = gtk::Label::builder()
             .ellipsize(pango::EllipsizeMode::End)
             .build();
-        // Qt's `FontField` is a tonal ActionButton (48 px): the caret glyph
-        // and then the family, centred.
+        // Like every other pick-list here: the family at the start (in its
+        // own face) and the caret at the end.
+        label.set_hexpand(true);
+        label.set_xalign(0.0);
         let contents = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        contents.set_halign(gtk::Align::Center);
-        contents.append(&caret());
         contents.append(&label);
+        contents.append(&caret());
         let button = gtk::Button::builder()
             .child(&contents)
             .css_classes(["font-field", "settings-tonal"])

@@ -307,7 +307,9 @@ impl Slider {
         // handle, and a 6 × 32 handle that becomes 4 × 38 while pressed.
         let disabled = !self.is_sensitive();
         let mut active = crate::appearance::Skin::role("primary");
-        let mut inactive = crate::appearance::Skin::role("surface-high");
+        // The inactive track is a tint of the accent (M3 secondary
+        // container), so it stays visible on a tonal settings tile.
+        let mut inactive = gdk::RGBA::new(active.red(), active.green(), active.blue(), 0.22);
         if disabled {
             let text = crate::appearance::Skin::role("text");
             active = gdk::RGBA::new(text.red(), text.green(), text.blue(), 0.38);

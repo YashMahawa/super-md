@@ -25,7 +25,9 @@ pub(super) fn note(text: &str) -> gtk::Label {
 
 /// A tonal card that groups related rows.
 pub(super) fn card() -> gtk::Box {
-    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // M3 Expressive grouped list: each row is its own tile, 2 px apart,
+    // with large outer corners on the group and small inner ones.
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 2);
     card.add_css_class("settings-card");
     card
 }
@@ -49,7 +51,7 @@ pub(super) fn switch_row(
     active: bool,
     changed: impl Fn(bool) + 'static,
 ) -> gtk::Box {
-    // Qt's Material `Switch`: the switch leads and its text follows.
+    // M3 list item: text leads, the switch trails (Qt puts it first).
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("appearance-row");
     row.add_css_class("switch-row");
@@ -80,8 +82,8 @@ pub(super) fn switch_row(
         switch.set_active(!switch.is_active());
     });
     row.add_controller(click);
-    row.append(&switch);
     row.append(&text);
+    row.append(&switch);
     row
 }
 

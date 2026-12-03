@@ -975,3 +975,63 @@ popover.menu arrow { background: transparent; border: none; }
   background: alpha(@smd_text, .07);
 }
 .export-card button.choice-field:hover, .export-card button.font-field:hover { background: alpha(@smd_text, .11); }
+
+/* Material 3 Expressive Settings: a bold title, filled secondary-container
+ * section chips, accent section labels over grouped-list tiles (large outer
+ * corners, small inner ones, 2 px gaps), trailing switches and connected
+ * button groups for theme modes. */
+.settings-title { font-size: 34px; font-weight: 700; letter-spacing: -0.5px; }
+.settings-heading { font-size: 15px; font-weight: 700; color: @smd_accent; margin: 22px 0 0 20px; letter-spacing: .2px; }
+.settings-page > .settings-chips { margin-bottom: 8px; }
+.supermd-window button.settings-chip { min-height: 40px; padding: 0 18px; font-size: 14px; font-weight: 500; }
+.supermd-window button.settings-chip:checked {
+  background: alpha(@smd_accent, .24);
+  color: @smd_text;
+  box-shadow: none;
+  font-weight: 650;
+}
+.settings-card > *, .settings-card > .appearance-row, .settings-card > .switch-row {
+  background: alpha(@smd_text, .055);
+  border-radius: 6px;
+  padding: 16px 20px;
+  margin: 0;
+}
+.settings-card > *:first-child, .settings-card > .appearance-row:first-child { border-top-left-radius: 24px; border-top-right-radius: 24px; }
+.settings-card > *:last-child, .settings-card > .appearance-row:last-child { border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+.settings-card > .appearance-row, .settings-card > .appearance-row label { font-size: 15px; }
+.settings-card > .appearance-row .settings-note, .settings-card .settings-note { font-size: 14px; }
+.settings-card > .switch-row { padding: 14px 20px; margin: 0; border-radius: 6px; transition: background-color 140ms ease-out; }
+.settings-card > .switch-row:first-child { border-top-left-radius: 24px; border-top-right-radius: 24px; }
+.settings-card > .switch-row:last-child { border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
+.settings-card > .switch-row:hover { background: alpha(@smd_text, .09); }
+.settings-card button.choice-field, .settings-card button.font-field { background: alpha(@smd_background, .55); box-shadow: none; }
+.settings-card button.choice-field:hover, .settings-card button.font-field:hover { background: alpha(@smd_background, .35); }
+/* Connected button group: tinted segments, inner corners small, the chosen
+ * one a filled full pill. */
+.settings-heading + .settings-note { margin: 0 20px; }
+.supermd-window .settings-card .settings-modes button, .supermd-window .settings-card .settings-modes button:not(:checked) {
+  min-height: 44px;
+  border-radius: 10px;
+  background: alpha(@smd_background, .55);
+  color: @smd_text;
+  transition: border-radius 260ms cubic-bezier(.34, 1.36, .64, 1), background-color 160ms ease-out;
+}
+.supermd-window .settings-card .settings-modes button:first-child { border-top-left-radius: 22px; border-bottom-left-radius: 22px; }
+.supermd-window .settings-card .settings-modes button:last-child { border-top-right-radius: 22px; border-bottom-right-radius: 22px; }
+.supermd-window .settings-card .settings-modes button:hover:not(:checked) { background: alpha(@smd_background, .3); }
+.supermd-window .settings-card .settings-modes button:checked { border-radius: 22px; background: @smd_accent; color: @smd_on_accent; font-weight: 650; }
+.settings-column .settings-heading:first-child { margin-top: 6px; }
+.settings-card > .appearance-row > label:not(.settings-note), .settings-card > .switch-row > box > label:not(.settings-note) { font-weight: 500; }
+.supermd-window button.font-field { padding: 0 12px 0 16px; }
+.supermd-window checkbutton radio {
+  min-width: 18px;
+  min-height: 18px;
+  margin: 0 6px 0 0;
+  border: 2px solid @smd_secondary;
+  border-radius: 100px;
+  background: transparent;
+  box-shadow: none;
+  -gtk-icon-source: none;
+}
+.supermd-window checkbutton radio:checked { border-color: @smd_accent; box-shadow: inset 0 0 0 3px @smd_surface, inset 0 0 0 10px @smd_accent; }
+.settings-card button.settings-tonal { background: alpha(@smd_background, .55); box-shadow: none; }

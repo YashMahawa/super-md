@@ -446,7 +446,7 @@ impl Skin {
             let theme_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
             theme_row.add_css_class("appearance-row");
             theme_row.append(&gtk::Label::builder().label(title).xalign(0.0).build());
-            let modes = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            let modes = gtk::Box::new(gtk::Orientation::Horizontal, 2);
             modes.add_css_class("mode-switcher");
             modes.add_css_class("settings-modes");
             modes.set_homogeneous(true);
