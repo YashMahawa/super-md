@@ -16,6 +16,13 @@ pub enum LiveStyle {
     CalloutTitle,
     CalloutTop,
     CalloutBottom,
+    /// A list item's own lines (not its nested lists), by nesting depth;
+    /// the second value is the visible marker's length in characters
+    /// (0 for a bullet, which the editor draws itself).
+    ListItem(u8, u8),
+    /// An empty line between blocks; drawn shorter so paragraph gaps
+    /// match the reader's margins rather than a full blank line.
+    Blank,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,12 +35,15 @@ pub enum LiveDecoration {
     Rule(Range<usize>),
     HeadingRule(Range<usize>),
     Callout(Range<usize>, String),
+    /// A bullet before the item text starting at this (empty) range, by
+    /// nesting depth.
+    Bullet(Range<usize>, u8),
 }
 
 impl LiveDecoration {
     pub fn range(&self) -> &Range<usize> {
         match self {
-            Self::Rule(range) | Self::HeadingRule(range) | Self::Callout(range, _) => range,
+            Self::Rule(range) | Self::HeadingRule(range) | Self::Callout(range, _) | Self::Bullet(range, _) => range,
         }
     }
 }
@@ -166,6 +176,11 @@ pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecorati
     let mut spans = Vec::new();
     let mut decorations = Vec::new();
     let mut quotes = 0;
+    let mut lists = 0u8;
+    // Code and HTML keep their blank lines; items wait for their nested
+    // list (or their end) to know where their own lines stop.
+    let mut verbatim: Vec<Range<usize>> = Vec::new();
+    let mut items: Vec<(usize, u8, u8, Option<usize>)> = Vec::new();
     for (event, range) in Parser::new_ext(source, crate::markdown_options()).into_offset_iter() {
         let text = &source[range.clone()];
         let line_range = range.start..range.start + text.trim_end_matches(['\r', '\n']).len();
@@ -228,7 +243,52 @@ pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecorati
                 }
                 None
             }
+            Event::Start(Tag::HtmlBlock) => {
+                verbatim.push(range.clone());
+                None
+            }
+            Event::Start(Tag::List(_)) if rich => {
+                if let Some(item) = items.last_mut().filter(|item| item.3.is_none()) {
+                    item.3 = Some(line_start(source, range.start));
+                }
+                lists = lists.saturating_add(1);
+                None
+            }
+            Event::End(TagEnd::List(_)) if rich => {
+                lists = lists.saturating_sub(1);
+                None
+            }
+            Event::Start(Tag::Item) if rich => {
+                let (marker, ordered) = list_marker(text);
+                let depth = lists.max(1);
+                let start = line_start(source, range.start);
+                // Indentation before a nested marker would push the text
+                // right twice; the item's margin replaces it.
+                if source[start..range.start].bytes().all(|byte| matches!(byte, b' ' | b'\t')) && start < range.start {
+                    spans.push(LiveSpan { bytes: start..range.start, style: LiveStyle::Marker });
+                }
+                if marker > 0 && !ordered {
+                    spans.push(LiveSpan { bytes: range.start..range.start + marker, style: LiveStyle::Marker });
+                    let content = range.start + marker;
+                    decorations.push(LiveDecoration::Bullet(content..content, depth));
+                }
+                let visible = if ordered { source[range.start..range.start + marker].chars().count() as u8 } else { 0 };
+                items.push((start, depth, visible, None));
+                None
+            }
+            Event::End(TagEnd::Item) if rich => {
+                if let Some((start, depth, visible, nested)) = items.pop() {
+                    let end = nested.unwrap_or(range.end);
+                    let own = &source[start..end];
+                    let end = start + own.trim_end_matches(['\r', '\n']).len();
+                    if end > start {
+                        spans.push(LiveSpan { bytes: start..end, style: LiveStyle::ListItem(depth, visible) });
+                    }
+                }
+                None
+            }
             Event::Start(Tag::CodeBlock(_)) => {
+                verbatim.push(range.clone());
                 spans.push(LiveSpan {
                     bytes: range.clone(),
                     style: LiveStyle::Code,
@@ -298,7 +358,43 @@ pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecorati
             ]);
         }
     }
+    if rich {
+        let mut at = 0;
+        for line in source.split_inclusive('\n') {
+            let body = line.trim_end_matches(['\r', '\n']);
+            let quoted = body.trim_start_matches([' ', '\t', '>']);
+            if quoted.trim().is_empty()
+                && line.ends_with('\n')
+                && !verbatim.iter().any(|block| block.start < at + line.len() && at < block.end)
+            {
+                spans.push(LiveSpan { bytes: at..at + line.len(), style: LiveStyle::Blank });
+            }
+            at += line.len();
+        }
+    }
     (spans, decorations)
+}
+
+fn line_start(source: &str, at: usize) -> usize {
+    source[..at].rfind('\n').map_or(0, |index| index + 1)
+}
+
+/// Length in bytes of a list item's marker and the spaces after it, and
+/// whether it is ordered. `- [ ]` task boxes stay visible text.
+fn list_marker(item: &str) -> (usize, bool) {
+    let digits = item.bytes().take_while(u8::is_ascii_digit).count();
+    let (length, ordered) = if digits > 0 && matches!(item.as_bytes().get(digits), Some(b'.' | b')')) {
+        (digits + 1, true)
+    } else if matches!(item.as_bytes().first(), Some(b'-' | b'*' | b'+')) {
+        (1, false)
+    } else {
+        return (0, false);
+    };
+    let gap = item[length..].bytes().take_while(|byte| matches!(*byte, b' ' | b'\t')).count();
+    if gap == 0 && !item[length..].starts_with(['\n', '\r']) && length < item.len() {
+        return (0, false);
+    }
+    (length + gap, ordered)
 }
 
 fn decorate_quote(text: &str, offset: usize, spans: &mut Vec<LiveSpan>) {
@@ -471,5 +567,24 @@ mod tests {
         assert!(segments.contains(&(LiveStyle::Code, "inline")));
         assert!(segments.contains(&(LiveStyle::Strike, "strike")));
         assert_eq!(segments.iter().filter(|(_, text)| *text == "*").count(), 0);
+    }
+
+    #[test]
+    fn hides_bullets_hangs_items_and_shortens_blank_lines() {
+        let note = "Intro\n\n- one\n  - two\n3. three\n\n> [!TIP]\n> - in callout\n\n```\na\n\nb\n```\n";
+        let (spans, decorations) = live_layout(note, true);
+        let segments: Vec<_> = spans.iter().map(|span| (span.style, &note[span.bytes.clone()])).collect();
+        assert!(segments.contains(&(LiveStyle::Marker, "- ")));
+        assert!(segments.contains(&(LiveStyle::Marker, "  ")));
+        assert!(segments.contains(&(LiveStyle::ListItem(1, 0), "- one")));
+        assert!(segments.contains(&(LiveStyle::ListItem(2, 0), "  - two")));
+        assert!(segments.contains(&(LiveStyle::ListItem(1, 3), "3. three")));
+        assert!(segments.contains(&(LiveStyle::ListItem(1, 0), "> - in callout")));
+        let bullets = decorations.iter().filter(|item| matches!(item, LiveDecoration::Bullet(..))).count();
+        assert_eq!(bullets, 3);
+        // Blank lines between blocks shrink; the one inside the code block stays.
+        let blanks: Vec<_> = segments.iter().filter(|(style, _)| *style == LiveStyle::Blank).collect();
+        assert_eq!(blanks.len(), 3);
+        assert!(!live_layout(note, false).0.iter().any(|span| span.style == LiveStyle::Blank));
     }
 }

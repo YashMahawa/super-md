@@ -29,6 +29,9 @@ pub(super) struct LiveEditor {
     math_command: gtk::TextTag,
     link: gtk::TextTag,
     reveal: gtk::TextTag,
+    blank: gtk::TextTag,
+    /// Hanging list indents by (depth, visible marker width in pixels).
+    lists: RefCell<std::collections::HashMap<(u8, i32), gtk::TextTag>>,
 }
 
 impl LiveEditor {
@@ -64,6 +67,10 @@ impl LiveEditor {
                 .name("live-source-line")
                 .invisible(false)
                 .build(),
+            // An empty line's newline sets its height: a short one gives the
+            // reader's paragraph margin instead of a whole blank line.
+            blank: gtk::TextTag::builder().scale(0.45).build(),
+            lists: RefCell::new(std::collections::HashMap::new()),
         });
         for tag in editor
             .tags()
@@ -137,6 +144,9 @@ impl LiveEditor {
             {
                 clear_tag(&self.buffer, tag, &start, &end);
             }
+            for tag in self.lists.borrow().values() {
+                clear_tag(&self.buffer, tag, &start, &end);
+            }
         }
     }
 
@@ -161,6 +171,13 @@ impl LiveEditor {
         self.math_command.set_foreground_rgba(Some(&if live { rgba("#8ed6e6") } else { command }));
         self.link.set_foreground_rgba(Some(&if live { rgba("#9ad8d0") } else { link }));
         self.link.set_underline(if live { pango::Underline::None } else { pango::Underline::Single });
+        // As Read's `.callout-title`: smaller, heavier, with room for the icon.
+        let em = crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
+        self.callout_title.set_scale(if live { 0.89 } else { 1.0 });
+        self.callout_title.set_weight(if live { 820 } else { 700 });
+        // Paragraph properties come from the line's first character, which
+        // is the hidden `> [!kind]`, so the top line carries the indent.
+        self.callout_top.set_indent(if live { (1.65 * 0.89 * em).round() as i32 } else { 0 });
         self.quote.set_left_margin(if live { 24 } else { 0 });
         self.quote.set_right_margin(if live { 24 } else { 0 });
     }
@@ -179,6 +196,7 @@ impl LiveEditor {
             (LiveStyle::CalloutTitle, &self.callout_title),
             (LiveStyle::CalloutTop, &self.callout_top),
             (LiveStyle::CalloutBottom, &self.callout_bottom),
+            (LiveStyle::Blank, &self.blank),
         ]
         .into_iter()
         .chain(
@@ -254,6 +272,9 @@ impl LiveEditor {
             self.update_tag(tag, &merged);
         }
         if self.live.get() {
+            self.sync_lists(&text, &spans, &offset_at);
+        }
+        if self.live.get() {
             if let Some(view) = self.view.upgrade().and_downcast::<ReaderView>() {
                 let decorations = bands
                     .into_iter()
@@ -261,9 +282,16 @@ impl LiveEditor {
                         let (range, kind) = match band {
                             LiveDecoration::Rule(range) => (range, Kind::Rule),
                             LiveDecoration::HeadingRule(range) => (range, Kind::HeadingRule(-1.0)),
-                            LiveDecoration::Callout(range, kind) => {
-                                (range, Kind::Callout(decorations::callout_color(&kind), 2.0, 2.0, None))
-                            }
+                            LiveDecoration::Callout(range, kind) => (
+                                range,
+                                Kind::Callout(
+                                    decorations::callout_color(&kind),
+                                    2.0,
+                                    2.0,
+                                    Some(decorations::callout_icon(&kind)),
+                                ),
+                            ),
+                            LiveDecoration::Bullet(range, depth) => (range, Kind::Bullet(depth)),
                         };
                         Decoration {
                             start: offset_at(range.start),
@@ -274,6 +302,45 @@ impl LiveEditor {
                     .collect();
                 view.update_decorations(&self.buffer, decorations);
             }
+        }
+    }
+
+    /// Read's list layout: 40 px per level. A bullet item hides its `-`
+    /// (the view draws Read's disc); a numbered one keeps its number
+    /// hanging in the margin, so wrapped lines align with the text.
+    fn sync_lists(&self, text: &str, spans: &[smd_document::LiveSpan], offset_at: &dyn Fn(usize) -> i32) {
+        let Some(view) = self.view.upgrade() else { return };
+        let mut wanted: std::collections::HashMap<(u8, i32), Vec<Range<i32>>> = std::collections::HashMap::new();
+        for span in spans {
+            let LiveStyle::ListItem(depth, visible) = span.style else { continue };
+            let width = if visible == 0 {
+                0
+            } else {
+                let line = text[span.bytes.clone()].trim_start_matches([' ', '\t', '>']);
+                let marker: String = line.chars().take(usize::from(visible)).collect();
+                view.create_pango_layout(Some(&marker)).pixel_size().0
+            };
+            wanted
+                .entry((depth.min(6), width))
+                .or_default()
+                .push(offset_at(span.bytes.start)..offset_at(span.bytes.end));
+        }
+        let mut lists = self.lists.borrow_mut();
+        for &(depth, width) in wanted.keys() {
+            lists.entry((depth, width)).or_insert_with(|| {
+                let tag = gtk::TextTag::builder()
+                    .accumulative_margin(true)
+                    .left_margin((40 * i32::from(depth) - width).max(0))
+                    .indent(-width)
+                    .build();
+                self.buffer.tag_table().add(&tag);
+                tag
+            });
+        }
+        for (key, tag) in lists.iter() {
+            let mut ranges = wanted.remove(key).unwrap_or_default();
+            ranges.sort_unstable_by_key(|range| range.start);
+            self.update_tag(tag, &ranges);
         }
     }
 

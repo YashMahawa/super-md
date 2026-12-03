@@ -23,6 +23,9 @@ pub(super) enum Kind {
     Callout(gdk::RGBA, f32, f32, Option<&'static str>),
     /// A fenced code block box with the same insets.
     Code(f32, f32),
+    /// Live's list bullet, drawn as Read's marker before the item text at
+    /// the band's start, by nesting depth.
+    Bullet(u8),
 }
 
 pub(super) struct Decoration {
@@ -44,6 +47,40 @@ struct MountedTable {
 }
 
 /// `.callout-title::before` icons from the shared reader.
+/// Read's list marker (a bullet scaled 1.4 then an en space) placed so the
+/// item text starts where it would in Read, on the text's baseline.
+fn draw_bullet(view: &gtk::TextView, snapshot: &gtk::Snapshot, at: &gtk::TextIter, depth: u8) {
+    use gtk::pango;
+    let glyph = crate::reader_layout::bullet(depth);
+    let marker = format!("{glyph}\u{2002}");
+    let layout = view.create_pango_layout(Some(&marker));
+    let attributes = pango::AttrList::new();
+    let mut scale = pango::AttrFloat::new_scale(crate::reader_layout::BULLET_SCALE);
+    scale.set_start_index(0);
+    scale.set_end_index(glyph.len_utf8() as u32);
+    attributes.insert(scale);
+    layout.set_attributes(Some(&attributes));
+    let width = layout.pixel_size().0;
+    let text = view.create_pango_layout(Some("x"));
+    let location = view.iter_location(at);
+    let em = crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
+    let baseline = f64::from(location.y()) + f64::from(text.baseline()) / f64::from(pango::SCALE);
+    let top = baseline - f64::from(layout.baseline()) / f64::from(pango::SCALE) + 0.06 * em;
+    snapshot.save();
+    // GTK misplaces an iter that follows invisible text (the hidden `- `),
+    // so the text's start comes from the line's margins instead.
+    let margins: i32 = at
+        .tags()
+        .iter()
+        .filter(|tag| tag.property::<bool>("left-margin-set"))
+        .map(gtk::TextTag::left_margin)
+        .sum();
+    let x = view.left_margin() + margins;
+    snapshot.translate(&graphene::Point::new((x - width) as f32, top as f32));
+    snapshot.append_layout(&layout, &view.color());
+    snapshot.restore();
+}
+
 pub(super) fn callout_icon(kind: &str) -> &'static str {
     match kind {
         "tip" | "hint" => include_str!("../../../public/icons/CalloutTip.svg"),
@@ -251,6 +288,13 @@ mod imp {
                     let to = buffer.iter_at_mark(&band.end);
                     let (top, height) = view.line_yrange(&from);
                     match band.kind {
+                        Kind::Bullet(depth) => {
+                            // The caret's line shows its `-`, so no disc.
+                            if source_line.as_ref().is_some_and(|tag| from.has_tag(tag)) {
+                                continue;
+                            }
+                            draw_bullet(view.upcast_ref(), &snapshot, &from, depth);
+                        }
                         Kind::Rule | Kind::HeadingRule(_) => {
                             if matches!(band.kind, Kind::Rule)
                                 && source_line.as_ref().is_some_and(|tag| from.has_tag(tag))
