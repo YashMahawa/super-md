@@ -98,6 +98,20 @@ pub(super) fn callout_color(kind: &str) -> gdk::RGBA {
     gdk::RGBA::parse(if light_mode { light } else { dark }).unwrap()
 }
 
+/// A note picture Find can match by its title or diagram text.
+/// A diagram or image Find can reach. Registered while its source still
+/// waits to load (pictures load lazily near the viewport), so diagrams far
+/// below are found too; `visual` arrives once it is painted.
+pub(super) struct SearchablePicture {
+    mark: RefCell<gtk::TextMark>,
+    title: String,
+    source: Option<crate::assets::Image>,
+    /// Words that are not in an SVG (a Mermaid diagram's own text).
+    raw: String,
+    text: RefCell<Option<Rc<str>>>,
+    visual: RefCell<Option<crate::formula_texture::FormulaTexture>>,
+}
+
 mod imp {
     use super::*;
     use gtk::subclass::prelude::*;
@@ -106,6 +120,10 @@ mod imp {
     pub struct ReaderView {
         pub(super) bands: RefCell<[Vec<Band>; 2]>,
         pub(super) tables: RefCell<Vec<MountedTable>>,
+        /// Pictures whose title and diagram text Find searches.
+        pub(super) pictures: RefCell<Vec<super::SearchablePicture>>,
+        /// Mark of the picture holding the active Find match.
+        pub(super) found_picture: RefCell<Option<gtk::TextMark>>,
         pub(super) jump_started: std::cell::Cell<Option<Instant>>,
         pub(super) jump_alignment: std::cell::Cell<f64>,
         pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
@@ -575,6 +593,107 @@ impl ReaderView {
         table.resize(self.width() - self.left_margin() - self.right_margin());
         self.add_child_at_anchor(&table.widget, anchor);
         self.imp().tables.borrow_mut().push(MountedTable { anchor: anchor.clone(), text, table });
+    }
+
+    /// Let Find search a picture's title and (for SVG diagrams) its text.
+    pub(super) fn register_pending_picture(
+        &self,
+        mark: &gtk::TextMark,
+        title: &str,
+        source: Option<crate::assets::Image>,
+        raw: String,
+    ) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let mut pictures = self.imp().pictures.borrow_mut();
+        pictures.retain(|picture| {
+            let mark = picture.mark.borrow();
+            !mark.is_deleted() && mark.buffer().as_ref() == Some(&buffer)
+        });
+        pictures.push(SearchablePicture {
+            mark: RefCell::new(mark.clone()),
+            title: title.to_owned(),
+            source,
+            raw,
+            text: RefCell::new(None),
+            visual: RefCell::new(None),
+        });
+    }
+
+    /// The picture registered at `pending` is painted at `position`.
+    pub(super) fn attach_picture(
+        &self,
+        pending: &gtk::TextMark,
+        position: &gtk::TextMark,
+        visual: &crate::formula_texture::FormulaTexture,
+    ) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let imp = self.imp();
+        let pictures = imp.pictures.borrow();
+        let Some(picture) = pictures.iter().find(|picture| &*picture.mark.borrow() == pending) else {
+            return;
+        };
+        picture.mark.replace(position.clone());
+        picture.visual.replace(Some(visual.clone()));
+        let mut found = imp.found_picture.borrow_mut();
+        if found.as_ref() == Some(pending) {
+            *found = Some(position.clone());
+            visual.set_found(true);
+        }
+    }
+
+    /// (offset, searchable text) of every picture, in document order.
+    pub(super) fn searchable_pictures(&self) -> Vec<(i32, Rc<str>)> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let pictures = self.imp().pictures.borrow();
+        let mut found: Vec<_> = pictures
+            .iter()
+            .filter(|picture| {
+                let mark = picture.mark.borrow();
+                !mark.is_deleted() && mark.buffer().as_ref() == Some(&buffer)
+            })
+            .map(|picture| {
+                let text = picture
+                    .text
+                    .borrow_mut()
+                    .get_or_insert_with(|| {
+                        let inner = picture.source.as_ref().map(|source| source.search_text()).unwrap_or_default();
+                        let parts: Vec<&str> = [picture.title.as_str(), picture.raw.as_str(), inner.as_str()]
+                            .into_iter()
+                            .filter(|part| !part.is_empty())
+                            .collect();
+                        Rc::from(parts.join("\n"))
+                    })
+                    .clone();
+                (buffer.iter_at_mark(&*picture.mark.borrow()).offset(), text)
+            })
+            .collect();
+        found.sort_unstable_by_key(|(offset, _)| *offset);
+        found
+    }
+
+    /// Outline the picture at `anchor` as the active Find match; `None`
+    /// clears every outline. A picture not painted yet gets its outline
+    /// when it loads.
+    pub(super) fn highlight_picture_match(&self, anchor: Option<i32>) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let imp = self.imp();
+        let buffer = self.buffer();
+        let mut found = None;
+        for picture in imp.pictures.borrow().iter() {
+            let mark = picture.mark.borrow();
+            let here = !mark.is_deleted()
+                && mark.buffer().as_ref() == Some(&buffer)
+                && Some(buffer.iter_at_mark(&*mark).offset()) == anchor;
+            if here {
+                found = Some(mark.clone());
+            }
+            if let Some(visual) = picture.visual.borrow().as_ref() {
+                visual.set_found(here);
+            }
+        }
+        imp.found_picture.replace(found);
     }
 
     pub(super) fn searchable_tables(&self) -> Vec<(i32, Rc<str>)> {

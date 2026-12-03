@@ -102,7 +102,22 @@ impl GraphicsPreview {
                 end: buffer.create_mark(None, &buffer.iter_at_offset(item.end), true),
                 content: item.content,
             })
-            .collect();
+            .collect::<Vec<_>>();
+        if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
+            for item in &pending {
+                let (source, title, raw) = match &item.content {
+                    Graphic::Svg(svg) => (Some(Image::Svg(svg.clone().into())), "SVG diagram", String::new()),
+                    Graphic::Mermaid(text) => (None, "Mermaid diagram", text.clone()),
+                    Graphic::Picture(target, alt) => (
+                        Image::resolve(&file, &format, target),
+                        if alt.is_empty() { "Image" } else { alt.as_str() },
+                        String::new(),
+                    ),
+                    Graphic::Formula(..) | Graphic::Table(_) => continue,
+                };
+                reader.register_pending_picture(&item.start, title, source, raw);
+            }
+        }
         let preview = Rc::new(Self {
             view: view.downgrade(),
             buffer: buffer.clone(),
@@ -482,6 +497,13 @@ impl GraphicsPreview {
                                     let position = preview.buffer.create_mark(None, &at, false);
                                     let aspect = f64::from(visual.intrinsic_width())
                                         / f64::from(visual.intrinsic_height());
+                                    if let Some(reader) = preview
+                                        .view
+                                        .upgrade()
+                                        .and_downcast::<crate::decorations::ReaderView>()
+                                    {
+                                        reader.attach_picture(&start, &position, &visual);
+                                    }
                                     preview.diagrams.borrow_mut().insert(
                                         visual.clone().upcast(),
                                         Picture {

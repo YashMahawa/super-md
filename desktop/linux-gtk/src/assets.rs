@@ -103,6 +103,33 @@ impl Image {
         crate::graphics::diagram_tree(&svg)
     }
 
+    /// Words a reader can see in an SVG diagram, for Find: `<text>` content
+    /// and the labels Matplotlib keeps as comments beside glyph paths.
+    pub(super) fn search_text(&self) -> String {
+        use std::sync::LazyLock;
+        static TEXT: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"(?s)<text\b[^>]*>(.*?)</text>").unwrap());
+        static COMMENT: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"(?s)<!--(.*?)-->").unwrap());
+        static TAG: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"<[^>]+>").unwrap());
+        let Some(svg) = self.svg_source() else { return String::new() };
+        let mut words = Vec::new();
+        for capture in TEXT.captures_iter(&svg).chain(COMMENT.captures_iter(&svg)) {
+            let text = TAG.replace_all(&capture[1], " ");
+            let text = text
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&amp;", "&");
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !text.is_empty() && text.len() < 400 {
+                words.push(text);
+            }
+        }
+        words.join("\n")
+    }
+
     fn svg_source(&self) -> Option<String> {
         match self {
             Self::Svg(svg) => Some(svg.to_string()),

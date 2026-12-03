@@ -17,6 +17,8 @@ mod imp {
         /// A note picture: rounded 12 px with a 1 px outline, as the Qt
         /// reader's `.markdown-body img`.
         pub(super) framed: Cell<bool>,
+        /// The current Find match is inside this picture (its text).
+        pub(super) found: Cell<bool>,
         /// Pixels an inline formula may overhang above and below its line
         /// box without making the line taller (a browser's leading does the
         /// same for KaTeX): the reported height excludes them.
@@ -87,6 +89,10 @@ mod imp {
                 let edge = crate::appearance::Skin::role("outline");
                 snap.append_border(&shape, &[1.0; 4], &[edge; 4]);
             }
+            if self.found.get() {
+                let accent = crate::appearance::Skin::role("primary");
+                snap.append_border(&shape, &[3.0; 4], &[accent; 4]);
+            }
         }
     }
 }
@@ -142,6 +148,14 @@ impl FormulaTexture {
     pub(super) fn set_framed(&self, framed: bool) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         self.imp().framed.set(framed);
+    }
+
+    /// Outline the picture as the active Find match.
+    pub(super) fn set_found(&self, found: bool) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        if self.imp().found.replace(found) != found {
+            self.invalidate_contents();
+        }
     }
 
     pub(super) fn is_vector(&self) -> bool {

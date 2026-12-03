@@ -69,8 +69,17 @@ pub(super) fn bar(
         let [case, word, pattern] = options
             .each_ref()
             .map(|button| button.upgrade().is_some_and(|button| button.is_active()));
-        let result = select_match(&view, &input.text(), movement, case, word, pattern);
+        let (result, loose) = select_match(&view, &input.text(), movement, case, word, pattern);
         status.set_text(&result);
+        if loose {
+            status.add_css_class("loose");
+            status.set_tooltip_text(Some(
+                "No exact match. Showing close matches: spacing and punctuation ignored, small typos allowed.",
+            ));
+        } else {
+            status.remove_css_class("loose");
+            status.set_tooltip_text(None);
+        }
     };
     let update = search.clone();
     input.connect_changed(move |_| update(Movement::Update));
@@ -148,6 +157,136 @@ enum Movement {
     Previous,
 }
 
+/// Char ranges of `regex` in `text`.
+fn regex_ranges(regex: &regex::Regex, text: &str) -> Vec<(usize, usize)> {
+    let mut previous = 0;
+    let mut offset = 0usize;
+    regex
+        .find_iter(text)
+        .filter(|found| !found.is_empty())
+        .map(|found| {
+            let start = offset + text[previous..found.start()].chars().count();
+            let end = start + text[found.range()].chars().count();
+            previous = found.end();
+            offset = end;
+            (start, end)
+        })
+        .collect()
+}
+
+/// Close matches when there is no exact one, so a half-remembered phrase
+/// still lands somewhere: first ignoring spacing and punctuation
+/// ("timeseries" finds "time-series"), then allowing small typos per word
+/// (one edit up to 7 letters, two beyond; the last word may be a prefix).
+fn loose_ranges(term: &str) -> impl Fn(&str) -> Vec<(usize, usize)> {
+    let letters: Vec<String> = term
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(|c| regex::escape(&c.to_string()))
+        .collect();
+    let squeezed = (letters.len() >= 3)
+        .then(|| {
+            regex::RegexBuilder::new(&letters.join(r"[\s\p{P}\p{S}_]{0,3}"))
+                .case_insensitive(true)
+                .size_limit(1 << 20)
+                .build()
+                .ok()
+        })
+        .flatten();
+    let words: Vec<Vec<char>> = term
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| word.to_lowercase().chars().collect())
+        .collect();
+    move |text: &str| {
+        if let Some(regex) = squeezed.as_ref() {
+            let found = regex_ranges(regex, text);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        typo_ranges(text, &words)
+    }
+}
+
+fn allowed_edits(length: usize) -> usize {
+    match length {
+        0..=3 => 0,
+        4..=7 => 1,
+        _ => 2,
+    }
+}
+
+/// Levenshtein distance, or `None` once it must exceed `limit`.
+fn distance(a: &[char], b: &[char], limit: usize) -> Option<usize> {
+    if a.len().abs_diff(b.len()) > limit {
+        return None;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        let mut best = row[0];
+        for (j, y) in b.iter().enumerate() {
+            let next = (row[j + 1] + 1).min(row[j] + 1).min(previous + usize::from(x != y));
+            previous = row[j + 1];
+            row[j + 1] = next;
+            best = best.min(next);
+        }
+        if best > limit {
+            return None;
+        }
+    }
+    (row[b.len()] <= limit).then_some(row[b.len()])
+}
+
+fn typo_ranges(text: &str, terms: &[Vec<char>]) -> Vec<(usize, usize)> {
+    if terms.is_empty() || terms.iter().all(|word| allowed_edits(word.len()) == 0) {
+        return Vec::new();
+    }
+    // (char start, char end, lowercase chars) of each word in the text.
+    let mut words = Vec::new();
+    let mut current: Option<(usize, Vec<char>)> = None;
+    for (index, c) in text.chars().enumerate() {
+        if c.is_alphanumeric() {
+            current.get_or_insert_with(|| (index, Vec::new())).1.extend(c.to_lowercase());
+        } else if let Some((start, chars)) = current.take() {
+            words.push((start, index, chars));
+        }
+    }
+    if let Some((start, chars)) = current.take() {
+        let end = start + chars.len();
+        words.push((start, end, chars));
+    }
+    let last = terms.len() - 1;
+    let fits = |word: &[char], term: &[char], is_last: bool| {
+        let limit = allowed_edits(term.len());
+        if distance(word, term, limit).is_some() {
+            return true;
+        }
+        // The last word may still be being typed.
+        is_last && term.len() >= 4 && word.len() > term.len()
+            && distance(&word[..term.len()], term, limit).is_some()
+    };
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index + terms.len() <= words.len() {
+        if terms
+            .iter()
+            .enumerate()
+            .all(|(k, term)| fits(&words[index + k].2, term, k == last))
+        {
+            found.push((words[index].0, words[index + last].1));
+            index += terms.len();
+        } else {
+            index += 1;
+        }
+    }
+    found
+}
+
+/// Runs a search; returns the status text and whether the matches are
+/// only close ones (no exact match).
 fn select_match(
     view: &gtk::TextView,
     term: &str,
@@ -155,77 +294,75 @@ fn select_match(
     case: bool,
     word: bool,
     pattern: bool,
-) -> String {
+) -> (String, bool) {
     let buffer = view.buffer();
     let projection = active_projection(view);
     let search_buffer = projection
         .as_ref()
         .map_or(&buffer, |projection| projection.source_buffer());
-    if term.is_empty() {
+    if term.trim().is_empty() {
         clear_view_match(view);
-        return String::new();
+        return (String::new(), false);
     }
-    let term = if pattern {
-        term.to_owned()
-    } else {
-        regex::escape(term)
-    };
-    let source = if word {
-        format!(r"\b(?:{term})\b")
-    } else {
-        term
-    };
+    let source = if pattern { term.to_owned() } else { regex::escape(term) };
+    let source = if word { format!(r"\b(?:{source})\b") } else { source };
     let Ok(regex) = regex::RegexBuilder::new(&source)
         .case_insensitive(!case)
         .size_limit(1 << 20)
         .build()
     else {
         clear_view_match(view);
-        return "Invalid pattern".into();
+        return ("Invalid pattern".into(), false);
     };
     let (head, tail) = search_buffer.bounds();
     let text = search_buffer.slice(&head, &tail, true);
-    let character_ranges = |text: &str| {
-        let mut previous = 0;
-        let mut offset = 0usize;
-        regex
-            .find_iter(text)
-            .filter(|found| !found.is_empty())
-            .map(|found| {
-                let start = offset + text[previous..found.start()].chars().count();
-                let end = start + text[found.range()].chars().count();
-                previous = found.end();
-                offset = end;
-                (start, end)
-            })
-            .collect::<Vec<_>>()
-    };
-    // Each match sorts by (buffer offset, order inside a table); a table is
-    // one anchor character in the reader, so its cells' text is searched
-    // apart and its matches share the anchor's offset.
-    struct Found {
-        key: (i32, usize),
-        range: (i32, i32),
-        table: Option<usize>,
-    }
-    let mut matches: Vec<Found> = character_ranges(&text)
-        .into_iter()
-        .map(|(from, to)| Found { key: (from as i32, 0), range: (from as i32, to as i32), table: None })
-        .collect();
     let reader = view
         .downcast_ref::<crate::decorations::ReaderView>()
         .filter(|_| projection.is_none());
-    if let Some(reader) = reader {
-        for (anchor, table_text) in reader.searchable_tables() {
-            for (order, (from, _)) in character_ranges(&table_text).into_iter().enumerate() {
-                matches.push(Found { key: (anchor, order + 1), range: (anchor, anchor + 1), table: Some(from) });
+    let tables = reader.map(|reader| reader.searchable_tables()).unwrap_or_default();
+    let pictures = reader.map(|reader| reader.searchable_pictures()).unwrap_or_default();
+
+    // Each match sorts by (buffer offset, order inside a table or picture);
+    // a table or picture is one anchor character in the reader, so its text
+    // is searched apart and its matches share the anchor's offset.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Inside {
+        Text,
+        Table(usize),
+        Picture,
+    }
+    struct Found {
+        key: (i32, usize),
+        range: (i32, i32),
+        inside: Inside,
+    }
+    let collect = |ranges: &dyn Fn(&str) -> Vec<(usize, usize)>| {
+        let mut matches: Vec<Found> = ranges(&text)
+            .into_iter()
+            .map(|(from, to)| Found { key: (from as i32, 0), range: (from as i32, to as i32), inside: Inside::Text })
+            .collect();
+        for (anchor, table_text) in &tables {
+            for (order, (from, _)) in ranges(table_text).into_iter().enumerate() {
+                matches.push(Found { key: (*anchor, order + 1), range: (*anchor, anchor + 1), inside: Inside::Table(from) });
+            }
+        }
+        for (anchor, picture_text) in &pictures {
+            for (order, _) in ranges(picture_text).into_iter().enumerate() {
+                matches.push(Found { key: (*anchor, order + 1), range: (*anchor, anchor + 1), inside: Inside::Picture });
             }
         }
         matches.sort_by_key(|found| found.key);
+        matches
+    };
+    let mut matches = collect(&|text| regex_ranges(&regex, text));
+    let mut loose = false;
+    if matches.is_empty() && !pattern {
+        matches = collect(&loose_ranges(term));
+        loose = !matches.is_empty();
     }
     if matches.is_empty() {
         clear_view_match(view);
-        return "No matches".into();
+        return ("No matches".into(), false);
     }
     let cursor = search_buffer.cursor_position();
     let offset_of = |name| {
@@ -240,7 +377,7 @@ fn select_match(
     } else {
         (offset_of("find-active-start"), offset_of("find-active-end"))
     };
-    // The active match inside a table, remembered beside the marks.
+    // The active match inside a table or picture, remembered beside the marks.
     let inner = unsafe { view.data::<(i32, usize)>("find-table-key").map(|key| *key.as_ref()) }
         .filter(|(anchor, _)| *anchor == start)
         .map_or(0, |(_, order)| order);
@@ -262,10 +399,14 @@ fn select_match(
     let (from, to) = chosen.range;
     clear_match(&buffer);
     if let Some(reader) = reader {
-        reader.highlight_table_match(chosen.table.map(|at| (from, at)));
+        reader.highlight_table_match(match chosen.inside {
+            Inside::Table(at) => Some((from, at)),
+            _ => None,
+        });
+        reader.highlight_picture_match((chosen.inside == Inside::Picture).then_some(from));
     }
     unsafe {
-        if chosen.table.is_some() {
+        if chosen.inside != Inside::Text {
             view.set_data("find-table-key", chosen.key);
         } else {
             let _ = view.steal_data::<(i32, usize)>("find-table-key");
@@ -274,16 +415,22 @@ fn select_match(
     let range = projection.map_or_else(|| from..to, |projection| projection.reveal_find(from..to));
     let mut start = buffer.iter_at_offset(range.start);
     let end = buffer.iter_at_offset(range.end);
-    let tag = buffer.tag_table().lookup("find-active").unwrap_or_else(|| {
+    // Close matches are marked in a cooler colour than exact ones.
+    let name = if loose { "find-active-loose" } else { "find-active" };
+    let tag = buffer.tag_table().lookup(name).unwrap_or_else(|| {
+        let (background, foreground) = if loose { ("#a9c9ef", "#10233a") } else { ("#f2c492", "#38220f") };
         let tag = gtk::TextTag::builder()
-            .name("find-active")
-            .background("#f2c492")
-            .foreground("#38220f")
+            .name(name)
+            .background(background)
+            .foreground(foreground)
             .build();
+        if loose {
+            tag.set_underline(gtk::pango::Underline::Error);
+        }
         buffer.tag_table().add(&tag);
         tag
     });
-    if chosen.table.is_none() {
+    if chosen.inside == Inside::Text {
         buffer.apply_tag(&tag, &start, &end);
     }
     buffer.create_mark(Some("find-active-start"), &start, false);
@@ -293,7 +440,12 @@ fn select_match(
     } else {
         view.scroll_to_iter(&mut start, 0.12, false, 0.0, 0.0);
     }
-    format!("{} / {}", index + 1, matches.len())
+    let position = format!("{} / {}", index + 1, matches.len());
+    if loose {
+        (format!("No exact match · close {position}"), true)
+    } else {
+        (position, false)
+    }
 }
 
 fn active_projection(
@@ -307,6 +459,7 @@ fn clear_view_match(view: &gtk::TextView) {
     clear_match(&view.buffer());
     if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
         reader.highlight_table_match(None);
+        reader.highlight_picture_match(None);
     }
     if let Some(projection) = active_projection(view) {
         projection.clear_find();
@@ -318,12 +471,36 @@ fn clear_match(buffer: &gtk::TextBuffer) {
         buffer.mark("find-active-start"),
         buffer.mark("find-active-end"),
     ) {
-        buffer.remove_tag_by_name(
-            "find-active",
-            &buffer.iter_at_mark(&start),
-            &buffer.iter_at_mark(&end),
-        );
+        for name in ["find-active", "find-active-loose"] {
+            buffer.remove_tag_by_name(name, &buffer.iter_at_mark(&start), &buffer.iter_at_mark(&end));
+        }
         buffer.delete_mark(&start);
         buffer.delete_mark(&end);
+    }
+}
+
+#[cfg(test)]
+mod loose_tests {
+    use super::*;
+
+    fn found<'a>(term: &str, text: &'a str) -> Vec<String> {
+        loose_ranges(term)(text)
+            .into_iter()
+            .map(|(a, b)| text.chars().skip(a).take(b - a).collect())
+            .collect()
+    }
+
+    #[test]
+    fn ignores_spacing_and_punctuation() {
+        assert_eq!(found("timeseries", "A time-series model"), ["time-series"]);
+        assert_eq!(found("non max suppression", "Non-max suppression (NMS)"), ["Non-max suppression"]);
+    }
+
+    #[test]
+    fn tolerates_small_typos() {
+        assert_eq!(found("silhoutte", "the silhouette score"), ["silhouette"]);
+        assert_eq!(found("gradiant decent", "use gradient descent here"), ["gradient descent"]);
+        assert_eq!(found("bootsrap", "bootstrap samples"), ["bootstrap"]);
+        assert!(found("cat", "a car").is_empty(), "short words need an exact match");
     }
 }

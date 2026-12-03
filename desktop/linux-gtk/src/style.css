@@ -716,6 +716,15 @@ popover.smd-menu .menu-shortcut { color: @smd_secondary; font-size: 15px; }
   font-size: 16px;
 }
 .find-status { color: @smd_secondary; min-width: 60px; font-feature-settings: "tnum"; }
+/* Close (not exact) matches: say so plainly, in a cooler colour that
+   matches their highlight. */
+.find-status.loose {
+  color: #a9c9ef;
+  background: alpha(#a9c9ef, .12);
+  border-radius: 100px;
+  padding: 3px 10px;
+  font-weight: 650;
+}
 .supermd-window .find-bar button.find-option {
   min-width: 44px;
   min-height: 44px;
