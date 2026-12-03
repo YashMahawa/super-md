@@ -711,7 +711,10 @@ pub(super) fn formula_paintables(
                 let below = -lift;
                 let above = full - below;
                 // A table cell clips at its own edges, so there the row grows.
-                let limit = if bleed { 0.45 * em } else { 0.0 };
+                // KaTeX's line box holds the whole formula, so tall ones (fractions,
+                // integrals) grow their line; only a hair may reach into the
+                // leading. A larger allowance let neighbouring fractions overlap.
+                let limit = if bleed { 0.05 * em } else { 0.0 };
                 let top = (above - 1.0 * em).clamp(0.0, limit);
                 let bottom = (below - 0.38 * em).clamp(0.0, limit);
                 paintable.set_bleed(top, bottom);

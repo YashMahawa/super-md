@@ -364,6 +364,13 @@ impl DocumentWindow {
                 .get()
                 .map_or(offset, |editor| editor.to_view(offset))
         });
+        // The page scrollbar names the section while it is dragged.
+        for viewport in [&source_viewport, &read_viewport] {
+            let outline = Rc::downgrade(&outline);
+            viewport.set_section_lookup(Rc::new(move |view, offset| {
+                outline.upgrade().and_then(|outline| outline.section_at(view, offset))
+            }));
+        }
         let pages = gtk::Stack::new();
         pages.set_vexpand(true);
         pages.add_named(&folder_page, Some("folder"));

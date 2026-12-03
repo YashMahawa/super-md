@@ -18,6 +18,8 @@ pub(super) struct Outline {
     pub widget: gtk::ScrolledWindow,
     rows: gtk::StringList,
     entries: RefCell<Vec<Entry>>,
+    reader: glib::WeakRef<gtk::TextView>,
+    editor_offset: Rc<dyn Fn(i32) -> i32>,
 }
 
 impl Outline {
@@ -61,10 +63,13 @@ impl Outline {
             .child(&list)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
+        let editor_offset: Rc<dyn Fn(i32) -> i32> = Rc::new(editor_offset);
         let outline = Rc::new(Self {
             widget,
             rows,
             entries: RefCell::new(Vec::new()),
+            reader: reader.downgrade(),
+            editor_offset: editor_offset.clone(),
         });
         let target = Rc::downgrade(&outline);
         let editor = editor.downgrade();
@@ -79,7 +84,7 @@ impl Outline {
             let Some(entry) = entries.get(index as usize) else {
                 return;
             };
-            jump(entry, &editor, &reader, &editor_offset);
+            jump(entry, &editor, &reader, &*editor_offset);
         });
         outline
     }
@@ -125,6 +130,27 @@ impl Outline {
             self.rows.n_items(),
             &labels.iter().map(String::as_str).collect::<Vec<_>>(),
         );
+    }
+
+    /// Title of the last heading at or before `offset` in `view`'s buffer.
+    pub(super) fn section_at(&self, view: &gtk::TextView, offset: i32) -> Option<String> {
+        let reading = self.reader.upgrade().as_ref() == Some(view);
+        let buffer = view.buffer();
+        let entries = self.entries.borrow();
+        let index = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                let at = if reading {
+                    buffer.iter_at_mark(entry.preview.as_ref()?).offset()
+                } else {
+                    (self.editor_offset)(entry.source)
+                };
+                (at <= offset).then_some(index)
+            })
+            .last()?;
+        let row = self.rows.string(index as u32)?;
+        Some(row.split_once('\t').map_or(row.to_string(), |(_, title)| title.to_owned()))
     }
 
     pub(super) fn open_heading(

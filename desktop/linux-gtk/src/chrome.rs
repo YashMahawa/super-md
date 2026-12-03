@@ -515,7 +515,8 @@ pub(super) fn action_menu(anchor: &gtk::Button, items: &[(&str, &str, &str, &str
 
 /// A scrollbar that fades out after a moment without scrolling or hover and
 /// returns on the next scroll, like the Qt reader's scroll indicators.
-pub(crate) fn autohide(bar: &gtk::Scrollbar) {
+/// Returns a function that shows it again (e.g. when the pointer nears it).
+pub(crate) fn autohide(bar: &gtk::Scrollbar) -> std::rc::Rc<dyn Fn()> {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     bar.add_css_class("autohide");
@@ -536,7 +537,7 @@ pub(crate) fn autohide(bar: &gtk::Scrollbar) {
             let slot = timer.clone();
             let hovered = hovered.clone();
             *timer.borrow_mut() = Some(glib::timeout_add_local_once(
-                std::time::Duration::from_millis(1100),
+                std::time::Duration::from_millis(1400),
                 move || {
                     slot.borrow_mut().take();
                     if let Some(bar) = weak.upgrade() {
@@ -556,9 +557,11 @@ pub(crate) fn autohide(bar: &gtk::Scrollbar) {
         enter_hover.set(true);
         enter_wake();
     });
+    let leave_wake = wake.clone();
     motion.connect_leave(move |_| {
         hovered.set(false);
-        wake();
+        leave_wake();
     });
     bar.add_controller(motion);
+    wake
 }

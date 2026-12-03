@@ -11,6 +11,9 @@ use std::rc::Rc;
 
 type Point = (f64, f64);
 
+/// The heading a buffer offset of a view falls under.
+pub(super) type SectionLookup = Rc<dyn Fn(&gtk::TextView, i32) -> Option<String>>;
+
 mod imp {
     use super::*;
     use gtk::subclass::prelude::*;
@@ -31,6 +34,11 @@ mod imp {
         pub(super) glide: Cell<Option<(f64, Point, Point)>>,
         pub(super) glide_tick: RefCell<Option<gtk::TickCallbackId>>,
         pub(super) last_frame: Cell<i64>,
+        /// Shown beside the thumb while the page scrollbar is dragged.
+        pub(super) pill: RefCell<Option<(gtk::Box, gtk::Label, gtk::Label)>>,
+        pub(super) dragging: Cell<bool>,
+        pub(super) wake_bar: RefCell<Option<Rc<dyn Fn()>>>,
+        pub(super) section: RefCell<Option<super::SectionLookup>>,
     }
 
     #[glib::object_subclass]
@@ -47,6 +55,9 @@ mod imp {
             }
             for bar in [self.vbar.take(), self.hbar.take()].into_iter().flatten() {
                 bar.unparent();
+            }
+            if let Some((pill, _, _)) = self.pill.take() {
+                pill.unparent();
             }
             if let Some(child) = self.child.take() {
                 child.unparent();
@@ -99,11 +110,29 @@ mod imp {
             if let (Some(top), Some(scroll)) = (self.pending_top.take(), self.scroll.upgrade()) {
                 scroll.set_value(top.clamp(scroll.lower(), (scroll.upper() - scroll.page_size()).max(0.0)));
             }
+            let mut bar_width = 0;
             if let Some(bar) = self.vbar.borrow().as_ref() {
                 let (_, natural, _, _) = bar.measure(gtk::Orientation::Horizontal, -1);
+                bar_width = natural;
                 bar.allocate(natural, height, -1, Some(gsk::Transform::new().translate(
                     &graphene::Point::new((width - natural) as f32, 0.0),
                 )));
+            }
+            if let Some((pill, _, _)) = self.pill.borrow().as_ref() {
+                let shown = self.dragging.get();
+                pill.set_child_visible(shown);
+                if shown {
+                    let (_, pill_width, _, _) = pill.measure(gtk::Orientation::Horizontal, -1);
+                    let pill_width = pill_width.min((width - bar_width - 24).max(80));
+                    let (_, pill_height, _, _) = pill.measure(gtk::Orientation::Vertical, pill_width);
+                    let centre = surface.thumb_centre(f64::from(height));
+                    let y = (centre - f64::from(pill_height) / 2.0)
+                        .clamp(8.0, f64::from((height - pill_height - 8).max(8)));
+                    let x = (width - bar_width - pill_width - 10).max(8);
+                    pill.allocate(pill_width, pill_height, -1, Some(gsk::Transform::new().translate(
+                        &graphene::Point::new(x as f32, y as f32),
+                    )));
+                }
             }
             if let Some(bar) = self.hbar.borrow().as_ref() {
                 let overflow = space > f64::from(width) + 0.5;
@@ -124,6 +153,9 @@ mod imp {
             }
             for bar in [self.vbar.borrow().clone(), self.hbar.borrow().clone()].into_iter().flatten() {
                 surface.snapshot_child(&bar, snapshot);
+            }
+            if let Some((pill, _, _)) = self.pill.borrow().as_ref() {
+                surface.snapshot_child(pill, snapshot);
             }
         }
     }
@@ -156,8 +188,9 @@ impl Surface {
         pane.set_vscrollbar_policy(gtk::PolicyType::External);
         let vbar = gtk::Scrollbar::new(gtk::Orientation::Vertical, Some(&scroll));
         vbar.add_css_class("document-scrollbar");
-        crate::chrome::autohide(&vbar);
+        imp.wake_bar.replace(Some(crate::chrome::autohide(&vbar)));
         vbar.set_parent(&surface);
+        surface.install_pill(&vbar, &scroll);
         imp.vbar.replace(Some(vbar));
         let horizontal = gtk::Adjustment::new(0.0, 0.0, 1.0, 1.0, 1.0, 1.0);
         let target = surface.downgrade();
@@ -420,12 +453,94 @@ impl Surface {
         false
     }
 
+    /// Name the section at a buffer offset of the surface's view, for the
+    /// drag pill (the note's outline knows the headings).
+    pub(super) fn set_section_lookup(&self, lookup: SectionLookup) {
+        self.imp().section.replace(Some(lookup));
+    }
+
+    /// Vertical centre of the page scrollbar's thumb, in surface pixels.
+    fn thumb_centre(&self, height: f64) -> f64 {
+        let Some(scroll) = self.imp().scroll.upgrade() else { return height / 2.0 };
+        let range = (scroll.upper() - scroll.lower()).max(1.0);
+        let track = (height - 8.0).max(1.0);
+        let thumb = (track * scroll.page_size() / range).clamp(48.0_f64.min(track), track);
+        let movable = (range - scroll.page_size()).max(1.0);
+        let fraction = ((scroll.value() - scroll.lower()) / movable).clamp(0.0, 1.0);
+        4.0 + fraction * (track - thumb) + thumb / 2.0
+    }
+
+    fn update_pill(&self) {
+        let imp = self.imp();
+        let (Some(scroll), Some(view)) = (imp.scroll.upgrade(), imp.view.upgrade()) else { return };
+        let pill = imp.pill.borrow();
+        let Some((_, section, percent)) = pill.as_ref() else { return };
+        let movable = (scroll.upper() - scroll.lower() - scroll.page_size()).max(1.0);
+        let fraction = ((scroll.value() - scroll.lower()) / movable).clamp(0.0, 1.0);
+        percent.set_label(&format!("{:.0}%", fraction * 100.0));
+        let visible = view.visible_rect();
+        let (iter, _) = view.line_at_y(visible.y() + 4);
+        let title = imp.section.borrow().as_ref().and_then(|lookup| lookup(&view, iter.offset()));
+        section.set_visible(title.is_some());
+        section.set_label(title.as_deref().unwrap_or(""));
+    }
+
+    fn install_pill(&self, bar: &gtk::Scrollbar, scroll: &gtk::Adjustment) {
+        let pill = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        pill.add_css_class("scroll-pill");
+        pill.set_can_target(false);
+        let section = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(36)
+            .xalign(0.0)
+            .build();
+        let percent = gtk::Label::new(None);
+        percent.add_css_class("scroll-pill-percent");
+        pill.append(&section);
+        pill.append(&percent);
+        pill.set_parent(self);
+        pill.set_child_visible(false);
+        self.imp().pill.replace(Some((pill, section, percent)));
+
+        // The scrollbar's inner GtkRange marks itself `.dragging` while its
+        // thumb is held.
+        let range = std::iter::successors(bar.first_child(), |child| child.next_sibling())
+            .find(|child| child.is::<gtk::Range>())
+            .unwrap_or_else(|| bar.clone().upcast());
+        let target = self.downgrade();
+        range.connect_notify_local(Some("css-classes"), move |bar, _| {
+            let Some(surface) = target.upgrade() else { return };
+            let dragging = bar.has_css_class("dragging");
+            if surface.imp().dragging.replace(dragging) != dragging {
+                if dragging {
+                    surface.update_pill();
+                }
+                surface.queue_allocate();
+            }
+        });
+        let target = self.downgrade();
+        scroll.connect_value_changed(move |_| {
+            if let Some(surface) = target.upgrade() {
+                if surface.imp().dragging.get() {
+                    surface.update_pill();
+                    surface.queue_allocate();
+                }
+            }
+        });
+    }
+
     fn install_input(&self) {
         let motion = gtk::EventControllerMotion::new();
         let target = self.downgrade();
         motion.connect_motion(move |_, x, y| {
             if let Some(surface) = target.upgrade() {
                 surface.imp().pointer.set(Some((x, y)));
+                // Bring the scrollbar back as the pointer nears it.
+                if x >= f64::from(surface.width()) - 36.0 {
+                    if let Some(wake) = surface.imp().wake_bar.borrow().as_ref() {
+                        wake();
+                    }
+                }
             }
         });
         let target = self.downgrade();

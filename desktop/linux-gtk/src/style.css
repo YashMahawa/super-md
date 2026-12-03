@@ -101,29 +101,33 @@
 .table-cell.table-header { background: @smd_surface_high; font-weight: 650; }
 .table-content, .table-content text { background: transparent; color: @smd_text; }
 .supermd-window switch {
-  /* Material 3 switch: 52x32 track, 16px handle growing to 24px when on. */
-  min-width: 52px;
-  min-height: 32px;
+  /* A compact switch: slim track, a handle that slides and grows a little
+     when on, and a soft halo instead of a colour flip on hover. */
+  min-width: 44px;
+  min-height: 24px;
   padding: 0;
-  border: 2px solid @smd_secondary;
+  border: 1px solid alpha(@smd_text, .26);
   border-radius: 100px;
-  background: @smd_surface_high;
+  background: alpha(@smd_text, .10);
   box-shadow: none;
-  transition: background-color 160ms ease-out, border-color 160ms ease-out;
+  transition: background-color 180ms ease-out, border-color 180ms ease-out, box-shadow 180ms ease-out;
 }
+.supermd-window switch:hover { box-shadow: 0 0 0 4px alpha(@smd_text, .06); }
+.supermd-window switch:focus-visible { box-shadow: 0 0 0 3px alpha(@smd_accent, .45); }
 .supermd-window switch:checked { background: @smd_accent; border-color: @smd_accent; }
+.supermd-window switch:checked:hover { box-shadow: 0 0 0 4px alpha(@smd_accent, .16); }
+.supermd-window switch:disabled { opacity: .45; }
 .supermd-window switch slider {
   min-width: 16px;
   min-height: 16px;
-  margin: 6px;
+  margin: 3px 4px;
   border-radius: 100px;
-  background: @smd_secondary;
-  box-shadow: none;
-  transition: all 160ms cubic-bezier(.2, 0, 0, 1);
+  background: alpha(@smd_text, .72);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  transition: all 200ms cubic-bezier(.2, 0, 0, 1);
 }
-.supermd-window switch:checked slider { min-width: 24px; min-height: 24px; margin: 2px; background: @smd_on_accent; }
-.supermd-window switch:hover slider { background: @smd_text; }
-.supermd-window switch:checked:hover slider { background: @smd_primary_container; }
+.supermd-window switch:checked slider { min-width: 18px; min-height: 18px; margin: 2px 3px; background: #fffdf9; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+.supermd-window switch:active slider { min-width: 22px; }
 .supermd-window switch image { color: transparent; }
 
 /* Pick-lists (`choice.rs`), as the Qt ChoiceField/FontField. */
@@ -454,24 +458,68 @@ expressive-slider { min-height: 44px; }
    page) fade after a moment without scrolling. */
 .supermd-window scrollbar { background: transparent; border: none; transition: opacity 220ms ease-out; }
 .supermd-window scrollbar.autohide.idle { opacity: 0; }
-.supermd-window scrollbar trough { background: transparent; border: none; border-radius: 100px; margin: 2px; }
+.supermd-window scrollbar trough { background: transparent; border: none; border-radius: 100px; margin: 2px; transition: background-color 160ms ease-out; }
+.supermd-window scrollbar:hover trough { background: alpha(@smd_text, .06); }
 .supermd-window scrollbar slider {
-  min-width: 4px;
-  min-height: 4px;
+  min-width: 6px;
+  min-height: 6px;
   margin: 0;
-  border: none;
+  border: 2px solid transparent;
+  background-clip: padding-box;
   border-radius: 100px;
-  background: alpha(@smd_accent, .5);
-  transition: background-color 140ms ease-out, min-width 140ms ease-out, min-height 140ms ease-out;
+  background-color: alpha(@smd_text, .30);
+  transition: background-color 140ms ease-out, border-width 140ms ease-out;
 }
-.supermd-window scrollbar.vertical:hover slider,
-.supermd-window scrollbar.vertical.dragging slider { min-width: 8px; }
-.supermd-window scrollbar.horizontal:hover slider,
-.supermd-window scrollbar.horizontal.dragging slider { min-height: 8px; }
-.supermd-window scrollbar.overlay-indicator:not(.dragging):not(.hovering) slider { min-width: 4px; min-height: 4px; margin: 0; }
-.supermd-window scrollbar:hover slider { background: alpha(@smd_accent, .78); }
-.supermd-window scrollbar slider:active { background: @smd_accent; }
+.supermd-window scrollbar.vertical slider { min-height: 32px; }
+.supermd-window scrollbar.horizontal slider { min-width: 32px; }
+.supermd-window scrollbar:hover slider { border-width: 0; background-color: alpha(@smd_accent, .82); }
+.supermd-window scrollbar.vertical:hover slider { min-width: 10px; }
+.supermd-window scrollbar.horizontal:hover slider { min-height: 10px; }
+.supermd-window scrollbar range.dragging slider { border-width: 0; background-color: @smd_accent; }
+/* Overlay indicators (tables, wide formulas) stay a hairline until used. */
+.supermd-window scrollbar.overlay-indicator:not(.hovering) slider { min-width: 5px; min-height: 5px; border-width: 0; background-color: alpha(@smd_text, .40); }
+.supermd-window scrollbar.overlay-indicator.vertical:not(.hovering) slider { min-height: 32px; }
+.supermd-window scrollbar.overlay-indicator.horizontal:not(.hovering) slider { min-width: 32px; }
+.supermd-window scrollbar.overlay-indicator:not(.hovering) trough { background: transparent; }
 .supermd-window scrollbar button { min-width: 0; min-height: 0; padding: 0; background: none; }
+/* The page scrollbar (Source, Live, Read): a constant 16 px grab zone, a
+   thumb that never shrinks below 48 px however long the note, neutral at
+   rest and accent under the pointer, with a faint track while in use.
+   The transparent border keeps the thumb slim at rest without changing
+   the hit area when it widens. */
+.supermd-window scrollbar.document-scrollbar trough { margin: 2px 0; border-radius: 100px; transition: background-color 160ms ease-out; }
+.supermd-window scrollbar.document-scrollbar:hover trough,
+.supermd-window scrollbar.document-scrollbar range.dragging trough { background: alpha(@smd_text, .07); }
+.supermd-window scrollbar.document-scrollbar slider {
+  border: 5px solid transparent;
+  background-clip: padding-box;
+  background-color: alpha(@smd_text, .34);
+  transition: background-color 140ms ease-out, border-width 140ms ease-out;
+}
+.supermd-window scrollbar.document-scrollbar.vertical slider { min-width: 6px; min-height: 48px; }
+.supermd-window scrollbar.document-scrollbar.horizontal slider { min-height: 6px; min-width: 48px; }
+.supermd-window scrollbar.document-scrollbar:hover slider,
+.supermd-window scrollbar.document-scrollbar range.dragging slider { border-width: 3px; }
+.supermd-window scrollbar.document-scrollbar.vertical:hover slider,
+.supermd-window scrollbar.document-scrollbar.vertical range.dragging slider { min-width: 10px; }
+.supermd-window scrollbar.document-scrollbar.horizontal:hover slider,
+.supermd-window scrollbar.document-scrollbar.horizontal range.dragging slider { min-height: 10px; }
+.supermd-window scrollbar.document-scrollbar:hover slider { background-color: alpha(@smd_accent, .85); }
+.supermd-window scrollbar.document-scrollbar slider:active,
+.supermd-window scrollbar.document-scrollbar range.dragging slider { background-color: @smd_accent; }
+/* Where you are while dragging the page scrollbar: section and percent. */
+.scroll-pill {
+  padding: 7px 14px;
+  border: 1px solid @smd_line;
+  border-radius: 100px;
+  background: @smd_surface_high;
+  color: @smd_text;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.34);
+  font-weight: 650;
+  font-size: 14px;
+  font-feature-settings: "tnum";
+}
+.scroll-pill .scroll-pill-percent { color: @smd_accent; }
 tooltip {
   padding: 6px 10px;
   border-radius: 10px;
