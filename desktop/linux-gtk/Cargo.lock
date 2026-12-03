@@ -1118,6 +1118,7 @@ dependencies = [
  "smd-portable",
  "svgtypes",
  "tempfile",
+ "ttf-parser",
  "zip",
 ]
 

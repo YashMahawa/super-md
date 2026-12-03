@@ -30,6 +30,18 @@ pub(super) fn card() -> gtk::Box {
     card
 }
 
+/// A text button with a leading glyph, like Qt's `ActionButton` with
+/// `glyph` set (40 px high, 14 px label).
+pub(super) fn glyph_button(icon: &str, label: &str) -> gtk::Button {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    content.append(&gtk::Image::from_icon_name(icon));
+    content.append(&gtk::Label::builder().label(label).ellipsize(gtk::pango::EllipsizeMode::Middle).build());
+    let button = gtk::Button::builder().child(&content).halign(gtk::Align::Start).build();
+    button.add_css_class("settings-text-button");
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    button
+}
+
 /// A switch with a title and optional description; the whole row toggles.
 pub(super) fn switch_row(
     title: &str,
@@ -37,7 +49,8 @@ pub(super) fn switch_row(
     active: bool,
     changed: impl Fn(bool) + 'static,
 ) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    // Qt's Material `Switch`: the switch leads and its text follows.
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("appearance-row");
     row.add_css_class("switch-row");
     let text = gtk::Box::new(gtk::Orientation::Vertical, 3);
@@ -47,7 +60,6 @@ pub(super) fn switch_row(
     if let Some(description) = description {
         text.append(&note(description));
     }
-    row.append(&text);
     let switch = gtk::Switch::builder()
         .active(active)
         .valign(gtk::Align::Center)
@@ -69,75 +81,8 @@ pub(super) fn switch_row(
     });
     row.add_controller(click);
     row.append(&switch);
+    row.append(&text);
     row
-}
-
-fn humanize(action: &str) -> String {
-    let name = action.split_once('.').map_or(action, |(_, name)| name);
-    let named = match name {
-        "search-workspace" => "Quick switcher",
-        "reopen-tab" => "Reopen closed tab",
-        "save-as" => "Save as",
-        "latex-repair" => "Review LaTeX repairs",
-        "insert-media" => "Insert image or link",
-        "zoom-in" => "Zoom in",
-        "zoom-out" => "Zoom out",
-        "zoom-reset" => "Reset zoom",
-        _ => "",
-    };
-    if !named.is_empty() {
-        return named.to_owned();
-    }
-    let mut words = name.replace('-', " ");
-    if let Some(first) = words.get_mut(0..1) {
-        first.make_ascii_uppercase();
-    }
-    words
-}
-
-fn keycap(text: &str) -> gtk::Label {
-    gtk::Label::builder()
-        .label(text)
-        .css_classes(["keycap"])
-        .build()
-}
-
-fn shortcuts(app: Option<gtk::Application>) -> gtk::Box {
-    let section = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    section.append(&heading("Keyboard shortcuts"));
-    section.append(&note("Shortcuts active in every Super MD window."));
-    let list = card();
-    let mut entries: Vec<(String, Vec<String>)> = app
-        .map(|app| {
-            app.list_action_descriptions()
-                .iter()
-                .filter_map(|action| {
-                    let labels: Vec<String> = app
-                        .accels_for_action(action)
-                        .iter()
-                        .filter_map(|accel| gtk::accelerator_parse(accel))
-                        .map(|(key, mods)| gtk::accelerator_get_label(key, mods).to_string())
-                        .collect();
-                    (!labels.is_empty()).then(|| (humanize(action), labels))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    entries.sort();
-    entries.dedup();
-    for (label, accels) in entries {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        row.add_css_class("appearance-row");
-        row.append(&gtk::Label::builder().label(&label).xalign(0.0).hexpand(true).build());
-        let keys = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        for accel in accels.iter().take(2) {
-            keys.append(&keycap(accel));
-        }
-        row.append(&keys);
-        list.append(&row);
-    }
-    section.append(&list);
-    section
 }
 
 fn about() -> gtk::Box {
@@ -203,7 +148,7 @@ pub(super) fn present(
         .transition_duration(160)
         .build();
     let mut all = sections;
-    all.push(("shortcuts", "Keyboard shortcuts", shortcuts(app).upcast()));
+    all.push(("shortcuts", "Keyboard shortcuts", crate::shortcuts::page(app).upcast()));
     all.push(("about", "About", about().upcast()));
     let mut group: Option<gtk::ToggleButton> = None;
     let scroll = gtk::ScrolledWindow::builder()

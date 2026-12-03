@@ -80,7 +80,6 @@ fn scroller(child: &gtk::Box, rows: usize) -> gtk::ScrolledWindow {
 }
 
 struct Inner {
-    button: gtk::Button,
     label: gtk::Label,
     choices: Vec<String>,
     selected: Cell<u32>,
@@ -89,7 +88,9 @@ struct Inner {
 
 /// A single choice from a short list, like the Qt `ChoiceField`.
 #[derive(Clone)]
-pub(super) struct ChoiceField(Rc<Inner>);
+// The button is held by the wrapper, not by `Inner`: the button's click
+// handler owns `Inner`, which therefore lives exactly as long as the button.
+pub(super) struct ChoiceField(Rc<Inner>, gtk::Button);
 
 impl ChoiceField {
     pub(super) fn from_strings(choices: &[&str]) -> Self {
@@ -98,34 +99,32 @@ impl ChoiceField {
             .hexpand(true)
             .ellipsize(pango::EllipsizeMode::End)
             .build();
-        // Caret then value, centred together, like the Qt `ChoiceField`.
+        // Value at the start and the caret at the end, like the Qt
+        // `ChoiceField` (left padding 16, indicator in the right 44 px).
         let contents = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        contents.set_halign(gtk::Align::Center);
-        contents.append(&caret());
         contents.append(&label);
+        contents.append(&caret());
         let button = gtk::Button::builder()
             .child(&contents)
             .css_classes(["choice-field"])
             .build();
-        let field = Self(Rc::new(Inner {
+        let field = Self(
+            Rc::new(Inner {
+                label,
+                choices: choices.iter().map(|&text| text.to_owned()).collect(),
+                selected: Cell::new(0),
+                handlers: RefCell::new(Vec::new()),
+            }),
             button,
-            label,
-            choices: choices.iter().map(|&text| text.to_owned()).collect(),
-            selected: Cell::new(0),
-            handlers: RefCell::new(Vec::new()),
-        }));
+        );
         field.refresh();
-        let weak = Rc::downgrade(&field.0);
-        field.0.button.connect_clicked(move |_| {
-            if let Some(inner) = weak.upgrade() {
-                ChoiceField(inner).open();
-            }
-        });
+        let inner = field.0.clone();
+        field.1.connect_clicked(move |button| ChoiceField(inner.clone(), button.clone()).open());
         field
     }
 
     pub(super) fn widget(&self) -> &gtk::Button {
-        &self.0.button
+        &self.1
     }
 
     pub(super) fn selected(&self) -> u32 {
@@ -150,11 +149,11 @@ impl ChoiceField {
     fn refresh(&self) {
         let text = self.0.choices.get(self.selected() as usize).map_or("", String::as_str);
         self.0.label.set_text(text);
-        self.0.button.update_property(&[gtk::accessible::Property::Label(text)]);
+        self.1.update_property(&[gtk::accessible::Property::Label(text)]);
     }
 
     fn open(&self) {
-        let popover = menu(&self.0.button);
+        let popover = menu(&self.1);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let mut current = None;
         for (index, text) in self.0.choices.iter().enumerate() {
@@ -174,7 +173,7 @@ impl ChoiceField {
             list.append(&item);
         }
         popover.set_child(Some(&scroller(&list, self.0.choices.len())));
-        let width = self.0.button.width().clamp(180, 440);
+        let width = self.1.width().clamp(180, 440);
         popover.set_size_request(width, -1);
         popover.connect_closed(|popover| {
             let popover = popover.clone();
@@ -188,7 +187,6 @@ impl ChoiceField {
 }
 
 struct FontInner {
-    button: gtk::Button,
     label: gtk::Label,
     family: RefCell<String>,
     handlers: RefCell<Vec<Rc<dyn Fn(&str)>>>,
@@ -197,42 +195,40 @@ struct FontInner {
 /// A searchable font family picker, like the Qt `FontField`: search sits
 /// inside the menu and only an explicit choice changes the value.
 #[derive(Clone)]
-pub(super) struct FontField(Rc<FontInner>);
+pub(super) struct FontField(Rc<FontInner>, gtk::Button);
 
 impl FontField {
     pub(super) fn new(family: &str) -> Self {
         let label = gtk::Label::builder()
-            .xalign(0.0)
-            .hexpand(true)
             .ellipsize(pango::EllipsizeMode::End)
             .build();
-        // Caret then value, centred together, like the Qt `ChoiceField`.
+        // Qt's `FontField` is a tonal ActionButton (48 px): the caret glyph
+        // and then the family, centred.
         let contents = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         contents.set_halign(gtk::Align::Center);
         contents.append(&caret());
         contents.append(&label);
         let button = gtk::Button::builder()
             .child(&contents)
-            .css_classes(["choice-field", "font-field"])
+            .css_classes(["font-field", "settings-tonal"])
             .build();
-        let field = Self(Rc::new(FontInner {
+        let field = Self(
+            Rc::new(FontInner {
+                label,
+                family: RefCell::new(String::new()),
+                handlers: RefCell::new(Vec::new()),
+            }),
             button,
-            label,
-            family: RefCell::new(String::new()),
-            handlers: RefCell::new(Vec::new()),
-        }));
+        );
         field.show(family);
-        let weak = Rc::downgrade(&field.0);
-        field.0.button.connect_clicked(move |_| {
-            if let Some(inner) = weak.upgrade() {
-                FontField(inner).open();
-            }
-        });
+        // The click handler owns the state, so it lives as long as the button.
+        let inner = field.0.clone();
+        field.1.connect_clicked(move |button| FontField(inner.clone(), button.clone()).open());
         field
     }
 
     pub(super) fn widget(&self) -> &gtk::Button {
-        &self.0.button
+        &self.1
     }
 
     pub(super) fn family(&self) -> String {
@@ -246,8 +242,7 @@ impl FontField {
         let attributes = pango::AttrList::new();
         attributes.insert(pango::AttrString::new_family(family));
         self.0.label.set_attributes(Some(&attributes));
-        self.0
-            .button
+        self.1
             .update_property(&[gtk::accessible::Property::Label(&format!("Font: {family}"))]);
     }
 
@@ -264,10 +259,9 @@ impl FontField {
     }
 
     fn open(&self) {
-        let popover = menu(&self.0.button);
+        let popover = menu(&self.1);
         let mut families: Vec<String> = self
-            .0
-            .button
+            .1
             .pango_context()
             .list_families()
             .iter()
@@ -321,7 +315,7 @@ impl FontField {
         layout.append(&query);
         layout.append(&scroll);
         popover.set_child(Some(&layout));
-        popover.set_size_request(self.0.button.width().clamp(260, 440), -1);
+        popover.set_size_request(self.1.width().clamp(260, 440), -1);
         popover.connect_closed(|popover| {
             let popover = popover.clone();
             glib::idle_add_local_once(move || popover.unparent());

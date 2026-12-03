@@ -575,9 +575,13 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
             } else {
                 paint.new_fill.clone()
             };
+            // A light neutral panel (Matplotlib's axes face) deliberately
+            // becomes paper, as in the Qt reader; only other faint shapes
+            // are lifted off their backdrop.
             let faint = !paint.label
                 && paint.bounds.is_some()
                 && !paint.paper
+                && intended != hex(paper)
                 && paint.stroke == "none"
                 && rgb(&intended).is_some_and(|i| contrast(i, background) < 1.6);
             let fill = if paint.label {

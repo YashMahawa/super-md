@@ -34,6 +34,115 @@ fn black_role(role: &str) -> Option<&'static str> {
 
 const LIMIT: usize = 2 * 1024 * 1024;
 const SCHEMES: [&str; 3] = ["dark", "light", "black"];
+/// Qt's theme choices, in its order; "system" follows the desktop.
+const CHOICES: [(&str, &str); 4] = [("system", "System"), ("light", "Light"), ("dark", "Dark"), ("black", "Pure black")];
+const ACCENTS: [(&str, &str); 5] = [("system", "System accent"), ("blue", "Blue"), ("violet", "Violet"), ("rose", "Rose"), ("amber", "Amber")];
+
+/// Qt's fixed theme colours (`ui/theme.py` ACCENTS through Material
+/// TonalSpot), generated once with the Qt code: (accent-scheme, role, colour).
+const ACCENT_ROLES: &[(&str, &str, &str)] = &[
+    ("blue-dark", "surface", "#111318"),
+    ("blue-dark", "surface-low", "#191c20"),
+    ("blue-dark", "surface-high", "#282a2f"),
+    ("blue-dark", "primary", "#a8c8ff"),
+    ("blue-dark", "on-primary", "#05305f"),
+    ("blue-dark", "primary-container", "#254777"),
+    ("blue-dark", "on-primary-container", "#d5e3ff"),
+    ("blue-dark", "text", "#e1e2e9"),
+    ("blue-dark", "muted", "#c4c6cf"),
+    ("blue-dark", "outline", "#43474e"),
+    ("blue-light", "surface", "#d4e0fb"),
+    ("blue-light", "surface-low", "#d1ddf6"),
+    ("blue-light", "surface-high", "#c1cfe9"),
+    ("blue-light", "primary", "#3f5f90"),
+    ("blue-light", "on-primary", "#ffffff"),
+    ("blue-light", "primary-container", "#d5e3ff"),
+    ("blue-light", "on-primary-container", "#254777"),
+    ("blue-light", "text", "#282c32"),
+    ("blue-light", "muted", "#43474e"),
+    ("blue-light", "outline", "#9fa1a9"),
+    ("green-dark", "surface", "#0f1512"),
+    ("green-dark", "surface-low", "#171d1a"),
+    ("green-dark", "surface-high", "#252b28"),
+    ("green-dark", "primary", "#8ad6b7"),
+    ("green-dark", "on-primary", "#003828"),
+    ("green-dark", "primary-container", "#00513c"),
+    ("green-dark", "on-primary-container", "#a6f2d2"),
+    ("green-dark", "text", "#dee4df"),
+    ("green-dark", "muted", "#bfc9c2"),
+    ("green-dark", "outline", "#404944"),
+    ("green-light", "surface", "#a9eed1"),
+    ("green-light", "surface-low", "#ade9d0"),
+    ("green-light", "surface-high", "#a0dbc2"),
+    ("green-light", "primary", "#1a6b52"),
+    ("green-light", "on-primary", "#ffffff"),
+    ("green-light", "primary-container", "#a6f2d2"),
+    ("green-light", "on-primary-container", "#00513c"),
+    ("green-light", "text", "#232e29"),
+    ("green-light", "muted", "#404944"),
+    ("green-light", "outline", "#9aa49d"),
+    ("violet-dark", "surface", "#151218"),
+    ("violet-dark", "surface-low", "#1d1b20"),
+    ("violet-dark", "surface-high", "#2c292f"),
+    ("violet-dark", "primary", "#d4bbfc"),
+    ("violet-dark", "on-primary", "#39255c"),
+    ("violet-dark", "primary-container", "#503c74"),
+    ("violet-dark", "on-primary-container", "#ebdcff"),
+    ("violet-dark", "text", "#e7e0e8"),
+    ("violet-dark", "muted", "#cbc4cf"),
+    ("violet-dark", "outline", "#49454e"),
+    ("violet-light", "surface", "#e8dafb"),
+    ("violet-light", "surface-low", "#e5d7f6"),
+    ("violet-light", "surface-high", "#d7c9e9"),
+    ("violet-light", "primary", "#69548d"),
+    ("violet-light", "on-primary", "#ffffff"),
+    ("violet-light", "primary-container", "#ebdcff"),
+    ("violet-light", "on-primary-container", "#503c74"),
+    ("violet-light", "text", "#2d2a32"),
+    ("violet-light", "muted", "#49454e"),
+    ("violet-light", "outline", "#a59fa9"),
+    ("rose-dark", "surface", "#191113"),
+    ("rose-dark", "surface-low", "#22191c"),
+    ("rose-dark", "surface-high", "#31282a"),
+    ("rose-dark", "primary", "#ffb0c9"),
+    ("rose-dark", "on-primary", "#541d33"),
+    ("rose-dark", "primary-container", "#6f3349"),
+    ("rose-dark", "on-primary-container", "#ffd9e2"),
+    ("rose-dark", "text", "#efdfe1"),
+    ("rose-dark", "muted", "#d5c2c6"),
+    ("rose-dark", "outline", "#514347"),
+    ("rose-light", "surface", "#fbd7df"),
+    ("rose-light", "surface-low", "#f7d5dd"),
+    ("rose-light", "surface-high", "#eac5cf"),
+    ("rose-light", "primary", "#8b4a61"),
+    ("rose-light", "on-primary", "#ffffff"),
+    ("rose-light", "primary-container", "#ffd9e2"),
+    ("rose-light", "on-primary-container", "#6f3349"),
+    ("rose-light", "text", "#33282c"),
+    ("rose-light", "muted", "#514347"),
+    ("rose-light", "outline", "#ae9da1"),
+    ("amber-dark", "surface", "#18120b"),
+    ("amber-dark", "surface-low", "#211b13"),
+    ("amber-dark", "surface-high", "#302921"),
+    ("amber-dark", "primary", "#f6bc6f"),
+    ("amber-dark", "on-primary", "#462b00"),
+    ("amber-dark", "primary-container", "#643f00"),
+    ("amber-dark", "on-primary-container", "#ffddb5"),
+    ("amber-dark", "text", "#ede0d4"),
+    ("amber-dark", "muted", "#d3c4b4"),
+    ("amber-dark", "outline", "#4f4539"),
+    ("amber-light", "surface", "#fbdbb5"),
+    ("amber-light", "surface-low", "#f6d8b5"),
+    ("amber-light", "surface-high", "#e7caa4"),
+    ("amber-light", "primary", "#815611"),
+    ("amber-light", "on-primary", "#ffffff"),
+    ("amber-light", "primary-container", "#ffddb5"),
+    ("amber-light", "on-primary-container", "#643f00"),
+    ("amber-light", "text", "#322a20"),
+    ("amber-light", "muted", "#4f4539"),
+    ("amber-light", "outline", "#ac9f90"),
+];
+
 macro_rules! presets {
     ($($name:literal),+) => { &[$(include_str!(concat!("../../../public/themes/", $name, ".supermd-theme.json"))),+] };
 }
@@ -87,7 +196,7 @@ impl Skin {
                 .iter()
                 .find(|entry| entry.1 == role)
                 .map_or(("#808080", "#808080"), |entry| (entry.2, entry.3));
-            let color = Self::color(Self::variant(value, scheme), scheme, role, dark, light);
+            let color = Self::color(Self::variant(value, scheme), scheme, Self::accent(value), role, dark, light);
             let mut rgba = gdk::RGBA::parse(color).unwrap_or(gdk::RGBA::new(0.5, 0.5, 0.5, 1.0));
             if matches!(role, "surface" | "surface-low" | "surface-high" | "primary" | "primary-container") {
                 // See `apply`: keep fills off GTK's opaque region so the
@@ -107,6 +216,7 @@ impl Skin {
             let accent = Self::color(
                 Self::variant(value, scheme),
                 scheme,
+                Self::accent(value),
                 "primary",
                 "#f2c492",
                 "#79522d",
@@ -137,6 +247,8 @@ impl Skin {
                     .unwrap_or(fallback)
             };
             let dark = scheme != "light";
+            let paper = color("surface", if dark { [23, 18, 14] } else { [253, 247, 238] });
+            let accent = color("primary", if dark { [198, 168, 237] } else { [101, 68, 131] });
             Look {
                 mode: MediaMode::read(
                     value[if vector { "diagrams" } else { "images" }]
@@ -145,8 +257,8 @@ impl Skin {
                 ),
                 dark,
                 vector,
-                paper: color("surface", if dark { [23, 18, 14] } else { [253, 247, 238] }),
-                ink: color("text", if dark { [244, 232, 219] } else { [35, 27, 20] }),
+                paper,
+                ink: media_ink(paper, accent),
             }
         })
     }
@@ -157,9 +269,9 @@ impl Skin {
             return;
         }
         if let Some(skin) = SKIN.with(|slot| slot.get().cloned()) {
-            let differs = skin.value.borrow()["fullscreen"].as_str().is_some_and(|name| {
-                Some(name) != skin.value.borrow()["scheme"].as_str()
-            });
+            // Qt's `fullTheme` defaults to Pure black.
+            let differs = Some(skin.value.borrow()["fullscreen"].as_str().unwrap_or("black"))
+                != skin.value.borrow()["scheme"].as_str();
             if differs {
                 skin.apply();
             }
@@ -190,15 +302,26 @@ impl Skin {
         });
     }
 
-    fn scheme(value: &Value) -> &str {
+    fn scheme(value: &Value) -> &'static str {
+        let known = |name: &&str| SCHEMES.contains(name) || *name == "system";
         let fullscreen = FULLSCREEN.with(|cell| cell.get())
-            .then(|| value["fullscreen"].as_str())
-            .flatten()
-            .filter(|name| SCHEMES.contains(name));
-        fullscreen
+            .then(|| value["fullscreen"].as_str().unwrap_or("black"))
+            .filter(known);
+        let chosen = fullscreen
             .or_else(|| value["scheme"].as_str())
-            .filter(|name| SCHEMES.contains(name))
-            .unwrap_or("dark")
+            .filter(known)
+            .unwrap_or("system");
+        match chosen {
+            "light" => "light",
+            "black" => "black",
+            "dark" => "dark",
+            _ if system_dark() => "dark",
+            _ => "light",
+        }
+    }
+
+    fn accent(value: &Value) -> &str {
+        value["accent"].as_str().unwrap_or("system")
     }
 
     fn variant<'a>(value: &'a Value, scheme: &str) -> &'a Value {
@@ -214,6 +337,7 @@ impl Skin {
     fn color<'a>(
         variant: &'a Value,
         scheme: &str,
+        accent: &str,
         role: &str,
         dark: &'a str,
         light: &'a str,
@@ -223,9 +347,18 @@ impl Skin {
                 return color;
             }
         }
+        let fixed = || {
+            let key = format!("{accent}-{}", if scheme == "light" { "light" } else { "dark" });
+            ACCENT_ROLES
+                .iter()
+                .find(|(name, known, _)| *name == key && *known == role)
+                .map(|(_, _, color)| *color)
+        };
         variant["colors"][role]
             .as_str()
             .filter(|ink| is_hex(ink))
+            // A custom theme wins; otherwise Qt's fixed theme colour.
+            .or_else(|| (accent != "system").then(fixed).flatten())
             .or_else(|| system_color(scheme, role))
             .unwrap_or(if scheme == "light" { light } else { dark })
     }
@@ -237,7 +370,7 @@ impl Skin {
         let variant = Self::variant(&value, scheme);
         let mut css = String::from(include_str!("style.css"));
         for &(token, role, dark, light) in ROLES {
-            let color = Self::color(variant, scheme, role, dark, light);
+            let color = Self::color(variant, scheme, Self::accent(&value), role, dark, light);
             if matches!(token, "smd_background" | "smd_surface" | "smd_surface_high" | "smd_accent" | "smd_primary_container") {
                 // A hair under opaque: GTK 4 then reports no opaque region to
                 // the compositor, so Hyprland blurs the wallpaper behind the
@@ -303,10 +436,13 @@ impl Skin {
         section.set_spacing(12);
         section.append(&crate::settings::heading("Appearance"));
         section.append(&crate::settings::note(
-            "Fullscreen can have a different theme. Pure black suits OLED screens. Imported Super MD themes provide their own light and dark colours.",
+            "System follows your desktop colors. Fullscreen can have a different theme.",
         ));
         let theme_card = crate::settings::card();
-        for (key, title) in [("scheme", "Workspace theme"), ("fullscreen", "Fullscreen theme")] {
+        for (key, title, default) in [
+            ("scheme", "Workspace theme", "system"),
+            ("fullscreen", "Fullscreen theme", "black"),
+        ] {
             let theme_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
             theme_row.add_css_class("appearance-row");
             theme_row.append(&gtk::Label::builder().label(title).xalign(0.0).build());
@@ -314,17 +450,13 @@ impl Skin {
             modes.add_css_class("mode-switcher");
             modes.add_css_class("settings-modes");
             modes.set_homogeneous(true);
-            let current = {
-                let value = skin.value.borrow();
-                value[key]
-                    .as_str()
-                    .filter(|name| SCHEMES.contains(name))
-                    .or_else(|| value["scheme"].as_str())
-                    .unwrap_or("dark")
-                    .to_owned()
-            };
+            let current = skin.value.borrow()[key]
+                .as_str()
+                .filter(|name| CHOICES.iter().any(|(id, _)| id == name))
+                .unwrap_or(default)
+                .to_owned();
             let mut group: Option<gtk::ToggleButton> = None;
-            for (mode, label) in [("dark", "Dark"), ("light", "Light"), ("black", "Pure black")] {
+            for (mode, label) in CHOICES {
                 let button = gtk::ToggleButton::with_label(label);
                 button.set_group(group.as_ref());
                 group.get_or_insert_with(|| button.clone());
@@ -341,6 +473,34 @@ impl Skin {
             theme_row.append(&modes);
             theme_card.append(&theme_row);
         }
+        // Theme colour, as Qt; a custom theme brings its own colours.
+        let accent_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        accent_row.add_css_class("appearance-row");
+        accent_row.append(&gtk::Label::builder().label("Theme color").xalign(0.0).build());
+        let accent = crate::choice::ChoiceField::from_strings(&ACCENTS.map(|(_, label)| label));
+        let chosen = Self::accent(&skin.value.borrow()).to_owned();
+        accent.set_selected(ACCENTS.iter().position(|(id, _)| *id == chosen).unwrap_or(0) as u32);
+        accent.widget().set_sensitive(skin.value.borrow()["theme"]["variants"].is_null());
+        let reference = skin.clone();
+        let report = notify.clone();
+        accent.connect_selected_notify(move |field| {
+            if let Some((id, _)) = ACCENTS.get(field.selected() as usize) {
+                reference.update("accent", json!(id), report.as_ref());
+            }
+        });
+        accent_row.append(accent.widget());
+        accent_row.append(&crate::settings::note(
+            "System uses your desktop accent when available; otherwise app blue. Choose a color independently of light or dark mode.",
+        ));
+        theme_card.append(&accent_row);
+        let reference = skin.clone();
+        let report = notify.clone();
+        let motion = skin.value.borrow()["motion"].as_bool().unwrap_or(true);
+        theme_card.append(&crate::settings::switch_row("Expressive motion", None, motion, move |on| {
+            reference.update("motion", json!(on), report.as_ref());
+            apply_motion();
+        }));
+        let picker_field = accent.clone();
         section.append(&theme_card);
         section.append(&crate::settings::heading("Custom theme"));
         let custom = crate::settings::card();
@@ -375,6 +535,7 @@ impl Skin {
             if let Some(label) = display.upgrade() {
                 label.set_text(next["name"].as_str().unwrap_or("Built-in appearance"));
             }
+            picker_field.widget().set_sensitive(next["variants"].is_null());
             reference.update("theme", next, report.as_ref());
         });
         let file = gtk::Button::with_label("Import theme…");
@@ -626,4 +787,76 @@ fn system_color(scheme: &str, role: &str) -> Option<&'static str> {
         }
         colors.iter().find(|(key, _)| *key == name).map(|(_, value)| *value)
     })
+}
+
+/// Whether the desktop prefers dark: the Caelestia palette's mode, else the
+/// GNOME colour-scheme key, else GTK's dark preference (Qt's `detect_system_dark`).
+fn system_dark() -> bool {
+    thread_local! {
+        static DARK: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
+    }
+    DARK.with(|cell| {
+        *cell.get_or_init(|| {
+            let palette = std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| glib::home_dir().join(".local/state"))
+                .join("caelestia/scheme.json");
+            if let Some(mode) = std::fs::read(palette)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .and_then(|data| data["mode"].as_str().map(str::to_owned))
+            {
+                return mode != "light";
+            }
+            let gnome = gio::SettingsSchemaSource::default()
+                .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
+                .filter(|schema| schema.has_key("color-scheme"))
+                .map(|_| gio::Settings::new("org.gnome.desktop.interface").string("color-scheme"));
+            if let Some(scheme) = gnome {
+                if scheme.contains("dark") {
+                    return true;
+                }
+                if scheme.contains("light") {
+                    return false;
+                }
+            }
+            gtk::Settings::default().is_none_or(|settings| settings.is_gtk_application_prefer_dark_theme())
+        })
+    })
+}
+
+/// Expressive motion (Qt's `motion`): GTK's own animation switch, which
+/// also drives this edition's springs and transitions.
+pub(super) fn apply_motion() {
+    thread_local! {
+        static SYSTEM: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
+    }
+    let Some(settings) = gtk::Settings::default() else { return };
+    let system = SYSTEM.with(|cell| *cell.get_or_init(|| settings.is_gtk_enable_animations()));
+    let wanted = SKIN
+        .with(|slot| slot.get().map(|skin| skin.value.borrow()["motion"].as_bool()))
+        .flatten()
+        .unwrap_or(true);
+    settings.set_gtk_enable_animations(system && wanted);
+}
+
+/// The Qt reader's `mediaTone` ink: the theme accent, blended towards black
+/// or white in 5% steps until it reaches 4.5:1 against the paper, so diagram
+/// lines and labels take the accent colour instead of plain text colour.
+fn media_ink(paper: [u8; 3], accent: [u8; 3]) -> [u8; 3] {
+    let to_rgb = |c: [u8; 3]| c.map(f64::from);
+    let paper_rgb = to_rgb(paper);
+    let target = if crate::svg_theme::contrast([0.0; 3], paper_rgb) > crate::svg_theme::contrast([255.0; 3], paper_rgb) {
+        [0.0; 3]
+    } else {
+        [255.0; 3]
+    };
+    let mut ink = accent;
+    let mut step = 1;
+    while crate::svg_theme::contrast(to_rgb(ink), paper_rgb) < 4.5 && step <= 20 {
+        let t = f64::from(step) / 20.0;
+        ink = [0, 1, 2].map(|i| (f64::from(accent[i]) * (1.0 - t) + target[i] * t).round() as u8);
+        step += 1;
+    }
+    ink
 }

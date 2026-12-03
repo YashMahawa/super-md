@@ -102,17 +102,6 @@ impl Canvas {
 
     fn prepare_zoom_texture(&self, source: &crate::assets::Image, look: crate::assets::Look) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        // Vector diagrams are drawn as GSK paths at any zoom: no bitmaps.
-        if self
-            .imp()
-            .image
-            .borrow()
-            .as_ref()
-            .and_then(|image| image.downcast_ref::<crate::formula_texture::FormulaTexture>())
-            .is_some_and(crate::formula_texture::FormulaTexture::is_vector)
-        {
-            return;
-        }
         let (width, height) = self.image_size();
         let pixel_ratio = self.scale_factor() as f32;
         // Render at the on-screen size, bounded to a 48 MB bitmap.
@@ -168,6 +157,8 @@ pub(super) fn present(
     source: crate::assets::Image,
     look: crate::assets::Look,
     title: &str,
+    // The note's own image: Replace and Remove, as in the Qt viewer.
+    edit: Option<Rc<dyn Fn(&'static str)>>,
 ) {
     use gtk::subclass::prelude::ObjectSubclassIsExt;
     let canvas = Canvas::new(image);
@@ -195,6 +186,15 @@ pub(super) fn present(
     controls.add_css_class("viewer-footer");
     controls.append(&amount);
     controls.append(&fit);
+    let mut edits = Vec::new();
+    if edit.is_some() {
+        for (label, action) in [("Replace", "replace"), ("Remove", "remove")] {
+            let button = gtk::Button::with_label(label);
+            button.add_css_class("pill");
+            controls.append(&button);
+            edits.push((button, action));
+        }
+    }
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     heading.add_css_class("viewer-bar");
     heading.add_css_class("viewer-header");
@@ -436,6 +436,16 @@ pub(super) fn present(
     layout.append(&canvas);
     layout.append(&controls);
     let dismiss = crate::chrome::dialog(root, title, &layout, crate::chrome::DialogSize::Bare, || {});
+    if let Some(edit) = edit {
+        for (button, action) in edits {
+            let dismiss = dismiss.clone();
+            let edit = edit.clone();
+            button.connect_clicked(move |_| {
+                dismiss();
+                edit(action);
+            });
+        }
+    }
     close.connect_clicked(move |_| dismiss());
     close.grab_focus();
 }
@@ -468,7 +478,7 @@ mod tests {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#.into(),
         );
         let look = crate::appearance::Skin::media_look(true);
-        present(&root, image.upcast(), source, look, "Test zoom");
+        present(&root, image.upcast(), source, look, "Test zoom", None);
         let canvas = canvas_in(root.upcast_ref()).unwrap();
         let controllers = canvas.observe_controllers();
         let gesture = (0..controllers.n_items())

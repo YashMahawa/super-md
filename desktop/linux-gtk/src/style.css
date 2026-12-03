@@ -12,6 +12,10 @@
   /* Just below opaque: GTK then declares no opaque region, so compositors
      such as Hyprland blur the wallpaper behind the window like the Qt build. */
   background: alpha(@smd_background, 0.99);
+  /* GTK 4.24 speaks ext-background-effect and otherwise sends an empty
+     blur region, which tells Hyprland not to blur at all. Asking for a
+     backdrop blur makes GTK send the window's area instead. */
+  backdrop-filter: blur(12px);
   color: @smd_text;
   font-family: "Noto Sans", sans-serif;
 }
@@ -85,6 +89,7 @@
 .supermd-window entry:focus-within { outline-color: @smd_accent; }
 .native-table { background: @smd_line; padding: 1px; }
 .native-table-scroll.table-match { outline: 2px solid @smd_accent; }
+.native-table .table-cell.cell-match { background: alpha(@smd_accent, 0.32); box-shadow: inset 0 0 0 2px @smd_accent; }
 .live-table .table-edit {
   opacity: 0;
   min-width: 32px;
@@ -427,23 +432,44 @@ expressive-slider { min-height: 44px; }
 }
 .code-header button.code-copy:hover { background: alpha(@smd_accent, 0.24); }
 .code-header button.code-copy:active { border-radius: 10px; }
+.code-header button.code-run { background: @smd_accent; color: @smd_on_accent; }
+.code-header button.code-run:hover { background: shade(@smd_accent, 1.08); }
+.code-header button.code-run.running { background: alpha(@smd_accent, 0.24); color: @smd_text; }
+/* `.cell-output`: the Python cell's printed text and figures. */
+.cell-output {
+  margin: 4px 0 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: alpha(@smd_text, 0.04);
+  border: 1px solid alpha(@smd_line, 0.8);
+}
+.cell-output.failed { border-color: alpha(#e5786d, 0.6); }
+.cell-output .cell-text { font-family: "JetBrains Mono", monospace; font-size: 14px; }
+.cell-output .cell-text.failed { color: #f0a49b; }
+.cell-output .cell-figure { border-radius: 8px; }
 
-/* Expressive scrollbars like the Qt `ExpressiveScrollBar`: a rounded muted
-   thumb that turns primary under the pointer, on a hover-only track. */
-.supermd-window scrollbar { background: transparent; border: none; }
-.supermd-window scrollbar trough { background: transparent; border-radius: 100px; margin: 3px; transition: background-color 140ms ease-out; }
-.supermd-window scrollbar:hover trough { background: alpha(@smd_surface_high, .6); }
+/* Expressive scrollbars like the Qt reader's indicators: a slim rounded
+   accent thumb with no track, widening under the pointer. Overlay ones
+   (tables, wide formulas) fade on GTK's own timer; `.autohide` ones (the
+   page) fade after a moment without scrolling. */
+.supermd-window scrollbar { background: transparent; border: none; transition: opacity 220ms ease-out; }
+.supermd-window scrollbar.autohide.idle { opacity: 0; }
+.supermd-window scrollbar trough { background: transparent; border: none; border-radius: 100px; margin: 2px; }
 .supermd-window scrollbar slider {
-  min-width: 6px;
-  min-height: 6px;
+  min-width: 4px;
+  min-height: 4px;
+  margin: 0;
   border: none;
   border-radius: 100px;
-  background: alpha(@smd_secondary, .45);
+  background: alpha(@smd_accent, .5);
   transition: background-color 140ms ease-out, min-width 140ms ease-out, min-height 140ms ease-out;
 }
-.supermd-window scrollbar.vertical:hover slider { min-width: 10px; }
-.supermd-window scrollbar.horizontal:hover slider { min-height: 10px; }
-.supermd-window scrollbar:hover slider { background: alpha(@smd_accent, .8); }
+.supermd-window scrollbar.vertical:hover slider,
+.supermd-window scrollbar.vertical.dragging slider { min-width: 8px; }
+.supermd-window scrollbar.horizontal:hover slider,
+.supermd-window scrollbar.horizontal.dragging slider { min-height: 8px; }
+.supermd-window scrollbar.overlay-indicator:not(.dragging):not(.hovering) slider { min-width: 4px; min-height: 4px; margin: 0; }
+.supermd-window scrollbar:hover slider { background: alpha(@smd_accent, .78); }
 .supermd-window scrollbar slider:active { background: @smd_accent; }
 .supermd-window scrollbar button { min-width: 0; min-height: 0; padding: 0; background: none; }
 tooltip {
@@ -705,3 +731,104 @@ popover.menu modelbutton:disabled { color: alpha(@smd_text, .4); }
 popover.menu modelbutton accelerator { color: @smd_secondary; margin-left: 24px; }
 popover.menu separator { margin: 4px 6px; background: alpha(@smd_line, .7); min-height: 1px; }
 popover.menu arrow { background: transparent; border: none; }
+
+/* ── Exact Qt chrome metrics ───────────────────────────────────────────
+   Main.qml header Pane (padding 12, spacing 8), ActionButton (44×44,
+   compact 36 tall, 22px icons, 16px text padding, Noto Sans Medium 14),
+   WindowControls (40×36), TabStrip (48 strip, 40 tabs, radius 18,
+   label +64, 36 close, 40 add), ModeGroup (44 track, 4 padding, 36
+   buttons) and ModeZoomBar (padding 12, 140 slider, 76×36 field,
+   44×36 tonal buttons). Last in the sheet, so these win. */
+.supermd-window .window-header { padding: 12px; }
+.supermd-window .window-header button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 22px;
+}
+.supermd-window .window-header button image { -gtk-icon-size: 22px; }
+.supermd-window .window-header button.labeled-action { padding: 0 16px; font-size: 14px; }
+.supermd-window .window-header .window-controls button { min-width: 40px; min-height: 36px; border-radius: 18px; }
+
+.supermd-window .tab-strip { min-height: 48px; padding: 0 16px; }
+.supermd-window .note-tab { min-height: 40px; border-radius: 18px; margin: 4px 4px 4px 0; }
+.supermd-window .note-tab button { min-height: 36px; border-radius: 18px; }
+.supermd-window .tab-select { padding: 0 30px; font-size: 14px; }
+.supermd-window .tab-close { min-width: 36px; padding: 0; }
+.supermd-window .tab-close image { -gtk-icon-size: 16px; }
+.supermd-window .tab-add { min-width: 40px; min-height: 40px; border-radius: 20px; padding: 0; }
+.supermd-window .tab-add image { -gtk-icon-size: 18px; }
+
+.supermd-window .document-modes { padding: 12px; }
+.supermd-window .mode-switcher.document-mode-switcher { padding: 4px; min-height: 36px; border-radius: 22px; }
+.supermd-window .document-mode-switcher button {
+  min-height: 36px;
+  min-width: 32px;
+  padding: 0 16px;
+  border-radius: 18px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.supermd-window .content-zoom-percent { min-height: 36px; min-width: 76px; border-radius: 12px; font-size: 14px; padding: 0 6px; }
+.supermd-window .document-modes button.icon-button { min-width: 44px; min-height: 36px; padding: 0; border-radius: 18px; }
+.supermd-window .document-modes button.icon-button image { -gtk-icon-size: 22px; }
+.supermd-window .document-modes button.icon-button:not(.center-lock) image { -gtk-icon-size: 24px; }
+
+/* Settings at the Qt `SettingsPage.qml` metrics: 28 px margins, 14 px Noto
+ * Sans labels and notes, compact 36 px section chips, ModeGroup pills with no
+ * track, 48 px ChoiceFields (text start, caret end) and an opaque surface. */
+.settings-page { padding: 28px 28px 0 28px; }
+.modal-panel.sheet { background: @smd_surface; }
+.settings-note { font-size: 14px; }
+.settings-card > .appearance-row { font-size: 14px; }
+.settings-card > .appearance-row label { font-size: 14px; }
+.supermd-window button.settings-chip { min-height: 36px; padding: 0 16px; font-size: 14px; }
+.supermd-window button.settings-chip:checked { background: @smd_surface_high; box-shadow: inset 0 0 0 1px alpha(@smd_line, .9); }
+.settings-modes { background: transparent; padding: 0; }
+.settings-modes button { min-height: 36px; font-size: 14px; font-weight: 500; }
+.supermd-window button.choice-field { padding: 0 12px 0 16px; font-size: 14px; font-weight: 400; }
+.keycap { font-size: 14px; }
+.supermd-window .settings-modes button { min-height: 36px; padding: 0 16px; border-radius: 18px; }
+.supermd-window .settings-modes button:not(:checked) { background: transparent; box-shadow: none; }
+.supermd-window .settings-modes button:hover:not(:checked) { background: alpha(@smd_text, .07); }
+
+/* Qt `ActionButton` at its SettingsPage sizes: 44 px, pill radius, 14 px
+ * Noto Sans Medium, 16 px side padding and a 22 px leading glyph. Plain
+ * ones are transparent ("Import font…"); tonal ones sit on surface-high with
+ * a 1 px outline (the font field at 48 px, "New note location"). */
+.supermd-window button.settings-text-button,
+.supermd-window button.settings-tonal {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 22px;
+  font-size: 14px;
+  font-weight: 500;
+  background: transparent;
+  box-shadow: none;
+}
+.supermd-window button.settings-text-button image,
+.supermd-window button.settings-tonal image { -gtk-icon-size: 22px; }
+.supermd-window button.settings-text-button:hover { background: alpha(@smd_text, .08); }
+.supermd-window button.settings-text-button:active { background: alpha(@smd_text, .12); }
+.supermd-window button.settings-tonal { background: @smd_surface_high; box-shadow: inset 0 0 0 1px @smd_line; }
+.supermd-window button.settings-tonal:hover { background: mix(@smd_surface_high, @smd_text, .08); }
+.supermd-window button.settings-tonal:active { background: mix(@smd_surface_high, @smd_text, .12); border-radius: 11px; }
+.supermd-window button.font-field { min-height: 48px; border-radius: 24px; }
+.supermd-window button.font-field.open { background: mix(@smd_surface_high, @smd_text, .12); }
+.supermd-window button.font-field.open .choice-caret { -gtk-icon-transform: rotate(180deg); }
+.settings-strong { font-weight: 600; }
+
+/* Qt `ShortcutRecorder`: 230×44, radius 12, surface-high with a 1 px
+ * outline; primary-container while recording; 14 px centred text. */
+.supermd-window button.shortcut-recorder {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 400;
+  background: @smd_surface_high;
+  box-shadow: inset 0 0 0 1px @smd_line;
+}
+.supermd-window button.shortcut-recorder:focus-visible { box-shadow: inset 0 0 0 2px @smd_accent; }
+.supermd-window button.shortcut-recorder.recording { background: alpha(@smd_accent, .28); box-shadow: inset 0 0 0 2px @smd_accent; }
+.shortcut-message { color: @smd_accent; font-size: 14px; }

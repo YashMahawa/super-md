@@ -113,6 +113,9 @@ mod imp {
         pub(super) properties: RefCell<Option<gtk::Widget>>,
         pub(super) code: RefCell<Vec<gtk::Widget>>,
         pub(super) steps: RefCell<Vec<gtk::Widget>>,
+        /// Display formulas, each in its own horizontal scroller.
+        pub(super) display_math: RefCell<Vec<gtk::ScrolledWindow>>,
+        pub(super) column_width: std::cell::Cell<i32>,
     }
 
     #[glib::object_subclass]
@@ -143,8 +146,34 @@ mod imp {
                     (offset >= from.offset() && offset < end.offset()).then_some((offset, latex))
                 })
                 .collect();
+            let pad = buffer.tag_table().lookup("code-pad");
+            // Text without inline code's padding spaces.
+            let plain = |from: &gtk::TextIter, to: &gtk::TextIter| -> String {
+                let Some(pad) = pad.as_ref() else {
+                    return buffer.text(from, to, true).to_string();
+                };
+                let mut out = String::new();
+                let mut at = *from;
+                while at.offset() < to.offset() {
+                    if !at.has_tag(pad) {
+                        out.push(at.char());
+                    }
+                    if !at.forward_char() {
+                        break;
+                    }
+                }
+                out
+            };
             if selected.is_empty() {
-                self.parent_copy_clipboard();
+                let mut probe = from;
+                let padded = pad.as_ref().is_some_and(|pad| {
+                    probe.has_tag(pad) || (probe.forward_to_tag_toggle(Some(pad)) && probe.offset() < end.offset())
+                });
+                if !padded {
+                    self.parent_copy_clipboard();
+                    return;
+                }
+                view.clipboard().set_text(&plain(&from, &end));
                 return;
             }
             selected.sort_by_key(|(offset, _)| *offset);
@@ -152,11 +181,11 @@ mod imp {
             let mut cursor = from;
             for (offset, latex) in selected {
                 let formula = buffer.iter_at_offset(offset);
-                text.push_str(&buffer.text(&cursor, &formula, true));
+                text.push_str(&plain(&cursor, &formula));
                 text.push_str(latex);
                 cursor = buffer.iter_at_offset(offset + 1);
             }
-            text.push_str(&buffer.text(&cursor, &end, true));
+            text.push_str(&plain(&cursor, &end));
             view.clipboard().set_text(&text);
         }
 
@@ -182,6 +211,7 @@ mod imp {
             }
             let bands = self.bands.borrow();
             if bands.iter().all(Vec::is_empty) {
+                self.draw_code_pills(&snapshot);
                 return;
             }
             let view = self.obj();
@@ -285,6 +315,72 @@ mod imp {
                     }
                 }
             }
+            self.draw_code_pills(&snapshot);
+        }
+    }
+
+    impl ReaderView {
+        /// `.markdown-body :not(pre) > code`: a rounded 5 px well with a
+        /// 1 px border behind inline code, padded by its no-break spaces.
+        fn draw_code_pills(&self, snapshot: &gtk::Snapshot) {
+            let view = self.obj();
+            let buffer = view.buffer();
+            let Some(tag) = buffer.tag_table().lookup("inline-code") else {
+                return;
+            };
+            let viewport = view.visible_rect();
+            let mut iter = view.line_at_y(viewport.y()).0;
+            let mut stop = view.line_at_y(viewport.y() + viewport.height()).0;
+            stop.forward_to_line_end();
+            let font = crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
+            let pill = (1.5 * font) as f32;
+            let fill = crate::reader_layout::code_background();
+            let mut edge = crate::appearance::Skin::role("outline");
+            edge.set_alpha(0.6);
+            loop {
+                if !iter.has_tag(&tag) && !iter.forward_to_tag_toggle(Some(&tag)) {
+                    break;
+                }
+                if iter.offset() > stop.offset() {
+                    break;
+                }
+                let mut end = iter;
+                end.forward_to_tag_toggle(Some(&tag));
+                if end.offset() <= iter.offset() {
+                    break;
+                }
+                let mut segment = iter;
+                while segment.offset() < end.offset() {
+                    let mut line_end = segment;
+                    if !view.forward_display_line_end(&mut line_end) || line_end.offset() > end.offset() {
+                        line_end = end;
+                    }
+                    if line_end.offset() <= segment.offset() {
+                        break;
+                    }
+                    let first = view.iter_location(&segment);
+                    let mut before = line_end;
+                    before.backward_char();
+                    let last = view.iter_location(&before);
+                    let left = first.x() as f32;
+                    let right = (last.x() + last.width()) as f32;
+                    if right > left {
+                        let top = first.y() as f32 + (first.height() as f32 - pill) / 2.0 + 0.04 * font as f32;
+                        let area = graphene::Rect::new(left, top, right - left, pill);
+                        let shape = gsk::RoundedRect::from_rect(area, 5.0);
+                        snapshot.push_rounded_clip(&shape);
+                        snapshot.append_color(&fill, &area);
+                        snapshot.pop();
+                        snapshot.append_border(&shape, &[1.0; 4], &[edge; 4]);
+                    }
+                    // A wrapped display line ends where the next one starts.
+                    segment = line_end;
+                }
+                iter = end;
+                if iter.offset() >= stop.offset() {
+                    break;
+                }
+            }
         }
     }
 }
@@ -295,9 +391,11 @@ pub(super) struct CodeHeader {
     pub end: i32,
     pub language: String,
     pub source: String,
+    /// A Python cell's output slot (a U+FFFC line inside the code box).
+    pub output: Option<i32>,
 }
 
-fn code_header(language: &str, lines: usize, source: &str) -> gtk::Widget {
+fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Box, Option<std::path::PathBuf>)>) -> gtk::Widget {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let chevron = gtk::Image::from_icon_name("smd-caret-down-symbolic");
     chevron.add_css_class("code-chevron");
@@ -323,10 +421,10 @@ fn code_header(language: &str, lines: usize, source: &str) -> gtk::Widget {
         .css_classes(["code-copy"])
         .build();
     copy.set_cursor_from_name(Some("pointer"));
-    let source = source.to_owned();
+    let copied = source.to_owned();
     let reset: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     copy.connect_clicked(move |button| {
-        button.clipboard().set_text(&source);
+        button.clipboard().set_text(&copied);
         button.set_label("Copied");
         if let Some(previous) = reset.borrow_mut().take() {
             previous.remove();
@@ -347,7 +445,47 @@ fn code_header(language: &str, lines: usize, source: &str) -> gtk::Widget {
         .build();
     header.append(&summary);
     header.append(&copy);
+    if let Some((area, folder)) = cell {
+        header.append(&run_button(source, area, folder));
+    }
     header.upcast()
+}
+
+/// The Python cell's Run button: Run, then Stop while it runs.
+fn run_button(source: &str, area: gtk::Box, folder: Option<std::path::PathBuf>) -> gtk::Button {
+    let run = gtk::Button::builder()
+        .label("Run")
+        .valign(gtk::Align::Center)
+        .css_classes(["code-copy", "code-run"])
+        .build();
+    run.set_cursor_from_name(Some("pointer"));
+    run.set_tooltip_text(Some("Run this Python cell locally"));
+    let source = source.to_owned();
+    let running: Rc<RefCell<Option<crate::python_cell::Running>>> = Rc::default();
+    run.connect_clicked(move |button| {
+        if let Some(active) = running.borrow().as_ref() {
+            active.stop();
+            return;
+        }
+        button.set_label("Stop");
+        button.add_css_class("running");
+        let weak = button.downgrade();
+        let output = area.downgrade();
+        let slot = running.clone();
+        let started = crate::python_cell::run(&source, folder.as_deref(), move |result| {
+            slot.borrow_mut().take();
+            if let Some(button) = weak.upgrade() {
+                button.set_label("Run");
+                button.remove_css_class("running");
+            }
+            if let Some(area) = output.upgrade() {
+                let width = area.width().max(area.width_request());
+                crate::python_cell::show(&area, result, width);
+            }
+        });
+        *running.borrow_mut() = started;
+    });
+    run
 }
 
 glib::wrapper! {
@@ -391,6 +529,7 @@ impl ReaderView {
         self.imp().properties.replace(None);
         self.imp().code.borrow_mut().clear();
         self.imp().steps.borrow_mut().clear();
+        self.imp().display_math.borrow_mut().clear();
         self.imp().copied_math.borrow_mut().clear();
         self.set_buffer(Some(buffer));
         self.cancel_jump();
@@ -448,16 +587,15 @@ impl ReaderView {
         tables
     }
 
-    pub(super) fn highlight_table_match(&self, range: Option<std::ops::Range<i32>>) {
+    /// Mark the Find match inside the table at `anchor` (character `at` of
+    /// its search text); `None` clears every table's mark.
+    pub(super) fn highlight_table_match(&self, found: Option<(i32, usize)>) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let buffer = self.buffer();
         for table in self.imp().tables.borrow().iter().filter(|table| !table.anchor.is_deleted()) {
             let offset = buffer.iter_at_child_anchor(&table.anchor).offset();
-            if range.as_ref().is_some_and(|range| range.contains(&offset)) {
-                table.table.widget.add_css_class("table-match");
-            } else {
-                table.table.widget.remove_css_class("table-match");
-            }
+            let at = found.filter(|(anchor, _)| *anchor == offset).map(|(_, at)| at);
+            table.table.highlight(at);
         }
     }
 
@@ -512,7 +650,7 @@ impl ReaderView {
 
     /// Mount each code block's disclosure summary and copy button
     /// (`MarkdownPreview.tsx` `code-container`); long blocks start folded.
-    pub(super) fn mount_code(&self, headers: Vec<CodeHeader>) {
+    pub(super) fn mount_code(&self, headers: Vec<CodeHeader>, folder: Option<std::path::PathBuf>) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let buffer = self.buffer();
         let table = buffer.tag_table();
@@ -561,7 +699,32 @@ impl ReaderView {
             let body_end = buffer.create_mark(None, &buffer.iter_at_offset(header.end), false);
             let header_line = buffer.create_mark(None, &buffer.iter_at_offset(header.offset), true);
             let lines = header.source.split('\n').count();
-            let widget = code_header(&header.language, lines, &header.source);
+            let cell = header.output.and_then(|at| {
+                let mut start = buffer.iter_at_offset(at);
+                if start.char() != '\u{fffc}' || start.child_anchor().is_some() {
+                    return None;
+                }
+                let tags = start.tags();
+                let mut end = start;
+                end.forward_char();
+                buffer.delete(&mut start, &mut end);
+                let anchor = buffer.create_child_anchor(&mut start);
+                let placed = buffer.iter_at_offset(at);
+                for tag in &tags {
+                    buffer.apply_tag(tag, &placed, &start);
+                }
+                let area = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .spacing(8)
+                    .css_classes(["cell-output"])
+                    .visible(false)
+                    .build();
+                area.set_size_request(width, -1);
+                self.add_child_at_anchor(&area, &anchor);
+                self.imp().code.borrow_mut().push(area.clone().upcast());
+                Some((area, folder.clone()))
+            });
+            let widget = code_header(&header.language, lines, &header.source, cell);
             let chevron = widget.first_child().and_then(|summary| summary.first_child()).and_then(|row| row.first_child());
             let set_open = {
                 let buffer = buffer.clone();
@@ -622,6 +785,10 @@ impl ReaderView {
         for deck in self.imp().steps.borrow().iter() {
             crate::step_cards::resize(deck, width);
         }
+        self.imp().column_width.set(width);
+        for scroller in self.imp().display_math.borrow().iter() {
+            fit_display_formula(scroller, width);
+        }
         for table in self.imp().tables.borrow().iter() {
             table.table.resize(width);
         }
@@ -674,9 +841,70 @@ impl ReaderView {
         self.imp().jump_started.set(None);
     }
 
+    /// A display formula as the Qt reader's KaTeX block: centred, and wider
+    /// than the column it scrolls sideways (auto-hiding scrollbar) instead
+    /// of clipping. Returns the anchor's position.
+    pub(super) fn mount_display_formula(
+        &self,
+        position: &mut gtk::TextIter,
+        paintable: &gdk::Paintable,
+    ) -> gtk::TextIter {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let anchor = buffer.create_child_anchor(position);
+        let picture = gtk::Picture::builder()
+            .paintable(paintable)
+            .can_shrink(false)
+            .content_fit(gtk::ContentFit::Fill)
+            .halign(gtk::Align::Center)
+            .build();
+        let scroller = gtk::ScrolledWindow::builder()
+            .child(&picture)
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .overlay_scrolling(true)
+            .css_classes(["display-math-scroll"])
+            .build();
+        // A text-view child gets its minimum width, which for a scroller is
+        // ~0: size it to the formula, capped at the reading column.
+        fit_display_formula(&scroller, self.imp().column_width.get());
+        self.add_child_at_anchor(&scroller, &anchor);
+        self.imp().display_math.borrow_mut().push(scroller);
+        buffer.iter_at_child_anchor(&anchor)
+    }
+
     pub(super) fn retain_formula_source(&self, position: gtk::TextIter, source: String) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let mark = self.buffer().create_mark(None, &position, false);
         self.imp().copied_math.borrow_mut().push((mark, source));
+    }
+}
+
+/// Width of a display-formula scroller: the formula's own width, or the
+/// reading column when the formula is wider (it then scrolls sideways).
+fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
+    let picture = scroller
+        .child()
+        // The scroller wraps a non-scrollable child in a viewport.
+        .and_then(|child| match child.downcast::<gtk::Viewport>() {
+            Ok(viewport) => viewport.child(),
+            Err(child) => Some(child),
+        })
+        .and_then(|picture| picture.downcast::<gtk::Picture>().ok());
+    let natural = picture
+        .as_ref()
+        .and_then(|picture| picture.paintable())
+        .map_or(0, |paintable| paintable.intrinsic_width());
+    let width = if column > 0 { natural.min(column) } else { natural };
+    // Room under an overflowing formula for its scrollbar, as the Qt
+    // reader's gutter, so the thumb never covers limits or subscripts.
+    if let Some(picture) = &picture {
+        picture.set_margin_bottom(if column > 0 && natural > column { 14 } else { 0 });
+    }
+    scroller.set_size_request(width.max(1), -1);
+    if column > 0 {
+        scroller.set_max_content_width(column);
     }
 }

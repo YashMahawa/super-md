@@ -1,7 +1,7 @@
 //! Source mode chrome matching the Qt build's CodeMirror editor: a gutter
 //! with line numbers and heading fold chevrons, an active-line tint, and a
 //! status bar (language, Ln/Col, Typewriter, Wrap lines, UTF-8).
-use gtk::{gdk, glib, graphene, gsk, pango, prelude::*};
+use gtk::{glib, graphene, gsk, pango, prelude::*};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -87,6 +87,29 @@ pub(super) struct SourceChrome {
     pane: glib::WeakRef<gtk::ScrolledWindow>,
 }
 
+thread_local! {
+    static CHROMES: RefCell<Vec<Weak<SourceChrome>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The saved typewriter-scrolling preference (off by default, as in Qt).
+pub(super) fn typewriter() -> bool {
+    settings_flag("Typewriter", false)
+}
+
+/// Turn typewriter scrolling on or off in every open editor and remember it.
+pub(super) fn set_typewriter(on: bool) {
+    crate::fonts::update_settings(|file| file.set_boolean("Source", "Typewriter", on));
+    CHROMES.with(|chromes| {
+        chromes.borrow_mut().retain(|chrome| {
+            let Some(chrome) = chrome.upgrade() else { return false };
+            if chrome.typewriter_button.is_active() != on {
+                chrome.typewriter_button.set_active(on);
+            }
+            true
+        });
+    });
+}
+
 fn settings_flag(key: &str, default: bool) -> bool {
     let file = glib::KeyFile::new();
     let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
@@ -144,6 +167,7 @@ impl SourceChrome {
             gutter.imp().view.replace(Some(view.downgrade()));
             gutter.imp().chrome.replace(Rc::downgrade(&chrome));
         }
+        CHROMES.with(|chromes| chromes.borrow_mut().push(Rc::downgrade(&chrome)));
         typewriter_button.set_active(chrome.typewriter.get());
         wrap_button.set_active(chrome.wrap.get());
         let weak = Rc::downgrade(&chrome);
@@ -183,6 +207,17 @@ impl SourceChrome {
                 gutter.queue_draw();
             }
         });
+        // A resize rewraps lines and GtkTextView revalidates their heights
+        // in idle passes, which changes the adjustment's bounds (not its
+        // value): redraw then too, or numbers stay at the old line heights.
+        for adjustment in [pane.vadjustment(), pane.hadjustment()] {
+            let weak = gutter.downgrade();
+            adjustment.connect_changed(move |_| {
+                if let Some(gutter) = weak.upgrade() {
+                    gutter.queue_draw();
+                }
+            });
+        }
         let click = gtk::GestureClick::new();
         let weak = Rc::downgrade(&chrome);
         click.connect_pressed(move |_, _, _, y| {
@@ -191,19 +226,6 @@ impl SourceChrome {
             }
         });
         gutter.add_controller(click);
-        let key = gtk::EventControllerKey::new();
-        let weak = Rc::downgrade(&chrome);
-        key.connect_key_pressed(move |_, key, _, state| {
-            let wanted = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK;
-            if state.contains(wanted) && matches!(key, gdk::Key::t | gdk::Key::T) {
-                if let Some(chrome) = weak.upgrade().filter(|chrome| chrome.enabled.get()) {
-                    chrome.typewriter_button.set_active(!chrome.typewriter.get());
-                    return glib::Propagation::Stop;
-                }
-            }
-            glib::Propagation::Proceed
-        });
-        view.add_controller(key);
         chrome
     }
 

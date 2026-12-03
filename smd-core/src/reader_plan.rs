@@ -183,7 +183,7 @@ pub fn formula_images(snippets: &[MathSnippet]) -> Result<Vec<FormulaImage>> {
     let expressions = snippets
         .iter()
         .map(|part| {
-            let tex = crate::math_compatibility::operator_spacing(&crate::math_compatibility::spaced_cases(&part.tex)).into_owned();
+            let tex = crate::math_compatibility::operator_spacing(&crate::math_compatibility::spaced_cases(&crate::math_compatibility::centred_asterisks(&crate::math_compatibility::ordinary_bars(&crate::math_compatibility::script_primes(&crate::math_compatibility::grouped_commas(&part.tex)))))).into_owned();
             let math = mitex::convert_math(&tex, None)
                 .map_err(|error| anyhow::anyhow!("LaTeX conversion failed: {error}"))?;
             let gap = if part.display { " " } else { "" };
@@ -200,7 +200,7 @@ pub fn formula_images(snippets: &[MathSnippet]) -> Result<Vec<FormulaImage>> {
         })
         .collect::<Result<Vec<_>>>()?;
     let document = format!(
-        "#import \"/mitex/standard.typ\": scope as mitex-scope\n#let smd-math-scope = mitex-scope + (sect: sym.inter,)\n#set page(width: auto, height: auto, margin: (x: 0.5pt, y: 1pt), fill: none)\n#set text(size: 18pt, top-edge: \"bounds\", bottom-edge: \"bounds\")\n#show math.equation.where(block: false): set text(top-edge: \"bounds\", bottom-edge: \"bounds\")\n{}",
+        "#import \"/mitex/standard.typ\": scope as mitex-scope\n#let smd-math-scope = mitex-scope + (sect: sym.inter,)\n#set page(width: auto, height: auto, margin: (x: 0.5pt, y: 1pt), fill: none)\n#set text(font: (\"New Computer Modern\", \"Libertinus Serif\"), size: 18pt, top-edge: \"bounds\", bottom-edge: \"bounds\")\n#show math.equation.where(block: false): set text(top-edge: \"bounds\", bottom-edge: \"bounds\")\n{}",
         expressions.join("\n#pagebreak()\n"),
     );
     let images = crate::typesetter::math_svg_pages(document)?;

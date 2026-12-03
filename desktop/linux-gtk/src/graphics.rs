@@ -42,6 +42,8 @@ const MAX_PICTURE_HEIGHT: f64 = 950.0;
 
 struct Picture {
     source: Image,
+    /// The note's own link (`![…](target)`), for Replace and Remove.
+    target: Option<String>,
     look: Look,
     title: String,
     position: gtk::TextMark,
@@ -53,7 +55,7 @@ struct Picture {
 }
 
 enum PictureTarget {
-    Fresh(gtk::TextMark, gtk::TextMark),
+    Fresh(gtk::TextMark, gtk::TextMark, Option<String>),
     Restore(FormulaTexture),
 }
 
@@ -367,6 +369,10 @@ impl GraphicsPreview {
             content,
         } in items
         {
+            let link = match &content {
+                Graphic::Picture(target, _) => Some(target.clone()),
+                _ => None,
+            };
             let (source, title) = match content {
                 Graphic::Svg(svg) => (Some(Image::Svg(svg.into())), String::from("SVG diagram")),
                 Graphic::Mermaid(text) => (
@@ -384,7 +390,7 @@ impl GraphicsPreview {
                 ),
                 Graphic::Formula(..) | Graphic::Table(_) => unreachable!(),
             };
-            placements.push(PictureTarget::Fresh(start, end));
+            placements.push(PictureTarget::Fresh(start, end, link));
             let source = source.map(|image| {
                 let look = crate::appearance::Skin::media_look(image.is_vector());
                 (image, look)
@@ -437,7 +443,7 @@ impl GraphicsPreview {
                         progress |= texture_bytes > 0;
                     }
                     match target {
-                        PictureTarget::Fresh(start, end) => {
+                        PictureTarget::Fresh(start, end, link) => {
                             processed_fresh = true;
                             if let Some((rendered, (source, look), title, elapsed)) = picture {
                                 let mut cap = f64::INFINITY;
@@ -455,6 +461,7 @@ impl GraphicsPreview {
                                         ))
                                     }
                                 };
+                                visual.set_framed(true);
                                 // Lay the picture out at its logical size; the
                                 // bitmap carries the extra zoom density.
                                 let logical_width = f64::from(width.clamp(100, MAX_PICTURE_WIDTH)).min(cap);
@@ -462,7 +469,7 @@ impl GraphicsPreview {
                                     / f64::from(visual.intrinsic_height().max(1));
                                 let height = (logical_width / aspect).min(MAX_PICTURE_HEIGHT).round().max(1.0);
                                 visual.resize_picture(((height * aspect).round() as i32).max(1), height as i32);
-                                if let Some(at) = preview.insert(&start, &end, &visual, true, 0) {
+                                if let Some(at) = preview.insert(&start, &end, &visual, true, 0, false) {
                                     if trace {
                                         eprintln!(
                                             "Painted picture {}x{} in {:.2} ms (queued {:.2} ms)",
@@ -479,6 +486,7 @@ impl GraphicsPreview {
                                         visual.clone().upcast(),
                                         Picture {
                                             source,
+                                            target: link,
                                             look,
                                             title,
                                             position,
@@ -538,13 +546,14 @@ impl GraphicsPreview {
             self.font_scale,
             f64::from(view.scale_factor().clamp(2, 4)),
             &mut budget,
+            true,
         );
         self.remaining_bytes.set(budget);
         for (start, end, index, display, original) in placements {
             let Some(Some((texture, rise))) = textures.get(*index) else {
                 continue;
             };
-            if let Some(position) = self.insert(start, end, texture, *display, *rise) {
+            if let Some(position) = self.insert(start, end, texture, *display, *rise, true) {
                 if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
                     reader.retain_formula_source(position, original.clone());
                 }
@@ -562,6 +571,7 @@ impl GraphicsPreview {
         texture: &impl IsA<gdk::Paintable>,
         centered: bool,
         rise: i32,
+        scroll: bool,
     ) -> Option<gtk::TextIter> {
         let mut start = self.buffer.iter_at_mark(start);
         let mut end = self.buffer.iter_at_mark(end);
@@ -570,7 +580,16 @@ impl GraphicsPreview {
             // character would otherwise start its line without them.
             let tags = start.tags();
             self.buffer.delete(&mut start, &mut end);
-            self.buffer.insert_paintable(&mut start, texture);
+            let reader = self
+                .view
+                .upgrade()
+                .and_then(|view| view.downcast::<crate::decorations::ReaderView>().ok());
+            match reader.filter(|_| centered && scroll) {
+                Some(reader) => {
+                    reader.mount_display_formula(&mut start, texture.upcast_ref());
+                }
+                None => self.buffer.insert_paintable(&mut start, texture),
+            }
             let first = self.buffer.iter_at_offset(start.offset() - 1);
             for tag in tags {
                 self.buffer.apply_tag(&tag, &first, &start);
@@ -592,7 +611,15 @@ impl GraphicsPreview {
         None
     }
 
-    pub fn open_diagram(&self, root: &gtk::Overlay, x: f64, y: f64) -> bool {
+    /// `edit(target, occurrence, action)` replaces or removes the note's
+    /// own image link; `occurrence` counts earlier pictures of that target.
+    pub fn open_diagram(
+        &self,
+        root: &gtk::Overlay,
+        x: f64,
+        y: f64,
+        edit: impl Fn(&str, usize, &'static str) + 'static,
+    ) -> bool {
         let Some(view) = self.view.upgrade() else {
             return false;
         };
@@ -606,15 +633,30 @@ impl GraphicsPreview {
         let Some(picture) = current.get(&paintable) else {
             return false;
         };
-        let Some(bitmap) = picture.visual.bitmap() else {
-            return false;
+        // Vector diagrams keep no bitmap; the viewer draws the same
+        // paintable until its own sharper zoom texture is ready.
+        let image: gdk::Paintable = match picture.visual.bitmap() {
+            Some(bitmap) => bitmap.upcast(),
+            None => picture.visual.clone().upcast(),
         };
+        let edit = picture.target.clone().map(|target| {
+            let at = self.buffer.iter_at_mark(&picture.position).offset();
+            let occurrence = current
+                .values()
+                .filter(|other| {
+                    other.target.as_deref() == Some(target.as_str())
+                        && self.buffer.iter_at_mark(&other.position).offset() < at
+                })
+                .count();
+            Rc::new(move |action: &'static str| edit(&target, occurrence, action)) as Rc<dyn Fn(&'static str)>
+        });
         crate::diagram_viewer::present(
             root,
-            bitmap.upcast(),
+            image,
             picture.source.clone(),
             picture.look,
             &picture.title,
+            edit,
         );
         true
     }
@@ -628,6 +670,7 @@ pub(super) fn formula_paintables(
     scale: f64,
     density: f64,
     budget: &mut u32,
+    bleed: bool,
 ) -> Vec<Option<(crate::formula_texture::FormulaTexture, i32)>> {
     let ink = format!(
         "#{:02x}{:02x}{:02x}",
@@ -643,7 +686,8 @@ pub(super) fn formula_paintables(
             // KaTeX in the Qt reader sets math at 1.21em; the engine's output
             // measures about 1.19x smaller at the same reading size.
             let scale = scale * MATH_SCALE;
-            let width = (image.width * scale).min(1200.0);
+            // Display maths scrolls sideways, so only absurd widths are capped.
+            let width = (image.width * scale).min(8000.0);
             let height = (image.height * scale).min(520.0);
             // Keep formulas as vectors: rasterised on draw at the current
             // zoom, so they never run out of a bitmap budget or blur.
@@ -655,10 +699,23 @@ pub(super) fn formula_paintables(
                 crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height),
             );
             let rise = image.baseline.map_or(0, |baseline| {
+                let full = f64::from(paintable.intrinsic_height());
                 let descent = (1.0 - baseline / image.height).clamp(0.0, 1.0);
-                let pixels = descent * f64::from(paintable.intrinsic_height());
+                let pixels = descent * full;
                 // Compensate for the optical difference between the body and math fonts.
-                ((0.75 * scale - pixels) * 2.0).round() as i32 * (pango::SCALE / 2)
+                let lift = 0.75 * scale - pixels;
+                // Subscripts, hats and parentheses that reach a little past
+                // the text's line box sit in the leading, as KaTeX's do in the
+                // Qt reader, instead of making that one line taller.
+                let em = scale / MATH_SCALE * crate::fonts::DEFAULT_SIZE;
+                let below = -lift;
+                let above = full - below;
+                // A table cell clips at its own edges, so there the row grows.
+                let limit = if bleed { 0.45 * em } else { 0.0 };
+                let top = (above - 1.0 * em).clamp(0.0, limit);
+                let bottom = (below - 0.38 * em).clamp(0.0, limit);
+                paintable.set_bleed(top, bottom);
+                ((lift + bottom) * 2.0).round() as i32 * (pango::SCALE / 2)
             });
             Some((paintable, rise))
         })
@@ -744,6 +801,13 @@ thread_local! {
         let mut options = local_svg_options();
         let database = options.fontdb_mut();
         database.load_system_fonts();
+        // The reader's own faces, as in the Qt reader: diagrams written for
+        // Manrope (and labels with arrows the system sans lacks) keep their
+        // look instead of falling back glyph-by-glyph to a monospace font.
+        let _ = database.load_font_file(crate::fonts::bundled_manrope());
+        for path in crate::fonts::library_paths() {
+            let _ = database.load_font_file(path);
+        }
         // Generic families as fontconfig resolves them, so unstyled SVG text
         // matches a browser instead of landing on a symbol font.
         let pick = |database: &resvg::usvg::fontdb::Database, generic: &str, fallbacks: &[&str]| {
@@ -772,6 +836,49 @@ thread_local! {
         if let Some(family) = mono {
             database.set_monospace_family(family);
         }
+        // Missing glyphs (≈, ⇔, →) come from a matching proportional sans
+        // or a math/symbol face, never from a coding font (resvg's default
+        // takes the first face that has the glyph, often a Nerd monospace).
+        options.font_resolver.select_fallback = Box::new(|c, used, database| {
+            const PREFERRED: [&str; 11] = [
+                "Manrope", "Noto Sans", "Open Sans", "Roboto", "Adwaita Sans", "Source Sans 3",
+                "Liberation Sans", "DejaVu Sans", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2",
+            ];
+            let base = used.first().and_then(|id| database.face(*id)).map(|face| (face.style, face.weight));
+            let covers = |database: &resvg::usvg::fontdb::Database, id, c: char| {
+                database
+                    .with_face_data(id, |data, index| {
+                        ttf_parser::Face::parse(data, index).ok().and_then(|face| face.glyph_index(c)).is_some()
+                    })
+                    .unwrap_or(false)
+            };
+            let coding = |face: &resvg::usvg::fontdb::FaceInfo| {
+                face.monospaced
+                    || face.families.iter().any(|(name, _)| {
+                        let name = name.to_ascii_lowercase();
+                        name.contains("mono") || name.contains("nerd") || name.contains("code") || name.ends_with(" nf")
+                    })
+            };
+            // Rank faces without touching their files, then read glyph
+            // tables in rank order until one has the character.
+            let (style, weight) = base.unwrap_or((resvg::usvg::fontdb::Style::Normal, resvg::usvg::fontdb::Weight::NORMAL));
+            let mut ranked: Vec<_> = database
+                .faces()
+                .filter(|face| !used.contains(&face.id) && !coding(face))
+                .map(|face| {
+                    let rank = face
+                        .families
+                        .iter()
+                        .filter_map(|(name, _)| PREFERRED.iter().position(|preferred| preferred == name))
+                        .min()
+                        .unwrap_or(PREFERRED.len());
+                    ((rank, u16::from(face.style != style), face.weight.0.abs_diff(weight.0)), face.id)
+                })
+                .collect();
+            ranked.sort_by_key(|(key, _)| *key);
+            let database: &resvg::usvg::fontdb::Database = database;
+            ranked.into_iter().map(|(_, id)| id).find(|&id| covers(database, id, c))
+        });
         // An SVG drawn as an image defaults to the browser's serif face.
         options.font_family = serif.or(sans).unwrap_or_else(|| "serif".to_owned());
         options

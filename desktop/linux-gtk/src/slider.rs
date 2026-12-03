@@ -118,7 +118,11 @@ mod imp {
     impl WidgetImpl for Slider {
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             match orientation {
-                gtk::Orientation::Horizontal => (48, 200, -1, -1),
+                // A set width (the zoom bar's 140, as Qt) is also the natural one.
+                gtk::Orientation::Horizontal => match self.obj().width_request() {
+                    width if width > 0 => (width, width, -1, -1),
+                    _ => (48, 200, -1, -1),
+                },
                 _ => (HANDLE as i32, HANDLE as i32, -1, -1),
             }
         }

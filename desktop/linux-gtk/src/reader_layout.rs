@@ -218,6 +218,23 @@ impl Metrics {
         (f64::from(logical.width()) / f64::from(pango::SCALE)).round() as i32
     }
 
+    /// Later paragraphs of a list item (after display maths or a picture):
+    /// the item's 40 px indent, with no hanging marker.
+    pub(super) fn list_continuation_tag(&self, table: &gtk::TextTagTable, depth: u8) -> gtk::TextTag {
+        self.lists
+            .borrow_mut()
+            .entry((depth, -1))
+            .or_insert_with(|| {
+                let tag = gtk::TextTag::builder()
+                    .accumulative_margin(true)
+                    .left_margin(40 * i32::from(depth))
+                    .build();
+                table.add(&tag);
+                tag
+            })
+            .clone()
+    }
+
     /// `ul`/`ol` indent each level by 40 px; the marker hangs outside.
     pub(super) fn list_tag(&self, table: &gtk::TextTagTable, depth: u8, marker: &str) -> gtk::TextTag {
         let width = self.width(marker);
@@ -313,18 +330,30 @@ pub(super) fn apply(buffer: &gtk::TextBuffer, flows: &[Flow], decorations: &mut 
             // `li` has no margin; a top-level list has 1em, nested lists none.
             let previous_item = before.is_some_and(|before| before.list_depth > 0);
             let next_item = after.is_some_and(|after| after.list_depth > 0);
-            top = if previous_item || flow.list_depth > 1 {
+            let item_top = if previous_item || flow.list_depth > 1 {
                 Gap::default()
             } else {
                 Gap::margin(flow.em)
             };
-            bottom = if next_item {
+            let item_bottom = if next_item {
                 Gap::default()
             } else if flow.closes.is_empty() {
                 Gap::margin(flow.em)
             } else {
                 Gap::margin(0.3 * flow.em)
             };
+            // An item that starts or ends with display maths keeps the
+            // `.katex-display` margin and padding (fixed > 0) inside the `li`,
+            // so the formula never touches the neighbouring item.
+            let keep = |own: Gap, item: Gap| {
+                if own.fixed > 0.0 {
+                    Gap { fixed: own.fixed, margin: own.margin.max(item.margin) }
+                } else {
+                    item
+                }
+            };
+            top = keep(flow.top, item_top);
+            bottom = keep(flow.bottom, item_bottom);
         }
         let above = if let Some(outer) = flow.opens.first() {
             let gap = previous.map_or(outer.outside, |previous| join(previous, Gap::margin(outer.outside)));

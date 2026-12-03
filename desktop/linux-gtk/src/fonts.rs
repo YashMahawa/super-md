@@ -8,14 +8,23 @@ pub(super) const DEFAULT_SIZE: f64 = 18.0;
 pub(super) const DEFAULT_LEADING: f64 = 1.65;
 const DEFAULT_FAMILY: &str = "Manrope";
 
-pub(super) fn register_bundled() {
-    let beside_executable = std::env::current_exe()
+/// The bundled Manrope file: beside the executable when installed, else the
+/// source tree's copy.
+pub(crate) fn bundled_manrope() -> PathBuf {
+    std::env::current_exe()
         .ok()
         .map(|path| path.with_file_name("Manrope.ttf"))
-        .filter(|path| path.is_file());
-    let font = beside_executable.unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../smd-core/fonts/Manrope.ttf")
-    });
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../smd-core/fonts/Manrope.ttf"))
+}
+
+/// Imported library fonts, for renderers outside Pango (SVG diagrams).
+pub(crate) fn library_paths() -> Vec<PathBuf> {
+    library_files()
+}
+
+pub(super) fn register_bundled() {
+    let font = bundled_manrope();
     if font.is_file() {
         if let Some(map) = gtk::Label::new(None).pango_context().font_map() {
             if let Err(error) = map.add_font_file(&font) {
@@ -23,6 +32,124 @@ pub(super) fn register_bundled() {
             }
         }
     }
+    register_library();
+}
+
+/// The private font library Qt's "Import font…" fills; the GTK edition
+/// shares it, so a font imported in either edition is available in both.
+fn library() -> PathBuf {
+    glib::user_data_dir().join("SuperMD/super-md/qt-studio/fonts")
+}
+
+const LIBRARY_FILES: usize = 32;
+const LIBRARY_BYTES: u64 = 64_000_000;
+const FONT_BYTES: u64 = 20_000_000;
+
+/// Library file names: a SHA-256 hex digest with a .ttf or .otf suffix.
+fn library_name(name: &str) -> bool {
+    let Some((digest, suffix)) = name.rsplit_once('.') else { return false };
+    digest.len() == 64
+        && digest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && matches!(suffix, "ttf" | "otf")
+}
+
+fn library_files() -> Vec<PathBuf> {
+    let directory = library();
+    std::fs::read(directory.join("index.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| library_name(name))
+        .take(LIBRARY_FILES)
+        .map(|name| directory.join(name))
+        .filter(|path| path.metadata().is_ok_and(|meta| meta.len() > 0 && meta.len() <= FONT_BYTES))
+        .collect()
+}
+
+fn register_library() {
+    let Some(map) = gtk::Label::new(None).pango_context().font_map() else { return };
+    for path in library_files() {
+        let _ = map.add_font_file(&path);
+    }
+}
+
+fn families() -> std::collections::BTreeSet<String> {
+    gtk::Label::new(None)
+        .pango_context()
+        .list_families()
+        .iter()
+        .map(|family| family.name().to_string())
+        .collect()
+}
+
+/// Copy a TrueType or OpenType file into the private library (Qt's limits:
+/// 20 MB a font, 32 files or 64 MB in all) and return its family name.
+fn import_font(source: &std::path::Path) -> Result<String, String> {
+    let suffix = source
+        .extension()
+        .and_then(|suffix| suffix.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|suffix| suffix == "ttf" || suffix == "otf");
+    let size = source.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let (Some(suffix), true) = (suffix, size > 0 && size <= FONT_BYTES) else {
+        return Err("Choose a TrueType or OpenType font under 20 MB.".into());
+    };
+    let data = std::fs::read(source).map_err(|error| error.to_string())?;
+    let digest = glib::compute_checksum_for_data(glib::ChecksumType::Sha256, &data)
+        .ok_or("This file could not be read as a font.")?;
+    let directory = library();
+    let target = directory.join(format!("{digest}.{suffix}"));
+    let mut records = library_files();
+    if !records.contains(&target) {
+        let total: u64 = records.iter().filter_map(|path| path.metadata().ok()).map(|meta| meta.len()).sum();
+        if records.len() >= LIBRARY_FILES || total + data.len() as u64 > LIBRARY_BYTES {
+            return Err("The font library limit is 32 files or 64 MB.".into());
+        }
+    }
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let partial = directory.join(format!(".{digest}.{suffix}.part"));
+    std::fs::write(&partial, &data)
+        .and_then(|()| std::fs::rename(&partial, &target))
+        .map_err(|error| error.to_string())?;
+    let before = families();
+    let map = gtk::Label::new(None).pango_context().font_map().ok_or("Fonts are unavailable.")?;
+    if map.add_font_file(&target).is_err() {
+        let _ = std::fs::remove_file(&target);
+        return Err("This file could not be read as a font.".into());
+    }
+    // A new family shows up in the font map; a font already registered (an
+    // earlier import) is named by fontconfig instead.
+    let family = families()
+        .difference(&before)
+        .next()
+        .cloned()
+        .or_else(|| {
+            std::process::Command::new("fc-scan")
+                .args(["--format", "%{family[0]}"])
+                .arg(&target)
+                .output()
+                .ok()
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+        })
+        .ok_or("This file could not be read as a font.")?;
+    if !records.contains(&target) {
+        records.push(target);
+    }
+    let mut names: Vec<String> = records
+        .iter()
+        .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    names.dedup();
+    let index = directory.join("index.json");
+    let partial = directory.join(".index.json.part");
+    std::fs::write(&partial, serde_json::to_vec(&names).unwrap_or_default())
+        .and_then(|()| std::fs::rename(&partial, &index))
+        .map_err(|error| error.to_string())?;
+    Ok(family)
 }
 
 thread_local! {
@@ -223,13 +350,9 @@ impl ReadingFont {
         let current = self.current.borrow().clone();
         let family = crate::choice::FontField::new(current.family.as_deref().unwrap_or(DEFAULT_FAMILY));
         let reset = gtk::Button::with_label("Use default font");
-        reset.add_css_class("pill");
-        reset.set_halign(gtk::Align::Start);
+        reset.add_css_class("settings-text-button");
         let reading = crate::settings::section();
         reading.append(&crate::settings::heading("Reading"));
-        reading.append(&crate::settings::note(
-            "Read and Live use these. Width adapts to this window and fullscreen, without a fixed pixel limit.",
-        ));
         let layout = crate::settings::card();
         let font_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
         font_row.add_css_class("appearance-row");
@@ -241,9 +364,20 @@ impl ReadingFont {
                 .build(),
         );
         font_row.append(family.widget());
+        let font_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let import = crate::settings::glyph_button("smd-add-symbolic", "Import font…");
+        font_actions.append(&import);
+        font_actions.append(&reset);
+        font_row.append(&font_actions);
+        font_row.append(&crate::settings::note(
+            "TTF and OTF fonts stay private to the app and also appear in PDF export and sharing.",
+        ));
         layout.append(&font_row);
-        self.setting_slider(&layout, "Text size", (6.0, 38.0, 1.0), current.size, |font, value| font.size = value, true);
+        self.setting_slider(&layout, "Text size", (6.0, 32.0, 1.0), current.size, |font, value| font.size = value, true);
         self.setting_slider(&layout, "Reading width", (50.0, 150.0, 1.0), current.width, |font, value| font.width = value, false);
+        layout.append(&crate::settings::note(
+            "Adapts to this window and fullscreen, without a fixed pixel limit.",
+        ));
         self.setting_slider(
             &layout,
             "Vertical spacing",
@@ -261,19 +395,52 @@ impl ReadingFont {
             false,
         );
         reading.append(&layout);
-        reading.append(&reset);
         let draft = self.clone();
         family.connect_chosen(move |name| {
             draft.current.borrow_mut().family = Some(name.to_owned());
             draft.apply(false);
         });
         let draft = self.clone();
+        let shown = family.clone();
         reset.connect_clicked(move |_| {
-            family.show(DEFAULT_FAMILY);
+            shown.show(DEFAULT_FAMILY);
             draft.current.borrow_mut().family = None;
             draft.apply(false);
         });
+        let draft = self.clone();
+        let chooser = family.clone();
+        let parent = root.clone();
+        let told = notify.clone();
+        import.connect_clicked(move |_| {
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some("Fonts (TTF, OTF)"));
+            filter.add_suffix("ttf");
+            filter.add_suffix("otf");
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
+            let dialog = gtk::FileDialog::builder()
+                .title("Import font")
+                .modal(true)
+                .filters(&filters)
+                .default_filter(&filter)
+                .build();
+            let window = parent.root().and_downcast::<gtk::Window>();
+            let (draft, chooser, told) = (draft.clone(), chooser.clone(), told.clone());
+            dialog.open(window.as_ref(), gio::Cancellable::NONE, move |result| {
+                let Some(path) = result.ok().and_then(|file| file.path()) else { return };
+                match import_font(&path) {
+                    Ok(name) => {
+                        chooser.show(&name);
+                        draft.current.borrow_mut().family = Some(name.clone());
+                        draft.apply(false);
+                        told(&format!("Imported {name} for reading and PDF export"));
+                    }
+                    Err(error) => told(&error),
+                }
+            });
+        });
         let writing = crate::settings::section();
+        writing.append(&crate::session::writing_controls(root));
         writing.append(&crate::settings::heading("Writing assistance"));
         let assistance = crate::settings::card();
         let owner = self.clone();
@@ -306,6 +473,9 @@ impl ReadingFont {
                 ("appearance", "Appearance", appearance.upcast()),
                 ("reading", "Reading", reading.upcast()),
                 ("writing", "Writing", writing.upcast()),
+                ("python", "Python", crate::python_cell::settings_page()),
+                ("updates", "Updates", crate::app_pages::updates_page()),
+                ("storage", "Storage", crate::app_pages::storage_page()),
                 ("agents", "AI agents", crate::agent_bridge::settings_page(notify.clone())),
             ],
             "appearance",
@@ -326,7 +496,7 @@ impl ReadingFont {
         update: impl Fn(&mut Font, f64) + 'static,
         resize_math: bool,
     ) {
-        let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let row = gtk::Box::new(gtk::Orientation::Vertical, 16);
         row.add_css_class("appearance-row");
         let caption = gtk::Label::builder().xalign(0.0).build();
         row.append(&caption);

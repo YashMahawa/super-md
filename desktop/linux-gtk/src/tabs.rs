@@ -113,6 +113,86 @@ pub(super) fn open(
     open_new(app, file, location)
 }
 
+/// Every open note, for saving reading positions.
+pub(super) fn each_document(mut visit: impl FnMut(&DocumentWindow)) {
+    WINDOWS.with(|registry| {
+        for host in registry.borrow().iter().filter_map(Weak::upgrade) {
+            for tab in host.tabs.borrow().iter() {
+                visit(&tab.document);
+            }
+        }
+    });
+}
+
+/// Each window's tabs (file, Untitled, unsaved text) and active index.
+pub(super) fn session_windows() -> Vec<(Vec<(gio::File, bool, Option<String>)>, usize)> {
+    WINDOWS.with(|registry| {
+        registry
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|host| host.window.is_visible())
+            .map(|host| {
+                let tabs = host.tabs.borrow();
+                let active = tabs
+                    .iter()
+                    .position(|tab| Some(tab.id) == host.active.get())
+                    .unwrap_or(0);
+                let entries = tabs
+                    .iter()
+                    .map(|tab| {
+                        let document = &tab.document;
+                        let draft = document.is_dirty().then(|| document.text().to_string());
+                        (document.file.clone(), document.untitled.get(), draft)
+                    })
+                    .collect();
+                (entries, active)
+            })
+            .collect()
+    })
+}
+
+/// Reopen one window of a previous session.
+pub(super) fn restore_window(
+    app: &gtk::Application,
+    tabs: Vec<crate::session::SavedTab>,
+    active: usize,
+) -> bool {
+    let host = Window::new(app);
+    let mut ids = Vec::new();
+    for tab in tabs {
+        if !tab.untitled && !tab.file.query_exists(gio::Cancellable::NONE) {
+            continue;
+        }
+        if host.add(&tab.file, None) {
+            if let Some(document) = host.selected_document() {
+                if let Some(draft) = tab.draft {
+                    document.apply_draft(&draft);
+                }
+            }
+            ids.push(host.active.get());
+        } else if tab.untitled {
+            crate::session::forget_untitled(&tab.file);
+        }
+    }
+    if ids.is_empty() {
+        host.window.destroy();
+        return false;
+    }
+    if let Some(Some(id)) = ids.get(active).or(ids.last()) {
+        host.select(*id, false);
+    }
+    true
+}
+
+/// A new window holding one Untitled note, as Qt's startup and New window.
+pub(super) fn open_untitled_window(app: &gtk::Application) {
+    let host = Window::new(app);
+    if !host.new_untitled(true) {
+        host.window.destroy();
+    }
+}
+
 pub(super) fn open_new(
     app: &gtk::Application,
     file: &gio::File,
@@ -126,38 +206,14 @@ pub(super) fn open_new(
     None
 }
 
-pub(super) fn connect_launcher_drop(window: &gtk::ApplicationWindow) {
-    let drop = gtk::DropTarget::new(glib::BoxedAnyObject::static_type(), gdk::DragAction::MOVE);
-    let launcher = window.downgrade();
-    drop.connect_drop(move |drop, value, _, _| {
-        let Some((source, id)) = DraggedTab::from_value(value) else {
-            return false;
-        };
-        let launcher = launcher.clone();
-        let source = Rc::downgrade(&source);
-        let drop = drop.downgrade();
-        glib::idle_add_local_once(move || {
-            let (Some(launcher), Some(source), Some(drop)) =
-                (launcher.upgrade(), source.upgrade(), drop.upgrade())
-            else {
-                return;
-            };
-            if source.movable_tab(id).is_some() && launcher.is_mapped() {
-                launcher.remove_controller(&drop);
-                let destination = Window::install(launcher);
-                if source.transfer_tab(id, &destination, 0) {
-                    source.finish_transfer(&destination);
-                }
-            }
-        });
-        true
-    });
-    window.add_controller(drop);
-}
-
 thread_local! {
     /// Recently closed notes, newest last (Qt's "Reopen closed tab").
     static CLOSED: RefCell<Vec<gio::File>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether "Reopen closed tab" has anything to reopen.
+pub(super) fn has_closed() -> bool {
+    CLOSED.with(|closed| !closed.borrow().is_empty())
 }
 
 impl Window {
@@ -205,7 +261,7 @@ impl Window {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         row.add_css_class("tab-strip");
         row.append(&items);
-        let add = chrome::action_button("smd-add-symbolic", "Open another note");
+        let add = chrome::action_button("smd-add-symbolic", "New note");
         add.add_css_class("icon-button");
         add.add_css_class("tab-add");
         row.append(&add);
@@ -233,12 +289,13 @@ impl Window {
             tabs: RefCell::new(Vec::new()),
         });
         WINDOWS.with(|known| known.borrow_mut().push(Rc::downgrade(&host)));
+        crate::session::thaw();
         host.connect_tab_drops(&row);
 
         let target = Rc::downgrade(&host);
         add.connect_clicked(move |_| {
             if let Some(host) = target.upgrade() {
-                host.choose_note();
+                host.new_untitled(false);
             }
         });
         let target = Rc::downgrade(&host);
@@ -256,6 +313,40 @@ impl Window {
             }
         });
         host.window.add_action(&study);
+        // Tab shortcuts (Settings → Keyboard shortcuts binds their keys).
+        let simple: [(&str, fn(&Rc<Window>)); 6] = [
+            ("close-tab", |host| {
+                if let Some(id) = host.active.get() {
+                    host.close_tab(id);
+                }
+            }),
+            ("close-window", |host| host.window.close()),
+            ("next-tab", |host| host.cycle(false)),
+            ("previous-tab", |host| host.cycle(true)),
+            ("move-tab-left", |host| host.shift_active(-1)),
+            ("move-tab-right", |host| host.shift_active(1)),
+        ];
+        for (name, run) in simple {
+            let action = gio::SimpleAction::new(name, None);
+            let target = Rc::downgrade(&host);
+            action.connect_activate(move |_, _| {
+                if let Some(host) = target.upgrade().filter(|host| !chrome::modal_open(&host.root)) {
+                    run(&host);
+                }
+            });
+            host.window.add_action(&action);
+        }
+        let tab = gio::SimpleAction::new("tab", Some(glib::VariantTy::INT32));
+        let target = Rc::downgrade(&host);
+        tab.connect_activate(move |_, value| {
+            let Some(host) = target.upgrade().filter(|host| !chrome::modal_open(&host.root)) else { return };
+            let Some(number) = value.and_then(|value| value.get::<i32>()) else { return };
+            let id = host.tabs.borrow().get((number - 1).max(0) as usize).map(|tab| tab.id);
+            if let Some(id) = id {
+                host.select(id, true);
+            }
+        });
+        host.window.add_action(&tab);
         let target = Rc::downgrade(&host);
         host.window.connect_fullscreened_notify(move |window| {
             crate::appearance::Skin::set_fullscreen(window.is_fullscreen());
@@ -271,7 +362,7 @@ impl Window {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let target = Rc::downgrade(&host);
-        keys.connect_key_pressed(move |_, key, _, state| {
+        keys.connect_key_pressed(move |_, key, _, _| {
             let Some(host) = target
                 .upgrade()
                 .filter(|host| !chrome::modal_open(&host.root))
@@ -280,38 +371,6 @@ impl Window {
             };
             if key == gdk::Key::Escape && host.window.is_fullscreen() {
                 host.window.unfullscreen();
-                return glib::Propagation::Stop;
-            }
-            if state.contains(gdk::ModifierType::CONTROL_MASK)
-                && !state.contains(gdk::ModifierType::ALT_MASK)
-            {
-                match key {
-                    gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
-                        host.cycle(state.contains(gdk::ModifierType::SHIFT_MASK))
-                    }
-                    gdk::Key::Page_Down => host.cycle(false),
-                    gdk::Key::Page_Up => host.cycle(true),
-                    gdk::Key::w => {
-                        if state.contains(gdk::ModifierType::SHIFT_MASK) {
-                            host.window.close();
-                        } else if let Some(id) = host.active.get() {
-                            host.close_tab(id);
-                        }
-                    }
-                    _ => {
-                        let Some(digit @ '1'..='9') = key.to_unicode() else {
-                            return glib::Propagation::Proceed;
-                        };
-                        let target = host
-                            .tabs
-                            .borrow()
-                            .get((digit as u8 - b'1') as usize)
-                            .map(|tab| tab.id);
-                        if let Some(id) = target {
-                            host.select(id, true);
-                        }
-                    }
-                }
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -335,6 +394,11 @@ impl Window {
                     host.close_tab(id);
                     return glib::Propagation::Stop;
                 }
+                let last = host
+                    .window
+                    .application()
+                    .is_none_or(|app| app.windows().len() <= 1);
+                crate::session::flush(last);
             }
             glib::Propagation::Proceed
         });
@@ -344,6 +408,46 @@ impl Window {
             controller.borrow_mut().take();
         });
         host
+    }
+
+    /// Qt's "New note": an unsaved Untitled tab. A `placeholder` gives way to
+    /// the next note opened while it is still untouched.
+    pub(super) fn new_untitled(self: &Rc<Self>, placeholder: bool) -> bool {
+        let file = crate::session::untitled_file();
+        if !self.add(&file, None) {
+            crate::session::forget_untitled(&file);
+            return false;
+        }
+        if let Some(document) = self.selected_document() {
+            document.placeholder.set(placeholder);
+        }
+        true
+    }
+
+    /// Swap a just-saved Untitled tab for the note it was saved as, in place.
+    pub(super) fn replace_untitled(self: &Rc<Self>, document: &DocumentWindow, file: &gio::File) {
+        let old = self
+            .tabs
+            .borrow()
+            .iter()
+            .position(|tab| std::ptr::eq(tab.document.as_ref(), document))
+            .map(|index| (index, self.tabs.borrow()[index].id));
+        if !self.add(file, None) {
+            return;
+        }
+        // Keep writing in the same mode.
+        let _ = WidgetExt::activate_action(
+            &self.window,
+            &format!("note.mode-{}", document.mode_name()),
+            None,
+        );
+        crate::session::forget_untitled(&document.file);
+        if let Some((index, id)) = old {
+            if let Some(new) = self.active.get() {
+                self.reorder(new, index);
+            }
+            self.take_tab(id);
+        }
     }
 
     pub(super) fn choose_note(self: &Rc<Self>) {
@@ -473,8 +577,26 @@ impl Window {
             },
             before,
         );
+        // An untouched startup Untitled note gives way to the note opened
+        // after it, as Qt's startup placeholder.
+        let placeholders: Vec<u64> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|tab| tab.id != id && tab.document.placeholder.get() && !tab.document.is_dirty())
+            .map(|tab| tab.id)
+            .collect();
+        for placeholder in placeholders {
+            self.remove(placeholder);
+        }
+        if let Some(document) = self.selected_document() {
+            crate::session::restore_position(&document);
+        }
+        crate::session::schedule();
         self.window.present();
-        recent::remember(file);
+        if !crate::session::is_untitled(file) {
+            recent::remember(file);
+        }
         if std::env::var_os("SUPERMD_TRACE_GRAPHICS").is_some() {
             eprintln!(
                 "Prepared note {} in {:.2} ms",
@@ -495,6 +617,7 @@ impl Window {
             return;
         };
         self.active.set(Some(id));
+        crate::session::schedule();
         tab.document
             .set_study(self.window.is_fullscreen(), self.sidebar_open.get());
         self.window.set_title(Some(&tab.title));
@@ -516,6 +639,25 @@ impl Window {
                 );
                 glib::ControlFlow::Break
             });
+        }
+    }
+
+    /// Move the active tab one place left (-1) or right (1).
+    fn shift_active(&self, step: isize) {
+        let Some(id) = self.active.get() else { return };
+        let (from, count) = {
+            let tabs = self.tabs.borrow();
+            let Some(from) = tabs.iter().position(|tab| tab.id == id) else { return };
+            (from, tabs.len())
+        };
+        let to = from as isize + step;
+        if to < 0 || to >= count as isize {
+            return;
+        }
+        // `reorder` takes the slot to insert before, counted with the tab.
+        let before = if step > 0 { to as usize + 1 } else { to as usize };
+        if self.reorder(id, before) {
+            crate::session::schedule();
         }
     }
 
@@ -805,7 +947,7 @@ impl Window {
             .iter()
             .find(|tab| tab.id == id)
             .map(|tab| tab.document.file.clone());
-        if let Some(file) = closing {
+        if let Some(file) = closing.filter(|file| !crate::session::is_untitled(file)) {
             CLOSED.with(|closed| {
                 let mut closed = closed.borrow_mut();
                 closed.retain(|known: &gio::File| !known.equal(&file));
@@ -830,6 +972,7 @@ impl Window {
         self.items.remove(&tab.button);
         self.headers.remove(&tab.header);
         self.documents.remove(&tab.page);
+        crate::session::schedule();
         if self.active.get() == Some(id) {
             self.active.set(None);
             if let Some(next) = next {

@@ -642,6 +642,7 @@ impl Projection {
                 editor.size.get() / crate::fonts::DEFAULT_SIZE,
                 f64::from(view.scale_factor().clamp(2, 4)),
                 &mut budget,
+                true,
             )
             .into_iter();
             for key in keys {
@@ -764,11 +765,15 @@ impl Projection {
                     let mut cached = editor.cached.borrow_mut();
                     for (element, media) in output.unwrap_or_default() {
                         let visual = media.map(|(rendered, media)| Visual {
-                            glyph: match rendered {
-                                LiveRender::Raster(texture) => FormulaTexture::picture(texture),
-                                LiveRender::Vector(tree, (width, height)) => FormulaTexture::vector(
-                                    crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height),
-                                ),
+                            glyph: {
+                                let glyph = match rendered {
+                                    LiveRender::Raster(texture) => FormulaTexture::picture(texture),
+                                    LiveRender::Vector(tree, (width, height)) => FormulaTexture::vector(
+                                        crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height),
+                                    ),
+                                };
+                                glyph.set_framed(true);
+                                glyph
                             },
                             rise: 0,
                             media: Some(media),
@@ -803,27 +808,22 @@ impl Projection {
         }) else {
             return false;
         };
+        // One click opens the viewer, as in Qt and in Read mode; the press
+        // is claimed so the caret (and the image's source) stays put. The
+        // keyboard still walks into the image to edit its Markdown.
         if presses == 1 {
-            let delay = Duration::from_millis(
-                gtk::Settings::default().map_or(250, |settings| {
-                    settings.property::<i32>("gtk-double-click-time").max(150) as u64
-                }) + 30,
-            );
-            self.defer_reveal.set(Some(Instant::now() + delay));
-            let weak = Rc::downgrade(self);
-            glib::timeout_add_local_once(delay, move || {
-                if let Some(editor) = weak.upgrade() {
-                    editor.schedule();
-                }
-            });
-        } else if presses == 2 {
-            if let (Some(media), Some(bitmap)) = (visual.media.as_ref(), visual.glyph.bitmap()) {
+            if let Some(media) = visual.media.as_ref() {
+                let image: gdk::Paintable = match visual.glyph.bitmap() {
+                    Some(bitmap) => bitmap.upcast(),
+                    None => visual.glyph.clone().upcast(),
+                };
                 crate::diagram_viewer::present(
                     root,
-                    bitmap.upcast(),
+                    image,
                     media.source.clone(),
                     media.look,
                     &media.title,
+                    None,
                 );
                 return true;
             }

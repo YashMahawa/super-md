@@ -83,3 +83,12 @@ $$
 $$`;
   expect(suggestMathRepairs(source)).toHaveLength(0);
 });
+it("repairs chat exports with double-backslash delimiters and stray dollars",()=>{
+  const source = "Its transform is:\n\n\\\\[ $\\boxed{ X(f)=\\frac12[\\delta(f-5)+\\delta(f+5)] } \\\\]$\n\nHere, \\\\(\\delta\\\\) is it.\n";
+  const out = applyMathRepairs(source,suggestMathRepairs(source));
+  expect(out).toContain("$$\n\\boxed{ X(f)=\\frac12[\\delta(f-5)+\\delta(f+5)] }\n$$");
+  expect(out).toContain("Here, $\\delta$ is it.");
+  expect(out).not.toContain("\\\\[");
+  const inline = "Say $\\\\( x^2 + \\frac{1}{2} \\\\)$ now.\n";
+  expect(applyMathRepairs(inline,suggestMathRepairs(inline))).toBe("Say $x^2 + \\frac{1}{2}$ now.\n");
+});

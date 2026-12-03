@@ -281,6 +281,27 @@ impl Context<'_> {
         });
     }
 
+    /// As `add`, for a span that may swallow whole formulas but never part
+    /// of one.
+    fn add_covering(&mut self, from: usize, to: usize, after: String, reason: &'static str) {
+        let partial = self
+            .math
+            .iter()
+            .any(|&(start, end)| from < end && to > start && (start < from || end > to));
+        if partial
+            || self.changes.len() >= LIMIT
+            || to > self.markdown.len()
+            || !self.markdown.is_char_boundary(from)
+            || !self.markdown.is_char_boundary(to)
+            || self.markdown[from..to] == after
+            || overlaps(&self.protected, from, to)
+            || self.changes.iter().any(|change| from < change.to && to > change.from)
+        {
+            return;
+        }
+        self.changes.push(Repair { from, to, before: self.markdown[from..to].to_owned(), after, reason });
+    }
+
     fn in_table(&self, at: usize) -> bool {
         self.tables.iter().any(|&(start, end)| (start..end).contains(&at))
     }
@@ -367,6 +388,7 @@ fn scan(markdown: &str) -> Context<'_> {
 /// Validated repairs for `markdown`, ordered by position.
 pub fn suggest_repairs(markdown: &str) -> Vec<Repair> {
     let mut context = scan(markdown);
+    dollar_wrapped_delimiters(&mut context);
     escaped_delimiters(&mut context);
     existing_math(&mut context);
     copied_dollars(&mut context);
@@ -378,6 +400,34 @@ pub fn suggest_repairs(markdown: &str) -> Vec<Repair> {
     let mut changes = context.changes;
     changes.sort_by_key(|change| change.from);
     changes
+}
+
+/// Chat exports that mix both conventions, e.g. `\\[ $\boxed{x}\\]$` or
+/// `$\\( x \\)$`: stray dollars glued inside or outside an escaped
+/// delimiter pair. The whole span, nested `$` range included, becomes one
+/// clean formula.
+fn dollar_wrapped_delimiters(context: &mut Context) {
+    static MIXED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)(\$\$?)?[ \t]*\\{1,2}([(\[])[ \t]*(\$\$?)?([^$]+?)(\$\$?)?[ \t]*\\{1,2}([)\]])(?:[ \t]*(\$\$?))?").unwrap()
+    });
+    let markdown = context.markdown;
+    for capture in MIXED.captures_iter(markdown) {
+        if [1, 3, 5, 7].iter().all(|group| capture.get(*group).is_none()) {
+            continue;
+        }
+        let whole = capture.get(0).unwrap();
+        let (mut from, to) = (whole.start(), whole.end());
+        // Leading blanks belong to the surrounding text.
+        from += markdown[from..to].len() - markdown[from..to].trim_start().len();
+        let body = capture[4].trim();
+        if body.is_empty() || body.len() > 12_000 || (!strong(body) && !explicit_math(body)) {
+            continue;
+        }
+        let Some(body) = repaired_formula(body) else { continue };
+        let display = &capture[2] == "[" || capture.get(1).is_some_and(|m| m.as_str() == "$$");
+        let after = context.wrap(&body, display, from, to);
+        context.add_covering(from, to, after, "Remove stray dollars around LaTeX delimiters");
+    }
 }
 
 /// `\\[ … \\]`, `\\( … \\)` (chat exports) and `\[ … \]`, `\( … \)`.
@@ -718,6 +768,17 @@ mod tests {
         let out = fixed(note);
         assert!(out.contains("For a signal $x(t)$, its"), "{out}");
         assert!(out.contains("$$\n\\boxed{ X(f)=\\int_{-\\infty}^{\\infty} x(t)e^{-j2\\pi ft}\\,dt }\n$$"), "{out}");
+    }
+
+    #[test]
+    fn stray_dollars_around_escaped_delimiters() {
+        let note = "Its transform is:\n\n\\\\[ $\\boxed{ X(f)=\\frac12[\\delta(f-5)+\\delta(f+5)] } \\\\]$\n\nHere, \\\\(\\delta\\\\) is it.\n";
+        let out = fixed(note);
+        assert!(out.contains("$$\n\\boxed{ X(f)=\\frac12[\\delta(f-5)+\\delta(f+5)] }\n$$"), "{out}");
+        assert!(!out.contains("\\\\["), "{out}");
+        assert!(!out.contains("\\\\]"), "{out}");
+        assert!(out.contains("Here, $\\delta$ is it."), "{out}");
+        assert_eq!(fixed("Say $\\\\( x^2 + \\frac{1}{2} \\\\)$ now.\n"), "Say $x^2 + \\frac{1}{2}$ now.\n");
     }
 
     #[test]

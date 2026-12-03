@@ -30,7 +30,7 @@ impl Switcher {
         drawing.add_css_class("mode-indicator");
         drawing.set_can_target(false);
         widget.set_child(Some(&drawing));
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         widget.add_overlay(&row);
         widget.set_measure_overlay(&row, true);
 

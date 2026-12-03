@@ -156,6 +156,7 @@ impl Surface {
         pane.set_vscrollbar_policy(gtk::PolicyType::External);
         let vbar = gtk::Scrollbar::new(gtk::Orientation::Vertical, Some(&scroll));
         vbar.add_css_class("document-scrollbar");
+        crate::chrome::autohide(&vbar);
         vbar.set_parent(&surface);
         imp.vbar.replace(Some(vbar));
         let horizontal = gtk::Adjustment::new(0.0, 0.0, 1.0, 1.0, 1.0, 1.0);
@@ -167,6 +168,7 @@ impl Surface {
         });
         let hbar = gtk::Scrollbar::new(gtk::Orientation::Horizontal, Some(&horizontal));
         hbar.add_css_class("document-scrollbar");
+        crate::chrome::autohide(&hbar);
         hbar.set_parent(&surface);
         hbar.set_child_visible(false);
         imp.hbar.replace(Some(hbar));
@@ -392,6 +394,32 @@ impl Surface {
         }
     }
 
+    /// Whether the pointer is over a sideways scroller (table, display
+    /// formula, code) that can still move in the direction of `dx`.
+    fn sideways_child(&self, dx: f64) -> bool {
+        let Some((x, y)) = self.imp().pointer.get() else {
+            return false;
+        };
+        let mut widget = self.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(current) = widget {
+            if current == *self.upcast_ref::<gtk::Widget>() {
+                break;
+            }
+            if let Some(scroller) = current.downcast_ref::<gtk::ScrolledWindow>() {
+                let adjustment = scroller.hadjustment();
+                let room = adjustment.upper() - adjustment.page_size();
+                if scroller.hscrollbar_policy() != gtk::PolicyType::Never
+                    && room > 0.5
+                    && ((dx > 0.0 && adjustment.value() < room - 0.5) || (dx < 0.0 && adjustment.value() > 0.5))
+                {
+                    return true;
+                }
+            }
+            widget = current.parent();
+        }
+        false
+    }
+
     fn install_input(&self) {
         let motion = gtk::EventControllerMotion::new();
         let target = self.downgrade();
@@ -421,6 +449,11 @@ impl Surface {
                 .contains(gdk::ModifierType::CONTROL_MASK)
             {
                 // Zoom::bind handles modifier zoom.
+                return glib::Propagation::Proceed;
+            }
+            // A sideways swipe over a table or wide formula scrolls it, as
+            // in the Qt reader; the page pans only once it hits its edge.
+            if dx.abs() > dy.abs() && surface.sideways_child(dx) {
                 return glib::Propagation::Proceed;
             }
             let space = surface

@@ -1,7 +1,8 @@
 use gtk::{glib, pango, prelude::*};
 use smd_document::{Block, MathSnippet, Run, RunKind, BOLD, ITALIC, STRIKE};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 pub(super) struct Model {
     rows: Vec<Vec<Vec<Run>>>,
@@ -70,6 +71,8 @@ impl Model {
         measure.set_text("Mg");
         let extra = (line_height - measure.pixel_size().1).max(0);
         let mut formulas = Formulas::default();
+        // Row-major, in `search_text` order, for Find.
+        let mut found_cells = Vec::new();
         for (row, cells) in self.rows.into_iter().enumerate() {
             for (column, runs) in cells.into_iter().enumerate() {
                 let label = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -78,6 +81,13 @@ impl Model {
                     label.add_css_class("table-header");
                 }
                 let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+                // Headers render semibold (650): measure them so, or their
+                // longest word gets hyphenated inside a too-narrow column.
+                let weight = pango::AttrList::new();
+                if row == 0 {
+                    weight.insert(pango::AttrInt::new_weight(pango::Weight::__Unknown(650)));
+                }
+                measure.set_attributes(Some(&weight));
                 measure.set_text(&text);
                 let natural_width = measure.pixel_size().0.saturating_add(29);
                 let longest_word = text
@@ -85,11 +95,20 @@ impl Model {
                     .max_by_key(|word| word.chars().count())
                     .unwrap_or("");
                 measure.set_text(longest_word);
-                let minimum = (measure.pixel_size().0 + 32).clamp(76, 210);
+                let minimum = (measure.pixel_size().0 + 32).clamp(76, 260);
+                measure.set_attributes(None);
+                let has_math = runs
+                    .iter()
+                    .any(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath));
+                // A formula cell's raw TeX is only an estimate until its
+                // formulas render; prose cells are final now.
+                let desired = natural_width.clamp(minimum, 680);
+                if !has_math {
+                    columns[column].base_minimum = columns[column].base_minimum.max(minimum);
+                    columns[column].base_desired = columns[column].base_desired.max(desired);
+                }
                 columns[column].minimum = columns[column].minimum.max(minimum);
-                columns[column].desired = columns[column]
-                    .desired
-                    .max(natural_width.clamp(minimum, 680));
+                columns[column].desired = columns[column].desired.max(desired);
                 let has_links = runs
                     .iter()
                     .any(|run| run.kind != RunKind::Image && run.target.is_some());
@@ -107,6 +126,27 @@ impl Model {
                     editor.set_pixels_above_lines(extra / 2);
                     editor.set_pixels_below_lines(extra - extra / 2);
                     editor.add_css_class("table-content");
+                    // Measured again once the formulas render: the text
+                    // around them, and its longest word.
+                    let prose: String = runs
+                        .iter()
+                        .filter(|run| !matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
+                        .map(|run| run.text.as_str())
+                        .collect();
+                    measure.set_text(&prose);
+                    let prose_width = measure.pixel_size().0;
+                    let prose_word = prose
+                        .split_whitespace()
+                        .max_by_key(|word| word.chars().count())
+                        .unwrap_or("");
+                    measure.set_text(prose_word);
+                    let word_width = measure.pixel_size().0;
+                    formulas.cells.push(CellMetrics {
+                        column,
+                        prose_width,
+                        word_width,
+                        pieces: Vec::new(),
+                    });
                     populate_cell(&editor, &runs, &mut formulas);
                     if has_links {
                         crate::links::connect_reader(&editor);
@@ -127,6 +167,7 @@ impl Model {
                 elem.set_vexpand(true);
                 label.append(&elem);
                 columns[column].cells.push(label.clone());
+                found_cells.push((label.clone(), text.chars().count()));
                 grid.attach(&label, column as i32, row as i32, 1, 1);
             }
         }
@@ -139,19 +180,22 @@ impl Model {
         slide.add_css_class("native-table-scroll");
         slide.set_margin_top(font_size.round() as i32);
         slide.set_margin_bottom((font_size * 0.43).round() as i32);
+        let layout = Rc::new(Layout {
+            grid: grid.clone(),
+            columns: RefCell::new(columns),
+            width: Cell::new(0),
+            available: Cell::new(0),
+        });
         if !formulas.sources.is_empty() {
-            let formulas = std::cell::RefCell::new(Some(formulas));
+            let formulas = RefCell::new(Some(formulas));
+            let target = Rc::downgrade(&layout);
             slide.connect_map(move |slide| {
                 if let Some(formulas) = formulas.take() {
-                    formulas.render(slide, font_size);
+                    formulas.render(slide, font_size, target.clone());
                 }
             });
         }
-        Table {
-            widget: slide,
-            columns,
-            width: Cell::new(0),
-        }
+        Table { widget: slide, layout, cells: found_cells }
     }
 }
 
@@ -159,35 +203,123 @@ impl Model {
 struct Column {
     desired: i32,
     minimum: i32,
+    /// The widths prose cells alone ask for.
+    base_desired: i32,
+    base_minimum: i32,
     cells: Vec<gtk::Box>,
 }
 
-pub(super) struct Table {
-    pub widget: gtk::ScrolledWindow,
-    columns: Vec<Column>,
+/// Column widths, shared with the formula job so a column is measured
+/// again from its rendered formulas, as the Qt reader's auto table layout.
+struct Layout {
+    grid: gtk::Grid,
+    columns: RefCell<Vec<Column>>,
     width: Cell<i32>,
+    available: Cell<i32>,
 }
 
-impl Table {
-    pub(super) fn resize(&self, width: i32) {
-        let desired: i32 = self.columns.iter().map(|column| column.desired).sum();
-        let minimum: i32 = self.columns.iter().map(|column| column.minimum).sum();
-        let spacing = self.columns.len() as i32 + 1;
-        let width = width.max(180).min(desired + spacing);
-        if self.width.replace(width) == width {
+impl Layout {
+    fn natural_width(&self) -> i32 {
+        let columns = self.columns.borrow();
+        columns.iter().map(|column| column.desired).sum::<i32>() + columns.len() as i32 + 1
+    }
+
+    fn apply(&self, available: i32, force: bool) {
+        self.available.set(available);
+        let columns = self.columns.borrow();
+        let desired: i32 = columns.iter().map(|column| column.desired).sum();
+        let minimum: i32 = columns.iter().map(|column| column.minimum).sum();
+        let spacing = columns.len() as i32 + 1;
+        // Never squeeze below the widest unbreakable content: the table
+        // then scrolls sideways instead of clipping a formula.
+        let width = available.max(180).min(desired + spacing).max(minimum + spacing);
+        if self.width.replace(width) == width && !force {
             return;
         }
-        self.widget.set_width_request(width);
+        // A gutter for the scrollbar of a table wider than the column, as
+        // in the Qt reader, so the thumb never covers the last row.
+        self.grid.set_margin_bottom(if width > available.max(180) { 14 } else { 0 });
         let extra = (width - spacing - minimum).max(0);
         let ratio = f64::from(extra) / f64::from((desired - minimum).max(1));
-        for column in &self.columns {
-            let width = column.minimum
-                + (f64::from(column.desired - column.minimum) * ratio).floor() as i32;
+        let mut widths: Vec<i32> = columns
+            .iter()
+            .map(|column| {
+                column.minimum + (f64::from(column.desired - column.minimum) * ratio.min(1.0)).floor() as i32
+            })
+            .collect();
+        // Hand the pixels lost to rounding to the widest columns, so the
+        // grid fills its scroller exactly (no strip, no 1 px overflow).
+        let mut short = width - spacing - widths.iter().sum::<i32>();
+        let mut order: Vec<usize> = (0..widths.len()).collect();
+        order.sort_by_key(|&index| std::cmp::Reverse(widths[index]));
+        while short > 0 && !order.is_empty() {
+            for &index in &order {
+                if short == 0 {
+                    break;
+                }
+                widths[index] += 1;
+                short -= 1;
+            }
+        }
+        for (column, width) in columns.iter().zip(widths) {
             for cell in &column.cells {
                 cell.set_width_request(width);
             }
         }
     }
+}
+
+pub(super) struct Table {
+    pub widget: gtk::ScrolledWindow,
+    layout: Rc<Layout>,
+    /// Each cell and its text length in characters, in `search_text` order.
+    cells: Vec<(gtk::Box, usize)>,
+}
+
+impl Table {
+    /// Mark the cell holding characters `at..` of `search_text` (cells are
+    /// joined by " | ") and slide it into view; `None` clears the mark.
+    pub(super) fn highlight(&self, at: Option<usize>) {
+        let mut start = 0;
+        let mut target = None;
+        for (cell, length) in &self.cells {
+            let hit = at.is_some_and(|at| at >= start && at < start + length.max(&1));
+            if hit {
+                cell.add_css_class("cell-match");
+                target = Some(cell.clone());
+            } else {
+                cell.remove_css_class("cell-match");
+            }
+            start += length + 3;
+        }
+        if let Some(cell) = target {
+            let adjustment = self.widget.hadjustment();
+            if let Some(bounds) = cell.compute_bounds(&self.layout.grid) {
+                let (left, right) = (f64::from(bounds.x()), f64::from(bounds.x() + bounds.width()));
+                let (value, page) = (adjustment.value(), adjustment.page_size());
+                if left < value || right > value + page {
+                    adjustment.set_value((left - 24.0).max(0.0));
+                }
+            }
+        }
+    }
+
+    pub(super) fn resize(&self, width: i32) {
+        self.widget.set_width_request(width.max(180).min(self.natural_width()));
+        self.layout.apply(width, false);
+    }
+
+    fn natural_width(&self) -> i32 {
+        self.layout.natural_width()
+    }
+}
+
+struct CellMetrics {
+    column: usize,
+    prose_width: i32,
+    word_width: i32,
+    /// Formula pieces in this cell, as indices into `Formulas::sources`.
+    pieces: Vec<usize>,
 }
 
 fn markup(run: &Run) -> String {
@@ -211,7 +343,8 @@ fn markup(run: &Run) -> String {
 struct Formulas {
     sources: Vec<MathSnippet>,
     indices: HashMap<MathSnippet, usize>,
-    placements: Vec<(gtk::TextView, gtk::TextMark, gtk::TextMark, usize, String)>,
+    placements: Vec<(gtk::TextView, gtk::TextMark, gtk::TextMark, Vec<usize>, String)>,
+    cells: Vec<CellMetrics>,
 }
 
 fn populate_cell(editor: &gtk::TextView, runs: &[Run], formulas: &mut Formulas) {
@@ -226,21 +359,29 @@ fn populate_cell(editor: &gtk::TextView, runs: &[Run], formulas: &mut Formulas) 
             }
         }
         if matches!(run.kind, RunKind::Math | RunKind::DisplayMath) && run.text.len() <= 8192 {
-            let formula = MathSnippet {
-                tex: run.text.clone(),
-                display: false,
-            };
-            let index = if let Some(index) = formulas.indices.get(&formula) {
-                *index
-            } else {
-                if formulas.sources.len() >= 128 {
+            // Long formulas break after top-level relations and operators,
+            // as KaTeX does in the Qt reader.
+            let mut indices = Vec::new();
+            for tex in crate::math_break::pieces(&run.text) {
+                let formula = MathSnippet { tex, display: false };
+                if let Some(index) = formulas.indices.get(&formula) {
+                    indices.push(*index);
                     continue;
+                }
+                if formulas.sources.len() >= 160 {
+                    break;
                 }
                 let index = formulas.sources.len();
                 formulas.indices.insert(formula.clone(), index);
                 formulas.sources.push(formula);
-                index
-            };
+                indices.push(index);
+            }
+            if indices.is_empty() {
+                continue;
+            }
+            if let Some(cell) = formulas.cells.last_mut() {
+                cell.pieces.extend(&indices);
+            }
             let start = buffer.create_mark(None, &buffer.iter_at_offset(from), false);
             let end = buffer.create_mark(None, &end, true);
             let original = run
@@ -249,13 +390,13 @@ fn populate_cell(editor: &gtk::TextView, runs: &[Run], formulas: &mut Formulas) 
                 .unwrap_or_else(|| run.text.clone());
             formulas
                 .placements
-                .push((editor.clone(), start, end, index, original));
+                .push((editor.clone(), start, end, indices, original));
         }
     }
 }
 
 impl Formulas {
-    fn render(self, widget: &gtk::ScrolledWindow, font_size: f64) {
+    fn render(self, widget: &gtk::ScrolledWindow, font_size: f64, layout: std::rc::Weak<Layout>) {
         let Some(engine) = crate::engine_path() else {
             return;
         };
@@ -271,34 +412,78 @@ impl Formulas {
                 font_size / crate::fonts::DEFAULT_SIZE,
                 density,
                 &mut (4 * 1024 * 1024),
+                false,
             );
-            for (editor, start, end, index, original) in self.placements {
+            for (editor, start, end, indices, original) in self.placements {
                 let buffer = editor.buffer();
-                if let Some(Some((paintable, rise))) = paintables.get(index) {
+                let pieces: Option<Vec<_>> = indices
+                    .iter()
+                    .map(|index| paintables.get(*index).and_then(Option::as_ref))
+                    .collect();
+                if let Some(pieces) = pieces {
                     let mut from = buffer.iter_at_mark(&start);
                     let mut to = buffer.iter_at_mark(&end);
                     let links: Vec<_> = crate::links::tags(&from).collect();
                     buffer.delete(&mut from, &mut to);
-                    buffer.insert_paintable(&mut from, paintable);
-                    let tag = gtk::TextTag::builder().rise(*rise).build();
-                    buffer.tag_table().add(&tag);
-                    let offset = buffer.iter_at_offset(from.offset() - 1);
-                    for link in links {
-                        buffer.apply_tag(&link, &offset, &from);
+                    for (piece, (paintable, rise)) in pieces.into_iter().enumerate() {
+                        buffer.insert_paintable(&mut from, paintable);
+                        let tag = gtk::TextTag::builder().rise(*rise).build();
+                        buffer.tag_table().add(&tag);
+                        let offset = buffer.iter_at_offset(from.offset() - 1);
+                        for link in &links {
+                            buffer.apply_tag(link, &offset, &from);
+                        }
+                        buffer.apply_tag(&tag, &offset, &from);
+                        if let Some(reader) = editor.downcast_ref::<crate::decorations::ReaderView>() {
+                            // Copying gives the whole formula once.
+                            let source = if piece == 0 { original.clone() } else { String::new() };
+                            reader.retain_formula_source(offset, source);
+                        }
+                        editor.set_height_request(
+                            editor
+                                .height_request()
+                                .max(paintable.intrinsic_height() + 2),
+                        );
                     }
-                    buffer.apply_tag(&tag, &offset, &from);
-                    if let Some(reader) = editor.downcast_ref::<crate::decorations::ReaderView>() {
-                        reader.retain_formula_source(offset, original);
-                    }
-                    editor.set_height_request(
-                        editor
-                            .height_request()
-                            .max(paintable.intrinsic_height() + 2),
-                    );
                 }
                 buffer.delete_mark(&start);
                 buffer.delete_mark(&end);
             }
+            let Some(layout) = layout.upgrade() else {
+                return;
+            };
+            {
+                let mut columns = layout.columns.borrow_mut();
+                let mut measured = vec![None::<(i32, i32)>; columns.len()];
+                for cell in &self.cells {
+                    let widths: Vec<i32> = cell
+                        .pieces
+                        .iter()
+                        .filter_map(|index| paintables.get(*index).and_then(Option::as_ref))
+                        .map(|(paintable, _)| paintable.intrinsic_width())
+                        .collect();
+                    let Some(widest) = widths.iter().max() else {
+                        continue;
+                    };
+                    let minimum = (cell.word_width.max(*widest) + 32).clamp(76, 640);
+                    let natural = (cell.prose_width + widths.iter().sum::<i32>() + 32).clamp(minimum, 900);
+                    let entry = measured[cell.column].get_or_insert((0, 0));
+                    *entry = (entry.0.max(minimum), entry.1.max(natural));
+                }
+                for (column, measured) in columns.iter_mut().zip(measured) {
+                    if let Some((minimum, natural)) = measured {
+                        column.minimum = column.base_minimum.max(minimum);
+                        column.desired = column.base_desired.max(natural).max(column.minimum);
+                    }
+                }
+            }
+            // The rendered formulas replace the TeX estimate: the scroller
+            // takes the table's real width, so a table that fits never shows
+            // a scrollbar or a clipped edge, and a wide one scrolls fully.
+            if let Some(widget) = target.upgrade() {
+                widget.set_width_request(layout.available.get().max(180).min(layout.natural_width()));
+            }
+            layout.apply(layout.available.get(), true);
         });
     }
 }

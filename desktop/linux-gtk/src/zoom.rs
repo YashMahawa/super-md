@@ -15,63 +15,91 @@ pub(super) struct Zoom {
     /// The surface, focal point, held document anchor and whether to skip the
     /// glide for the next value change (pinch and touchpad deltas).
     origin: std::cell::RefCell<Option<Origin>>,
+    /// This note's handlers on the shared adjustment, dropped with the note.
+    handlers: std::cell::RefCell<Vec<glib::SignalHandlerId>>,
+}
+
+impl Drop for Zoom {
+    fn drop(&mut self) {
+        for handler in self.handlers.take() {
+            self.adjustment.disconnect(handler);
+        }
+    }
+}
+
+thread_local! {
+    static SHARED: std::cell::OnceCell<gtk::Adjustment> = const { std::cell::OnceCell::new() };
+}
+
+/// One reading zoom for every note, like Qt's global `normalZoom`.
+fn shared() -> gtk::Adjustment {
+    SHARED.with(|slot| {
+        slot.get_or_init(|| {
+            let file = glib::KeyFile::new();
+            let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
+            let initial = file
+                .double("Reading", "Zoom")
+                .ok()
+                .filter(|value| (MIN..=MAX).contains(value))
+                .unwrap_or(DEFAULT);
+            let adjustment = gtk::Adjustment::new(initial, MIN, MAX, 1.0, 10.0, 0.0);
+            let pending: Rc<Cell<Option<glib::SourceId>>> = Default::default();
+            adjustment.connect_value_changed(move |zoom| {
+                if let Some(source) = pending.take() {
+                    source.remove();
+                }
+                let value = zoom.value();
+                let slot = pending.clone();
+                pending.set(Some(glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(700),
+                    move || {
+                        slot.set(None);
+                        crate::fonts::update_settings(|file| file.set_double("Reading", "Zoom", value));
+                    },
+                )));
+            });
+            adjustment
+        })
+        .clone()
+    })
 }
 
 impl Zoom {
     pub(super) fn new() -> Self {
-        // Remember the reading zoom like Qt's `normalZoom`.
-        let file = glib::KeyFile::new();
-        let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
-        let initial = file
-            .double("Reading", "Zoom")
-            .ok()
-            .filter(|value| (MIN..=MAX).contains(value))
-            .unwrap_or(DEFAULT);
-        let adjustment = gtk::Adjustment::new(initial, MIN, MAX, 1.0, 10.0, 0.0);
-        let pending: std::rc::Rc<Cell<Option<glib::SourceId>>> = Default::default();
-        adjustment.connect_value_changed(move |zoom| {
-            if let Some(source) = pending.take() {
-                source.remove();
-            }
-            let value = zoom.value();
-            let slot = pending.clone();
-            pending.set(Some(glib::timeout_add_local_once(
-                std::time::Duration::from_millis(700),
-                move || {
-                    slot.set(None);
-                    crate::fonts::update_settings(|file| file.set_double("Reading", "Zoom", value));
-                },
-            )));
-        });
         Self {
-            adjustment,
+            adjustment: shared(),
             pinching: Cell::new(false),
             origin: std::cell::RefCell::new(None),
+            handlers: Default::default(),
         }
     }
 
     pub(super) fn controls(&self, container: &gtk::Box) {
         let slider = crate::slider::Slider::new(&self.adjustment);
         slider.set_width_request(140);
+        slider.set_hexpand(false);
+        slider.set_halign(gtk::Align::Center);
         slider.set_valign(gtk::Align::Center);
         slider.add_css_class("content-zoom-slider");
         slider.update_property(&[gtk::accessible::Property::Label("Content zoom")]);
         let percent = gtk::Entry::builder()
             .text(percentage(&self.adjustment))
-            .width_chars(5)
-            .max_width_chars(5)
+            .width_chars(3)
+            .max_width_chars(4)
             .max_length(4)
             .valign(gtk::Align::Center)
             .xalign(0.5)
             .css_classes(["content-zoom-percent"])
+            .width_request(76)
             .build();
         percent.update_property(&[gtk::accessible::Property::Label("Zoom percentage")]);
         let target = percent.downgrade();
-        self.adjustment.connect_value_changed(move |zoom| {
+        let handler = self.adjustment.connect_value_changed(move |zoom| {
             if let Some(target) = target.upgrade() {
                 target.set_text(&percentage(zoom));
             }
         });
+        self.handlers.borrow_mut().push(handler);
         let zoom = self.adjustment.clone();
         percent.connect_activate(move |entry| update(entry, &zoom));
         let focus = gtk::EventControllerFocus::new();
@@ -93,7 +121,7 @@ impl Zoom {
         actions: &gio::SimpleActionGroup,
     ) {
         let target = Rc::downgrade(document);
-        self.adjustment.connect_value_changed(move |zoom| {
+        let handler = self.adjustment.connect_value_changed(move |zoom| {
             if let Some(document) = target.upgrade() {
                 let scale = zoom.value() / DEFAULT;
                 let origin = document.zoom.origin.take();
@@ -114,6 +142,7 @@ impl Zoom {
                 }
             }
         });
+        self.handlers.borrow_mut().push(handler);
         let initial = self.adjustment.value() / DEFAULT;
         if (initial - 1.0).abs() > f64::EPSILON {
             for surface in [&document.source_viewport, &document.read_viewport] {

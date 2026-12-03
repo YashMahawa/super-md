@@ -65,7 +65,30 @@ export function suggestMathRepairs(markdown: string): MathRepair[] {
     changes.push({from,to,before:markdown.slice(from,to),after,reason});
   };
   const wrap=(body:string,display:boolean)=>display?`$$\n${body}\n$$`:`$${body}$`;
+  // Replaces whole math ranges it covers (never part of one): stray dollars
+  // that remark already parsed as math around escaped delimiters.
+  const addCovering=(from:number,to:number,after:string,reason:string)=>{
+    if(changes.length>=200||markdown.slice(from,to)===after||overlaps(protectedRanges,from,to)||changes.some(change=>from<change.to&&to>change.from))return;
+    if(mathRanges.some(([start,end])=>from<end&&to>start&&(start<from||end>to)))return;
+    changes.push({from,to,before:markdown.slice(from,to),after,reason});
+  };
   for(const item of unfinished){if(!mathOnly(item.body))continue;const body=repair(item.body);if(body!==null)add(item.from,item.to,wrap(body,true),"Close an unfinished display math block",true);}
+  // Chat exports that mix both conventions, e.g. `\\[ $\boxed{x} \\]$`.
+  for(const match of markdown.matchAll(/(\$\$?)?[ \t]*\\{1,2}([([])[ \t]*(\$\$?)?([^$]+?)(\$\$?)?[ \t]*\\{1,2}([)\]])(?:[ \t]*(\$\$?))?/g)){
+    if(!match[1]&&!match[3]&&!match[5]&&!match[7])continue;
+    const leading=match[0].length-match[0].trimStart().length;
+    const from=match.index+leading,to=match.index+match[0].length,inner=match[4].trim();
+    if(!inner||inner.length>12000||!strong(inner)&&!explicitMath(inner))continue;
+    const body=repair(inner);if(body===null)continue;
+    addCovering(from,to,wrap(body,match[2]==="["||match[1]==="$$"),"Remove stray dollars around LaTeX delimiters");
+  }
+  // `\\[ … \\]` and `\\( … \\)` as chat exports write them.
+  for(const match of markdown.matchAll(/\\\\([([])([\s\S]{1,12000}?)\\\\([)\]])/g)){
+    if(match.index>0&&markdown[match.index-1]==="\\")continue;
+    const body=repair(match[2]);if(body===null)continue;
+    const display=match[1]==="[";
+    add(match.index,match.index+match[0].length,wrap(body,display),match[3]===(display?"]":")")?"Normalize LaTeX delimiters":"Match LaTeX opening and closing delimiters");
+  }
   for(const match of markdown.matchAll(/\\([([])([\s\S]{1,12000}?)\\([)\]])/g)){
     if(match.index>0&&markdown[match.index-1]==="\\")continue;
     const body=repair(match[2]);if(body===null)continue;

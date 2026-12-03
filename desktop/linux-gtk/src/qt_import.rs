@@ -27,9 +27,21 @@ pub(super) fn run() {
     let file = glib::KeyFile::new();
     let _ = file.load_from_file(&path, glib::KeyFileFlags::KEEP_COMMENTS);
     if file.boolean("Import", "QtSettings").unwrap_or(false) {
+        if !file.boolean("Import", "QtSession").unwrap_or(false) {
+            import_session(qt_settings());
+        }
+        if !file.boolean("Import", "QtAppearance").unwrap_or(false) {
+            import_appearance(qt_settings());
+        }
+        if !file.boolean("Import", "QtWriting").unwrap_or(false) {
+            import_writing(qt_settings());
+        }
         return;
     }
     let Some(qt) = qt_settings() else { return };
+    import_session(Some(qt.clone()));
+    import_appearance(Some(qt.clone()));
+    import_writing(Some(qt.clone()));
     crate::fonts::update_settings(|file| {
         if let Some(family) = qt["font"].as_str().filter(|family| !family.is_empty()) {
             file.set_string("Reading", "FontFamily", family);
@@ -82,4 +94,69 @@ pub(super) fn run() {
     if !pdf.exists() && qt["pdf"].is_object() {
         let _ = std::fs::write(&pdf, qt["pdf"].to_string());
     }
+}
+
+/// Qt's startup, reading-position and new-note folder preferences.
+fn import_session(qt: Option<Value>) {
+    crate::fonts::update_settings(|file| {
+        if let Some(qt) = qt {
+            if let Some(startup) = qt["startup"].as_str().filter(|value| matches!(*value, "restore" | "new")) {
+                file.set_string("Session", "Startup", startup);
+            }
+            if let Some(value) = qt["restorePosition"].as_bool() {
+                file.set_boolean("Session", "RestorePosition", value);
+            }
+            if let Some(folder) = qt["newNoteLocation"].as_str().filter(|value| !value.is_empty()) {
+                file.set_string("Session", "NewNoteLocation", folder);
+            }
+        }
+        file.set_boolean("Import", "QtSession", true);
+    });
+}
+
+/// Qt's autosave and typewriter-scrolling switches.
+fn import_writing(qt: Option<Value>) {
+    crate::fonts::update_settings(|file| {
+        if let Some(qt) = qt {
+            if let Some(on) = qt["autosave"].as_bool() {
+                file.set_boolean("Writing", "Autosave", on);
+            }
+            if let Some(on) = qt["typewriterScroll"].as_bool() {
+                file.set_boolean("Source", "Typewriter", on);
+            }
+        }
+        file.set_boolean("Import", "QtWriting", true);
+    });
+}
+
+/// Qt's workspace and fullscreen themes, theme colour and motion, into the
+/// GTK appearance file (which keeps any custom theme already chosen).
+fn import_appearance(qt: Option<Value>) {
+    if let Some(qt) = qt {
+        let path = glib::user_config_dir().join("super-md/native-gtk-theme.json");
+        let mut value = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        let schemes = ["system", "light", "dark", "black"];
+        for (from, to) in [("theme", "scheme"), ("fullTheme", "fullscreen")] {
+            if let Some(scheme) = qt[from].as_str().filter(|name| schemes.contains(name)) {
+                value[to] = Value::from(scheme);
+            }
+        }
+        if let Some(accent) = qt["accent"].as_str().filter(|name| {
+            ["system", "blue", "violet", "rose", "amber", "green"].contains(name)
+        }) {
+            value["accent"] = Value::from(accent);
+        }
+        if let Some(motion) = qt["motion"].as_bool() {
+            value["motion"] = Value::from(motion);
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, value.to_string());
+    }
+    crate::fonts::update_settings(|file| file.set_boolean("Import", "QtAppearance", true));
 }

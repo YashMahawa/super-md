@@ -42,7 +42,7 @@ pub(super) fn action_button(icon: &str, label: &str) -> gtk::Button {
 
 pub(super) fn labeled_action(icon: &str, label: &str) -> gtk::Button {
     let button = action_button(icon, label);
-    let contents = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    let contents = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let image = gtk::Image::from_icon_name(icon);
     image.set_pixel_size(22);
     contents.append(&image);
@@ -69,8 +69,8 @@ pub(super) fn header(title: &str) -> Header {
         .ellipsize(pango::EllipsizeMode::Middle)
         .build();
     caption.add_css_class("window-caption");
-    let start = gtk::Box::new(gtk::Orientation::Horizontal, 5);
-    let end = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    let start = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let end = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let minimize = action_button("smd-minimize-symbolic", "Minimize");
     let maximize = action_button("smd-maximize-symbolic", "Maximize");
     let close = action_button("smd-close-symbolic", "Close window");
@@ -120,7 +120,7 @@ pub(super) fn header(title: &str) -> Header {
             previous.replace(Some((window.downgrade(), handler)));
         }
     });
-    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.append(&end);
     actions.append(&controls);
     let row = gtk::CenterBox::new();
@@ -131,6 +131,55 @@ pub(super) fn header(title: &str) -> Header {
     let handle = gtk::WindowHandle::new();
     handle.set_child(Some(&row));
     Header { handle, start, end }
+}
+
+/// Run `changed` with `widget`'s width whenever it is resized (deferred to
+/// idle, so it may change visibility freely). The widget's child is wrapped
+/// in an overlay holding an untargetable tracker.
+pub(super) fn on_width(widget: &impl IsA<gtk::Widget>, changed: impl Fn(i32) + 'static) {
+    let widget = widget.as_ref();
+    let tracker = gtk::DrawingArea::new();
+    tracker.set_can_target(false);
+    let changed = std::rc::Rc::new(changed);
+    let last = std::rc::Rc::new(std::cell::Cell::new(-1));
+    tracker.connect_resize(move |_, width, _| {
+        if last.replace(width) == width {
+            return;
+        }
+        let changed = changed.clone();
+        glib::idle_add_local_once(move || changed(width));
+    });
+    let overlay = gtk::Overlay::new();
+    if let Some(handle) = widget.downcast_ref::<gtk::WindowHandle>() {
+        let child = handle.child();
+        handle.set_child(gtk::Widget::NONE);
+        overlay.set_child(child.as_ref());
+        handle.set_child(Some(&overlay));
+    } else if let Some(column) = widget.downcast_ref::<gtk::Box>() {
+        // A vertical box: track its width from a zero-height row.
+        tracker.set_content_height(0);
+        column.append(&tracker);
+        return;
+    } else {
+        return;
+    }
+    overlay.add_overlay(&tracker);
+}
+
+/// Show or hide the text of a `labeled_action` button (Qt drops it when
+/// the window is narrow, leaving the round icon button).
+pub(super) fn show_label(button: &gtk::Button, shown: bool) {
+    if let Some(content) = button.child() {
+        content.set_halign(gtk::Align::Center);
+        if let Some(label) = content.last_child().and_downcast::<gtk::Label>() {
+            label.set_visible(shown);
+        }
+    }
+    if shown {
+        button.add_css_class("labeled-action");
+    } else {
+        button.remove_css_class("labeled-action");
+    }
 }
 
 pub(super) fn cap_width(view: &gtk::TextView, scroll: &gtk::ScrolledWindow) -> gtk::Overlay {
@@ -267,7 +316,8 @@ pub(super) fn dialog(
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
     let close_from_key = close.clone();
     key.connect_key_pressed(move |_, key, _, _| {
-        if key == gdk::Key::Escape {
+        // Esc while a shortcut is being recorded only cancels the recording.
+        if key == gdk::Key::Escape && !crate::shortcuts::recording() {
             close_from_key();
             glib::Propagation::Stop
         } else {
@@ -409,7 +459,7 @@ pub(super) fn toast(
 
 /// A Material menu of note actions under `anchor`, as the Qt
 /// `NoteContextMenu`: icon, label and shortcut per row.
-pub(super) fn action_menu(anchor: &gtk::Button, items: &[(&str, &str, &str, &str)]) {
+pub(super) fn action_menu(anchor: &gtk::Button, items: &[(&str, &str, &str, &str)]) -> gtk::Popover {
     let popover = gtk::Popover::builder()
         .has_arrow(false)
         .autohide(true)
@@ -460,4 +510,55 @@ pub(super) fn action_menu(anchor: &gtk::Button, items: &[(&str, &str, &str, &str
         glib::idle_add_local_once(move || popover.unparent());
     });
     popover.popup();
+    popover
+}
+
+/// A scrollbar that fades out after a moment without scrolling or hover and
+/// returns on the next scroll, like the Qt reader's scroll indicators.
+pub(crate) fn autohide(bar: &gtk::Scrollbar) {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    bar.add_css_class("autohide");
+    bar.add_css_class("idle");
+    let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let hovered = Rc::new(Cell::new(false));
+    let wake = {
+        let bar = bar.downgrade();
+        let timer = timer.clone();
+        let hovered = hovered.clone();
+        Rc::new(move || {
+            let Some(bar) = bar.upgrade() else { return };
+            bar.remove_css_class("idle");
+            if let Some(source) = timer.borrow_mut().take() {
+                source.remove();
+            }
+            let weak = bar.downgrade();
+            let slot = timer.clone();
+            let hovered = hovered.clone();
+            *timer.borrow_mut() = Some(glib::timeout_add_local_once(
+                std::time::Duration::from_millis(1100),
+                move || {
+                    slot.borrow_mut().take();
+                    if let Some(bar) = weak.upgrade() {
+                        if !hovered.get() {
+                            bar.add_css_class("idle");
+                        }
+                    }
+                },
+            ));
+        })
+    };
+    let on_change = wake.clone();
+    bar.adjustment().connect_value_changed(move |_| on_change());
+    let motion = gtk::EventControllerMotion::new();
+    let (enter_hover, enter_wake) = (hovered.clone(), wake.clone());
+    motion.connect_enter(move |_, _, _| {
+        enter_hover.set(true);
+        enter_wake();
+    });
+    motion.connect_leave(move |_| {
+        hovered.set(false);
+        wake();
+    });
+    bar.add_controller(motion);
 }

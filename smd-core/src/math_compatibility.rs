@@ -117,9 +117,210 @@ pub(crate) fn operator_spacing(tex: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(output)
 }
 
+/// Primes beside a subscript, `k_n'` or `k'_n` (both `k'_n` in TeX and in
+/// the Qt reader's KaTeX). MiTeX emits `k '_(n)`, which typst draws with the
+/// subscript hanging off the prime; `k^{\prime}_n` stacks them under `k`.
+pub(crate) fn script_primes(tex: &str) -> std::borrow::Cow<'_, str> {
+    if !tex.contains('\'') || !tex.contains('_') {
+        return std::borrow::Cow::Borrowed(tex);
+    }
+    let chars: Vec<char> = tex.chars().collect();
+    let primed = |count: usize| format!("^{{{}}}", "\\prime".repeat(count));
+    let mut out = String::with_capacity(tex.len() + 16);
+    let mut index = 0;
+    let mut changed = false;
+    while index < chars.len() {
+        let escaped = index > 0 && chars[index - 1] == '\\';
+        // `k'_n`: primes directly before a subscript.
+        if chars[index] == '\'' && !escaped {
+            let mut end = index;
+            while end < chars.len() && chars[end] == '\'' {
+                end += 1;
+            }
+            if end < chars.len() && chars[end] == '_' {
+                out.push_str(&primed(end - index));
+                index = end;
+                changed = true;
+                continue;
+            }
+        }
+        // `k_n'`: primes right after the subscript.
+        if chars[index] == '_' && !escaped {
+            let start = index + 1;
+            let mut end = start;
+            if end < chars.len() && chars[end] == '{' {
+                let mut depth = 0;
+                while end < chars.len() {
+                    match chars[end] {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end += 1;
+                                break;
+                            }
+                        }
+                        '\\' => end += 1,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                end = end.min(chars.len());
+            } else if end < chars.len() && chars[end] == '\\' {
+                end += 1;
+                while end < chars.len() && chars[end].is_ascii_alphabetic() {
+                    end += 1;
+                }
+            } else if end < chars.len() {
+                end += 1;
+            }
+            let mut primes = end;
+            while primes < chars.len() && chars[primes] == '\'' {
+                primes += 1;
+            }
+            if primes > end {
+                out.push_str(&primed(primes - end));
+                out.push('_');
+                out.extend(&chars[start..end]);
+                index = primes;
+                changed = true;
+                continue;
+            }
+        }
+        out.push(chars[index]);
+        index += 1;
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(tex)
+    }
+}
+
+/// A bare `|` is an ordinary symbol in TeX and KaTeX, so `|a| > |b|` keeps
+/// its two absolute values. Typst pairs bars as fences across the whole
+/// formula (`| > |` became one pair), so mark each bare bar ordinary.
+/// Sized and escaped bars (`\left|`, `\big|`, `\|`) and array column
+/// specifications are left alone.
+pub(crate) fn ordinary_bars(tex: &str) -> std::borrow::Cow<'_, str> {
+    const SIZED: &[&str] = &[
+        "left", "right", "middle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr",
+        "biggl", "biggr", "Biggl", "Biggr", "bigm", "Bigm",
+    ];
+    if !tex.contains('|') {
+        return std::borrow::Cow::Borrowed(tex);
+    }
+    let chars: Vec<char> = tex.chars().collect();
+    let mut out = String::with_capacity(tex.len() + 32);
+    let mut command = String::new();
+    let mut index = 0;
+    let mut changed = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '\\' {
+            let start = index + 1;
+            let mut end = start;
+            while end < chars.len() && chars[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            if end == start {
+                // `\|`, `\{` …: copy the escaped character as is.
+                out.extend(&chars[index..(start + 1).min(chars.len())]);
+                index = start + 1;
+                command.clear();
+                continue;
+            }
+            command = chars[start..end].iter().collect();
+            out.extend(&chars[index..end]);
+            index = end;
+            // `\begin{array}{c|c}`: copy the column specification whole.
+            if command == "begin" {
+                let rest: String = chars[index..].iter().collect();
+                for name in ["{array}", "{tabular}", "{darray}"] {
+                    if let Some(after) = rest.strip_prefix(name) {
+                        let spec = after.trim_start();
+                        if spec.starts_with('{') {
+                            let skip = name.chars().count() + (after.chars().count() - spec.chars().count());
+                            let close = spec.find('}').map_or(spec.len(), |at| at + 1);
+                            let spec_len = spec[..close].chars().count();
+                            out.extend(&chars[index..index + skip + spec_len]);
+                            index += skip + spec_len;
+                        }
+                        break;
+                    }
+                }
+                command.clear();
+            }
+            continue;
+        }
+        if ch == '|' && !SIZED.contains(&command.as_str()) {
+            out.push_str("\\mathord{|}");
+            changed = true;
+        } else {
+            out.push(ch);
+        }
+        if !ch.is_whitespace() {
+            command.clear();
+        }
+        index += 1;
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(tex)
+    }
+}
+
+/// A bare `*` is the centred `\ast` operator in TeX and KaTeX; MiTeX passes
+/// it through as a raised text asterisk (`x_1(t)*x_2(t)` looked like a power).
+pub(crate) fn centred_asterisks(tex: &str) -> std::borrow::Cow<'_, str> {
+    if !tex.contains('*') {
+        return std::borrow::Cow::Borrowed(tex);
+    }
+    let mut out = String::with_capacity(tex.len() + 16);
+    let mut previous = '\0';
+    let mut changed = false;
+    for ch in tex.chars() {
+        if ch == '*' && previous != '\\' && previous != '^' && previous != '_' {
+            out.push_str("\\ast ");
+            changed = true;
+        } else {
+            out.push(ch);
+        }
+        previous = ch;
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(tex)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{compatible_math, operator_spacing, spaced_cases};
+    use super::{centred_asterisks, compatible_math, operator_spacing, ordinary_bars, script_primes, spaced_cases};
+
+    #[test]
+    fn primes_after_subscripts_move_before_them() {
+        assert_eq!(script_primes(r"k_n'\dfrac{W}{L}"), r"k^{\prime}_n\dfrac{W}{L}");
+        assert_eq!(script_primes(r"k'_n"), r"k^{\prime}_n");
+        assert_eq!(script_primes(r"V_{GS}'' + x_\alpha'"), r"V^{\prime\prime}_{GS} + x^{\prime}_\alpha");
+        assert_eq!(script_primes(r"f'(x) + a_b"), r"f'(x) + a_b");
+        assert_eq!(script_primes(r"\_'"), r"\_'");
+    }
+
+    #[test]
+    fn bare_asterisks_are_centred_operators() {
+        assert_eq!(centred_asterisks(r"x_1(t)*x_2(t)"), r"x_1(t)\ast x_2(t)");
+        assert_eq!(centred_asterisks(r"z^* + w_*"), r"z^* + w_*");
+    }
+
+    #[test]
+    fn bare_bars_are_ordinary_but_sized_ones_stay() {
+        assert_eq!(ordinary_bars(r"|V_t| > |a|"), r"\mathord{|}V_t\mathord{|} > \mathord{|}a\mathord{|}");
+        assert_eq!(ordinary_bars(r"\left| x \right| + \|v\| + \big| y"), r"\left| x \right| + \|v\| + \big| y");
+        assert_eq!(ordinary_bars(r"\begin{array}{c|c} a & |b| \end{array}"), r"\begin{array}{c|c} a & \mathord{|}b\mathord{|} \end{array}");
+    }
 
     #[test]
     fn operator_keeps_its_gap_before_delimiters() {
@@ -148,5 +349,126 @@ mod tests {
         assert_eq!(compatible_math(r#"ast.circle + "ast.circle" + #textmath[ast.circle angle.l diff];"#),
             r#"convolve.o + "ast.circle" + #textmath[ast.circle angle.l diff];"#);
         assert_eq!(compatible_math("dot.circle.big + plus.circle + diff"), "dot.o.big + plus.o + partial");
+    }
+}
+
+/// `1{,}000`: a braced comma is an ordinary symbol in TeX and KaTeX, with
+/// no punctuation space after it. MiTeX drops the braces, so Typst would
+/// print `1, 000`; `\mathord` keeps the digits together.
+pub(crate) fn grouped_commas(tex: &str) -> std::borrow::Cow<'_, str> {
+    let commas = if tex.contains("{,}") {
+        std::borrow::Cow::Owned(tex.replace("{,}", "\\mathord{,}"))
+    } else {
+        std::borrow::Cow::Borrowed(tex)
+    };
+    match trailing_operators(&commas) {
+        std::borrow::Cow::Borrowed(_) => commas,
+        std::borrow::Cow::Owned(changed) => std::borrow::Cow::Owned(changed),
+    }
+}
+
+/// `10^6+` or `x^{-}`: TeX makes a binary `+`/`-` that ends a formula,
+/// group, cell or row an ordinary symbol, with no space after it. Typst
+/// keeps binary spacing, so `10^6+ transistors` read `10⁶ +`. Text
+/// arguments (`\text{--}`) are copied untouched.
+pub(crate) fn trailing_operators(tex: &str) -> std::borrow::Cow<'_, str> {
+    if !tex.contains('+') && !tex.contains('-') {
+        return std::borrow::Cow::Borrowed(tex);
+    }
+    let chars: Vec<char> = tex.chars().collect();
+    let mut out = String::with_capacity(tex.len() + 16);
+    let mut changed = false;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '\\' {
+            let start = index + 1;
+            let mut end = start;
+            while end < chars.len() && chars[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            let name: String = chars[start..end].iter().collect();
+            if end == start {
+                out.extend(&chars[index..(start + 1).min(chars.len())]);
+                index = start + 1;
+                continue;
+            }
+            out.push_str(&format!("\\{name}"));
+            index = end;
+            let text_like = name.starts_with("text") || matches!(name.as_str(), "mbox" | "operatorname" | "label" | "tag" | "begin" | "end");
+            if text_like {
+                // Copy the braced argument verbatim.
+                let mut at = index;
+                while at < chars.len() && chars[at] == ' ' {
+                    at += 1;
+                }
+                if chars.get(at) == Some(&'{') {
+                    let mut depth = 0;
+                    let mut close = at;
+                    while close < chars.len() {
+                        match chars[close] {
+                            '\\' => close += 1,
+                            '{' => depth += 1,
+                            '}' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        close += 1;
+                    }
+                    let close = close.min(chars.len().saturating_sub(1));
+                    out.extend(&chars[index..=close]);
+                    index = close + 1;
+                }
+            }
+            continue;
+        }
+        if ch == '+' || ch == '-' {
+            let mut next = index + 1;
+            while next < chars.len() && chars[next].is_whitespace() {
+                next += 1;
+            }
+            let ends = match chars.get(next) {
+                None | Some('}' | '&' | ')' | ']') => true,
+                Some('\\') => {
+                    let rest: String = chars[next..chars.len().min(next + 7)].iter().collect();
+                    rest.starts_with("\\\\") || rest.starts_with("\\right") || rest.starts_with("\\end")
+                }
+                _ => false,
+            };
+            // `{+}`/`{-}` already are ordinary; `^-` and `_+` are a lone script.
+            let previous = out.trim_end().chars().last();
+            let lone = matches!(previous, Some('{' | '^' | '_'));
+            if ends && !lone && previous.is_some() {
+                out.push_str(&format!("\\mathord{{{ch}}}"));
+                changed = true;
+                index += 1;
+                continue;
+            }
+        }
+        out.push(ch);
+        index += 1;
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(tex)
+    }
+}
+
+#[cfg(test)]
+mod trailing_operator_tests {
+    use super::trailing_operators;
+
+    #[test]
+    fn trailing_binary_operators_become_ordinary() {
+        assert_eq!(trailing_operators(r"10^4\text{--}10^6+"), r"10^4\text{--}10^6\mathord{+}");
+        assert_eq!(trailing_operators(r"a + b"), r"a + b");
+        assert_eq!(trailing_operators(r"x^{n-} + y_{-}"), r"x^{n\mathord{-}} + y_{-}");
+        assert_eq!(trailing_operators(r"\begin{array}{c} a- \\ b \end{array}"), r"\begin{array}{c} a\mathord{-} \\ b \end{array}");
+        assert_eq!(trailing_operators(r"-1"), r"-1");
     }
 }

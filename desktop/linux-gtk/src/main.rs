@@ -1,4 +1,5 @@
 mod agent_bridge;
+mod app_pages;
 mod appearance;
 mod assets;
 mod bundle;
@@ -14,6 +15,9 @@ mod formula_texture;
 mod graphics;
 mod links;
 mod live;
+mod math_break;
+mod python_cell;
+mod syntax;
 mod live_projection;
 mod mode_switcher;
 mod motion;
@@ -24,13 +28,14 @@ mod slider;
 mod spell;
 mod source_chrome;
 mod step_cards;
-mod vector_render;
 mod settings;
 mod qt_import;
 mod svg_theme;
 mod choice;
 mod repair_panel;
 mod recent;
+mod session;
+mod shortcuts;
 mod tab_placement;
 mod table;
 mod tabs;
@@ -92,6 +97,12 @@ struct DocumentWindow {
     exit_study: gtk::Button,
     outline: Rc<outline::Outline>,
     folders: gtk::ToggleButton,
+    /// Not yet written anywhere: the first save asks where to keep it.
+    untitled: Cell<bool>,
+    /// A startup Untitled note that gives way to the next opened note.
+    placeholder: Cell<bool>,
+    /// Qt's autosave: an existing note is written 900 ms after its last edit.
+    autosave: RefCell<Option<glib::SourceId>>,
 }
 
 type DocumentView = (
@@ -108,7 +119,12 @@ impl DocumentWindow {
         location: Option<workspace::Location>,
     ) -> Result<DocumentView, String> {
         let reading_font = fonts::ReadingFont::get();
-        let (text, etag, format) = note::Format::open(file)?;
+        let untitled = session::is_untitled(file);
+        let (text, etag, format) = if untitled {
+            (String::new(), None, note::Format::Markdown { utf8_bom: false })
+        } else {
+            note::Format::open(file)?
+        };
         let editor = text_view(true);
         let source = editor.buffer();
         source.set_enable_undo(false);
@@ -194,19 +210,56 @@ impl DocumentWindow {
             button.add_css_class("header-action");
             header.end.append(button);
         }
-        more.connect_clicked(|button| {
-            chrome::action_menu(
-                button,
-                &[
-                    ("smd-undo-symbolic", "Reopen closed tab", "Ctrl+Shift+T", "note.reopen-tab"),
-                    ("smd-save-symbolic", "Save as", "Ctrl+Shift+S", "note.save-as"),
-                    ("smd-file-symbolic", "Quick switcher", "Ctrl+P", "note.search-workspace"),
-                ],
-            );
+        // Below 1060 px Qt drops the "Open note" and "Export" labels and
+        // moves insert, LaTeX repair and share into this menu.
+        let compact = Rc::new(Cell::new(false));
+        let narrow = compact.clone();
+        let menu_actions = note_actions.clone();
+        more.connect_clicked(move |button| {
+            // Greyed out with nothing to reopen, as in Qt.
+            let reopen_action = menu_actions.lookup_action("reopen-tab").and_downcast::<gio::SimpleAction>();
+            if let Some(action) = &reopen_action {
+                action.set_enabled(tabs::has_closed());
+            }
+            let (reopen, save_as, switcher) =
+                (shortcuts::hint("reopen_tab"), shortcuts::hint("save_as"), shortcuts::hint("quick_switcher"));
+            let mut items = vec![
+                ("smd-undo-symbolic", "Reopen closed tab", reopen.as_str(), "note.reopen-tab"),
+                ("smd-save-symbolic", "Save as", save_as.as_str(), "note.save-as"),
+                ("smd-file-symbolic", "Quick switcher", switcher.as_str(), "note.search-workspace"),
+            ];
+            if narrow.get() {
+                items.extend([
+                    ("smd-image-symbolic", "Insert image or link", "", "note.insert-media"),
+                    ("smd-bug-symbolic", "Fix LaTeX", "", "note.latex-repair"),
+                    ("smd-share-symbolic", "Share note", "", "note.share"),
+                ]);
+            }
+            let menu = chrome::action_menu(button, &items);
+            // The shortcut stays live; only the menu row is greyed.
+            if let Some(action) = reopen_action {
+                menu.connect_closed(move |_| action.set_enabled(true));
+            }
         });
         let export = chrome::labeled_action("smd-export-symbolic", "Export");
         export.add_css_class("suggested-action");
         header.end.append(&export);
+        chrome::on_width(&header.handle, {
+            let (open, export, insert, repair, share) =
+                (open.downgrade(), export.downgrade(), insert.downgrade(), repair.downgrade(), share.downgrade());
+            move |width| {
+                let narrow = width < 1060;
+                if compact.replace(narrow) == narrow && width != 0 {
+                    return;
+                }
+                for button in [&open, &export].into_iter().filter_map(|button| button.upgrade()) {
+                    chrome::show_label(&button, !narrow);
+                }
+                for button in [&insert, &repair, &share].into_iter().filter_map(|button| button.upgrade()) {
+                    button.set_visible(!narrow);
+                }
+            }
+        });
         let fullscreen = gtk::Button::builder()
             .icon_name("smd-fullscreen-symbolic")
             .tooltip_text("Study fullscreen (F11)")
@@ -220,7 +273,8 @@ impl DocumentWindow {
         let actions = gtk::CenterBox::new();
         actions.add_css_class("document-modes");
         actions.set_start_widget(Some(&modes.widget));
-        let view_controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        // Qt RowLayout default spacing.
+        let view_controls = gtk::Box::new(gtk::Orientation::Horizontal, 5);
         zoom.controls(&view_controls);
         view_controls.append(&fullscreen);
         let center_lock = gtk::ToggleButton::new();
@@ -425,7 +479,11 @@ impl DocumentWindow {
             folders,
             exit_study,
             outline,
+            untitled: Cell::new(untitled),
+            placeholder: Cell::new(false),
+            autosave: RefCell::new(None),
         });
+        session::track_position(&document);
         let target = Rc::downgrade(&document);
         contents.connect_toggled(move |button| {
             if button.is_active() {
@@ -454,6 +512,14 @@ impl DocumentWindow {
             }
         });
         let mut group: Option<gtk::ToggleButton> = None;
+        let split_button: RefCell<Option<gtk::ToggleButton>> = RefCell::new(None);
+        let read_button: RefCell<Option<gtk::ToggleButton>> = RefCell::new(None);
+        // An empty Untitled note opens ready for typing.
+        let initial_mode = if document.untitled.get() && document.source.char_count() == 0 {
+            Mode::Live
+        } else {
+            session::last_mode()
+        };
         for (mode, label, action_name) in [
             (Mode::Live, "Live", "mode-live"),
             (Mode::Source, "Source", "mode-source"),
@@ -461,16 +527,26 @@ impl DocumentWindow {
             (Mode::Split, "Split", "mode-split"),
         ] {
             let button = gtk::ToggleButton::with_label(label);
+            if mode == Mode::Split {
+                split_button.replace(Some(button.clone()));
+            }
+            if mode == Mode::Read {
+                read_button.replace(Some(button.clone()));
+            }
             button.set_group(group.as_ref());
             if group.is_none() {
                 group = Some(button.clone());
             }
-            button.set_active(mode == Mode::Read);
+            button.set_active(mode == initial_mode);
             let weak = Rc::downgrade(&document);
             button.connect_toggled(move |button| {
                 if button.is_active() {
                     if let Some(document) = weak.upgrade() {
                         document.change_mode(mode);
+                        // New notes open in the last chosen mode, as Qt's
+                        // shared `readingMode`.
+                        let name = document.mode_name();
+                        fonts::update_settings(|file| file.set_string("Session", "Mode", name));
                     }
                 }
             });
@@ -478,13 +554,32 @@ impl DocumentWindow {
             let action = gio::SimpleAction::new(action_name, None);
             let target = button.downgrade();
             action.connect_activate(move |_, _| {
-                if let Some(button) = target.upgrade() {
+                // A hidden Split (narrow window) is unavailable, as in Qt.
+                if let Some(button) = target.upgrade().filter(|button| button.is_visible()) {
                     button.set_active(true);
                 }
             });
             note_actions.add_action(&action);
         }
-        document.change_mode(Mode::Read);
+        document.change_mode(initial_mode);
+        // Qt offers Split and the zoom slider only from 1000 px wide; a
+        // narrower window leaves Split for Read.
+        if let (Some(split), Some(read)) = (split_button.take(), read_button.take()) {
+            let slider = document.toolbar.first_child().and_then(|row| zoom_slider(&row));
+            let read = read.downgrade();
+            chrome::on_width(&document.toolbar, move |width| {
+                let wide = width >= 1000;
+                split.set_visible(wide);
+                if let Some(slider) = &slider {
+                    slider.set_visible(wide);
+                }
+                if !wide && split.is_active() {
+                    if let Some(read) = read.upgrade() {
+                        read.set_active(true);
+                    }
+                }
+            });
+        }
         let weak = Rc::downgrade(&document);
         document.preview.connect_map(move |_| {
             if let Some(document) = weak.upgrade() {
@@ -523,12 +618,20 @@ impl DocumentWindow {
         diagram_click.set_button(gdk::BUTTON_PRIMARY);
         diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&document);
-        diagram_click.connect_pressed(move |gesture, presses, x, y| {
-            if presses == 2 {
+        // One click opens the viewer, as in the Qt reader; a drag that
+        // selects text cancels the click before it is released.
+        diagram_click.connect_released(move |gesture, presses, x, y| {
+            if presses == 1 {
                 if let Some(document) = weak.upgrade() {
                     let Some(host) = document.host() else { return };
                     if let Some(graphics) = document.graphics.borrow().as_ref() {
-                        if graphics.open_diagram(&host.root, x, y) {
+                        let editor = weak.clone();
+                        let edit = move |target: &str, occurrence: usize, action: &'static str| {
+                            if let Some(document) = editor.upgrade() {
+                                document.edit_image(target, occurrence, action);
+                            }
+                        };
+                        if graphics.open_diagram(&host.root, x, y, edit) {
                             gesture.set_state(gtk::EventSequenceState::Claimed);
                         }
                     }
@@ -586,6 +689,12 @@ impl DocumentWindow {
                     .revision
                     .set(document.revision.get().wrapping_add(1));
                 document.refresh_later();
+                if document.is_dirty() {
+                    document.placeholder.set(false);
+                    document.autosave_later();
+                }
+                // Unsaved text is kept for the next start, as Qt's drafts.
+                session::schedule();
             }
         });
         let weak = Rc::downgrade(&document);
@@ -614,11 +723,16 @@ impl DocumentWindow {
             }
         });
         note_actions.add_action(&save_action);
-        let actions: [(&str, fn(&Rc<DocumentWindow>)); 5] = [
+        let actions: [(&str, fn(&Rc<DocumentWindow>)); 6] = [
             ("insert-media", DocumentWindow::insert_media),
             ("latex-repair", DocumentWindow::review_latex),
             ("share", DocumentWindow::share),
             ("save-as", DocumentWindow::save_as),
+            ("new-note", |document| {
+                if let Some(host) = document.host() {
+                    host.new_untitled(false);
+                }
+            }),
             ("reopen-tab", |document| {
                 if let Some(host) = document.host() {
                     if !host.reopen_closed() {
@@ -827,7 +941,10 @@ impl DocumentWindow {
         let size = self.reading_size();
         let properties = frontmatter::parse(&text);
         let (buffer, graphics, decorations, headings, code) =
-            preview_buffer(&blocks, size, properties.is_some(), text.encode_utf16().count() > 80_000);
+            // Margins always collapse: the Qt reader's windowing of long notes
+            // (over 80,000 characters) doubles every gap, which reads as
+            // empty bands around headings; one rhythm for every note.
+            preview_buffer(&blocks, size, properties.is_some(), false);
         let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
         reader.install(&buffer, decorations);
         if let Some(properties) = &properties {
@@ -835,7 +952,7 @@ impl DocumentWindow {
         }
         let (steps, code): (Vec<_>, Vec<_>) =
             code.into_iter().partition(|header| header.language == "smd-steps");
-        reader.mount_code(code);
+        reader.mount_code(code, self.file.parent().and_then(|folder| folder.path()));
         let (file, format) = (self.file.clone(), self.format.clone());
         reader.mount_steps(steps, &move |target| assets::Image::resolve(&file, &format, target));
         self.outline.install(&text, Some(&buffer), headings);
@@ -886,6 +1003,17 @@ impl DocumentWindow {
     /// Insert an image (or any file) link at the caret, like the Qt
     /// toolbar's "Insert image or link".
     fn insert_media(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.choose_media("Insert image or link", move |markdown| {
+            if let Some(document) = weak.upgrade() {
+                document.insert_markdown(&markdown);
+                document.refresh_reader();
+            }
+        });
+    }
+
+    /// Ask for a file and hand back its Markdown link, relative to the note.
+    fn choose_media(self: &Rc<Self>, title: &str, chosen: impl Fn(String) + 'static) {
         let Some(host) = self.host() else { return };
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("Images"));
@@ -899,7 +1027,7 @@ impl DocumentWindow {
         any.add_pattern("*");
         filters.append(&any);
         let dialog = gtk::FileDialog::builder()
-            .title("Insert image or link")
+            .title(title)
             .modal(true)
             .filters(&filters)
             .default_filter(&filter)
@@ -927,7 +1055,62 @@ impl DocumentWindow {
                         .contains(&suffix.to_ascii_lowercase().as_str())
                 });
             let markdown = if image { format!("![{name}]({target})") } else { format!("[{name}]({target})") };
-            document.insert_markdown(&markdown);
+            chosen(markdown);
+        });
+    }
+
+    /// Replace or remove the `occurrence`-th `![…](target)` in the source,
+    /// for the image viewer's Replace and Remove (Qt's `supermd-image-edit`).
+    fn edit_image(self: &Rc<Self>, target: &str, occurrence: usize, action: &'static str) {
+        let text = self.text().to_string();
+        let Some((start, end)) = image_link_ranges(&text, target).into_iter().nth(occurrence) else {
+            self.notify("Couldn't locate this image in the source. Use Source mode to edit its reference.");
+            return;
+        };
+        let (from, to) = (text[..start].chars().count() as i32, text[..end].chars().count() as i32);
+        if action == "remove" {
+            // Take the whole line when the image stood alone on it.
+            let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
+            let line_end = text[end..].find('\n').map_or(text.len(), |at| end + at);
+            let alone = text[line_start..start].trim().is_empty() && text[end..line_end].trim().is_empty();
+            let (from, to) = if alone && line_end < text.len() {
+                (text[..line_start].chars().count() as i32, text[..line_end + 1].chars().count() as i32)
+            } else {
+                (from, to)
+            };
+            let source = &self.source;
+            source.begin_user_action();
+            source.delete(&mut source.iter_at_offset(from), &mut source.iter_at_offset(to));
+            source.end_user_action();
+            self.refresh_reader();
+            self.notify("Removed the image. Undo brings it back.");
+            return;
+        }
+        let alt = text[start..end]
+            .strip_prefix("![")
+            .and_then(|rest| rest.split_once("]("))
+            .map(|(alt, _)| alt.to_owned())
+            .unwrap_or_default();
+        let weak = Rc::downgrade(self);
+        let expected = text[start..end].to_owned();
+        self.choose_media("Replace image", move |markdown| {
+            let Some(document) = weak.upgrade() else { return };
+            let source = &document.source;
+            let mut first = source.iter_at_offset(from);
+            let mut last = source.iter_at_offset(to);
+            // The note may have changed while the chooser was open.
+            if source.text(&first, &last, true).as_str() != expected {
+                document.notify("The note changed; the image was not replaced.");
+                return;
+            }
+            let markdown = match (alt.is_empty(), markdown.strip_prefix("![").and_then(|rest| rest.split_once("]("))) {
+                (false, Some((_, link))) => format!("![{alt}]({link}"),
+                _ => markdown,
+            };
+            source.begin_user_action();
+            source.delete(&mut first, &mut last);
+            source.insert(&mut first, &markdown);
+            source.end_user_action();
             document.refresh_reader();
         });
     }
@@ -1023,6 +1206,57 @@ impl DocumentWindow {
                 Err(error) => document.notify(&format!("Could not save a copy. {error}")),
             }
         });
+    }
+
+    /// First save of an Untitled note: ask where, in the new-note folder.
+    fn save_untitled(self: &Rc<Self>) {
+        let Some(host) = self.host() else { return };
+        let dialog = gtk::FileDialog::builder()
+            .title("Save note")
+            .modal(true)
+            .accept_label("Save")
+            .initial_folder(&session::new_note_folder())
+            .build();
+        if let Some(name) = self.file.basename() {
+            dialog.set_initial_name(Some(&name.to_string_lossy()));
+        }
+        let weak = Rc::downgrade(self);
+        dialog.save(Some(&host.window), gio::Cancellable::NONE, move |result| {
+            let (Some(document), Ok(file)) = (weak.upgrade(), result) else { return };
+            let content = document.text().to_string();
+            match document.format.encode(&content).and_then(|bytes| {
+                file.replace_contents(&bytes, None, false, gio::FileCreateFlags::NONE, gio::Cancellable::NONE)
+                    .map_err(|error| error.to_string())
+            }) {
+                Ok(etag) if file.equal(&document.file) => {
+                    session::forget_untitled(&file);
+                    document.untitled.set(false);
+                    document.etag.replace(etag);
+                    document.saved.replace(content);
+                    recent::remember(&file);
+                    session::schedule();
+                    document.notify("Note saved");
+                }
+                Ok(_) => {
+                    // Mark the text saved so the tab closes without asking.
+                    document.saved.replace(content);
+                    if let Some(host) = document.host() {
+                        host.replace_untitled(&document, &file);
+                    }
+                }
+                Err(error) => document.notify(&format!("Could not save note. {error}")),
+            }
+        });
+    }
+
+    /// Unsaved text from the previous session, over the file's own.
+    fn apply_draft(&self, draft: &str) {
+        if draft == self.text().as_str() {
+            return;
+        }
+        self.source.set_enable_undo(false);
+        self.source.set_text(draft);
+        self.source.set_enable_undo(true);
     }
 
     fn host(&self) -> Option<Rc<tabs::Window>> {
@@ -1136,7 +1370,40 @@ impl DocumentWindow {
         }
     }
 
+    /// Write an existing note shortly after typing stops, as Qt does when
+    /// "Autosave existing notes" is on (the default). Untitled notes wait
+    /// for a file to be chosen; their text is kept as a session draft.
+    fn autosave_later(self: &Rc<Self>) {
+        if self.untitled.get() || !session::autosaves() {
+            return;
+        }
+        if let Some(pending) = self.autosave.take() {
+            pending.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+            if let Some(document) = weak.upgrade() {
+                document.autosave.replace(None);
+                if document.is_dirty() {
+                    document.write(false);
+                }
+            }
+        });
+        self.autosave.replace(Some(id));
+    }
+
     fn save(self: &Rc<Self>) {
+        if let Some(pending) = self.autosave.take() {
+            pending.remove();
+        }
+        self.write(true);
+    }
+
+    fn write(self: &Rc<Self>, announce: bool) {
+        if self.untitled.get() {
+            self.save_untitled();
+            return;
+        }
         if self.saving.replace(true) {
             return;
         }
@@ -1152,7 +1419,7 @@ impl DocumentWindow {
             .expect("encoding a note should not panic");
             if let Some(document) = weak.upgrade() {
                 match bytes {
-                    Ok(bytes) => document.write_note(content, bytes),
+                    Ok(bytes) => document.write_note(content, bytes, announce),
                     Err(error) => {
                         document.saving.set(false);
                         document.notify(&format!("Could not save note. {error}"));
@@ -1162,7 +1429,7 @@ impl DocumentWindow {
         });
     }
 
-    fn write_note(self: &Rc<Self>, content: String, bytes: Vec<u8>) {
+    fn write_note(self: &Rc<Self>, content: String, bytes: Vec<u8>, announce: bool) {
         let weak = Rc::downgrade(self);
         self.file.replace_contents_async(
             bytes,
@@ -1179,7 +1446,13 @@ impl DocumentWindow {
                     Ok((_, etag)) => {
                         document.etag.replace(etag);
                         document.saved.replace(content);
-                        document.notify("Note saved");
+                        if announce {
+                            document.notify("Note saved");
+                        }
+                        // Edits made while writing get their own autosave.
+                        if document.is_dirty() {
+                            document.autosave_later();
+                        }
                     }
                     Err((_, error)) => document.notify(&format!("Could not save note. {error}")),
                 }
@@ -1196,6 +1469,21 @@ impl DocumentWindow {
             Some(("Discard changes", discard)),
         );
     }
+}
+
+/// The content-zoom slider in the mode bar, if there is one.
+fn zoom_slider(root: &gtk::Widget) -> Option<gtk::Widget> {
+    if root.has_css_class("content-zoom-slider") {
+        return Some(root.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(found) = zoom_slider(&widget) {
+            return Some(found);
+        }
+        child = widget.next_sibling();
+    }
+    None
 }
 
 fn text_view(editable: bool) -> gtk::TextView {
@@ -1323,11 +1611,46 @@ fn preview_buffer(
     let bold = gtk::TextTag::builder().weight(700).build();
     let italic = gtk::TextTag::builder().style(pango::Style::Italic).build();
     let strike = gtk::TextTag::builder().strikethrough(true).build();
+    // The rounded well behind inline code is drawn by `ReaderView`.
     let code = gtk::TextTag::builder()
+        .name("inline-code")
         .family(reader_layout::MONO)
         .scale(0.9)
-        .background_rgba(&reader_layout::code_background())
         .build();
+    // A no-break space each side of inline code: the well's .38em padding.
+    let code_pad = gtk::TextTag::builder()
+        .name("code-pad")
+        .letter_spacing((0.12 * em * f64::from(pango::SCALE)) as i32)
+        .build();
+    let cell_slot = gtk::TextTag::builder()
+        .name("cell-slot")
+        .size_points(1.0)
+        .left_margin(8)
+        .right_margin(8)
+        .accumulative_margin(true)
+        .build();
+    // highlight.js's colours (`--syn-*`) for code blocks.
+    let surface = crate::appearance::Skin::role("surface");
+    let dark = 0.2126 * surface.red() + 0.7152 * surface.green() + 0.0722 * surface.blue() < 0.5;
+    let syntax_tags: std::collections::HashMap<syntax::Kind, gtk::TextTag> = syntax::KINDS
+        .iter()
+        .map(|&kind| {
+            let tag = gtk::TextTag::new(None);
+            if kind == syntax::Kind::Comment {
+                if dark {
+                    tag.set_foreground_rgba(Some(&crate::appearance::Skin::role("muted")));
+                } else {
+                    tag.set_foreground(Some("#5d6675"));
+                }
+                tag.set_style(pango::Style::Italic);
+            } else {
+                tag.set_foreground(Some(syntax::color(kind, dark)));
+            }
+            (kind, tag)
+        })
+        .collect();
+    // Keeps a dash on the line of the word before it, as Chromium does.
+    let dash_glue = gtk::TextTag::builder().allow_breaks(false).build();
     let code_block = gtk::TextTag::builder()
         .family(reader_layout::MONO)
         .scale(0.88)
@@ -1352,8 +1675,12 @@ fn preview_buffer(
     // would otherwise add half-leading around their whole height.
     let widget_line = gtk::TextTag::builder().line_height(1.0).build();
     // Chromium's disc is about .36em across; Manrope's bullet is smaller.
+    // The larger bullet must not set the line box: Pango multiplies each
+    // run's own font height by the line-height factor, so a full factor
+    // here would make every item's first line 1.4 times as tall.
     let bullet_tag = gtk::TextTag::builder()
         .scale(reader_layout::BULLET_SCALE)
+        .line_height(0.5)
         .rise(-(em * 0.06 * f64::from(pango::SCALE)) as i32)
         .build();
     // `.code-disclosure > summary` spans the box; the copy button sits 8 px in.
@@ -1388,7 +1715,13 @@ fn preview_buffer(
         &callout_title_indent,
         &code_header,
         &bullet_tag,
+        &code_pad,
+        &dash_glue,
+        &cell_slot,
     ] {
+        table.add(tag);
+    }
+    for tag in syntax_tags.values() {
         table.add(tag);
     }
     let headings: Vec<_> = reader_layout::HEADINGS
@@ -1498,6 +1831,7 @@ fn preview_buffer(
                 end: offset,
                 language: "smd-steps".to_owned(),
                 source,
+                output: None,
             });
             flow.top = Gap::margin(1.45 * em);
             flow.bottom = Gap::margin(1.45 * em);
@@ -1564,8 +1898,23 @@ fn preview_buffer(
                     ranges.push((bullet_tag.clone(), start, start + 1));
                     text.push_str(&run.text["• ".len()..]);
                     offset += run.text.chars().count() as i32;
+                } else if run.kind == RunKind::Code && block.kind != BlockKind::Code && !run.text.is_empty() {
+                    text.push('\u{a0}');
+                    text.push_str(&run.text);
+                    text.push('\u{a0}');
+                    offset += run.text.chars().count() as i32 + 2;
+                    ranges.push((code_pad.clone(), start, start + 1));
+                    ranges.push((code_pad.clone(), offset - 1, offset));
                 } else {
                     text.push_str(&run.text);
+                    if !matches!(run.kind, RunKind::Math | RunKind::DisplayMath | RunKind::Code) {
+                        for (index, character) in run.text.chars().enumerate() {
+                            if matches!(character, '\u{2014}' | '\u{2013}') && (index > 0 || start > 0) {
+                                let at = offset + index as i32;
+                                ranges.push((dash_glue.clone(), at - 1, at + 1));
+                            }
+                        }
+                    }
                     offset += run.text.chars().count() as i32;
                 }
                 if matches!(run.kind, RunKind::Math | RunKind::DisplayMath)
@@ -1640,6 +1989,20 @@ fn preview_buffer(
             text.push('\n');
             offset += 1;
         }
+        // A Python cell's output area, mounted inside its code box and empty
+        // (a hairline) until the cell runs.
+        let cell_output = (block.kind == BlockKind::Code
+            && !svg
+            && !mermaid
+            && !steps
+            && matches!(block.language.to_ascii_lowercase().as_str(), "python" | "py"))
+        .then(|| {
+            let at = offset;
+            text.push_str("\u{fffc}\n");
+            offset += 2;
+            ranges.push((cell_slot.clone(), at, offset));
+            at
+        });
         flow.end = offset;
         if block.kind == BlockKind::Heading {
             let level = usize::from(block.level.clamp(1, 6) - 1);
@@ -1663,11 +2026,20 @@ fn preview_buffer(
         } else if block.kind == BlockKind::Code && !svg && !mermaid && !steps {
             flow.code_box(em, decorations.len());
             let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            // The body follows the "\u{fffc}\n" summary line.
+            if source.len() <= 200_000 {
+                for (from, to, kind) in syntax::spans(&block.language, &source) {
+                    if let Some(tag) = syntax_tags.get(&kind) {
+                        ranges.push((tag.clone(), start + 2 + from as i32, start + 2 + to as i32));
+                    }
+                }
+            }
             code_headers.push(CodeHeader {
                 offset: start,
                 end: offset,
                 language: block.language.clone(),
                 source: source.trim_end_matches('\n').to_owned(),
+                output: cell_output,
             });
             decorations.push(Decoration {
                 start,
@@ -1677,7 +2049,22 @@ fn preview_buffer(
         } else if block.list_depth > 0 {
             if let Some(marker) = reader_layout::list_marker(block) {
                 let tag = metrics.list_tag(&table, block.list_depth, &marker);
-                ranges.push((tag, start, offset));
+                // Only the marker's line hangs; lines after display maths
+                // or images inside the item align with the item's text.
+                let first_end = start
+                    + text[start_byte..]
+                        .split('\n')
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .count() as i32;
+                if first_end + 1 < offset {
+                    ranges.push((tag, start, first_end + 1));
+                    let rest = metrics.list_continuation_tag(&table, block.list_depth);
+                    ranges.push((rest, first_end + 1, offset));
+                } else {
+                    ranges.push((tag, start, offset));
+                }
             }
         }
         if block.quote_depth > 0 {
@@ -1698,6 +2085,11 @@ fn preview_buffer(
                 flow.top = Gap::margin(0.25 * 0.89 * em);
                 if end + 1 < offset {
                     flow.inner.insert(0, (end + 1, Gap::margin(0.55 * 0.89 * em).max(0.4 * em)));
+                    // The first paragraph shares the title's block, so it
+                    // takes `.callout > p`'s bottom margin here.
+                    if block.kind == BlockKind::Paragraph && block.list_depth == 0 {
+                        flow.bottom = Gap::margin(0.45 * em);
+                    }
                 }
             } else if block.kind == BlockKind::Paragraph && block.list_depth == 0 {
                 flow.top = Gap::margin(0.4 * em);
@@ -1845,133 +2237,19 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     window.present();
 }
 
-fn show_launcher(app: &gtk::Application) {
-    let window = chrome::window(app, "Super MD", 900, 640);
-    let root = gtk::Overlay::new();
-    let app = app.downgrade();
-    let target = window.downgrade();
-    let open = Rc::new(move |file: gio::File| {
-        if let (Some(app), Some(window)) = (app.upgrade(), target.upgrade()) {
-            if tabs::open_new(&app, &file, None).is_some() {
-                window.close();
-            }
-        }
-    });
-    let button = gtk::Button::with_label("Open note");
-    button.add_css_class("suggested-action");
-    button.add_css_class("pill");
-    let target = window.downgrade();
-    let pick = open.clone();
-    button.connect_clicked(move |_| {
-        if let Some(window) = target.upgrade() {
-            let pick = pick.clone();
-            pick_note(&window, move |file| pick(file));
-        }
-    });
-    let folder = gtk::Button::with_label("Open folder");
-    folder.add_css_class("pill");
-    let target = window.downgrade();
-    folder.connect_clicked(move |_| {
-        let Some(window) = target.upgrade() else {
-            return;
-        };
-        let target = target.clone();
-        let dialog = gtk::FileDialog::builder()
-            .title("Open workspace folder")
-            .build();
-        dialog.select_folder(Some(&window), gio::Cancellable::NONE, move |result| {
-            if let (Ok(folder), Some(window)) = (result, target.upgrade()) {
-                if let Some(app) = window.application() {
-                    show_folder(&app, folder);
-                    window.close();
-                }
-            }
-        });
-    });
-    let choices = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    choices.set_halign(gtk::Align::Start);
-    choices.append(&button);
-    choices.append(&folder);
-    // The Qt `WelcomePane`: a headline, what Super MD does, then actions.
-    let launcher = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    launcher.add_css_class("launcher-choices");
-    launcher.set_halign(gtk::Align::Center);
-    launcher.set_valign(gtk::Align::Center);
-    launcher.set_vexpand(true);
-    launcher.set_width_request(540);
-    launcher.append(
-        &gtk::Label::builder()
-            .label("Your notes. More room to think.")
-            .xalign(0.0)
-            .wrap(true)
-            .css_classes(["welcome-title"])
-            .build(),
-    );
-    launcher.append(
-        &gtk::Label::builder()
-            .label("Open a Markdown note, or keep images together in a portable .smd. No vault or import process.")
-            .xalign(0.0)
-            .wrap(true)
-            .max_width_chars(52)
-            .css_classes(["welcome-lead"])
-            .build(),
-    );
-    launcher.append(&choices);
-    launcher.append(&recent::panel(move |file| open(file)));
-    launcher.append(
-        &gtk::Label::builder()
-            .label("PDFs are typeset locally with the native engine. Drop a note here to open it.")
-            .xalign(0.0)
-            .wrap(true)
-            .css_classes(["settings-note"])
-            .build(),
-    );
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&chrome::header("Super MD").handle);
-    content.append(&launcher);
-    root.set_child(Some(&content));
-    window.set_child(Some(&root));
-    tabs::connect_launcher_drop(&window);
-    window.present();
-}
-
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder()
         .application_id("dev.supermd.LinuxPreview")
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
-    for (action, accelerators) in [
-        ("note.save", &["<Control>s"][..]),
-        ("note.open", &["<Control>o"]),
-        ("note.settings", &["<Control>comma"]),
-        ("note.redo", &["<Control>y"]),
-        ("note.find", &["<Control>f"]),
-        ("note.search-workspace", &["<Control><Shift>f", "<Control>p"]),
-        ("note.reopen-tab", &["<Control><Shift>t"]),
-        ("note.save-as", &["<Control><Shift>s"]),
-        ("note.find-next", &["F3"]),
-        ("note.find-previous", &["<Shift>F3"]),
-        ("note.mode-live", &["<Control><Alt>1"]),
-        ("note.mode-source", &["<Control><Alt>2"]),
-        ("note.mode-read", &["<Control><Alt>3"]),
-        ("note.mode-split", &["<Control><Alt>4"]),
-        (
-            "note.zoom-in",
-            &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
-        ),
-        ("note.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
-        ("note.zoom-reset", &["<Control>0", "<Control>KP_0"]),
-        ("app.new-window", &["<Control>n", "<Control><Shift>n"]),
-        ("win.study", &["F11"]),
-    ] {
-        app.set_accels_for_action(action, accelerators);
-    }
-    app.connect_startup(|_| {
+    app.connect_startup(|app| {
+        shortcuts::apply(app);
         if let Some(display) = gdk::Display::default() {
             chrome::load_icons(&display);
             fonts::register_bundled();
             qt_import::run();
             appearance::Skin::install(&display);
+            appearance::apply_motion();
         }
         if agent_bridge::enabled_setting() {
             if let Err(error) = agent_bridge::set_enabled(true) {
@@ -1981,6 +2259,10 @@ fn main() -> glib::ExitCode {
     });
     app.connect_shutdown(|_| agent_bridge::stop());
     app.connect_open(|app, files, _| {
+        // A first launch with files still brings the previous tabs back.
+        if app.active_window().is_none() {
+            session::restore(app);
+        }
         for file in files {
             if file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
                 == gio::FileType::Directory
@@ -1995,16 +2277,39 @@ fn main() -> glib::ExitCode {
     let target = app.downgrade();
     new_window.connect_activate(move |_, _| {
         if let Some(app) = target.upgrade() {
-            show_launcher(&app);
+            tabs::open_untitled_window(&app);
         }
     });
     app.add_action(&new_window);
+    let typewriter = gio::SimpleAction::new("typewriter", None);
+    typewriter.connect_activate(|_, _| source_chrome::set_typewriter(!source_chrome::typewriter()));
+    app.add_action(&typewriter);
     app.connect_activate(|app| {
         if let Some(window) = app.active_window() {
             window.present();
-        } else {
-            show_launcher(app);
+        } else if !session::restore(app) {
+            // As Qt: the previous tabs, else a blank Untitled note.
+            tabs::open_untitled_window(app);
         }
     });
     app.run()
+}
+
+/// Byte ranges of `![…](target)` image links whose destination is `target`,
+/// in source order.
+fn image_link_ranges(text: &str, target: &str) -> Vec<(usize, usize)> {
+    use std::sync::OnceLock;
+    static LINK: OnceLock<regex::Regex> = OnceLock::new();
+    let link = LINK.get_or_init(|| {
+        regex::Regex::new(r#"!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|[^\s)]+)(?:\s+"[^"]*")?\s*\)"#)
+            .expect("image link pattern")
+    });
+    let wanted = target.trim().trim_start_matches('<').trim_end_matches('>');
+    link.captures_iter(text)
+        .filter(|found| {
+            let destination = found[1].trim_start_matches('<').trim_end_matches('>');
+            destination == wanted
+        })
+        .filter_map(|found| found.get(0).map(|whole| (whole.start(), whole.end())))
+        .collect()
 }

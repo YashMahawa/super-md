@@ -14,6 +14,13 @@ mod imp {
         pub(super) vector: RefCell<Option<super::VectorTexture>>,
         /// Bitmap pixels per logical pixel of a picture.
         pub(super) density: Cell<f64>,
+        /// A note picture: rounded 12 px with a 1 px outline, as the Qt
+        /// reader's `.markdown-body img`.
+        pub(super) framed: Cell<bool>,
+        /// Pixels an inline formula may overhang above and below its line
+        /// box without making the line taller (a browser's leading does the
+        /// same for KaTeX): the reported height excludes them.
+        pub(super) bleed: Cell<(f64, f64)>,
     }
 
     #[glib::object_subclass]
@@ -39,16 +46,50 @@ mod imp {
         }
 
         fn intrinsic_height(&self) -> i32 {
-            self.size.get().1
+            let (top, bottom) = self.bleed.get();
+            (f64::from(self.size.get().1) - top - bottom).round().max(1.0) as i32
         }
 
         fn snapshot(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
-            if let Some(vector) = self.vector.borrow().as_ref() {
-                vector.snapshot(snapshot, width, height);
+            let (top, bottom) = self.bleed.get();
+            if top > 0.0 || bottom > 0.0 {
+                let reported = f64::from(self.intrinsic_height().max(1));
+                let ratio = height / reported;
+                let snap = snapshot.downcast_ref::<gtk::Snapshot>().unwrap();
+                snap.save();
+                snap.translate(&gtk::graphene::Point::new(0.0, (-top * ratio) as f32));
+                self.draw(snapshot, width, height + (top + bottom) * ratio);
+                snap.restore();
                 return;
             }
-            if let Some(texture) = self.image.borrow().as_ref() {
-                texture.snapshot(snapshot, width, height);
+            self.draw(snapshot, width, height);
+        }
+    }
+
+    impl FormulaTexture {
+        fn draw(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
+            let framed = self.framed.get() && width > 24.0 && height > 24.0;
+            let snap = snapshot.downcast_ref::<gtk::Snapshot>().unwrap();
+            let shape = gtk::gsk::RoundedRect::from_rect(
+                gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
+                12.0,
+            );
+            if framed {
+                snap.push_rounded_clip(&shape);
+            }
+            if let Some(vector) = self.vector.borrow().as_ref() {
+                vector.snapshot(snapshot, width, height);
+            } else if let Some(texture) = self.image.borrow().as_ref() {
+                snap.append_scaled_texture(
+                    texture,
+                    gtk::gsk::ScalingFilter::Trilinear,
+                    &gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
+                );
+            }
+            if framed {
+                snap.pop();
+                let edge = crate::appearance::Skin::role("outline");
+                snap.append_border(&shape, &[1.0; 4], &[edge; 4]);
             }
         }
     }
@@ -93,6 +134,18 @@ impl FormulaTexture {
         let picture = Self::new(texture, 1.0);
         picture.imp().adaptive.set(true);
         picture
+    }
+
+    /// Let an inline formula overhang its line by `top`/`bottom` pixels.
+    pub(super) fn set_bleed(&self, top: f64, bottom: f64) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().bleed.set((top.max(0.0), bottom.max(0.0)));
+    }
+
+    /// Draw as a note picture (rounded, outlined).
+    pub(super) fn set_framed(&self, framed: bool) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().framed.set(framed);
     }
 
     pub(super) fn is_vector(&self) -> bool {
@@ -167,6 +220,17 @@ fn snapped(scale: f64) -> f64 {
     2f64.powf(step).min(8.0)
 }
 
+/// Quarter-octave steps for small vectors (formulas): sharper than
+/// `snapped`, still cheap to redo during a zoom glide.
+fn fine(scale: f64) -> f64 {
+    let step = (scale.max(0.25).log2() * 4.0).ceil() / 4.0;
+    2f64.powf(step).min(8.0)
+}
+
+/// Device pixels a vector may cover and still be rasterised while drawing;
+/// larger ones (diagrams) render on a worker thread.
+const SYNC_PIXELS: f64 = 2_500_000.0;
+
 /// The raster density pictures should have now (snapped, see `snapped`).
 pub(super) fn device_density() -> f64 {
     snapped(DEVICE_SCALE.with(std::cell::Cell::get))
@@ -183,7 +247,7 @@ pub(super) fn set_device_scale(scale: f64) {
         return;
     }
     let previous = DEVICE_SCALE.with(|cell| cell.replace(scale));
-    if snapped(previous) != snapped(scale) {
+    if fine(previous) != fine(scale) {
         // Only drawn paintables re-rasterise; the rest stay cheap.
         let live: Vec<_> = CACHE.with(|cache| {
             cache.borrow().entries.iter().filter_map(|(weak, _, _)| weak.upgrade()).collect()
@@ -191,6 +255,8 @@ pub(super) fn set_device_scale(scale: f64) {
         for texture in live {
             texture.invalidate_contents();
         }
+    }
+    if snapped(previous) != snapped(scale) {
         let listeners = DENSITY_LISTENERS.with(|listeners| std::mem::take(&mut *listeners.borrow_mut()));
         let kept: Vec<_> = listeners.into_iter().filter(|listener| listener()).collect();
         DENSITY_LISTENERS.with(|listeners| {
@@ -208,11 +274,11 @@ mod vector_imp {
 
     #[derive(Default)]
     pub struct VectorTexture {
-        pub(super) tree: RefCell<Option<std::rc::Rc<resvg::usvg::Tree>>>,
+        pub(super) tree: RefCell<Option<std::sync::Arc<resvg::usvg::Tree>>>,
         pub(super) size: Cell<(f64, f64)>,
         pub(super) image: RefCell<Option<(gdk::Texture, f64)>>,
-        /// The tree as GSK vector render nodes, recorded on first draw.
-        pub(super) node: RefCell<Option<Option<gtk::gsk::RenderNode>>>,
+        /// Density a worker is rasterising at; 0 when idle.
+        pub(super) pending: Cell<f64>,
     }
 
     #[glib::object_subclass]
@@ -253,25 +319,16 @@ mod vector_imp {
         }
 
         fn snapshot(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
-            let obj = self.obj();
-            if self.node.borrow().is_none() {
-                let recorded = self.tree.borrow().as_deref().and_then(crate::vector_render::record);
-                self.node.replace(Some(recorded));
-            }
-            if let (Some(Some(node)), Some(tree)) = (self.node.borrow().as_ref(), self.tree.borrow().as_ref()) {
-                // Resolution independent: GSK draws the paths at device scale.
-                let size = tree.size();
+            // A cached bitmap at the current density. Drawing the SVG as GSK
+            // paths every frame made scrolling past diagrams stutter and
+            // left hairline seams in formulas at some zoom levels.
+            if let Some(texture) = self.obj().texture_for(width, height) {
                 let snapshot = snapshot.downcast_ref::<gtk::Snapshot>().unwrap();
-                snapshot.save();
-                snapshot.push_clip(&gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
-                snapshot.scale(width as f32 / size.width(), height as f32 / size.height());
-                snapshot.append_node(node);
-                snapshot.pop();
-                snapshot.restore();
-                return;
-            }
-            if let Some(texture) = obj.texture_for(width, height) {
-                texture.snapshot(snapshot, width, height);
+                snapshot.append_scaled_texture(
+                    &texture,
+                    gtk::gsk::ScalingFilter::Trilinear,
+                    &gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
+                );
             }
         }
     }
@@ -295,41 +352,76 @@ impl VectorTexture {
     pub(super) fn new(tree: std::rc::Rc<usvg::Tree>, width: f64, height: f64) -> Self {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let paintable: Self = glib::Object::new();
-        paintable.imp().tree.replace(Some(tree));
+        let tree = std::rc::Rc::try_unwrap(tree).unwrap_or_else(|shared| (*shared).clone());
+        paintable.imp().tree.replace(Some(std::sync::Arc::new(tree)));
         paintable.imp().size.set((width.max(1.0), height.max(1.0)));
         paintable
+    }
+
+    fn store(&self, texture: gdk::Texture, density: f64) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let bytes = texture.width() as usize * texture.height() as usize * 4;
+        if let Some((old, _)) = self.imp().image.replace(Some((texture, density))) {
+            release(old.width() as usize * old.height() as usize * 4);
+        }
+        CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            cache.bytes += bytes;
+            cache.entries.retain(|(weak, _, _)| weak.upgrade().is_some());
+        });
     }
 
     fn texture_for(&self, width: f64, height: f64) -> Option<gdk::Texture> {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let imp = self.imp();
-        let density = snapped(DEVICE_SCALE.with(std::cell::Cell::get));
-        let fresh = imp
-            .image
-            .borrow()
-            .as_ref()
-            .filter(|(_, at)| (*at - density).abs() < 1e-6)
-            .map(|(texture, _)| texture.clone());
-        let texture = match fresh {
-            Some(texture) => texture,
+        let scale = DEVICE_SCALE.with(std::cell::Cell::get);
+        let small = width * height * scale * scale <= SYNC_PIXELS;
+        let density = if small { fine(scale) } else { snapped(scale) };
+        let current = imp.image.borrow().clone();
+        if let Some((texture, at)) = &current {
+            if (*at - density).abs() < 1e-6 {
+                self.touch();
+                return Some(texture.clone());
+            }
+        }
+        let tree = imp.tree.borrow().clone()?;
+        if small {
+            let texture = to_texture(rasterize(&tree, width * density, height * density)?);
+            self.store(texture.clone(), density);
+            self.touch();
+            return Some(texture);
+        }
+        // Large: keep showing the old bitmap (or a quick low-density one)
+        // while a worker renders the sharp one.
+        let shown = match current {
+            Some((texture, _)) => texture,
             None => {
-                let tree = imp.tree.borrow().clone()?;
-                let texture = rasterize(&tree, width * density, height * density)
-                    .or_else(|| imp.image.borrow().as_ref().map(|(texture, _)| texture.clone()))?;
-                let bytes = texture.width() as usize * texture.height() as usize * 4;
-                if let Some((old, _)) = imp.image.replace(Some((texture.clone(), density))) {
-                    release(old.width() as usize * old.height() as usize * 4);
-                }
-                CACHE.with(|cache| {
-                    let mut cache = cache.borrow_mut();
-                    cache.bytes += bytes;
-                    cache.entries.retain(|(weak, _, _)| weak.upgrade().is_some());
-                });
+                let preview = (density * 0.35).max(0.25);
+                let texture = to_texture(rasterize(&tree, width * preview, height * preview)?);
+                self.store(texture.clone(), preview);
                 texture
             }
         };
+        if (imp.pending.get() - density).abs() > 1e-6 {
+            imp.pending.set(density);
+            let weak = self.downgrade();
+            let (w, h) = (width * density, height * density);
+            glib::MainContext::default().spawn_local(async move {
+                let pixels = gtk::gio::spawn_blocking(move || rasterize(&tree, w, h)).await;
+                let Some(texture) = weak.upgrade() else { return };
+                if (texture.imp().pending.get() - density).abs() > 1e-6 {
+                    return;
+                }
+                texture.imp().pending.set(0.0);
+                if let Ok(Some(pixels)) = pixels {
+                    texture.store(to_texture(pixels), density);
+                    texture.touch();
+                    texture.invalidate_contents();
+                }
+            });
+        }
         self.touch();
-        Some(texture)
+        Some(shown)
     }
 
     fn touch(&self) {
@@ -395,7 +487,8 @@ impl VectorTexture {
     }
 }
 
-fn rasterize(tree: &usvg::Tree, width: f64, height: f64) -> Option<gdk::Texture> {
+/// Premultiplied RGBA pixels of `tree` at `width`×`height` device pixels.
+fn rasterize(tree: &usvg::Tree, width: f64, height: f64) -> Option<(u32, u32, Vec<u8>)> {
     let size = tree.size();
     if width <= 0.0 || height <= 0.0 {
         return None;
@@ -411,15 +504,16 @@ fn rasterize(tree: &usvg::Tree, width: f64, height: f64) -> Option<gdk::Texture>
         height as f32 / size.height(),
     );
     resvg::render(tree, transform, &mut pixels.as_mut());
-    let buffer = glib::Bytes::from_owned(pixels.take());
-    Some(
-        gdk::MemoryTexture::new(
-            width as i32,
-            height as i32,
-            gdk::MemoryFormat::R8g8b8a8Premultiplied,
-            &buffer,
-            width as usize * 4,
-        )
-        .upcast(),
+    Some((width, height, pixels.take()))
+}
+
+fn to_texture((width, height, pixels): (u32, u32, Vec<u8>)) -> gdk::Texture {
+    gdk::MemoryTexture::new(
+        width as i32,
+        height as i32,
+        gdk::MemoryFormat::R8g8b8a8Premultiplied,
+        &glib::Bytes::from_owned(pixels),
+        width as usize * 4,
     )
+    .upcast()
 }

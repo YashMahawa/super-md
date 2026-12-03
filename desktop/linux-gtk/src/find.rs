@@ -185,19 +185,44 @@ fn select_match(
     };
     let (head, tail) = search_buffer.bounds();
     let text = search_buffer.slice(&head, &tail, true);
-    let mut previous = 0;
-    let mut offset = 0i32;
-    let matches: Vec<_> = regex
-        .find_iter(&text)
-        .filter(|found| !found.is_empty())
-        .map(|found| {
-            let start = offset + text[previous..found.start()].chars().count() as i32;
-            let end = start + text[found.range()].chars().count() as i32;
-            previous = found.end();
-            offset = end;
-            (start, end)
-        })
+    let character_ranges = |text: &str| {
+        let mut previous = 0;
+        let mut offset = 0usize;
+        regex
+            .find_iter(text)
+            .filter(|found| !found.is_empty())
+            .map(|found| {
+                let start = offset + text[previous..found.start()].chars().count();
+                let end = start + text[found.range()].chars().count();
+                previous = found.end();
+                offset = end;
+                (start, end)
+            })
+            .collect::<Vec<_>>()
+    };
+    // Each match sorts by (buffer offset, order inside a table); a table is
+    // one anchor character in the reader, so its cells' text is searched
+    // apart and its matches share the anchor's offset.
+    struct Found {
+        key: (i32, usize),
+        range: (i32, i32),
+        table: Option<usize>,
+    }
+    let mut matches: Vec<Found> = character_ranges(&text)
+        .into_iter()
+        .map(|(from, to)| Found { key: (from as i32, 0), range: (from as i32, to as i32), table: None })
         .collect();
+    let reader = view
+        .downcast_ref::<crate::decorations::ReaderView>()
+        .filter(|_| projection.is_none());
+    if let Some(reader) = reader {
+        for (anchor, table_text) in reader.searchable_tables() {
+            for (order, (from, _)) in character_ranges(&table_text).into_iter().enumerate() {
+                matches.push(Found { key: (anchor, order + 1), range: (anchor, anchor + 1), table: Some(from) });
+            }
+        }
+        matches.sort_by_key(|found| found.key);
+    }
     if matches.is_empty() {
         clear_view_match(view);
         return "No matches".into();
@@ -215,15 +240,37 @@ fn select_match(
     } else {
         (offset_of("find-active-start"), offset_of("find-active-end"))
     };
+    // The active match inside a table, remembered beside the marks.
+    let inner = unsafe { view.data::<(i32, usize)>("find-table-key").map(|key| *key.as_ref()) }
+        .filter(|(anchor, _)| *anchor == start)
+        .map_or(0, |(_, order)| order);
+    let (current_start, current_end) = if inner > 0 { ((start, inner), (start, inner)) } else { ((start, 0), (end, 0)) };
     let index = match movement {
-        Movement::Update => matches.partition_point(|&(from, _)| from < start) % matches.len(),
-        Movement::Next => matches.partition_point(|&(from, _)| from < end) % matches.len(),
+        Movement::Update => matches.partition_point(|found| found.key < current_start) % matches.len(),
+        Movement::Next => {
+            if inner > 0 {
+                matches.partition_point(|found| found.key <= current_end) % matches.len()
+            } else {
+                matches.partition_point(|found| found.key.0 < current_end.0) % matches.len()
+            }
+        }
         Movement::Previous => {
-            (matches.partition_point(|&(from, _)| from < start) + matches.len() - 1) % matches.len()
+            (matches.partition_point(|found| found.key < current_start) + matches.len() - 1) % matches.len()
         }
     };
-    let (from, to) = matches[index];
+    let chosen = &matches[index];
+    let (from, to) = chosen.range;
     clear_match(&buffer);
+    if let Some(reader) = reader {
+        reader.highlight_table_match(chosen.table.map(|at| (from, at)));
+    }
+    unsafe {
+        if chosen.table.is_some() {
+            view.set_data("find-table-key", chosen.key);
+        } else {
+            let _ = view.steal_data::<(i32, usize)>("find-table-key");
+        }
+    }
     let range = projection.map_or_else(|| from..to, |projection| projection.reveal_find(from..to));
     let mut start = buffer.iter_at_offset(range.start);
     let end = buffer.iter_at_offset(range.end);
@@ -236,7 +283,9 @@ fn select_match(
         buffer.tag_table().add(&tag);
         tag
     });
-    buffer.apply_tag(&tag, &start, &end);
+    if chosen.table.is_none() {
+        buffer.apply_tag(&tag, &start, &end);
+    }
     buffer.create_mark(Some("find-active-start"), &start, false);
     buffer.create_mark(Some("find-active-end"), &end, true);
     if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
@@ -256,6 +305,9 @@ fn active_projection(
 
 fn clear_view_match(view: &gtk::TextView) {
     clear_match(&view.buffer());
+    if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
+        reader.highlight_table_match(None);
+    }
     if let Some(projection) = active_projection(view) {
         projection.clear_find();
     }
