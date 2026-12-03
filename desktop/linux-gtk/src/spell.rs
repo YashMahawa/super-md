@@ -203,6 +203,17 @@ impl Checker {
                 checker.schedule();
             }
         });
+        // Long notes are checked around the viewport: check again on arrival.
+        let weak = Rc::downgrade(&checker);
+        if let Some(adjustment) = view.vadjustment() {
+            adjustment.connect_value_changed(move |_| {
+                if let Some(checker) = weak.upgrade().filter(|checker| checker.active.get()) {
+                    if checker.buffer.char_count() > 150_000 {
+                        checker.schedule();
+                    }
+                }
+            });
+        }
         checker.install_menu(view);
         checker
     }
@@ -220,18 +231,23 @@ impl Checker {
         let (spell, grammar) = settings();
         if !self.active.get() || !(spell || grammar) {
             let (start, end) = self.buffer.bounds();
-            self.buffer.remove_tag(&self.spelling, &start, &end);
-            self.buffer.remove_tag(&self.grammar, &start, &end);
+            crate::live::clear_tag(&self.buffer, &self.spelling, &start, &end);
+            crate::live::clear_tag(&self.buffer, &self.grammar, &start, &end);
             return;
         }
         let buffer = self.buffer.downgrade();
         let (spelling, grammar_tag) = (self.spelling.clone(), self.grammar.clone());
         let pending = self.pending.clone();
+        let view = self.view.clone();
         let id = glib::timeout_add_local_once(Duration::from_millis(350), move || {
             pending.take();
-            if let Some(buffer) = buffer.upgrade() {
-                check(&buffer, &spelling, &grammar_tag, spell, grammar);
+            let (Some(buffer), Some(view)) = (buffer.upgrade(), view.upgrade()) else { return };
+            // Live shows its own projection of the note: nothing to mark here.
+            if view.buffer() != buffer {
+                return;
             }
+            let window = check_window(&view, &buffer);
+            check(&buffer, &spelling, &grammar_tag, spell, grammar, window);
         });
         self.pending.replace(Some(id));
     }
@@ -314,22 +330,46 @@ impl Checker {
     }
 }
 
-fn check(buffer: &gtk::TextBuffer, spelling: &gtk::TextTag, grammar: &gtk::TextTag, spell: bool, grammar_on: bool) {
+/// Characters a check covers: the whole of a short note; of a long one the
+/// lines on screen and a screen above and below (rechecked on scrolling),
+/// as editors do, so a pause in typing never stalls on a long note.
+fn check_window(view: &gtk::TextView, buffer: &gtk::TextBuffer) -> std::ops::Range<i32> {
+    let count = buffer.char_count();
+    let visible = view.visible_rect();
+    if count <= 150_000 || visible.height() <= 0 {
+        return 0..count;
+    }
+    let (mut start, _) = view.line_at_y((visible.y() - visible.height()).max(0));
+    start.set_line_offset(0);
+    let (mut end, _) = view.line_at_y(visible.y() + 2 * visible.height());
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    start.offset()..end.offset().max(start.offset())
+}
+
+fn check(buffer: &gtk::TextBuffer, spelling: &gtk::TextTag, grammar: &gtk::TextTag, spell: bool, grammar_on: bool, window: std::ops::Range<i32>) {
     let (start, end) = buffer.bounds();
-    buffer.remove_tag(spelling, &start, &end);
-    buffer.remove_tag(grammar, &start, &end);
     let text = buffer.text(&start, &end, true).to_string();
     if text.len() > 2_000_000 {
+        crate::live::clear_tag(buffer, spelling, &start, &end);
+        crate::live::clear_tag(buffer, grammar, &start, &end);
         return;
     }
+    // Collected, then applied as a difference: re-tagging the whole note
+    // would re-lay out every line of it after each pause in typing.
+    let mut misspelled: Vec<std::ops::Range<i32>> = Vec::new();
+    let mut grammar_ranges: Vec<std::ops::Range<i32>> = Vec::new();
     let language = note_language(&text);
     let dictionary = spell.then(|| Dictionary::for_language(&language)).flatten();
     let skip = protected(&text);
     let mut skip_index = 0;
     let mut previous: Option<(String, usize)> = None;
+    let window_start = buffer.text(&start, &buffer.iter_at_offset(window.start), true).len();
+    let window_end = window_start + buffer.text(&buffer.iter_at_offset(window.start), &buffer.iter_at_offset(window.end), true).len();
     // Byte → char offsets, walked once.
-    let mut chars_before = 0usize;
-    let mut byte_cursor = 0usize;
+    let mut chars_before = window.start as usize;
+    let mut byte_cursor = window_start;
     let mut char_at = |byte: usize| {
         chars_before += text[byte_cursor..byte].chars().count();
         byte_cursor = byte;
@@ -337,8 +377,8 @@ fn check(buffer: &gtk::TextBuffer, spelling: &gtk::TextTag, grammar: &gtk::TextT
     };
     static WORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let word = WORD.get_or_init(|| regex::Regex::new(r"[\p{L}][\p{L}\p{M}'’]*").unwrap());
-    for found in word.find_iter(&text) {
-        let range = found.range();
+    for found in word.find_iter(&text[window_start..window_end]) {
+        let range = found.start() + window_start..found.end() + window_start;
         while skip_index < skip.len() && skip[skip_index].end <= range.start {
             skip_index += 1;
         }
@@ -346,7 +386,7 @@ fn check(buffer: &gtk::TextBuffer, spelling: &gtk::TextTag, grammar: &gtk::TextT
             previous = None;
             continue;
         }
-        let token = found.as_str().trim_end_matches(['\'', '’']);
+        let token = text[range.clone()].trim_end_matches(['\'', '’']);
         let between = previous.as_ref().map(|(_, end)| &text[*end..range.start]);
         let from = char_at(range.start);
         let to = from + token.chars().count() as i32;
@@ -354,7 +394,7 @@ fn check(buffer: &gtk::TextBuffer, spelling: &gtk::TextTag, grammar: &gtk::TextT
             if let (Some((last, _)), Some(gap)) = (&previous, between) {
                 let plain_gap = gap.chars().all(|c| c == ' ' || c == '\t');
                 if plain_gap && last.eq_ignore_ascii_case(token) && token.chars().count() > 1 {
-                    buffer.apply_tag(grammar, &buffer.iter_at_offset(from), &buffer.iter_at_offset(to));
+                    grammar_ranges.push(from..to);
                 }
                 if plain_gap && (last.eq_ignore_ascii_case("a") || last.eq_ignore_ascii_case("an")) {
                     // By sound: "an hour", "a useful", "a one-off".
@@ -369,7 +409,7 @@ fn check(buffer: &gtk::TextBuffer, spelling: &gtk::TextTag, grammar: &gtk::TextT
                     let wrong = if last.eq_ignore_ascii_case("a") { vowel_sound } else { !vowel_sound };
                     if wrong && token.chars().count() > 1 {
                         let article_start = from - last.chars().count() as i32 - gap.chars().count() as i32;
-                        buffer.apply_tag(grammar, &buffer.iter_at_offset(article_start), &buffer.iter_at_offset(from - gap.chars().count() as i32));
+                        grammar_ranges.push(article_start..from - gap.chars().count() as i32);
                     }
                 }
             }
@@ -379,11 +419,27 @@ fn check(buffer: &gtk::TextBuffer, spelling: &gtk::TextTag, grammar: &gtk::TextT
                 && !token.chars().all(|c| c.is_uppercase())
                 && !token.chars().skip(1).any(|c| c.is_uppercase());
             if checkable && !dictionary.check(token) {
-                buffer.apply_tag(spelling, &buffer.iter_at_offset(from), &buffer.iter_at_offset(to));
+                misspelled.push(from..to);
             }
         }
         previous = Some((token.to_owned(), range.start + token.len()));
     }
+    crate::live::sync_tag_in(buffer, spelling, &merged(misspelled), window.clone());
+    crate::live::sync_tag_in(buffer, grammar, &merged(grammar_ranges), window);
+}
+
+/// Sorted, non-overlapping ranges, as a tag's own extents read back.
+fn merged(mut ranges: Vec<std::ops::Range<i32>>) -> Vec<std::ops::Range<i32>> {
+    ranges.retain(|range| range.start < range.end);
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut out: Vec<std::ops::Range<i32>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match out.last_mut() {
+            Some(last) if last.end >= range.start => last.end = last.end.max(range.end),
+            _ => out.push(range),
+        }
+    }
+    out
 }
 
 use gtk::pango;

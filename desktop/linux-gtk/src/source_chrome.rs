@@ -243,8 +243,9 @@ impl SourceChrome {
         } else {
             view.remove_css_class("source-code");
             view.set_gutter(gtk::TextWindowType::Left, gtk::Widget::NONE);
-            self.buffer.remove_tag(&self.active, &self.buffer.start_iter(), &self.buffer.end_iter());
-            self.buffer.remove_tag(&self.folded, &self.buffer.start_iter(), &self.buffer.end_iter());
+            let (start, end) = self.buffer.bounds();
+            crate::live::clear_tag(&self.buffer, &self.active, &start, &end);
+            crate::live::clear_tag(&self.buffer, &self.folded, &start, &end);
             for mark in self.folds.take() {
                 self.buffer.delete_mark(&mark);
             }
@@ -290,8 +291,8 @@ impl SourceChrome {
     fn cursor_moved(&self) {
         let insert = self.buffer.iter_at_mark(&self.buffer.get_insert());
         self.position.set_text(&format!("Ln {}, Col {}", insert.line() + 1, insert.line_offset() + 1));
-        let (start, end) = (self.buffer.start_iter(), self.buffer.end_iter());
-        self.buffer.remove_tag(&self.active, &start, &end);
+        let (start, end) = self.buffer.bounds();
+        crate::live::clear_tag(&self.buffer, &self.active, &start, &end);
         if !self.buffer.has_selection() {
             let mut line_start = insert;
             line_start.set_line_offset(0);

@@ -135,7 +135,7 @@ impl LiveEditor {
                 .into_iter()
                 .chain([&self.reveal])
             {
-                self.buffer.remove_tag(tag, &start, &end);
+                clear_tag(&self.buffer, tag, &start, &end);
             }
         }
     }
@@ -278,57 +278,7 @@ impl LiveEditor {
     }
 
     fn update_tag(&self, tag: &gtk::TextTag, desired: &[Range<i32>]) {
-        let mut iter = self.buffer.start_iter();
-        let mut current = Vec::new();
-        while !iter.is_end() {
-            if !iter.has_tag(tag) && !iter.forward_to_tag_toggle(Some(tag)) {
-                break;
-            }
-            let start = iter.offset();
-            if !iter.forward_to_tag_toggle(Some(tag)) {
-                iter = self.buffer.end_iter();
-            }
-            current.push(start..iter.offset());
-        }
-        // GTK shifts existing tags alongside an edit. Preserve the matching
-        // prefix and suffix so changing one word doesn't restyle the note.
-        let prefix = current
-            .iter()
-            .zip(desired)
-            .take_while(|(a, b)| a == b)
-            .count();
-        let current = &current[prefix..];
-        let desired = &desired[prefix..];
-        let suffix = current
-            .iter()
-            .rev()
-            .zip(desired.iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let current = &current[..current.len() - suffix];
-        let desired = &desired[..desired.len() - suffix];
-        let Some(start) = current
-            .first()
-            .into_iter()
-            .chain(desired.first())
-            .map(|range| range.start)
-            .min()
-        else {
-            return;
-        };
-        let end = current
-            .last()
-            .into_iter()
-            .chain(desired.last())
-            .map(|range| range.end)
-            .max()
-            .unwrap();
-        let iter_at = |offset| self.buffer.iter_at_offset(offset);
-        self.buffer.remove_tag(tag, &iter_at(start), &iter_at(end));
-        for range in desired {
-            self.buffer
-                .apply_tag(tag, &iter_at(range.start), &iter_at(range.end));
-        }
+        sync_tag(&self.buffer, tag, desired);
     }
 
     fn reveal_line(&self, mut cursor: gtk::TextIter) {
@@ -344,5 +294,126 @@ impl LiveEditor {
         self.buffer.move_mark(&self.line_start, &cursor);
         self.buffer.move_mark(&self.line_end, &line_end);
         self.buffer.apply_tag(&self.reveal, &cursor, &line_end);
+    }
+}
+
+/// Make `tag` cover exactly `desired` (sorted, merged character ranges),
+/// touching only what differs. GTK re-lays out every line a size-affecting
+/// tag is added to or removed from, so restyling the whole buffer for a
+/// one-character edit would re-wrap a long note on every keystroke.
+pub(super) fn sync_tag(buffer: &gtk::TextBuffer, tag: &gtk::TextTag, desired: &[Range<i32>]) {
+    sync_tag_in(buffer, tag, desired, 0..buffer.char_count());
+}
+
+/// `sync_tag` within `window` only: ranges outside it are left as they are,
+/// and those crossing its edges are treated as clipped to it.
+pub(super) fn sync_tag_in(buffer: &gtk::TextBuffer, tag: &gtk::TextTag, desired: &[Range<i32>], window: Range<i32>) {
+    let mut iter = buffer.iter_at_offset(window.start);
+    let mut current = Vec::new();
+    while iter.offset() < window.end {
+        if !iter.has_tag(tag) && (!iter.forward_to_tag_toggle(Some(tag)) || iter.offset() >= window.end) {
+            break;
+        }
+        let start = iter.offset();
+        if !iter.forward_to_tag_toggle(Some(tag)) {
+            iter = buffer.end_iter();
+        }
+        current.push(start..iter.offset().min(window.end));
+    }
+    // GTK shifts existing tags alongside an edit. Preserve the matching
+    // prefix and suffix so changing one word doesn't restyle the note.
+    let prefix = current
+        .iter()
+        .zip(desired)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let current = &current[prefix..];
+    let desired = &desired[prefix..];
+    let suffix = current
+        .iter()
+        .rev()
+        .zip(desired.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let current = &current[..current.len() - suffix];
+    let desired = &desired[..desired.len() - suffix];
+    let Some(start) = current
+        .first()
+        .into_iter()
+        .chain(desired.first())
+        .map(|range| range.start)
+        .min()
+    else {
+        return;
+    };
+    let end = current
+        .last()
+        .into_iter()
+        .chain(desired.last())
+        .map(|range| range.end)
+        .max()
+        .unwrap();
+    let iter_at = |offset| buffer.iter_at_offset(offset);
+    buffer.remove_tag(tag, &iter_at(start), &iter_at(end));
+    for range in desired {
+        buffer
+            .apply_tag(tag, &iter_at(range.start), &iter_at(range.end));
+    }
+}
+
+/// Remove `tag` between `start` and `end` only where it is applied. A bare
+/// `remove_tag` over a range invalidates the layout of all of it, even
+/// where the tag is absent: over a whole long note that is a full re-wrap.
+pub(super) fn clear_tag(buffer: &gtk::TextBuffer, tag: &gtk::TextTag, start: &gtk::TextIter, end: &gtk::TextIter) {
+    let mut iter = *start;
+    let limit = end.offset();
+    while iter.offset() < limit {
+        if !iter.has_tag(tag) && (!iter.forward_to_tag_toggle(Some(tag)) || iter.offset() >= limit) {
+            return;
+        }
+        let from = iter;
+        if !iter.forward_to_tag_toggle(Some(tag)) || iter.offset() > limit {
+            iter = *end;
+        }
+        buffer.remove_tag(tag, &from, &iter);
+    }
+}
+
+#[cfg(test)]
+mod tag_sync_tests {
+    use super::{clear_tag, sync_tag, sync_tag_in};
+    use gtk::prelude::*;
+
+    fn ranges(buffer: &gtk::TextBuffer, tag: &gtk::TextTag) -> Vec<std::ops::Range<i32>> {
+        let mut iter = buffer.start_iter();
+        let mut out = Vec::new();
+        while !iter.is_end() {
+            if !iter.has_tag(tag) && !iter.forward_to_tag_toggle(Some(tag)) {
+                break;
+            }
+            let start = iter.offset();
+            if !iter.forward_to_tag_toggle(Some(tag)) {
+                iter = buffer.end_iter();
+            }
+            out.push(start..iter.offset());
+        }
+        out
+    }
+
+    #[gtk::test]
+    fn syncs_and_clears_only_where_needed() {
+        let buffer = gtk::TextBuffer::new(None);
+        buffer.set_text("alpha beta gamma delta epsilon zeta");
+        let tag = buffer.create_tag(Some("mark"), &[]).unwrap();
+        sync_tag(&buffer, &tag, &[0..5, 11..16, 23..30]);
+        assert_eq!(ranges(&buffer, &tag), vec![0..5, 11..16, 23..30]);
+        // A window keeps what lies outside it.
+        sync_tag_in(&buffer, &tag, &[6..10], 6..20);
+        assert_eq!(ranges(&buffer, &tag), vec![0..5, 6..10, 23..30]);
+        let (start, end) = buffer.bounds();
+        clear_tag(&buffer, &tag, &buffer.iter_at_offset(3), &buffer.iter_at_offset(25));
+        assert_eq!(ranges(&buffer, &tag), vec![0..3, 25..30]);
+        clear_tag(&buffer, &tag, &start, &end);
+        assert!(ranges(&buffer, &tag).is_empty());
     }
 }

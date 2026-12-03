@@ -80,11 +80,7 @@ mod imp {
             if let Some(vector) = self.vector.borrow().as_ref() {
                 vector.snapshot(snapshot, width, height);
             } else if let Some(texture) = self.image.borrow().as_ref() {
-                snap.append_scaled_texture(
-                    texture,
-                    gtk::gsk::ScalingFilter::Trilinear,
-                    &gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
-                );
+                super::draw_texture(snap, texture, width, height);
             }
             if framed {
                 snap.pop();
@@ -220,16 +216,47 @@ fn snapped(scale: f64) -> f64 {
     2f64.powf(step).min(8.0)
 }
 
-/// Quarter-octave steps for small vectors (formulas): sharper than
-/// `snapped`, still cheap to redo during a zoom glide.
-fn fine(scale: f64) -> f64 {
-    let step = (scale.max(0.25).log2() * 4.0).ceil() / 4.0;
-    2f64.powf(step).min(8.0)
+/// Draw a raster of a `width` x `height` logical box. A bitmap that matches
+/// the device size (a vector rasterised at the settled scale) is copied 1:1
+/// with nearest sampling, which snaps it to whole device pixels as browsers
+/// do: linear sampling at a fractional offset would smear every edge by
+/// half a pixel. While a zoom moves, or for a downscaled photo, it filters
+/// (linear near size; trilinear mipmaps only when shrunk well below it).
+pub(super) fn draw_texture(snapshot: &gtk::Snapshot, texture: &gdk::Texture, width: f64, height: f64) {
+    let scale = DEVICE_SCALE.with(std::cell::Cell::get);
+    let (device_w, device_h) = (width * scale, height * scale);
+    let (pixels_w, pixels_h) = (f64::from(texture.width()), f64::from(texture.height()));
+    let (filter, w, h) = if (pixels_w - device_w).abs() <= 1.0 && (pixels_h - device_h).abs() <= 1.0 {
+        (gtk::gsk::ScalingFilter::Nearest, pixels_w / scale, pixels_h / scale)
+    } else if pixels_w > device_w * 1.6 {
+        (gtk::gsk::ScalingFilter::Trilinear, width, height)
+    } else {
+        (gtk::gsk::ScalingFilter::Linear, width, height)
+    };
+    snapshot.append_scaled_texture(texture, filter, &gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32));
 }
 
 /// Device pixels a vector may cover and still be rasterised while drawing;
 /// larger ones (diagrams) render on a worker thread.
 const SYNC_PIXELS: f64 = 2_500_000.0;
+
+/// How long the zoom must rest before vectors are redrawn at the new scale.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(140);
+
+thread_local! {
+    /// The scale vectors are rasterised at: the device scale once a zoom
+    /// glide has come to rest (bitmaps are scaled while it moves).
+    static SETTLED_SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+    static SETTLE_TIMER: std::cell::RefCell<Option<glib::SourceId>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Vectors are drawn as a browser draws SVG: rasterised at exactly the
+/// device scale, so each bitmap pixel lands on one screen pixel (the same
+/// result as drawing the paths), then reused while scrolling. 1/64 steps
+/// keep float noise from causing redraws.
+fn exact(scale: f64) -> f64 {
+    ((scale.clamp(0.25, 8.0) * 64.0).round() / 64.0).max(0.25)
+}
 
 /// The raster density pictures should have now (snapped, see `snapped`).
 pub(super) fn device_density() -> f64 {
@@ -247,13 +274,21 @@ pub(super) fn set_device_scale(scale: f64) {
         return;
     }
     let previous = DEVICE_SCALE.with(|cell| cell.replace(scale));
-    if fine(previous) != fine(scale) {
-        // Only drawn paintables re-rasterise; the rest stay cheap.
-        let live: Vec<_> = CACHE.with(|cache| {
-            cache.borrow().entries.iter().filter_map(|(weak, _, _)| weak.upgrade()).collect()
+    if exact(scale) != SETTLED_SCALE.with(std::cell::Cell::get) {
+        let empty = CACHE.with(|cache| cache.borrow().entries.is_empty());
+        SETTLE_TIMER.with(|timer| {
+            if let Some(source) = timer.borrow_mut().take() {
+                source.remove();
+            }
         });
-        for texture in live {
-            texture.invalidate_contents();
+        if empty {
+            settle();
+        } else {
+            let source = glib::timeout_add_local_once(SETTLE, || {
+                SETTLE_TIMER.with(|timer| timer.borrow_mut().take());
+                settle();
+            });
+            SETTLE_TIMER.with(|timer| timer.replace(Some(source)));
         }
     }
     if snapped(previous) != snapped(scale) {
@@ -265,6 +300,21 @@ pub(super) fn set_device_scale(scale: f64) {
             *listeners = kept;
             listeners.extend(added);
         });
+    }
+}
+
+/// The zoom has come to rest: redraw the vectors on screen at its scale.
+fn settle() {
+    let scale = exact(DEVICE_SCALE.with(std::cell::Cell::get));
+    if SETTLED_SCALE.with(|cell| cell.replace(scale)) == scale {
+        return;
+    }
+    // Only drawn paintables re-rasterise; the rest stay cheap.
+    let live: Vec<_> = CACHE.with(|cache| {
+        cache.borrow().entries.iter().filter_map(|(weak, _, _)| weak.upgrade()).collect()
+    });
+    for texture in live {
+        texture.invalidate_contents();
     }
 }
 
@@ -324,11 +374,7 @@ mod vector_imp {
             // left hairline seams in formulas at some zoom levels.
             if let Some(texture) = self.obj().texture_for(width, height) {
                 let snapshot = snapshot.downcast_ref::<gtk::Snapshot>().unwrap();
-                snapshot.append_scaled_texture(
-                    &texture,
-                    gtk::gsk::ScalingFilter::Trilinear,
-                    &gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
-                );
+                super::draw_texture(snapshot, &texture, width, height);
             }
         }
     }
@@ -374,9 +420,8 @@ impl VectorTexture {
     fn texture_for(&self, width: f64, height: f64) -> Option<gdk::Texture> {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let imp = self.imp();
-        let scale = DEVICE_SCALE.with(std::cell::Cell::get);
-        let small = width * height * scale * scale <= SYNC_PIXELS;
-        let density = if small { fine(scale) } else { snapped(scale) };
+        let density = SETTLED_SCALE.with(std::cell::Cell::get);
+        let small = width * height * density * density <= SYNC_PIXELS;
         let current = imp.image.borrow().clone();
         if let Some((texture, at)) = &current {
             if (*at - density).abs() < 1e-6 {
@@ -396,7 +441,7 @@ impl VectorTexture {
         let shown = match current {
             Some((texture, _)) => texture,
             None => {
-                let preview = (density * 0.35).max(0.25);
+                let preview = (density * 0.5).max(0.25);
                 let texture = to_texture(rasterize(&tree, width * preview, height * preview)?);
                 self.store(texture.clone(), preview);
                 texture
