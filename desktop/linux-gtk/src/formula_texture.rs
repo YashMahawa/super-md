@@ -217,23 +217,28 @@ fn snapped(scale: f64) -> f64 {
 }
 
 /// Draw a raster of a `width` x `height` logical box. A bitmap that matches
-/// the device size (a vector rasterised at the settled scale) is copied 1:1
-/// with nearest sampling, which snaps it to whole device pixels as browsers
-/// do: linear sampling at a fractional offset would smear every edge by
-/// half a pixel. While a zoom moves, or for a downscaled photo, it filters
-/// (linear near size; trilinear mipmaps only when shrunk well below it).
+/// the device size (a vector rasterised at the settled scale) is drawn in
+/// device space: the zoom transform is undone first, because GSK renders a
+/// scaled-texture node into an offscreen at the node's own size and then
+/// stretches that by the transform, which at 300% showed a 1x bitmap blown
+/// up 3x and at 101% resampled every edge. Nearest at 1:1 then snaps each
+/// bitmap pixel to one screen pixel, as browsers do. While a zoom moves, or
+/// for a downscaled photo, it filters (trilinear only when shrunk well).
 pub(super) fn draw_texture(snapshot: &gtk::Snapshot, texture: &gdk::Texture, width: f64, height: f64) {
     let scale = DEVICE_SCALE.with(std::cell::Cell::get);
     let (device_w, device_h) = (width * scale, height * scale);
     let (pixels_w, pixels_h) = (f64::from(texture.width()), f64::from(texture.height()));
     let (filter, w, h) = if (pixels_w - device_w).abs() <= 1.0 && (pixels_h - device_h).abs() <= 1.0 {
-        (gtk::gsk::ScalingFilter::Nearest, pixels_w / scale, pixels_h / scale)
+        (gtk::gsk::ScalingFilter::Nearest, pixels_w, pixels_h)
     } else if pixels_w > device_w * 1.6 {
-        (gtk::gsk::ScalingFilter::Trilinear, width, height)
+        (gtk::gsk::ScalingFilter::Trilinear, device_w, device_h)
     } else {
-        (gtk::gsk::ScalingFilter::Linear, width, height)
+        (gtk::gsk::ScalingFilter::Linear, device_w, device_h)
     };
+    snapshot.save();
+    snapshot.scale((1.0 / scale) as f32, (1.0 / scale) as f32);
     snapshot.append_scaled_texture(texture, filter, &gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32));
+    snapshot.restore();
 }
 
 /// Device pixels a vector may cover and still be rasterised while drawing;
@@ -252,10 +257,16 @@ thread_local! {
 
 /// Vectors are drawn as a browser draws SVG: rasterised at exactly the
 /// device scale, so each bitmap pixel lands on one screen pixel (the same
-/// result as drawing the paths), then reused while scrolling. 1/64 steps
-/// keep float noise from causing redraws.
+/// result as drawing the paths), then reused while scrolling. No rounding:
+/// a density even 0.5% off makes a wide diagram a few pixels too big or
+/// small, and resampling it softens every edge.
 fn exact(scale: f64) -> f64 {
-    ((scale.clamp(0.25, 8.0) * 64.0).round() / 64.0).max(0.25)
+    scale.clamp(0.25, 8.0)
+}
+
+/// Densities this close are the same (float noise from the zoom maths).
+fn same_density(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-4 * a.max(b)
 }
 
 /// The raster density pictures should have now (snapped, see `snapped`).
@@ -274,7 +285,7 @@ pub(super) fn set_device_scale(scale: f64) {
         return;
     }
     let previous = DEVICE_SCALE.with(|cell| cell.replace(scale));
-    if exact(scale) != SETTLED_SCALE.with(std::cell::Cell::get) {
+    if !same_density(exact(scale), SETTLED_SCALE.with(std::cell::Cell::get)) {
         let empty = CACHE.with(|cache| cache.borrow().entries.is_empty());
         SETTLE_TIMER.with(|timer| {
             if let Some(source) = timer.borrow_mut().take() {
@@ -306,7 +317,7 @@ pub(super) fn set_device_scale(scale: f64) {
 /// The zoom has come to rest: redraw the vectors on screen at its scale.
 fn settle() {
     let scale = exact(DEVICE_SCALE.with(std::cell::Cell::get));
-    if SETTLED_SCALE.with(|cell| cell.replace(scale)) == scale {
+    if same_density(SETTLED_SCALE.with(|cell| cell.replace(scale)), scale) {
         return;
     }
     // Only drawn paintables re-rasterise; the rest stay cheap.
