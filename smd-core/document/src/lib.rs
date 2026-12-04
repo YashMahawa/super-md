@@ -63,6 +63,9 @@ pub struct Run {
     pub target: Option<String>,
     #[serde(skip)]
     pub source_syntax: Option<String>,
+    /// For a picture inside a link (a YouTube card), where the link goes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 #[derive(Default, PartialEq, Eq, Hash, Serialize)]
@@ -193,6 +196,7 @@ impl Reader {
             text: text.to_owned(),
             kind,
             marks,
+            link: if kind == RunKind::Image { self.link.clone() } else { None },
             target,
             source_syntax: None,
         });
@@ -611,6 +615,17 @@ mod table_math_tests {
         let heading = blocks.iter().find(|block| block.kind == BlockKind::Heading).unwrap();
         assert_eq!(heading.heading_source, note.find("# After"));
         assert!(Prepared::new("no table $|x|$").inserted.is_empty());
+    }
+
+    #[test]
+    fn pictures_keep_their_link_and_blocks_their_source_start() {
+        let note = "Intro\n\n[![Talk](https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg)](https://youtu.be/dQw4w9WgXcQ?t=42)\n\n![Plain](a.png)\n";
+        let blocks = rich_presentation(note);
+        let pictures: Vec<_> = blocks.iter().flat_map(|block| &block.runs).filter(|run| run.kind == RunKind::Image).collect();
+        assert_eq!(pictures[0].link.as_deref(), Some("https://youtu.be/dQw4w9WgXcQ?t=42"));
+        assert_eq!(pictures[1].link, None);
+        let starts: Vec<_> = blocks.iter().map(|block| block.source_start).collect();
+        assert_eq!(starts, vec![Some(0), note.find("![Talk"), note.find("![Plain")]);
     }
 }
 

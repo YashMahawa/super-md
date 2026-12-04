@@ -138,7 +138,7 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
                     } else {
                         description.into()
                     },
-                    display: before.trim().is_empty() && after.trim().is_empty(),
+                    display: alone_on_line(before, after),
                 }
             }
             _ => continue,
@@ -150,6 +150,14 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
         elements.push((offset..end, element));
     }
     elements
+}
+
+/// A picture fills its line, alone or as the whole of a link
+/// (`[![title](thumbnail)](video)`, a YouTube card).
+fn alone_on_line(before: &str, after: &str) -> bool {
+    let (before, after) = (before.trim(), after.trim());
+    before.is_empty() && after.is_empty()
+        || before == "[" && after.starts_with("](") && after.ends_with(')') && !after[2..after.len() - 1].contains(['(', ')', ' '])
 }
 
 fn element_text<'a>(
@@ -261,6 +269,10 @@ pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecorati
                 None
             }
             Event::Start(Tag::Item) if rich => {
+                // An item nested deeper than its parent's content starts
+                // its range at that column, before the rest of its indent.
+                let range = range.start + text.len() - text.trim_start_matches([' ', '\t']).len()..range.end;
+                let text = &source[range.clone()];
                 let (marker, ordered) = list_marker(text);
                 let depth = lists.max(1);
                 let start = line_start(source, range.start);
@@ -297,7 +309,22 @@ pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecorati
                 });
                 None
             }
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => {
+            Event::Start(Tag::Link { link_type, .. }) => {
+                spans.push(LiveSpan {
+                    bytes: range.clone(),
+                    style: LiveStyle::Link,
+                });
+                if rich {
+                    for hidden in link_syntax(text, link_type) {
+                        spans.push(LiveSpan {
+                            bytes: range.start + hidden.start..range.start + hidden.end,
+                            style: LiveStyle::Marker,
+                        });
+                    }
+                }
+                None
+            }
+            Event::Start(Tag::Image { .. }) => {
                 spans.push(LiveSpan {
                     bytes: range.clone(),
                     style: LiveStyle::Link,
@@ -375,6 +402,30 @@ pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecorati
         }
     }
     (spans, decorations)
+}
+
+/// The parts of a link's source Live hides off the caret's line, leaving
+/// its words: `[` and `](url)` of an inline link, `[[target|` and `]]` of
+/// a wikilink (just the brackets without an alias). Byte ranges in `text`.
+fn link_syntax(text: &str, kind: pulldown_cmark::LinkType) -> Vec<Range<usize>> {
+    use pulldown_cmark::LinkType;
+    match kind {
+        LinkType::Inline if text.starts_with('[') && text.ends_with(')') => match text.rfind("](") {
+            Some(close) if close > 1 => vec![0..1, close..text.len()],
+            _ => Vec::new(),
+        },
+        LinkType::Autolink | LinkType::Email if text.starts_with('<') && text.ends_with('>') && text.len() > 2 => {
+            vec![0..1, text.len() - 1..text.len()]
+        }
+        LinkType::WikiLink { has_pothole } if text.starts_with("[[") && text.ends_with("]]") && text.len() > 4 => {
+            let label = if has_pothole { text.find('|').map_or(2, |bar| bar + 1) } else { 2 };
+            if label >= text.len() - 2 {
+                return Vec::new();
+            }
+            vec![0..label, text.len() - 2..text.len()]
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn line_start(source: &str, at: usize) -> usize {
@@ -588,5 +639,32 @@ mod tests {
         let blanks: Vec<_> = segments.iter().filter(|(style, _)| *style == LiveStyle::Blank).collect();
         assert_eq!(blanks.len(), 3);
         assert!(!live_layout(note, false).0.iter().any(|span| span.style == LiveStyle::Blank));
+    }
+
+    #[test]
+    fn a_linked_picture_alone_on_its_line_is_a_block() {
+        let card = "[![Talk](https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg)](https://youtu.be/dQw4w9WgXcQ)\n";
+        let inline = "See [![x](a.png)](b) here\n";
+        assert!(live_elements(card).iter().any(|(_, element)| matches!(element, LiveElement::Image { display: true, .. })));
+        assert!(live_elements(inline).iter().any(|(_, element)| matches!(element, LiveElement::Image { display: false, .. })));
+    }
+
+    #[test]
+    fn hides_deeply_indented_markers_and_link_syntax() {
+        let note = "- parent\n    - four spaces\n\nSee [the site](https://example.com) and [[Note#Part|alias]] or [[Plain]] <https://a.example>.\n";
+        let (spans, decorations) = live_layout(note, true);
+        let hidden: Vec<_> = spans
+            .iter()
+            .filter(|span| span.style == LiveStyle::Marker)
+            .map(|span| &note[span.bytes.clone()])
+            .collect();
+        assert!(hidden.contains(&"    "), "{hidden:?}");
+        assert_eq!(hidden.iter().filter(|text| **text == "- ").count(), 2, "{hidden:?}");
+        for syntax in ["[", "](https://example.com)", "[[Note#Part|", "]]", "[[", "<", ">"] {
+            assert!(hidden.contains(&syntax), "{syntax} in {hidden:?}");
+        }
+        assert_eq!(decorations.iter().filter(|item| matches!(item, LiveDecoration::Bullet(..))).count(), 2);
+        // Without rich layout (plain Source colouring) nothing is hidden.
+        assert!(!live_layout(note, false).0.iter().any(|span| span.style == LiveStyle::Marker && note[span.bytes.clone()].starts_with("](")));
     }
 }
