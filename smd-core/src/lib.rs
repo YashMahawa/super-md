@@ -6,6 +6,7 @@ pub mod theme;
 pub mod pdf_assets;
 pub mod frontmatter;
 pub mod reader_plan;
+pub mod android_native;
 mod diagram;
 mod equations;
 mod math_compatibility;
@@ -1499,24 +1500,74 @@ pub extern "system" fn Java_dev_supermd_studio_PdfEngine_imageSources(
     jni_string(env, &payload)
 }
 
+/// Runs a JNI body, turning errors and panics into `fallback`.
+#[cfg(target_os = "android")]
+fn jni_guard<T>(fallback: T, body: impl FnOnce() -> Result<T>) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body))
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(fallback)
+}
+
+#[cfg(target_os = "android")]
+fn jni_bytes(env: &jni::JNIEnv, bytes: &[u8]) -> jni::sys::jbyteArray {
+    env.byte_array_from_slice(bytes).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_dev_supermd_studio_PdfEngine_documentPresentation(
+pub extern "system" fn Java_dev_supermd_studio_NativeRender_document(
     mut env: jni::JNIEnv, _class: jni::objects::JClass, markdown: jni::objects::JString,
 ) -> jni::sys::jstring {
-    // Use the same bounded payload format as the other native adapters.
-    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let result = (|| -> Result<String> {
-            let source: String = env.get_string(&markdown)?.into();
-            if source.len() > 1_048_576 {
-                bail!("Native reading exceeds 1 MiB");
-            }
-            Ok(serde_json::to_string(&document_presentation(&source))?)
-        })();
-        result.unwrap_or_default()
-    }))
-    .unwrap_or_default();
+    let payload = jni_guard(String::new(), || {
+        let source: String = env.get_string(&markdown)?.into();
+        if source.len() > 4 * 1_048_576 {
+            bail!("Native reading exceeds 4 MiB");
+        }
+        Ok(android_native::document_json(&source))
+    });
     jni_string(env, &payload)
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dev_supermd_studio_NativeRender_live(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, markdown: jni::objects::JString,
+) -> jni::sys::jstring {
+    let payload = jni_guard(String::new(), || Ok(android_native::live_json(&String::from(env.get_string(&markdown)?))));
+    jni_string(env, &payload)
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dev_supermd_studio_NativeRender_formulas(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, snippets: jni::objects::JString,
+    px_per_pt: jni::sys::jfloat, ink: jni::objects::JString,
+) -> jni::sys::jbyteArray {
+    let packed = jni_guard(Vec::new(), || {
+        let snippets: Vec<smd_document::MathSnippet> = serde_json::from_str(&String::from(env.get_string(&snippets)?))?;
+        let ink: String = env.get_string(&ink)?.into();
+        Ok(android_native::Raster::pack(&android_native::formulas(&snippets, px_per_pt, &ink)))
+    });
+    jni_bytes(&env, &packed)
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dev_supermd_studio_NativeRender_picture(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, source: jni::objects::JString,
+    mermaid: jni::sys::jboolean, dark: jni::sys::jboolean, width: jni::sys::jfloat, density: jni::sys::jfloat,
+) -> jni::sys::jbyteArray {
+    let packed = jni_guard(Vec::new(), || {
+        let source: String = env.get_string(&source)?.into();
+        let raster = if mermaid != 0 {
+            android_native::diagram(&source, dark != 0, width, density)
+        } else {
+            android_native::svg_fitted(&source, width, density)
+        };
+        Ok(android_native::Raster::pack(&[raster]))
+    });
+    jni_bytes(&env, &packed)
 }
 
 #[cfg(target_os = "android")]

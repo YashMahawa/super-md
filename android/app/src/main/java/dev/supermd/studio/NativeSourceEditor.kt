@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.widget.doAfterTextChanged
 
 /** Android owns IME composition, selection, scrolling and the undo history. */
-internal class NativeSourceEditor(
+internal open class NativeSourceEditor(
     context: Context,
     onEdit: (String) -> Unit,
 ) : EditText(context) {
@@ -33,25 +33,80 @@ internal class NativeSourceEditor(
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         setHorizontallyScrolling(false)
+        // High-quality breaking and hyphenation made a 200 KB note take over a
+        // second to lay out; simple breaking reads the same for prose.
+        breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         typeface = Typeface.MONOSPACE
         isVerticalScrollBarEnabled = true
-        doAfterTextChanged { if (!updating && it != null) onEdit(it.toString()) }
+        doAfterTextChanged { if (!updating && it != null) { onEdit(it.toString()); onTextEdited() } }
     }
 
     fun bind(content: String, ink: Int, size: Float, lineSpacing: Float, top: Int, gutter: Int) {
         if (currentTextColor != ink) setTextColor(ink)
         if (textSize != size) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
-        if (lineSpacingMultiplier != lineSpacing) setLineSpacing(0f, lineSpacing)
+        // A fixed extra, not a multiplier: a multiplier would grow with every
+        // larger font, spreading heading lines in Live far apart.
+        val extra = paint.fontSpacing * (lineSpacing - 1f)
+        if (lineSpacingExtra != extra || lineSpacingMultiplier != 1f) setLineSpacing(extra, 1f)
         if (paddingTop != top || paddingStart != gutter) setPaddingRelative(gutter, top, gutter, gutter)
-        if (TextUtils.equals(text, content)) return
+        if (!TextUtils.equals(text, content)) bindText(content)
+    }
+
+    /** Called after the person changes the text (not after [bindText]). */
+    protected open fun onTextEdited() = Unit
+
+    /** Replaces the text from the model, keeping the selection where it can. */
+    protected open fun bindText(content: String) = setQuietly(content)
+
+    /** Applies an undo or redo step as an ordinary edit, caret after it. */
+    fun apply(change: TextChange) {
+        val editable = text ?: return
+        val start = change.at.coerceIn(0, editable.length)
+        editable.replace(start, (start + change.length).coerceAtMost(editable.length), change.text)
+        setSelection((start + change.text.length).coerceAtMost(editable.length))
+        bringPointIntoView(selectionStart)
+    }
+
+    /** Sets text (plain or styled) without reporting it as an edit. */
+    protected fun setQuietly(content: CharSequence) {
         val oldStart = selectionStart.coerceIn(0, content.length)
         val oldEnd = selectionEnd.coerceIn(0, content.length)
+        val top = scrollY
         updating = true
         try {
             setText(content)
             setSelection(oldStart, oldEnd)
+            scrollTo(0, top)
         } finally {
             updating = false
+        }
+    }
+
+    /** The formatting bar and shortcuts: wrap the selection or prefix its lines. */
+    fun format(action: String) {
+        val source = text ?: return
+        val start = minOf(selectionStart, selectionEnd).coerceAtLeast(0)
+        val end = maxOf(selectionStart, selectionEnd).coerceAtLeast(0)
+        fun wrap(before: String, after: String = before) {
+            source.insert(end, after)
+            source.insert(start, before)
+            setSelection(start + before.length, end + before.length)
+        }
+        fun prefix(marker: String) {
+            val line = source.lastIndexOf('\n', start - 1) + 1
+            if (source.startsWith(marker, line)) source.delete(line, line + marker.length) else source.insert(line, marker)
+        }
+        requestFocus()
+        when (action) {
+            "bold" -> wrap("**")
+            "italic" -> wrap("*")
+            "inline_code" -> wrap("`")
+            "inline_math" -> wrap("$")
+            "link" -> wrap("[", "](https://)")
+            "heading" -> prefix("# ")
+            "list" -> prefix("- ")
+            "quote" -> prefix("> ")
         }
     }
 

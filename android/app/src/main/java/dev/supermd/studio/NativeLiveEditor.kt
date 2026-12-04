@@ -1,0 +1,379 @@
+package dev.supermd.studio
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.Editable
+import android.text.Layout
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.LeadingMarginSpan
+import android.text.style.LineBackgroundSpan
+import android.text.style.LineHeightSpan
+import android.text.style.MetricAffectingSpan
+import android.text.style.ReplacementSpan
+import androidx.core.view.doOnLayout
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Colours and sizes Live draws with. */
+internal data class LiveLook(val ink: Int, val faint: Int, val accent: Int, val surface: Int, val tint: Int, val dark: Boolean)
+
+/** Every span Live adds, so a relayout can find and diff its own. */
+private interface LiveMark { val key: String }
+
+/**
+ * Live mode, as GTK's: Android's EditText edits the Markdown itself (IME,
+ * selection, undo), the shared Rust layout styles it, hides syntax away
+ * from the caret and draws maths, pictures and diagrams over their source.
+ * Spans are diffed by position on every relayout, so typing only touches
+ * what changed.
+ */
+internal class NativeLiveEditor(
+    context: Context,
+    private val onEdit: (String) -> Unit,
+    private val openAsset: (String) -> ReaderAssetSource?,
+) : NativeSourceEditor(context, onEdit) {
+    var look = LiveLook(0xff202020.toInt(), 0x80202020.toInt(), 0xff3366cc.toInt(), 0x10202020, 0x203366cc, false)
+        set(value) { if (field != value) { field = value; schedule(0) } }
+    private var layoutJob: Job? = null
+    private var picturesJob: Job? = null
+    private var parsed: Parsed? = null
+    /** The text range currently styled: the screen and a margin either side. */
+    private var window = 0 until 0
+
+    private class Item(val start: Int, val end: Int, val kind: String, val a: Int, val b: Int)
+    private class Element(val start: Int, val end: Int, val kind: String, val data: JSONArray)
+    private class Parsed(val styles: List<Item>, val markers: List<Item>, val elements: List<Element>)
+
+    // EditText reports a selection from its own constructor, before ours runs.
+    private var ready = false
+
+    init {
+        typeface = Typeface.DEFAULT
+        doOnLayout { schedule(0) }
+        ready = true
+    }
+
+    /** Text just came from the model: style it in one pass, laid out once. */
+    private var fresh = true
+
+    /** A note from the model is laid out once, already styled; until then the old text stays. */
+    private var pending: String? = null
+    /** Model text the next fresh pass installs, styled, in place of the old. */
+    private var incoming: String? = null
+
+    override fun bindText(content: String) {
+        if (content.length < 4_000) super.bindText(content) else pending = content
+        fresh = true
+        schedule(0)
+    }
+
+    override fun onTextEdited() = schedule(90)
+
+    /** Lays the note out off the main thread, then styles what is near the screen. */
+    private fun schedule(wait: Long) {
+        val owner = findViewTreeLifecycleOwner() ?: return
+        layoutJob?.cancel()
+        layoutJob = owner.lifecycleScope.launch {
+            delay(wait)
+            val source = pending ?: text?.toString() ?: return@launch
+            val layout = withContext(Dispatchers.Default) { runCatching { parse(JSONObject(NativeRender.live(source))) }.getOrNull() } ?: return@launch
+            if ((pending ?: text?.toString()) != source) return@launch
+            incoming = pending?.takeIf { it != text?.toString() }
+            pending = null
+            parsed = layout
+            restyle(force = true)
+            loadPictures()
+        }
+    }
+
+    private fun parse(layout: JSONObject): Parsed {
+        val styles = ArrayList<Item>()
+        val markers = ArrayList<Item>()
+        fun items(name: String, into: (Item) -> Unit) {
+            val list = layout.getJSONArray(name)
+            for (index in 0 until list.length()) {
+                val item = list.getJSONArray(index)
+                if (item.getInt(0) < item.getInt(1)) into(Item(item.getInt(0), item.getInt(1), item.getString(2), item.optInt(3), item.optInt(4)))
+            }
+        }
+        items("spans") { if (it.kind == "marker") markers += it else styles += it }
+        items("decorations") { if (it.kind == "rule" || it.kind == "callout") styles += it }
+        val list = layout.getJSONArray("elements")
+        val elements = List(list.length()) { val item = list.getJSONArray(it); Element(item.getInt(0), item.getInt(1), item.getString(2), item) }
+        return Parsed(styles, markers, elements)
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        if (ready) restyle()
+    }
+
+    override fun onScrollChanged(horizontal: Int, vertical: Int, oldHorizontal: Int, oldVertical: Int) {
+        super.onScrollChanged(horizontal, vertical, oldHorizontal, oldVertical)
+        val visible = visibleRange() ?: return
+        // Restyle before the screen reaches the edge of the styled range.
+        if (visible.first - window.first < MARGIN / 3 && window.first > 0 ||
+            window.last - visible.last < MARGIN / 3 && window.last < (text?.length ?: 0) - 1) {
+            restyle(force = true)
+            val owner = findViewTreeLifecycleOwner() ?: return
+            picturesJob?.cancel()
+            picturesJob = owner.lifecycleScope.launch { loadPictures() }
+        }
+    }
+
+    private fun visibleRange(): IntRange? {
+        val layout = layout ?: return null
+        return layout.getLineStart(layout.getLineForVertical(scrollY)) until layout.getLineEnd(layout.getLineForVertical(scrollY + height))
+    }
+
+    private var caretLine = -1 to -1
+
+    /**
+     * One diffed pass for everything Live draws in the window: styles, hidden
+     * syntax and pictures. The caret's line shows its Markdown, so moving the
+     * caret or scrolling changes only the few spans that differ.
+     */
+    private fun restyle(force: Boolean = false) {
+        val layout = parsed ?: return
+        val editable: CharSequence = incoming ?: text ?: return
+        val caret = selectionStart.coerceIn(0, editable.length)
+        val line = editable.lastIndexOf('\n', caret - 1) + 1 to editable.indexOf('\n', caret).let { if (it < 0) editable.length else it }
+        if (!force && line == caretLine) return
+        caretLine = line
+        val visible = visibleRange() ?: (0 until minOf(editable.length, MARGIN))
+        window = maxOf(0, visible.first - MARGIN) until minOf(editable.length, visible.last + MARGIN)
+        // A fresh note is styled whole; later passes only diff the window, so
+        // caret moves and edits touch a few hundred spans at most.
+        val region = if (fresh) 0..editable.length else window
+        val near = { start: Int, end: Int -> end > window.first && start < window.last && end <= editable.length }
+        val valid = { start: Int, end: Int -> end > region.first && start < region.last && end <= editable.length }
+        val onCaretLine = { start: Int, end: Int -> end >= line.first && start <= line.second }
+        val wanted = HashMap<String, Triple<Any, Int, Int>>()
+        fun want(span: LiveMark, start: Int, end: Int) { wanted[span.key + "@$start:$end"] = Triple(span, start, end) }
+        val density = resources.displayMetrics.density
+        // Replacement spans (pictures, rules) win over markers inside them.
+        val drawnRanges = ArrayList<IntRange>()
+        layout.styles.forEach { item ->
+            if (!valid(item.start, item.end)) return@forEach
+            when (item.kind) {
+                "list" -> want(Indent(item.a, (item.a * 22 * density).toInt(), look, bullet = item.b == 0), item.start, item.end)
+                "quote" -> want(Indent(0, (18 * density).toInt(), look, bar = true), item.start, item.end)
+                "calloutEdge" -> Unit
+                "blank" -> want(Blank(), item.start, item.end)
+                "rule" -> if (!onCaretLine(item.start, item.end)) { want(Rule(look), item.start, item.end); drawnRanges += item.start until item.end }
+                "callout" -> want(Tint(look.tint), item.start, item.end)
+                else -> want(Style(item.kind, item.a, look), item.start, item.end)
+            }
+        }
+        layout.elements.forEach { element ->
+            // Tables stay editable source, set in monospace so columns line up.
+            if (element.kind == "table" && valid(element.start, element.end)) want(Style("code", 1, look), element.start, element.end)
+            if (!near(element.start, element.end) || onCaretLine(element.start, element.end)) return@forEach
+            val drawn = Pictures.cached(pictureKey(element)) ?: return@forEach
+            val firstBreak = editable.indexOf('\n', element.start).let { if (it < 0 || it > element.end) element.end else it }
+            want(Picture(drawn, display(element), column), element.start, firstBreak)
+            drawnRanges += element.start until element.end
+            // Later lines of a multi-line element fold away under the picture.
+            var cursor = firstBreak + 1
+            while (cursor < element.end) {
+                val next = editable.indexOf('\n', cursor).let { if (it < 0 || it > element.end) element.end else it }
+                if (next > cursor) want(Hidden(fold = true), cursor, next)
+                cursor = next + 1
+            }
+        }
+        // Overlapping replacement spans would split a picture into pieces.
+        layout.markers.forEach { item ->
+            if (valid(item.start, item.end) && !onCaretLine(item.start, item.end) && drawnRanges.none { item.start in it })
+                want(Hidden(), item.start, item.end)
+        }
+        // Each span change re-lays its paragraph out, so a fresh note is styled
+        // on a copy and laid out once; later passes change only what differs.
+        // Plain text only: copying the Editable would bring the editor's own
+        // layout watchers along and re-lay it out for every span again.
+        val target = if (fresh) android.text.SpannableStringBuilder(editable.toString()) else text ?: return
+        target.getSpans(region.first, region.last, LiveMark::class.java).forEach { span ->
+            if (wanted.remove(span.key + "@${target.getSpanStart(span)}:${target.getSpanEnd(span)}") == null) target.removeSpan(span)
+        }
+        // In start order: SpannableStringBuilder sorts on insert, so unsorted
+        // spans cost quadratic time (1.4 s for 8000 of them).
+        wanted.values.sortedBy { it.second }.forEach { (span, start, end) -> target.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        if (fresh) { fresh = false; incoming = null; setQuietly(target) }
+    }
+
+    private val pxPerPt get() = Pictures.mathScale(textSize)
+    private val column get() = (width - paddingLeft - paddingRight).coerceAtLeast(1)
+    private fun display(element: Element) = element.kind != "formula" || element.data.optBoolean(4)
+
+    private fun pictureKey(element: Element): String = when (element.kind) {
+        "formula" -> Pictures.mathKey(element.data.getString(3), element.data.getBoolean(4), pxPerPt, look.ink)
+        "diagram" -> "live|d|${look.dark}|$column|${element.data.getString(3).hashCode()}"
+        "table" -> "live|t|${look.hashCode()}|$column|$textSize|${tableSource(element).hashCode()}"
+        else -> "live|i|$column|${element.data.getString(3)}"
+    }
+
+    private fun tableSource(element: Element) = text?.let { it.subSequence(element.start.coerceAtMost(it.length), element.end.coerceAtMost(it.length)).toString() }.orEmpty()
+
+    /** Draws the window's pictures that are not cached yet, formulas in batches. */
+    private suspend fun loadPictures() {
+        val layout = parsed ?: return
+        val pending = layout.elements.filter {
+            it.end > window.first && it.start < window.last && Pictures.cached(pictureKey(it)) == null
+        }
+        if (pending.isEmpty()) return
+        pending.filter { it.kind == "formula" }.chunked(64).forEach { batch ->
+            Pictures.formulas(batch.map { it.data.getString(3) to it.data.getBoolean(4) }, pxPerPt, look.ink)
+            restyle(force = true)
+        }
+        pending.filter { it.kind != "formula" }.forEach { element ->
+            val drawn = runCatching {
+                if (element.kind == "table") {
+                    val source = tableSource(element)
+                    val tex = tableFormulas(source)
+                    val maths = tex.zip(Pictures.formulas(tex.map { it to false }, pxPerPt, look.ink)).mapNotNull { (t, d) -> d?.let { t to it } }.toMap()
+                    drawTable(source, column, textSize, look, resources.displayMetrics.density, maths)
+                }
+                else if (element.kind == "diagram") Pictures.vector(element.data.getString(3), element.data.getBoolean(4), look.dark, column)
+                else openAsset(element.data.getString(3))?.let { Pictures.image(it.fingerprint, column, it.mime.contains("svg"), it.open) }
+            }.getOrNull() ?: return@forEach
+            Pictures.store(pictureKey(element), drawn)
+            restyle(force = true)
+        }
+    }
+
+    /** One class for character styles keeps the span count low. */
+    private class Style(val kind: String, val level: Int, val look: LiveLook) : MetricAffectingSpan(), LiveMark {
+        override val key = "s$kind$level${look.hashCode()}"
+        override fun updateMeasureState(paint: TextPaint) = style(paint)
+        override fun updateDrawState(paint: TextPaint) {
+            style(paint)
+            when (kind) {
+                "link" -> { paint.color = look.accent; paint.isUnderlineText = true }
+                "math", "calloutTitle" -> paint.color = look.accent
+                "code" -> if (level == 0) paint.bgColor = look.surface
+            }
+        }
+        private fun style(paint: TextPaint) {
+            when (kind) {
+                "heading" -> {
+                    paint.textSize *= floatArrayOf(2f, 1.5f, 1.17f, 1f, 0.83f, 0.67f)[(level - 1).coerceIn(0, 5)]
+                    paint.typeface = BOLD
+                }
+                "bold", "calloutTitle" -> paint.typeface = if (paint.typeface?.isItalic == true) BOLD_ITALIC else BOLD
+                "italic" -> paint.typeface = if (paint.typeface?.isBold == true) BOLD_ITALIC else ITALIC
+                "strike" -> paint.isStrikeThruText = true
+                "code", "math" -> paint.typeface = Typeface.MONOSPACE
+            }
+        }
+    }
+
+    /** List nesting and quote bars; bullets come from the Markdown marker itself. */
+    private class Indent(val depth: Int, val margin: Int, val look: LiveLook, val bar: Boolean = false, val bullet: Boolean = false) : LeadingMarginSpan, LiveMark {
+        override val key = "i$depth$margin$bar$bullet${look.hashCode()}"
+        override fun getLeadingMargin(first: Boolean) = margin
+        override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int,
+                                       text: CharSequence, start: Int, end: Int, first: Boolean, layout: Layout?) {
+            val color = p.color
+            if (bar) {
+                p.color = look.accent
+                c.drawRect(x.toFloat(), top.toFloat(), x + margin * 0.22f, bottom.toFloat(), p)
+            } else if (bullet && first && text is Spanned && text.getSpans(start, minOf(end, start + depth * 4 + 2), Hidden::class.java).isNotEmpty()) {
+                // The "- " marker is hidden here, so draw the bullet in its place.
+                p.color = look.ink
+                c.drawCircle(x + margin - p.textSize * 0.55f, (top + baseline) / 2f + p.textSize * 0.12f, p.textSize * 0.16f, p)
+            }
+            p.color = color
+        }
+    }
+
+    /** Callout boxes: a tinted band behind their lines. */
+    private class Tint(val color: Int) : LineBackgroundSpan, LiveMark {
+        override val key = "t$color"
+        override fun drawBackground(c: Canvas, p: Paint, left: Int, right: Int, top: Int, baseline: Int, bottom: Int,
+                                    text: CharSequence, start: Int, end: Int, line: Int) {
+            val previous = p.color
+            p.color = color
+            c.drawRect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(), p)
+            p.color = previous
+        }
+    }
+
+    /** Empty lines between blocks are half height, as the reader's margins. */
+    private class Blank : LineHeightSpan, LiveMark {
+        override val key = "b"
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            fm.descent = fm.ascent + (fm.descent - fm.ascent) / 2
+            fm.bottom = fm.descent
+        }
+    }
+
+    /** A thematic break drawn as a hairline when the caret is elsewhere. */
+    private class Rule(val look: LiveLook) : ReplacementSpan(), LiveMark {
+        override val key = "r${look.hashCode()}"
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?) = 0
+        override fun draw(c: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            val previous = paint.color
+            paint.color = look.faint
+            c.drawRect(x, (top + bottom) / 2f, c.width.toFloat(), (top + bottom) / 2f + 2f, paint)
+            paint.color = previous
+        }
+    }
+
+    /** Markdown syntax away from the caret; [fold] also collapses the line. */
+    private class Hidden(val fold: Boolean = false) : ReplacementSpan(), LineHeightSpan, LiveMark {
+        override val key = if (fold) "hf" else "h"
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?) = 0
+        override fun draw(c: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) = Unit
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            if (fold) { fm.ascent = 0; fm.descent = 0; fm.top = 0; fm.bottom = 0 }
+        }
+    }
+
+    /** A formula, picture or diagram over its source: inline maths sits on the
+     *  baseline; display pictures are centred and fitted to the column. */
+    private class Picture(val drawn: Drawn, val display: Boolean, val column: Int) : ReplacementSpan(), LiveMark {
+        override val key = "p${System.identityHashCode(drawn)}$display$column"
+        private val scale = if (display) minOf(1f, column.toFloat() / drawn.bitmap.width) else 1f
+        private val height = (drawn.bitmap.height * scale).toInt()
+        // Style spans inside the source split Android's text run; only the
+        // piece where the picture starts measures and draws it.
+        private fun first(text: CharSequence, start: Int) = text !is Spanned || text.getSpanStart(this) == start
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (!first(text, start)) return 0
+            if (fm != null) {
+                val above = if (display) height else drawn.baseline.toInt()
+                fm.ascent = minOf(fm.ascent, -above)
+                fm.top = fm.ascent
+                fm.descent = maxOf(fm.descent, height - above)
+                fm.bottom = fm.descent
+            }
+            return if (display) column else drawn.bitmap.width
+        }
+        override fun draw(c: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            if (drawn.bitmap.isRecycled || !first(text, start)) return
+            if (!display) return c.drawBitmap(drawn.bitmap, x, y - drawn.baseline, null)
+            val width = drawn.bitmap.width * scale
+            val left = x + (column - width) / 2
+            c.drawBitmap(drawn.bitmap, null, RectF(left, (y - height).toFloat(), left + width, y.toFloat()), paint)
+        }
+    }
+
+    private companion object {
+        /** Characters with pictures beyond each edge of the screen. */
+        const val MARGIN = 12_000
+        // Measuring calls style spans constantly; create each face once.
+        val BOLD: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+        val BOLD_ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
+    }
+}

@@ -40,6 +40,10 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -165,6 +169,10 @@ class MainActivity : ComponentActivity() {
         if (savedDispatcherSession != windowModel.openDispatcherSessionId) {
             handleExternalDocumentIntent(intent, savedInstanceState, initial = true, targetModel = windowModel)
         }
+    }
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Pictures.trim(level)
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -509,17 +517,34 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var web by remember { mutableStateOf<WebView?>(null) }
     var chromeHeight by remember { mutableIntStateOf(0) }
     val readerNote = remember { arrayOfNulls<String>(1) }
-    val nativeRead = remember(state.active, state.mode) {
-        state.mode == "reader" && activity.intent.getBooleanExtra("supermd.nativeRead", false) &&
-            canOpenNativeAndroidRead(state.active)
-    }
-    val nativeSource = state.mode == "editor" && state.active.id.isNotEmpty() && !state.active.portable &&
-        activity.intent.getBooleanExtra("supermd.nativeSource", false)
-    val nativeSurface = nativeRead || nativeSource
+    // Every mode is native: Read is Compose over the shared Rust model, Live
+    // and Source are Android text editors styled by the same model.
+    val hasNote = state.active.id.isNotEmpty()
+    val nativeRead = hasNote && state.mode == "reader"
+    val nativeSource = hasNote && state.mode == "editor"
+    val nativeLive = hasNote && (state.mode == "live" || state.mode == "split")
+    val nativeEditor = nativeSource || nativeLive
+    val nativeSurface = nativeRead || nativeEditor
     val nativePdfReady = nativeRead || (nativeSource && remember(state.active.content) {
         canOpenNativeAndroidRead(state.active)
     })
     var sourceEditor by remember { mutableStateOf<NativeSourceEditor?>(null) }
+    // Undo history per open note, shared by Live and Source.
+    val histories = remember { HashMap<String, EditHistory>() }
+    LaunchedEffect(state.tabs) { histories.keys.retainAll(state.tabs.mapTo(HashSet()) { it.id }) }
+    val edit = { id: String, text: String ->
+        histories.getOrPut(id) { EditHistory(model.state.value.tabs.firstOrNull { it.id == id }?.content ?: text) }.record(text)
+        model.readerEdit(id, text)
+    }
+    val history = { redo: Boolean ->
+        val editor = sourceEditor
+        val now = editor?.text?.toString()
+        // Only while the editor shows the note's current text (Live may still be laying it out).
+        if (editor != null && now == state.active.content) {
+            val past = histories.getOrPut(state.active.id) { EditHistory(now) }
+            (if (redo) past.redo(now) else past.undo(now))?.let(editor::apply)
+        }
+    }
     var nativeFindOpen by remember { mutableStateOf(false) }
     var nativeReplaceOpen by remember { mutableStateOf(false) }
     var nativeQuery by remember(state.active.id) { mutableStateOf("") }
@@ -581,7 +606,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         activity.openReaderFind = { replace ->
             menu = false
             if (nativeSurface) {
-                nativeReplaceOpen = replace && nativeSource
+                nativeReplaceOpen = replace && nativeEditor
                 nativeFindOpen = true
             }
             else {
@@ -591,7 +616,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         }
         activity.stepReaderFind = { direction ->
             menu = false
-            if (nativeSource) {
+            if (nativeEditor) {
                 sourceEditor?.find(nativeQuery, direction)
             } else if (nativeRead) {
                 nativeSearchDirection = if (direction < 0) -1 else 1
@@ -1054,6 +1079,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         val modalOpen = settings || exporting || renaming || contentsShown || folderSearch.visible || drawer.isOpen || (!accessPickerShowing && accessRequest != null) || state.pendingCloseNote != null || state.pendingSaveConflictNote != null || state.error != null || !state.welcomed
         val showFormattingBar = shouldShowKeyboardFormattingBar(actualMode, imeVisible, state.editorFocused, readerReady, state.readerOverlay, modalOpen)
         val triggerFormat = rememberUpdatedState<(String) -> Unit> { action ->
+            sourceEditor?.let { editor -> editor.format(action); return@rememberUpdatedState }
             val reader = web
             if (reader != null && readerReady) {
                 if (!reader.hasFocus()) reader.requestFocus(View.FOCUS_DOWN)
@@ -1239,11 +1265,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onShowContents = { contentsShown = true },
                             onSelectMode = model::mode,
                             onUndo = {
-                                if (nativeSource) sourceEditor?.onTextContextMenuItem(android.R.id.undo)
+                                if (nativeEditor) history(false)
                                 else web?.evaluateJavascript("window.supermdHistory?.('undo')", null)
                             },
                             onRedo = {
-                                if (nativeSource) sourceEditor?.onTextContextMenuItem(android.R.id.redo)
+                                if (nativeEditor) history(true)
                                 else web?.evaluateJavascript("window.supermdHistory?.('redo')", null)
                             },
                             onEnterFullscreen = { model.fullscreen(true) },
@@ -1294,13 +1320,41 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     }
                 }
                 Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f)) {
-                    if (nativeSource) key(state.active.id) {
+                    if (nativeLive) key(state.active.id) {
+                        val id = state.active.id
+                        val gutter = with(density) { 20.dp.roundToPx() }
+                        val liveSize = with(density) { (maxOf(16f, state.size) * state.zoom / 100f).sp.toPx() }
+                        val look = LiveLook(palette.onSurface.toArgb(), palette.onSurfaceVariant.toArgb(), palette.primary.toArgb(),
+                            palette.surfaceContainerHigh.toArgb(), palette.primaryContainer.copy(alpha = .45f).toArgb(), dark)
+                        AndroidView(
+                            factory = { context ->
+                                NativeLiveEditor(context, { edit(id, it) }, { source ->
+                                    runCatching { model.resolveReaderAsset(id, source).second }.getOrNull()
+                                }).apply {
+                                    setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
+                                    setOnFocusChangeListener { _, focused -> model.editorFocus(focused) }
+                                    sourceEditor = this
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            update = { editor ->
+                                editor.look = look
+                                editor.bind(state.active.content, palette.onSurface.toArgb(), liveSize, state.lineHeight, chromeHeight + gutter, gutter)
+                            },
+                            onRelease = { editor ->
+                                if (sourceEditor === editor) {
+                                    sourceEditor = null
+                                    model.editorFocus(false)
+                                }
+                            },
+                        )
+                    } else if (nativeSource) key(state.active.id) {
                         val id = state.active.id
                         val gutter = with(density) { 20.dp.roundToPx() }
                         val sourceSize = with(density) { (maxOf(16f, state.size) * state.zoom / 100f).sp.toPx() }
                         AndroidView(
                             factory = { context ->
-                                NativeSourceEditor(context) { model.readerEdit(id, it) }.apply {
+                                NativeSourceEditor(context) { edit(id, it) }.apply {
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
                                     setOnFocusChangeListener { _, focused -> model.editorFocus(focused) }
                                     sourceEditor = this
@@ -1335,6 +1389,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 state.pendingHeading?.let { model.consumePendingHeading(it.token) }
                             },
                             onOutline = { model.outline(state.active.id, it) },
+                            dark = dark,
+                            openAsset = { source -> runCatching { model.resolveReaderAsset(state.active.id, source).second }.getOrNull() },
+                            runPython = { code -> PythonCellRunner.run(activity.application, scope, code) },
                             onLink = { target ->
                                 val uri = android.net.Uri.parse(target)
                                 when {
@@ -1454,7 +1511,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             }
         }
     }
-    if (nativeSource && nativeFindOpen) {
+    if (nativeEditor && nativeFindOpen) {
         NativeSourceFindDialog(nativeQuery, { nativeQuery = it }, nativeReplaceOpen,
             onFind = { sourceEditor?.find(nativeQuery, 1) == true },
             onReplace = { sourceEditor?.replaceMatch(nativeQuery, it) == true },
@@ -2053,16 +2110,19 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 24.dp else 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         StudyIcon("Show contents", R.drawable.symbol_contents, action = onShowContents)
         Spacer(Modifier.width(4.dp))
-        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+        // Material 3 Expressive connected button group: the chosen mode is a filled pill.
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
             modes.forEachIndexed { index, mode ->
-                SegmentedButton(
-                    selected = actualMode == mode,
-                    onClick = { onSelectMode(mode) },
-                    icon = {},
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    colors = SegmentedButtonDefaults.colors(activeContainerColor = palette.primary, activeContentColor = palette.onPrimary),
-                    shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                    modifier = Modifier.heightIn(min = 48.dp),
+                ToggleButton(
+                    checked = actualMode == mode,
+                    onCheckedChange = { onSelectMode(mode) },
+                    shapes = when (index) {
+                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { role = Role.RadioButton },
                 ) {
                     Text(
                         when (mode) { "editor" -> "Source"; "reader" -> "Read"; "split" -> "Split"; else -> "Live" },

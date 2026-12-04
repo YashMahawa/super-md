@@ -1,16 +1,27 @@
 package dev.supermd.studio
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -21,12 +32,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
@@ -35,11 +57,13 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,6 +77,9 @@ internal data class NativeReadBlock(
     val quoteDepth: Int,
     val listDepth: Int,
     val runs: List<NativeReadRun>,
+    val language: String = "",
+    val callout: String? = null,
+    val tableHeader: Boolean = false,
 ) {
     val plainText get() = runs.joinToString(separator = "") { it.text }
 }
@@ -65,24 +92,75 @@ internal fun decodeNativeDocument(payload: String): List<NativeReadBlock> {
         NativeReadBlock(block.getString("kind"), block.getInt("level"), block.getInt("quoteDepth"), block.getInt("listDepth"),
             List(runs.length()) { runIndex ->
                 val run = runs.getJSONObject(runIndex)
-                NativeReadRun(run.getString("text"), run.getString("kind"), run.getInt("marks"),
-                    if (run.has("target")) run.getString("target") else null)
-            })
+                NativeReadRun(run.getString("text"), run.getString("kind"), run.getInt("marks"), run.optString("target").ifEmpty { null })
+            },
+            block.optString("language"), block.optString("callout").takeIf { block.has("callout") && !block.isNull("callout") },
+            block.optBoolean("tableHeader"))
     }
 }
 
-private val needsRichReader = Regex("""[\$<>]|!\[|\[\[|%%|==|:::|^[ \t]*(?:`{3,}|~{3,})[ \t]*(?:mermaid|vega|chart|python)\b""",
-    setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE))
+/** What one list row shows: a block, a whole table, or a quote/callout box. */
+internal sealed interface ReadItem {
+    data class Single(val block: NativeReadBlock) : ReadItem
+    data class Table(val rows: List<NativeReadBlock>) : ReadItem
+    data class Quote(val blocks: List<NativeReadBlock>, val callout: String?) : ReadItem
+}
+
+/** Groups table rows and quoted blocks so each draws as one box. */
+internal fun readItems(blocks: List<NativeReadBlock>): List<ReadItem> {
+    val items = ArrayList<ReadItem>()
+    var index = 0
+    while (index < blocks.size) {
+        val block = blocks[index]
+        val run = when {
+            block.kind == "tableRow" -> blocks.drop(index).takeWhile { it.kind == "tableRow" }
+            block.quoteDepth > 0 -> blocks.drop(index).takeWhile { it.quoteDepth > 0 }
+            else -> listOf(block)
+        }
+        items += when {
+            block.kind == "tableRow" -> ReadItem.Table(run)
+            block.quoteDepth > 0 -> ReadItem.Quote(run, block.callout)
+            else -> ReadItem.Single(block)
+        }
+        index += run.size
+    }
+    return items
+}
+
+/** A table row's cells: GFM cells are separated by tabs in text runs. */
+internal fun tableCells(row: NativeReadBlock): List<List<NativeReadRun>> {
+    val cells = mutableListOf(mutableListOf<NativeReadRun>())
+    row.runs.forEach { run ->
+        if (run.kind != "text" || '\t' !in run.text) { cells.last() += run; return@forEach }
+        run.text.split('\t').forEachIndexed { part, text ->
+            if (part > 0) cells += mutableListOf<NativeReadRun>()
+            if (text.isNotEmpty()) cells.last() += run.copy(text = text)
+        }
+    }
+    return cells
+}
+
 private val headingPunctuation = Regex("""[^\p{L}\p{N}_\s-]""")
 private val headingSpacing = Regex("""\s+""")
+private val headingScale = floatArrayOf(2f, 1.5f, 1.17f, 1f, 0.83f, 0.67f)
 
 private fun nativeHeadingSlug(title: String): String =
     Normalizer.normalize(title, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
         .replace(headingPunctuation, "").trim().replace(headingSpacing, "-")
 
-internal fun canOpenNativeAndroidRead(note: Note): Boolean =
-    note.id.isNotEmpty() && !note.portable && note.content.length <= 240_000 &&
-        !needsRichReader.containsMatchIn(note.content)
+internal fun canOpenNativeAndroidRead(note: Note): Boolean = note.id.isNotEmpty() && note.content.length <= 4_000_000
+
+/** Reading settings and services every block needs. */
+internal class ReadContext(
+    val size: Float,
+    val lineHeight: Float,
+    val dark: Boolean,
+    val ink: Color,
+    val accent: Color,
+    val openLink: (String) -> Unit,
+    val openAsset: (String) -> ReaderAssetSource?,
+    val runPython: (suspend (String) -> JSONObject)?,
+)
 
 @Composable
 internal fun NativeDocumentRead(
@@ -98,12 +176,14 @@ internal fun NativeDocumentRead(
     onJumped: () -> Unit,
     onOutline: (JSONArray) -> Unit,
     onLink: (String) -> Unit,
+    dark: Boolean = false,
+    openAsset: (String) -> ReaderAssetSource? = { null },
+    runPython: (suspend (String) -> JSONObject)? = null,
 ) {
-    val result by produceState<Result<List<NativeReadBlock>>?>(null, note.id, note.content) {
-        value = null
+    val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
         value = withContext(Dispatchers.Default) {
             try {
-                Result.success(decodeNativeDocument(PdfEngine.documentPresentation(note.content)))
+                Result.success(readItems(decodeNativeDocument(NativeRender.document(note.content))))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -113,92 +193,302 @@ internal fun NativeDocumentRead(
             }
         }
     }
-    val blocks = result?.getOrNull()
-    if (blocks == null) {
+    val items = result?.getOrNull()
+    if (items == null) {
         Box(Modifier.fillMaxSize().padding(top = chromeHeight), contentAlignment = Alignment.Center) {
-            if (result == null) androidx.compose.material3.CircularProgressIndicator()
-            else Text("Could not open this note in the native reader.")
+            if (result != null) Text("Could not open this note in the reader.")
         }
         return
     }
-    val list: LazyListState = rememberLazyListState()
-    LaunchedEffect(blocks) {
-        onOutline(JSONArray().apply {
-            blocks.forEachIndexed { index, block ->
-                if (block.kind == "heading") put(JSONObject()
-                    .put("id", "native:$index").put("title", block.plainText)
-                    .put("level", block.level).put("offset", index))
-            }
-        })
+    val list = rememberLazyListState()
+    val headings = remember(items) {
+        items.withIndex().filter { (it.value as? ReadItem.Single)?.block?.kind == "heading" }
+            .map { (index, item) -> index to (item as ReadItem.Single).block }
     }
-    LaunchedEffect(jump, anchor, blocks) {
+    LaunchedEffect(headings) {
+        onOutline(JSONArray(headings.map { (index, block) ->
+            JSONObject().put("id", "native:$index").put("title", block.plainText).put("level", block.level).put("offset", index)
+        }))
+    }
+    LaunchedEffect(jump, anchor, items) {
         if (jump == null && anchor == null) return@LaunchedEffect
-        val resolved = jump ?: blocks.indexOfFirst {
-            it.kind == "heading" && nativeHeadingSlug(it.plainText) == nativeHeadingSlug(anchor.orEmpty())
-        }
-        if (resolved in blocks.indices) list.scrollToItem(resolved)
+        val resolved = jump ?: headings.firstOrNull { nativeHeadingSlug(it.second.plainText) == nativeHeadingSlug(anchor.orEmpty()) }?.first
+        if (resolved != null && resolved in items.indices) list.scrollToItem(resolved)
         onJumped()
     }
-    LaunchedEffect(searchRequest, query, blocks) {
-        if (query.isNotBlank() && blocks.isNotEmpty()) {
-            val direction = searchDirection
-            val start = if (searchRequest == 0) 0 else list.firstVisibleItemIndex + direction
-            val offset = blocks.indices.firstOrNull { step ->
-                blocks[Math.floorMod(start + step * direction, blocks.size)].plainText.contains(query, ignoreCase = true)
-            }
-            if (offset != null) list.scrollToItem(Math.floorMod(start + offset * direction, blocks.size))
+    LaunchedEffect(searchRequest, query, items) {
+        if (query.isBlank() || items.isEmpty()) return@LaunchedEffect
+        val start = if (searchRequest == 0) 0 else list.firstVisibleItemIndex + searchDirection
+        val step = items.indices.firstOrNull { offset ->
+            itemText(items[Math.floorMod(start + offset * searchDirection, items.size)]).contains(query, ignoreCase = true)
         }
+        if (step != null) list.scrollToItem(Math.floorMod(start + step * searchDirection, items.size))
     }
     val palette = MaterialTheme.colorScheme
     val openLink by rememberUpdatedState(onLink)
+    val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython) {
+        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython)
+    }
     SelectionContainer {
         LazyColumn(
             state = list,
             modifier = Modifier.fillMaxSize().background(palette.surface),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeHeight + 18.dp, bottom = 52.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeHeight + 18.dp, bottom = 64.dp),
         ) {
-            itemsIndexed(blocks) { _, block ->
-                if (block.kind == "rule") {
-                    HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                } else {
-                    val heading = block.kind == "heading"
-                    val code = block.kind == "code"
-                    val rendered = remember(block, palette.primary) {
-                        buildAnnotatedString {
-                            block.runs.forEach { run ->
-                                val style = SpanStyle(
-                                    fontWeight = FontWeight.Bold.takeIf { run.marks and 1 != 0 },
-                                    fontStyle = FontStyle.Italic.takeIf { run.marks and 2 != 0 },
-                                    textDecoration = TextDecoration.LineThrough.takeIf { run.marks and 4 != 0 },
-                                    fontFamily = FontFamily.Monospace.takeIf { run.kind == "code" },
-                                )
-                                withStyle(style) {
-                                    if (run.target != null && run.kind == "text") {
-                                        pushLink(LinkAnnotation.Clickable(run.target, TextLinkStyles(style = SpanStyle(
-                                            color = palette.primary, textDecoration = TextDecoration.Underline,
-                                        ))) { openLink(run.target) })
-                                        append(run.text)
-                                        pop()
-                                    } else append(run.text)
-                                }
-                            }
-                        }
-                    }
-                    val fontSize = if (heading) size * (1.5f - (block.level - 1) * 0.08f) else size
-                    val surface = if (code || block.quoteDepth > 0) Modifier.background(palette.surfaceContainer, RoundedCornerShape(16.dp)) else Modifier
-                    Text(
-                        rendered,
-                        modifier = Modifier.fillMaxWidth().padding(
-                            start = (block.listDepth.coerceAtMost(6) * 10).dp,
-                            top = if (heading) 12.dp else 2.dp, bottom = 10.dp,
-                        ).then(surface).padding(if (code || block.quoteDepth > 0) 12.dp else 0.dp),
-                        fontSize = fontSize.sp,
-                        lineHeight = (fontSize * if (heading) 1.25f else lineHeight).sp,
-                        fontWeight = if (heading) FontWeight.Bold else FontWeight.Normal,
-                        fontFamily = if (code) FontFamily.Monospace else null,
-                    )
+            items(items.size, contentType = { items[it]::class }) { index ->
+                when (val item = items[index]) {
+                    is ReadItem.Single -> ReadBlock(item.block, context)
+                    is ReadItem.Table -> ReadTable(item.rows, context)
+                    is ReadItem.Quote -> ReadQuote(item, context)
                 }
             }
+        }
+    }
+}
+
+private fun itemText(item: ReadItem): String = when (item) {
+    is ReadItem.Single -> item.block.plainText
+    is ReadItem.Table -> item.rows.joinToString("\n") { it.plainText }
+    is ReadItem.Quote -> item.blocks.joinToString("\n") { it.plainText }
+}
+
+@Composable
+private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
+    val palette = MaterialTheme.colorScheme
+    when (block.kind) {
+        "rule" -> HorizontalDivider(Modifier.padding(vertical = 16.dp), color = palette.outlineVariant)
+        "code" -> ReadCode(block, context)
+        "heading" -> {
+            val scale = headingScale[(block.level - 1).coerceIn(0, 5)]
+            Paragraph(block.runs, context, context.size * scale, Modifier.padding(top = (context.size * scale * 0.9f).dp, bottom = 6.dp),
+                weight = if (block.level == 1) FontWeight.ExtraBold else FontWeight.Bold, leading = 1.23f)
+        }
+        else -> Segments(block, context, Modifier.padding(start = (block.listDepth.coerceAtMost(6) * 14).dp, bottom = 10.dp))
+    }
+}
+
+/** Splits a paragraph at display maths and pictures, which stand on their own lines. */
+@Composable
+private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Modifier) {
+    val pieces = remember(block) {
+        val out = ArrayList<List<NativeReadRun>>()
+        var text = ArrayList<NativeReadRun>()
+        block.runs.forEach { run ->
+            if (run.kind == "displayMath" || run.kind == "image") {
+                if (text.any { it.text.isNotBlank() }) out += text
+                out += listOf(run)
+                text = ArrayList()
+            } else text += run
+        }
+        if (text.any { it.text.isNotBlank() }) out += text
+        out
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        pieces.forEach { piece ->
+            val only = piece.singleOrNull()
+            when (only?.kind) {
+                "displayMath" -> DisplayMath(only.text, context)
+                "image" -> ReadPicture(only.target.orEmpty(), only.text, context)
+                else -> Paragraph(piece, context, context.size, Modifier)
+            }
+        }
+    }
+}
+
+/** Text with inline maths drawn by the shared typesetter, baseline-aligned. */
+@Composable
+private fun Paragraph(
+    runs: List<NativeReadRun>, context: ReadContext, size: Float, modifier: Modifier,
+    weight: FontWeight = FontWeight.Normal, leading: Float = context.lineHeight,
+) {
+    val density = LocalDensity.current
+    val pxPerPt = Pictures.mathScale(with(density) { size.sp.toPx() })
+    val maths = remember(runs) { runs.filter { it.kind == "math" }.map { it.text to false } }
+    val drawn by produceState(maths.map { Pictures.cached(Pictures.mathKey(it.first, false, pxPerPt, context.ink.toArgb())) }, maths, pxPerPt, context.ink) {
+        if (maths.isNotEmpty() && value.any { it == null }) value = Pictures.formulas(maths, pxPerPt, context.ink.toArgb())
+    }
+    val inline = HashMap<String, InlineTextContent>()
+    val text = buildAnnotatedString {
+        var math = 0
+        runs.forEach { run ->
+            val style = SpanStyle(
+                fontWeight = FontWeight.Bold.takeIf { run.marks and 1 != 0 },
+                fontStyle = FontStyle.Italic.takeIf { run.marks and 2 != 0 },
+                textDecoration = TextDecoration.LineThrough.takeIf { run.marks and 4 != 0 },
+                fontFamily = FontFamily.Monospace.takeIf { run.kind == "code" },
+                background = if (run.kind == "code") context.ink.copy(alpha = 0.08f) else Color.Unspecified,
+            )
+            val picture = if (run.kind == "math") drawn.getOrNull(math++) else null
+            when {
+                picture != null -> {
+                    val id = "m$math"
+                    inline[id] = mathContent(picture, density)
+                    appendInlineContent(id, run.text)
+                }
+                run.target != null && run.kind != "math" -> {
+                    pushLink(LinkAnnotation.Clickable(run.target, TextLinkStyles(SpanStyle(color = context.accent, textDecoration = TextDecoration.Underline))) { context.openLink(run.target) })
+                    withStyle(style) { append(run.text) }
+                    pop()
+                }
+                else -> withStyle(if (run.kind == "math") style.copy(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic) else style) { append(run.text) }
+            }
+        }
+    }
+    Text(text, modifier.fillMaxWidth(), inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight)
+}
+
+private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density): InlineTextContent = with(density) {
+    val width = picture.bitmap.width.toSp()
+    // The placeholder covers the part above the baseline; the rest hangs below.
+    InlineTextContent(Placeholder(width, picture.baseline.toSp(), PlaceholderVerticalAlign.AboveBaseline)) {
+        Image(picture.bitmap.asImageBitmap(), null,
+            Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                .requiredSize(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
+    }
+}
+
+@Composable
+private fun DisplayMath(tex: String, context: ReadContext) {
+    val density = LocalDensity.current
+    val pxPerPt = Pictures.mathScale(with(density) { context.size.sp.toPx() })
+    val drawn by produceState(Pictures.cached(Pictures.mathKey(tex, true, pxPerPt, context.ink.toArgb())), tex, pxPerPt, context.ink) {
+        if (value == null) value = Pictures.formulas(listOf(tex to true), pxPerPt, context.ink.toArgb()).firstOrNull()
+    }
+    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        drawn?.let { picture ->
+            with(density) { Image(picture.bitmap.asImageBitmap(), tex, Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp())) }
+        } ?: Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f))
+    }
+}
+
+/** A note picture (local, portable or SVG) or a Mermaid diagram, fitted to the column. */
+@Composable
+private fun ReadPicture(source: String, alt: String, context: ReadContext, mermaid: String? = null) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        val width = constraints.maxWidth
+        val drawn by produceState<Drawn?>(null, source, mermaid, width, context.dark) {
+            value = runCatching {
+                if (mermaid != null) Pictures.vector(mermaid, true, context.dark, width)
+                else context.openAsset(source)?.let { asset ->
+                    Pictures.image(asset.fingerprint, width, asset.mime.contains("svg"), asset.open)
+                }
+            }.getOrNull()
+        }
+        val density = LocalDensity.current
+        drawn?.let { picture ->
+            val scale = minOf(1f, width.toFloat() / picture.bitmap.width)
+            with(density) {
+                Image(picture.bitmap.asImageBitmap(), alt, Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp))
+                    .width((picture.bitmap.width * scale).toDp()).height((picture.bitmap.height * scale).toDp()))
+            }
+        } ?: Text(alt.ifBlank { source }, color = context.ink.copy(alpha = 0.6f), fontSize = (context.size * 0.9f).sp)
+    }
+}
+
+@Composable
+private fun ReadCode(block: NativeReadBlock, context: ReadContext) {
+    val language = block.language.lowercase(Locale.ROOT)
+    if (language == "mermaid") return ReadPicture("", "Diagram", context, mermaid = block.plainText)
+    if (language == "smd-chart" && ReadChart(block.plainText, context.size)) return
+    val palette = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHigh).padding(14.dp)) {
+        if (language.isNotEmpty()) Text(language, color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(block.plainText.trimEnd('\n'), Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+            fontFamily = FontFamily.Monospace, fontSize = (context.size * 0.88f).sp, lineHeight = (context.size * 1.4f).sp, softWrap = false)
+        context.runPython?.takeIf { language == "python" }?.let { PythonCell(block.plainText, context, it) }
+    }
+}
+
+@Composable
+private fun ReadQuote(item: ReadItem.Quote, context: ReadContext) {
+    val palette = MaterialTheme.colorScheme
+    val tint = if (item.callout != null) palette.primaryContainer.copy(alpha = 0.55f) else palette.surfaceContainer
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(20.dp)).background(tint).padding(16.dp, 12.dp)) {
+        item.blocks.forEachIndexed { index, block ->
+            if (index == 0 && item.callout != null) {
+                val title = block.plainText.substringBefore('\n')
+                Text(title, fontWeight = FontWeight.Bold, color = palette.primary, fontSize = context.size.sp, modifier = Modifier.padding(bottom = 4.dp))
+                val rest = block.runs.dropTitle(title.length)
+                if (rest.isNotEmpty()) ReadBlock(block.copy(runs = rest), context)
+            } else ReadBlock(block, context)
+        }
+    }
+}
+
+private fun List<NativeReadRun>.dropTitle(length: Int): List<NativeReadRun> {
+    var skip = length + 1
+    return mapNotNull { run ->
+        if (skip <= 0) return@mapNotNull run
+        val cut = minOf(skip, run.text.length)
+        skip -= cut
+        run.copy(text = run.text.substring(cut)).takeIf { it.text.isNotEmpty() }
+    }
+}
+
+/** Columns sized to their widest cell (capped), scrolling sideways when wide. */
+@Composable
+private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
+    val palette = MaterialTheme.colorScheme
+    val cells = remember(rows) { rows.map(::tableCells) }
+    val columns = cells.maxOf { it.size }
+    val cap = with(LocalDensity.current) { 300.dp.roundToPx() }
+    Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainer)
+        .horizontalScroll(rememberScrollState())) {
+        Layout(content = {
+            cells.forEachIndexed { row, line ->
+                repeat(columns) { column ->
+                    val header = rows[row].tableHeader
+                    Box(Modifier.background(if (header) palette.surfaceContainerHighest else Color.Transparent).padding(12.dp, 8.dp)) {
+                        Paragraph(line.getOrElse(column) { emptyList() }, context, context.size * 0.94f, Modifier,
+                            weight = if (header) FontWeight.Bold else FontWeight.Normal, leading = 1.4f)
+                    }
+                }
+            }
+        }) { measurables, constraints ->
+            val widths = IntArray(columns) { column ->
+                (column until measurables.size step columns).maxOf { measurables[it].maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(cap)
+            }
+            // A narrow table still fills the card: the last column takes the rest.
+            widths[columns - 1] += maxOf(0, constraints.minWidth - widths.sum())
+            val placeables = measurables.mapIndexed { index, m -> m.measure(Constraints.fixedWidth(widths[index % columns])) }
+            val heights = placeables.chunked(columns).map { row -> row.maxOf { it.height } }
+            layout(widths.sum(), heights.sum()) {
+                var y = 0
+                placeables.chunked(columns).forEachIndexed { row, line ->
+                    var x = 0
+                    line.forEachIndexed { column, placeable -> placeable.place(x, y); x += widths[column] }
+                    y += heights[row]
+                }
+            }
+        }
+    }
+}
+
+/** Runs a Python cell in the app's Python worker; shows text and SVG figures. */
+@Composable
+private fun PythonCell(code: String, context: ReadContext, run: suspend (String) -> JSONObject) {
+    var output by remember(code) { mutableStateOf<JSONObject?>(null) }
+    var running by remember(code) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    TextButton(enabled = !running, onClick = {
+        running = true
+        scope.launch {
+            output = runCatching { run(code) }.getOrElse { JSONObject().put("stderr", it.message ?: "Python failed") }
+            running = false
+        }
+    }) { Text(if (running) "Running…" else "Run") }
+    val result = output ?: return
+    val printed = (result.optString("stdout") + result.optString("stderr")).trimEnd()
+    if (printed.isNotEmpty()) Text(printed, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+    val figures = result.optJSONArray("images") ?: return
+    for (index in 0 until figures.length()) {
+        val svg = remember(figures, index) {
+            runCatching { String(android.util.Base64.decode(figures.getString(index).substringAfter(','), 0)) }.getOrNull()
+        } ?: continue
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = constraints.maxWidth
+            val drawn by produceState<Drawn?>(null, svg, width) { value = Pictures.vector(svg, false, context.dark, width) }
+            drawn?.let { with(LocalDensity.current) { Image(it.bitmap.asImageBitmap(), "Figure", Modifier.size(it.bitmap.width.toDp(), it.bitmap.height.toDp())) } }
         }
     }
 }
