@@ -85,7 +85,7 @@ function rpc(group: Group, partial: Omit<RpcRequest, "requestId">): Promise<{ re
   if (!device.socket || device.socket.readyState !== WebSocket.OPEN) return Promise.resolve({ error: "The selected Super MD device is offline." });
   if (device.pending.size >= MAX_PENDING) return Promise.resolve({ error: "The selected device already has the maximum number of requests in progress." });
   const requestId = randomUUID();
-  const request = validateRpcRequest({ requestId, deviceId: device.deviceId, ...partial });
+  const request = validateRpcRequest({ requestId, ...partial, deviceId: device.deviceId });
   return new Promise((resolve) => {
     const complete = (reply: { result?: unknown; error?: string }) => {
       const value = reply.result;
