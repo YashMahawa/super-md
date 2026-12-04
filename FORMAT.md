@@ -171,6 +171,15 @@ embedded HTML and external SVG resources are rejected in fenced diagrams.
 Mermaid and `smd-chart` source stays interactive in the app; PDF export captures
 static diagrams. Animated images export their decoded first frame.
 
+Notes link to each other with ordinary relative Markdown links or
+Obsidian-style wikilinks: `[[Note]]`, `[[Note|shown text]]`,
+`[[Note#Heading]]` and `[[Note#^block-id]]`, where a block id is `^block-id`
+at the end of its line. A wikilink name resolves to the note with that file
+name in the workspace (case, spaces, dashes and underscores are folded); a
+folder prefix only disambiguates. A YouTube card is an ordinary linked image,
+`[![Title](https://img.youtube.com/vi/ID/hqdefault.jpg)](https://youtu.be/ID)`,
+so other Markdown readers show a thumbnail link.
+
 ## Portable Super MD (`.fmd`, version 1)
 
 Choose **Export portable .fmd** to share a note and its images as one file.
@@ -199,6 +208,12 @@ segment after `assets/` is 1 to 150 ASCII characters (`A-Z`, `a-z`, `0-9`,
 re-save for compatibility. Supported image types are PNG,
 JPEG, SVG, GIF, WebP and AVIF. Limits: 20 MB of Markdown, 25 MB per image,
 75 MB total decoded assets, 512 images, and 120 MB total file size.
+
+Assets are stored byte for byte: an animated GIF keeps every frame, its
+timing and loop count, and is never re-encoded or flattened. A raster asset's
+bytes must be the type its extension names (PNG, JPEG, GIF, WebP and AVIF are
+checked by their signatures). Readers may animate GIFs; the native desktop
+editions animate only the GIFs on screen and pause the rest.
 Remote images are fetched only during an explicit insertion or export; link
 previews do not run when opening someone else's document. Export needs network
 access only for images which have not already been downloaded or embedded.

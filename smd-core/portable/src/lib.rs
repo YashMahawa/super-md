@@ -337,3 +337,129 @@ impl PortableDocument {
         }
     }
 }
+
+/// The image type the bytes themselves declare (magic numbers), for the
+/// raster formats `.smd` stores; SVG is text and is not sniffed.
+pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && matches!(&bytes[8..12], b"avif" | b"avis") {
+        Some("image/avif")
+    } else {
+        None
+    }
+}
+
+/// Embed image bytes as the `data:` URL of `.smd` asset `name`
+/// (`assets/…`), byte for byte: an animated GIF keeps every frame and its
+/// timing, nothing is re-encoded. The name must be a new-asset name, the
+/// extension a supported image type matching the bytes, and the size within
+/// the per-image limit.
+pub fn asset_data(name: &str, bytes: &[u8]) -> Result<String> {
+    if !new_asset_name(name) {
+        bail!("Unsafe SMD asset name: {name}");
+    }
+    let Some(mime) = asset_mime(name) else {
+        bail!("Unsupported image type: {name}");
+    };
+    if bytes.len() > MAX_IMAGE {
+        bail!("Image exceeds 25 MB");
+    }
+    if mime != "image/svg+xml" && sniff_image(bytes) != Some(mime) {
+        bail!("SMD image extension does not match its contents: {name}");
+    }
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+/// A GIF's logical size and frame count, read from its block structure
+/// without decoding pixels; `None` when the bytes are not a well-formed GIF.
+/// Viewers use it to bound memory before animating (every decoded frame
+/// costs width × height × 4 bytes).
+pub fn gif_frames(bytes: &[u8]) -> Option<(u16, u16, usize)> {
+    if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) || bytes.len() < 13 {
+        return None;
+    }
+    let width = u16::from_le_bytes([bytes[6], bytes[7]]);
+    let height = u16::from_le_bytes([bytes[8], bytes[9]]);
+    let table = |flags: u8| if flags & 0x80 != 0 { 3usize << ((flags & 7) + 1) } else { 0 };
+    let mut at = 13 + table(bytes[10]);
+    // Skip a run of data sub-blocks; the position after the terminator.
+    let sub_blocks = |mut at: usize| -> Option<usize> {
+        loop {
+            let size = *bytes.get(at)? as usize;
+            at += 1 + size;
+            if size == 0 {
+                return Some(at);
+            }
+        }
+    };
+    let mut frames = 0;
+    loop {
+        match *bytes.get(at)? {
+            0x21 => at = sub_blocks(at + 2)?,
+            0x2c => {
+                let flags = *bytes.get(at + 9)?;
+                at = sub_blocks(at + 10 + table(flags) + 1)?;
+                frames += 1;
+            }
+            0x3b => return (frames > 0).then_some((width, height, frames)),
+            _ => return None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod asset_tests {
+    use super::*;
+
+    /// A 2 × 1 GIF89a with two frames of 100 ms that loops forever.
+    fn animated_gif() -> Vec<u8> {
+        let mut gif = b"GIF89a\x02\x00\x01\x00\x80\x00\x00".to_vec();
+        gif.extend_from_slice(&[0xff, 0x00, 0x00, 0x00, 0x00, 0xff]); // red, blue
+        gif.extend_from_slice(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00");
+        for _ in 0..2 {
+            gif.extend_from_slice(&[0x21, 0xf9, 0x04, 0x00, 0x0a, 0x00, 0x00, 0x00]);
+            gif.extend_from_slice(&[0x2c, 0, 0, 0, 0, 0x02, 0x00, 0x01, 0x00, 0x00]);
+            gif.extend_from_slice(&[0x02, 0x02, 0x44, 0x01, 0x00]);
+        }
+        gif.push(0x3b);
+        gif
+    }
+
+    #[test]
+    fn animated_gifs_round_trip_byte_for_byte() {
+        let gif = animated_gif();
+        assert_eq!(gif_frames(&gif), Some((2, 1, 2)));
+        assert_eq!(sniff_image(&gif), Some("image/gif"));
+        let data = asset_data("assets/loop-20261205-120000.gif", &gif).unwrap();
+        assert!(data.starts_with("data:image/gif;base64,"));
+        let mut assets = BTreeMap::new();
+        assets.insert("assets/loop-20261205-120000.gif".to_owned(), data);
+        let document = PortableDocument::new("![Loop](assets/loop-20261205-120000.gif)\n".into(), assets);
+        for raw in [document.encode().unwrap().into_bytes(), document.encode_compressed().unwrap()] {
+            let Note::Portable { document, .. } = Note::decode(raw, "smd").unwrap() else { panic!("portable") };
+            let (mime, bytes) = image_bytes(&document.assets["assets/loop-20261205-120000.gif"]).unwrap();
+            assert_eq!(mime, "image/gif");
+            assert_eq!(bytes, gif, "frames and timing survive unchanged");
+            assert_eq!(gif_frames(&bytes), Some((2, 1, 2)));
+        }
+    }
+
+    #[test]
+    fn asset_data_rejects_mismatched_or_unsafe_images() {
+        let gif = animated_gif();
+        assert!(asset_data("assets/fake.png", &gif).is_err());
+        assert!(asset_data("assets/../x.gif", &gif).is_err());
+        assert!(asset_data("x.gif", &gif).is_err());
+        assert!(asset_data("assets/a.bmp", &gif).is_err());
+        assert!(asset_data("assets/a.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_ok());
+        assert_eq!(gif_frames(&gif[..gif.len() - 1]), None, "truncated");
+        assert_eq!(gif_frames(b"GIF89a"), None);
+    }
+}
