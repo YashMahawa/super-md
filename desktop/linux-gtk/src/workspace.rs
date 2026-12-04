@@ -18,6 +18,17 @@ impl Location {
     }
 }
 
+/// Where a note opened from Recent or the switcher shows in the folder
+/// list: its own folder, inside the current workspace when it belongs to it.
+pub(super) fn location_for(current: &Option<Location>, file: &gio::File) -> Option<Location> {
+    let parent = file.parent()?;
+    let root = current
+        .as_ref()
+        .filter(|active| active.root.path().zip(file.path()).is_some_and(|(root, path)| path.starts_with(root)))
+        .map_or_else(|| parent.clone(), |active| active.root.clone());
+    Some(Location { root, folder: parent })
+}
+
 pub(super) fn sidebar(
     choose: &gtk::Button,
     actions: &gio::SimpleActionGroup,

@@ -388,13 +388,7 @@ impl DocumentWindow {
             let location = switch_location.clone();
             quick_switcher::present(&host.root, root, known, move |file| {
                 if let Some(host) = target.upgrade() {
-                    let folder = location.borrow().clone().filter(|active| {
-                        active.root.path().zip(file.path()).is_some_and(|(root, path)| path.starts_with(root))
-                    });
-                    host.add(&file, folder.map(|active| workspace::Location {
-                        folder: file.parent().unwrap_or_else(|| active.folder.clone()),
-                        root: active.root,
-                    }));
+                    host.add(&file, workspace::location_for(&location.borrow(), &file));
                 }
             });
         });
@@ -435,10 +429,10 @@ impl DocumentWindow {
         );
         sidebar_panel.append(&switcher);
         sidebar_panel.append(&pages);
-        let target = owner.clone();
+        let (target, recent_location) = (owner.clone(), workspace_location.clone());
         sidebar_panel.append(&recent::panel(move |file| {
             if let Some(host) = target.borrow().upgrade() {
-                host.add(&file, None);
+                host.add(&file, workspace::location_for(&recent_location.borrow(), &file));
             }
         }));
         let new_window = gtk::Button::with_label("New window");
@@ -562,8 +556,9 @@ impl DocumentWindow {
         let mut group: Option<gtk::ToggleButton> = None;
         let split_button: RefCell<Option<gtk::ToggleButton>> = RefCell::new(None);
         let read_button: RefCell<Option<gtk::ToggleButton>> = RefCell::new(None);
-        // An empty Untitled note opens ready for typing.
-        let initial_mode = if document.untitled.get() && document.source.char_count() == 0 {
+        // An empty note (Untitled or just made in the folder list) opens
+        // ready for typing.
+        let initial_mode = if document.source.char_count() == 0 {
             Mode::Live
         } else {
             session::last_mode()

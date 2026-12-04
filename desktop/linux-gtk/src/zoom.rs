@@ -313,14 +313,18 @@ mod tests {
         let gesture = (0..controllers.n_items())
             .find_map(|index| controllers.item(index).and_downcast::<gtk::GestureZoom>())
             .unwrap();
+        // The reading zoom is shared and saved, so start from whatever the
+        // settings hold rather than assuming 100%.
+        let base = note.zoom.adjustment.value() / DEFAULT;
+        let near = |actual: f64, expected: f64| assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
         gesture.emit_by_name::<()>("begin", &[&None::<gdk::EventSequence>]);
         gesture.emit_by_name::<()>("scale-changed", &[&1.42_f64]);
-        assert_eq!(surface.scale(), 1.42);
+        near(surface.scale(), base * 1.42);
         assert!(note.font_refresh.borrow().is_none());
         gesture.emit_by_name::<()>("scale-changed", &[&1.88_f64]);
-        assert_eq!(surface.scale(), 1.88);
+        near(surface.scale(), base * 1.88);
         gesture.emit_by_name::<()>("end", &[&None::<gdk::EventSequence>]);
-        assert_eq!(surface.scale(), 1.88);
+        near(surface.scale(), base * 1.88);
         assert_eq!(note.preview.buffer(), reading_buffer);
         assert!(note.font_refresh.borrow().is_none());
         assert!(!note.zoom.pinching.get());

@@ -536,12 +536,21 @@ impl Window {
         let label = gtk::Label::builder()
             .label(&title)
             .max_width_chars(30)
-            .ellipsize(pango::EllipsizeMode::End)
+            // With many tabs the strip scrolls instead of squeezing every
+            // title down to "…": short names stay whole, long ones keep a
+            // readable stem.
+            .width_chars(if title.chars().count() > 24 { 20 } else { -1 })
+            .ellipsize(if title.chars().count() > 24 {
+                pango::EllipsizeMode::End
+            } else {
+                pango::EllipsizeMode::None
+            })
             .xalign(0.5)
             .build();
+        let place = file.path().map_or_else(|| title.clone(), |path| path.display().to_string());
         let select = gtk::Button::builder()
             .child(&label)
-            .tooltip_text(&title)
+            .tooltip_text(&place)
             .build();
         select.add_css_class("tab-select");
         let close = chrome::action_button("smd-close-symbolic", &format!("Close {title}"));
@@ -624,6 +633,13 @@ impl Window {
         self.window.insert_action_group("note", Some(&tab.actions));
         self.headers.set_visible_child(&tab.header);
         self.documents.set_visible_child(&tab.page);
+        let strip = self.strip.downgrade();
+        let shown = tab.button.downgrade();
+        glib::idle_add_local_once(move || {
+            if let (Some(strip), Some(shown)) = (strip.upgrade(), shown.upgrade()) {
+                reveal_tab(&strip, shown.upcast_ref());
+            }
+        });
         for candidate in tabs.iter() {
             if candidate.id == id {
                 candidate.button.add_css_class("selected");
@@ -983,5 +999,19 @@ impl Window {
             }
         }
         Some(tab)
+    }
+}
+
+/// Scrolls the tab strip just enough to show the selected tab.
+fn reveal_tab(strip: &gtk::ScrolledWindow, tab: &gtk::Widget) {
+    let Some(bounds) = tab.compute_bounds(strip) else { return };
+    let adjustment = strip.hadjustment();
+    let (left, right) = (bounds.x() as f64, (bounds.x() + bounds.width()) as f64);
+    let page = adjustment.page_size();
+    let value = adjustment.value();
+    if left < 0.0 {
+        adjustment.set_value(value + left - 16.0);
+    } else if right > page {
+        adjustment.set_value(value + right - page + 16.0);
     }
 }
