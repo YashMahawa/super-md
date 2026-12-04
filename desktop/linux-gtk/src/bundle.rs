@@ -95,7 +95,7 @@ fn prepare(
     diagrams: bool,
 ) -> Result<Bundle, String> {
     let mut assets = match &original {
-        Format::Portable { assets, .. } => (**assets).clone(),
+        Format::Portable { .. } => original.assets(),
         Format::Markdown { .. } => BTreeMap::new(),
     };
     let file = gtk::gio::File::for_path(source);
@@ -208,6 +208,7 @@ fn image_data(image: assets::Image) -> Option<(&'static str, Arc<str>)> {
         assets::Image::Svg(svg) => {
             Some(("image/svg+xml", data_url("image/svg+xml", svg.as_bytes())))
         }
+        assets::Image::YouTube { .. } => None,
     }
 }
 

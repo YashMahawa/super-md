@@ -342,6 +342,12 @@ impl Window {
         tab.connect_activate(move |_, value| {
             let Some(host) = target.upgrade().filter(|host| !chrome::modal_open(&host.root)) else { return };
             let Some(number) = value.and_then(|value| value.get::<i32>()) else { return };
+            // While writing, Ctrl+1…6 set the heading level, as Obsidian.
+            if (1..=6).contains(&number)
+                && host.selected_document().is_some_and(|document| crate::editing::heading(&document, number as usize))
+            {
+                return;
+            }
             let id = host.tabs.borrow().get((number - 1).max(0) as usize).map(|tab| tab.id);
             if let Some(id) = id {
                 host.select(id, true);

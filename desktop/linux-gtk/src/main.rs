@@ -8,6 +8,7 @@ mod bundle;
 mod chrome;
 mod decorations;
 mod diagram_viewer;
+mod editing;
 mod exports;
 mod find;
 mod frontmatter;
@@ -38,6 +39,7 @@ mod choice;
 mod context_menu;
 mod repair_panel;
 mod recent;
+mod remote;
 mod session;
 mod shortcuts;
 mod tab_placement;
@@ -109,6 +111,8 @@ struct DocumentWindow {
     placeholder: Cell<bool>,
     /// Qt's autosave: an existing note is written 900 ms after its last edit.
     autosave: RefCell<Option<glib::SourceId>>,
+    /// Where each rendered block starts: (reader offset, source byte).
+    anchors: RefCell<Vec<(i32, usize)>>,
 }
 
 type DocumentView = (
@@ -137,7 +141,6 @@ impl DocumentWindow {
         source.set_text(&text);
         source.set_enable_undo(true);
         let live = live::LiveEditor::attach(source.clone(), &editor);
-        editor.connect_paste_clipboard(paste_with_repairs);
         let projection = Rc::new(OnceCell::<Rc<live_projection::Projection>>::new());
         let preview = text_view(false);
         let zoom = zoom::Zoom::new();
@@ -205,15 +208,13 @@ impl DocumentWindow {
         header.end.append(&find_button);
         // As the Qt toolbar: insert media, LaTeX repair, share and a menu of
         // less frequent note actions.
-        let insert = chrome::action_button("smd-image-symbolic", tr("Insert image or link"));
         let repair = chrome::action_button("smd-bug-symbolic", tr("Fix LaTeX"));
         let share = chrome::action_button("smd-share-symbolic", tr("Share note"));
         let more = chrome::action_button("smd-more-symbolic", tr("More note actions"));
         more.update_property(&[gtk::accessible::Property::HasPopup(true)]);
-        insert.set_action_name(Some("note.insert-media"));
         repair.set_action_name(Some("note.latex-repair"));
         share.set_action_name(Some("note.share"));
-        for button in [&insert, &repair, &share, &more] {
+        for button in [&repair, &share, &more] {
             button.add_css_class("header-action");
             header.end.append(button);
         }
@@ -231,13 +232,13 @@ impl DocumentWindow {
             let (reopen, save_as, switcher) =
                 (shortcuts::hint("reopen_tab"), shortcuts::hint("save_as"), shortcuts::hint("quick_switcher"));
             let mut items = vec![
+                ("smd-image-symbolic", tr("Insert image or file…"), "", "note.insert-media"),
                 ("smd-undo-symbolic", tr("Reopen closed tab"), reopen.as_str(), "note.reopen-tab"),
                 ("smd-save-symbolic", tr("Save as"), save_as.as_str(), "note.save-as"),
                 ("smd-file-symbolic", tr("Quick switcher"), switcher.as_str(), "note.quick-switcher"),
             ];
             if narrow.get() {
                 items.extend([
-                    ("smd-image-symbolic", tr("Insert image or link"), "", "note.insert-media"),
                     ("smd-bug-symbolic", tr("Fix LaTeX"), "", "note.latex-repair"),
                     ("smd-share-symbolic", tr("Share note"), "", "note.share"),
                 ]);
@@ -252,8 +253,8 @@ impl DocumentWindow {
         export.add_css_class("suggested-action");
         header.end.append(&export);
         chrome::on_width(&header.handle, {
-            let (open, export, insert, repair, share) =
-                (open.downgrade(), export.downgrade(), insert.downgrade(), repair.downgrade(), share.downgrade());
+            let (open, export, repair, share) =
+                (open.downgrade(), export.downgrade(), repair.downgrade(), share.downgrade());
             move |width| {
                 let narrow = width < 1060;
                 if compact.replace(narrow) == narrow && width != 0 {
@@ -262,7 +263,7 @@ impl DocumentWindow {
                 for button in [&open, &export].into_iter().filter_map(|button| button.upgrade()) {
                     chrome::show_label(&button, !narrow);
                 }
-                for button in [&insert, &repair, &share].into_iter().filter_map(|button| button.upgrade()) {
+                for button in [&repair, &share].into_iter().filter_map(|button| button.upgrade()) {
                     button.set_visible(!narrow);
                 }
             }
@@ -556,6 +557,7 @@ impl DocumentWindow {
             untitled: Cell::new(untitled),
             placeholder: Cell::new(false),
             autosave: RefCell::new(None),
+            anchors: RefCell::new(Vec::new()),
         });
         session::track_position(&document);
         let target = Rc::downgrade(&document);
@@ -733,6 +735,7 @@ impl DocumentWindow {
             }
         });
         note_actions.add_action(&notify);
+        editing::attach(&document);
         context_menu::attach(&document.editor);
         context_menu::attach(&document.preview);
         let diagram_click = gtk::GestureClick::new();
@@ -742,13 +745,13 @@ impl DocumentWindow {
         diagram_click.connect_pressed(move |gesture, presses, x, y| {
             if let Some(document) = weak.upgrade() {
                 if let Some(projection) = document.projection.get() {
-                    if presses == 1
-                        && document.mode.get() == Mode::Live
-                        && gesture
-                            .current_event_state()
-                            .contains(gdk::ModifierType::CONTROL_MASK)
-                    {
-                        if let Some(iter) = links::iter_at(&document.editor, x, y) {
+                    let control = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
+                    if presses == 1 && document.mode.get() == Mode::Live {
+                        // Ctrl+click follows a link; a click on a linked
+                        // picture (a YouTube card) follows it too.
+                        if let Some(iter) = links::iter_at(&document.editor, x, y)
+                            .filter(|iter| control || iter.paintable().is_some())
+                        {
                             let offset = projection.to_source(iter.offset());
                             if let Some(href) = smd_document::link_at(&document.text(), offset) {
                                 links::activate(&document.editor, &href);
@@ -821,8 +824,9 @@ impl DocumentWindow {
             }
         });
         note_actions.add_action(&save_action);
-        let actions: [(&str, fn(&Rc<DocumentWindow>)); 6] = [
+        let actions: [(&str, fn(&Rc<DocumentWindow>)); 7] = [
             ("insert-media", DocumentWindow::insert_media),
+            ("paste-plain", |document| editing::paste(document, true)),
             ("latex-repair", DocumentWindow::review_latex),
             ("share", DocumentWindow::share),
             ("save-as", DocumentWindow::save_as),
@@ -1046,7 +1050,7 @@ impl DocumentWindow {
         let blocks = smd_document::rich_presentation(&text);
         let size = self.reading_size();
         let properties = frontmatter::parse(&text);
-        let (buffer, graphics, decorations, headings, code) =
+        let (buffer, graphics, decorations, headings, code, anchors) =
             // Margins always collapse: the Qt reader's windowing of long notes
             // (over 80,000 characters) doubles every gap, which reads as
             // empty bands around headings; one rhythm for every note.
@@ -1062,6 +1066,7 @@ impl DocumentWindow {
         let (file, format) = (self.file.clone(), self.format.clone());
         reader.mount_steps(steps, &move |target| assets::Image::resolve(&file, &format, target));
         self.outline.install(&text, Some(&buffer), headings);
+        self.anchors.replace(anchors);
         self.rendered_revision.set(Some(self.revision.get()));
         self.outline_revision.set(Some(self.revision.get()));
         self.graphics.replace(GraphicsPreview::new(
@@ -1111,13 +1116,14 @@ impl DocumentWindow {
         }
     }
 
-    /// Insert an image (or any file) link at the caret, like the Qt
-    /// toolbar's "Insert image or link".
+    /// Insert an image (or any file) at the caret, like the Qt toolbar's
+    /// "Insert image or link". Images outside the note's folder are copied
+    /// into its assets (the bundle, for `.smd`).
     fn insert_media(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.choose_media(tr("Insert image or link"), move |markdown| {
+        self.choose_file(tr("Insert image or link"), move |file| {
             if let Some(document) = weak.upgrade() {
-                document.insert_markdown(&markdown);
+                editing::insert_files(&document, vec![file]);
                 document.refresh_reader();
             }
         });
@@ -1125,6 +1131,31 @@ impl DocumentWindow {
 
     /// Ask for a file and hand back its Markdown link, relative to the note.
     fn choose_media(self: &Rc<Self>, title: &str, chosen: impl Fn(String) + 'static) {
+        let weak = Rc::downgrade(self);
+        self.choose_file(title, move |file| {
+            let Some(document) = weak.upgrade() else { return };
+            let Some(path) = file.path() else { return };
+            let target = document
+                .file
+                .parent()
+                .and_then(|folder| folder.relative_path(&file))
+                .unwrap_or(path.clone());
+            let target = target.to_string_lossy().replace('\\', "/");
+            let target = if target.contains([' ', '(', ')']) { format!("<{target}>") } else { target };
+            let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+            let image = path
+                .extension()
+                .and_then(|suffix| suffix.to_str())
+                .is_some_and(|suffix| {
+                    ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"]
+                        .contains(&suffix.to_ascii_lowercase().as_str())
+                });
+            let markdown = if image { format!("![{name}]({target})") } else { format!("[{name}]({target})") };
+            chosen(markdown);
+        });
+    }
+
+    fn choose_file(self: &Rc<Self>, title: &str, chosen: impl Fn(gio::File) + 'static) {
         let Some(host) = self.host() else { return };
         let filter = gtk::FileFilter::new();
         filter.set_name(Some(tr("Images")));
@@ -1146,27 +1177,10 @@ impl DocumentWindow {
         if let Some(parent) = self.file.parent() {
             dialog.set_initial_folder(Some(&parent));
         }
-        let weak = Rc::downgrade(self);
         dialog.open(Some(&host.window), gio::Cancellable::NONE, move |result| {
-            let (Some(document), Ok(file)) = (weak.upgrade(), result) else { return };
-            let Some(path) = file.path() else { return };
-            let target = document
-                .file
-                .parent()
-                .and_then(|folder| folder.relative_path(&file))
-                .unwrap_or(path.clone());
-            let target = target.to_string_lossy().replace('\\', "/");
-            let target = if target.contains([' ', '(', ')']) { format!("<{target}>") } else { target };
-            let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-            let image = path
-                .extension()
-                .and_then(|suffix| suffix.to_str())
-                .is_some_and(|suffix| {
-                    ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"]
-                        .contains(&suffix.to_ascii_lowercase().as_str())
-                });
-            let markdown = if image { format!("![{name}]({target})") } else { format!("[{name}]({target})") };
-            chosen(markdown);
+            if let Ok(file) = result {
+                chosen(file);
+            }
         });
     }
 
@@ -1226,28 +1240,15 @@ impl DocumentWindow {
         });
     }
 
-    /// Put `markdown` at the caret (or the end of the note in Read mode) on
-    /// a line of its own.
-    fn insert_markdown(&self, markdown: &str) {
-        let source = &self.source;
-        let mut at = match self.mode.get() {
-            Mode::Source | Mode::Split => source.iter_at_mark(&source.get_insert()),
-            Mode::Live => {
-                let caret = self.editor.buffer();
-                let offset = caret.iter_at_mark(&caret.get_insert()).offset();
-                let offset = self.projection.get().map_or(offset, |editor| editor.to_source(offset));
-                source.iter_at_offset(offset)
-            }
-            Mode::Read => source.end_iter(),
-        };
-        let mut text = String::new();
-        if !at.starts_line() {
-            text.push('\n');
-        }
-        text.push_str(markdown);
-        text.push('\n');
-        source.insert(&mut at, &text);
-        self.notify(tr("Inserted link to the file."));
+    /// The source offset (in characters) of the first block below the
+    /// middle of the reader, where Read mode inserts pictures.
+    fn block_after_view(&self) -> Option<i32> {
+        let rect = self.preview.visible_rect();
+        let (middle, _) = self.preview.line_at_y(rect.y() + rect.height() / 2);
+        let anchors = self.anchors.borrow();
+        let &(_, byte) = anchors.iter().find(|(at, _)| *at > middle.offset())?;
+        let text = self.text();
+        Some(text.get(..byte)?.chars().count() as i32)
     }
 
     pub(crate) fn source_text(&self) -> String {
@@ -1661,39 +1662,6 @@ fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
     pane
 }
 
-/// Paste text with validated LaTeX/Markdown repairs (chat exports), when
-/// "Fix LaTeX on paste" is on. Non-text clipboards paste normally.
-fn paste_with_repairs(view: &gtk::TextView) {
-    if !fonts::ReadingFont::get().is_none_or(|font| font.latex_autofix()) {
-        return;
-    }
-    let clipboard = view.clipboard();
-    let formats = clipboard.formats();
-    if !formats.contains_type(glib::GString::static_type()) && !formats.contain_mime_type("text/plain;charset=utf-8") && !formats.contain_mime_type("text/plain") {
-        return;
-    }
-    if formats.contain_mime_type("image/png") && !formats.contain_mime_type("text/plain") {
-        return;
-    }
-    view.stop_signal_emission_by_name("paste-clipboard");
-    let target = view.downgrade();
-    clipboard.read_text_async(gio::Cancellable::NONE, move |result| {
-        let Some(view) = target.upgrade() else { return };
-        let Ok(Some(text)) = result else { return };
-        let buffer = view.buffer();
-        let caret = buffer.iter_at_mark(&buffer.get_insert());
-        let mut from = caret;
-        from.backward_chars(16_384);
-        let before = buffer.text(&from, &caret, false);
-        let repaired = smd_document::repair::repair_pasted(&text, &before);
-        buffer.begin_user_action();
-        buffer.delete_selection(true, view.is_editable());
-        buffer.insert_interactive_at_cursor(&repaired, view.is_editable());
-        buffer.end_user_action();
-        view.scroll_mark_onscreen(&buffer.get_insert());
-    });
-}
-
 fn preview_buffer(
     blocks: &[smd_document::Block],
     reading_size: f64,
@@ -1705,6 +1673,7 @@ fn preview_buffer(
     Vec<decorations::Decoration>,
     Vec<outline::Heading>,
     Vec<decorations::CodeHeader>,
+    Vec<(i32, usize)>,
 ) {
     use decorations::{CodeHeader, Decoration, Kind};
     use reader_layout::{Flow, Gap};
@@ -1875,9 +1844,13 @@ fn preview_buffer(
         flows.push(flow);
         ranges.push((widget_line.clone(), 0, offset));
     }
+    let mut anchors = Vec::new();
     let mut rows = blocks.iter().enumerate().peekable();
     while let Some((index, block)) = rows.next() {
         let start = offset;
+        if let Some(source) = block.source_start {
+            anchors.push((start, source));
+        }
         if let Some(heading) = heading(block, start) {
             outline.push(heading);
         }
@@ -2102,6 +2075,8 @@ fn preview_buffer(
                     if let Some(target) = run.target.as_deref() {
                         links.push((target, start, offset));
                     }
+                } else if let Some(link) = run.link.as_deref() {
+                    links.push((link, start, offset));
                 }
             }
         }
@@ -2257,7 +2232,7 @@ fn preview_buffer(
     }
     reader_layout::apply(&buffer, &flows, &mut decorations, separated);
     decorations.sort_by_key(|band| band.start);
-    (buffer, graphics, decorations, outline, code_headers)
+    (buffer, graphics, decorations, outline, code_headers, anchors)
 }
 
 fn heading(block: &smd_document::Block, preview: i32) -> Option<outline::Heading> {

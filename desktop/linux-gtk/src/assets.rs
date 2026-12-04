@@ -13,6 +13,9 @@ pub(super) enum Image {
     Svg(Arc<str>),
     Embedded(Arc<str>),
     Local(PathBuf),
+    /// A YouTube thumbnail drawn as a card: the cached thumbnail, a play
+    /// badge and the title, or an offline placeholder.
+    YouTube { id: Arc<str>, title: Arc<str> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,7 +88,22 @@ impl Image {
             Self::Local(path) => path
                 .extension()
                 .is_some_and(|suffix| suffix.eq_ignore_ascii_case("svg")),
+            Self::YouTube { .. } => false,
         }
+    }
+
+    /// `resolve`, plus YouTube thumbnails (`![title](https://img.youtube.com/vi/…)`)
+    /// as cards when that setting is on.
+    pub(super) fn resolve_titled(
+        file: &gio::File,
+        format: &crate::note::Format,
+        target: &str,
+        title: &str,
+    ) -> Option<Self> {
+        if let Some(id) = smd_document::editing::youtube_thumbnail_id(target) {
+            return crate::editing::youtube_cards().then(|| Self::YouTube { id: id.into(), title: title.into() });
+        }
+        Self::resolve(file, format, target)
     }
 
     pub(super) fn themed(
@@ -106,8 +124,8 @@ impl Image {
                 }
             }
         }
-        self.texture(width, height, budget)
-            .map(|texture| look.apply(texture))
+        let texture = self.texture(width, height, budget)?;
+        Some(if matches!(self, Self::YouTube { .. }) { texture } else { look.apply(texture) })
     }
 
     /// The themed SVG as a vector tree, when its look needs no pixel
@@ -163,6 +181,7 @@ impl Image {
                 (mime == "image/svg+xml").then(|| String::from_utf8(bytes).ok()).flatten()
             }
             Self::Local(path) => String::from_utf8(read_image(path)?).ok(),
+            Self::YouTube { .. } => None,
         }
     }
 
@@ -200,6 +219,10 @@ impl Image {
             }
             Self::Embedded(data) => image_bytes(data).ok()?,
             Self::Local(path) => (asset_mime(path.extension()?.to_str()?)?, read_image(path)?),
+            Self::YouTube { id, title } => {
+                let card = youtube_card(id, title, thumbnail(id).as_deref());
+                return crate::graphics::raster_texture(&card, width.min(1280.0), height, true, budget);
+            }
         };
         if mime == "image/svg+xml" {
             let svg = std::str::from_utf8(&bytes).ok()?;
@@ -315,6 +338,84 @@ impl Look {
         )
         .upcast()
     }
+}
+
+/// A video's thumbnail from the disk cache (`~/.cache/super-md/youtube`),
+/// downloading it once when missing. Runs on a worker thread; offline, a
+/// failure is remembered for a minute so later renders do not wait again.
+fn thumbnail(id: &str) -> Option<Vec<u8>> {
+    use std::{collections::HashMap, sync::Mutex, time::Instant};
+    static FAILED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let folder = crate::remote::cache_dir("youtube");
+    let path = folder.join(format!("{id}.jpg"));
+    if let Some(bytes) = read_image(&path) {
+        return Some(bytes);
+    }
+    if FAILED
+        .lock()
+        .ok()?
+        .get_or_insert_with(HashMap::new)
+        .get(id)
+        .is_some_and(|when| when.elapsed().as_secs() < 60)
+    {
+        return None;
+    }
+    let url = smd_document::editing::youtube_thumbnail(id);
+    let output = std::process::Command::new("curl")
+        .args(["--silent", "--fail", "--location", "--proto", "=https", "--connect-timeout", "4", "--max-time", "10"])
+        .args(["--max-filesize", "2000000", "--", &url])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success() && output.stdout.starts_with(&[0xff, 0xd8]));
+    let Some(output) = output else {
+        if let Ok(mut failed) = FAILED.lock() {
+            failed.get_or_insert_with(HashMap::new).insert(id.to_owned(), Instant::now());
+        }
+        return None;
+    };
+    let _ = std::fs::create_dir_all(&folder);
+    let partial = path.with_extension("part");
+    if std::fs::write(&partial, &output.stdout).is_ok() {
+        let _ = std::fs::rename(&partial, &path);
+    }
+    Some(output.stdout)
+}
+
+fn escape_xml(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// The card as SVG: the thumbnail cropped to 16:9 with rounded corners, a
+/// shade under the title and YouTube's play badge; without a thumbnail,
+/// a dark placeholder that says it is offline.
+fn youtube_card(id: &str, title: &str, jpeg: Option<&[u8]>) -> String {
+    use base64::Engine;
+    let (width, height) = (640.0, 360.0);
+    let title: String = title.chars().take(90).collect();
+    let title = escape_xml(if title.trim().is_empty() || title == "YouTube video" { "YouTube" } else { title.trim() });
+    let picture = match jpeg {
+        Some(bytes) => format!(
+            r#"<image x="0" y="0" width="{width}" height="{height}" preserveAspectRatio="xMidYMid slice" href="data:image/jpeg;base64,{}"/>"#,
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ),
+        None => format!(
+            r##"<rect width="{width}" height="{height}" fill="#1f2229"/><text x="24" y="{}" font-family="Manrope, sans-serif" font-size="17" fill="#aab0bd">{}</text>"##,
+            height - 22.0,
+            escape_xml(&format!("{} · youtu.be/{id}", crate::i18n::tr("Offline")))
+        ),
+    };
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
+<defs><clipPath id="c"><rect width="{width}" height="{height}" rx="18"/></clipPath>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".62"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>
+<g clip-path="url(#c)">{picture}<rect width="{width}" height="92" fill="url(#g)"/>
+<text x="24" y="44" font-family="Manrope, sans-serif" font-size="24" font-weight="700" fill="#fff">{title}</text></g>
+<g transform="translate({} {})"><rect x="-34" y="-24" width="68" height="48" rx="13" fill="#ff0033"/><path d="M-9 -12 L13 0 L-9 12 Z" fill="#fff"/></g>
+</svg>"##,
+        width / 2.0,
+        height / 2.0
+    )
 }
 
 pub(super) fn read_image(path: &Path) -> Option<Vec<u8>> {

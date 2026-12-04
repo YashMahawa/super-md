@@ -1,7 +1,11 @@
 use gtk::{gio, glib, prelude::*};
 use crate::i18n::tr;
 use smd_portable::{Note, PortableDocument, MAX_FILE};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::{Arc, RwLock}};
+
+/// A bundle's assets, shared by every view of the note; images pasted or
+/// dropped into an `.smd` are added here and saved with it.
+pub(super) type Assets = Arc<RwLock<BTreeMap<String, Arc<str>>>>;
 
 #[derive(Clone)]
 pub(super) enum Format {
@@ -12,7 +16,7 @@ pub(super) enum Format {
         marker: String,
         version: u32,
         compressed: bool,
-        assets: Arc<BTreeMap<String, Arc<str>>>,
+        assets: Assets,
     },
 }
 
@@ -59,13 +63,13 @@ impl Format {
                         marker: document.format,
                         version: document.version,
                         compressed,
-                        assets: Arc::new(
+                        assets: Arc::new(RwLock::new(
                             document
                                 .assets
                                 .into_iter()
                                 .map(|(key, value)| (key, value.into()))
                                 .collect(),
-                        ),
+                        )),
                     },
                 ),
             };
@@ -96,6 +100,8 @@ impl Format {
                     version: *version,
                     markdown: text.into(),
                     assets: assets
+                        .read()
+                        .unwrap()
                         .iter()
                         .map(|(key, value)| (key.clone(), value.to_string()))
                         .collect(),
@@ -110,20 +116,28 @@ impl Format {
         }
     }
 
-    pub(super) fn assets(&self) -> impl Iterator<Item = (&str, &str)> {
+    pub(super) fn assets(&self) -> BTreeMap<String, Arc<str>> {
         match self {
-            Self::Markdown { .. } => None,
-            Self::Portable { assets, .. } => Some(assets.iter()),
+            Self::Markdown { .. } => BTreeMap::new(),
+            Self::Portable { assets, .. } => assets.read().unwrap().clone(),
         }
-        .into_iter()
-        .flatten()
-        .map(|(key, data)| (key.as_str(), data.as_ref()))
     }
 
     pub(super) fn image(&self, target: &str) -> Option<Arc<str>> {
         match self {
-            Self::Portable { assets, .. } => assets.get(target).cloned(),
+            Self::Portable { assets, .. } => assets.read().unwrap().get(target).cloned(),
             _ => None,
         }
+    }
+
+    /// Keep `bytes` in the bundle as `assets/<name>` (original bytes, no
+    /// re-encoding); `None` for plain Markdown, which stores files beside it.
+    pub(super) fn add_asset(&self, name: &str, mime: &str, bytes: &[u8]) -> Option<String> {
+        let Self::Portable { assets, .. } = self else { return None };
+        use base64::Engine;
+        let key = format!("assets/{name}");
+        let data = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+        assets.write().unwrap().insert(key.clone(), data.into());
+        Some(key)
     }
 }

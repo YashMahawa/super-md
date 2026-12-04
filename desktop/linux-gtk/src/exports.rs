@@ -460,9 +460,9 @@ impl DocumentWindow {
         if self.file.equal(&gio::File::for_path(output)) || self.exporting.get() {
             return;
         }
-        let assets: std::collections::HashMap<_, _> = self
-            .format
-            .assets()
+        let bundle = self.format.assets();
+        let assets: std::collections::HashMap<_, _> = bundle
+            .iter()
             .filter_map(|(key, data)| data.split_once(',').map(|(_, base64)| (key, base64)))
             .collect();
         let input =

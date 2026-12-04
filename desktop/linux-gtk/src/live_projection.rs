@@ -723,7 +723,7 @@ impl Projection {
                         crate::appearance::Skin::media_look(true),
                     )),
                     LiveElement::Image { target, title, .. } => {
-                        Image::resolve(&self.file, &self.format, target).map(|source| {
+                        Image::resolve_titled(&self.file, &self.format, target, title).map(|source| {
                             make_media(
                                 source,
                                 if title.is_empty() {
@@ -759,7 +759,10 @@ impl Projection {
                                     title: tr("Mermaid diagram").into(),
                                 }}
                             };
-                            let (width, height) = if element.display() {
+                            let (width, height) = if matches!(media.source, Image::YouTube { .. }) {
+                                // A card keeps a video's usual size.
+                                (width.min(if element.display() { 560.0 } else { 260.0 }), 360.0)
+                            } else if element.display() {
                                 (width, 950.0)
                             } else {
                                 (width.min(260.0), 150.0)

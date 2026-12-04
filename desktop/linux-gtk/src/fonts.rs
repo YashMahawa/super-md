@@ -463,6 +463,14 @@ impl ReadingFont {
                 crate::spell::settings_changed();
             }));
         }
+        for (title, description, key, active) in [
+            (n_("Auto-pair brackets and quotes"), n_("Typing an opening bracket, quote, backtick or $ adds its partner; typing it over a selection wraps the selection."), "AutoPair", crate::editing::auto_pair()),
+            (n_("YouTube links as cards"), n_("A pasted YouTube link becomes a thumbnail card that opens the video. Thumbnails are fetched from YouTube when shown and cached on this computer."), "YouTubeCards", crate::editing::youtube_cards()),
+        ] {
+            assistance.append(&crate::settings::switch_row(tr(title), Some(tr(description)), active, move |on| {
+                crate::editing::set_flag(key, on);
+            }));
+        }
         writing.append(&assistance);
         writing.append(&crate::settings::note(tr(
             "Review LaTeX repairs (the bug button in the toolbar) lists every suggested fix in the open note before anything changes.",

@@ -1112,3 +1112,20 @@ button.choice-row:checked .choice-mark { opacity: 1; }
 .supermd-window *:focus-visible { outline-color: alpha(@smd_accent, .7); }
 button.choice-row:checked label.choice-title { color: @smd_text; }
 button.choice-row:checked label.choice-detail { color: @smd_secondary; }
+/* `/` insert and `[[` note menus at the caret. */
+popover.caret-popover { background: transparent; box-shadow: none; padding: 0; }
+popover.caret-popover > contents {
+  padding: 6px;
+  border-radius: 18px;
+  background: @smd_surface;
+  border: 1px solid @smd_line;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .32);
+  color: @smd_text;
+}
+list.caret-menu { background: transparent; }
+list.caret-menu > row { min-height: 38px; padding: 0 12px; border-radius: 12px; }
+list.caret-menu > row:hover { background: @smd_surface_high; }
+list.caret-menu > row:selected { background: @smd_primary_container; color: @smd_on_primary_container; }
+.caret-menu-row { font-size: 15px; font-weight: 500; }
+.caret-menu-detail, .caret-menu-empty { color: @smd_secondary; font-size: 13px; }
+.caret-menu-empty { padding: 10px 12px; }

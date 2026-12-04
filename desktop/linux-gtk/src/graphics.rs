@@ -111,7 +111,7 @@ impl GraphicsPreview {
                     Graphic::Svg(svg) => (Some(Image::Svg(svg.clone().into())), tr("SVG diagram"), String::new()),
                     Graphic::Mermaid(text) => (None, tr("Mermaid diagram"), text.clone()),
                     Graphic::Picture(target, alt) => (
-                        Image::resolve(&file, &format, target),
+                        Image::resolve_titled(&file, &format, target, alt),
                         if alt.is_empty() { tr("Image") } else { alt.as_str() },
                         String::new(),
                     ),
@@ -419,7 +419,7 @@ impl GraphicsPreview {
                     String::from(tr("Mermaid diagram")),
                 ),
                 Graphic::Picture(target, alt) => (
-                    Image::resolve(&self.file, &self.format, &target),
+                    Image::resolve_titled(&self.file, &self.format, &target, &alt),
                     if alt.is_empty() {
                         String::from(tr("Image"))
                     } else {
@@ -484,7 +484,7 @@ impl GraphicsPreview {
                         PictureTarget::Fresh(start, end, link) => {
                             processed_fresh = true;
                             if let Some((rendered, (source, look), title, elapsed)) = picture {
-                                let mut cap = f64::INFINITY;
+                                let mut cap = if matches!(source, Image::YouTube { .. }) { 560.0 } else { f64::INFINITY };
                                 let visual = match rendered {
                                     Rendered::Raster(texture) => FormulaTexture::picture(texture),
                                     Rendered::Vector(tree) => {
@@ -684,6 +684,10 @@ impl GraphicsPreview {
         let Some(paintable) = iter.paintable() else {
             return false;
         };
+        // A picture inside a link (a YouTube card) follows the link.
+        if crate::links::href_at(&iter).is_some() {
+            return false;
+        }
         let current = self.diagrams.borrow();
         let Some(picture) = current.get(&paintable) else {
             return false;

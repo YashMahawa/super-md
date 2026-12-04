@@ -134,6 +134,7 @@ fn popup(view: &gtk::TextView, target: &Target, x: f64, y: f64) {
     clipboard.append(Some(tr("Copy")), Some("clipboard.copy"));
     if editable {
         clipboard.append(Some(tr("Paste")), Some("clipboard.paste"));
+        clipboard.append(Some(tr("Paste as plain text")), Some("note.paste-plain"));
     }
     clipboard.append(Some(tr("Select all")), Some("selection.select-all"));
     menu.append_section(None, &clipboard);
@@ -144,6 +145,9 @@ fn popup(view: &gtk::TextView, target: &Target, x: f64, y: f64) {
         menu.append_section(None, &section);
     }
     let note = gio::Menu::new();
+    if editable {
+        note.append(Some(tr("Insert image or file…")), Some("note.insert-media"));
+    }
     note.append(Some(tr("Find in note")), Some("note.find"));
     if !editable {
         note.append(Some(tr("Edit in Live")), Some("note.mode-live"));

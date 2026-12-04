@@ -64,6 +64,11 @@ pub(super) fn resolve_note(source: &Path, workspace: &Path, relative: &str) -> O
     None
 }
 
+/// Every note in the workspace, for `[[` completion and name lookup.
+pub(super) fn note_index(root: &Path) -> Vec<PathBuf> {
+    crate::quick_switcher::walk(root)
+}
+
 pub(super) fn tag_range(
     buffer: &gtk::TextBuffer,
     from: &gtk::TextIter,
