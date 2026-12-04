@@ -74,18 +74,37 @@ pub(super) fn contrast(a: Rgb, b: Rgb) -> f64 {
 
 /// Move only lightness until `color` reaches `minimum` contrast on `backdrop`.
 fn readable(color: &str, backdrop: Rgb, minimum: f64) -> String {
+    let target = if contrast([0.0; 3], backdrop) > contrast([255.0; 3], backdrop) { 0.0 } else { 255.0 };
+    reach(color, [target; 3], backdrop, minimum)
+}
+
+/// Blend `color` towards `target` until it reaches `minimum` contrast.
+fn reach(color: &str, target: Rgb, backdrop: Rgb, minimum: f64) -> String {
     let Some(source) = rgb(color) else { return color.to_owned() };
     if contrast(source, backdrop) >= minimum {
         return color.to_owned();
     }
-    let target = if contrast([0.0; 3], backdrop) > contrast([255.0; 3], backdrop) { 0.0 } else { 255.0 };
     for step in 1..=40 {
-        let next = source.map(|value| value + (target - value) * f64::from(step) / 40.0);
+        let next = mix(source, target, f64::from(step) / 40.0);
         if contrast(next, backdrop) >= minimum {
             return hex(next);
         }
     }
-    hex([target; 3])
+    hex(target)
+}
+
+fn mix(a: Rgb, b: Rgb, amount: f64) -> Rgb {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * amount)
+}
+
+/// A card tone just off the page: lighter on light paper, a step towards
+/// the ink on dark paper (or on paper that is already white).
+fn raised(paper: Rgb, ink: Rgb) -> Rgb {
+    if luminance(paper) > 0.4 && luminance(paper) < 0.85 {
+        mix(paper, [255.0; 3], 0.5)
+    } else {
+        mix(paper, ink, if luminance(paper) > 0.4 { 0.05 } else { 0.12 })
+    }
 }
 
 fn multiply(a: Matrix, b: Matrix) -> Matrix {
@@ -201,7 +220,7 @@ fn path_geometry(d: &str) -> (Option<Vec<f64>>, Option<Vec<Vec<(f64, f64)>>>) {
         rings.push(ring);
     }
     let points = (straight && points.len() >= 6).then_some(points);
-    let outline = (closed && !straight && !rings.is_empty()).then_some(rings);
+    let outline = (closed && !rings.is_empty()).then_some(rings);
     (points, outline)
 }
 
@@ -271,7 +290,7 @@ impl simplecss::Element for Element<'_, '_> {
     }
 }
 
-const PAINT_KEYS: [&str; 4] = ["fill", "stroke", "stroke-width", "filter"];
+const PAINT_KEYS: [&str; 6] = ["fill", "stroke", "stroke-width", "filter", "fill-opacity", "opacity"];
 
 fn without_comments_and_keyframes(css: &str) -> Option<String> {
     let mut plain = String::with_capacity(css.len());
@@ -330,9 +349,15 @@ struct Paint {
     fill: String,
     stroke: String,
     bounds: Option<Bounds>,
+    /// Where it draws (lines and curved outlines too), for overlap tests.
+    extent: Option<Bounds>,
+    /// Its clip rectangle: a bar clipped to the axes is no label's backdrop.
+    clip: Option<Bounds>,
     label: bool,
     paper: bool,
     new_fill: String,
+    /// Fill opacity, group opacity included.
+    alpha: f64,
     x: f64,
     y: f64,
 }
@@ -354,7 +379,25 @@ impl Context<'_, '_> {
         self.cascade.get(&node.id()).and_then(|values| values.get(key)).cloned()
     }
 
-    fn visit(&mut self, node: roxmltree::Node, mut fill: String, mut stroke: String, matrix: Matrix, mut label: bool) {
+    fn opacity(&self, node: roxmltree::Node, key: &str) -> Option<f64> {
+        let value = self.value(node, key)?;
+        let value = value.trim();
+        let number = value.strip_suffix('%').map_or_else(|| value.parse().ok(), |v| v.parse::<f64>().ok().map(|v| v / 100.0))?;
+        Some(f64::clamp(number, 0.0, 1.0))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn visit(
+        &mut self,
+        node: roxmltree::Node,
+        mut fill: String,
+        mut stroke: String,
+        matrix: Matrix,
+        mut label: bool,
+        mut fill_opacity: f64,
+        mut opacity: f64,
+        mut clip: Option<Bounds>,
+    ) {
         let name = node.tag_name().name();
         if SKIPPED.contains(&name) {
             return;
@@ -366,6 +409,16 @@ impl Context<'_, '_> {
             stroke = own;
         }
         let matrix = multiply(matrix, transform(node.attribute("transform")));
+        fill_opacity = self.opacity(node, "fill-opacity").unwrap_or(fill_opacity);
+        let clipped = node
+            .attribute("clip-path")
+            .and_then(|url| url.trim().strip_prefix("url(#")?.strip_suffix(')'))
+            .and_then(|id| self.document.descendants().find(|n| n.tag_name().name() == "clipPath" && n.attribute("id") == Some(id)))
+            .and_then(|path| path.children().filter(roxmltree::Node::is_element).find_map(|shape| bounds(shape, matrix)));
+        if let Some(b) = clipped {
+            clip = Some(clip.map_or(b, |c| [c[0].max(b[0]), c[1].max(b[1]), c[2].min(b[2]), c[3].min(b[3])]));
+        }
+        opacity *= self.opacity(node, "opacity").unwrap_or(1.0);
         label = label
             || name == "text"
             || name == "tspan"
@@ -378,6 +431,7 @@ impl Context<'_, '_> {
                 && self.view_area > 0.0
                 && area >= self.view_area * 0.65
                 && color.is_some_and(|c| neutral(c) && (lowest(c) > 180.0 || self.has_drawing));
+            let closed_path = name == "path" && node.attribute("d").is_some_and(|d| d.trim_end().ends_with(['z', 'Z']));
             let mut new_fill = fill.clone();
             if let (Some(c), false) = (color, label) {
                 if is_paper {
@@ -388,29 +442,52 @@ impl Context<'_, '_> {
                     // A card tone close to the page (a dark-themed diagram's
                     // node on a dark page): a surface a step off the paper,
                     // never a solid ink slab behind dark-on-light labels.
-                    new_fill = hex([0, 1, 2].map(|i| self.paper[i] * 0.88 + self.ink[i] * 0.12));
+                    new_fill = hex(raised(self.paper, self.ink));
                 } else if neutral(c) {
                     new_fill = hex(if lowest(c) > 180.0 { self.paper } else { self.ink });
-                } else if shape.is_some() && lowest(c) > 215.0 && highest(c) - lowest(c) < 64.0 {
+                } else if (shape.is_some() || closed_path) && lowest(c) > 200.0 && highest(c) - lowest(c) < 64.0 {
                     let average = (c[0] + c[1] + c[2]) / 3.0;
                     new_fill = hex([0, 1, 2].map(|i| self.paper[i] + (c[i] - average) * 1.3));
                 } else if shape.is_some() && highest(c) < 180.0 && contrast(c, self.paper) < 1.6 {
                     new_fill = readable(&fill, self.paper, 3.0);
                 }
             }
-            if !label && shape.is_none() && name == "path" && color.is_some() {
-                let d = node.attribute("d").unwrap_or("");
-                if d.trim_end().ends_with(['z', 'Z']) {
-                    if let (_, Some(rings)) = path_geometry(d) {
-                        let rings = rings
-                            .into_iter()
-                            .map(|ring| ring.into_iter().map(|(x, y)| point(matrix, x, y)).collect())
+            // The filled area itself, not its bounding box: a diagonal band
+            // must not count as the backdrop of labels beside it.
+            if !label && color.is_some() && matches!(name, "path" | "polygon") {
+                let rings = if name == "polygon" {
+                    bounds(node, IDENTITY).and_then(|_| {
+                        let values: Vec<f64> = node
+                            .attribute("points")?
+                            .split(|c: char| c.is_whitespace() || c == ',')
+                            .filter_map(|part| part.parse().ok())
                             .collect();
-                        let even_odd = self.value(node, "fill-rule").as_deref() == Some("evenodd");
-                        self.outlines.insert(node.id(), Outline { rings, even_odd });
-                    }
+                        Some(vec![values.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect::<Vec<_>>()])
+                    })
+                } else {
+                    let d = node.attribute("d").unwrap_or("");
+                    d.trim_end().ends_with(['z', 'Z']).then(|| path_geometry(d).1).flatten()
+                };
+                if let Some(rings) = rings {
+                    let rings = rings
+                        .into_iter()
+                        .map(|ring| ring.into_iter().map(|(x, y)| point(matrix, x, y)).collect())
+                        .collect();
+                    let even_odd = self.value(node, "fill-rule").as_deref() == Some("evenodd");
+                    self.outlines.insert(node.id(), Outline { rings, even_odd });
                 }
             }
+            let extent = shape.or_else(|| {
+                let ring = self.outlines.get(&node.id()).map(|o| o.rings.concat());
+                let line = (name == "line").then(|| {
+                    let (a, b) = (point(matrix, number(node, "x1"), number(node, "y1")), point(matrix, number(node, "x2"), number(node, "y2")));
+                    vec![a, b]
+                });
+                let points = ring.or(line).filter(|points| !points.is_empty())?;
+                Some(points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, &(x, y)| {
+                    [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+                }))
+            });
             let (x, y) = match shape {
                 Some(b) => ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0),
                 None => point(matrix, number(node, "x"), number(node, "y")),
@@ -421,15 +498,18 @@ impl Context<'_, '_> {
                 fill: fill.clone(),
                 stroke: stroke.clone(),
                 bounds: shape,
+                extent: extent.map(|e| clip.map_or(e, |c| [e[0].max(c[0]), e[1].max(c[1]), e[2].min(c[2]), e[3].min(c[3])])),
+                clip,
                 label,
                 paper: is_paper,
                 new_fill,
+                alpha: fill_opacity * opacity,
                 x,
                 y,
             });
         }
         for child in node.children().filter(roxmltree::Node::is_element) {
-            self.visit(child, fill.clone(), stroke.clone(), matrix, label);
+            self.visit(child, fill.clone(), stroke.clone(), matrix, label, fill_opacity, opacity, clip);
         }
     }
 }
@@ -437,6 +517,29 @@ impl Context<'_, '_> {
 /// Recolour a validated SVG for the theme. `None` keeps the source as is
 /// (too large, unsupported stylesheet, or not SVG).
 pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool) -> Option<String> {
+    adapt_report(source, paper, ink, monochrome).map(|(svg, _)| svg)
+}
+
+/// A themed text or line colour against the backdrop it sits on.
+#[derive(Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct Check {
+    pub(super) what: &'static str,
+    pub(super) color: String,
+    pub(super) background: String,
+    pub(super) contrast: f64,
+    pub(super) minimum: f64,
+}
+
+impl Check {
+    fn new(what: &'static str, color: &str, background: Rgb, minimum: f64) -> Self {
+        let contrast = rgb(color).map_or(21.0, |c| contrast(c, background));
+        Self { what, color: color.to_owned(), background: hex(background), contrast, minimum }
+    }
+}
+
+/// `adapt`, plus the contrast each text and line ended up with.
+pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool) -> Option<(String, Vec<Check>)> {
     if source.len() > 1_000_000 {
         return None;
     }
@@ -464,7 +567,7 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
     let mut cascade: HashMap<roxmltree::NodeId, HashMap<&'static str, String>> = HashMap::new();
     for &node in &nodes {
         let mut values: HashMap<&'static str, String> = HashMap::new();
-        for key in ["fill", "stroke", "stroke-width", "filter", "fill-rule"] {
+        for key in ["fill", "stroke", "stroke-width", "filter", "fill-rule", "fill-opacity", "opacity"] {
             if let Some(value) = node.attribute(key) {
                 values.insert(key, value.trim().to_owned());
             }
@@ -490,7 +593,7 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
             }
         }
         for (key, value) in inline_style(node) {
-            if let Some(&key) = ["fill", "stroke", "stroke-width", "filter", "fill-rule"].iter().find(|&&k| k == key) {
+            if let Some(&key) = ["fill", "stroke", "stroke-width", "filter", "fill-rule", "fill-opacity", "opacity"].iter().find(|&&k| k == key) {
                 if chosen.get(key).is_some_and(|&(_, important)| important) {
                     continue;
                 }
@@ -526,7 +629,7 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
         has_drawing,
         document: &document,
     };
-    context.visit(root, "#000000".into(), "none".into(), IDENTITY, false);
+    context.visit(root, "#000000".into(), "none".into(), IDENTITY, false, 1.0, 1.0, None);
     let (paper, ink) = (context.paper, context.ink);
     let mut edits: HashMap<roxmltree::NodeId, Vec<(&'static str, String)>> = HashMap::new();
     // Keep pie slices and similar categories apart in monochrome.
@@ -554,32 +657,40 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
             (p.bounds.is_some() || context.outlines.contains_key(&p.node)) && rgb(&p.fill).is_some()
         })
         .collect();
-    let contains = |p: &Paint, x: f64, y: f64| match p.bounds {
-        Some(b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3],
-        None => context.outlines.get(&p.node).is_some_and(|outline| outline.contains(x, y)),
+    let inside = |b: Bounds, x: f64, y: f64| x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+    let contains = |p: &Paint, x: f64, y: f64| {
+        p.clip.is_none_or(|c| inside(c, x, y))
+            && match context.outlines.get(&p.node) {
+                Some(outline) => outline.contains(x, y),
+                None => p.bounds.is_some_and(|b| inside(b, x, y)),
+            }
     };
+    let card_tone = hex(raised(paper, ink));
+    // What each painted fill finally became, for the labels drawn on it.
+    let mut painted: HashMap<usize, Rgb> = HashMap::new();
+    let mut report = Vec::new();
     for paint in &context.paints {
         let node = context.document.get_node(paint.node).unwrap();
         let mut set: Vec<(&'static str, String)> = Vec::new();
         if context.value(node, "filter").is_some_and(|f| f.contains("drop-shadow(")) {
             set.push(("filter", "none".into()));
         }
-        let local = if paint.bounds.is_some() || paint.label {
-            shapes
-                .iter()
-                .rev()
-                .map(|&i| &context.paints[i])
-                .find(|p| p.index < paint.index && contains(p, paint.x, paint.y))
-        } else {
-            None
-        };
-        let background = local.and_then(|p| rgb(&p.new_fill)).unwrap_or(paper);
+        let local = shapes
+            .iter()
+            .rev()
+            .map(|&i| &context.paints[i])
+            .find(|p| p.index < paint.index && painted.contains_key(&p.index) && contains(p, paint.x, paint.y));
+        // A translucent fill (Matplotlib's shaded bands) tints the paper.
+        let background = local
+            .and_then(|p| painted.get(&p.index).map(|&c| mix(paper, c, p.alpha)))
+            .unwrap_or(paper);
         if let Some(c) = rgb(&paint.fill) {
             let intended = if paint.label {
                 if monochrome || neutral(c) { hex(ink) } else { paint.fill.clone() }
             } else {
                 paint.new_fill.clone()
             };
+            let closed = paint.bounds.is_some() || context.outlines.contains_key(&paint.node);
             // A light neutral panel (Matplotlib's axes face) deliberately
             // becomes paper, as in the Qt reader; only other faint shapes
             // are lifted off their backdrop.
@@ -587,25 +698,46 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
                 && paint.bounds.is_some()
                 && !paint.paper
                 && intended != hex(paper)
+                && rgb(&intended) == Some(c)
                 && paint.stroke == "none"
                 && rgb(&intended).is_some_and(|i| contrast(i, background) < 1.6);
-            // A paper-coloured card (the SVG's own background, or a panel
-            // with a border) is just backdrop: leave it clear, so the note's
-            // own surface (translucent windows included) shows through
-            // rather than a slightly different shaded box.
-            let card = !paint.label
-                && (paint.paper || intended == hex(paper))
-                && paint.bounds.is_some()
-                && (covers_view(paint, context.view_area) || paint.stroke != "none");
-            let fill = if card {
+            let paperish = !paint.label && closed && (paint.paper || intended == hex(paper));
+            // Whether a paper-coloured panel hides anything drawn before it.
+            let hides = || {
+                let Some(b) = paint.extent else { return true };
+                context.paints[..paint.index].iter().any(|p| {
+                    let visible = painted.contains_key(&p.index) || (!p.label && rgb(&p.stroke).is_some()) || p.label;
+                    let overlaps = match p.extent {
+                        Some(e) => e[0] < b[2] && e[2] > b[0] && e[1] < b[3] && e[3] > b[1],
+                        None => p.label && p.x > b[0] && p.x < b[2] && p.y > b[1] && p.y < b[3],
+                    };
+                    visible && overlaps
+                })
+            };
+            let fill = if paperish && (paint.paper || covers_view(paint, context.view_area) || (paint.stroke == "none" && !hides())) {
+                // The picture's own background or a borderless panel is just
+                // backdrop: leave it clear, so the note's own surface
+                // (translucent windows included) shows through rather than
+                // a slightly different shaded slab.
                 "none".to_owned()
+            } else if paperish && paint.stroke != "none" {
+                // A node or box with an outline: a card tone just off the page.
+                card_tone.clone()
             } else if paint.label {
-                readable(&intended, background, 7.0)
+                let minimum = if neutral(c) { 7.0 } else { 4.5 };
+                let fill = readable(&intended, background, minimum);
+                report.push(Check::new("text", &fill, background, 4.5));
+                fill
             } else if faint {
                 readable(&intended, background, 1.6)
             } else {
                 intended
             };
+            if !paint.label {
+                if let Some(color) = rgb(&fill) {
+                    painted.insert(paint.index, color);
+                }
+            }
             set.push(("fill", fill));
         }
         if let Some(edge) = rgb(&paint.stroke) {
@@ -614,8 +746,8 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
                 .and_then(|w| w.trim_end_matches("px").trim().parse().ok())
                 .unwrap_or(1.0);
             let halo = neutral(edge) && lowest(edge) > 230.0 && width >= 4.0;
-            // Pale grey-blue card borders (#e2e8f0, #cbd5e1) are quiet
-            // dividers on white; keep them quiet instead of bright lines.
+            // Pale grey-blue card borders and dividers (#e2e8f0, #cbd5e1)
+            // stay quiet next to the drawing, but never fade out.
             let pale = !paint.label
                 && lowest(edge) >= 180.0
                 && highest(edge) - lowest(edge) <= 40.0;
@@ -625,10 +757,16 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
                 // The reader frames the picture; a second outer box is noise.
                 "none".to_owned()
             } else if pale {
-                hex([0, 1, 2].map(|i| paper[i] * 0.84 + ink[i] * 0.16))
+                let stroke = reach(&hex(mix(paper, ink, 0.16)), ink, background, 2.2);
+                report.push(Check::new("divider", &stroke, background, 2.2));
+                stroke
             } else {
                 let intended = if monochrome || neutral(edge) { hex(ink) } else { paint.stroke.clone() };
-                readable(&intended, background, 3.0)
+                let stroke = readable(&intended, background, 3.0);
+                if !paint.label {
+                    report.push(Check::new("stroke", &stroke, background, 3.0));
+                }
+                stroke
             };
             set.push(("stroke", stroke));
         }
@@ -654,7 +792,7 @@ pub(super) fn adapt(source: &str, paper: [u8; 3], ink: [u8; 3], monochrome: bool
         }
     }
     edits.entry(root.id()).or_default().push(("color", hex(ink)));
-    Some(rewrite(source, &document, edits))
+    Some((rewrite(source, &document, edits), report))
 }
 
 /// Whether a shape is the picture's own background (most of the view).
@@ -732,13 +870,66 @@ mod tests {
         std::fs::write(std::env::var("SMD_SVG_OUT").unwrap(), out).unwrap();
     }
 
+    /// Real figures from the user's notes (Matplotlib plots with clipped
+    /// bars and translucent bands, a node diagram, and a hand-written SVG
+    /// with pale dividers): after theming, every text and line keeps a
+    /// legible contrast on the backdrop it actually sits on, in light,
+    /// dark and tinted themes.
+    #[test]
+    fn real_figures_stay_legible_in_every_theme() {
+        let figures = [
+            ("xor", include_str!("testdata/xor-hidden.svg")),
+            ("neuron", include_str!("testdata/neuron.svg")),
+            ("bars", include_str!("testdata/ensemble-var.svg")),
+            ("units", include_str!("testdata/ece-units.svg")),
+        ];
+        // (paper, ink) as the reader passes them: blue light/dark, the
+        // default cream, and amber light.
+        let themes = [
+            ([0xd4, 0xe0, 0xfb], [0x3f, 0x5f, 0x90]),
+            ([0x11, 0x13, 0x18], [0xa8, 0xc8, 0xff]),
+            ([0xfd, 0xf7, 0xee], [0x65, 0x44, 0x83]),
+            ([0xfb, 0xdb, 0xb5], [0x6b, 0x47, 0x1a]),
+            ([0x17, 0x12, 0x0e], [0xf4, 0xe8, 0xdb]),
+        ];
+        for (name, svg) in figures {
+            for (paper, ink) in themes {
+                let (out, report) = adapt_report(svg, paper, ink, false).unwrap();
+                assert!(roxmltree::Document::parse_with_options(&out, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).is_ok());
+                assert!(report.iter().any(|check| check.what == "text"), "{name}: no labels checked");
+                let page = paper.map(f64::from);
+                for check in &report {
+                    assert!(check.contrast >= check.minimum, "{name} on {paper:?}: {check:?}");
+                    // Labels on the page or a pale tint must read against
+                    // the page itself (no inverted, near-paper text).
+                    let backdrop = rgb(&check.background).unwrap();
+                    if check.what == "text" && contrast(backdrop, page) < 1.5 {
+                        let color = rgb(&check.color).unwrap();
+                        assert!(contrast(color, page) >= 4.5, "{name} on {paper:?}: {check:?}");
+                    }
+                }
+                // No cream or white slab survives on a tinted page.
+                for slab in ["#fbfaf6", "#ffffff"] {
+                    assert!(!out.contains(&format!("fill:{slab} !important")) || paper == [0xfd, 0xf7, 0xee], "{name} on {paper:?} kept {slab}");
+                }
+            }
+        }
+        // The XOR band is a translucent tint, so its neighbours keep dark
+        // ink in a light theme instead of being lifted to white.
+        let (_, report) = adapt_report(figures[0].1, [0xd4, 0xe0, 0xfb], [0x3f, 0x5f, 0x90], false).unwrap();
+        assert!(report.iter().filter(|c| c.what == "text").all(|c| luminance(rgb(&c.color).unwrap()) < 0.3), "{report:?}");
+    }
+
     #[test]
     fn card_borders_stay_quiet_and_backdrops_clear() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect x="2" y="2" width="96" height="46" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/><rect x="6" y="6" width="40" height="38" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/><text x="10" y="20" fill="#0F172A">Label</text></svg>"##;
         let out = adapt(svg, [23, 18, 14], [244, 232, 219], false).unwrap();
         let rects: Vec<&str> = out.split("<rect").skip(1).collect();
         assert!(rects[0].contains("fill:none") && rects[0].contains("stroke:none"), "{out}");
-        assert!(rects[1].contains("fill:none"), "{out}");
+        // The inner panel keeps its outline, so it becomes a card tone just
+        // off the page rather than a white slab.
+        let fill = rects[1].split("fill:").nth(1).unwrap().split(' ').next().unwrap();
+        assert!(contrast(rgb(fill).unwrap(), [23.0, 18.0, 14.0]) < 1.5, "panel fill became {fill}");
         let stroke = rects[1].split("stroke:").nth(1).unwrap().split(' ').next().unwrap();
         assert!(luminance(rgb(stroke).unwrap()) < 0.15, "panel border became {stroke}");
     }

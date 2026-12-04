@@ -239,17 +239,14 @@ impl Skin {
                 };
             };
             let value = skin.value.borrow();
-            let scheme = Self::scheme(&value);
-            let variant = Self::variant(&value, scheme);
-            let color = |role: &str, fallback| {
-                variant["colors"][role]
-                    .as_str()
-                    .and_then(parse_rgb)
-                    .unwrap_or(fallback)
+            let dark = Self::scheme(&value) != "light";
+            // The colours GTK actually paints (accent presets and the
+            // desktop palette included), so a figure's paper is the page.
+            let color = |role: &str| {
+                let rgba = Self::role(role);
+                [rgba.red(), rgba.green(), rgba.blue()].map(|c| (c * 255.0).round() as u8)
             };
-            let dark = scheme != "light";
-            let paper = color("surface", if dark { [23, 18, 14] } else { [253, 247, 238] });
-            let accent = color("primary", if dark { [198, 168, 237] } else { [101, 68, 131] });
+            let (paper, accent) = (color("surface"), color("primary"));
             Look {
                 mode: MediaMode::read(
                     value[if vector { "diagrams" } else { "images" }]
@@ -687,17 +684,6 @@ fn is_hex(color: &str) -> bool {
     color
         .strip_prefix('#')
         .is_some_and(|rgb| rgb.len() == 6 && rgb.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
-fn parse_rgb(color: &str) -> Option<[u8; 3]> {
-    if !is_hex(color) {
-        return None;
-    }
-    Some([
-        u8::from_str_radix(&color[1..3], 16).ok()?,
-        u8::from_str_radix(&color[3..5], 16).ok()?,
-        u8::from_str_radix(&color[5..7], 16).ok()?,
-    ])
 }
 
 fn artwork_style(theme: &Value, art: &Value, surface: &str) -> Option<String> {
