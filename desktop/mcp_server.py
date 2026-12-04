@@ -385,7 +385,16 @@ def build_mcp_server(roots: list[str], live_client=None):
                         repair_indices: list[int] | None = None, job_id: str | None = None,
                         device_id: str | None = None, diagram_id: str | None = None,
                         offset: int = 0, limit: int | None = None) -> dict[str, Any]:
-        """Create/open/save/export notes, read context/diagrams, review fixes, or poll."""
+        """Create/open/save/export notes, read context/diagrams, review fixes, list links, or poll.
+
+        action="links" (path, offset, limit): the note's [[wikilinks]] (#heading,
+        #^block, |alias) and relative note links, each with the workspace note it
+        resolves to, or null (the editor creates a missing [[Note]] beside the
+        linking note when it is clicked)."""
+        if action == "links":
+            if path is None or live_id(path) is not None:
+                raise AgentDocumentError("links requires the path of a note on disk")
+            return store.links(path, offset=offset, limit=50 if limit is None else limit)
         if action == "create":
             if path is None or content is None:
                 raise AgentDocumentError("create requires path and content")
@@ -689,7 +698,12 @@ def build_mcp_server(roots: list[str], live_client=None):
     @server.tool()
     def document_attach_asset(path: str, asset_path: str, expected_revision: str,
                               name: str | None = None) -> dict[str, Any]:
-        """Embed one bounded image file in a portable SMD note."""
+        """Attach an image file (PNG, JPEG, SVG, GIF incl. animated, WebP, AVIF) to a note.
+
+        .smd: embedded in the bundle as assets/<name>. .md: copied into the
+        assets/ folder beside the note. Either way the result's `markdown`
+        (e.g. ![Name](assets/name.gif)) is the reference to insert with
+        document_patch; the note text itself is not changed here."""
         tab_id = live_id(path)
         if tab_id is not None:
             asset_path = resolve_live_asset_path(asset_path)

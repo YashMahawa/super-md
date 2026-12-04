@@ -1103,7 +1103,6 @@ class AgentDocumentsTest(unittest.TestCase):
                 lambda: self.store.attach_asset("atomic-safe.smd", str(outside), expected_revision=rev),
                 lambda: self.store.attach_asset("atomic-safe.smd", "chart.svg", expected_revision=rev),
                 lambda: self.store.attach_asset("atomic-safe.smd", "new.png", expected_revision=rev, name="../escape.png"),
-                lambda: self.store.attach_asset("plain.md", "new.png", expected_revision=plain_rev),
                 lambda: self.store.replace_asset("atomic-safe.smd", chart_id, str(outside), expected_revision=rev),
                 lambda: self.store.replace_asset("atomic-safe.smd", "", "chart_v2.svg", expected_revision=rev),
                 lambda: self.store.replace_asset("atomic-safe.smd", "assets/missing.svg", "chart_v2.svg", expected_revision=rev),
@@ -1508,6 +1507,68 @@ class AgentDocumentsTest(unittest.TestCase):
         with self.assertRaises(AgentDocumentError) as ctx:
             self.store.patch("validation-order.md", expected_revision=stale_revision, operations=[])
         self.assertNotIsInstance(ctx.exception, RevisionConflict)
+
+    @staticmethod
+    def _animated_gif() -> bytes:
+        gif = bytearray(b"GIF89a\x02\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff")
+        gif += b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+        for _ in range(2):
+            gif += bytes([0x21, 0xF9, 4, 0, 10, 0, 0, 0, 0x2C, 0, 0, 0, 0, 2, 0, 1, 0, 0, 2, 2, 0x44, 1, 0])
+        return bytes(gif + b";")
+
+    def test_animated_gif_attaches_byte_for_byte_to_smd_and_beside_markdown(self):
+        gif = self._animated_gif()
+        (self.root / "Loop Demo.gif").write_bytes(gif)
+        self.store.create("bundle.smd", "# GIF\n")
+        revision = self.store.inspect("bundle.smd")["revision"]
+        attached = self.store.attach_asset("bundle.smd", "Loop Demo.gif", expected_revision=revision)
+        name = attached["asset"]["name"]
+        self.assertRegex(name, r"^assets/Loop-Demo-[0-9a-f]{8}\.gif$")
+        self.assertEqual(attached["frames"], 2)
+        self.assertTrue(attached["animated"])
+        self.assertEqual(attached["markdown"], f"![Loop Demo]({name})")
+        read = self.store.read_asset("bundle.smd", name, expected_revision=attached["revision"])
+        self.assertEqual(read["data"], gif)
+        self.assertEqual(read["mime_type"], "image/gif")
+
+        self.store.create("plain.md", "# Plain\n")
+        revision = self.store.inspect("plain.md")["revision"]
+        beside = self.store.attach_asset("plain.md", "Loop Demo.gif", expected_revision=revision, name="loop.gif")
+        self.assertEqual(beside["link"], "assets/loop.gif")
+        self.assertEqual(beside["markdown"], "![loop](assets/loop.gif)")
+        self.assertEqual(beside["revision"], revision, "the note text is unchanged")
+        self.assertEqual((self.root / "assets" / "loop.gif").read_bytes(), gif)
+        with self.assertRaisesRegex(AgentDocumentError, "already exists"):
+            self.store.attach_asset("plain.md", "Loop Demo.gif", expected_revision=revision, name="loop.gif")
+
+    def test_attach_rejects_images_whose_bytes_do_not_match_the_extension(self):
+        (self.root / "fake.gif").write_bytes(b"\x89PNG\r\n\x1a\nnot a gif")
+        self.store.create("bundle.smd", "# GIF\n")
+        revision = self.store.inspect("bundle.smd")["revision"]
+        with self.assertRaisesRegex(AgentDocumentError, "do not match"):
+            self.store.attach_asset("bundle.smd", "fake.gif", expected_revision=revision)
+
+    def test_links_lists_wikilinks_and_note_links_with_their_resolution(self):
+        (self.root / "week 2").mkdir()
+        (self.root / "week 2" / "Heap Sort.md").write_text("# Heap Sort\n", encoding="utf-8")
+        (self.root / "Graphs.smd").write_text("# Graphs\n", encoding="utf-8")
+        source = ("See [[heap sort#Build heap|building]], [[Graphs#^def-1]] and [[Missing note]].\n"
+                  "Also [the graph note](Graphs.smd#Paths), [site](https://example.com) and ![[Embed]].\n"
+                  "```\n[[Not a link]]\n```\n")
+        self.store.create("index.md", source)
+        result = self.store.links("index.md")
+        self.assertEqual(result["total"], 4)
+        heap, graphs, missing, markdown = result["links"]
+        self.assertEqual((heap["kind"], heap["target"], heap["heading"], heap["alias"]),
+                         ("wikilink", "heap sort", "Build heap", "building"))
+        self.assertEqual(heap["resolved"], str(Path("week 2") / "Heap Sort.md"))
+        self.assertEqual((graphs["block"], graphs["resolved"]), ("def-1", "Graphs.smd"))
+        self.assertIsNone(missing["resolved"])
+        self.assertEqual((markdown["kind"], markdown["target"], markdown["heading"], markdown["resolved"]),
+                         ("markdown", "Graphs.smd", "Paths", "Graphs.smd"))
+        page = self.store.links("index.md", offset=1, limit=2)
+        self.assertEqual([link["target"] for link in page["links"]], ["Graphs", "Missing note"])
+        self.assertEqual(page["next_offset"], 3)
 
 
 if __name__ == "__main__":

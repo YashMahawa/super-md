@@ -48,6 +48,11 @@ except ImportError:
         search_source,
     )
 
+try:
+    from .core.workspace_links import WorkspaceLinkError, resolve_workspace_link
+except ImportError:
+    from core.workspace_links import WorkspaceLinkError, resolve_workspace_link
+
 MAX_ASSET_BYTES = documents.MAX_IMAGE
 MAX_ENVELOPE_CACHE_BYTES = 128 * 1024 * 1024
 _LOCK_GUARD = threading.Lock()
@@ -649,6 +654,8 @@ class DocumentStore:
         mime = documents.MIMES.get(ext)
         if mime is None:
             raise AgentDocumentError("Asset type must be PNG, JPEG, SVG, GIF, WebP, or AVIF")
+        if mime != "image/svg+xml" and sniff_image(raw_asset) != mime:
+            raise AgentDocumentError("Asset contents do not match its extension; convert or rename the image first")
         filename = name or asset_path.name
         asset_sha = digest_bytes(raw_asset)
         if name is None and not documents.is_valid_asset_filename(filename):
@@ -665,14 +672,21 @@ class DocumentStore:
         elif documents.MIMES.get(named_ext) != mime:
             raise AgentDocumentError("Asset name extension must match the image type")
         asset_key = "assets/" + filename
+        with _path_lock(path):
+            entry = self._load_entry(path)
+            if entry.revision != expected_revision:
+                raise RevisionConflict("Document changed since it was read; inspect it again before editing")
+            if not entry.portable:
+                # Markdown notes keep images in an `assets` folder beside the
+                # note, as the editors do; the note text is unchanged.
+                return self._attach_beside(path, filename, mime, raw_asset, asset_sha, expected_revision,
+                                           alt=Path(name or asset_path.name).stem)
         data_url = f"data:{mime};base64," + documents.encode_base64_chunked(raw_asset)
         documents._cache_validated_asset(data_url, mime, len(raw_asset))
         with _path_lock(path):
             entry = self._load_entry(path)
             if entry.revision != expected_revision:
                 raise RevisionConflict("Document changed since it was read; inspect it again before editing")
-            if not entry.portable:
-                raise AgentDocumentError("Attach is for portable .smd notes; create/copy as .smd to keep assets self-contained")
             if asset_key in entry.assets:
                 raise AgentDocumentError(f"An asset named {asset_key} already exists; choose another name")
             updated = dict(entry.assets)
@@ -684,7 +698,49 @@ class DocumentStore:
                 decoded_asset=(asset_key, (mime, raw_asset, asset_sha)),
             )
         return {"path": self.display_path(path), "asset": _asset_record(asset_key, mime, len(raw_asset), asset_sha),
-                "previous_revision": expected_revision, "revision": new_revision, "saved": True}
+                "previous_revision": expected_revision, "revision": new_revision, "saved": True,
+                "link": asset_key, "markdown": _image_markdown(Path(name or asset_path.name).stem, asset_key),
+                **_gif_info(mime, raw_asset)}
+
+    def _attach_beside(self, path: Path, filename: str, mime: str, raw_asset: bytes, asset_sha: str,
+                       revision: str, *, alt: str) -> dict:
+        folder = path.parent / "assets"
+        if folder.exists() and (folder.is_symlink() or not folder.is_dir()):
+            raise AgentDocumentError("The note's assets path is not a plain folder")
+        folder.mkdir(exist_ok=True)
+        target = self.resolve(folder / filename, must_exist=False)
+        try:
+            _create_once(target, raw_asset)
+        except FileExistsError as exc:
+            raise AgentDocumentError(f"An asset named assets/{filename} already exists; choose another name") from exc
+        link = "assets/" + filename
+        return {"path": self.display_path(path), "asset": _asset_record(link, mime, len(raw_asset), asset_sha),
+                "file": self.display_path(target), "previous_revision": revision, "revision": revision,
+                "saved": True, "link": link, "markdown": _image_markdown(alt, link),
+                **_gif_info(mime, raw_asset)}
+
+    def links(self, path_value: str, *, offset: int = 0, limit: int = 50) -> dict:
+        """The note's links to other notes ([[wikilinks]] and relative
+        Markdown links) with where each resolves inside the roots."""
+        if offset < 0 or not 1 <= limit <= 200:
+            raise AgentDocumentError("links offset must be nonnegative and limit must be 1–200")
+        path = self.resolve(path_value)
+        entry = self._load_entry(path)
+        found = note_links(entry.text)
+        root = next((r for r in self.roots if r == path or r in path.parents), path.parent)
+        page = []
+        for link in found[offset:offset + limit]:
+            record = dict(link)
+            try:
+                target = resolve_workspace_link(link["target"], wikilink=link["kind"] == "wikilink",
+                                                note_path=path, workspace_folder=root)
+                record["resolved"] = self.display_path(Path(target))
+            except (WorkspaceLinkError, OSError, ValueError):
+                record["resolved"] = None
+            page.append(record)
+        next_offset = offset + limit if offset + limit < len(found) else None
+        return {"path": self.display_path(path), "revision": entry.revision, "links": page,
+                "total": len(found), "next_offset": next_offset}
 
     def replace_asset(self, path_value: str, asset_id: str, asset_path_value: str, *,
                       expected_revision: str) -> dict:
@@ -767,6 +823,109 @@ class DocumentStore:
             except ValueError:
                 pass
         return str(path)
+
+
+_WIKILINK = re.compile(r"(!?)\[\[([^\[\]\n|#^]*)((?:#\^?[^\[\]\n|]*)?)(?:\|([^\[\]\n]*))?\]\]")
+_MD_LINK = re.compile(r"(?<!!)\[([^\[\]\n]*)\]\(<?([^()<>\s]+|[^()<>\n]+?)>?\)")
+_CODE = re.compile(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$|`[^`\n]+`")
+
+
+def note_links(text: str) -> list[dict]:
+    """[[Wikilinks]] (with #heading, #^block and |alias) and relative
+    Markdown links to notes, in order, outside code."""
+    code = [match.span() for match in _CODE.finditer(text)]
+
+    def in_code(at: int) -> bool:
+        return any(start <= at < end for start, end in code)
+
+    links: list[tuple[int, dict]] = []
+    for match in _WIKILINK.finditer(text):
+        if in_code(match.start()) or match.group(1):
+            continue
+        target, fragment, alias = match.group(2).strip(), match.group(3), match.group(4)
+        record = {"kind": "wikilink", "target": target, "source": match.group(0), "offset": match.start()}
+        if fragment.startswith("#^"):
+            record["block"] = fragment[2:]
+        elif fragment.startswith("#"):
+            record["heading"] = fragment[1:]
+        if alias:
+            record["alias"] = alias
+        if target:
+            links.append((match.start(), record))
+    for match in _MD_LINK.finditer(text):
+        destination = match.group(2).strip()
+        if in_code(match.start()) or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", destination) or destination.startswith("#"):
+            continue
+        target, _, fragment = destination.partition("#")
+        if Path(target).suffix.lower() not in (".md", ".smd", ".fmd", ".markdown", ".txt"):
+            continue
+        record = {"kind": "markdown", "target": target, "source": match.group(0), "offset": match.start()}
+        if fragment:
+            record["heading"] = fragment
+        links.append((match.start(), record))
+    return [record for _, record in sorted(links, key=lambda pair: pair[0])]
+
+
+def sniff_image(data: bytes) -> str | None:
+    """The raster type the bytes declare (magic numbers); None otherwise."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in (b"avif", b"avis"):
+        return "image/avif"
+    return None
+
+
+def gif_frames(data: bytes) -> int | None:
+    """Frames in a GIF from its block structure (no pixel decoding)."""
+    if not data.startswith((b"GIF87a", b"GIF89a")) or len(data) < 13:
+        return None
+
+    def table(flags: int) -> int:
+        return 3 << ((flags & 7) + 1) if flags & 0x80 else 0
+
+    def skip_sub_blocks(at: int) -> int:
+        while True:
+            if at >= len(data):
+                raise IndexError
+            size = data[at]
+            at += 1 + size
+            if size == 0:
+                return at
+
+    at, frames = 13 + table(data[10]), 0
+    try:
+        while True:
+            block = data[at]
+            if block == 0x21:
+                at = skip_sub_blocks(at + 2)
+            elif block == 0x2C:
+                at = skip_sub_blocks(at + 10 + table(data[at + 9]) + 1)
+                frames += 1
+            elif block == 0x3B:
+                return frames or None
+            else:
+                return None
+    except IndexError:
+        return None
+
+
+def _gif_info(mime: str, data: bytes) -> dict:
+    if mime != "image/gif":
+        return {}
+    frames = gif_frames(data)
+    return {"frames": frames, "animated": bool(frames and frames > 1)}
+
+
+def _image_markdown(stem: str, link: str) -> str:
+    alt = re.sub(r"[-_]+", " ", stem).strip() or "Image"
+    alt = alt.replace("[", "(").replace("]", ")")
+    return f"![{alt}]({link})"
 
 
 def _asset_record(

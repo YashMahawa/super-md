@@ -149,7 +149,13 @@ Local MCP: `document_assets(path)` lists stable asset IDs and names without
 binary payloads. `action="extract"` with `asset_name` and `expected_revision`
 returns original bytes as MCP image content, including SVG. Use diagram-source
 reads for fenced SVG text. `document_attach_asset(path, asset_path,
-expected_revision, name)` attaches a local image from an allowed root;
+expected_revision, name)` attaches a local PNG, JPEG, SVG, GIF (animated
+GIFs keep every frame, byte for byte), WebP or AVIF from an allowed root. A
+portable `.smd` embeds it as `assets/NAME`; a Markdown note gets a copy in the
+`assets/` folder beside it (create-only; the note text and revision are
+unchanged). The bytes must match the extension. The result's `markdown`
+(for example `![Loop demo](assets/loop-demo.gif)`) is the exact reference to
+insert, and GIFs also report `frames`/`animated`.
 `document_assets(action="replace", asset_id, asset_path, expected_revision,
 path)` replaces an existing image without changing its reference.
 
@@ -162,11 +168,29 @@ base64 `body`, and current revision. Inline assets are limited to 1 MiB;
 larger originals can still be inspected as rendered diagram PNGs. The relay
 does not fetch URLs or read the agent's filesystem.
 
-Attaching an asset requires a saved portable `.smd`. Attachment returns its
-asset name but does not insert a Markdown image automatically: add
-`![descriptive alt](assets/returned-name.svg)` at the intended paragraph with
-a revision-checked patch. For plain Markdown, insert a fenced SVG/Mermaid block
-or a permitted ordinary image reference instead.
+Attaching to a live tab requires a saved portable `.smd`; on disk, Markdown
+notes use the `assets/` folder beside them. Attachment does not insert a
+Markdown image automatically: put the returned `markdown` (or
+`![descriptive alt](assets/returned-name.ext)`) on its own line at the
+intended paragraph with a revision-checked patch. Never inline images as
+`data:` URLs or absolute paths, and keep the relative `assets/…` reference so
+the note, its PDF and Markdown ZIP export find the file. Super MD animates
+GIFs only while they are on screen; prefer a static PNG/SVG unless motion
+teaches something.
+
+## Links between notes
+
+Super MD reads Obsidian-style `[[Note]]`, `[[Note|shown text]]`,
+`[[Note#Heading]]` and `[[Note#^block-id]]` links; a block id is `^block-id`
+at the end of the target line. A name resolves to the note with that file
+name anywhere in the workspace (case, spaces, dashes and underscores folded;
+add folders, `[[week 2/Heaps]]`, only to disambiguate). Clicking a link to a
+missing note creates it beside the linking note. Local MCP
+`document_action(action="links", path, offset?, limit?)` lists a note's
+wikilinks and relative note links with the note each resolves to (`resolved`,
+or null when missing); check it after adding links. A pasted YouTube link
+becomes a card, `[![Title](https://img.youtube.com/vi/ID/hqdefault.jpg)](https://youtu.be/ID)`,
+which renders as a playable-looking thumbnail and stays a plain link elsewhere.
 
 To create a live note, use local `document_action(action="create_document",
 content, title, filename, format="smd", background=true)` or cloud
