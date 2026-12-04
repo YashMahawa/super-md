@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -92,8 +93,10 @@ internal fun seedNear(color: Color): String = Hct.of(color.toArgb()).let { seedH
             List(9) { Color(Hct.solve(hct.hue, it * 15.0, stopTone)) }, Color(shown), motion, { hct = hct.copy(chroma = it.toDouble()) }, commit)
         SeedSlider(stringResource(R.string.seed_tone), "${hct.tone.roundToInt()}", hct.tone.toFloat(), 0f..100f,
             List(11) { Color(Hct.solve(hct.hue, hct.chroma, it * 10.0)) }, Color(shown), motion, { hct = hct.copy(tone = it.toDouble()) }, commit)
-        val adjusted = seedPrimaryTone(hct.tone, false)
-        if (abs(adjusted - hct.tone) >= 1) Text(stringResource(R.string.seed_adjusted, adjusted.roundToInt()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // The hint names the primary tone of the mode on screen: dark primaries start at seed tone + 40 (TonalSpot).
+        val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
+        val adjusted = seedPrimaryTone(hct.tone, dark)
+        if (abs(adjusted - (if (dark) hct.tone + 40 else hct.tone)) >= 1) Text(stringResource(R.string.seed_adjusted, adjusted.roundToInt()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(stringResource(R.string.seed_suggestions), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SUGGESTED_SEEDS.forEach { hex -> SeedSwatch(hex, selected = accent.equals(hex, true), motion = motion) { onApply(hex) } }
