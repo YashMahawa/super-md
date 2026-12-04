@@ -610,7 +610,7 @@ impl DocumentWindow {
             button.connect_toggled(move |button| {
                 if button.is_active() {
                     if let Some(document) = weak.upgrade() {
-                        document.change_mode(mode);
+                        session::carry_position(&document, || document.change_mode(mode));
                         // New notes open in the last chosen mode, as Qt's
                         // shared `readingMode`.
                         let name = document.mode_name();

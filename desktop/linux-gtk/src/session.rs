@@ -364,6 +364,8 @@ fn anchor_at_top(view: &gtk::TextView) -> Option<(String, u32)> {
             .max_by_key(|part| part.chars().filter(|c| c.is_alphanumeric()).count())
             .unwrap_or_default()
             .trim()
+            // Markdown markers differ between source and the rendered page.
+            .trim_start_matches(['#', '>', '-', '*', '+', ' ', '\t'])
             .chars()
             .take(48)
             .collect::<String>()
@@ -441,6 +443,55 @@ pub(super) fn track_position(document: &Rc<DocumentWindow>) {
             }));
         });
     }
+}
+
+/// Keep the reader's place when the mode changes: anchor on the prose at
+/// the top of the view being left, then find it in the view being shown.
+pub(super) fn carry_position(document: &Rc<DocumentWindow>, change: impl FnOnce()) {
+    let left = visible_view(document);
+    let scrolled = left.visible_rect().y() > 24;
+    let anchor = scrolled.then(|| anchor_at_top(left)).flatten();
+    let fraction = left.vadjustment().map(|a| {
+        let range = (a.upper() - a.page_size()).max(1.0);
+        (a.value() / range).clamp(0.0, 1.0)
+    });
+    change();
+    if !scrolled {
+        return;
+    }
+    let target = Rc::downgrade(document);
+    let frames = Cell::new(0);
+    document.toolbar.add_tick_callback(move |_, _| {
+        let Some(document) = target.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let view = visible_view(&document);
+        frames.set(frames.get() + 1);
+        // Wait two frames for the new view's layout (and Read's render).
+        if !view.is_mapped() || view.buffer().char_count() == 0 || frames.get() < 3 {
+            return if frames.get() < 240 { glib::ControlFlow::Continue } else { glib::ControlFlow::Break };
+        }
+        let buffer = view.buffer();
+        let mut found = None;
+        if let Some((snippet, ordinal)) = &anchor {
+            let mut from = buffer.start_iter();
+            for _ in 0..=*ordinal {
+                match from.forward_search(snippet, gtk::TextSearchFlags::TEXT_ONLY, None) {
+                    Some((start, after)) => {
+                        found = Some(start);
+                        from = after;
+                    }
+                    None => break,
+                }
+            }
+        }
+        if let (Some(at), Some(reader)) = (found, view.downcast_ref::<crate::decorations::ReaderView>()) {
+            reader.jump(&at, 0.0);
+        } else if let (Some(fraction), Some(scroll)) = (fraction, view.vadjustment()) {
+            scroll.set_value(fraction * (scroll.upper() - scroll.page_size()).max(0.0));
+        }
+        glib::ControlFlow::Break
+    });
 }
 
 /// Scroll a just-opened note back to where it was last read, once its

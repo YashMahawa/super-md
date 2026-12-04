@@ -77,7 +77,7 @@
 .supermd-window .tab-select { padding: 0 14px; font-size: 16px; }
 .supermd-window .tab-close { min-width: 30px; padding: 0; }
 .tab-close image { -gtk-icon-size: 16px; }
-.supermd-window .note-tab button:hover, .supermd-window .tab-add:hover { background: @smd_line; }
+.supermd-window .note-tab button:hover, .supermd-window .tab-add:hover { background: alpha(@smd_text, .09); }
 .supermd-window .tab-menu > contents {
   padding: 6px;
   border: 1px solid @smd_line;
@@ -312,7 +312,7 @@ expressive-slider { min-height: 44px; }
   font-size: 16px;
   padding: 10px 14px 10px 17px;
 }
-.status-toast button { background: @smd_line; }
+.status-toast button { background: alpha(@smd_text, .12); }
 
 .appearance-content, .prompt-content { padding: 8px 18px 18px; font-size: 16px; }
 .appearance-row { padding: 9px 12px; border-radius: 17px; background: @smd_surface_high; }
@@ -350,7 +350,7 @@ expressive-slider { min-height: 44px; }
   font-size: 16px;
 }
 .supermd-window .recent-row button:hover { background: @smd_surface_high; }
-.supermd-window .recent-row button:active { background: @smd_line; color: @smd_text; }
+.supermd-window .recent-row button:active { background: alpha(@smd_accent, .24); color: @smd_text; }
 .recent-pin { opacity: 0; }
 .recent-row:hover .recent-pin, .recent-pin:focus-visible, .recent-pin.pinned { opacity: 1; }
 .recent-pin.pinned { color: @smd_accent; }
@@ -359,7 +359,7 @@ expressive-slider { min-height: 44px; }
 .outline-list { background: transparent; color: @smd_text; }
 .outline-list row { border-radius: 14px; }
 .outline-list row:hover { background: @smd_surface_high; }
-.outline-list row:selected { background: @smd_line; }
+.outline-list row:selected { background: alpha(@smd_accent, .2); color: @smd_text; }
 .outline-entry { min-height: 33px; color: @smd_text; font-size: 16px; padding-right: 8px; }
 .workspace-browser entry, .find-bar entry { padding: 6px 10px; }
 .workspace-browser entry image, .find-bar entry image { -gtk-icon-size: 20px; }
@@ -381,7 +381,7 @@ expressive-slider { min-height: 44px; }
 .workspace-browser .workspace-list { background: transparent; color: @smd_text; }
 .workspace-list row { border-radius: 13px; }
 .workspace-list row:hover { background: @smd_surface_high; }
-.workspace-list row:selected { background: @smd_line; color: @smd_text; }
+.workspace-list row:selected { background: alpha(@smd_accent, .2); color: @smd_text; }
 .workspace-item { min-height: 39px; padding: 0 8px; font-size: 15px; }
 
 /* Document properties card: src/styles.css `.document-properties`. */
