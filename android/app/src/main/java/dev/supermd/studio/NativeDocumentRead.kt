@@ -74,6 +74,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 import java.util.Locale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextDirection
 
 internal data class NativeReadRun(val text: String, val kind: String, val marks: Int, val target: String?)
 internal data class NativeReadBlock(
@@ -202,7 +208,7 @@ internal fun NativeDocumentRead(
     val items = result?.getOrNull()
     if (items == null) {
         Box(Modifier.fillMaxSize().padding(top = chromeHeight), contentAlignment = Alignment.Center) {
-            if (result != null) Text("Could not open this note in the reader.")
+            if (result != null) Text(stringResource(R.string.reader_failed))
         }
         return
     }
@@ -272,7 +278,7 @@ private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
         "code" -> ReadCode(block, context)
         "heading" -> {
             val scale = headingScale[(block.level - 1).coerceIn(0, 5)]
-            Paragraph(block.runs, context, context.size * scale, Modifier.padding(top = (context.size * scale * 0.9f).dp, bottom = 6.dp),
+            Paragraph(block.runs, context, context.size * scale, Modifier.padding(top = (context.size * scale * 0.9f).dp, bottom = 6.dp).semantics { heading() },
                 weight = if (block.level == 1) FontWeight.ExtraBold else FontWeight.Bold, leading = 1.23f)
         }
         else -> Segments(block, context, Modifier.padding(start = (block.listDepth.coerceAtMost(6) * 14).dp, bottom = 10.dp))
@@ -348,7 +354,7 @@ private fun Paragraph(
     }
     // Minimum, not fixed, line height: a line holding a tall formula grows.
     Text(text, modifier.fillMaxWidth(), inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
-        style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES))
+        style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES, textDirection = TextDirection.Content, lineBreak = NOTE_LINE_BREAK, hyphens = Hyphens.None))
 }
 
 /**
@@ -379,8 +385,8 @@ private fun DisplayMath(tex: String, context: ReadContext) {
     }
     Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
         drawn?.let { picture ->
-            with(density) { Image(picture.bitmap.asImageBitmap(), tex, Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp())) }
-        } ?: Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f))
+            with(density) { Image(picture.bitmap.asImageBitmap(), stringResource(R.string.formula_description, tex), Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp())) }
+        } ?: Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f), style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr))
     }
 }
 
@@ -401,7 +407,7 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
         drawn?.let { picture ->
             val scale = minOf(1f, width.toFloat() / picture.bitmap.width)
             with(density) {
-                Image(picture.bitmap.asImageBitmap(), alt, Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp))
+                Image(picture.bitmap.asImageBitmap(), alt.ifBlank { source.substringAfterLast('/') }, Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp))
                     .width((picture.bitmap.width * scale).toDp()).height((picture.bitmap.height * scale).toDp()))
             }
         } ?: Text(alt.ifBlank { source }, color = context.ink.copy(alpha = 0.6f), fontSize = (context.size * 0.9f).sp)
@@ -411,13 +417,14 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
 @Composable
 private fun ReadCode(block: NativeReadBlock, context: ReadContext) {
     val language = block.language.lowercase(Locale.ROOT)
-    if (language == "mermaid") return ReadPicture("", "Diagram", context, mermaid = block.plainText)
+    if (language == "mermaid") return ReadPicture("", stringResource(R.string.diagram_description, block.plainText.trim()), context, mermaid = block.plainText)
     if (language == "smd-chart" && ReadChart(block.plainText, context.size)) return
     val palette = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHigh).padding(14.dp)) {
         if (language.isNotEmpty()) Text(language, color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Text(block.plainText.trimEnd('\n'), Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp),
-            fontFamily = FontFamily.Monospace, fontSize = (context.size * 0.88f).sp, lineHeight = (context.size * 1.4f).sp, softWrap = false)
+            fontFamily = FontFamily.Monospace, fontSize = (context.size * 0.88f).sp, lineHeight = (context.size * 1.4f).sp, softWrap = false,
+            style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
         context.runPython?.takeIf { language == "python" }?.let { PythonCell(block.plainText, context, it) }
     }
 }
@@ -430,7 +437,8 @@ private fun ReadQuote(item: ReadItem.Quote, context: ReadContext) {
         item.blocks.forEachIndexed { index, block ->
             if (index == 0 && item.callout != null) {
                 val title = block.plainText.substringBefore('\n')
-                Text(title, fontWeight = FontWeight.Bold, color = palette.primary, fontSize = context.size.sp, modifier = Modifier.padding(bottom = 4.dp))
+                Text(title, fontWeight = FontWeight.Bold, color = palette.primary, fontSize = context.size.sp, modifier = Modifier.padding(bottom = 4.dp),
+                    style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
                 val rest = block.runs.dropTitle(title.length)
                 if (rest.isNotEmpty()) ReadBlock(block.copy(runs = rest), context)
             } else ReadBlock(block, context)
@@ -479,7 +487,8 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
                 var y = 0
                 placeables.chunked(columns).forEachIndexed { row, line ->
                     var x = 0
-                    line.forEachIndexed { column, placeable -> placeable.place(x, y); x += widths[column] }
+                    // placeRelative mirrors the columns in a right-to-left layout.
+                    line.forEachIndexed { column, placeable -> placeable.placeRelative(x, y); x += widths[column] }
                     y += heights[row]
                 }
             }
@@ -493,13 +502,14 @@ private fun PythonCell(code: String, context: ReadContext, run: suspend (String)
     var output by remember(code) { mutableStateOf<JSONObject?>(null) }
     var running by remember(code) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val failed = stringResource(R.string.python_failed)
     TextButton(enabled = !running, onClick = {
         running = true
         scope.launch {
-            output = runCatching { run(code) }.getOrElse { JSONObject().put("stderr", it.message ?: "Python failed") }
+            output = runCatching { run(code) }.getOrElse { JSONObject().put("stderr", it.message ?: failed) }
             running = false
         }
-    }) { Text(if (running) "Running…" else "Run") }
+    }) { Text(stringResource(if (running) R.string.running else R.string.run)) }
     val result = output ?: return
     val printed = (result.optString("stdout") + result.optString("stderr")).trimEnd()
     if (printed.isNotEmpty()) Text(printed, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
@@ -511,7 +521,7 @@ private fun PythonCell(code: String, context: ReadContext, run: suspend (String)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = constraints.maxWidth
             val drawn by produceState<Drawn?>(null, svg, width) { value = Pictures.vector(svg, false, context.dark, width) }
-            drawn?.let { with(LocalDensity.current) { Image(it.bitmap.asImageBitmap(), "Figure", Modifier.size(it.bitmap.width.toDp(), it.bitmap.height.toDp())) } }
+            drawn?.let { with(LocalDensity.current) { Image(it.bitmap.asImageBitmap(), stringResource(R.string.figure), Modifier.size(it.bitmap.width.toDp(), it.bitmap.height.toDp())) } }
         }
     }
 }
@@ -520,11 +530,14 @@ private fun PythonCell(code: String, context: ReadContext, run: suspend (String)
 internal fun NativeReadFindDialog(query: String, onQuery: (String) -> Unit, onFind: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Find in note") },
-        text = { OutlinedTextField(query, onQuery, singleLine = true, label = { Text("Search text") }) },
-        confirmButton = { TextButton(onClick = onFind, enabled = query.isNotBlank()) { Text("Find next") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        title = { Text(stringResource(R.string.find_in_note)) },
+        text = { OutlinedTextField(query, onQuery, singleLine = true, label = { Text(stringResource(R.string.search_text)) }) },
+        confirmButton = { TextButton(onClick = onFind, enabled = query.isNotBlank()) { Text(stringResource(R.string.find_next)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
     )
 }
+
+/** Strict breaking keeps CJK closing punctuation and small kana off line starts; simple keeps it cheap. */
+private val NOTE_LINE_BREAK = LineBreak(LineBreak.Strategy.Simple, LineBreak.Strictness.Strict, LineBreak.WordBreak.Default)
 
 private val GROWING_LINES = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None, LineHeightStyle.Mode.Minimum)

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,18 +25,19 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 
 internal enum class CreateFolderItemKind { MARKDOWN_NOTE, PORTABLE_NOTE, SUBFOLDER }
 
 internal data class CreateFolderRequest(val parentRelative: String, val initialKind: CreateFolderItemKind)
 
 internal fun friendlyTreeFolderLabel(folderUriRaw: String?): String {
-    if (folderUriRaw.isNullOrBlank()) return "Open folder"
-    val parsed = runCatching { Uri.parse(folderUriRaw) }.getOrNull() ?: return "Open folder"
+    if (folderUriRaw.isNullOrBlank()) return ""
+    val parsed = runCatching { Uri.parse(folderUriRaw) }.getOrNull() ?: return ""
     val treeId = runCatching { DocumentsContract.getTreeDocumentId(parsed) }.getOrNull()
     val candidate = treeId?.substringAfterLast(':')?.trim('/')?.substringAfterLast('/')
         ?: Uri.decode(folderUriRaw.substringAfterLast('/'))
-    return candidate.takeIf { it.isNotBlank() } ?: "Open folder"
+    return candidate.takeIf { it.isNotBlank() }.orEmpty()
 }
 
 @Composable
@@ -47,7 +49,8 @@ internal fun FolderDrawerHeader(
     onCloseFolder: () -> Unit,
 ) {
     var createMenuOpen by remember { mutableStateOf(false) }
-    val rootLabel = remember(folderUriRaw) { friendlyTreeFolderLabel(folderUriRaw) }
+    val fallbackLabel = stringResource(R.string.open_folder)
+    val rootLabel = remember(folderUriRaw, fallbackLabel) { friendlyTreeFolderLabel(folderUriRaw).ifEmpty { fallbackLabel } }
     val currentTitle = if (folderRelative.isEmpty()) rootLabel else folderRelative.substringAfterLast('/')
 
     Surface(
@@ -58,8 +61,8 @@ internal fun FolderDrawerHeader(
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 if (folderRelative.isNotEmpty()) {
-                    IconButton(onClick = { onNavigateRelative(parentRelativePath(folderRelative)) }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Navigate up")
+                    IconButton(onClick = { onNavigateRelative(parentRelativePath(folderRelative)) }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.navigate_up))
                     }
                 } else {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp).size(20.dp))
@@ -71,29 +74,29 @@ internal fun FolderDrawerHeader(
                     }
                 }
                 Box {
-                    IconButton(onClick = { createMenuOpen = true }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Create in folder")
+                    IconButton(onClick = { createMenuOpen = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.create_in_folder))
                     }
                     DropdownMenu(expanded = createMenuOpen, onDismissRequest = { createMenuOpen = false }) {
                         DropdownMenuItem(
-                            text = { Text("New Markdown note (.md)") },
+                            text = { Text(stringResource(R.string.new_md_note_menu)) },
                             leadingIcon = { Icon(Icons.Rounded.Description, null) },
                             onClick = { createMenuOpen = false; onRequestCreate(CreateFolderRequest(folderRelative, CreateFolderItemKind.MARKDOWN_NOTE)) },
                         )
                         DropdownMenuItem(
-                            text = { Text("New portable note (.smd)") },
+                            text = { Text(stringResource(R.string.new_smd_note_menu)) },
                             leadingIcon = { Icon(Icons.Rounded.Inventory2, null) },
                             onClick = { createMenuOpen = false; onRequestCreate(CreateFolderRequest(folderRelative, CreateFolderItemKind.PORTABLE_NOTE)) },
                         )
                         DropdownMenuItem(
-                            text = { Text("New subfolder") },
+                            text = { Text(stringResource(R.string.new_subfolder)) },
                             leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
                             onClick = { createMenuOpen = false; onRequestCreate(CreateFolderRequest(folderRelative, CreateFolderItemKind.SUBFOLDER)) },
                         )
                     }
                 }
-                IconButton(onClick = onCloseFolder, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close folder")
+                IconButton(onClick = onCloseFolder, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.close_folder))
                 }
             }
             if (folderRelative.isNotEmpty()) {
@@ -104,14 +107,14 @@ internal fun FolderDrawerHeader(
                             onClick = { onNavigateRelative(parentRel) },
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                         ) {
-                            Text("Up to ${parentRel.substringAfterLast('/')}", style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(R.string.up_to, parentRel.substringAfterLast('/')), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     TextButton(
                         onClick = { onNavigateRelative("") },
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     ) {
-                        Text("Folder root", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.folder_root), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -142,10 +145,10 @@ internal fun LazyListScope.folderFileItems(
                 },
                 trailingContent = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Actions for ${entry.name}", modifier = Modifier.size(18.dp))
+                        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.actions_for, entry.name), modifier = Modifier.size(18.dp))
                         }
-                        Icon(if (entry.directory) Icons.Rounded.ChevronRight else Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(if (entry.directory) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                 },
                 colors = if (isActive) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)) else ListItemDefaults.colors(),
@@ -159,30 +162,30 @@ internal fun LazyListScope.folderFileItems(
 
             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                 DropdownMenuItem(
-                    text = { Text(if (entry.directory) "Open folder" else "Open note") },
+                    text = { Text(stringResource(if (entry.directory) R.string.open_folder else R.string.open_note)) },
                     leadingIcon = { Icon(if (entry.directory) Icons.Rounded.FolderOpen else Icons.AutoMirrored.Rounded.MenuBook, null) },
                     onClick = { menuExpanded = false; onActivate(entry) },
                 )
                 if (entry.directory) {
                     HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text("New Markdown note (.md)") },
+                        text = { Text(stringResource(R.string.new_md_note_menu)) },
                         leadingIcon = { Icon(Icons.Rounded.Description, null) },
                         onClick = { menuExpanded = false; onCreateInFolder(CreateFolderRequest(entry.relative, CreateFolderItemKind.MARKDOWN_NOTE)) },
                     )
                     DropdownMenuItem(
-                        text = { Text("New portable note (.smd)") },
+                        text = { Text(stringResource(R.string.new_smd_note_menu)) },
                         leadingIcon = { Icon(Icons.Rounded.Inventory2, null) },
                         onClick = { menuExpanded = false; onCreateInFolder(CreateFolderRequest(entry.relative, CreateFolderItemKind.PORTABLE_NOTE)) },
                     )
                     DropdownMenuItem(
-                        text = { Text("New subfolder") },
+                        text = { Text(stringResource(R.string.new_subfolder)) },
                         leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
                         onClick = { menuExpanded = false; onCreateInFolder(CreateFolderRequest(entry.relative, CreateFolderItemKind.SUBFOLDER)) },
                     )
                 }
                 HorizontalDivider()
-                DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuExpanded = false; onRename(entry) })
+                DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuExpanded = false; onRename(entry) })
             }
         }
     }
@@ -215,37 +218,37 @@ internal fun FolderActionDialogs(
                 )
             }
         }
-        val targetLabel = createRequest.parentRelative.ifEmpty { friendlyTreeFolderLabel(state.folder) }
+        val targetLabel = createRequest.parentRelative.ifEmpty { friendlyTreeFolderLabel(state.folder).ifEmpty { stringResource(R.string.open_folder) } }
 
         AlertDialog(
             onDismissRequest = onDismissCreate,
             title = {
-                Text(when (kind) {
-                    CreateFolderItemKind.MARKDOWN_NOTE -> "New Markdown note"
-                    CreateFolderItemKind.PORTABLE_NOTE -> "New portable note"
-                    CreateFolderItemKind.SUBFOLDER -> "New subfolder"
-                })
+                Text(stringResource(when (kind) {
+                    CreateFolderItemKind.MARKDOWN_NOTE -> R.string.new_md_note
+                    CreateFolderItemKind.PORTABLE_NOTE -> R.string.new_portable_note
+                    CreateFolderItemKind.SUBFOLDER -> R.string.new_subfolder
+                }))
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("In $targetLabel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.in_folder, targetLabel), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = kind == CreateFolderItemKind.MARKDOWN_NOTE, onClick = { kind = CreateFolderItemKind.MARKDOWN_NOTE }, label = { Text(".md") })
                         FilterChip(selected = kind == CreateFolderItemKind.PORTABLE_NOTE, onClick = { kind = CreateFolderItemKind.PORTABLE_NOTE }, label = { Text(".smd") })
-                        FilterChip(selected = kind == CreateFolderItemKind.SUBFOLDER, onClick = { kind = CreateFolderItemKind.SUBFOLDER }, label = { Text("Folder") })
+                        FilterChip(selected = kind == CreateFolderItemKind.SUBFOLDER, onClick = { kind = CreateFolderItemKind.SUBFOLDER }, label = { Text(stringResource(R.string.folder)) })
                     }
                     OutlinedTextField(
                         value = rawName,
                         onValueChange = { rawName = it },
                         singleLine = true,
                         isError = validation?.isFailure == true,
-                        label = { Text(if (kind == CreateFolderItemKind.SUBFOLDER) "Folder name" else "Note name") },
+                        label = { Text(stringResource(if (kind == CreateFolderItemKind.SUBFOLDER) R.string.folder_name else R.string.note_name)) },
                         supportingText = {
                             val err = validation?.exceptionOrNull()?.message
                             val okName = validation?.getOrNull()
                             when {
                                 err != null -> Text(err, color = MaterialTheme.colorScheme.error)
-                                okName != null -> Text("Will create $okName")
+                                okName != null -> Text(stringResource(R.string.will_create, okName))
                             }
                         },
                     )
@@ -263,9 +266,9 @@ internal fun FolderActionDialogs(
                             CreateFolderItemKind.PORTABLE_NOTE -> model.createFolderNote(req.parentRelative, rawName, portable = true) { if (it != null) onNoteCreated() }
                         }
                     },
-                ) { Text("Create") }
+                ) { Text(stringResource(R.string.create)) }
             },
-            dismissButton = { TextButton(onClick = onDismissCreate) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = onDismissCreate) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
@@ -293,7 +296,7 @@ internal fun FolderActionDialogs(
         val activeError = submitError ?: validation?.exceptionOrNull()?.message
         AlertDialog(
             onDismissRequest = { if (!renameBusy) onDismissRename() },
-            title = { Text(if (renameTarget.directory) "Rename folder" else "Rename note") },
+            title = { Text(stringResource(if (renameTarget.directory) R.string.rename_folder else R.string.rename_note)) },
             text = {
                 OutlinedTextField(
                     value = rawName,
@@ -301,12 +304,12 @@ internal fun FolderActionDialogs(
                     enabled = !renameBusy,
                     singleLine = true,
                     isError = activeError != null,
-                    label = { Text(if (renameTarget.directory) "Folder name" else "Note name") },
+                    label = { Text(stringResource(if (renameTarget.directory) R.string.folder_name else R.string.note_name)) },
                     supportingText = {
                         val okName = validation?.getOrNull()
                         when {
                             activeError != null -> Text(activeError, color = MaterialTheme.colorScheme.error)
-                            !renameTarget.directory && okName != null -> Text("Saves as $okName")
+                            !renameTarget.directory && okName != null -> Text(stringResource(R.string.saves_as, okName))
                         }
                     },
                 )
@@ -329,9 +332,9 @@ internal fun FolderActionDialogs(
                             if (ok) onDismissRename() else submitError = err
                         }
                     },
-                ) { Text("Rename") }
+                ) { Text(stringResource(R.string.rename)) }
             },
-            dismissButton = { TextButton(enabled = !renameBusy, onClick = onDismissRename) { Text("Cancel") } },
+            dismissButton = { TextButton(enabled = !renameBusy, onClick = onDismissRename) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }

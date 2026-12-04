@@ -331,6 +331,17 @@ class AgentRelayClientTest {
         }
     }
 
+    @Test fun requestWithoutDeviceIdIsAnsweredOnTheAuthenticatedSocket() {
+        // The relay omits deviceId when the agent's tool call leaves it out.
+        val (relay, socket, listener) = connectTestSession()
+        try {
+            listener.onMessage(socket, JSONObject().put("type", "request").put("requestId", "no_device").put("action", "list_tabs").toString())
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(null, socket.closedCode)
+            assertEquals("no_device", JSONObject(socket.sent.single()).getString("requestId"))
+        } finally { relay.disconnect() }
+    }
+
     @Test fun ignoresReplacedSocketLateCallbacksAndCompletionsWhileReplacementRemainsOnline() {
         val h = FakeRelayHarness()
         val pending = CopyOnWriteArrayList<Pair<String, (Any?, String?) -> Unit>>()
@@ -421,5 +432,12 @@ class AgentRelayClientTest {
                 )
             }
         }
+    }
+
+    @Test fun socketDisplayNameHeaderIsAlwaysAscii() {
+        assertEquals("Super MD Android - window a831", asciiHeaderValue("Super MD Android \u00b7 window a831"))
+        assertEquals("Cafe de Zoe", asciiHeaderValue("Caf\u00e9 de Zo\u00eb"))
+        assertEquals("Super MD Android", asciiHeaderValue("\u092f\u0936 \u0915\u093e \u092b\u093c\u094b\u0928"))
+        assertEquals("Pixel - window 1a2b", asciiHeaderValue("\u092f\u0936 Pixel \u00b7 window 1a2b"))
     }
 }

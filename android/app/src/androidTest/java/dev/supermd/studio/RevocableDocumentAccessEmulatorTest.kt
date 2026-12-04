@@ -616,9 +616,12 @@ class RevocableDocumentAccessEmulatorTest {
     }
 
     private fun awaitActiveReader(model: StudioViewModel) {
-        waitForCondition(30_000L, "reader bridge ready") {
+        // The native workspace is ready once it shows a note (Export enabled) or,
+        // for a blank untitled draft, the empty-workspace actions.
+        waitForCondition(30_000L, "workspace ready") {
             model.state.value.active.id.isNotEmpty() &&
-                compose.onAllNodes(hasContentDescription("Export") and isEnabled()).hasAnyNode()
+                (compose.onAllNodes(hasContentDescription("Export") and isEnabled()).hasAnyNode() ||
+                    compose.onAllNodes(hasText("No note open")).hasAnyNode())
         }
         awaitReaderSnapshotPumpingCompose(model, model.state.value.active.id)
     }

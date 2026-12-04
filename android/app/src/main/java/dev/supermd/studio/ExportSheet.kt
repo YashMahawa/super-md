@@ -29,7 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import org.json.JSONObject
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 
 internal class NoteDestination(private val mime: String, private val preferred: () -> String): ActivityResultContracts.CreateDocument(mime) {
     override fun createIntent(context: android.content.Context, input: String): Intent {
@@ -44,60 +49,60 @@ internal class NoteDestination(private val mime: String, private val preferred: 
 }
 
 @Composable private fun PdfOptions(options: JSONObject, fonts: List<String> = emptyList(), update: (String, Any) -> Unit) {
-    Choice("Paper", options.optString("pageSize", "a4"), listOf("a3" to "A3","a4" to "A4", "a5" to "A5","a6" to "A6","iso-b4" to "B4 (ISO)","iso-b5" to "B5 (ISO)","iso-b6" to "B6 (ISO)", "letter" to "Letter", "legal" to "Legal","tabloid" to "Tabloid","executive" to "Executive")) { update("pageSize", it) }
-    FontChoice("Document font", options.optString("fontFamily", "Manrope"), (listOf("Manrope","Roboto","Noto Sans","Noto Serif","JetBrains Mono","Libertinus Serif","New Computer Modern","DejaVu Sans Mono")+fonts).distinct().map {it to it}) { update("fontFamily", it) }
-    Text("Margins · ${options.optDouble("margin",18.0).toInt()} mm", Modifier.padding(top = 16.dp)); StudySlider(value = options.optDouble("margin",18.0).toFloat(), onCommit = { update("margin", it.toInt()) }, valueRange = 4f..60f)
-    Text("Font size · ${"%.1f".format(options.optDouble("fontSize",10.0))} pt"); StudySlider(value = options.optDouble("fontSize",10.0).toFloat(), onCommit = { update("fontSize", (it * 2).toInt() / 2.0) }, valueRange = 5f..24f)
-    Text("Line spacing · ${"%.2f".format(options.optDouble("lineHeight",1.5))}"); StudySlider(value = options.optDouble("lineHeight",1.5).toFloat(), onCommit = { update("lineHeight", it.toDouble()) }, valueRange = .9f..2.2f)
-    Text("Paragraph spacing · ${"%.1f".format(options.optDouble("paragraphSpacing",1.2))}"); StudySlider(value = options.optDouble("paragraphSpacing",1.2).toFloat(), onCommit = { update("paragraphSpacing", it.toDouble()) }, valueRange = 0f..3f)
-    Row(verticalAlignment = Alignment.CenterVertically) { Text("Page numbers", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); Switch(checked = options.optBoolean("pageNumbers",true), onCheckedChange = { update("pageNumbers", it) }) }
-    Row(verticalAlignment = Alignment.CenterVertically) {Text("Light Material theme", Modifier.weight(1f)); Switch(checked = options.optBoolean("themed",false), onCheckedChange = {update("themed", it)})}
-    Text("Off uses plain paper. On uses your accent with light surfaces, even in dark mode.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Choice(stringResource(R.string.paper), options.optString("pageSize", "a4"), listOf("a3" to "A3","a4" to "A4", "a5" to "A5","a6" to "A6","iso-b4" to "B4 (ISO)","iso-b5" to "B5 (ISO)","iso-b6" to "B6 (ISO)", "letter" to "Letter", "legal" to "Legal","tabloid" to "Tabloid","executive" to "Executive")) { update("pageSize", it) }
+    FontChoice(stringResource(R.string.document_font), options.optString("fontFamily", "Manrope"), (listOf("Manrope","Roboto","Noto Sans","Noto Serif","JetBrains Mono","Libertinus Serif","New Computer Modern","DejaVu Sans Mono")+fonts).distinct().map {it to it}) { update("fontFamily", it) }
+    Text(stringResource(R.string.margins_mm, options.optDouble("margin",18.0).toInt()), Modifier.padding(top = 16.dp)); StudySlider(value = options.optDouble("margin",18.0).toFloat(), onCommit = { update("margin", it.toInt()) }, valueRange = 4f..60f)
+    Text(stringResource(R.string.font_size_pt, "%.1f".format(options.optDouble("fontSize",10.0)))); StudySlider(value = options.optDouble("fontSize",10.0).toFloat(), onCommit = { update("fontSize", (it * 2).toInt() / 2.0) }, valueRange = 5f..24f)
+    Text(stringResource(R.string.line_spacing, "%.2f".format(options.optDouble("lineHeight",1.5)))); StudySlider(value = options.optDouble("lineHeight",1.5).toFloat(), onCommit = { update("lineHeight", it.toDouble()) }, valueRange = .9f..2.2f)
+    Text(stringResource(R.string.paragraph_spacing, "%.1f".format(options.optDouble("paragraphSpacing",1.2)))); StudySlider(value = options.optDouble("paragraphSpacing",1.2).toFloat(), onCommit = { update("paragraphSpacing", it.toDouble()) }, valueRange = 0f..3f)
+    SwitchRow(stringResource(R.string.page_numbers), options.optBoolean("pageNumbers",true)) { update("pageNumbers", it) }
+    SwitchRow(stringResource(R.string.light_material_theme), options.optBoolean("themed",false)) { update("themed", it) }
+    Text(stringResource(R.string.themed_pdf_description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-internal fun exportPrimaryActionLabel(format: String, sharing: Boolean): String = when {
-    sharing -> "Prepare & share"
-    format == "md" -> "Export Markdown"
-    format == "mdzip" -> "Export ZIP"
-    else -> "Choose destination & export"
+internal fun exportPrimaryActionLabel(format: String, sharing: Boolean): Int = when {
+    sharing -> R.string.prepare_share
+    format == "md" -> R.string.export_markdown
+    format == "mdzip" -> R.string.export_zip
+    else -> R.string.choose_destination_export
 }
 
 @Composable internal fun ExportSettings(raw: String, onChange: (String) -> Unit, sharing: Boolean = false, fonts:List<String> = emptyList(), noteLocation: String = "", export: (String) -> Unit) {
     var format by rememberSaveable { mutableStateOf("pdf") }
     var options by remember(raw) { mutableStateOf(JSONObject(raw)) }
     fun update(key: String, value: Any) { options = JSONObject(options.toString()).put(key, value); onChange(options.toString()) }
-    val directSaveCopy = if (noteLocation.isBlank()) "Saves directly to Downloads/Super MD." else "Saves directly to your configured note folder."
+    val directSaveCopy = stringResource(if (noteLocation.isBlank()) R.string.saves_to_downloads else R.string.saves_to_folder)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
             Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-                Text(if (sharing) "Share your note" else "Export your note", style = MaterialTheme.typography.headlineSmall)
-                val formats = listOf("pdf" to "PDF", "md" to "Markdown", "smd" to "Portable SMD", "mdzip" to "ZIP")
+                Text(stringResource(if (sharing) R.string.share_your_note else R.string.export_your_note), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                val formats = listOf("pdf" to stringResource(R.string.format_pdf), "md" to stringResource(R.string.format_markdown), "smd" to stringResource(R.string.format_smd), "mdzip" to stringResource(R.string.format_zip))
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                     formats.chunked(2).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {
                             row.forEach { (key, label) ->
-                                FilterChip(selected = format == key, onClick = { format = key }, label = { Text(label) }, modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 2.dp).heightIn(min = 48.dp))
+                                FilterChip(selected = format == key, onClick = { format = key }, label = { Text(label) }, modifier = Modifier.semantics { role = Role.RadioButton }.weight(1f).padding(horizontal = 4.dp, vertical = 2.dp).heightIn(min = 48.dp))
                             }
                         }
                     }
                 }
                 if (format == "pdf") {
-                    Text("Vector equations, plots and real pagination. Typeset locally on this device.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 12.dp))
+                    Text(stringResource(R.string.export_pdf_description), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 12.dp))
                     PdfOptions(options, fonts, ::update)
                 } else if (format == "mdzip") {
-                    Text("Obsidian-ready Markdown and images in one ZIP. Sliders become static figures; diagrams and charts become linked SVG images.", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.export_zip_description), style = MaterialTheme.typography.bodyMedium)
                     if (!sharing) Text(directSaveCopy, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                 } else if (format == "md") {
-                    Text("SVGs and diagram sources are embedded in the Markdown. Images and GIFs keep readable relative filenames.", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.export_md_description), style = MaterialTheme.typography.bodyMedium)
                     if (!sharing) Text(directSaveCopy, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                 } else {
-                    Text("Your Markdown and images in one editable file.", style = MaterialTheme.typography.titleMedium)
-                    Text("Reopen it in Super MD to edit, drop in images, or select an image to replace or remove it. Source mode shows Markdown, never image bytes.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
+                    Text(stringResource(R.string.export_smd_title), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.export_smd_description), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
                 }
             }
             Button(onClick = { export(format) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 48.dp)) {
                 Icon(painterResource(if (sharing) R.drawable.symbol_share else R.drawable.symbol_export), null)
-                Text(exportPrimaryActionLabel(format, sharing), Modifier.padding(start = 8.dp))
+                Text(stringResource(exportPrimaryActionLabel(format, sharing)), Modifier.padding(start = 8.dp))
             }
         }
     }

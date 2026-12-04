@@ -26,6 +26,9 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.selected
 
 /** Long press takes ownership of a drag; ordinary swipes still scroll the row.
  * Stable keys preserve each tab's gesture node while its position changes. */
@@ -41,6 +44,9 @@ import androidx.compose.ui.unit.dp
     val tabIds = notes.map { it.id }
     val activeName = notes.firstOrNull { it.id == active }?.name
     val haptics = LocalHapticFeedback.current
+    val moveLeft = stringResource(R.string.move_tab_left)
+    val moveRight = stringResource(R.string.move_tab_right)
+    val unsaved = stringResource(R.string.unsaved_changes)
     val edge = with(LocalDensity.current) { 48.dp.toPx() }
     LaunchedEffect(dragging) {
         while (dragging != null) {
@@ -62,8 +68,8 @@ import androidx.compose.ui.unit.dp
                 .onGloballyPositioned { bounds[note.id] = it.boundsInRoot() }
                 .graphicsLayer { shadowElevation = if (dragging == note.id) 8.dp.toPx() else 0f }
                 .semantics { customActions = listOf(
-                    CustomAccessibilityAction("Move tab left") { val index = currentNotes.indexOfFirst { it.id == note.id }; if (index > 0) move(note.id, index - 1); index > 0 },
-                    CustomAccessibilityAction("Move tab right") { val index = currentNotes.indexOfFirst { it.id == note.id }; if (index < currentNotes.lastIndex) move(note.id, index + 1); index < currentNotes.lastIndex }
+                    CustomAccessibilityAction(moveLeft) { val index = currentNotes.indexOfFirst { it.id == note.id }; if (index > 0) move(note.id, index - 1); index > 0 },
+                    CustomAccessibilityAction(moveRight) { val index = currentNotes.indexOfFirst { it.id == note.id }; if (index < currentNotes.lastIndex) move(note.id, index + 1); index < currentNotes.lastIndex }
                 ) }
                 .pointerInput(note.id) {
                     detectDragGesturesAfterLongPress(onDragStart = { offset ->
@@ -79,12 +85,12 @@ import androidx.compose.ui.unit.dp
                     })
                 }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { select(note.id) }, contentPadding = PaddingValues(start = 16.dp, end = 4.dp), modifier = Modifier.widthIn(max = 220.dp)) { Text((if (note.dirty) "• " else "") + note.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    IconButton(onClick = { close(note.id) }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_close), "Close ${note.name}", Modifier.size(20.dp)) }
+                    TextButton(onClick = { select(note.id) }, contentPadding = PaddingValues(start = 16.dp, end = 4.dp), modifier = Modifier.widthIn(max = 220.dp).heightIn(min = 48.dp).semantics { selected = note.id == active; if (note.dirty) stateDescription = unsaved }) { Text((if (note.dirty) "• " else "") + note.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    IconButton(onClick = { close(note.id) }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_close), stringResource(R.string.close_item, note.name), Modifier.size(20.dp)) }
                 }
             }
         }
       }
-      IconButton(onClick = newNote, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_add), "New tab") }
+      IconButton(onClick = newNote, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_add), stringResource(R.string.new_tab)) }
     }
 }

@@ -90,8 +90,10 @@ class AgentRelayMediaIntegrationTest {
             assertTrue(jpegBitmap.width <= 1000)
             jpegBitmap.recycle()
             assertEquals(sha256(note.content), jpegResult.getString("revision"))
-            assertEquals("live reading context should identify the current tab", note.id,
-                jpegResult.getJSONObject("metadata").getString("tabId"))
+            // The same globally qualified id list_tabs returns (tab:<device>:<window>:<note>).
+            val contextTab = jpegResult.getJSONObject("metadata").getString("tabId")
+            assertTrue("live reading context should identify the current tab: $contextTab",
+                contextTab.startsWith("tab:") && contextTab.endsWith(":${note.id}"))
 
             val defaultRender = call("render_tab", JSONObject().put("width", 1000))
             assertNull(defaultRender.second)

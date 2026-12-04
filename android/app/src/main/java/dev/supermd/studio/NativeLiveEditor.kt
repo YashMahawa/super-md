@@ -197,9 +197,17 @@ internal class NativeLiveEditor(
         // Plain text only: copying the Editable would bring the editor's own
         // layout watchers along and re-lay it out for every span again.
         val target = if (fresh) android.text.SpannableStringBuilder(editable.toString()) else text ?: return
+        // Never restyle the word the keyboard is still composing: changing
+        // spans across it makes some IMEs restart or commit the composition.
+        val composeStart = if (fresh) -1 else android.view.inputmethod.BaseInputConnection.getComposingSpanStart(target)
+        val composeEnd = if (composeStart < 0) -1 else android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(target)
+        val composing = { start: Int, end: Int -> composeStart >= 0 && end >= composeStart && start <= composeEnd }
         target.getSpans(region.first, region.last, LiveMark::class.java).forEach { span ->
-            if (wanted.remove(span.key + "@${target.getSpanStart(span)}:${target.getSpanEnd(span)}") == null) target.removeSpan(span)
+            val start = target.getSpanStart(span); val end = target.getSpanEnd(span)
+            if (composing(start, end)) { wanted.remove(span.key + "@$start:$end"); return@forEach }
+            if (wanted.remove(span.key + "@$start:$end") == null) target.removeSpan(span)
         }
+        wanted.values.removeAll { (_, start, end) -> composing(start, end) }
         // In start order: SpannableStringBuilder sorts on insert, so unsorted
         // spans cost quadratic time (1.4 s for 8000 of them).
         wanted.values.sortedBy { it.second }.forEach { (span, start, end) -> target.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
@@ -279,13 +287,15 @@ internal class NativeLiveEditor(
         override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int,
                                        text: CharSequence, start: Int, end: Int, first: Boolean, layout: Layout?) {
             val color = p.color
+            // [x] is the paragraph's leading edge: the right edge when [dir] is -1 (RTL).
             if (bar) {
                 p.color = look.accent
-                c.drawRect(x.toFloat(), top.toFloat(), x + margin * 0.22f, bottom.toFloat(), p)
+                val edge = x + dir * margin * 0.22f
+                c.drawRect(minOf(x.toFloat(), edge), top.toFloat(), maxOf(x.toFloat(), edge), bottom.toFloat(), p)
             } else if (bullet && first && text is Spanned && text.getSpans(start, minOf(end, start + depth * 4 + 2), Hidden::class.java).isNotEmpty()) {
                 // The "- " marker is hidden here, so draw the bullet in its place.
                 p.color = look.ink
-                c.drawCircle(x + margin - p.textSize * 0.55f, (top + baseline) / 2f + p.textSize * 0.12f, p.textSize * 0.16f, p)
+                c.drawCircle(x + dir * (margin - p.textSize * 0.55f), (top + baseline) / 2f + p.textSize * 0.12f, p.textSize * 0.16f, p)
             }
             p.color = color
         }

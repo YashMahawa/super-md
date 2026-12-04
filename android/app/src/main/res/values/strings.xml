@@ -1,0 +1,472 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every user-visible string in the Android app. Translations live in
+     values-<locale>/strings.xml; LocaleCompletenessTest checks that each
+     locale has every key with the same format arguments. -->
+<resources>
+    <string name="app_name" translatable="false">Super MD</string>
+
+    <!-- Common actions -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="back">Back</string>
+    <string name="save">Save</string>
+    <string name="save_as">Save as</string>
+    <string name="discard">Discard</string>
+    <string name="rename">Rename</string>
+    <string name="create">Create</string>
+    <string name="not_now">Not now</string>
+    <string name="continue_action">Continue</string>
+    <string name="overwrite">Overwrite</string>
+    <string name="selected">Selected</string>
+    <string name="find">Find</string>
+    <string name="find_next">Find next</string>
+    <string name="replace">Replace</string>
+    <string name="replace_with">Replace with</string>
+    <string name="no_matches">No matches</string>
+    <string name="search_text">Search text</string>
+    <string name="find_in_note">Find in note</string>
+    <string name="find_and_replace">Find and replace</string>
+    <string name="settings">Settings</string>
+
+    <!-- Top bar and note status -->
+    <string name="update_available">Super MD %1$s is available. See Settings → About &amp; updates.</string>
+    <string name="status_restore_access">Local draft · restore file access</string>
+    <string name="status_conflict">Changed on disk · autosave paused</string>
+    <string name="status_draft_recovered">Draft recovered automatically</string>
+    <string name="status_saved">Saved</string>
+    <string name="status_local_draft">Local draft</string>
+    <string name="show_contents">Show contents</string>
+    <string name="open_files">Open files</string>
+    <string name="save_note">Save note</string>
+    <string name="export">Export</string>
+    <string name="more_actions">More actions</string>
+    <string name="reopen_closed_tab">Reopen closed tab</string>
+    <string name="new_window">New window</string>
+    <string name="share_note">Share note</string>
+    <string name="insert_image_or_link">Insert image or link</string>
+    <string name="fix_latex">Fix LaTeX</string>
+    <string name="rename_note">Rename note</string>
+    <string name="note_name">Note name</string>
+    <string name="mode_live">Live</string>
+    <string name="mode_source">Source</string>
+    <string name="mode_read">Read</string>
+    <string name="mode_split">Split</string>
+    <string name="undo">Undo (Ctrl+Z)</string>
+    <string name="redo">Redo (Ctrl+Y)</string>
+    <string name="contents">Contents</string>
+    <string name="exit_fullscreen">Exit fullscreen</string>
+    <string name="fullscreen_study">Fullscreen study</string>
+    <string name="centre_locked">Centre locked · unlock horizontal movement</string>
+    <string name="lock_to_centre">Lock document to centre</string>
+    <string name="preparing_document">Preparing your document…</string>
+    <string name="couldnt_finish">Couldn\'t finish</string>
+
+    <!-- Formulas, links and pictures -->
+    <string name="no_formula_problems">No formula problems found</string>
+    <plurals name="fixed_formulas">
+        <item quantity="one">Fixed %d formula</item>
+        <item quantity="other">Fixed %d formulas</item>
+    </plurals>
+    <string name="could_not_fix_formulas">Could not fix formulas: %1$s</string>
+    <string name="could_not_remember_folder">Could not remember this folder: %1$s</string>
+    <string name="could_not_export_pdf">Could not export PDF: %1$s</string>
+    <string name="could_not_open_note_link">Could not open note link: %1$s</string>
+    <string name="theme_guide">Theme authoring guide</string>
+    <string name="theme_guide_missing">The theme guide is missing from this build</string>
+
+    <!-- File access and conflicts -->
+    <string name="restore_file_access">Restore file access</string>
+    <string name="allow_linked_access">Allow linked file access</string>
+    <string name="document_access_message">File access needs to be restored. Your edits are kept in the local draft. Choose the original file in Android\'s file picker, or save a copy.</string>
+    <string name="linked_access_message">Linked file access is needed. Choose the linked file in Android\'s file picker, then retry the export. Your note is unchanged.</string>
+    <string name="save_copy_instead">Save a copy instead</string>
+    <string name="choose_original_file">Choose original file</string>
+    <string name="choose_linked_file">Choose linked file</string>
+    <string name="folder_access_title">Allow folder access for note links</string>
+    <string name="folder_access_body">Super MD needs permission for the folder containing this note to open linked notes like “%1$s”. Your current note and edits remain untouched.</string>
+    <string name="choose_folder">Choose folder</string>
+    <string name="save_changes_title">Save changes to %1$s?</string>
+    <string name="save_changes_body">Save your changes before closing, or discard them.</string>
+    <string name="changed_on_disk_title">%1$s changed on disk</string>
+    <string name="changed_on_disk_body">This note was modified outside Super MD since you opened or last saved it. Save a copy to keep both versions, or overwrite the file on disk.</string>
+    <string name="changed_on_disk">Changed on disk</string>
+    <string name="conflict_banner_body">This file was modified outside Super MD. Autosave is paused for this tab.</string>
+    <string name="reload_from_disk">Reload from disk</string>
+
+    <!-- Search across notes -->
+    <string name="search_across_notes">Search across notes</string>
+    <string name="search_scope_folder">Streams live tabs and folder notes (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_no_folder">No folder open · searching open tabs and accessible recent notes</string>
+    <string name="search_placeholder">Search text across notes…</string>
+    <string name="clear_query">Clear query</string>
+    <string name="match_case">Match case</string>
+    <string name="diagrams">Diagrams</string>
+    <string name="search_scanning">Scanning · %1$d (%2$d files)…</string>
+    <string name="search_results">%1$d%2$s in %3$d files</string>
+    <string name="search_hint">Type to search Markdown prose across notes. Inline SVG, Mermaid, and chart blocks are skipped unless Diagrams is enabled.</string>
+    <string name="no_matches_found">No matches found.</string>
+    <string name="edited">Edited</string>
+    <string name="line_number">L%1$d</string>
+    <string name="line_number_description">Line %1$d</string>
+
+    <!-- Welcome -->
+    <string name="welcome_title_1">Welcome to Super MD</string>
+    <string name="welcome_title_2">Make it comfortable</string>
+    <string name="welcome_title_3">Your next clear thought</string>
+    <string name="step_of">%1$d of %2$d</string>
+    <string name="welcome_body_1a">A calm place for notes, equations and ideas. Ordinary files, no vault, no account.</string>
+    <string name="welcome_body_1b">Write in Live, edit precisely in Source, or settle into Read. Tablets also have Split.</string>
+    <string name="welcome_body_3a">Explore equations, sliders and diagrams in the sample. PDFs are typeset locally, including on this device.</string>
+    <string name="welcome_body_3b">Python runs only when you press Run. Only run code you trust.</string>
+    <string name="welcome_body_3c">For images beside a note, open its containing folder to grant Android permission.</string>
+    <string name="explore_sample">Explore the sample</string>
+    <string name="open_a_note">Open a note</string>
+    <string name="appearance">Appearance</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_black">Black</string>
+    <string name="theme_pure_black">Pure black</string>
+    <string name="reading_font">Reading font</string>
+    <string name="font_sans">Sans</string>
+    <string name="font_serif">Serif</string>
+    <string name="font_mono">Mono</string>
+    <string name="expressive_motion">Expressive motion</string>
+
+    <!-- Files drawer -->
+    <string name="your_files">Your files</string>
+    <string name="open_note">Open note</string>
+    <string name="open_folder">Open folder</string>
+    <string name="no_vault">No vault. No hidden metadata.</string>
+    <string name="recent_notes">Recent notes</string>
+    <string name="clear_unpinned">Clear unpinned</string>
+    <string name="navigate_up">Navigate up</string>
+    <string name="create_in_folder">Create in folder</string>
+    <string name="new_md_note_menu">New Markdown note (.md)</string>
+    <string name="new_smd_note_menu">New portable note (.smd)</string>
+    <string name="new_subfolder">New subfolder</string>
+    <string name="close_folder">Close folder</string>
+    <string name="up_to">Up to %1$s</string>
+    <string name="folder_root">Folder root</string>
+    <string name="actions_for">Actions for %1$s</string>
+    <string name="new_md_note">New Markdown note</string>
+    <string name="new_portable_note">New portable note</string>
+    <string name="in_folder">In %1$s</string>
+    <string name="folder">Folder</string>
+    <string name="folder_name">Folder name</string>
+    <string name="will_create">Will create %1$s</string>
+    <string name="rename_folder">Rename folder</string>
+    <string name="saves_as">Saves as %1$s</string>
+    <string name="pinned">Pinned</string>
+    <string name="recent_note_actions">Recent note actions</string>
+    <string name="pin_note">Pin note</string>
+    <string name="unpin_note">Unpin note</string>
+
+    <!-- Tabs, outline and empty state -->
+    <string name="move_tab_left">Move tab left</string>
+    <string name="move_tab_right">Move tab right</string>
+    <string name="close_item">Close %1$s</string>
+    <string name="new_tab">New tab</string>
+    <string name="unsaved_changes">Unsaved changes</string>
+    <string name="outline_empty">Headings in this note will appear here.</string>
+    <string name="collapse_item">Collapse %1$s</string>
+    <string name="expand_item">Expand %1$s</string>
+    <string name="heading_level">Heading level %1$d</string>
+    <string name="no_note_open">No note open</string>
+    <string name="empty_description">Start a new note, open a Markdown or .smd file, or browse a folder.</string>
+    <string name="new_note">New note</string>
+    <string name="open_file">Open file</string>
+    <string name="browse_folders">Browse folders</string>
+
+    <!-- Read mode -->
+    <string name="reader_failed">Could not open this note in the reader.</string>
+    <string name="diagram_description">Diagram: %1$s</string>
+    <string name="formula_description">Formula: %1$s</string>
+    <string name="run">Run</string>
+    <string name="running">Running…</string>
+    <string name="figure">Figure</string>
+    <string name="python_failed">Python failed</string>
+
+    <!-- Formatting bar -->
+    <string name="markdown_formatting">Markdown formatting</string>
+    <string name="format_with_shortcut">%1$s (%2$s)</string>
+    <string name="fmt_bold">Bold</string>
+    <string name="fmt_italic">Italic</string>
+    <string name="fmt_inline_code">Inline code</string>
+    <string name="fmt_link">Link</string>
+    <string name="fmt_heading">Heading</string>
+    <string name="fmt_list">Bulleted list</string>
+    <string name="fmt_quote">Blockquote</string>
+    <string name="fmt_inline_math">Inline math</string>
+
+    <!-- Export -->
+    <string name="share_your_note">Share your note</string>
+    <string name="export_your_note">Export your note</string>
+    <string name="format_pdf">PDF</string>
+    <string name="format_markdown">Markdown</string>
+    <string name="format_smd">Portable SMD</string>
+    <string name="format_zip">ZIP</string>
+    <string name="export_pdf_description">Vector equations, plots and real pagination. Typeset locally on this device.</string>
+    <string name="export_zip_description">Obsidian-ready Markdown and images in one ZIP. Sliders become static figures; diagrams and charts become linked SVG images.</string>
+    <string name="export_md_description">SVGs and diagram sources are embedded in the Markdown. Images and GIFs keep readable relative filenames.</string>
+    <string name="export_smd_title">Your Markdown and images in one editable file.</string>
+    <string name="export_smd_description">Reopen it in Super MD to edit, drop in images, or select an image to replace or remove it. Source mode shows Markdown, never image bytes.</string>
+    <string name="saves_to_downloads">Saves directly to Downloads/Super MD.</string>
+    <string name="saves_to_folder">Saves directly to your configured note folder.</string>
+    <string name="prepare_share">Prepare &amp; share</string>
+    <string name="export_markdown">Export Markdown</string>
+    <string name="export_zip">Export ZIP</string>
+    <string name="choose_destination_export">Choose destination &amp; export</string>
+    <string name="paper">Paper</string>
+    <string name="document_font">Document font</string>
+    <string name="margins_mm">Margins · %1$d mm</string>
+    <string name="font_size_pt">Font size · %1$s pt</string>
+    <string name="line_spacing">Line spacing · %1$s</string>
+    <string name="paragraph_spacing">Paragraph spacing · %1$s</string>
+    <string name="page_numbers">Page numbers</string>
+    <string name="light_material_theme">Light Material theme</string>
+    <string name="themed_pdf_description">Off uses plain paper. On uses your accent with light surfaces, even in dark mode.</string>
+
+    <!-- Settings home -->
+    <string name="personalize">Personalize Super MD</string>
+    <string name="choose_section">Choose a settings section</string>
+    <string name="section_appearance">Appearance</string>
+    <string name="section_appearance_desc">Themes, colors, motion and custom theme files</string>
+    <string name="section_language">Language</string>
+    <string name="section_language_desc">App language and text direction</string>
+    <string name="section_reading">Reading &amp; media</string>
+    <string name="section_reading_desc">Typography, reading layout, images and diagrams</string>
+    <string name="section_files">Files &amp; startup</string>
+    <string name="section_files_desc">Autosave, startup behavior, note location and recovery</string>
+    <string name="section_writing">Writing &amp; shortcuts</string>
+    <string name="section_writing_desc">Spelling, LaTeX, selected text and Python</string>
+    <string name="section_agent">Agent connection</string>
+    <string name="section_agent_desc">Pair and manage local agent access</string>
+    <string name="section_storage">Storage</string>
+    <string name="section_storage_desc">Inspect app-owned storage</string>
+    <string name="section_updates">Updates &amp; about</string>
+    <string name="section_updates_desc">Release updates, notifications and app details</string>
+
+    <!-- Language -->
+    <string name="app_language">App language</string>
+    <string name="language_system">System default</string>
+    <string name="language_intro">Menus and messages use this language. Each note keeps its own language and writing direction.</string>
+
+    <!-- Appearance -->
+    <string name="workspace_appearance">Workspace appearance</string>
+    <string name="appearance_intro">System follows your wallpaper colors. Fullscreen can have a different theme.</string>
+    <string name="workspace_theme">Workspace theme</string>
+    <string name="fullscreen_theme">Fullscreen theme</string>
+    <string name="theme_color">Theme color</string>
+    <string name="accent_blue">Blue</string>
+    <string name="accent_violet">Violet</string>
+    <string name="accent_rose">Rose</string>
+    <string name="accent_amber">Amber</string>
+    <string name="custom_theme_colors_note">Colors follow your active custom theme. Reset it to use the built-in accent picker.</string>
+    <string name="motion_description">Spring transitions and responsive controls</string>
+    <string name="custom_theme">Custom theme</string>
+    <string name="builtin_appearance">Built-in appearance</string>
+    <string name="custom_theme_intro">Choose a bundled preset or import your own JSON theme to customize controls, colors, reading typography and background patterns. Reading font and text size remain yours.</string>
+    <string name="theme_preset">Theme preset</string>
+    <string name="saved_imported_themes">Saved imported themes</string>
+    <string name="linked_external_file">Linked external file</string>
+    <string name="remove_item">Remove %1$s</string>
+    <string name="import_theme">Import theme…</string>
+    <string name="export_template">Export template…</string>
+    <string name="export_theme">Export theme…</string>
+    <string name="share_theme">Share theme…</string>
+    <string name="share_theme_chooser">Share theme</string>
+    <string name="no_app_share_theme">No app could share the theme: %1$s</string>
+    <string name="reload_file">Reload file</string>
+    <string name="reset_builtin">Reset to built-in</string>
+    <string name="reading_background">Reading background</string>
+    <string name="pattern">Pattern</string>
+    <string name="pattern_none">None</string>
+    <string name="pattern_paws">Cat paws</string>
+    <string name="pattern_dots">Dots</string>
+    <string name="pattern_grid">Grid</string>
+    <string name="pattern_diagonal">Diagonal</string>
+    <string name="pattern_gradient">Gradient</string>
+    <string name="visibility_percent">Visibility · %1$d%%</string>
+    <string name="paw_size">Paw size · %1$d px</string>
+    <string name="pattern_spacing">Pattern spacing · %1$d px</string>
+    <string name="viewing_only">Viewing only. Your theme file, notes and PDF exports are unchanged.</string>
+    <string name="use_theme_background">Use theme\'s background settings</string>
+    <string name="theme_edit_hint">Edit the exported JSON with an editor or AI, then import it. Providers that support notifications update automatically; otherwise tap Reload.</string>
+    <string name="search_themes">Search themes</string>
+    <string name="no_matching_themes">No matching themes</string>
+    <string name="imported_theme">Imported · %1$s</string>
+    <string name="search_fonts">Search fonts</string>
+    <string name="no_matching_fonts">No matching fonts</string>
+
+    <!-- Reading & media -->
+    <string name="reading">Reading</string>
+    <string name="continue_position">Continue from last reading position</string>
+    <string name="full_document_accessibility">Full document accessibility</string>
+    <string name="full_document_accessibility_desc">Keeps the complete document in the semantic tree for assistive technology and browser Find. Large notes may use substantially more memory.</string>
+    <string name="import_font">Import font…</string>
+    <string name="text_size">Text size · %1$d px</string>
+    <string name="reading_width">Reading width · %1$d%%</string>
+    <string name="vertical_spacing">Vertical spacing · %1$s</string>
+    <string name="reading_width_desc">Width adapts to this window and fullscreen. Pinch text, images and plots independently.</string>
+    <string name="images_and_diagrams">Images &amp; diagrams</string>
+    <string name="image_original">Original (off)</string>
+    <string name="image_invert">Invert in dark themes</string>
+    <string name="image_auto">Auto adapt to theme</string>
+    <string name="image_monochrome">Theme monochrome</string>
+    <string name="image_contrast">Separate from theme</string>
+    <string name="image_appearance">Image appearance</string>
+    <string name="diagram_appearance">Diagram appearance (SVG, Mermaid &amp; charts)</string>
+    <string name="separation_strength">Separation strength · %1$s</string>
+    <string name="images_desc">Auto adapts neutral ink and paper, preserving readable colours. Theme monochrome recolours the whole image. Separation preserves original colours and adds a readable backing and edge. Original files and PDF exports are unchanged.</string>
+
+    <!-- Files & startup -->
+    <string name="file_handling">File handling</string>
+    <string name="recover_deleted_draft">Recover latest deleted draft</string>
+    <string name="on_startup">On startup</string>
+    <string name="startup_restore">Restore previous tabs</string>
+    <string name="startup_new">New blank note</string>
+    <string name="startup_desc">Unsaved drafts are recovered in either mode. Welcome is shown only on first use.</string>
+    <string name="autosave_existing">Autosave existing notes</string>
+    <string name="new_note_location">New note location</string>
+    <string name="downloads">Downloads</string>
+
+    <!-- Writing & shortcuts -->
+    <string name="writing">Writing</string>
+    <string name="typewriter_scrolling">Typewriter scrolling</string>
+    <string name="typewriter_desc">Off by default. Vertically centers the active line in Source, Split and Live while typing.</string>
+    <string name="spell_check">Spell check</string>
+    <string name="grammar_check">Grammar check</string>
+    <string name="latex_autofix">LaTeX autofix on paste</string>
+    <string name="latex_autofix_desc">Off by default. Repairs validated LaTeX errors in pasted text in Source and Live. Code, links and existing formula fragments are protected; Undo restores the paste.</string>
+    <string name="spelling_desc">Off by default. Offline spelling supports English, French and Spanish. Set the note’s lang property to en, fr or es to override the system language. Grammar checks repeated words and adds a/an checks in English.</string>
+    <string name="selected_text">Selected text</string>
+    <string name="selection_assistant">Selection assistant</string>
+    <string name="selection_desc">Select text and use Search Google or Ask in the selection toolbar. Ask copies the text and opens the assistant for you to paste and review; it never submits a prompt automatically.</string>
+    <string name="python_and_windows">Python &amp; windows</string>
+    <string name="shortcuts_desc">Hardware keyboard shortcuts: Ctrl+Shift+F searches across notes, Ctrl+F finds in the current note, and Esc dismisses overlays.</string>
+    <string name="python_desc">NumPy and Matplotlib run locally in a separate worker. Code runs only when you press Run; never automatically on open or export.</string>
+    <string name="windows_desc">New window opens an independent workspace. Your device controls split-screen and desktop window placement. Hold and drag a tab to reorder it.</string>
+    <string name="monochrome_icon_desc">The monochrome icon follows your launcher\'s themed-icon setting.</string>
+
+    <!-- Storage -->
+    <string name="clear_python_title">Clear temporary Python results?</string>
+    <string name="clear_python_body">This deletes app-generated Python plots and execution previews. Saved notes, recovery drafts, exported files and installed Python are not deleted. Re-run a Python cell to regenerate missing previews.</string>
+    <string name="clear_results">Clear results</string>
+    <string name="storage_diagnostics">Storage diagnostics</string>
+    <string name="storage_desc">Inspect app-owned storage sizes and file counts. Clean only generated Python previews with confirmation; notes, exports and recovery are protected.</string>
+    <string name="inspecting">Inspecting…</string>
+    <string name="inspect_storage">Inspect storage</string>
+    <string name="retained_app_data">Retained app data</string>
+    <string name="execution_results">Execution results</string>
+    <string name="clear_python_ellipsis">Clear temporary Python results…</string>
+    <string name="other_cache">Other cache</string>
+    <string name="storage_partial">Some entries could not be measured or were skipped; totals may be incomplete. No files were changed.</string>
+    <string name="storage_workspace">Workspace and window recovery</string>
+    <string name="storage_deleted_drafts">Deleted-draft recovery</string>
+    <string name="storage_closed_notes">Closed-note recovery</string>
+    <string name="storage_conflict_drafts">Reader conflict drafts</string>
+    <string name="storage_other_files">Other app-owned files</string>
+    <string name="storage_legacy_results">Execution results (legacy cache location; preserved by Super MD; Android may clear cache)</string>
+    <string name="storage_other_cache">Other app cache (Android may clear cache)</string>
+    <string name="storage_usage">%1$s · %2$s</string>
+    <plurals name="file_count">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <plurals name="entries_skipped">
+        <item quantity="one">%d entry skipped or unreadable</item>
+        <item quantity="other">%d entries skipped or unreadable</item>
+    </plurals>
+
+    <!-- About & updates -->
+    <string name="about_and_updates">About &amp; updates</string>
+    <string name="app_version">Super MD %1$s</string>
+    <string name="copyright" translatable="false">© Yash Mahawar · MIT License</string>
+    <string name="check_on_open">Check for updates on opening</string>
+    <string name="auto_download">Automatically download updates</string>
+    <string name="updates_desc">Only published release APKs, verified against the release checksum and signing certificate. Downloads are remembered between launches and saved in Downloads → Super MD. Android asks for approval; the app\'s installer copies are removed after a successful upgrade, not after cancellation.</string>
+    <string name="check_for_updates">Check for updates</string>
+    <string name="install_update">Install update</string>
+    <string name="download_update">Download update</string>
+    <string name="could_not_open_installer">Could not open installer</string>
+    <string name="save_apk">Save verified APK to Downloads</string>
+    <string name="open_github_release">Open latest release on GitHub</string>
+    <string name="could_not_open_github">Could not open GitHub releases: %1$s</string>
+    <string name="update_notification_permissions">Update notification permissions</string>
+
+    <!-- Live Agent Access -->
+    <string name="live_agent_access">Live Agent Access</string>
+    <string name="agent_intro">Enter your own Super MD relay server or import a trusted pairing file. Connect an AI client to currently open tabs on this device. Access is off by default; the relay does not store notes.</string>
+    <string name="relay_origin">HTTPS relay origin</string>
+    <string name="agent_state_connected">Connected</string>
+    <string name="agent_state_connecting">Connecting</string>
+    <string name="agent_state_disconnected">Disconnected</string>
+    <string name="agent_status_on">%1$s · reconnects while this app is open</string>
+    <string name="agent_status_off">Off · the device will not connect to the relay</string>
+    <string name="create_workspace">Create workspace &amp; export pairing file</string>
+    <string name="join_pairing">Join from pairing file…</string>
+    <string name="export_pairing">Export trusted pairing file…</string>
+    <string name="export_skill">Export skill package (.zip)…</string>
+    <string name="copy_mcp_url">Copy private MCP URL</string>
+    <string name="save_setup">Save setup instructions…</string>
+    <string name="agent_explain">The pairing file authorizes trusted devices; it is not for an AI client. Give the AI client only the private MCP URL. Each phone or open app window gets its own device key. Turning Live Agent Access off disconnects this app. Revoke removes this device from the relay and erases this device\'s credentials.</string>
+    <string name="revoke_device">Revoke this device\'s Live Agent access</string>
+    <string name="agent_revoking_previous">Disconnecting and revoking previous device registrations…</string>
+    <string name="agent_revoking">Disconnecting and revoking device registrations…</string>
+    <string name="agent_revoke_unconfirmed">Local credentials were erased, but the relay could not confirm revocation. A previously copied device key may remain usable until the relay expires or restarts.</string>
+    <string name="agent_revoked">Live Agent access revoked on this device and the relay confirmed removal.</string>
+    <string name="agent_joined">This Android device joined the workspace. Switch Live Agent Access on when you want it connected. Keep the pairing file private.</string>
+    <string name="could_not_join_workspace">Could not join workspace: %1$s</string>
+    <string name="pairing_write_failed">Android could not write the pairing file</string>
+    <string name="pairing_saved">Trusted pairing file saved. Share it only with a device you trust.</string>
+    <string name="pairing_save_failed">Could not save pairing file</string>
+    <string name="could_not_create_workspace">Could not create workspace: %1$s</string>
+    <string name="pairing_empty">Pairing file is empty or too large</string>
+    <string name="pairing_unreadable">The pairing file cannot be read</string>
+    <string name="could_not_read_pairing">Could not read pairing file: %1$s</string>
+    <string name="guide_write_failed">Android could not write the setup guide</string>
+    <string name="setup_saved">Setup instructions saved.</string>
+    <string name="guide_save_failed">Could not save setup guide</string>
+    <string name="skill_write_failed">Android could not write the skill package</string>
+    <string name="skill_saved">Skill package saved.</string>
+    <string name="skill_save_failed">Could not save skill package</string>
+    <string name="join_first">Create or join a workspace first</string>
+    <string name="could_not_load_skill">Could not load skill package: %1$s</string>
+    <string name="mcp_copied">Private MCP connector URL copied. Share it only with the intended AI client.</string>
+
+    <!-- Messages from the workspace -->
+    <string name="applied_theme">Applied %1$s</string>
+    <string name="theme_not_applied">Theme not applied; previous appearance kept. %1$s</string>
+    <string name="removed_item">Removed %1$s</string>
+    <string name="could_not_export_theme">Could not export theme: %1$s</string>
+    <string name="could_not_share_theme">Could not share theme: %1$s</string>
+    <string name="exported_to_downloads">Exported %1$s to Downloads/Super MD</string>
+    <string name="exported_to_folder">Exported %1$s to your configured folder</string>
+    <string name="share_copy_ready">Share copy ready</string>
+    <string name="autosave_paused">Autosave paused: %1$s</string>
+    <string name="file_changed_on_disk">This file changed on disk. Autosave is paused for this tab.</string>
+    <string name="tab_closed">Tab closed. Reopen from the menu to recover edits.</string>
+    <string name="no_more_deleted_drafts">No additional deleted drafts to recover.</string>
+    <string name="could_not_import_font">Could not import font: %1$s</string>
+    <string name="pdf_export_cancelled">PDF export cancelled</string>
+    <string name="could_not_open_folder">Could not open folder: %1$s</string>
+    <string name="could_not_list_folder">Could not list folder: %1$s</string>
+    <string name="could_not_open_note">Could not open note: %1$s</string>
+    <string name="could_not_export_portable">Could not export portable note: %1$s</string>
+    <string name="could_not_export_markdown">Could not export Markdown: %1$s</string>
+    <string name="could_not_save_portable">Could not save portable note: %1$s</string>
+    <string name="could_not_save_note">Could not save note: %1$s</string>
+    <string name="created_item">Created %1$s</string>
+    <string name="created_folder">Created folder %1$s</string>
+    <string name="could_not_create_note">Could not create note: %1$s</string>
+    <string name="could_not_create_subfolder">Could not create subfolder: %1$s</string>
+    <string name="could_not_rename">Could not rename: %1$s</string>
+    <string name="renamed_to">Renamed to %1$s</string>
+    <string name="portable_saved">Portable note saved</string>
+    <string name="portable_exported">Portable .smd exported</string>
+    <string name="pdf_exported">PDF exported</string>
+    <string name="could_not_insert_image">Could not insert image: %1$s</string>
+    <string name="unsupported_drop_image">Only supported images (PNG, JPEG, GIF, WebP, AVIF, or SVG) can be dropped into a note.</string>
+</resources>

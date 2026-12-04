@@ -43,6 +43,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 
 /**
  * What the reading pane shows with every tab closed: an expressive shape,
@@ -54,7 +57,7 @@ internal fun EmptyWorkspace(chromeHeight: Dp, motion: Boolean, onNew: () -> Unit
     val palette = MaterialTheme.colorScheme
     var shown by remember { mutableStateOf(!motion) }
     LaunchedEffect(Unit) { shown = true }
-    val scale by animateFloatAsState(if (shown) 1f else .8f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow), label = "Empty state")
+    val scale by animateFloatAsState(if (shown) 1f else .8f, if (motion) spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow) else androidx.compose.animation.core.snap(), label = "Empty state")
     Box(Modifier.fillMaxSize().background(palette.surface).verticalScroll(rememberScrollState()).padding(top = chromeHeight), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 420.dp).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(120.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(MaterialShapes.Cookie9Sided.toShape())
@@ -62,20 +65,20 @@ internal fun EmptyWorkspace(chromeHeight: Dp, motion: Boolean, onNew: () -> Unit
                 Icon(Icons.Rounded.Description, null, Modifier.size(52.dp), tint = palette.onPrimary)
             }
             Spacer(Modifier.height(28.dp))
-            Text("No note open", style = MaterialTheme.typography.headlineSmall, color = palette.onSurface)
+            Text(stringResource(R.string.no_note_open), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = palette.onSurface)
             Spacer(Modifier.height(8.dp))
-            Text("Start a new note, open a Markdown or .smd file, or browse a folder.", style = MaterialTheme.typography.bodyLarge,
+            Text(stringResource(R.string.empty_description), style = MaterialTheme.typography.bodyLarge,
                 color = palette.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(Modifier.height(28.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = onNew, contentPadding = ButtonDefaults.MediumContentPadding) {
-                    Icon(Icons.Rounded.Add, null, Modifier.size(ButtonDefaults.IconSize)); Spacer(Modifier.size(ButtonDefaults.IconSpacing)); Text("New note")
+                    Icon(Icons.Rounded.Add, null, Modifier.size(ButtonDefaults.IconSize)); Spacer(Modifier.size(ButtonDefaults.IconSpacing)); Text(stringResource(R.string.new_note))
                 }
                 FilledTonalButton(onClick = onOpen) {
-                    Icon(Icons.Rounded.Description, null, Modifier.size(ButtonDefaults.IconSize)); Spacer(Modifier.size(ButtonDefaults.IconSpacing)); Text("Open file")
+                    Icon(Icons.Rounded.Description, null, Modifier.size(ButtonDefaults.IconSize)); Spacer(Modifier.size(ButtonDefaults.IconSpacing)); Text(stringResource(R.string.open_file))
                 }
                 TextButton(onClick = onFolder) {
-                    Icon(Icons.Rounded.FolderOpen, null, Modifier.size(ButtonDefaults.IconSize)); Spacer(Modifier.size(ButtonDefaults.IconSpacing)); Text("Browse folders")
+                    Icon(Icons.Rounded.FolderOpen, null, Modifier.size(ButtonDefaults.IconSize)); Spacer(Modifier.size(ButtonDefaults.IconSpacing)); Text(stringResource(R.string.browse_folders))
                 }
             }
         }

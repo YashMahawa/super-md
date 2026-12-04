@@ -40,20 +40,20 @@ import androidx.compose.ui.unit.dp
 
 internal data class MarkdownFormatSpec(
     val id: String,
-    val label: String,
+    @androidx.annotation.StringRes val label: Int,
     val shortcutHint: String,
     val icon: ImageVector,
 )
 
 internal val MARKDOWN_FORMAT_SPECS: List<MarkdownFormatSpec> = listOf(
-    MarkdownFormatSpec("bold", "Bold", "Ctrl+B", Icons.Rounded.FormatBold),
-    MarkdownFormatSpec("italic", "Italic", "Ctrl+I", Icons.Rounded.FormatItalic),
-    MarkdownFormatSpec("inline_code", "Inline code", "Ctrl+E", Icons.Rounded.Code),
-    MarkdownFormatSpec("link", "Link", "Ctrl+K", Icons.Rounded.Link),
-    MarkdownFormatSpec("heading", "Heading", "Ctrl+Shift+H", Icons.Rounded.Title),
-    MarkdownFormatSpec("list", "Bulleted list", "Ctrl+Shift+L", Icons.AutoMirrored.Rounded.FormatListBulleted),
-    MarkdownFormatSpec("quote", "Blockquote", "Ctrl+Shift+Q", Icons.Rounded.FormatQuote),
-    MarkdownFormatSpec("inline_math", "Inline math", "Ctrl+Shift+M", Icons.Rounded.Functions),
+    MarkdownFormatSpec("bold", R.string.fmt_bold, "Ctrl+B", Icons.Rounded.FormatBold),
+    MarkdownFormatSpec("italic", R.string.fmt_italic, "Ctrl+I", Icons.Rounded.FormatItalic),
+    MarkdownFormatSpec("inline_code", R.string.fmt_inline_code, "Ctrl+E", Icons.Rounded.Code),
+    MarkdownFormatSpec("link", R.string.fmt_link, "Ctrl+K", Icons.Rounded.Link),
+    MarkdownFormatSpec("heading", R.string.fmt_heading, "Ctrl+Shift+H", Icons.Rounded.Title),
+    MarkdownFormatSpec("list", R.string.fmt_list, "Ctrl+Shift+L", Icons.AutoMirrored.Rounded.FormatListBulleted),
+    MarkdownFormatSpec("quote", R.string.fmt_quote, "Ctrl+Shift+Q", Icons.Rounded.FormatQuote),
+    MarkdownFormatSpec("inline_math", R.string.fmt_inline_math, "Ctrl+Shift+M", Icons.Rounded.Functions),
 )
 
 private val EDITABLE_MODES = setOf("editor", "split", "live")
@@ -112,6 +112,7 @@ internal fun KeyboardFormattingBar(
     modifier: Modifier = Modifier,
 ) {
     val palette = MaterialTheme.colorScheme
+    val barLabel = androidx.compose.ui.res.stringResource(R.string.markdown_formatting)
     Surface(
         color = palette.surfaceContainerLow,
         contentColor = palette.onSurface,
@@ -119,7 +120,7 @@ internal fun KeyboardFormattingBar(
             .fillMaxWidth()
             .focusProperties { canFocus = false }
             .testTag("keyboard_formatting_bar")
-            .semantics { contentDescription = "Markdown formatting" },
+            .semantics { contentDescription = barLabel },
     ) {
         Column(
             modifier = Modifier
@@ -147,7 +148,7 @@ internal fun KeyboardFormattingBar(
                     ) {
                         Icon(
                             imageVector = spec.icon,
-                            contentDescription = "${spec.label} (${spec.shortcutHint})",
+                            contentDescription = androidx.compose.ui.res.stringResource(R.string.format_with_shortcut, androidx.compose.ui.res.stringResource(spec.label), spec.shortcutHint),
                             tint = palette.onSurface,
                         )
                     }

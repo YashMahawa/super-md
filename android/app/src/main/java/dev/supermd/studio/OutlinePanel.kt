@@ -22,6 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 
 internal data class OutlineRow(val heading:OutlineHeading,val depth:Int,val children:Boolean,val collapsible:Boolean)
 private fun singleOutlineRootId(entries:List<OutlineHeading>):String? {
@@ -56,7 +60,7 @@ internal fun outlineChevronAnimationSpec(motion:Boolean):AnimationSpec<Float> = 
 ) {
     var expanded by remember(noteId){mutableStateOf(emptySet<String>())}
     val rows=remember(entries,expanded){outlineRows(entries,expanded)}
-    if(entries.isEmpty())Text("Headings in this note will appear here.",modifier.padding(16.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+    if(entries.isEmpty())Text(stringResource(R.string.outline_empty),modifier.padding(16.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
     else LazyColumn(modifier.fillMaxWidth().heightIn(max=520.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
         items(rows,key={it.heading.id}) {row->
             val open=row.heading.id in expanded
@@ -76,17 +80,18 @@ internal fun outlineChevronAnimationSpec(motion:Boolean):AnimationSpec<Float> = 
                     IconButton(onClick=toggle,modifier=Modifier.size(48.dp)) {
                         Icon(
                             Icons.Rounded.ExpandMore,
-                            if(open)"Collapse ${row.heading.title}" else "Expand ${row.heading.title}",
+                            stringResource(if(open)R.string.collapse_item else R.string.expand_item, row.heading.title),
                             Modifier.size(22.dp).rotate(chevron),
                             tint=MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 } else Spacer(Modifier.size(48.dp))
+                val levelLabel=stringResource(R.string.heading_level,row.heading.level)
                 Surface(
                     onClick={navigate(row.heading)},
                     shape=RoundedCornerShape(50),
                     color=Color.Transparent,
-                    modifier=Modifier.weight(1f).sizeIn(minWidth=48.dp,minHeight=48.dp),
+                    modifier=Modifier.weight(1f).sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{stateDescription=levelLabel},
                 ) {
                     Box(
                         Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=8.dp,vertical=6.dp),

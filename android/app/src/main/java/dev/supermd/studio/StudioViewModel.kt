@@ -309,7 +309,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             if (initialOpenIntentUri == key) return
             initialOpenIntentUri = key
         }
-        fail("Could not open note: $reason")
+        fail(t(R.string.could_not_open_note, reason))
     }
     internal fun attachReaderOpenHandler(handler: OpenIntentDispatcher.Handler<OpenDocumentTarget>?) = openIntentDispatcher.attach(handler)
     internal fun detachReaderOpenHandler(handler: OpenIntentDispatcher.Handler<OpenDocumentTarget>) = openIntentDispatcher.detach(handler)
@@ -541,7 +541,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             .clearBackgroundOverrides()
             .apply()
         observeCustomTheme()
-        mutable.value = themePreferences(readingPreferences(mutable.value)).copy(message = "Applied $name")
+        mutable.value = themePreferences(readingPreferences(mutable.value)).copy(message = t(R.string.applied_theme, name))
         return JSONObject().put("id", preset.id).put("name", name)
     }
     fun selectBundledTheme(presetId: String) {
@@ -553,7 +553,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                fail("Theme not applied; previous appearance kept. ${error.message}")
+                fail(t(R.string.theme_not_applied, error.message.orEmpty()))
             }
         }
     }
@@ -581,11 +581,11 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     .clearBackgroundOverrides()
                     .apply()
                 observeCustomTheme()
-                mutable.value = themePreferences(readingPreferences(mutable.value)).copy(message = "Applied $name")
+                mutable.value = themePreferences(readingPreferences(mutable.value)).copy(message = t(R.string.applied_theme, name))
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                fail("Theme not applied; previous appearance kept. ${error.message}")
+                fail(t(R.string.theme_not_applied, error.message.orEmpty()))
             }
         }
     }
@@ -615,7 +615,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         if (removed.sourceUri.isNotBlank() && !isUriStillReferenced(removed.sourceUri, remaining)) {
             runCatching { resolver.releasePersistableUriPermission(Uri.parse(removed.sourceUri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
-        mutable.value = themePreferences(readingPreferences(mutable.value)).copy(message = "Removed ${removed.name}")
+        mutable.value = themePreferences(readingPreferences(mutable.value)).copy(message = t(R.string.removed_item, removed.name))
     }
     fun importCustomTheme(uri:Uri,remember:Boolean=true){
         themeJob?.cancel()
@@ -648,7 +648,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                         .clearBackgroundOverrides()
                         .apply()
                     observeCustomTheme()
-                    mutable.value = themePreferences(readingPreferences(mutable.value)).copy(message = "Applied $name")
+                    mutable.value = themePreferences(readingPreferences(mutable.value)).copy(message = t(R.string.applied_theme, name))
                 } else {
                     val changed = canonical != mutable.value.customTheme
                     val activeId = prefs.getString("activeThemeId", "") ?: ""
@@ -663,17 +663,17 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                         .clearBackgroundOverrides()
                         .apply()
                     val next = themePreferences(readingPreferences(mutable.value))
-                    mutable.value = if (changed) next.copy(message = "Applied $name") else next
+                    mutable.value = if (changed) next.copy(message = t(R.string.applied_theme, name)) else next
                 }
             }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
-            catch(error:Exception){val message="Theme not applied; previous appearance kept. ${error.message}";if(remember)fail(message)else mutable.value=mutable.value.copy(message=message)}
+            catch(error:Exception){val message=t(R.string.theme_not_applied, error.message.orEmpty());if(remember)fail(message)else mutable.value=mutable.value.copy(message=message)}
         }
         themeJob?.invokeOnCompletion {viewModelScope.launch {if(themeReloadPending){themeReloadPending=false;reloadCustomTheme()}}}
     }
     fun exportCustomTheme(uri:Uri)=viewModelScope.launch {
         val raw=themeForSharing(mutable.value)
         try{withContext(Dispatchers.IO){resolver.openOutputStream(uri,"wt")?.use {it.write(raw.toByteArray(Charsets.UTF_8))}?:error("Cannot write theme")};mutable.value=mutable.value.copy(message="Theme exported. Edit the JSON and import it to apply.")}
-        catch(error:Exception){fail("Could not export theme: ${error.message}")}
+        catch(error:Exception){fail(t(R.string.could_not_export_theme, error.message.orEmpty()))}
     }
     private var metadataJob:Job?=null
     fun shareCustomTheme(ready:(Intent)->Unit)=viewModelScope.launch {
@@ -686,7 +686,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             val app=getApplication<Application>()
             val uri=androidx.core.content.FileProvider.getUriForFile(app,"${app.packageName}.share",file)
             ready(Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply {clipData=android.content.ClipData.newUri(resolver,file.name,uri)})
-        } catch(error:Exception){fail("Could not share theme: ${error.message}")}
+        } catch(error:Exception){fail(t(R.string.could_not_share_theme, error.message.orEmpty()))}
     }
     private val deletedDrafts=DeletedDraftStore(File(app.filesDir,"deleted-drafts/$workspaceKey"))
     private val documentObserver=object:android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
@@ -788,7 +788,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                                 mutable.value=mutable.value.copy(folderRelative=listing.effectiveRelative,files=listing.entries)
                             }
                         },
-                        onFailure = {error->fail("Could not list folder: ${error.message}")},
+                        onFailure = {error->fail(t(R.string.could_not_list_folder, error.message.orEmpty()))},
                     )
                 } else {
                     listFolder(Uri.parse(currentFolder),currentRelative)
@@ -862,7 +862,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     val headings: kotlinx.coroutines.flow.StateFlow<List<OutlineHeading>> get() = readerProtocolAndOutline.headings
     val imageOverlay: kotlinx.coroutines.flow.StateFlow<Boolean> get() = readerProtocolAndOutline.imageOverlay
     internal val lastOutlineNoteId: String get() = readerProtocolAndOutline.lastOutlineNoteId
-    fun outline(id: String, entries: JSONArray) = readerProtocolAndOutline.outline(id, entries)
+    fun outline(id: String, entries: JSONArray, autoTitle: Boolean = true) = readerProtocolAndOutline.outline(id, entries, autoTitle)
     private fun resolveDisplayName(target: Uri): String? =
         DocumentFile.fromSingleUri(getApplication(), target)?.name?.takeIf(String::isNotBlank)
             ?: target.takeIf { it.scheme.equals("file", ignoreCase = true) }?.path?.let { File(it).name }?.takeIf(String::isNotBlank)
@@ -920,8 +920,8 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     }
                 } catch (_: ExternalConflictDetectedException) {
                     autosavePending.remove(note.id)
-                    change { s -> s.copy(conflictedTabIds = s.conflictedTabIds + note.id, message = "This file changed on disk. Autosave is paused for this tab.") }
-                } catch(error:Exception) {if(isDocumentAccessFailure(error))requestDocumentAccess(note.uri!!,note,writing=true) else fail("Autosave paused: ${error.message}")}
+                    change { s -> s.copy(conflictedTabIds = s.conflictedTabIds + note.id, message = t(R.string.file_changed_on_disk)) }
+                } catch(error:Exception) {if(isDocumentAccessFailure(error))requestDocumentAccess(note.uri!!,note,writing=true) else fail(t(R.string.autosave_paused, error.message.orEmpty()))}
             }
         }
     }
@@ -980,7 +980,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             }
         }
         if (shared != null) finishShare(output.first, companions)
-        else mutable.value = mutable.value.copy(busy = false, message = "Exported ${output.second}${if (noteLocation().isBlank()) " to Downloads/Super MD" else " to your configured folder"}")
+        else mutable.value = mutable.value.copy(busy = false, message = t(if (noteLocation().isBlank()) R.string.exported_to_downloads else R.string.exported_to_folder, output.second))
     }
     private fun finishShare(target: Uri, companions: List<File> = emptyList()): Boolean {
         val file = shareFile ?: return false
@@ -998,7 +998,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             }
         }
         shareFile = null
-        mutable.value = mutable.value.copy(busy = false, message = "Share copy ready")
+        mutable.value = mutable.value.copy(busy = false, message = t(R.string.share_copy_ready))
         shareReady?.invoke(send) ?: error("The share screen is no longer open. Your copy is still in the app cache.")
         return true
     }
@@ -1458,7 +1458,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     conflictedTabIds = state.conflictedTabIds - id,
                     pendingCloseNoteId = state.pendingCloseNoteId?.takeUnless { it == id },
                     pendingSaveConflictNoteId = state.pendingSaveConflictNoteId?.takeUnless { it == id },
-                    message = "Tab closed. Reopen from the menu to recover edits.")
+                    message = t(R.string.tab_closed))
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -1507,7 +1507,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         val expectedActiveId = mutable.value.active.id
         viewModelScope.launch {
             val note=withContext(Dispatchers.IO){deletedDrafts.latest(mutable.value.tabs.map {it.id}.toSet())}
-            if(note==null)change {it.copy(message="No additional deleted drafts to recover.")}
+            if(note==null)change {it.copy(message=t(R.string.no_more_deleted_drafts))}
             else {
                 val ref=closedNoteRefs.firstOrNull {it.id==note.id}
                 val legacy=mutable.value.closedTabs.find {it.id==note.id}
@@ -1548,7 +1548,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     fun editorFocus(focused: Boolean) = studioSettings.editorFocus(focused)
     fun importFont(uri: Uri) = viewModelScope.launch {
         try { val family=withContext(Dispatchers.IO) {fonts.import(uri)};appearance(font=family);prefs.edit().putLong("fonts",System.currentTimeMillis()).apply();mutable.value=mutable.value.copy(customFonts=fonts.families,message="Imported $family for reading and PDF export") }
-        catch(error: Exception) {fail("Could not import font: ${error.message}")}
+        catch(error: Exception) {fail(t(R.string.could_not_import_font, error.message.orEmpty()))}
     }
     fun rename(
         id: String,
@@ -1657,7 +1657,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                         applyUriRemaps(
                             listOf(UriRemap(existingUri, renamedUri, name, newRelative)),
                             folderTreeRaw = if (currentFolderUri != null && !openFolderReadable) "" else null,
-                            statusMessage = "Renamed to $name",
+                            statusMessage = t(R.string.renamed_to, name),
                         )
                         mutable.value.tabs.find { it.id == id }?.let(::remember)
                     }
@@ -1674,6 +1674,8 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     fun welcomeDone() { change { it.copy(welcomed = true) }; prefs.edit().putBoolean("welcomed", true).apply() }
     fun dismissMessage() { mutable.value = mutable.value.copy(message = null) }
     fun notify(message: String) { mutable.value = mutable.value.copy(message = message) }
+    /** A message in the app language (Android 13+ per-app locale or the stored choice). */
+    internal fun t(@androidx.annotation.StringRes id: Int, vararg args: Any): String = AppLanguage.localized(getApplication()).getString(id, *args)
     fun dismissError() { mutable.value = mutable.value.copy(error = null) }
     internal fun clearPendingPortableWriteState() {
         portableOutput = null
@@ -1686,7 +1688,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     internal fun pdfExportCancelled() {
         shareFile = null
         outputUri = null
-        mutable.value = mutable.value.copy(busy = false, message = "PDF export cancelled")
+        mutable.value = mutable.value.copy(busy = false, message = t(R.string.pdf_export_cancelled))
     }
     fun busy(value: Boolean) { mutable.value = mutable.value.copy(busy = value) }
     fun consumePendingHeading(token: String) {
@@ -1814,7 +1816,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             throw cancelled
         } catch (error: Exception) {
             mutable.value = mutable.value.copy(folderAccessPrompt = null)
-            fail("Could not open folder: ${error.message}")
+            fail(t(R.string.could_not_open_folder, error.message.orEmpty()))
         }
     }
     private fun loadNoteForOpen(uri: Uri, relative: String?): Note {
@@ -2275,6 +2277,43 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         }
         return assets
     }
+    /**
+     * Copies the pictures [content] links from outside its portable bundle
+     * (beside the note in its folder, a granted linked file or a data: URI)
+     * into [assets] under fresh `assets/` names and returns the Markdown
+     * pointing at them, so a .smd carries every picture it shows. Pictures
+     * that cannot be read (no folder access yet) and remote ones stay links.
+     */
+    internal fun embedExternalImages(note: Note, content: String, assets: JSONObject): String {
+        val sources = JSONArray(markdownImageSourcesJson(content))
+        var markdown = content
+        var total = 0L
+        for (index in 0 until sources.length()) {
+            val source = sources.getString(index)
+            if (assets.has(source) || !isEmbeddableImageSource(source)) continue
+            if (media.validKey(source) && media.local(source, note.assetDirectory) != null) continue
+            val data = runCatching {
+                if (source.startsWith("data:", ignoreCase = true)) {
+                    media.decodePortableImage(source)
+                    source
+                } else {
+                    val (_, asset) = resolveReaderAsset(note.id, source)
+                    val bytes = asset.open().use { readLimited(it, MAX_READER_ASSET_BYTES.toInt()) }
+                    media.requirePortableImage(asset.mime, bytes)
+                    "data:${asset.mime};base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+                }
+            }.getOrNull() ?: continue
+            val extension = portableImageExtension(data.substringAfter("data:").substringBefore(';')) ?: continue
+            total += data.length
+            if (total > 100_000_000L) break
+            val name = "assets/image-${UUID.randomUUID()}.$extension"
+            val rewritten = replaceImageSource(markdown, source, name)
+            if (rewritten == markdown) continue
+            markdown = rewritten
+            assets.put(name, data)
+        }
+        return markdown
+    }
     /** [note]'s local pictures that [content] uses, as base64 keyed by source; PDF keys must be plain names. */
     internal suspend fun nativeExportAssets(note: Note, content: String = note.content, pdf: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
         val all = runCatching { collectNativePortableAssets(note.copy(content = content)) }.getOrDefault(JSONObject())
@@ -2283,12 +2322,14 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     /** Writes [note] as a portable .smd to the destination or share target already chosen. */
     fun exportPortable(note: Note = mutable.value.active) = viewModelScope.launch {
         try {
-            writePortable(note.id, note.content, nativeExportAssets(note), save = false, originalContent = note.content)
+            val assets = nativeExportAssets(note)
+            val content = withContext(Dispatchers.IO) { embedExternalImages(note, note.content, assets) }
+            writePortable(note.id, content, assets, save = false, originalContent = note.content)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             clearPendingPortableWriteState()
-            fail("Could not export portable note: ${error.message}")
+            fail(t(R.string.could_not_export_portable, error.message.orEmpty()))
         }
     }
     /** Exports [note] as Markdown (or a zip with its pictures) to the note folder or share target. */
@@ -2298,7 +2339,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            fail("Could not export Markdown: ${error.message}")
+            fail(t(R.string.could_not_export_markdown, error.message.orEmpty()))
         }
     }
     fun cancelSaveAs() {
@@ -2342,14 +2383,16 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 ?.takeUnless { closingNoteIds.contains(note.id) }
                 ?: error("The note is no longer open")
             require(latest.content == note.content) { "The note changed while preparing the portable save; try saving again" }
-            writePortable(latest.id, latest.content, nativeExportAssets(latest), save = save, originalContent = latest.content)
+            val assets = nativeExportAssets(latest)
+            val content = withContext(Dispatchers.IO) { embedExternalImages(latest, latest.content, assets) }
+            writePortable(latest.id, content, assets, save = save, originalContent = latest.content)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             clearPendingPortableWriteState()
             mutable.value = mutable.value.copy(busy = false)
             throw cancelled
         } catch (error: Exception) {
             clearPendingPortableWriteState()
-            val fallback = "Could not save portable note: ${error.message}"
+            val fallback = t(R.string.could_not_save_portable, error.message.orEmpty())
             if (save) reportDocumentSaveFailure(note.id, error, fallback) else fail(fallback)
         }
     }
@@ -2547,13 +2590,13 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 change { s -> s.copy(busy = false, conflictedTabIds = s.conflictedTabIds + requestedNoteId, pendingSaveConflictNoteId = requestedNoteId) }
             } else {
                 closeAfterSaveNoteId = null
-                change { s -> s.copy(busy = false, conflictedTabIds = s.conflictedTabIds + requestedNoteId, message = "This file changed on disk. Autosave is paused for this tab.") }
+                change { s -> s.copy(busy = false, conflictedTabIds = s.conflictedTabIds + requestedNoteId, message = t(R.string.file_changed_on_disk)) }
             }
             onComplete?.invoke("The note changed on disk; resolve the conflict or Save As before saving")
         } catch (error: Exception) {
             closeAfterSaveNoteId = null
-            val message = if (uri == null) reportDocumentSaveFailure(requestedNoteId, error, "Could not save note: ${error.message}")
-                else "Could not save note: ${error.message}".also(::fail)
+            val message = if (uri == null) reportDocumentSaveFailure(requestedNoteId, error, t(R.string.could_not_save_note, error.message.orEmpty()))
+                else t(R.string.could_not_save_note, error.message.orEmpty()).also(::fail)
             onComplete?.invoke(message)
         }
     }
@@ -2684,13 +2727,13 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 if (!accepted) {
                     retainOpenedNote(createdNote, activate = false)
                 }
-                mutable.value = mutable.value.copy(message = "Created ${createdNote.name}")
+                mutable.value = mutable.value.copy(message = t(R.string.created_item, createdNote.name))
                 onComplete?.invoke(createdNote)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 createdDirCleanup?.let { File(getApplication<Application>().filesDir, "portable-assets/$it").deleteRecursively() }
-                fail("Could not create note: ${error.message}")
+                fail(t(R.string.could_not_create_note, error.message.orEmpty()))
                 onComplete?.invoke(null)
             }
         }
@@ -2734,12 +2777,12 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 }
                 workspaceLinks.invalidate()
                 listFolder(folderUri, cleanParent).join()
-                mutable.value = mutable.value.copy(message = "Created folder ${entry.name}")
+                mutable.value = mutable.value.copy(message = t(R.string.created_folder, entry.name))
                 onComplete?.invoke(entry)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                fail("Could not create subfolder: ${error.message}")
+                fail(t(R.string.could_not_create_subfolder, error.message.orEmpty()))
                 onComplete?.invoke(null)
             }
         }
@@ -2773,7 +2816,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             throw cancelled
         } catch (error: Exception) {
             val msg = error.message ?: "Could not rename"
-            if (showGlobalError) fail("Could not rename: $msg")
+            if (showGlobalError) fail(t(R.string.could_not_rename, msg))
             onResult(false, msg)
         }
     }
@@ -2913,7 +2956,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                         oldFolderPrefix = if (isDirectory) cleanRelative else null,
                         newFolderPrefix = if (isDirectory) actualNewRelative else null,
                         folderTreeRaw = folderRaw,
-                        statusMessage = "Renamed to $actualNewName",
+                        statusMessage = t(R.string.renamed_to, actualNewName),
                         preRenameFolderState = preRenameFolderState,
                     )
                 }
@@ -3568,7 +3611,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                                 conflictedTabIds = s.conflictedTabIds - effectiveId,
                                 pendingSaveConflictNoteId = s.pendingSaveConflictNoteId?.takeUnless { it == effectiveId },
                                 busy = false,
-                                message = if (rebindId != null) "Saved" else "Portable note saved",
+                                message = t(if (rebindId != null) R.string.status_saved else R.string.portable_saved),
                             )
                         }
                         materializedDirectory = null
@@ -3581,7 +3624,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     } else {
                         portableOutput = null
                         portableDestinationIsNew = false
-                        if (!finishShare(destination)) mutable.value = mutable.value.copy(busy = false, message = "Portable .smd exported")
+                        if (!finishShare(destination)) mutable.value = mutable.value.copy(busy = false, message = t(R.string.portable_exported))
                     }
                 }
             } finally {
@@ -3593,7 +3636,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     }
     fun importDropped(uris: List<Uri>, id: String, result: (JSONArray?) -> Unit) = viewModelScope.launch {
         if (uris.isEmpty()) {
-            mutable.value = mutable.value.copy(message = MediaStorage.UNSUPPORTED_DROP_IMAGE_MESSAGE)
+            mutable.value = mutable.value.copy(message = t(R.string.unsupported_drop_image))
             result(null)
             return@launch
         }
@@ -3601,7 +3644,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             val batch = withContext(Dispatchers.IO) { media.importDroppedUris(uris) }
             val images = batch.images
             if (images.length() == 0) {
-                mutable.value = mutable.value.copy(message = MediaStorage.UNSUPPORTED_DROP_IMAGE_MESSAGE)
+                mutable.value = mutable.value.copy(message = t(R.string.unsupported_drop_image))
                 result(null)
                 return@launch
             }
@@ -3623,7 +3666,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 result(null)
             }
         } catch (error: Exception) {
-            fail("Could not insert image: ${error.message}")
+            fail(t(R.string.could_not_insert_image, error.message.orEmpty()))
             result(null)
         }
     }
@@ -3652,7 +3695,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             }
             resolver.openOutputStream(outputTarget, "wt")?.use { stream -> output.inputStream().use { it.copyTo(stream) } } ?: error("Cannot write PDF destination")
             job?.succeed()
-            withContext(Dispatchers.Main) { if (!finishShare(outputTarget)) mutable.value = mutable.value.copy(busy = false, message = "PDF exported"); outputUri = null; pdfDestinationIsNew = false }
+            withContext(Dispatchers.Main) { if (!finishShare(outputTarget)) mutable.value = mutable.value.copy(busy = false, message = t(R.string.pdf_exported)); outputUri = null; pdfDestinationIsNew = false }
         } catch (error: Exception) {
             job?.fail()
             throw error

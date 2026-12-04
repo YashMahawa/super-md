@@ -21,7 +21,7 @@ internal class ReaderProtocolAndOutlineCoordinator(
         imageMutable.value = visible
     }
 
-    fun outline(id: String, entries: JSONArray) {
+    fun outline(id: String, entries: JSONArray, autoTitle: Boolean = true) {
         if (id != readState().active.id) return
         val parsed = (0 until minOf(entries.length(), 2000)).map { index ->
             val entry = entries.getJSONObject(index)
@@ -36,7 +36,7 @@ internal class ReaderProtocolAndOutlineCoordinator(
         outlineMutable.value = parsed
         lastOutlineNoteId = id
         val note = readState().tabs.firstOrNull { it.id == id } ?: return
-        if (note.uri == null && note.name.startsWith("Untitled") && parsed.isNotEmpty()) {
+        if (autoTitle && note.uri == null && note.name.startsWith("Untitled") && parsed.isNotEmpty()) {
             val title = parsed.first().title.filter { it.code >= 32 && it !in "/\\:*?\"<>|" }.trim().trim('.').take(120)
             if (title.isNotEmpty()) {
                 changeState { s ->

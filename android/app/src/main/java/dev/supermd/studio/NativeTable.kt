@@ -9,6 +9,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextDirectionHeuristics
 import android.text.style.ReplacementSpan
 
 /** Cells of a Markdown table row, without its outer pipes; `\|` stays text. */
@@ -88,9 +89,12 @@ internal fun drawTable(source: String, width: Int, textSize: Float, look: LiveLo
         List(columns) { column ->
             val content = text(cells.getOrElse(column) { "" })
             StaticLayout.Builder.obtain(content, 0, content.length, if (row == 0) bold else plain, maxOf(1, widths[column] - (2 * pad).toInt()))
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).build()
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).setIncludePad(false).build()
         }
     }
+    // A table written in a right-to-left language reads its columns from the right.
+    val header = rows.first().joinToString(" ")
+    val rtl = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(header, 0, header.length)
     val heights = layouts.map { cells -> cells.maxOf { it.height } + (2 * pad).toInt() }
     val total = minOf(width, widths.sum() + 1)
     val height = heights.sum() + 1
@@ -103,18 +107,21 @@ internal fun drawTable(source: String, width: Int, textSize: Float, look: LiveLo
     layouts.forEachIndexed { row, cells ->
         var x = 0f
         cells.forEachIndexed { column, layout ->
+            val left = if (rtl) total - x - widths[column] else x
             canvas.save()
-            canvas.clipRect(x, y, x + widths[column], y + heights[row])
-            canvas.translate(x + pad, y + pad)
+            canvas.clipRect(left, y, left + widths[column], y + heights[row])
+            canvas.translate(left + pad, y + pad)
             layout.draw(canvas)
             canvas.restore()
             x += widths[column]
-            canvas.drawLine(x, y, x, y + heights[row], line)
+            val edge = if (rtl) total - x else x
+            canvas.drawLine(edge, y, edge, y + heights[row], line)
         }
         y += heights[row]
         canvas.drawLine(0f, y, total.toFloat(), y, line)
     }
     canvas.drawLine(0f, 0f, total.toFloat(), 0f, line)
     canvas.drawLine(0f, 0f, 0f, height.toFloat(), line)
+    canvas.drawLine(total - 1f, 0f, total - 1f, height.toFloat(), line)
     return Drawn(bitmap, 0f)
 }

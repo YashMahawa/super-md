@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import androidx.core.widget.doAfterTextChanged
 
 /** Android owns IME composition, selection, scrolling and the undo history. */
@@ -39,6 +40,13 @@ internal open class NativeSourceEditor(
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         typeface = Typeface.MONOSPACE
         isVerticalScrollBarEnabled = true
+        // Each paragraph takes the direction of its first strong character, so
+        // Arabic or Hebrew lines run right to left beside English ones; lines
+        // of only Markdown syntax or numbers stay left to right.
+        textDirection = TEXT_DIRECTION_FIRST_STRONG_LTR
+        textAlignment = TEXT_ALIGNMENT_GRAVITY
+        // Kinsoku: CJK closing punctuation and small kana never start a line.
+        if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_STYLE_STRICT
         doAfterTextChanged { if (!updating && it != null) { onEdit(it.toString()); onTextEdited() } }
     }
 
@@ -66,6 +74,17 @@ internal open class NativeSourceEditor(
     fun visibleRange(): IntRange? {
         val layout = layout ?: return null
         return layout.getLineStart(layout.getLineForVertical(scrollY)) until layout.getLineEnd(layout.getLineForVertical(scrollY + height))
+    }
+
+    /** Puts the caret at [offset] and scrolls its line to the top, below [top] pixels of chrome. */
+    fun jumpTo(offset: Int, top: Int = paddingTop) {
+        val editable = text ?: return
+        val at = offset.coerceIn(0, editable.length)
+        setSelection(at)
+        val layout = layout ?: return
+        val line = layout.getLineForOffset(at)
+        val bottom = maxOf(0, layout.height + paddingTop + paddingBottom - height)
+        scrollTo(0, (layout.getLineTop(line) + paddingTop - top).coerceIn(0, bottom))
     }
 
     /** Called after the person changes the text (not after [bindText]). */
@@ -171,13 +190,13 @@ internal fun NativeSourceFindDialog(
     var replacement by rememberSaveable { mutableStateOf("") }
     var noMatch by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
-        title = { Text(if (replace) "Find and replace" else "Find in note") },
+        title = { Text(stringResource(if (replace) R.string.find_and_replace else R.string.find_in_note)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(query, { onQuery(it); noMatch = false }, label = { Text("Find") },
-                    supportingText = if (noMatch) ({ Text("No matches") }) else null, singleLine = true)
+                OutlinedTextField(query, { onQuery(it); noMatch = false }, label = { Text(stringResource(R.string.find)) },
+                    supportingText = if (noMatch) ({ Text(stringResource(R.string.no_matches)) }) else null, singleLine = true)
                 if (replace) {
-                    OutlinedTextField(replacement, { replacement = it }, label = { Text("Replace with") }, singleLine = true)
+                    OutlinedTextField(replacement, { replacement = it }, label = { Text(stringResource(R.string.replace_with)) }, singleLine = true)
                 }
             }
         },
@@ -185,9 +204,9 @@ internal fun NativeSourceFindDialog(
             TextButton(enabled = query.isNotEmpty(), onClick = {
                 val found = if (replace) onReplace(replacement) else onFind()
                 if (found) onDismiss() else noMatch = true
-            }) { Text(if (replace) "Replace" else "Find next") }
+            }) { Text(stringResource(if (replace) R.string.replace else R.string.find_next)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
         onDismissRequest = onDismiss,
     )
 }

@@ -46,7 +46,8 @@ internal class AgentWindowController(
 ) {
     private val agentExportJobs = ConcurrentHashMap<String, JSONObject>()
     private val agentExportArtifacts = ConcurrentHashMap<String, AgentExportArtifact>()
-    private val agentRelayClient: AgentRelayClient by lazy { AgentRelayClient(onRelayStateChange) }
+    @androidx.annotation.VisibleForTesting
+    internal val agentRelayClient: AgentRelayClient by lazy { AgentRelayClient(onRelayStateChange) }
     private var relayIdentity: String? = null
     internal fun onStop() { agentRelayClient.disconnect(); relayIdentity = null }
     internal fun agentConfigForThisWindow(): AgentAccessConfig? = activity.agentAccessState.configForWorkspace(activity.agentWorkspaceKey)

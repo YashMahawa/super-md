@@ -18,6 +18,9 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -58,6 +61,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -94,6 +102,7 @@ internal fun isSystemMotionEnabled(context: android.content.Context): Boolean =
     android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
     var openReaderFind: ((Boolean) -> Unit)? = null
     var stepReaderFind: ((Int) -> Unit)? = null
     var formatDocument: ((String) -> Unit)? = null
@@ -104,7 +113,8 @@ class MainActivity : ComponentActivity() {
     @Volatile private var agentBridgeHandler: ((JSONObject, (Any?, String?) -> Unit) -> Unit)? = null
     @Volatile private var agentUiHandler: ((JSONObject, (Any?, String?) -> Unit) -> Boolean)? = null
     @Volatile private var agentExportHandler: ((JSONObject) -> Unit)? = null
-    private val agentController = AgentWindowController(this) { agentRelayState = it }
+    @androidx.annotation.VisibleForTesting
+    internal val agentController = AgentWindowController(this) { agentRelayState = it }
     private var workspaceKey = "main"
     internal val agentWorkspaceKey: String get() = workspaceKey
     @androidx.annotation.VisibleForTesting
@@ -451,7 +461,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     val notificationPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->if(granted)model.updates.notifyAvailable()}
     LaunchedEffect(update.version) {
         if(update.version!=null) {
-            scope.launch{snackbar.showSnackbar("Super MD ${update.version} is available. See Settings → About & updates.")}
+            scope.launch{snackbar.showSnackbar(activity.getString(R.string.update_available, update.version))}
             val permissionPrefs=activity.getSharedPreferences("studio-updates",0)
             if(Build.VERSION.SDK_INT>=33 && !permissionPrefs.getBoolean("notificationAsked",false)) {
                 permissionPrefs.edit().putBoolean("notificationAsked",true).apply()
@@ -811,15 +821,15 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             try {
                 val review = activity.nativeAgent(JSONObject().put("action", "latex_review"), note.content)
                 val count = minOf(review.getInt("total"), 40)
-                if (count == 0) { model.notify("No formula problems found"); return@launch }
+                if (count == 0) { model.notify(activity.getString(R.string.no_formula_problems)); return@launch }
                 val fixed = activity.nativeAgent(JSONObject().put("action", "latex_apply").put("repairIndices", org.json.JSONArray(List(count) { it })), note.content)
                 if (model.state.value.tabs.firstOrNull { it.id == note.id }?.content != note.content) return@launch
                 edit(note.id, fixed.getString("patchedContent"))
-                model.notify(if (count == 1) "Fixed 1 formula" else "Fixed $count formulas")
+                model.notify(activity.resources.getQuantityString(R.plurals.fixed_formulas, count, count))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                model.fail("Could not fix formulas: ${error.message}")
+                model.fail(activity.getString(R.string.could_not_fix_formulas, error.message.orEmpty()))
             }
         }
     }
@@ -831,7 +841,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         else model.state.value.active.let { note -> edit(note.id, note.content.trimEnd() + "\n\n" + markdown + "\n") }
     }
     DisposableEffect(model, activity) {
-        model.shareReady = { activity.startActivity(Intent.createChooser(it, "Share note")) }
+        model.shareReady = { activity.startActivity(Intent.createChooser(it, activity.getString(R.string.share_note))) }
         onDispose { model.shareReady = null }
     }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -842,7 +852,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     val themePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {it?.let {uri->model.importCustomTheme(uri)}}
     val themeExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {it?.let {uri->model.exportCustomTheme(uri)}}
     var noteLocation by remember {mutableStateOf(model.noteLocation())}
-    val noteFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {it?.let {uri->runCatching{model.noteLocation(uri);noteLocation=uri.toString()}.onFailure{model.fail("Could not remember this folder: ${it.message}")}}}
+    val noteFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {it?.let {uri->runCatching{model.noteLocation(uri);noteLocation=uri.toString()}.onFailure{model.fail(activity.getString(R.string.could_not_remember_folder, it.message.orEmpty()))}}}
     val save = rememberLauncherForActivityResult(NoteDestination("text/markdown", model::noteLocation)) { uri -> if (uri != null) model.save(uri) else model.cancelSaveAs() }
     val portableSaveAs = rememberLauncherForActivityResult(NoteDestination("application/vnd.supermd.smd", model::noteLocation)) { uri -> if (uri != null) model.completePortableSaveAs(uri) else model.cancelSaveAs() }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let { uri -> model.setFolder(uri) } }
@@ -859,7 +869,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                model.fail("Could not export PDF: ${error.message}")
+                model.fail(activity.getString(R.string.could_not_export_pdf, error.message.orEmpty()))
             }
         }
     }
@@ -952,6 +962,22 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             }
             model.consumeSeededFind(seed.nonce)
         }
+        // Live and Source edit the source itself: their outline comes from its
+        // headings (Read reports its own), so Contents lists and jumps in every mode.
+        LaunchedEffect(state.active.id, state.active.content, nativeEditor) {
+            if (!nativeEditor) return@LaunchedEffect
+            kotlinx.coroutines.delay(250)
+            val outline = withContext(Dispatchers.Default) { sourceOutlineJson(sourceHeadings(state.active.content)) }
+            model.outline(state.active.id, outline, autoTitle = false)
+        }
+        // The keyboard must not stay open over full-screen panels, and closes
+        // when the editor gives up focus.
+        LaunchedEffect(settings, exporting, contentsShown, drawer.isOpen, folderSearch.visible) {
+            if (settings || exporting || contentsShown || drawer.isOpen || folderSearch.visible) {
+                sourceEditor?.clearFocus()
+                WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(WindowInsetsCompat.Type.ime())
+            }
+        }
         val headings by model.headings.collectAsStateWithLifecycle()
         val imageOverlay by model.imageOverlay.collectAsStateWithLifecycle()
         val chromeShown = !state.readerOverlay && !imageOverlay && (readingChromeVisible || state.activeConflicted)
@@ -961,6 +987,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             ContentsBottomSheet(headings = headings, noteId = state.active.id, motion = motion, onDismiss = { contentsShown = false }) { heading ->
                 if (actualMode in listOf("live", "reader") || state.fullscreen) readingChromeVisible = false
                 if (nativeRead) nativeHeadingIndex = heading.offset
+                else if (nativeEditor) sourceEditor?.jumpTo(heading.offset)
                 contentsShown = false
             }
         }
@@ -1005,7 +1032,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         val activeNeedsAccess = state.writeNeedsAccess(state.active.id) || model.documentWriteNeedsAccess(state.active.id)
                         StudioTopBar(
                             noteName = state.active.name,
-                            statusLabel = if (activeNeedsAccess) "Local draft · restore file access" else if (state.activeConflicted) "Changed on disk · autosave paused" else if (state.active.dirty) "Draft recovered automatically" else if (state.active.uri != null) "Saved" else "Local draft",
+                            statusLabel = stringResource(if (activeNeedsAccess) R.string.status_restore_access else if (state.activeConflicted) R.string.status_conflict else if (state.active.dirty) R.string.status_draft_recovered else if (state.active.uri != null) R.string.status_saved else R.string.status_local_draft),
                             onRestoreAccess = if (activeNeedsAccess) ({ model.requestWriteAccessIfBlocked(state.active.id, explicit = true) }) else null,
                             fullscreen = state.fullscreen,
                             wide = wide,
@@ -1101,7 +1128,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 }).apply {
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
                                     setOnDragListener(ExternalDropDragController { handleExternalDrop.value(it) })
-                                    setOnFocusChangeListener { _, focused -> model.editorFocus(focused) }
+                                    setOnFocusChangeListener { view, focused -> model.editorFocus(focused); if (!focused) hideKeyboard(view) }
                                     sourceEditor = this
                                 }
                             },
@@ -1126,7 +1153,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 NativeSourceEditor(context) { edit(id, it) }.apply {
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
                                     setOnDragListener(ExternalDropDragController { handleExternalDrop.value(it) })
-                                    setOnFocusChangeListener { _, focused -> model.editorFocus(focused) }
+                                    setOnFocusChangeListener { view, focused -> model.editorFocus(focused); if (!focused) hideKeyboard(view) }
                                     sourceEditor = this
                                 }
                             },
@@ -1177,7 +1204,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                         } catch (error: kotlinx.coroutines.CancellationException) {
                                             throw error
                                         } catch (error: Exception) {
-                                            model.fail("Could not open note link: ${error.message}")
+                                            model.fail(activity.getString(R.string.could_not_open_note_link, error.message.orEmpty()))
                                         }
                                     }
                                 }
@@ -1187,7 +1214,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         onNew = { placeholder?.let { revealedBlank = it.id } ?: model.newNote() }, onOpen = { open.launch(noteOpenMimeTypes()) },
                         onFolder = { scope.launch { drawer.open() } })
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
-                    if (state.busy) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text("Preparing your document…") } }
+                    if (state.busy) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text(stringResource(R.string.preparing_document)) } }
                 }
                 if (showFormattingBar) KeyboardFormattingBar(onFormat = { triggerFormat.value(it) }) }
             }
@@ -1205,10 +1232,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     if (settings) {
         BackHandler { if (settingsSection != null) settingsSection = null else { settings = false; settingsSection = null } }
         Surface(Modifier.fillMaxSize(), color = palette.surface) { Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            TopAppBar(title = { Text(settingsSection ?: "Settings") }, navigationIcon = { IconButton(onClick = { if (settingsSection != null) settingsSection = null else { settings = false; settingsSection = null } }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } })
+            TopAppBar(title = { Text(settingsSection?.let { stringResource(settingsSectionTitle(it)) } ?: stringResource(R.string.settings), Modifier.semantics { heading() }) }, navigationIcon = { IconButton(onClick = { if (settingsSection != null) settingsSection = null else { settings = false; settingsSection = null } }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) } })
             Settings(state, model, activity, noteLocation, settingsSection, { settingsSection = it }, {noteFolder.launch(noteLocation.takeIf{it.isNotBlank()}?.let(android.net.Uri::parse))}, {model.recoverDeletedDraft();settings=false;settingsSection=null}, {themePicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}, {themeExport.launch("My theme.supermd-theme.json")}, {settings=false;settingsSection=null;scope.launch {
                 runCatching { withContext(Dispatchers.IO) { activity.assets.open("bundled/THEMING.md").bufferedReader().use { it.readText() } } }
-                    .onSuccess { model.newNote("Theme authoring guide", it) }.onFailure { model.fail("The theme guide is missing from this build") }
+                    .onSuccess { model.newNote(activity.getString(R.string.theme_guide), it) }.onFailure { model.fail(activity.getString(R.string.theme_guide_missing)) }
             }}) {fontPicker.launch(arrayOf("font/ttf","font/otf","application/x-font-ttf","application/vnd.ms-opentype","application/octet-stream"))}
         } }
     }
@@ -1246,7 +1273,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     renaming = false
                 }
             },
-            title = { Text("Rename note") },
+            title = { Text(stringResource(R.string.rename_note)) },
             text = {
                 OutlinedTextField(
                     value = name,
@@ -1254,7 +1281,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     enabled = !renameBusy,
                     singleLine = true,
                     isError = renameError != null,
-                    label = { Text("Note name") },
+                    label = { Text(stringResource(R.string.note_name)) },
                     supportingText = renameError?.let { err -> { Text(err, color = MaterialTheme.colorScheme.error) } },
                 )
             },
@@ -1283,7 +1310,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         }
                     },
                     enabled = !renameBusy && name.isNotBlank(),
-                ) { Text("Rename") }
+                ) { Text(stringResource(R.string.rename)) }
             },
             dismissButton = {
                 TextButton(
@@ -1295,7 +1322,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         }
                         renaming = false
                     },
-                ) { Text("Cancel") }
+                ) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -1315,36 +1342,36 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     } }
     if (!accessPickerShowing) accessRequest?.let { request ->
         AlertDialog(onDismissRequest = model::dismissDocumentAccess,
-            title = { Text(if (request.assetSource == null) "Restore file access" else "Allow linked file access") },
+            title = { Text(stringResource(if (request.assetSource == null) R.string.restore_file_access else R.string.allow_linked_access)) },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(request.name, style = MaterialTheme.typography.titleSmall)
-                Text(request.detail ?: if(request.assetSource == null) DOCUMENT_ACCESS_MESSAGE else LINKED_ASSET_ACCESS_MESSAGE)
+                Text(request.detail?.let(::localizedAccessMessage)?.let { stringResource(it) } ?: request.detail ?: stringResource(if(request.assetSource == null) R.string.document_access_message else R.string.linked_access_message))
                 if (request.assetSource == null && request.noteId == state.active.id) TextButton(onClick = {
                     model.dismissDocumentAccess()
                     model.beginSaveAs()
-                }) { Text("Save a copy instead") }
+                }) { Text(stringResource(R.string.save_copy_instead)) }
             } },
-            confirmButton = { TextButton(onClick = { accessPickerShowing = true; accessPicker.launch(android.net.Uri.parse(request.uri)) }) { Text(if(request.assetSource == null) "Choose original file" else "Choose linked file") } },
-            dismissButton = { TextButton(onClick = model::dismissDocumentAccess) { Text("Not now") } })
+            confirmButton = { TextButton(onClick = { accessPickerShowing = true; accessPicker.launch(android.net.Uri.parse(request.uri)) }) { Text(stringResource(if(request.assetSource == null) R.string.choose_original_file else R.string.choose_linked_file)) } },
+            dismissButton = { TextButton(onClick = model::dismissDocumentAccess) { Text(stringResource(R.string.not_now)) } })
     }
     if (!workspaceFolderPickerShowing) state.folderAccessPrompt?.let { prompt ->
         AlertDialog(
             onDismissRequest = model::dismissWorkspaceFolderPrompt,
-            title = { Text("Allow folder access for note links") },
+            title = { Text(stringResource(R.string.folder_access_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(prompt.noteName, style = MaterialTheme.typography.titleSmall)
-                    Text("Super MD needs permission for the folder containing this note to open linked notes like \"${prompt.target}\". Your current note and edits remain untouched.")
+                    Text(stringResource(R.string.folder_access_body, prompt.target))
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     workspaceFolderPickerShowing = true
                     workspaceFolderPicker.launch(prompt.initialUri)
-                }) { Text("Choose folder") }
+                }) { Text(stringResource(R.string.choose_folder)) }
             },
             dismissButton = {
-                TextButton(onClick = model::dismissWorkspaceFolderPrompt) { Text("Not now") }
+                TextButton(onClick = model::dismissWorkspaceFolderPrompt) { Text(stringResource(R.string.not_now)) }
             },
         )
     }
@@ -1361,16 +1388,16 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     state.pendingCloseNote?.let { note ->
         AlertDialog(
             onDismissRequest = model::dismissCloseConfirmation,
-            title = { Text("Save changes to ${note.name}?") },
-            text = { Text("Save your changes before closing, or discard them.") },
+            title = { Text(stringResource(R.string.save_changes_title, note.name)) },
+            text = { Text(stringResource(R.string.save_changes_body)) },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { model.resolveCloseConfirmation("discard") }) { Text("Discard") }
-                    Button(onClick = { model.resolveCloseConfirmation("save") }) { Text("Save") }
+                    TextButton(onClick = { model.resolveCloseConfirmation("discard") }) { Text(stringResource(R.string.discard)) }
+                    Button(onClick = { model.resolveCloseConfirmation("save") }) { Text(stringResource(R.string.save)) }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { model.resolveCloseConfirmation("cancel") }) { Text("Cancel") }
+                TextButton(onClick = { model.resolveCloseConfirmation("cancel") }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -1378,20 +1405,20 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         AlertDialog(
             onDismissRequest = model::dismissSaveConflict,
             icon = { Icon(painterResource(R.drawable.symbol_warning), null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("${note.name} changed on disk") },
-            text = { Text("This note was modified outside Super MD since you opened or last saved it. Save a copy to keep both versions, or overwrite the file on disk.") },
+            title = { Text(stringResource(R.string.changed_on_disk_title, note.name)) },
+            text = { Text(stringResource(R.string.changed_on_disk_body)) },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { model.resolveSaveConflict("overwrite") }) { Text("Overwrite") }
-                    Button(onClick = { model.resolveSaveConflict("save_as") }) { Text("Save as") }
+                    TextButton(onClick = { model.resolveSaveConflict("overwrite") }) { Text(stringResource(R.string.overwrite)) }
+                    Button(onClick = { model.resolveSaveConflict("save_as") }) { Text(stringResource(R.string.save_as)) }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { model.resolveSaveConflict("cancel") }) { Text("Cancel") }
+                TextButton(onClick = { model.resolveSaveConflict("cancel") }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
-    state.error?.let { AlertDialog(onDismissRequest = model::dismissError, title = { Text("Couldn't finish") }, text = { Text(it, Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) }, confirmButton = { TextButton(onClick = model::dismissError) { Text("OK") } }) }
+    state.error?.let { AlertDialog(onDismissRequest = model::dismissError, title = { Text(stringResource(R.string.couldnt_finish)) }, text = { Text(it, Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) }, confirmButton = { TextButton(onClick = model::dismissError) { Text(stringResource(R.string.ok)) } }) }
     if (!state.welcomed) WelcomeSetup(state, model) { model.welcomeDone(); open.launch(noteOpenMimeTypes()) }
 }
 
@@ -1529,26 +1556,25 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Search across notes", style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(R.string.search_across_notes), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         Text(
-                            if (hasFolder) "Streams live tabs and folder notes (.md, .smd, .fmd, .markdown, .txt)"
-                            else "No folder open · searching open tabs and accessible recent notes",
+                            stringResource(if (hasFolder) R.string.search_scope_folder else R.string.search_scope_no_folder),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = onDismiss) { Text("Close") }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
                 }
                 OutlinedTextField(
                     value = state.query,
                     onValueChange = { onUpdate(it, state.caseSensitive, state.includeDiagrams) },
                     singleLine = true,
-                    placeholder = { Text("Search text across notes…") },
+                    placeholder = { Text(stringResource(R.string.search_placeholder)) },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = {
                         if (state.query.isNotEmpty()) {
                             IconButton(onClick = { onUpdate("", state.caseSensitive, state.includeDiagrams) }) {
-                                Icon(Icons.Rounded.Close, "Clear query")
+                                Icon(Icons.Rounded.Close, stringResource(R.string.clear_query))
                             }
                         }
                     },
@@ -1562,18 +1588,18 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     FilterChip(
                         selected = state.caseSensitive,
                         onClick = { onUpdate(state.query, !state.caseSensitive, state.includeDiagrams) },
-                        label = { Text("Match case") },
+                        label = { Text(stringResource(R.string.match_case)) },
                     )
                     FilterChip(
                         selected = state.includeDiagrams,
                         onClick = { onUpdate(state.query, state.caseSensitive, !state.includeDiagrams) },
-                        label = { Text("Diagrams") },
+                        label = { Text(stringResource(R.string.diagrams)) },
                     )
                     Spacer(Modifier.weight(1f))
                     if (state.query.isNotEmpty()) {
                         Text(
-                            if (state.scanning) "Scanning · ${state.matches.size} (${state.scannedFiles} files)…"
-                            else "${state.matches.size}${if (state.truncated) "+" else ""} in ${state.scannedFiles} files",
+                            if (state.scanning) stringResource(R.string.search_scanning, state.matches.size, state.scannedFiles)
+                            else stringResource(R.string.search_results, state.matches.size, if (state.truncated) "+" else "", state.scannedFiles),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1582,14 +1608,14 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 if (state.scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (state.query.isEmpty()) {
                     Text(
-                        "Type to search Markdown prose across notes. Inline SVG, Mermaid, and chart blocks are skipped unless Diagrams is enabled.",
+                        stringResource(R.string.search_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
                 } else if (!state.scanning && state.matches.isEmpty()) {
                     Text(
-                        "No matches found.",
+                        stringResource(R.string.no_matches_found),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 16.dp),
@@ -1619,14 +1645,15 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(match.relative, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         if (match.dirty) {
-                                            Text("Edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                            Text(stringResource(R.string.edited), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         }
                                         Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                                            val lineDescription = stringResource(R.string.line_number_description, match.line)
                                             Text(
-                                                "L${match.line}",
+                                                stringResource(R.string.line_number, match.line),
+                                                modifier = Modifier.semantics { contentDescription = lineDescription }.padding(horizontal = 8.dp, vertical = 2.dp),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                             )
                                         }
                                     }
@@ -1649,18 +1676,18 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
 @Composable private fun WelcomeSetup(state: StudioState, model: StudioViewModel, open: () -> Unit) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     AlertDialog(onDismissRequest = {}, icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary) },
-        title = { Text(listOf("Welcome to Super MD", "Make it comfortable", "Your next clear thought")[step]) },
+        title = { Text(stringResource(listOf(R.string.welcome_title_1, R.string.welcome_title_2, R.string.welcome_title_3)[step]), Modifier.semantics { heading() }) },
         text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-            Text("${step + 1} of 3", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(stringResource(R.string.step_of, step + 1, 3), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(16.dp))
             when (step) {
-                0 -> { Text("A calm place for notes, equations and ideas. Ordinary files, no vault, no account."); Spacer(Modifier.height(16.dp)); Text("Write in Live, edit precisely in Source, or settle into Read. Tablets also have Split.") }
-                1 -> { Choice("Appearance", state.theme, listOf("system" to "System", "light" to "Light", "dark" to "Dark", "black" to "Black")) { model.appearance(theme = it) }; Choice("Reading font", state.font, listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono")) { model.appearance(font = it) }; Row(verticalAlignment = Alignment.CenterVertically) { Text("Expressive motion", Modifier.weight(1f)); Switch(state.motion, { model.appearance(motion = it) }) } }
-                else -> { Text("Explore equations, sliders and diagrams in the sample. PDFs are typeset locally, including on this device."); Spacer(Modifier.height(16.dp)); Text("Python runs only when you press Run. Only run code you trust.", fontWeight = FontWeight.Medium); Spacer(Modifier.height(16.dp)); Text("For images beside a note, open its containing folder to grant Android permission.") }
+                0 -> { Text(stringResource(R.string.welcome_body_1a)); Spacer(Modifier.height(16.dp)); Text(stringResource(R.string.welcome_body_1b)) }
+                1 -> { Choice(stringResource(R.string.appearance), state.theme, listOf("system" to stringResource(R.string.theme_system), "light" to stringResource(R.string.theme_light), "dark" to stringResource(R.string.theme_dark), "black" to stringResource(R.string.theme_black))) { model.appearance(theme = it) }; Choice(stringResource(R.string.reading_font), state.font, listOf("sans" to stringResource(R.string.font_sans), "serif" to stringResource(R.string.font_serif), "mono" to stringResource(R.string.font_mono))) { model.appearance(font = it) }; SwitchRow(stringResource(R.string.expressive_motion), state.motion) { model.appearance(motion = it) } }
+                else -> { Text(stringResource(R.string.welcome_body_3a)); Spacer(Modifier.height(16.dp)); Text(stringResource(R.string.welcome_body_3b), fontWeight = FontWeight.Medium); Spacer(Modifier.height(16.dp)); Text(stringResource(R.string.welcome_body_3c)) }
             }
         } },
-        confirmButton = { Button(onClick = { if (step < 2) step++ else model.welcomeDone() }) { Text(if (step < 2) "Continue" else "Explore the sample") } },
-        dismissButton = { if (step > 0) TextButton(onClick = { if (step == 2) open() else step-- }) { Text(if (step == 2) "Open a note" else "Back") } })
+        confirmButton = { Button(onClick = { if (step < 2) step++ else model.welcomeDone() }) { Text(stringResource(if (step < 2) R.string.continue_action else R.string.explore_sample)) } },
+        dismissButton = { if (step > 0) TextButton(onClick = { if (step == 2) open() else step-- }) { Text(stringResource(if (step == 2) R.string.open_a_note else R.string.back)) } })
 }
 
 @Composable private fun ConflictBanner(
@@ -1680,14 +1707,14 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(painterResource(R.drawable.symbol_warning), null, Modifier.size(20.dp), tint = palette.onErrorContainer)
                 Column(Modifier.weight(1f)) {
-                    Text("Changed on disk", style = MaterialTheme.typography.titleSmall)
-                    Text("This file was modified outside Super MD. Autosave is paused for this tab.", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.changed_on_disk), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.conflict_banner_body), style = MaterialTheme.typography.bodySmall)
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilledTonalButton(onClick = onSaveAs, enabled = !busy) { Text("Save as") }
-                OutlinedButton(onClick = onReload, enabled = !busy) { Text("Reload from disk") }
-                TextButton(onClick = onOverwrite, enabled = !busy) { Text("Overwrite") }
+                FilledTonalButton(onClick = onSaveAs, enabled = !busy) { Text(stringResource(R.string.save_as)) }
+                OutlinedButton(onClick = onReload, enabled = !busy) { Text(stringResource(R.string.reload_from_disk)) }
+                TextButton(onClick = onOverwrite, enabled = !busy) { Text(stringResource(R.string.overwrite)) }
             }
         }
     }
@@ -1747,30 +1774,30 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
         },
         navigationIcon = {
             IconButton(onClick = onNavigateIcon, modifier = Modifier.size(48.dp)) {
-                Icon(painterResource(if (fullscreen) R.drawable.symbol_contents else R.drawable.symbol_sidebar), if (fullscreen) "Show contents" else "Open files")
+                Icon(painterResource(if (fullscreen) R.drawable.symbol_contents else R.drawable.symbol_sidebar), stringResource(if (fullscreen) R.string.show_contents else R.string.open_files))
             }
         },
         actions = {
-            StudyIcon("Find in note", R.drawable.symbol_search, enabled = readerReady, action = onFind)
-            IconButton(onClick = onSave, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_save), "Save note") }
-            IconButton(onClick = onExport, enabled = exportReady && !busy, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_export), "Export") }
+            StudyIcon(stringResource(R.string.find_in_note), R.drawable.symbol_search, enabled = readerReady, action = onFind)
+            IconButton(onClick = onSave, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_save), stringResource(R.string.save_note)) }
+            IconButton(onClick = onExport, enabled = exportReady && !busy, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_export), stringResource(R.string.export)) }
             if (fullscreen || (wide && actualMode != "reader")) {
                 FullscreenAndCenterLockActions(fullscreen = fullscreen, centerLock = centerLock, onToggleFullscreen = onToggleFullscreen, onToggleCenterLock = onToggleCenterLock)
             }
             Box {
-                IconButton(onClick = { onMenuExpandedChange(true) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.MoreVert, "More actions") }
+                IconButton(onClick = { onMenuExpandedChange(true) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_actions)) }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { onMenuExpandedChange(false) }) {
-                    DropdownMenuItem(text = { Text("Reopen closed tab") }, enabled = canReopenClosedTab, onClick = { onMenuExpandedChange(false); onReopenClosedTab() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_undo), null) })
-                    DropdownMenuItem(text = { Text("Save as") }, enabled = !busy, onClick = { onMenuExpandedChange(false); onSaveAs() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_save), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.reopen_closed_tab)) }, enabled = canReopenClosedTab, onClick = { onMenuExpandedChange(false); onReopenClosedTab() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_undo), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.save_as)) }, enabled = !busy, onClick = { onMenuExpandedChange(false); onSaveAs() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_save), null) })
                     HorizontalDivider()
-                    DropdownMenuItem(text = { Text("New window") }, onClick = { onMenuExpandedChange(false); onNewWindow() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_open_window), null) })
-                    DropdownMenuItem(text = { Text("Share note") }, enabled = exportReady && !busy, onClick = { onMenuExpandedChange(false); onShare() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_share), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.new_window)) }, onClick = { onMenuExpandedChange(false); onNewWindow() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_open_window), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.share_note)) }, enabled = exportReady && !busy, onClick = { onMenuExpandedChange(false); onShare() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_share), null) })
                     if (rendererActions) {
-                        DropdownMenuItem(text = { Text("Insert image or link") }, onClick = { onMenuExpandedChange(false); onInsertMedia() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_image), null) })
-                        DropdownMenuItem(text = { Text("Fix LaTeX") }, onClick = { onMenuExpandedChange(false); onFixLatex() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_bug), null) })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.insert_image_or_link)) }, onClick = { onMenuExpandedChange(false); onInsertMedia() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_image), null) })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.fix_latex)) }, onClick = { onMenuExpandedChange(false); onFixLatex() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_bug), null) })
                     }
-                    DropdownMenuItem(text = { Text("Rename note") }, onClick = { onMenuExpandedChange(false); onRename() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_rename), null) })
-                    DropdownMenuItem(text = { Text("Settings") }, onClick = { onMenuExpandedChange(false); onSettings() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_settings), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.rename_note)) }, onClick = { onMenuExpandedChange(false); onRename() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_rename), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.settings)) }, onClick = { onMenuExpandedChange(false); onSettings() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_settings), null) })
                 }
             }
         }
@@ -1792,7 +1819,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     val palette = MaterialTheme.colorScheme
     val modes = if (wide) listOf("live", "editor", "reader", "split") else listOf("live", "editor", "reader")
     Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 24.dp else 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        StudyIcon("Show contents", R.drawable.symbol_contents, action = onShowContents)
+        StudyIcon(stringResource(R.string.show_contents), R.drawable.symbol_contents, action = onShowContents)
         Spacer(Modifier.width(4.dp))
         // Material 3 Expressive connected button group: the chosen mode is a filled pill.
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
@@ -1806,7 +1833,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { role = Role.RadioButton },
                 ) {
                     Text(
-                        when (mode) { "editor" -> "Source"; "reader" -> "Read"; "split" -> "Split"; else -> "Live" },
+                        stringResource(when (mode) { "editor" -> R.string.mode_source; "reader" -> R.string.mode_read; "split" -> R.string.mode_split; else -> R.string.mode_live }),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
@@ -1818,8 +1845,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
         if (actualMode == "reader") {
             FullscreenAndCenterLockActions(fullscreen = false, centerLock = centerLock, onToggleFullscreen = onEnterFullscreen, onToggleCenterLock = onToggleCenterLock)
         } else {
-            IconButton(onClick = onUndo, enabled = readerReady, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo (Ctrl+Z)") }
-            IconButton(onClick = onRedo, enabled = readerReady, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo (Ctrl+Y)") }
+            IconButton(onClick = onUndo, enabled = readerReady, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.undo)) }
+            IconButton(onClick = onRedo, enabled = readerReady, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.redo)) }
         }
     }
 }
@@ -1844,7 +1871,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
 ) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            Text("Contents", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+            Text(stringResource(R.string.contents), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
             OutlinePanel(headings, noteId, Modifier.weight(1f, fill = false), motion = motion, navigate = onNavigate)
         }
     }
@@ -1874,20 +1901,20 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     ) {
         item(key = "header") {
-            Text("Your files", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(vertical = 8.dp))
+            Text(stringResource(R.string.your_files), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(vertical = 8.dp).semantics { heading() })
         }
         item(key = "file-actions") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onOpenNote, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.Description, null); Spacer(Modifier.width(8.dp)); Text("Open note")
+                    Icon(Icons.Rounded.Description, null); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.open_note))
                 }
                 FilledTonalButton(onClick = onOpenFolder, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Open folder")
+                    Icon(Icons.Rounded.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.open_folder))
                 }
                 OutlinedButton(onClick = onFolderSearch, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.Search, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Search across notes", maxLines = 1)
+                    Text(stringResource(R.string.search_across_notes), maxLines = 1)
                 }
                 if (state.folder != null) {
                     FolderDrawerHeader(
@@ -1898,7 +1925,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                         onCloseFolder = onCloseFolder,
                     )
                 }
-                Text("No vault. No hidden metadata.", style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
+                Text(stringResource(R.string.no_vault), style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
             }
         }
         folderFileItems(
@@ -1913,8 +1940,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 Column {
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Recent notes", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        TextButton(onClick = onClearRecent, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear unpinned") }
+                        Text(stringResource(R.string.recent_notes), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                        TextButton(onClick = onClearRecent, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.clear_unpinned)) }
                     }
                 }
             }
@@ -1933,8 +1960,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
 }
 
 @Composable internal fun FullscreenAndCenterLockActions(fullscreen: Boolean, centerLock: Boolean, onToggleFullscreen: () -> Unit, onToggleCenterLock: () -> Unit) {
-    StudyIcon(if (fullscreen) "Exit fullscreen" else "Fullscreen study", if (fullscreen) R.drawable.symbol_fullscreen_exit else R.drawable.symbol_fullscreen, action = onToggleFullscreen)
-    StudyIcon(if (centerLock) "Centre locked · unlock horizontal movement" else "Lock document to centre", if (centerLock) R.drawable.symbol_lock else R.drawable.symbol_lock_open, action = onToggleCenterLock)
+    StudyIcon(stringResource(if (fullscreen) R.string.exit_fullscreen else R.string.fullscreen_study), if (fullscreen) R.drawable.symbol_fullscreen_exit else R.drawable.symbol_fullscreen, action = onToggleFullscreen)
+    StudyIcon(stringResource(if (centerLock) R.string.centre_locked else R.string.lock_to_centre), if (centerLock) R.drawable.symbol_lock else R.drawable.symbol_lock_open, action = onToggleCenterLock)
 }
 
 @Composable private fun StudyIcon(label:String, resource:Int, enabled:Boolean=true, action:()->Unit) {
@@ -1949,10 +1976,10 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     var confirmPythonCleanup by remember { mutableStateOf(false) }
     if (confirmPythonCleanup) AlertDialog(
         onDismissRequest = { confirmPythonCleanup = false },
-        title = { Text("Clear temporary Python results?") },
-        text = { Text("This deletes app-generated Python plots and execution previews. Saved notes, recovery drafts, exported files and installed Python are not deleted. Re-run a Python cell to regenerate missing previews.") },
-        confirmButton = { TextButton(onClick = { confirmPythonCleanup = false; model.clearPythonStorage() }) { Text("Clear results") } },
-        dismissButton = { TextButton(onClick = { confirmPythonCleanup = false }) { Text("Cancel") } },
+        title = { Text(stringResource(R.string.clear_python_title)) },
+        text = { Text(stringResource(R.string.clear_python_body)) },
+        confirmButton = { TextButton(onClick = { confirmPythonCleanup = false; model.clearPythonStorage() }) { Text(stringResource(R.string.clear_results)) } },
+        dismissButton = { TextButton(onClick = { confirmPythonCleanup = false }) { Text(stringResource(R.string.cancel)) } },
     )
     val downloadPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         if(update.ready) { if(granted)scope.launch{model.updates.saveToDownloads()} else model.updates.storagePermissionDenied() }
@@ -1963,22 +1990,25 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     } else {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (section == "Appearance") SettingsGroup("Workspace appearance") {
-                Text("System follows your wallpaper colors. Fullscreen can have a different theme.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Choice("Workspace theme", state.theme, listOf("system" to "System", "light" to "Light", "dark" to "Dark", "black" to "Pure black")) { model.appearance(theme = it) }
-                Choice("Fullscreen theme", state.fullscreenTheme, listOf("system" to "System", "light" to "Light", "dark" to "Dark", "black" to "Pure black")) { model.appearance(fullTheme = it) }
-                if(state.customTheme.isBlank())Choice("Theme color",state.accent,listOf("system" to "System","blue" to "Blue","violet" to "Violet","rose" to "Rose","amber" to "Amber")){model.appearance(accent=it)}
-                else Text("Colors follow your active custom theme. Reset it to use the built-in accent picker.",style=MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Expressive motion", style = MaterialTheme.typography.titleMedium); Text("Spring transitions and responsive controls", style = MaterialTheme.typography.bodySmall) }; Switch(checked = state.motion, onCheckedChange = { model.appearance(motion = it) }) }
+            if (section == "Language") SettingsGroup(stringResource(R.string.app_language)) { LanguageSettings(activity) }
+            if (section == "Appearance") SettingsGroup(stringResource(R.string.workspace_appearance)) {
+                val themes = listOf("system" to stringResource(R.string.theme_system), "light" to stringResource(R.string.theme_light), "dark" to stringResource(R.string.theme_dark), "black" to stringResource(R.string.theme_pure_black))
+                Text(stringResource(R.string.appearance_intro), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Choice(stringResource(R.string.workspace_theme), state.theme, themes) { model.appearance(theme = it) }
+                Choice(stringResource(R.string.fullscreen_theme), state.fullscreenTheme, themes) { model.appearance(fullTheme = it) }
+                if(state.customTheme.isBlank())Choice(stringResource(R.string.theme_color),state.accent,listOf("system" to stringResource(R.string.theme_system),"blue" to stringResource(R.string.accent_blue),"violet" to stringResource(R.string.accent_violet),"rose" to stringResource(R.string.accent_rose),"amber" to stringResource(R.string.accent_amber))){model.appearance(accent=it)}
+                else Text(stringResource(R.string.custom_theme_colors_note),style=MaterialTheme.typography.bodySmall)
+                SwitchRow(stringResource(R.string.expressive_motion), state.motion, description = stringResource(R.string.motion_description)) { model.appearance(motion = it) }
             }
-            if (section == "Appearance") SettingsGroup("Custom theme") {
-                val activeThemeName = themeDocument(state.customTheme)?.optString("name") ?: "Built-in appearance"
+            if (section == "Appearance") SettingsGroup(stringResource(R.string.custom_theme)) {
+                val builtIn = stringResource(R.string.builtin_appearance)
+                val activeThemeName = themeDocument(state.customTheme)?.optString("name") ?: builtIn
                 val bundledPresets = remember { bundledThemes(activity.assets) }
-                val presetChoices = remember(bundledPresets) { listOf("builtin" to "Built-in appearance") + bundledPresets.map { it.id to it.name } }
+                val presetChoices = remember(bundledPresets, builtIn) { listOf("builtin" to builtIn) + bundledPresets.map { it.id to it.name } }
                 Text(activeThemeName,style=MaterialTheme.typography.titleMedium)
-                Text("Choose a bundled preset or import your own JSON theme to customize controls, colors, reading typography and background patterns. Reading font and text size remain yours.",style=MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.custom_theme_intro),style=MaterialTheme.typography.bodySmall)
                 ThemePresetChoice(
-                    label = "Theme preset",
+                    label = stringResource(R.string.theme_preset),
                     activeKind = state.activeThemeKind,
                     activeId = state.activeThemeId,
                     activeName = activeThemeName,
@@ -1986,7 +2016,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     change = model::selectBundledTheme,
                 )
                 if (state.savedThemes.isNotEmpty()) {
-                    Text("Saved imported themes", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                    Text(stringResource(R.string.saved_imported_themes), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         state.savedThemes.forEach { entry ->
                             val selected = state.activeThemeKind == "saved" && state.activeThemeId == entry.id
@@ -2016,7 +2046,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                                         )
                                         if (entry.sourceUri.isNotBlank()) {
                                             Text(
-                                                "Linked external file",
+                                                stringResource(R.string.linked_external_file),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -2027,7 +2057,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                                     IconButton(onClick = { model.deleteSavedTheme(entry.id) }) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Remove ${entry.name}",
+                                            contentDescription = stringResource(R.string.remove_item, entry.name),
                                             tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
@@ -2036,116 +2066,116 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                         }
                     }
                 }
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilledTonalButton(onClick=importTheme){Text("Import theme…")};OutlinedButton(onClick=exportTheme){Text(if(state.customTheme.isBlank())"Export template…" else "Export theme…")};if(state.customTheme.isNotBlank())OutlinedButton(onClick={model.shareCustomTheme {send->runCatching {activity.startActivity(Intent.createChooser(send,"Share theme"))}.onFailure {model.fail("No app could share the theme: ${it.message}")}}}){Text("Share theme…")}}
-                if(state.customTheme.isNotBlank())FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){if(state.customThemeSource.isNotBlank())TextButton(onClick=model::reloadCustomTheme){Text("Reload file")};TextButton(onClick=model::resetCustomTheme){Text("Reset to built-in")}}
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilledTonalButton(onClick=importTheme){Text(stringResource(R.string.import_theme))};OutlinedButton(onClick=exportTheme){Text(stringResource(if(state.customTheme.isBlank())R.string.export_template else R.string.export_theme))};if(state.customTheme.isNotBlank())OutlinedButton(onClick={model.shareCustomTheme {send->runCatching {activity.startActivity(Intent.createChooser(send,activity.getString(R.string.share_theme_chooser)))}.onFailure {model.fail(activity.getString(R.string.no_app_share_theme, it.message.orEmpty()))}}}){Text(stringResource(R.string.share_theme))}}
+                if(state.customTheme.isNotBlank())FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){if(state.customThemeSource.isNotBlank())TextButton(onClick=model::reloadCustomTheme){Text(stringResource(R.string.reload_file))};TextButton(onClick=model::resetCustomTheme){Text(stringResource(R.string.reset_builtin))}}
                 if(state.customTheme.isNotBlank()) {
                     val themeAppearance=themeStyle(themeDocument(state.customTheme),state.theme,when(state.theme){"dark","black"->true;"light"->false;else->androidx.compose.foundation.isSystemInDarkTheme()},state.patternKind,state.patternOpacity,state.patternSize,state.patternSpacing)
                     val background=themeAppearance.optJSONObject("background")?:JSONObject()
-                    Text("Reading background",style=MaterialTheme.typography.titleMedium)
-                    Choice("Pattern",background.optString("pattern","none"),listOf("none" to "None","paws" to "Cat paws","dots" to "Dots","grid" to "Grid","diagonal" to "Diagonal","gradient" to "Gradient")){model.readingPreference("patternKind",it)}
-                    Text("Visibility · ${(background.optDouble("opacity",.06)*100).toInt()}%")
+                    Text(stringResource(R.string.reading_background),Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium)
+                    Choice(stringResource(R.string.pattern),background.optString("pattern","none"),listOf("none" to stringResource(R.string.pattern_none),"paws" to stringResource(R.string.pattern_paws),"dots" to stringResource(R.string.pattern_dots),"grid" to stringResource(R.string.pattern_grid),"diagonal" to stringResource(R.string.pattern_diagonal),"gradient" to stringResource(R.string.pattern_gradient))){model.readingPreference("patternKind",it)}
+                    Text(stringResource(R.string.visibility_percent, (background.optDouble("opacity",.06)*100).toInt()))
                     StudySlider(value=background.optDouble("opacity",.06).toFloat(),onCommit={model.themeBackgroundPreference("patternOpacity",it)},valueRange=0f..0.25f)
                     if(background.optString("pattern")=="paws") {
-                        Text("Paw size · ${background.optInt("size",24)} px")
+                        Text(stringResource(R.string.paw_size, background.optInt("size",24)))
                         StudySlider(value=background.optDouble("size",24.0).toFloat(),onCommit={model.themeBackgroundPreference("patternSize",it)},valueRange=8f..64f)
                     }
                     if(background.optString("pattern")!="gradient") {
-                        Text("Pattern spacing · ${background.optInt("spacing",24)} px")
+                        Text(stringResource(R.string.pattern_spacing, background.optInt("spacing",24)))
                         StudySlider(value=background.optDouble("spacing",24.0).toFloat(),onCommit={model.themeBackgroundPreference("patternSpacing",it)},valueRange=12f..192f)
                     }
-                    Text("Viewing only. Your theme file, notes and PDF exports are unchanged.",style=MaterialTheme.typography.bodySmall)
-                    TextButton(onClick=model::resetThemeBackground){Text("Use theme's background settings")}
+                    Text(stringResource(R.string.viewing_only),style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick=model::resetThemeBackground){Text(stringResource(R.string.use_theme_background))}
                 }
-                Text("Edit the exported JSON with an editor or AI, then import it. Providers that support notifications update automatically; otherwise tap Reload.",style=MaterialTheme.typography.bodySmall)
-                TextButton(onClick=showThemeGuide){Text("Theme authoring guide")}
+                Text(stringResource(R.string.theme_edit_hint),style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick=showThemeGuide){Text(stringResource(R.string.theme_guide))}
             }
-            if (section == "Reading & media") SettingsGroup("Reading") {
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Continue from last reading position",Modifier.weight(1f));Switch(state.restorePosition,model::restorePosition)}
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Full document accessibility",Modifier.weight(1f));Switch(state.fullDocumentAccessibility,model::fullDocumentAccessibility)}
-                Text("Keeps the complete document in the semantic tree for assistive technology and browser Find. Large notes may use substantially more memory.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                FontChoice("Reading font", if(state.font=="sans") "Manrope" else state.font, listOf("Manrope" to "Manrope", "roboto" to "Roboto", "noto" to "Noto Sans", "serif" to "Noto Serif", "mono" to "JetBrains Mono", "system" to "System")+state.customFonts.map {it to it}) { model.appearance(font = it) }
-                FilledTonalButton(onClick=importFont){Text("Import font…")}
-                Text("Text size · ${state.size.toInt()} px", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
+            if (section == "Reading & media") SettingsGroup(stringResource(R.string.reading)) {
+                SwitchRow(stringResource(R.string.continue_position), state.restorePosition, onChange = model::restorePosition)
+                SwitchRow(stringResource(R.string.full_document_accessibility), state.fullDocumentAccessibility, onChange = model::fullDocumentAccessibility)
+                Text(stringResource(R.string.full_document_accessibility_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                FontChoice(stringResource(R.string.reading_font), if(state.font=="sans") "Manrope" else state.font, listOf("Manrope" to "Manrope", "roboto" to "Roboto", "noto" to "Noto Sans", "serif" to "Noto Serif", "mono" to "JetBrains Mono", "system" to stringResource(R.string.theme_system))+state.customFonts.map {it to it}) { model.appearance(font = it) }
+                FilledTonalButton(onClick=importFont){Text(stringResource(R.string.import_font))}
+                Text(stringResource(R.string.text_size, state.size.toInt()), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
                 StudySlider(value = state.size, onCommit = { model.appearance(size = it) }, valueRange = 6f..32f)
-                Text("Reading width · ${state.widthPercent.toInt()}%",style=MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.reading_width, state.widthPercent.toInt()),style=MaterialTheme.typography.titleSmall)
                 StudySlider(value=state.widthPercent,onCommit={model.reading(widthPercent=it)},valueRange=50f..150f)
-                Text("Vertical spacing · ${"%.2f".format(state.lineHeight)}",style=MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.vertical_spacing, "%.2f".format(state.lineHeight)),style=MaterialTheme.typography.titleSmall)
                 StudySlider(value=state.lineHeight,onCommit={model.reading(lineHeight=it)},valueRange=1.15f..2.2f)
-                Text("Width adapts to this window and fullscreen. Pinch text, images and plots independently.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.reading_width_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (section == "Reading & media") SettingsGroup("Images & diagrams") {
-                val choices=listOf("original" to "Original (off)","invert-dark" to "Invert in dark themes","auto" to "Auto adapt to theme","monochrome" to "Theme monochrome","contrast" to "Separate from theme")
-                Choice("Image appearance",state.imageAppearance,choices){model.readingPreference("imageAppearance",it)}
-                Choice("Diagram appearance (SVG, Mermaid & charts)",state.svgAppearance,choices){model.readingPreference("svgAppearance",it)}
-                Text("Separation strength · ${"%.2f".format(state.imageContrast)}")
+            if (section == "Reading & media") SettingsGroup(stringResource(R.string.images_and_diagrams)) {
+                val choices=listOf("original" to stringResource(R.string.image_original),"invert-dark" to stringResource(R.string.image_invert),"auto" to stringResource(R.string.image_auto),"monochrome" to stringResource(R.string.image_monochrome),"contrast" to stringResource(R.string.image_contrast))
+                Choice(stringResource(R.string.image_appearance),state.imageAppearance,choices){model.readingPreference("imageAppearance",it)}
+                Choice(stringResource(R.string.diagram_appearance),state.svgAppearance,choices){model.readingPreference("svgAppearance",it)}
+                Text(stringResource(R.string.separation_strength, "%.2f".format(state.imageContrast)))
                 StudySlider(value=state.imageContrast,onCommit=model::imageContrast,valueRange=1f..2f)
-                Text("Auto adapts neutral ink and paper, preserving readable colours. Theme monochrome recolours the whole image. Separation preserves original colours and adds a readable backing and edge. Original files and PDF exports are unchanged.",style=MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.images_desc),style=MaterialTheme.typography.bodySmall)
             }
-            if (section == "Files & startup") SettingsGroup("File handling") {
-                OutlinedButton(onClick=recoverDraft) {Text("Recover latest deleted draft")}
-                Choice("On startup",state.startup,listOf("restore" to "Restore previous tabs","new" to "New blank note")){model.readingPreference("startup",it)}
-                Text("Unsaved drafts are recovered in either mode. Welcome is shown only on first use.",style=MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Autosave existing notes",Modifier.weight(1f));Switch(checked=state.autosave,onCheckedChange={model.reading(autosave=it)})}
-                Text("New note location",style=MaterialTheme.typography.titleSmall)
-                FilledTonalButton(onClick=chooseNoteLocation,modifier=Modifier.fillMaxWidth()){Icon(Icons.Rounded.FolderOpen,null);Text(if(noteLocation.isBlank())"Downloads" else android.net.Uri.decode(noteLocation.substringAfterLast('/')),Modifier.padding(start=8.dp),maxLines=1,overflow=TextOverflow.Ellipsis)}
+            if (section == "Files & startup") SettingsGroup(stringResource(R.string.file_handling)) {
+                OutlinedButton(onClick=recoverDraft) {Text(stringResource(R.string.recover_deleted_draft))}
+                Choice(stringResource(R.string.on_startup),state.startup,listOf("restore" to stringResource(R.string.startup_restore),"new" to stringResource(R.string.startup_new))){model.readingPreference("startup",it)}
+                Text(stringResource(R.string.startup_desc),style=MaterialTheme.typography.bodySmall)
+                SwitchRow(stringResource(R.string.autosave_existing), state.autosave) { model.reading(autosave = it) }
+                Text(stringResource(R.string.new_note_location),style=MaterialTheme.typography.titleSmall)
+                FilledTonalButton(onClick=chooseNoteLocation,modifier=Modifier.fillMaxWidth()){Icon(Icons.Rounded.FolderOpen,null);Text(if(noteLocation.isBlank())stringResource(R.string.downloads) else android.net.Uri.decode(noteLocation.substringAfterLast('/')),Modifier.padding(start=8.dp),maxLines=1,overflow=TextOverflow.Ellipsis)}
             }
-            if (section == "Writing & shortcuts") SettingsGroup("Writing") {
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Typewriter scrolling",Modifier.weight(1f));Switch(checked=state.typewriterScroll,onCheckedChange=model::typewriterScroll)}
-                Text("Off by default. Vertically centers the active line in Source, Split and Live while typing.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Spell check",Modifier.weight(1f));Switch(checked=state.spellCheck,onCheckedChange={model.writing(spellCheck=it)})}
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Grammar check",Modifier.weight(1f));Switch(checked=state.grammarCheck,onCheckedChange={model.writing(grammarCheck=it)})}
-                Row(verticalAlignment=Alignment.CenterVertically){Text("LaTeX autofix on paste",Modifier.weight(1f));Switch(checked=state.latexAutofix,onCheckedChange=model::latexAutofix)}
-                Text("Off by default. Repairs validated LaTeX errors in pasted text in Source and Live. Code, links and existing formula fragments are protected; Undo restores the paste.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Off by default. Offline spelling supports English, French and Spanish. Set the note’s lang property to en, fr or es to override the system language. Grammar checks repeated words and adds a/an checks in English.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if (section == "Writing & shortcuts") SettingsGroup(stringResource(R.string.writing)) {
+                SwitchRow(stringResource(R.string.typewriter_scrolling), state.typewriterScroll, onChange = model::typewriterScroll)
+                Text(stringResource(R.string.typewriter_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                SwitchRow(stringResource(R.string.spell_check), state.spellCheck) { model.writing(spellCheck = it) }
+                SwitchRow(stringResource(R.string.grammar_check), state.grammarCheck) { model.writing(grammarCheck = it) }
+                SwitchRow(stringResource(R.string.latex_autofix), state.latexAutofix, onChange = model::latexAutofix)
+                Text(stringResource(R.string.latex_autofix_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.spelling_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (section == "Writing & shortcuts") SettingsGroup("Selected text") {
-                Choice("Selection assistant", state.selectionAssistant, SelectionActions.assistants, model::selectionAssistant)
-                Text("Select text and use Search Google or Ask in the selection toolbar. Ask copies the text and opens the assistant for you to paste and review; it never submits a prompt automatically.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if (section == "Writing & shortcuts") SettingsGroup(stringResource(R.string.selected_text)) {
+                Choice(stringResource(R.string.selection_assistant), state.selectionAssistant, SelectionActions.assistants, model::selectionAssistant)
+                Text(stringResource(R.string.selection_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (section == "Writing & shortcuts") SettingsGroup("Python & windows") {
-                Text("Hardware keyboard shortcuts: Ctrl+Shift+F searches across notes, Ctrl+F finds in the current note, and Esc dismisses overlays.", style = MaterialTheme.typography.bodyMedium)
-                Text("NumPy and Matplotlib run locally in a separate worker. Code runs only when you press Run; never automatically on open or export.", style = MaterialTheme.typography.bodyMedium)
-                Text("New window opens an independent workspace. Your device controls split-screen and desktop window placement. Hold and drag a tab to reorder it.", style = MaterialTheme.typography.bodyMedium)
-                Text("The monochrome icon follows your launcher's themed-icon setting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (section == "Writing & shortcuts") SettingsGroup(stringResource(R.string.python_and_windows)) {
+                Text(stringResource(R.string.shortcuts_desc), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.python_desc), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.windows_desc), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.monochrome_icon_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (section == "Agent connection") SettingsGroup("Live Agent Access") { AgentAccessSettings(activity) }
-            if (section == "Storage") SettingsGroup("Storage diagnostics") {
-                Text("Inspect app-owned storage sizes and file counts. Clean only generated Python previews with confirmation; notes, exports and recovery are protected.", style = MaterialTheme.typography.bodyMedium)
+            if (section == "Agent connection") SettingsGroup(stringResource(R.string.live_agent_access)) { AgentAccessSettings(activity) }
+            if (section == "Storage") SettingsGroup(stringResource(R.string.storage_diagnostics)) {
+                Text(stringResource(R.string.storage_desc), style = MaterialTheme.typography.bodyMedium)
                 FilledTonalButton(onClick = model::inspectStorage, enabled = !state.storageScanning) {
-                    Text(if (state.storageScanning) "Inspecting…" else "Inspect storage")
+                    Text(stringResource(if (state.storageScanning) R.string.inspecting else R.string.inspect_storage))
                 }
                 if (state.storageScanning) LinearProgressIndicator(Modifier.fillMaxWidth())
                 state.storageReport?.let { report ->
-                    Text("Retained app data", style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.retained_app_data), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                     report.retained.filterNot { it.label == "Execution results" }.forEach { StorageUsageLine(it) }
-                    Text("Execution results", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                    Text(stringResource(R.string.execution_results), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp).semantics { heading() })
                     StorageUsageLine(report.executionResults)
                     StorageUsageLine(report.legacyExecutionResults)
                     OutlinedButton(
                         onClick = { confirmPythonCleanup = true },
                         enabled = !state.storageScanning && report.executionResults.files + report.legacyExecutionResults.files > 0,
-                    ) { Text("Clear temporary Python results…") }
+                    ) { Text(stringResource(R.string.clear_python_ellipsis)) }
 
-                    Text("Other cache", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                    Text(stringResource(R.string.other_cache), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp).semantics { heading() })
                     StorageUsageLine(report.otherCache)
-                    if (report.partial) Text("Some entries could not be measured or were skipped; totals may be incomplete. No files were changed.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    if (report.partial) Text(stringResource(R.string.storage_partial), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            if (section == "Updates & about") SettingsGroup("About & updates") {
-                Text("Super MD ${BuildConfig.VERSION_NAME}",style=MaterialTheme.typography.titleMedium)
-                Text("© Yash Mahawar · MIT License",style=MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Check for updates on opening",Modifier.weight(1f));Switch(update.checkOnOpen,{model.updates.preference(checkOnOpen=it)})}
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Automatically download updates",Modifier.weight(1f));Switch(update.automatic,{model.updates.preference(automatic=it)})}
-                Text("Only published release APKs, verified against the release checksum and signing certificate. Downloads are remembered between launches and saved in Downloads → Super MD. Android asks for approval; the app's installer copies are removed after a successful upgrade, not after cancellation.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if (section == "Updates & about") SettingsGroup(stringResource(R.string.about_and_updates)) {
+                Text(stringResource(R.string.app_version, BuildConfig.VERSION_NAME),style=MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.copyright),style=MaterialTheme.typography.bodySmall)
+                SwitchRow(stringResource(R.string.check_on_open), update.checkOnOpen) { model.updates.preference(checkOnOpen = it) }
+                SwitchRow(stringResource(R.string.auto_download), update.automatic) { model.updates.preference(automatic = it) }
+                Text(stringResource(R.string.updates_desc),color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(update.status.isNotBlank())Text(update.status)
-                FilledTonalButton(onClick={scope.launch{model.updates.check()}},enabled=!update.checking){Text("Check for updates")}
-                if(update.version!=null)Button(onClick={if(update.ready)runCatching{model.updates.install(activity)}.onFailure{model.fail(it.message ?: "Could not open installer")} else if(Build.VERSION.SDK_INT<=28 && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)downloadPermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else scope.launch{model.updates.download()}},enabled=!update.checking){Text(if(update.ready)"Install update" else "Download update")}
-                if(update.ready && !update.publicCopy)TextButton(onClick={if(Build.VERSION.SDK_INT<=28 && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)downloadPermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else scope.launch{model.updates.saveToDownloads()}},enabled=!update.checking){Text("Save verified APK to Downloads")}
+                FilledTonalButton(onClick={scope.launch{model.updates.check()}},enabled=!update.checking){Text(stringResource(R.string.check_for_updates))}
+                if(update.version!=null)Button(onClick={if(update.ready)runCatching{model.updates.install(activity)}.onFailure{model.fail(it.message ?: activity.getString(R.string.could_not_open_installer))} else if(Build.VERSION.SDK_INT<=28 && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)downloadPermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else scope.launch{model.updates.download()}},enabled=!update.checking){Text(stringResource(if(update.ready)R.string.install_update else R.string.download_update))}
+                if(update.ready && !update.publicCopy)TextButton(onClick={if(Build.VERSION.SDK_INT<=28 && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)downloadPermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else scope.launch{model.updates.saveToDownloads()}},enabled=!update.checking){Text(stringResource(R.string.save_apk))}
                 OutlinedButton(onClick = {
                     runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/YashMahawa/super-md/releases/latest"))) }
-                        .onFailure { model.fail("Could not open GitHub releases: " + it.message) }
-                }) { Text("Open latest release on GitHub") }
-                TextButton(onClick={activity.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,activity.packageName))}){Text("Update notification permissions")}
+                        .onFailure { model.fail(activity.getString(R.string.could_not_open_github, it.message.orEmpty())) }
+                }) { Text(stringResource(R.string.open_github_release)) }
+                TextButton(onClick={activity.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,activity.packageName))}){Text(stringResource(R.string.update_notification_permissions))}
             }
         }
     }
@@ -2175,97 +2205,92 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     var message by remember { mutableStateOf("") }
     var enabled by remember { mutableStateOf(activity.agentAccessState.enabled) }
     fun revokeThen(action: () -> Unit) {
-        message = "Disconnecting and revoking previous device registrations…"
+        message = activity.getString(R.string.agent_revoking_previous)
         activity.revokeAgentAccess { confirmed ->
             enabled = false
             action()
-            if (!confirmed) message = "Local credentials were erased, but the relay could not confirm revocation. A previously copied device key may remain usable until the relay expires or restarts."
+            if (!confirmed) message = activity.getString(R.string.agent_revoke_unconfirmed)
         }
     }
     fun joinWorkspace(text: String) {
         runCatching { activity.agentAccessState.joinPairingFile(text) }
-            .onSuccess { config -> enabled = false; origin = config.serverOrigin; activity.refreshAgentRelay(); message = "This Android device joined the workspace. Switch Live Agent Access on when you want it connected. Keep the pairing file private." }
-            .onFailure { message = "Could not join workspace: ${it.message}" }
+            .onSuccess { config -> enabled = false; origin = config.serverOrigin; activity.refreshAgentRelay(); message = activity.getString(R.string.agent_joined) }
+            .onFailure { message = activity.getString(R.string.could_not_join_workspace, it.message.orEmpty()) }
     }
-    val pairingExport = rememberByteDocumentExporter("application/json", "Android could not write the pairing file", "Trusted pairing file saved. Share it only with a device you trust.", "Could not save pairing file", activity.contentResolver) { message = it }
+    val pairingExport = rememberByteDocumentExporter("application/json", stringResource(R.string.pairing_write_failed), stringResource(R.string.pairing_saved), stringResource(R.string.pairing_save_failed), activity.contentResolver) { message = it }
     fun createWorkspace() {
         runCatching { activity.agentAccessState.createPairingFile(origin) }
             .onSuccess { origin = activity.agentAccessState.currentConfig()?.serverOrigin.orEmpty(); activity.refreshAgentRelay(); pairingExport("SuperMD-pairing.json", it.toByteArray(Charsets.UTF_8)) }
-            .onFailure { message = "Could not create workspace: ${it.message}" }
+            .onFailure { message = activity.getString(R.string.could_not_create_workspace, it.message.orEmpty()) }
     }
     val pairingImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val raw = runCatching { withContext(Dispatchers.IO) {
                 activity.contentResolver.openInputStream(uri)?.use { input ->
                     val bytes = ByteArray(8 * 1024 + 1); val count = input.read(bytes)
-                    require(count in 1..8 * 1024) { "Pairing file is empty or too large" }
+                    require(count in 1..8 * 1024) { activity.getString(R.string.pairing_empty) }
                     String(bytes, 0, count, Charsets.UTF_8)
-                } ?: error("The pairing file cannot be read")
+                } ?: error(activity.getString(R.string.pairing_unreadable))
             } }
             raw.onSuccess { text ->
                 if (activity.agentAccessState.currentConfig() != null) revokeThen { joinWorkspace(text) }
                 else joinWorkspace(text)
             }
-                .onFailure { message = "Could not read pairing file: ${it.message}" }
+                .onFailure { message = activity.getString(R.string.could_not_read_pairing, it.message.orEmpty()) }
         }
     }
-    val guideExport = rememberByteDocumentExporter("text/markdown", "Android could not write the setup guide", "Setup instructions saved.", "Could not save setup guide", activity.contentResolver) { message = it }
-    val skillExport = rememberByteDocumentExporter("application/zip", "Android could not write the skill package", "Skill package saved.", "Could not save skill package", activity.contentResolver) { message = it }
+    val guideExport = rememberByteDocumentExporter("text/markdown", stringResource(R.string.guide_write_failed), stringResource(R.string.setup_saved), stringResource(R.string.guide_save_failed), activity.contentResolver) { message = it }
+    val skillExport = rememberByteDocumentExporter("application/zip", stringResource(R.string.skill_write_failed), stringResource(R.string.skill_saved), stringResource(R.string.skill_save_failed), activity.contentResolver) { message = it }
     val config = activity.agentConfigForThisWindow() ?: activity.agentAccessState.currentConfig()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Enter your own Super MD relay server or import a trusted pairing file. Connect an AI client to currently open tabs on this device. Access is off by default; the relay does not store notes.", style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.agent_intro), style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(value = origin, onValueChange = { origin = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("HTTPS relay origin") }, placeholder = { Text("https://relay.example.com") })
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Live Agent Access", style = MaterialTheme.typography.titleSmall)
-                Text(if (enabled) "${activity.agentRelayState.name.lowercase().replaceFirstChar(Char::uppercase)} · reconnects while this app is open" else "Off · the device will not connect to the relay", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = enabled, enabled = config != null, onCheckedChange = { checked ->
-                enabled = checked
-                activity.agentAccessState.setEnabled(checked)
-                activity.refreshAgentRelay()
-            })
+            label = { Text(stringResource(R.string.relay_origin)) }, placeholder = { Text("https://relay.example.com") })
+        val relayState = stringResource(when (activity.agentRelayState) { AgentRelayClient.State.CONNECTED -> R.string.agent_state_connected; AgentRelayClient.State.CONNECTING -> R.string.agent_state_connecting; else -> R.string.agent_state_disconnected })
+        SwitchRow(stringResource(R.string.live_agent_access), enabled, enabled = config != null,
+            description = if (enabled) stringResource(R.string.agent_status_on, relayState) else stringResource(R.string.agent_status_off)) { checked ->
+            enabled = checked
+            activity.agentAccessState.setEnabled(checked)
+            activity.refreshAgentRelay()
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FilledTonalButton(enabled = origin.isNotBlank(), onClick = {
                 if (activity.agentAccessState.currentConfig() != null) revokeThen(::createWorkspace) else createWorkspace()
-            }) { Text("Create workspace & export pairing file") }
-            OutlinedButton(onClick = { pairingImport.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }) { Text("Join from pairing file…") }
+            }) { Text(stringResource(R.string.create_workspace)) }
+            OutlinedButton(onClick = { pairingImport.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }) { Text(stringResource(R.string.join_pairing)) }
             OutlinedButton(enabled = config != null, onClick = {
                 val file = activity.agentAccessState.currentPairingFile()
-                if (file == null) message = "Create or join a workspace first"
+                if (file == null) message = activity.getString(R.string.join_first)
                 else pairingExport("SuperMD-pairing.json", file.toByteArray(Charsets.UTF_8))
-            }) { Text("Export trusted pairing file…") }
+            }) { Text(stringResource(R.string.export_pairing)) }
             OutlinedButton(onClick = {
                 runCatching { activity.assets.open("bundled/super-md-skill.zip").use { it.readBytes() } }
                     .onSuccess { bytes -> skillExport("super-md-skill.zip", bytes) }
-                    .onFailure { message = "Could not load skill package: ${it.message}" }
-            }) { Text("Export skill package (.zip)…") }
+                    .onFailure { message = activity.getString(R.string.could_not_load_skill, it.message.orEmpty()) }
+            }) { Text(stringResource(R.string.export_skill)) }
         }
         if (config != null) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = {
                     val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Super MD MCP connector", config.mcpUrl))
-                    message = "Private MCP connector URL copied. Share it only with the intended AI client."
-                }) { Text("Copy private MCP URL") }
+                    message = activity.getString(R.string.mcp_copied)
+                }) { Text(stringResource(R.string.copy_mcp_url)) }
                 TextButton(onClick = {
                     val skill = runCatching { activity.assets.open("bundled/super-md-agent-SKILL.md").bufferedReader().use { it.readText() } }.getOrNull()
                     guideExport("SuperMD-Live-Agent-setup.md", AgentSetupGuide.instructions(config, skill).toByteArray(Charsets.UTF_8))
-                }) { Text("Save setup instructions…") }
+                }) { Text(stringResource(R.string.save_setup)) }
             }
         }
-        Text("The pairing file authorizes trusted devices; it is not for an AI client. Give the AI client only the private MCP URL. Each phone or open app window gets its own device key. Turning Live Agent Access off disconnects this app. Revoke removes this device from the relay and erases this device's credentials.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.agent_explain), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (config != null) TextButton(onClick = {
-            message = "Disconnecting and revoking device registrations…"
+            message = activity.getString(R.string.agent_revoking)
             activity.revokeAgentAccess { confirmed ->
                 enabled = false
-                message = if (confirmed) "Live Agent access revoked on this device and the relay confirmed removal."
-                    else "Local credentials were erased, but the relay could not confirm revocation. A previously copied device key may remain usable until the relay expires or restarts."
+                message = activity.getString(if (confirmed) R.string.agent_revoked else R.string.agent_revoke_unconfirmed)
                 activity.refreshAgentRelay()
             }
-        }) { Text("Revoke this device's Live Agent access") }
+        }) { Text(stringResource(R.string.revoke_device)) }
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
     }
 }
@@ -2273,10 +2298,10 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
 @Composable private fun StorageUsageLine(usage: StorageCategoryUsage) {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(usage.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text("${usage.files} files · ${formatStorageBytes(usage.bytes)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(storageLabel(usage.label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.storage_usage, pluralStringResource(R.plurals.file_count, usage.files.toInt(), usage.files.toInt()), formatStorageBytes(usage.bytes)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (usage.skippedEntries > 0) Text("${usage.skippedEntries} entries skipped or unreadable", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (usage.skippedEntries > 0) Text(pluralStringResource(R.plurals.entries_skipped, usage.skippedEntries.toInt(), usage.skippedEntries.toInt()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -2292,7 +2317,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
 ) {
     var opened by remember { mutableStateOf(false) }
     Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = topPadding, bottom = 6.dp))
-    FilledTonalButton(onClick = { opened = true }, modifier = Modifier.fillMaxWidth()) {
+    FilledTonalButton(onClick = { opened = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { stateDescription = summary }) {
         Text(summary, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(Icons.Rounded.ExpandMore, null)
     }
@@ -2306,11 +2331,11 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 LazyColumn(Modifier.heightIn(max = 340.dp)) {
                     items(matches, key = { it.first }) { (key, name) ->
                         val selected = key == selectedKey
-                        ListItem(trailingContent = { if (selected) Icon(Icons.Rounded.Check, "Selected") }, colors = ListItemDefaults.colors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent), modifier = Modifier.clickable { change(key); opened = false }) { Text(name) }
+                        ListItem(trailingContent = { if (selected) Icon(Icons.Rounded.Check, stringResource(R.string.selected)) }, colors = ListItemDefaults.colors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent), modifier = Modifier.semantics { this.selected = selected }.clickable { change(key); opened = false }) { Text(name) }
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = { opened = false }) { Text("Cancel") } })
+        }, confirmButton = { TextButton(onClick = { opened = false }) { Text(stringResource(R.string.cancel)) } })
     }
 }
 
@@ -2321,34 +2346,35 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
         else -> "builtin"
     }
     val summary = when (activeKind) {
-        "saved" -> "Imported · $activeName"
+        "saved" -> stringResource(R.string.imported_theme, activeName)
         "preset" -> choices.find { it.first == activeId }?.second ?: activeName
-        else -> "Built-in appearance"
+        else -> stringResource(R.string.builtin_appearance)
     }
-    SearchableChoice(label, selectedKey, summary, choices, "Search themes", "No matching themes", topPadding = 8.dp, change = change)
+    SearchableChoice(label, selectedKey, summary, choices, stringResource(R.string.search_themes), stringResource(R.string.no_matching_themes), topPadding = 8.dp, change = change)
 }
 
 @Composable internal fun FontChoice(label: String, value: String, choices: List<Pair<String,String>>, change: (String) -> Unit) {
-    SearchableChoice(label, value, choices.find { it.first == value }?.second ?: value, choices, "Search fonts", "No matching fonts", change = change)
+    SearchableChoice(label, value, choices.find { it.first == value }?.second ?: value, choices, stringResource(R.string.search_fonts), stringResource(R.string.no_matching_fonts), change = change)
 }
 
 @Composable private fun SettingsHome(onOpen: (String?)->Unit) {
     val categories = listOf(
-        Triple("Appearance", "Themes, colors, motion and custom theme files", Icons.Rounded.Palette),
-        Triple("Reading & media", "Typography, reading layout, images and diagrams", Icons.AutoMirrored.Rounded.MenuBook),
-        Triple("Files & startup", "Autosave, startup behavior, note location and recovery", Icons.Rounded.FolderOpen),
-        Triple("Writing & shortcuts", "Spelling, LaTeX, selected text and Python", Icons.Rounded.EditNote),
-        Triple("Agent connection", "Pair and manage local agent access", Icons.Rounded.Hub),
-        Triple("Storage", "Inspect app-owned storage", Icons.Rounded.Storage),
-        Triple("Updates & about", "Release updates, notifications and app details", Icons.Rounded.Info),
+        Triple("Appearance", R.string.section_appearance_desc, Icons.Rounded.Palette),
+        Triple("Language", R.string.section_language_desc, Icons.Rounded.Language),
+        Triple("Reading & media", R.string.section_reading_desc, Icons.AutoMirrored.Rounded.MenuBook),
+        Triple("Files & startup", R.string.section_files_desc, Icons.Rounded.FolderOpen),
+        Triple("Writing & shortcuts", R.string.section_writing_desc, Icons.Rounded.EditNote),
+        Triple("Agent connection", R.string.section_agent_desc, Icons.Rounded.Hub),
+        Triple("Storage", R.string.section_storage_desc, Icons.Rounded.Storage),
+        Triple("Updates & about", R.string.section_updates_desc, Icons.Rounded.Info),
     )
     val palette = MaterialTheme.colorScheme
     val badges = listOf(palette.primaryContainer to palette.onPrimaryContainer, palette.secondaryContainer to palette.onSecondaryContainer,
         palette.tertiaryContainer to palette.onTertiaryContainer)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Personalize Super MD", style = MaterialTheme.typography.headlineSmall)
-            Text("Choose a settings section", style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+            Text(stringResource(R.string.personalize), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.choose_section), style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
             Spacer(Modifier.height(14.dp))
             // One connected group, as Android's own settings: round outer
             // corners, tight inner ones, a tinted badge for each section.
@@ -2356,15 +2382,15 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 val outer = 24.dp; val inner = 6.dp
                 val shape = RoundedCornerShape(if (index == 0) outer else inner, if (index == 0) outer else inner,
                     if (index == categories.lastIndex) outer else inner, if (index == categories.lastIndex) outer else inner)
-                Surface(shape = shape, color = palette.surfaceContainer, modifier = Modifier.fillMaxWidth().clip(shape).clickable { onOpen(title) }) {
+                Surface(shape = shape, color = palette.surfaceContainer, modifier = Modifier.fillMaxWidth().clip(shape).clickable(role = Role.Button) { onOpen(title) }) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         val (container, content) = badges[index % badges.size]
                         Box(Modifier.size(40.dp).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
                             Icon(icon, null, Modifier.size(22.dp), tint = content)
                         }
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                            Text(title, style = MaterialTheme.typography.titleMedium)
-                            Text(description, style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+                            Text(stringResource(settingsSectionTitle(title)), style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(description), style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
                         }
                     }
                 }
@@ -2376,7 +2402,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
 @Composable private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 4.dp))
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 4.dp).semantics { heading() })
             content()
         }
     }
@@ -2408,4 +2434,81 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     // Material's gesture state handles every drag frame locally. Persisting
     // preferences and updating the document bridge happen once on release.
     Slider(state = slider, onValueChange = { slider.value = it }, onValueChangeFinished = { onCommit(slider.value) })
+}
+
+/** A labelled switch whose whole row toggles, read by TalkBack as one switch. */
+@Composable internal fun SwitchRow(label: String, checked: Boolean, modifier: Modifier = Modifier, description: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(label, style = if (description != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge)
+            if (description != null) Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+/** Settings sections keep stable English keys (saved state); this is their shown title. */
+internal fun settingsSectionTitle(section: String): Int = when (section) {
+    "Appearance" -> R.string.section_appearance
+    "Language" -> R.string.section_language
+    "Reading & media" -> R.string.section_reading
+    "Files & startup" -> R.string.section_files
+    "Writing & shortcuts" -> R.string.section_writing
+    "Agent connection" -> R.string.section_agent
+    "Storage" -> R.string.section_storage
+    else -> R.string.section_updates
+}
+
+/** The shared access notices, translated; other details are shown as they are. */
+internal fun localizedAccessMessage(detail: String): Int? = when (detail) {
+    DOCUMENT_ACCESS_MESSAGE -> R.string.document_access_message
+    LINKED_ASSET_ACCESS_MESSAGE -> R.string.linked_access_message
+    else -> null
+}
+
+/** Storage categories are measured with English labels; show them translated. */
+@Composable private fun storageLabel(label: String): String = when (label) {
+    "Workspace and window recovery" -> stringResource(R.string.storage_workspace)
+    "Deleted-draft recovery" -> stringResource(R.string.storage_deleted_drafts)
+    "Closed-note recovery" -> stringResource(R.string.storage_closed_notes)
+    "Reader conflict drafts" -> stringResource(R.string.storage_conflict_drafts)
+    "Execution results" -> stringResource(R.string.execution_results)
+    "Other app-owned files" -> stringResource(R.string.storage_other_files)
+    "Execution results (legacy cache location; preserved by Super MD; Android may clear cache)" -> stringResource(R.string.storage_legacy_results)
+    "Other app cache (Android may clear cache)" -> stringResource(R.string.storage_other_cache)
+    else -> label
+}
+
+/** System default plus each language in its own name; Android 13+ also lists it in system settings. */
+@Composable private fun LanguageSettings(activity: MainActivity) {
+    val current = remember { AppLanguage.current(activity) }
+    Text(stringResource(R.string.language_intro), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val choices = listOf("" to stringResource(R.string.language_system)) + AppLanguage.languages
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.selectableGroup()) {
+        choices.forEachIndexed { index, (tag, name) ->
+            val selected = tag == current
+            val outer = 20.dp; val inner = 4.dp
+            val shape = RoundedCornerShape(if (index == 0) outer else inner, if (index == 0) outer else inner,
+                if (index == choices.lastIndex) outer else inner, if (index == choices.lastIndex) outer else inner)
+            Surface(shape = shape, color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth().clip(shape).selectable(selected = selected, role = Role.RadioButton) {
+                    if (!selected) {
+                        AppLanguage.set(activity, tag)
+                        if (Build.VERSION.SDK_INT < 33) activity.recreate()
+                    }
+                }) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                    if (selected) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+        }
+    }
+}
+
+/** Closes the soft keyboard a view opened, e.g. when an editor loses focus. */
+internal fun hideKeyboard(view: android.view.View) {
+    view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(view.windowToken, 0)
 }

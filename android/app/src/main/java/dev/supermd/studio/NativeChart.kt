@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.pow
@@ -140,7 +142,8 @@ internal fun ReadChart(source: String, textSize: Float): Boolean {
         }
         val low = chart.yMin ?: minOf(dataLow, -1.0)
         val high = (chart.yMax ?: maxOf(dataHigh, 1.0)).let { if (it > low) it else low + 2 }
-        Canvas(Modifier.padding(top = 8.dp).fillMaxWidth().height(220.dp).clipToBounds()) {
+        val description = androidx.compose.ui.res.stringResource(R.string.diagram_description, chart.title.ifEmpty { source.trim() })
+        Canvas(Modifier.padding(top = 8.dp).fillMaxWidth().height(220.dp).clipToBounds().semantics { contentDescription = description }) {
             val px = { x: Double -> ((x - chart.xMin) / (chart.xMax - chart.xMin) * size.width).toFloat() }
             val py = { y: Double -> (size.height - (y - low) / (high - low).coerceAtLeast(1e-12) * size.height).toFloat() }
             if (low < 0 && high > 0) drawLine(palette.outline, Offset(0f, py(0.0)), Offset(size.width, py(0.0)))

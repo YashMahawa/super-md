@@ -155,7 +155,7 @@ class AgentRelayClient(private val onState: (State) -> Unit = {}) {
         return Request.Builder().url(endpoint)
             .header("Authorization", "Bearer ${current.deviceKey}")
             .header("X-SuperMD-Connector-Hash", sha256(current.connectorKey))
-            .header("X-SuperMD-Display-Name", current.displayName.take(80))
+            .header("X-SuperMD-Display-Name", asciiHeaderValue(current.displayName.take(80)))
             .header("X-SuperMD-Platform", current.platform)
             .header("X-SuperMD-Preview-Formats", "png,jpeg")
             .build()
@@ -167,7 +167,10 @@ class AgentRelayClient(private val onState: (State) -> Unit = {}) {
         require(REQUEST_ID.matches(requestId)) { "Invalid request id" }
         require(message.length() <= 16) { "Too many RPC fields" }
         require(message.optString("action") in ACTIONS) { "Action is not supported" }
-        require(message.optString("deviceId") == slot.config.deviceId) { "Request is routed to a different device" }
+        // The authenticated socket already identifies this device. The relay
+        // drops deviceId when a tool call leaves it out (JSON has no undefined),
+        // so only a request naming another device is refused.
+        require(message.optString("deviceId").let { it.isEmpty() || it == slot.config.deviceId }) { "Request is routed to a different device" }
         synchronized(slot.activeRequests) {
             require(slot.activeRequests.size < MAX_ACTIVE_REQUESTS) { "Too many app requests are active" }
             require(slot.activeRequests.add(requestId)) { "Duplicate request id" }
@@ -376,4 +379,17 @@ internal fun validateAgentRepairIndices(raw: Any?): List<Int> {
         require(parsed >= 0 && seen.add(parsed)) { "Invalid repair indices" }
         parsed
     }
+}
+
+/**
+ * HTTP header values must be printable ASCII (OkHttp throws otherwise, which
+ * crashed the relay connection for a second window, "… · window 1a2b", or any
+ * name in another script). The enrolment body keeps the full Unicode name;
+ * the socket header gets accents folded and other characters dropped.
+ */
+internal fun asciiHeaderValue(text: String, fallback: String = "Super MD Android"): String {
+    val folded = java.text.Normalizer.normalize(text.replace('\u00b7', '-').replace('\u2013', '-').replace('\u2014', '-'), java.text.Normalizer.Form.NFD)
+        .filter { it in ' '..'~' }
+        .replace(Regex("""\s{2,}"""), " ").trim().trim('-').trim()
+    return folded.takeIf { value -> value.any { it.isLetterOrDigit() } } ?: fallback
 }

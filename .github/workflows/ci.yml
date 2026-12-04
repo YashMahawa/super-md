@@ -343,7 +343,6 @@ jobs:
         run: node scripts/verify-tsc-ts-canary.mjs "$RUNNER_TEMP/tsc-ts/node_modules/tsc-ts/bin/tsc-ts.js"
 
   android-device-tests:
-    needs: native_frontend
     strategy:
       fail-fast: false
       matrix:
@@ -355,13 +354,6 @@ jobs:
       SUPERMD_ABIS: x86_64
     steps:
       - uses: actions/checkout@v4
-      - name: Record exact checked-out source SHA
-        id: source
-        shell: bash
-        run: |
-          sha="$(git rev-parse HEAD)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "NATIVE_FRONTEND_SOURCE_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -396,20 +388,10 @@ jobs:
           # Preserve compiled dependencies even when a UI assertion fails.
           # Every emulator assertion still runs before the release can pass.
           cache-on-failure: true
+      # The app is fully native: it needs no web build, only the staged
+      # static files (themes, guide, skill package, licenses).
       - run: npm ci
-      - run: npx tsc -b --pretty false
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-frontend-dist-${{ steps.source.outputs.sha }}
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-frontend-manifest-${{ steps.source.outputs.sha }}
-          path: ${{ runner.temp }}
-      - name: Verify exact-source frontend artifact
-        shell: bash
-        run: node scripts/native-frontend-artifact.mjs verify dist "$RUNNER_TEMP/native-frontend-manifest.json"
-      - name: Build the real JNI engine and offline reader for instrumentation
+      - name: Build the real JNI engine and stage the bundled files for instrumentation
         run: |
           export NDK_BIN="$ANDROID_HOME/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android26-clang"
