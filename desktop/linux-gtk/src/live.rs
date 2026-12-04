@@ -60,9 +60,9 @@ impl LiveEditor {
             italic: gtk::TextTag::builder().style(pango::Style::Italic).build(),
             strike: gtk::TextTag::builder().strikethrough(true).build(),
             code: gtk::TextTag::builder().family("monospace").build(),
-            math: gtk::TextTag::builder().foreground("#d7b3f2").build(),
-            math_command: gtk::TextTag::builder().foreground("#8ed6e6").build(),
-            link: gtk::TextTag::builder().foreground("#9ad8d0").build(),
+            math: gtk::TextTag::builder().name("live-math").build(),
+            math_command: gtk::TextTag::builder().name("live-math-command").build(),
+            link: gtk::TextTag::new(None),
             reveal: gtk::TextTag::builder()
                 .name("live-source-line")
                 .invisible(false)
@@ -161,15 +161,34 @@ impl LiveEditor {
         } else {
             (rgba("#e06c75"), rgba("#98c379"), rgba("#7d8799"), rgba("#98c379"), rgba("#c678dd"), rgba("#56b6c2"))
         };
+        // Live reveals the caret line's syntax as Obsidian does: markers in
+        // a quiet but legible tone, maths source in the theme accent, both
+        // derived from the theme so they read in light and dark alike.
+        let (quiet, formula) = if live {
+            let surface = crate::appearance::Skin::role("surface");
+            let text = crate::appearance::Skin::role("text");
+            let ink = crate::appearance::Skin::media_look(true).ink;
+            let formula = gtk::gdk::RGBA::new(
+                f32::from(ink[0]) / 255.0,
+                f32::from(ink[1]) / 255.0,
+                f32::from(ink[2]) / 255.0,
+                1.0,
+            );
+            (legible_blend(&text, &surface, 0.42, 3.6), formula)
+        } else {
+            (marker, math)
+        };
         for tag in &self.headings {
             tag.set_foreground_rgba((!live).then_some(&heading));
         }
         self.callout_title.set_foreground_rgba(Some(&accent));
-        self.marker.set_foreground_rgba((!live).then_some(&marker));
+        self.marker.set_foreground_rgba(Some(&quiet));
         self.code.set_foreground_rgba((!live).then_some(&code));
-        self.math.set_foreground_rgba(Some(&if live { rgba("#d7b3f2") } else { math }));
-        self.math_command.set_foreground_rgba(Some(&if live { rgba("#8ed6e6") } else { command }));
-        self.link.set_foreground_rgba(Some(&if live { rgba("#9ad8d0") } else { link }));
+        self.math.set_foreground_rgba(Some(&formula));
+        self.math_command.set_foreground_rgba(Some(&if live { formula } else { command }));
+        // Live shows a link's whole source, so it takes the accent rather
+        // than an underline across its URL.
+        self.link.set_foreground_rgba(Some(if live { &formula } else { &link }));
         self.link.set_underline(if live { pango::Underline::None } else { pango::Underline::Single });
         // As Read's `.callout-title`: smaller, heavier, with room for the icon.
         let em = crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
@@ -361,6 +380,21 @@ impl LiveEditor {
         self.buffer.move_mark(&self.line_start, &cursor);
         self.buffer.move_mark(&self.line_end, &line_end);
         self.buffer.apply_tag(&self.reveal, &cursor, &line_end);
+    }
+}
+
+/// `text` faded `amount` of the way towards `surface`, but never below
+/// `minimum` contrast on it.
+fn legible_blend(text: &gtk::gdk::RGBA, surface: &gtk::gdk::RGBA, amount: f32, minimum: f64) -> gtk::gdk::RGBA {
+    let rgb = |c: &gtk::gdk::RGBA| [c.red(), c.green(), c.blue()].map(|v| f64::from(v) * 255.0);
+    let (fg, bg) = (rgb(text), rgb(surface));
+    let mut amount = amount;
+    loop {
+        let mix = [0, 1, 2].map(|i| fg[i] + (bg[i] - fg[i]) * f64::from(amount));
+        if amount <= 0.0 || crate::svg_theme::contrast(mix, bg) >= minimum {
+            return gtk::gdk::RGBA::new((mix[0] / 255.0) as f32, (mix[1] / 255.0) as f32, (mix[2] / 255.0) as f32, 1.0);
+        }
+        amount -= 0.04;
     }
 }
 
