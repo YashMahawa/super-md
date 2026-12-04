@@ -12,6 +12,7 @@ pub use live::{
 #[cfg(feature = "mermaid")]
 pub mod mermaid;
 pub mod repair;
+pub mod editing;
 
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
@@ -81,6 +82,10 @@ pub struct Block {
     pub table_header: bool,
     #[serde(skip)]
     pub heading_source: Option<usize>,
+    /// Byte offset in the note where the block's first content starts, for
+    /// mapping between source and rendered positions (split scroll sync).
+    #[serde(skip)]
+    pub source_start: Option<usize>,
 }
 
 #[derive(Default)]
@@ -96,6 +101,8 @@ struct Reader {
     quote_depth: u8,
     table_head: bool,
     table_cells: usize,
+    /// Source byte offset of the event being read.
+    at: usize,
 }
 
 impl Reader {
@@ -124,6 +131,7 @@ impl Reader {
             Event::Rule => {
                 self.flush();
                 self.current.kind = BlockKind::Rule;
+                self.current.source_start = Some(self.at);
                 self.flush();
             }
             Event::TaskListMarker(done) => {
@@ -170,6 +178,9 @@ impl Reader {
         } | if self.italic > 0 { ITALIC } else { 0 }
             | if self.strike > 0 { STRIKE } else { 0 };
         let target = target.or_else(|| self.link.clone());
+        if self.current.runs.is_empty() {
+            self.current.source_start.get_or_insert(self.at);
+        }
         if kind == RunKind::Text {
             if let Some(last) = self.current.runs.last_mut() {
                 if last.kind == kind && last.marks == marks && last.target == target {
@@ -517,6 +528,7 @@ fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
     let mut metadata = false;
     let mut open_callout: Option<(usize, String, bool)> = None;
     for (event, span) in prepared.events() {
+        reader.at = span.start;
         match event {
             Event::Start(Tag::MetadataBlock(_)) => metadata = true,
             Event::End(TagEnd::MetadataBlock(_)) => metadata = false,
