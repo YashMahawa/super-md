@@ -363,8 +363,6 @@ impl GraphicsPreview {
         view: &gtk::TextView,
         trace: bool,
     ) {
-        let ink = view.color();
-        let light_text = 0.2126 * ink.red() + 0.7152 * ink.green() + 0.0722 * ink.blue() >= 0.5;
         let width = view.width() - view.left_margin() - view.right_margin();
         let queued = Instant::now();
         let mut placements = Vec::with_capacity(items.len() + reload.len());
@@ -388,10 +386,11 @@ impl GraphicsPreview {
                 Graphic::Picture(target, _) => Some(target.clone()),
                 _ => None,
             };
+            let themed = matches!(content, Graphic::Mermaid(_));
             let (source, title) = match content {
                 Graphic::Svg(svg) => (Some(Image::Svg(svg.into())), String::from("SVG diagram")),
                 Graphic::Mermaid(text) => (
-                    smd_document::mermaid::render(&text, light_text)
+                    smd_document::mermaid::render_with(&text, &crate::appearance::Skin::media_look(true).mermaid().1)
                         .map(|svg| Image::Svg(svg.into())),
                     String::from("Mermaid diagram"),
                 ),
@@ -408,7 +407,7 @@ impl GraphicsPreview {
             placements.push(PictureTarget::Fresh(start, end, link));
             let source = source.map(|image| {
                 let look = crate::appearance::Skin::media_look(image.is_vector());
-                (image, look)
+                (image, if themed { look.mermaid().0 } else { look })
             });
             pictures.push((
                 source,

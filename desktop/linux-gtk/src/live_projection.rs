@@ -674,7 +674,6 @@ impl Projection {
         if batch.is_empty() || self.loading_media.replace(true) {
             return;
         }
-        let dark = view.color().red() + view.color().green() + view.color().blue() > 1.5;
         let mut budget = MEDIA_BUDGET.saturating_sub(self.bytes(true));
         let width =
             f64::from((view.width() - view.left_margin() - view.right_margin()).clamp(100, 1700));
@@ -728,13 +727,15 @@ impl Projection {
                         let result = source.and_then(|source| {
                             let media = match source {
                                 PendingMedia::Resolved(media) => media,
-                                PendingMedia::Mermaid(source, look) => Media {
+                                PendingMedia::Mermaid(source, look) => {
+                                    let (look, palette) = look.mermaid();
+                                    Media {
                                     source: Image::Svg(
-                                        smd_document::mermaid::render(&source, dark)?.into(),
+                                        smd_document::mermaid::render_with(&source, &palette)?.into(),
                                     ),
                                     look,
                                     title: "Mermaid diagram".into(),
-                                },
+                                }}
                             };
                             let (width, height) = if element.display() {
                                 (width, 950.0)

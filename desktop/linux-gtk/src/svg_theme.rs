@@ -384,6 +384,11 @@ impl Context<'_, '_> {
                     new_fill = hex(self.paper);
                 } else if self.monochrome {
                     new_fill = hex(if shape.is_some() { self.paper } else { self.ink });
+                } else if neutral(c) && (shape.is_some() || (name == "path" && rgb(&stroke).is_some())) && lowest(c) <= 180.0 && contrast(c, self.paper) < 3.0 {
+                    // A card tone close to the page (a dark-themed diagram's
+                    // node on a dark page): a surface a step off the paper,
+                    // never a solid ink slab behind dark-on-light labels.
+                    new_fill = hex([0, 1, 2].map(|i| self.paper[i] * 0.88 + self.ink[i] * 0.12));
                 } else if neutral(c) {
                     new_fill = hex(if lowest(c) > 180.0 { self.paper } else { self.ink });
                 } else if shape.is_some() && lowest(c) > 215.0 && highest(c) - lowest(c) < 64.0 {

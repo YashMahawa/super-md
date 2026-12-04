@@ -52,6 +52,30 @@ pub(super) struct Look {
     pub ink: [u8; 3],
 }
 
+impl Look {
+    /// Mermaid is drawn straight in the theme's colours (page, text, a
+    /// card tone a step off the page, the readable accent), so it needs no
+    /// recolouring afterwards and matches any theme.
+    pub(super) fn mermaid(mut self) -> (Self, smd_document::mermaid::Palette) {
+        let text = if self.dark { [255.0; 3] } else { [0.0; 3] };
+        let mix = |to: [f64; 3], amount: f64| {
+            let c: Vec<u8> = (0..3)
+                .map(|i| (f64::from(self.paper[i]) * (1.0 - amount) + to[i] * amount).round() as u8)
+                .collect();
+            format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+        };
+        let palette = smd_document::mermaid::Palette {
+            background: mix(text, 0.0),
+            foreground: mix(text, 0.82),
+            surface: mix(text, 0.08),
+            alternate: mix(text, 0.16),
+            accent: format!("#{:02x}{:02x}{:02x}", self.ink[0], self.ink[1], self.ink[2]),
+        };
+        self.mode = MediaMode::Original;
+        (self, palette)
+    }
+}
+
 impl Image {
     pub(super) fn is_vector(&self) -> bool {
         match self {
