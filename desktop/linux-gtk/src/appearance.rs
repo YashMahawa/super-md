@@ -274,6 +274,11 @@ impl Skin {
                 != skin.value.borrow()["scheme"].as_str();
             if differs {
                 skin.apply();
+                // Formulas and diagrams are painted in the theme's ink, so
+                // they re-render with it (as a settings change does).
+                if let Some(fonts) = crate::fonts::ReadingFont::get() {
+                    fonts.appearance_changed();
+                }
             }
         }
     }

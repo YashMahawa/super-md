@@ -118,6 +118,7 @@ pub(super) fn sidebar(
                 .build(),
         );
         item.set_child(Some(&row));
+        activate_on_click(item, &row);
     });
     let marking = query.clone();
     factory.connect_bind(move |_, object| {
@@ -167,7 +168,6 @@ pub(super) fn sidebar(
         });
         filter_entry.add_controller(keys);
     }
-    list.set_single_click_activate(true);
     list.add_css_class("workspace-list");
     let scroll = gtk::ScrolledWindow::builder()
         .child(&list)
@@ -307,14 +307,15 @@ pub(super) fn sidebar(
 /// Select the note open in this window's active tab, so the folder list
 /// shows where you are, as Qt highlights the current note.
 fn track_active_note(browser: &gtk::Box, rows: &gtk::SingleSelection, current: Rc<RefCell<Option<Location>>>) {
-    let (browser, rows) = (browser.downgrade(), rows.downgrade());
-    let last = RefCell::new(None::<(String, u32)>);
-    glib::timeout_add_local(std::time::Duration::from_millis(400), move || {
-        let (Some(browser), Some(rows)) = (browser.upgrade(), rows.upgrade()) else {
-            return glib::ControlFlow::Break;
+    // Event driven: re-checked when the active note changes, the folder's
+    // listing changes or the sidebar is shown; never on a timer.
+    let (weak_browser, weak_rows) = (browser.downgrade(), rows.downgrade());
+    let sync = Rc::new(move || -> bool {
+        let (Some(browser), Some(rows)) = (weak_browser.upgrade(), weak_rows.upgrade()) else {
+            return false;
         };
         if !browser.is_mapped() {
-            return glib::ControlFlow::Continue;
+            return true;
         }
         let window = browser.root().and_downcast::<gtk::Window>();
         let active = crate::tabs::agent_tabs().into_iter().find(|tab| {
@@ -335,13 +336,36 @@ fn track_active_note(browser: &gtk::Box, rows: &gtk::SingleSelection, current: R
                 })
             })
             .unwrap_or(gtk::INVALID_LIST_POSITION);
-        let key = (file.map(|file| file.uri().to_string()).unwrap_or_default(), position);
-        if last.borrow().as_ref() != Some(&key) || rows.selected() != position {
+        if rows.selected() != position {
             rows.set_selected(position);
-            last.replace(Some(key));
         }
-        glib::ControlFlow::Continue
+        true
     });
+    let watch = sync.clone();
+    crate::tabs::on_active_note_changed(move || watch());
+    let watch = sync.clone();
+    rows.connect_items_changed(move |_, _, _, _| {
+        let watch = watch.clone();
+        glib::idle_add_local_once(move || { watch(); });
+    });
+    browser.connect_map(move |_| { sync(); });
+}
+
+/// Rows open on a single click without GTK's single-click mode, which also
+/// selects whatever row the pointer hovers and made the current note's
+/// highlight jump. Keyboard activation (Enter) still goes through the view.
+pub(super) fn activate_on_click(item: &gtk::ListItem, row: &impl IsA<gtk::Widget>) {
+    let click = gtk::GestureClick::new();
+    click.set_button(gdk::BUTTON_PRIMARY);
+    click.connect_pressed(|gesture, _, _, _| { gesture.set_state(gtk::EventSequenceState::Claimed); });
+    let target = item.downgrade();
+    click.connect_released(move |gesture, presses, _, _| {
+        let (Some(item), Some(widget)) = (target.upgrade(), gesture.widget()) else { return };
+        if presses == 1 && item.position() != gtk::INVALID_LIST_POSITION {
+            let _ = widget.activate_action("list.activate-item", Some(&item.position().to_variant()));
+        }
+    });
+    row.add_controller(click);
 }
 
 /// Right-click on a folder entry, as Qt's `folderEntryMenu`: open, new

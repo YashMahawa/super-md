@@ -42,6 +42,7 @@ impl Outline {
                 .build();
             label.add_css_class("outline-entry");
             item.set_child(Some(&label));
+            crate::workspace::activate_on_click(item, &label);
         });
         factory.connect_bind(|_, item| {
             let item = item.downcast_ref::<gtk::ListItem>().unwrap();
@@ -63,7 +64,6 @@ impl Outline {
         let list = gtk::ListView::builder()
             .model(&selection)
             .factory(&factory)
-            .single_click_activate(true)
             .build();
         list.add_css_class("outline-list");
         let widget = gtk::ScrolledWindow::builder()

@@ -36,5 +36,15 @@
     <file alias="smd-reset-symbolic.svg">ArrowClockwise.svg</file>
     <file alias="smd-download-symbolic.svg">DownloadSimple.svg</file>
     <file alias="smd-check-symbolic.svg">Check.svg</file>
+    <file alias="smd-palette-symbolic.svg">Palette.svg</file>
+    <file alias="smd-book-symbolic.svg">MenuBook.svg</file>
+    <file alias="smd-edit-note-symbolic.svg">EditNote.svg</file>
+    <file alias="smd-keyboard-symbolic.svg">Keyboard.svg</file>
+    <file alias="smd-info-symbolic.svg">Info.svg</file>
+    <file alias="smd-robot-symbolic.svg">SmartToy.svg</file>
+    <file alias="smd-drive-symbolic.svg">HardDrive.svg</file>
+    <file alias="smd-translate-symbolic.svg">Translate.svg</file>
+    <file alias="smd-accessibility-symbolic.svg">Accessibility.svg</file>
+    <file alias="smd-contents-symbolic.svg">Contents.svg</file>
   </gresource>
 </gresources>

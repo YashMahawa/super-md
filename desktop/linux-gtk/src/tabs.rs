@@ -626,6 +626,7 @@ impl Window {
             return;
         };
         self.active.set(Some(id));
+        active_note_changed();
         crate::session::schedule();
         tab.document
             .set_study(self.window.is_fullscreen(), self.sidebar_open.get());
@@ -633,6 +634,8 @@ impl Window {
         self.window.insert_action_group("note", Some(&tab.actions));
         self.headers.set_visible_child(&tab.header);
         self.documents.set_visible_child(&tab.page);
+        let shown = tab.document.clone();
+        glib::idle_add_local_once(move || shown.focus_view());
         let strip = self.strip.downgrade();
         let shown = tab.button.downgrade();
         glib::idle_add_local_once(move || {
@@ -1015,3 +1018,28 @@ fn reveal_tab(strip: &gtk::ScrolledWindow, tab: &gtk::Widget) {
         adjustment.set_value(value + right - page + 16.0);
     }
 }
+
+// Callbacks run when the active note (or its file) changes, instead of
+// anyone polling for it. A callback returning false is dropped.
+thread_local! {
+    static ACTIVE_WATCHERS: std::cell::RefCell<Vec<Box<dyn Fn() -> bool>>> = Default::default();
+}
+
+pub(crate) fn on_active_note_changed(watch: impl Fn() -> bool + 'static) {
+    ACTIVE_WATCHERS.with(|watchers| watchers.borrow_mut().push(Box::new(watch)));
+}
+
+/// Runs the watchers once the current event is done (tab state settled).
+pub(crate) fn active_note_changed() {
+    glib::idle_add_local_once(|| {
+        let watchers = ACTIVE_WATCHERS.with(|watchers| std::mem::take(&mut *watchers.borrow_mut()));
+        let kept: Vec<_> = watchers.into_iter().filter(|watch| watch()).collect();
+        ACTIVE_WATCHERS.with(|watchers| {
+            let mut current = watchers.borrow_mut();
+            let added = std::mem::take(&mut *current);
+            *current = kept;
+            current.extend(added);
+        });
+    });
+}
+

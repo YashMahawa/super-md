@@ -118,25 +118,22 @@
 .supermd-window switch:checked { background: @smd_accent; border-color: @smd_accent; }
 .supermd-window switch:disabled { opacity: .38; }
 .supermd-window switch slider {
-  min-width: 16px;
-  min-height: 16px;
-  margin: 6px;
-  border-radius: 100px;
-  background: alpha(@smd_text, .62);
-  box-shadow: none;
-  transition: all 260ms cubic-bezier(.34, 1.36, .64, 1);
-}
-.supermd-window switch:hover slider { background: alpha(@smd_text, .78); box-shadow: 0 0 0 8px alpha(@smd_text, .08); }
-.supermd-window switch:checked slider {
+  /* One layout size in every state: GTK slides the handle itself, so
+     changing its size mid-slide made it jump. The small (off), large (on)
+     and pressed handles are drawn with an animated scale instead. */
   min-width: 24px;
   min-height: 24px;
   margin: 2px;
-  background: @smd_on_accent;
+  border-radius: 100px;
+  background: alpha(@smd_text, .62);
+  box-shadow: none;
+  transform: scale(.667);
+  transition: transform 280ms cubic-bezier(.34, 1.36, .64, 1), background-color 160ms ease-out, box-shadow 160ms ease-out;
 }
-.supermd-window switch:checked:hover slider { background: @smd_on_primary_container; box-shadow: 0 0 0 6px alpha(@smd_accent, .14); }
-.supermd-window switch:checked:hover slider { background: shade(@smd_on_accent, 1.25); }
-.supermd-window switch:active slider { min-width: 28px; min-height: 28px; margin: 0; }
-.supermd-window switch:checked:active slider { min-width: 28px; min-height: 28px; margin: 0; }
+.supermd-window switch:hover slider { background: alpha(@smd_text, .78); box-shadow: 0 0 0 10px alpha(@smd_text, .08); }
+.supermd-window switch:checked slider { transform: none; background: @smd_on_accent; }
+.supermd-window switch:checked:hover slider { background: shade(@smd_on_accent, 1.25); box-shadow: 0 0 0 6px alpha(@smd_accent, .14); }
+.supermd-window switch:active slider, .supermd-window switch:checked:active slider { transform: scale(1.17); }
 .supermd-window switch image { color: transparent; }
 
 /* Pick-lists (`choice.rs`), as the Qt ChoiceField/FontField. */
@@ -305,7 +302,6 @@ expressive-slider { min-height: 44px; }
 .workspace-search-results row:hover { background: @smd_surface; }
 .workspace-search-hit { padding: 10px 12px; font-size: 15px; }
 
-.study-exit { margin: 16px 18px; min-width: 42px; min-height: 42px; border-radius: 22px; }
 .status-toast {
   margin: 0 20px 30px;
   border: 1px solid @smd_line;
@@ -601,25 +597,6 @@ popover.smd-menu .menu-shortcut { color: @smd_secondary; font-size: 15px; }
 .settings-heading { font-size: 22px; font-weight: 650; margin-top: 18px; }
 .settings-note { color: @smd_secondary; font-size: 16px; }
 .settings-strong { font-size: 18px; font-weight: 650; }
-.settings-chips { margin: 0 0 4px -4px; }
-.settings-chips flowboxchild { padding: 0; background: none; }
-.supermd-window button.settings-chip {
-  min-height: 36px;
-  padding: 0 16px;
-  border-radius: 100px;
-  background: transparent;
-  color: @smd_text;
-  box-shadow: none;
-  font-size: 16px;
-  font-weight: 500;
-  transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
-}
-.supermd-window button.settings-chip:hover:not(:checked) { background: alpha(@smd_text, .07); }
-.supermd-window button.settings-chip:checked {
-  background: alpha(@smd_text, .08);
-  color: @smd_text;
-  box-shadow: inset 0 0 0 1px alpha(@smd_text, .28);
-}
 .settings-column { padding: 0 18px 40px 0; }
 .settings-card > .appearance-row {
   background: transparent;
@@ -845,11 +822,10 @@ popover.menu arrow { background: transparent; border: none; }
  * track, 48 px ChoiceFields (text start, caret end) and an opaque surface. */
 .settings-page { padding: 28px 28px 0 28px; }
 .modal-panel.sheet { background: @smd_surface; }
-.settings-note { font-size: 14px; }
-.settings-card > .appearance-row { font-size: 14px; }
-.settings-card > .appearance-row label { font-size: 14px; }
-.supermd-window button.settings-chip { min-height: 36px; padding: 0 16px; font-size: 14px; }
-.supermd-window button.settings-chip:checked { background: @smd_surface_high; box-shadow: inset 0 0 0 1px alpha(@smd_line, .9); }
+.settings-note { font-size: 15px; }
+.settings-card > .appearance-row { font-size: 16px; }
+.settings-card > .appearance-row label { font-size: 16px; }
+.settings-card > .appearance-row label.settings-note, .settings-card > .switch-row label.settings-note { font-size: 15px; }
 .settings-modes { background: transparent; padding: 0; }
 .settings-modes button { min-height: 36px; font-size: 14px; font-weight: 500; }
 .supermd-window button.choice-field { padding: 0 12px 0 16px; font-size: 14px; font-weight: 400; }
@@ -903,16 +879,16 @@ popover.menu arrow { background: transparent; border: none; }
 .switcher-row { padding: 9px 14px; border-radius: 14px; }
 .switcher-row image { color: @smd_secondary; }
 .switcher-name { font-size: 15px; font-weight: 600; }
-.switcher-folder { font-size: 13px; color: @smd_secondary; }
+.switcher-folder { font-size: 14px; color: @smd_secondary; }
 .switcher-badge {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 650;
   padding: 2px 10px;
   border-radius: 999px;
   background: alpha(@smd_accent, .16);
   color: @smd_accent;
 }
-.switcher-hint { font-size: 13px; color: @smd_secondary; padding: 2px 4px 0; }
+.switcher-hint { font-size: 14px; color: @smd_secondary; padding: 2px 4px 0; }
 .quick-switcher .workspace-search-results row { border-radius: 14px; margin: 1px 4px; }
 
 /* Export dialog: M3 Expressive groups */
@@ -935,7 +911,7 @@ popover.menu arrow { background: transparent; border: none; }
 .supermd-window .export-formats button:hover:not(:checked) { background: alpha(@smd_text, .07); color: @smd_text; }
 .supermd-window .export-formats button:active { border-radius: 14px; }
 .supermd-window .export-formats button:checked { background: @smd_accent; color: @smd_on_accent; }
-.export-detail { color: @smd_secondary; font-size: 13px; }
+.export-detail { color: @smd_secondary; font-size: 14px; }
 .export-dialog > .export-detail { padding: 0 6px; }
 .export-card {
   padding: 14px 18px 10px;
@@ -943,7 +919,7 @@ popover.menu arrow { background: transparent; border: none; }
   background: alpha(@smd_text, .045);
 }
 .export-card-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: .04em;
   color: @smd_accent;
@@ -953,7 +929,7 @@ popover.menu arrow { background: transparent; border: none; }
 .export-slider-row { padding: 6px 0 4px; }
 .export-switch-row { padding: 6px 0; }
 .export-value {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
   padding: 3px 10px;
   border-radius: 100px;
@@ -982,15 +958,7 @@ popover.menu arrow { background: transparent; border: none; }
  * button groups for theme modes. */
 .settings-title { font-size: 34px; font-weight: 700; letter-spacing: -0.5px; }
 .settings-heading { font-size: 15px; font-weight: 700; color: @smd_accent; margin: 22px 0 0 20px; letter-spacing: .2px; }
-.settings-page > .settings-chips { margin-bottom: 8px; }
-.supermd-window button.settings-chip { min-height: 40px; padding: 0 18px; font-size: 14px; font-weight: 500; }
-.supermd-window button.settings-chip:checked {
-  background: alpha(@smd_accent, .24);
-  color: @smd_text;
-  box-shadow: none;
-  font-weight: 650;
-}
-.settings-card > *, .settings-card > .appearance-row, .settings-card > .switch-row {
+.settings-page > .settings-card > *, .settings-card > .appearance-row, .settings-card > .switch-row {
   background: alpha(@smd_text, .055);
   border-radius: 6px;
   padding: 16px 20px;
@@ -999,7 +967,7 @@ popover.menu arrow { background: transparent; border: none; }
 .settings-card > *:first-child, .settings-card > .appearance-row:first-child { border-top-left-radius: 24px; border-top-right-radius: 24px; }
 .settings-card > *:last-child, .settings-card > .appearance-row:last-child { border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
 .settings-card > .appearance-row, .settings-card > .appearance-row label { font-size: 15px; }
-.settings-card > .appearance-row .settings-note, .settings-card .settings-note { font-size: 14px; }
+.settings-card > .appearance-row .settings-note, .settings-card .settings-note { font-size: 15px; }
 .settings-card > .switch-row { padding: 14px 20px; margin: 0; border-radius: 6px; transition: background-color 140ms ease-out; }
 .settings-card > .switch-row:first-child { border-top-left-radius: 24px; border-top-right-radius: 24px; }
 .settings-card > .switch-row:last-child { border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
@@ -1060,3 +1028,53 @@ popover.name-prompt button:not(.flat) { background: @smd_accent; color: @smd_on_
 
 /* Leave a lane for the overlay scrollbar so it never sits on a pill. */
 .workspace-list row, .outline-list row { margin: 1px 10px 1px 0; }
+
+/* Popups and settings: no thin indicator while scrolling; the thick bar
+ * appears only when the pointer reaches the edge. The page scrollbar of
+ * Source, Live and Read keeps its own always-ready indicator. */
+.supermd-window scrollbar.overlay-indicator:not(.hovering):not(.document-scrollbar) { opacity: 0; }
+
+/* Settings: a navigation rail beside the scrolling section (M3 Expressive
+ * large-screen settings). Sections are full-height pills with an icon. */
+.settings-page { padding: 0; }
+.settings-rail { padding: 28px 14px 20px 18px; min-width: 248px; border-right: 1px solid alpha(@smd_line, .6); }
+.settings-rail .settings-title { font-size: 28px; margin: 0 0 18px 12px; }
+.supermd-window button.settings-nav {
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 100px;
+  background: transparent;
+  color: @smd_text;
+  box-shadow: none;
+  font-size: 16px;
+  font-weight: 500;
+  transition: background-color 180ms cubic-bezier(.2, 0, 0, 1), border-radius 220ms cubic-bezier(.34, 1.36, .64, 1);
+}
+.supermd-window button.settings-nav image { color: @smd_secondary; -gtk-icon-size: 22px; }
+.supermd-window button.settings-nav:hover:not(:checked) { background: alpha(@smd_text, .07); }
+.supermd-window button.settings-nav:active { border-radius: 16px; }
+.supermd-window button.settings-nav:checked { background: alpha(@smd_accent, .22); font-weight: 650; }
+.supermd-window button.settings-nav:checked image { color: @smd_accent; }
+.settings-column { padding: 28px 36px 40px 32px; }
+.settings-column > stack > * > :first-child.settings-heading { margin-top: 0; }
+.supermd-window button.settings-close { margin: 16px 16px 0 0; }
+
+/* Study fullscreen bar (Qt StudyControls): 56 px, surface-low with a hairline. */
+.study-bar { min-height: 56px; padding: 0 12px; background: @smd_surface; border-bottom: 1px solid alpha(@smd_line, .55); }
+.study-title { font-size: 15px; font-weight: 500; color: @smd_text; margin: 0 6px; }
+.study-bar button.icon-button { min-width: 44px; min-height: 44px; border-radius: 100px; }
+.study-bar button.icon-button image { -gtk-icon-size: 22px; }
+
+/* Settings > Python: selectable interpreter cards. */
+button.choice-row { border-radius: 16px; padding: 12px 16px; min-height: 56px; background: transparent; color: @smd_text; box-shadow: none; transition: background-color 160ms ease; }
+button.choice-row:hover { background: alpha(@smd_text, .06); }
+button.choice-row:checked { background: alpha(@smd_accent, .2); }
+button.choice-row:checked:hover { background: alpha(@smd_accent, .26); }
+button.choice-row .choice-title { font-size: 16px; font-weight: 600; }
+button.choice-row .choice-detail { font-size: 14px; color: @smd_secondary; }
+button.choice-row .choice-mark { opacity: 0; color: @smd_accent; -gtk-icon-size: 22px; transition: opacity 160ms ease; }
+button.choice-row:checked .choice-mark { opacity: 1; }
+.settings-column entry { min-height: 48px; border-radius: 16px; padding: 0 16px; font-size: 15px; }
+.supermd-window *:focus-visible { outline-color: alpha(@smd_accent, .7); }
+button.choice-row:checked label.choice-title { color: @smd_text; }
+button.choice-row:checked label.choice-detail { color: @smd_secondary; }

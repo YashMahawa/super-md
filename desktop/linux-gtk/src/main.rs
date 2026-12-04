@@ -96,7 +96,8 @@ struct DocumentWindow {
     read_viewport: zoom_surface::Surface,
     read_pane: gtk::ScrolledWindow,
     toolbar: gtk::Box,
-    exit_study: gtk::Button,
+    study: gtk::Revealer,
+    study_title: gtk::Label,
     outline: Rc<outline::Outline>,
     folders: gtk::ToggleButton,
     /// Not yet written anywhere: the first save asks where to keep it.
@@ -313,17 +314,40 @@ impl DocumentWindow {
         let surface = gtk::Overlay::new();
         surface.set_child(Some(&body));
         surface.add_overlay(&find::bar(&note_actions, &find_button, &editor, &preview));
-        let exit_study = gtk::Button::builder()
-            .icon_name("smd-fullscreen-exit-symbolic")
-            .tooltip_text("Exit study fullscreen (Esc)")
-            .action_name("win.study")
-            .halign(gtk::Align::End)
+        // Study fullscreen bar, as Qt's StudyControls: contents, the note's
+        // name, save, export, exit and centre lock. Hidden while reading; it
+        // slides in when the pointer reaches the top edge and leaves 2.2 s
+        // after the pointer does. Event driven, no timer while idle.
+        let study_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        study_bar.add_css_class("study-bar");
+        let study_contents = chrome::action_button("smd-contents-symbolic", "Table of contents");
+        let study_title = gtk::Label::builder().hexpand(true).xalign(0.0).ellipsize(pango::EllipsizeMode::End).css_classes(["study-title"]).build();
+        let study_save = chrome::action_button("smd-save-symbolic", "Save note");
+        study_save.set_action_name(Some("note.save"));
+        let study_export = chrome::action_button("smd-export-symbolic", "Export note");
+        let study_exit = chrome::action_button("smd-fullscreen-exit-symbolic", "Exit fullscreen (Esc · F11)");
+        study_exit.set_action_name(Some("win.study"));
+        let study_lock = gtk::ToggleButton::new();
+        for button in [study_contents.upcast_ref::<gtk::Widget>(), study_save.upcast_ref(), study_export.upcast_ref(), study_exit.upcast_ref(), study_lock.upcast_ref()] {
+            button.add_css_class("icon-button");
+        }
+        study_bar.append(&study_contents);
+        study_bar.append(&study_title);
+        for button in [study_save.upcast_ref::<gtk::Widget>(), study_export.upcast_ref(), study_exit.upcast_ref(), study_lock.upcast_ref()] {
+            study_bar.append(button);
+        }
+        let study = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideDown)
+            .transition_duration(220)
             .valign(gtk::Align::Start)
+            .child(&study_bar)
             .visible(false)
             .build();
-        exit_study.add_css_class("study-exit");
-        exit_study.add_css_class("circular");
-        surface.add_overlay(&exit_study);
+        surface.add_overlay(&study);
+        study_reveal(&surface, &study, &study_bar);
+        center_lock.bind_property("active", &study_lock, "active").bidirectional().sync_create().build();
+        center_lock.bind_property("icon-name", &study_lock, "icon-name").sync_create().build();
+        center_lock.bind_property("tooltip-text", &study_lock, "tooltip-text").sync_create().build();
         let workspace = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let sidebar = gtk::Revealer::builder()
             .transition_type(gtk::RevealerTransitionType::SlideRight)
@@ -519,7 +543,8 @@ impl DocumentWindow {
             read_pane,
             toolbar,
             folders,
-            exit_study,
+            study,
+            study_title,
             outline,
             untitled: Cell::new(untitled),
             placeholder: Cell::new(false),
@@ -762,6 +787,19 @@ impl DocumentWindow {
                 document.choose_export();
             }
         });
+        let weak = Rc::downgrade(&document);
+        study_export.connect_clicked(move |_| {
+            if let Some(document) = weak.upgrade() {
+                document.choose_export();
+            }
+        });
+        let (sidebar_toggle, contents_page) = (document.folders.downgrade(), contents.downgrade());
+        study_contents.connect_clicked(move |_| {
+            if let (Some(toggle), Some(page)) = (sidebar_toggle.upgrade(), contents_page.upgrade()) {
+                page.set_active(true);
+                toggle.set_active(!toggle.is_active());
+            }
+        });
         let target = Rc::downgrade(&document);
         open.connect_clicked(move |_| {
             if let Some(host) = target.upgrade().and_then(|document| document.host()) {
@@ -819,7 +857,9 @@ impl DocumentWindow {
 
     fn set_study(&self, fullscreen: bool, sidebar_open: bool) {
         self.toolbar.set_visible(!fullscreen);
-        self.exit_study.set_visible(fullscreen);
+        self.study.set_visible(fullscreen);
+        self.study.set_reveal_child(false);
+        self.study_title.set_text(&self.file.parse_name().rsplit('/').next().unwrap_or_default().to_string());
         self.folders.set_active(!fullscreen && sidebar_open);
     }
 
@@ -962,8 +1002,14 @@ impl DocumentWindow {
             }
         } else {
             self.refresh_source_outline();
-            self.editor.grab_focus();
         }
+        self.focus_view();
+    }
+
+    /// Keyboard focus on the note itself, so arrows, Page Up/Down and Home
+    /// scroll or move at once, without a click first.
+    pub(crate) fn focus_view(&self) {
+        if self.mode.get() == Mode::Read { self.preview.grab_focus(); } else { self.editor.grab_focus(); }
     }
 
     fn refresh_later(self: &Rc<Self>) {
@@ -1284,6 +1330,7 @@ impl DocumentWindow {
                 Ok(etag) if file.equal(&document.file) => {
                     session::forget_untitled(&file);
                     document.untitled.set(false);
+                    crate::tabs::active_note_changed();
                     document.etag.replace(etag);
                     document.saved.replace(content);
                     recent::remember(&file);
@@ -2373,4 +2420,34 @@ fn image_link_ranges(text: &str, target: &str) -> Vec<(usize, usize)> {
         })
         .filter_map(|found| found.get(0).map(|whole| (whole.start(), whole.end())))
         .collect()
+}
+
+/// Shows the study bar while the pointer is in the top 56 px or on the bar,
+/// and hides it 2.2 s after the pointer leaves (Qt's `chromeIdle`).
+fn study_reveal(surface: &gtk::Overlay, study: &gtk::Revealer, bar: &gtk::Box) {
+    let idle: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let motion = gtk::EventControllerMotion::new();
+    motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let (target, over) = (study.downgrade(), bar.downgrade());
+    motion.connect_motion(move |_, _, y| {
+        let Some(study) = target.upgrade().filter(|study| study.is_visible()) else { return };
+        if y < 56.0 {
+            study.set_reveal_child(true);
+        }
+        if !study.reveals_child() {
+            return;
+        }
+        if let Some(timer) = idle.take() {
+            timer.remove();
+        }
+        let (target, over, slot) = (study.downgrade(), over.clone(), idle.clone());
+        idle.replace(Some(glib::timeout_add_local_once(std::time::Duration::from_millis(2200), move || {
+            slot.take();
+            let hovered = over.upgrade().is_some_and(|bar| bar.state_flags().contains(gtk::StateFlags::PRELIGHT) || bar.focus_child().is_some());
+            if let Some(study) = target.upgrade().filter(|_| !hovered) {
+                study.set_reveal_child(false);
+            }
+        })));
+    });
+    surface.add_controller(motion);
 }

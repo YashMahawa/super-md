@@ -120,29 +120,13 @@ pub(super) fn present(
         .root()
         .and_downcast::<gtk::Window>()
         .and_then(|window| window.application());
-    let page = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    // M3 Expressive navigation rail (as large-screen Android settings): the
+    // sections on the left as icon pills, the chosen one scrolls on the right.
+    let page = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     page.add_css_class("settings-page");
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    header.append(
-        &gtk::Label::builder()
-            .label("Settings")
-            .xalign(0.0)
-            .hexpand(true)
-            .css_classes(["settings-title"])
-            .build(),
-    );
-    let close_button = crate::chrome::action_button("smd-close-symbolic", "Close settings");
-    close_button.add_css_class("icon-button");
-    header.append(&close_button);
-    page.append(&header);
-    let chips = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .max_children_per_line(12)
-        .column_spacing(4)
-        .row_spacing(4)
-        .halign(gtk::Align::Start)
-        .css_classes(["settings-chips"])
-        .build();
+    let rail = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    rail.add_css_class("settings-rail");
+    rail.append(&gtk::Label::builder().label("Settings").xalign(0.0).css_classes(["settings-title"]).build());
     let stack = gtk::Stack::builder()
         .vhomogeneous(false)
         .hhomogeneous(true)
@@ -156,42 +140,65 @@ pub(super) fn present(
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
+        .hexpand(true)
         .build();
     for (key, label, widget) in all {
         stack.add_named(&widget, Some(key));
-        let chip = gtk::ToggleButton::with_label(label);
-        chip.add_css_class("settings-chip");
-        chip.set_group(group.as_ref());
-        group.get_or_insert_with(|| chip.clone());
-        chip.set_active(key == initial);
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        content.append(&gtk::Image::from_icon_name(section_icon(key)));
+        content.append(&gtk::Label::builder().label(label).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
+        let item = gtk::ToggleButton::builder().child(&content).build();
+        item.add_css_class("settings-nav");
+        item.update_property(&[gtk::accessible::Property::Label(label)]);
+        item.set_group(group.as_ref());
+        group.get_or_insert_with(|| item.clone());
+        item.set_active(key == initial);
         let pages = stack.clone();
         let scroller = scroll.downgrade();
-        chip.connect_toggled(move |chip| {
-            if chip.is_active() {
+        item.connect_toggled(move |item| {
+            if item.is_active() {
                 pages.set_visible_child_name(key);
                 if let Some(scroll) = scroller.upgrade() {
                     scroll.vadjustment().set_value(0.0);
                 }
             }
         });
-        let holder = gtk::FlowBoxChild::new();
-        holder.set_focusable(false);
-        holder.set_halign(gtk::Align::Start);
-        holder.set_child(Some(&chip));
-        chips.insert(&holder, -1);
+        rail.append(&item);
     }
     stack.set_visible_child_name(initial);
-    page.append(&chips);
+    let body = gtk::Overlay::new();
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
     column.add_css_class("settings-column");
     column.append(&stack);
     scroll.set_child(Some(&column));
-    page.append(&scroll);
-    let close = crate::chrome::dialog(root, "Settings", &page, crate::chrome::DialogSize::Sheet(840, 820), after_close);
+    body.set_child(Some(&scroll));
+    let close_button = crate::chrome::action_button("smd-close-symbolic", "Close settings");
+    close_button.add_css_class("icon-button");
+    close_button.add_css_class("settings-close");
+    close_button.set_halign(gtk::Align::End);
+    close_button.set_valign(gtk::Align::Start);
+    body.add_overlay(&close_button);
+    page.append(&rail);
+    page.append(&body);
+    let close = crate::chrome::dialog(root, "Settings", &page, crate::chrome::DialogSize::Sheet(1040, 720), after_close);
     close_button.connect_clicked(move |_| close());
     glib::idle_add_local_once(move || {
         close_button.grab_focus();
     });
+}
+
+fn section_icon(key: &str) -> &'static str {
+    match key {
+        "appearance" => "smd-palette-symbolic",
+        "reading" => "smd-book-symbolic",
+        "writing" => "smd-edit-note-symbolic",
+        "python" => "smd-code-symbolic",
+        "updates" => "smd-download-symbolic",
+        "storage" => "smd-drive-symbolic",
+        "agents" => "smd-robot-symbolic",
+        "shortcuts" => "smd-keyboard-symbolic",
+        _ => "smd-info-symbolic",
+    }
 }
 
 /// Sections a caller adds wrap their rows in this column layout.

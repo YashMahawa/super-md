@@ -285,23 +285,36 @@ pub(super) fn settings_page() -> gtk::Widget {
     let list = crate::settings::card();
     section.append(&list);
     let current = interpreter();
-    let mut group: Option<gtk::CheckButton> = None;
+    let mut group: Option<gtk::ToggleButton> = None;
     let mut found = candidates();
     if !found.iter().any(|path| path.to_string_lossy() == current) {
         found.insert(0, PathBuf::from(&current));
     }
+    list.set_spacing(4);
     for path in found {
         let shown = path.to_string_lossy().into_owned();
-        let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        row.add_css_class("appearance-row");
-        let choice = gtk::CheckButton::with_label(&shown);
+        // One selectable card per interpreter: path and what it can run,
+        // with a check on the chosen one (an M3 list item, not a radio).
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        words.set_hexpand(true);
+        let title = gtk::Label::builder().label(&shown).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
+        title.add_css_class("choice-title");
+        let detail = gtk::Label::builder().label("Checking…").xalign(0.0).wrap(true).build();
+        detail.add_css_class("choice-detail");
+        words.append(&title);
+        words.append(&detail);
+        let mark = gtk::Image::from_icon_name("object-select-symbolic");
+        mark.add_css_class("choice-mark");
+        content.append(&words);
+        content.append(&mark);
+        let choice = gtk::ToggleButton::builder().child(&content).build();
+        choice.add_css_class("choice-row");
         choice.set_group(group.as_ref());
         group.get_or_insert_with(|| choice.clone());
         choice.set_active(shown == current);
-        let detail = crate::settings::note("Checking…");
-        row.append(&choice);
-        row.append(&detail);
-        list.append(&row);
+        choice.update_property(&[gtk::accessible::Property::Label(&format!("Python interpreter {shown}"))]);
+        list.append(&choice);
         let chosen = shown.clone();
         choice.connect_toggled(move |choice| {
             if choice.is_active() {

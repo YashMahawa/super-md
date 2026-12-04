@@ -312,6 +312,16 @@ pub(super) fn dialog(
     });
     let close_from_button = close.clone();
     close_button.connect_clicked(move |_| close_from_button());
+    if !full {
+        // Tap outside the panel and go, as Qt's pop-ups: the scrim closes it.
+        let outside = gtk::GestureClick::new();
+        let close_from_scrim = close.clone();
+        outside.connect_released(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            close_from_scrim();
+        });
+        shade.add_controller(outside);
+    }
     let key = gtk::EventControllerKey::new();
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
     let close_from_key = close.clone();

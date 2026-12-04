@@ -466,8 +466,13 @@ impl GraphicsPreview {
                                     Rendered::Raster(texture) => FormulaTexture::picture(texture),
                                     Rendered::Vector(tree) => {
                                         let size = tree.size();
+                                        // Never blow a small diagram up past
+                                        // its text scale: labels would dwarf
+                                        // the note's own text (as the web
+                                        // edition, which never upscales).
+                                        cap = (f64::from(size.width()) * 1.25 * preview.font_scale).max(100.0);
                                         if size.width() < size.height() {
-                                            cap = f64::from(size.width()).max(100.0);
+                                            cap = cap.min(f64::from(size.width()).max(100.0));
                                         }
                                         FormulaTexture::vector(crate::formula_texture::VectorTexture::new(
                                             std::rc::Rc::new(tree),
