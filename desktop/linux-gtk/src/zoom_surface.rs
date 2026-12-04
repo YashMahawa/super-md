@@ -100,9 +100,11 @@ mod imp {
             let transform = gsk::Transform::new()
                 .translate(&graphene::Point::new(x as f32, 0.0))
                 .scale(scale as f32, scale as f32);
-            // Layout stays at the pane width; only the visible document height changes.
+            // Layout stays at the pane width; only the visible document height
+            // changes. Source code instead wraps to the magnified width.
+            let laid_out = if surface.reflows() { (f64::from(width) / scale).floor() as i32 } else { width };
             child.allocate(
-                width,
+                laid_out,
                 (f64::from(height) / scale).ceil() as i32,
                 -1,
                 Some(transform),
@@ -229,6 +231,9 @@ impl Surface {
     /// reading margin; a page narrower than the pane stays centred.
     fn layout(&self, width: i32, scale: f64) -> (f64, f64, f64) {
         let viewport = f64::from(width);
+        if self.reflows() {
+            return (0.0, viewport, 0.0);
+        }
         let scaled = self.column(width).1 * scale;
         if scaled + 32.0 > viewport {
             let room = (viewport * 0.25).max(16.0);
@@ -248,7 +253,17 @@ impl Surface {
         })
     }
 
+    /// Source code reflows to the magnified width, as a code editor's zoom,
+    /// rather than becoming a page wider than the pane: its line numbers
+    /// and line ends would otherwise sit off either edge.
+    fn reflows(&self) -> bool {
+        self.imp().view.upgrade().is_some_and(|view| view.has_css_class("source-code"))
+    }
+
     fn translation(&self, width: i32, scale: f64) -> f64 {
+        if self.reflows() {
+            return 0.0;
+        }
         let (left, space, _) = self.layout(width, scale);
         let pan = if center_locked() {
             ((space - f64::from(width)) / 2.0).max(0.0)

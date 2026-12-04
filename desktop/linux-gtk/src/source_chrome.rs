@@ -252,6 +252,8 @@ impl SourceChrome {
             }
         }
         self.status.set_visible(enabled);
+        // The zoom surface lays Source out differently (see `reflows`).
+        view.queue_resize();
         self.apply_wrap();
         self.restyle();
     }

@@ -196,6 +196,9 @@ mod imp {
         pub(super) found_picture: RefCell<Option<gtk::TextMark>>,
         pub(super) jump_started: std::cell::Cell<Option<Instant>>,
         pub(super) jump_alignment: std::cell::Cell<f64>,
+        /// Pixels the viewport's top sits below the jump target, when the
+        /// jump keeps a reading position rather than aligning a line.
+        pub(super) jump_offset: std::cell::Cell<Option<i32>>,
         pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
         pub(super) projection: RefCell<std::rc::Weak<crate::live_projection::Projection>>,
         pub(super) properties: RefCell<Option<gtk::Widget>>,
@@ -1028,6 +1031,16 @@ impl ReaderView {
         }
         self.imp().jump_started.set(Some(Instant::now()));
         self.imp().jump_alignment.set(alignment);
+        self.imp().jump_offset.set(None);
+        self.keep_jump_visible();
+    }
+
+    /// Scroll so the viewport's top is `offset` pixels below `target`'s
+    /// top: the reading position after the page is laid out again.
+    pub(super) fn jump_keeping(&self, target: &gtk::TextIter, offset: i32) {
+        self.jump(target, 0.0);
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().jump_offset.set(Some(offset));
         self.keep_jump_visible();
     }
 
@@ -1041,7 +1054,13 @@ impl ReaderView {
         {
             if let Some(anchor) = self.buffer().mark("reader-jump") {
                 let alignment = self.imp().jump_alignment.get();
-                if let Some(scroll) = self.vadjustment().filter(|_| self.is_editable()) {
+                let offset = self.imp().jump_offset.get();
+                if let (Some(offset), Some(scroll)) = (offset, self.vadjustment()) {
+                    let iter = self.buffer().iter_at_mark(&anchor);
+                    let viewport = self.visible_rect();
+                    let line = self.iter_location(&iter);
+                    scroll.set_value(scroll.value() + f64::from(line.y() + offset - viewport.y()));
+                } else if let Some(scroll) = self.vadjustment().filter(|_| self.is_editable()) {
                     // GtkTextView's mark scrolling can stop at estimated line heights
                     // while Live is adding or removing rendered content.
                     let iter = self.buffer().iter_at_mark(&anchor);

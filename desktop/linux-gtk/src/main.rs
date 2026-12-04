@@ -88,7 +88,9 @@ struct DocumentWindow {
     outline_revision: Cell<Option<u64>>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
     font_refresh: RefCell<Option<glib::SourceId>>,
-    font_anchor: Cell<Option<(i32, f64)>>,
+    /// The reading position across a re-render: the line at the top and how
+    /// many pixels the viewport's top is below that line's top.
+    font_anchor: Cell<Option<(i32, i32)>>,
     zoom: zoom::Zoom,
     editor: gtk::TextView,
     source: gtk::TextBuffer,
@@ -883,9 +885,13 @@ impl DocumentWindow {
     fn update_reading_appearance(self: &Rc<Self>, font: &fonts::ReadingFont, resize_math: bool) {
         let rerender = resize_math && self.preview.is_mapped();
         if rerender && self.font_anchor.get().is_none() {
-            let viewport = self.preview.visible_rect();
-            let (visible, _) = self.preview.line_at_y(viewport.y().max(0));
-            self.font_anchor.set(Some((visible.line(), 0.0)));
+            // The line at the top and how far into it the viewport starts,
+            // so a tall table or figure at the top keeps its place. Lines,
+            // unlike character offsets, survive tables and maths being
+            // mounted in place of their source.
+            let top = self.preview.visible_rect().y().max(0);
+            let (visible, line_top) = self.preview.line_at_y(top);
+            self.font_anchor.set(Some((visible.line(), top - line_top)));
         }
         if resize_math {
             if let Some(editor) = self.projection.get() {
@@ -911,7 +917,7 @@ impl DocumentWindow {
                 move || {
                     if let Some(document) = weak.upgrade() {
                         document.font_refresh.take();
-                        let (line, alignment) = document.font_anchor.take().unwrap_or_default();
+                        let (line, below) = document.font_anchor.take().unwrap_or_default();
                         if document.preview.is_mapped()
                             && document.rendered_revision.get() != Some(document.revision.get())
                         {
@@ -921,7 +927,7 @@ impl DocumentWindow {
                                     .preview
                                     .downcast_ref::<decorations::ReaderView>()
                                     .unwrap()
-                                    .jump(&iter, alignment);
+                                    .jump_keeping(&iter, below);
                             }
                         }
                     }
