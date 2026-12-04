@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -183,6 +184,7 @@ internal fun NativeDocumentRead(
     dark: Boolean = false,
     openAsset: (String) -> ReaderAssetSource? = { null },
     runPython: (suspend (String) -> JSONObject)? = null,
+    span: FloatArray? = null,
 ) {
     val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
         value = withContext(Dispatchers.Default) {
@@ -205,6 +207,12 @@ internal fun NativeDocumentRead(
         return
     }
     val list = rememberLazyListState()
+    // The visible rows as fractions of the note, for agents asking what is on screen.
+    if (span != null) LaunchedEffect(list, items) {
+        snapshotFlow { list.firstVisibleItemIndex to (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) }.collect { (first, last) ->
+            span[0] = first / items.size.coerceAtLeast(1).toFloat(); span[1] = (last + 1) / items.size.coerceAtLeast(1).toFloat()
+        }
+    }
     val headings = remember(items) {
         items.withIndex().filter { (it.value as? ReadItem.Single)?.block?.kind == "heading" }
             .map { (index, item) -> index to (item as ReadItem.Single).block }

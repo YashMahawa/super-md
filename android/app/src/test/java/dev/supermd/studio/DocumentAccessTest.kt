@@ -462,7 +462,6 @@ class DocumentAccessTest {
         val workspaceKey = "startup-guard-${System.nanoTime()}".also(workspaceKeys::add)
         val initialStore = ViewModelStore().also(viewModels::add)
         val initialModel = StudioViewModel(enforcingApp, workspaceKey).also {
-            it.readerFlushRequester = { true }
             initialStore.put("initial", it)
         }
         initialModel.reading(autosave = false)
@@ -498,7 +497,6 @@ class DocumentAccessTest {
 
         val restoredStore = ViewModelStore().also(viewModels::add)
         val restoredModel = StudioViewModel(enforcingApp, workspaceKey).also {
-            it.readerFlushRequester = { true }
             restoredStore.put("restored", it)
         }
 
@@ -580,7 +578,6 @@ class DocumentAccessTest {
         val store = ViewModelStore().also(viewModels::add)
         val key = "refresh-guard-${System.nanoTime()}".also(workspaceKeys::add)
         val model = StudioViewModel(enforcingApp, key).also {
-            it.readerFlushRequester = { true }
             store.put("model", it)
         }
         model.reading(autosave = false)
@@ -713,7 +710,6 @@ class DocumentAccessTest {
         val workspaceKey = "link-handoff-${System.nanoTime()}".also(workspaceKeys::add)
         val initialStore = ViewModelStore().also(viewModels::add)
         val initialModel = StudioViewModel(enforcingApp, workspaceKey).also {
-            it.readerFlushRequester = { true }
             initialStore.put("initial", it)
         }
         initialModel.reading(autosave = false)
@@ -735,7 +731,6 @@ class DocumentAccessTest {
 
         val restoredStore = ViewModelStore().also(viewModels::add)
         val restoredModel = StudioViewModel(enforcingApp, workspaceKey).also {
-            it.readerFlushRequester = { true }
             restoredStore.put("restored", it)
         }
         await { restoredModel.documentWriteNeedsAccess(draftId) }
@@ -854,7 +849,6 @@ class DocumentAccessTest {
         val opaqueKey = "opaque-coldstart-${System.nanoTime()}".also(workspaceKeys::add)
         val opaqueSetupStore = ViewModelStore().also(viewModels::add)
         val opaqueSetupModel = StudioViewModel(enforcingApp, opaqueKey).also {
-            it.readerFlushRequester = { true }
             opaqueSetupStore.put("opaque-setup", it)
         }
         // Open plain URI BEFORE setFolder so workspace.json stores the plain document URI, then set opaque folder.
@@ -871,7 +865,6 @@ class DocumentAccessTest {
         enforcingApp.revokeAll(opaqueNotePlainUri)
         val opaqueRestoredStore = ViewModelStore().also(viewModels::add)
         val opaqueRestoredModel = StudioViewModel(enforcingApp, opaqueKey).also {
-            it.readerFlushRequester = { true }
             opaqueRestoredStore.put("opaque-restored", it)
         }
         opaqueRestoredModel.refreshExternal(immediate = true)
@@ -949,7 +942,6 @@ class DocumentAccessTest {
         val workspaceKey = "scoped-folder-links-${System.nanoTime()}".also(workspaceKeys::add)
         val store = ViewModelStore().also(viewModels::add)
         val model = StudioViewModel(enforcingApp, workspaceKey).also {
-            it.readerFlushRequester = { true }
             store.put("model", it)
         }
         model.reading(autosave = false)
@@ -1126,7 +1118,6 @@ class DocumentAccessTest {
         val workspaceKey = "unconfirmed-tree-isolation-${System.nanoTime()}".also(workspaceKeys::add)
         val store = ViewModelStore().also(viewModels::add)
         val model = StudioViewModel(enforcingApp, workspaceKey).also {
-            it.readerFlushRequester = { true }
             store.put("model", it)
         }
         model.reading(autosave = false)
@@ -1834,7 +1825,6 @@ class DocumentAccessTest {
         val model = StudioViewModel(app, key)
         // Opening/saving in this test does not need a WebView, but the model
         // still requires an explicit successful reader flush acknowledgement.
-        model.readerFlushRequester = { true }
         store.put("model", model)
         return model
     }

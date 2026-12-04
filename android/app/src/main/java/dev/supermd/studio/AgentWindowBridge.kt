@@ -8,7 +8,6 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.PixelCopy
-import android.webkit.WebView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -18,7 +17,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -48,12 +46,9 @@ internal class AgentWindowController(
 ) {
     private val agentExportJobs = ConcurrentHashMap<String, JSONObject>()
     private val agentExportArtifacts = ConcurrentHashMap<String, AgentExportArtifact>()
-    private val pendingAgentReplies = ConcurrentHashMap<String, (Any?, String?) -> Unit>()
-    private val pendingAgentReplyTimeouts = ConcurrentHashMap<String, Runnable>()
-    private val agentMainHandler = Handler(Looper.getMainLooper())
     private val agentRelayClient: AgentRelayClient by lazy { AgentRelayClient(onRelayStateChange) }
     private var relayIdentity: String? = null
-    internal fun onStop() { agentRelayClient.disconnect(); relayIdentity = null; clearPendingAgentReplies() }
+    internal fun onStop() { agentRelayClient.disconnect(); relayIdentity = null }
     internal fun agentConfigForThisWindow(): AgentAccessConfig? = activity.agentAccessState.configForWorkspace(activity.agentWorkspaceKey)
     internal fun localAgentTabId(value: String): String? {
         if (value.isBlank()) return null
@@ -154,7 +149,6 @@ internal class AgentWindowController(
         activity.agentAccessState.setEnabled(false)
         agentRelayClient.disconnect()
         relayIdentity = null
-        clearPendingAgentReplies()
         if (configs.isEmpty()) { activity.agentAccessState.revoke(); completion(true); return }
         val remaining = AtomicInteger(configs.size)
         val allRevoked = AtomicBoolean(true)
@@ -162,70 +156,26 @@ internal class AgentWindowController(
             if (!revoked) allRevoked.set(false)
             if (remaining.decrementAndGet() == 0) {
                 activity.agentAccessState.revoke()
-                clearPendingAgentReplies()
                 completion(allRevoked.get())
             }
         } }
     }
-    internal fun deliverAgentReply(requestId: String, result: Any?, error: String?) {
-        pendingAgentReplyTimeouts.remove(requestId)?.let(agentMainHandler::removeCallbacks)
-        pendingAgentReplies.remove(requestId)?.invoke(result, error)
-    }
-    internal fun captureAgentReply(requestId: String, callback: (Any?, String?) -> Unit) {
-        pendingAgentReplyTimeouts.remove(requestId)?.let(agentMainHandler::removeCallbacks)
-        pendingAgentReplies[requestId] = callback
-        val timeout = Runnable {
-            pendingAgentReplyTimeouts.remove(requestId)
-            pendingAgentReplies.remove(requestId)?.invoke(null, "The live reader did not finish this request before its deadline")
-        }
-        pendingAgentReplyTimeouts[requestId] = timeout
-        agentMainHandler.postDelayed(timeout, 18_000)
-    }
-    private fun clearPendingAgentReplies() {
-        pendingAgentReplies.clear()
-        pendingAgentReplyTimeouts.values.forEach(agentMainHandler::removeCallbacks)
-        pendingAgentReplyTimeouts.clear()
-    }
-    internal fun dispatchAgentRequest(web: WebView, request: JSONObject, reply: (Any?, String?) -> Unit) {
-        val requestId = request.optString("requestId")
-        if (requestId.isBlank() || requestId.length > 96) { reply(null, "Invalid request id"); return }
-        val payload = JSONObject(request.toString()).apply { remove("deviceId") }
-        captureAgentReply(requestId, reply)
-        val script = "window.supermdAgentRequest?.($payload,(result,error)=>window.SuperMD?.agentReply?.(${JSONObject.quote(requestId)},JSON.stringify(result??null),String(error||'')));true"
-        web.evaluateJavascript(script, null)
-    }
-    internal fun dispatchAgentCompute(web: WebView, request: JSONObject, reply: (Any?, String?) -> Unit) {
-        val requestId = request.optString("requestId")
-        if (requestId.isBlank() || requestId.length > 96) { reply(null, "Invalid request id"); return }
-        captureAgentReply(requestId, reply)
-        val payload = JSONObject(request.toString())
-        val callback = "(result,error)=>window.SuperMD?.agentReply?.(${JSONObject.quote(requestId)},JSON.stringify(result??null),String(error||''))"
-        val script = "if(window.supermdAgentCompute)window.supermdAgentCompute($payload,$callback);else window.SuperMD?.agentReply?.(${JSONObject.quote(requestId)},'null','The native document computation helper is unavailable');true"
-        web.evaluateJavascript(script, null)
-    }
     internal fun agentRevision(value: String): String = agentContentRevision(value)
     internal fun agentSourceLength(value: String): Int = value.codePointCount(0, value.length)
-    internal suspend fun captureAgentViewport(reader: WebView, requestedWidth: Int, imageFormat: String = "png", model: StudioViewModel): JSONObject {
+    /**
+     * The shared Rust document operations (read, search, outline, diagrams,
+     * patch, LaTeX review/apply, context, export sections) on [content],
+     * computed off the main thread. Errors surface as exceptions.
+     */
+    internal suspend fun nativeAgent(request: JSONObject, content: String): JSONObject = withContext(Dispatchers.Default) {
+        val out = JSONObject(NativeRender.agent(request.toString(), content))
+        out.optString("error").takeIf { it.isNotEmpty() }?.let { error(it) }
+        out.getJSONObject("result")
+    }
+    /** Draws the window [source] region (the reading pane) and encodes it with its reading [context]. */
+    internal suspend fun captureAgentViewport(source: Rect, context: JSONObject, requestedWidth: Int, imageFormat: String = "png", model: StudioViewModel): JSONObject {
         require(imageFormat in setOf("png", "jpeg")) { "Unsupported viewport image format" }
-        check(reader.width > 0 && reader.height > 0 && reader.isAttachedToWindow) { "The live reading viewport is unavailable" }
-        val context = suspendCancellableCoroutine<JSONObject> { continuation ->
-            val requestId = "snapshot_context_${UUID.randomUUID()}"
-            val request = JSONObject().put("requestId", requestId).put("action", "get_context")
-            dispatchAgentRequest(reader, request) { result, error ->
-                if (!continuation.isActive) return@dispatchAgentRequest
-                val value = result as? JSONObject
-                if (error != null) continuation.resumeWith(Result.failure(IllegalStateException(error)))
-                else if (value == null) continuation.resumeWith(Result.failure(IllegalStateException("The reader returned no snapshot context")))
-                else continuation.resume(value)
-            }
-            continuation.invokeOnCancellation {
-                pendingAgentReplyTimeouts.remove(requestId)?.let(agentMainHandler::removeCallbacks)
-                pendingAgentReplies.remove(requestId)
-            }
-        }
-        val origin = IntArray(2)
-        reader.getLocationInWindow(origin)
-        val source = Rect(origin[0], origin[1], origin[0] + reader.width, origin[1] + reader.height)
+        check(source.width() > 0 && source.height() > 0) { "The reading viewport is unavailable" }
         val targetWidth = requestedWidth.coerceIn(320, 1600).coerceAtMost(source.width())
         val targetHeight = (source.height().toDouble() * targetWidth / source.width()).toInt().coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
@@ -236,30 +186,13 @@ internal class AgentWindowController(
             continuation.invokeOnCancellation { bitmap.recycle() }
         }
         check(status == PixelCopy.SUCCESS) { "Android could not capture the reading viewport (PixelCopy status $status)" }
-        var encoded: ByteArray
-        var finalBitmap = bitmap
         try {
-            while (true) {
-                val output = ByteArrayOutputStream()
-                val format = if (imageFormat == "jpeg") Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
-                val quality = if (imageFormat == "jpeg") 90 else 100
-                check(finalBitmap.compress(format, quality, output)) { "Could not encode the viewport image" }
-                encoded = output.toByteArray()
-                if (encoded.size <= 3_500_000 || finalBitmap.width <= 480) break
-                val next = Bitmap.createScaledBitmap(finalBitmap, (finalBitmap.width * .8f).toInt().coerceAtLeast(1), (finalBitmap.height * .8f).toInt().coerceAtLeast(1), true)
-                if (next !== finalBitmap && finalBitmap !== bitmap) finalBitmap.recycle()
-                finalBitmap = next
-            }
-            check(encoded.size <= 3_500_000) { "The reading viewport image exceeds the safe transfer limit" }
             val note = model.state.value.active
-            val revision = context.optString("revision", agentRevision(note.content))
-            val mimeType = if (imageFormat == "jpeg") "image/jpeg" else "image/png"
-            return JSONObject().put("mime_type", mimeType).put("data", Base64.encodeToString(encoded, Base64.NO_WRAP))
-                .put("width", finalBitmap.width).put("height", finalBitmap.height).put("revision", revision)
+            return encodeAgentImage(bitmap, imageFormat).put("revision", context.optString("revision", agentRevision(note.content)))
                 .put("metadata", JSONObject().put("tabId", context.optString("tabId", "tab:${agentConfigForThisWindow()?.deviceId ?: "local"}:${activity.agentWorkspaceKey}:${note.id}"))
                     .put("mode", context.optString("mode", model.state.value.mode)).put("zoom", context.optDouble("zoom", model.state.value.zoom.toDouble()))
                     .put("reading", context.optJSONObject("reading") ?: JSONObject()).put("selection", context.optJSONObject("selection") ?: JSONObject()))
-        } finally { if (finalBitmap !== bitmap) finalBitmap.recycle(); bitmap.recycle() }
+        } finally { bitmap.recycle() }
     }
     internal fun refreshAgentRelay(
         currentRelayState: AgentRelayClient.State,
@@ -267,10 +200,10 @@ internal class AgentWindowController(
         bridgeHandlerProvider: () -> ((JSONObject, (Any?, String?) -> Unit) -> Unit)?,
     ) {
         if (!activity.agentAccessState.enabled) {
-            agentRelayClient.disconnect(); relayIdentity = null; clearPendingAgentReplies(); return
+            agentRelayClient.disconnect(); relayIdentity = null; return
         }
         val config = agentConfigForThisWindow()
-        if (config == null) { agentRelayClient.disconnect(); relayIdentity = null; clearPendingAgentReplies(); return }
+        if (config == null) { agentRelayClient.disconnect(); relayIdentity = null; return }
         val identity = "${config.groupId}:${config.deviceId}"
         if (identity == relayIdentity && currentRelayState != AgentRelayClient.State.DISCONNECTED) return
         relayIdentity = identity
@@ -283,6 +216,36 @@ internal class AgentWindowController(
             }
         }
     }
+}
+
+/**
+ * [bitmap] as a PNG or JPEG (on white) for the agent, shrunk until it fits the
+ * relay's 3.5 MB image budget. Never recycles [bitmap]; it may be cached.
+ */
+internal suspend fun encodeAgentImage(bitmap: Bitmap, imageFormat: String): JSONObject =
+    withContext(Dispatchers.Default) { encodeImage(bitmap, imageFormat == "jpeg") }
+
+private fun encodeImage(bitmap: Bitmap, jpeg: Boolean): JSONObject {
+    var current = bitmap
+    try {
+        while (true) {
+            val flat = if (jpeg) Bitmap.createBitmap(current.width, current.height, Bitmap.Config.ARGB_8888).also {
+                android.graphics.Canvas(it).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(current, 0f, 0f, null) }
+            } else current
+            val output = ByteArrayOutputStream()
+            check(flat.compress(if (jpeg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG, if (jpeg) 90 else 100, output)) { "Could not encode the image" }
+            if (flat !== current) flat.recycle()
+            val encoded = output.toByteArray()
+            if (encoded.size <= 3_500_000) {
+                return JSONObject().put("mime_type", if (jpeg) "image/jpeg" else "image/png")
+                    .put("data", Base64.encodeToString(encoded, Base64.NO_WRAP)).put("width", current.width).put("height", current.height)
+            }
+            check(current.width > 480) { "The image exceeds the safe transfer limit" }
+            val next = Bitmap.createScaledBitmap(current, (current.width * .8f).toInt(), (current.height * .8f).toInt().coerceAtLeast(1), true)
+            if (current !== bitmap) current.recycle()
+            current = next
+        }
+    } finally { if (current !== bitmap) current.recycle() }
 }
 
 @Composable internal fun BindAgentExportHandler(activity: MainActivity, model: StudioViewModel, activeNoteName: String, pdfOptionsJson: String) {

@@ -29,6 +29,7 @@ typst-layout = "0.15"
 typst-svg = "0.15"
 typst-kit = { version = "0.15", default-features = false, features = ["embedded-fonts", "datetime"] }
 unicode-normalization = "0.1"
+regex = "1"
 unicode-properties = "0.1"
 
 [dev-dependencies]

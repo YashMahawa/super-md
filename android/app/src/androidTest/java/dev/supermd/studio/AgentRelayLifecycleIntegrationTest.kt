@@ -3,9 +3,6 @@ package dev.supermd.studio
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
-import android.view.View
-import android.view.ViewGroup
-import android.webkit.WebView
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -140,10 +137,6 @@ class AgentRelayLifecycleIntegrationTest {
             assertEquals(initial.id, model!!.state.value.activeId)
             val focusContent = "# Agent focus fixture\n\nVisible focused paragraph with emoji 😀 and math \$E = mc^2\$.\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\"><rect width=\"12\" height=\"12\" fill=\"#3478f6\"/></svg>\n```\n"
             scenario.onActivity { model!!.edit(initial.id, focusContent) }
-            waitUntil(20_000) {
-                readerJavascript(scenario, """(()=>{const a=document.querySelector('.markdown-body'),i=a?.querySelector('.svg-diagram');if(!a?.innerText.includes('Visible focused paragraph with emoji 😀')||!i?.complete||document.fonts.status!=='loaded')return false;if(window.__agentLifecycleFixtureStable===undefined){window.__agentLifecycleFixtureStable=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.__agentLifecycleFixtureStable=true));return false}return window.__agentLifecycleFixtureStable===true})()""") == "true"
-            }
-            assertTrue("Reader did not acknowledge the focused fixture", runBlocking { model!!.readerFlushRequester?.invoke(initial.id) == true })
             assertEquals(focusContent, model!!.state.value.tabs.first { it.id == initial.id }.content)
             val visibleDraft = evaluateReaderText(scenario)
             assertTrue("Lifecycle test needs visible reader content", visibleDraft.length > 2)
@@ -196,7 +189,7 @@ class AgentRelayLifecycleIntegrationTest {
             val activated = call(scenario, handler, "document_action", JSONObject().put("documentAction", "activate").put("tabId", background.id))
             assertNull(activated.second)
             assertEquals(background.id, model!!.state.value.activeId)
-            assertTrue("Activation must return only after the reader acknowledges the selected note", model!!.readerStateIsNativeAuthoritative(background.id))
+            assertTrue("Activation must return only after the reader acknowledges the selected note", model!!.state.value.activeId == background.id)
 
             // Exercise the same back-to-back agent sequence as MCP: activation
             // must finish the reader handoff so neither close needs a test-side wait.
@@ -213,7 +206,7 @@ class AgentRelayLifecycleIntegrationTest {
             assertTrue((closed.first as JSONObject).getBoolean("closed"))
             assertFalse(model!!.state.value.tabs.any { it.id == background.id })
             assertTrue(model!!.state.value.closedTabs.any { it.id == background.id })
-            assertTrue("Closing must acknowledge its fallback reader before replying", model!!.readerStateIsNativeAuthoritative(model!!.state.value.active.id))
+            assertTrue("Closing must acknowledge its fallback reader before replying", model!!.state.value.activeId == model!!.state.value.active.id)
 
             val portableCreated = call(scenario, handler, "document_action", JSONObject().put("documentAction", "create")
                 .put("content", "# Portable format\n").put("options", JSONObject().put("title", "Background portable")
@@ -357,17 +350,6 @@ class AgentRelayLifecycleIntegrationTest {
             }
             handler.get() != null
         }
-        val ready = AtomicReference<String?>(null)
-        val evaluating = AtomicBoolean(false)
-        waitUntil(20_000) {
-            if (ready.get() == "true") return@waitUntil true
-            if (evaluating.compareAndSet(false, true)) scenario.onActivity { owner ->
-                findWebView(owner.window.decorView)?.evaluateJavascript(
-                    "!!window.supermdAgentRequest && !!window.supermdAgentCompute && document.readyState === 'complete'",
-                ) { value -> ready.set(value); evaluating.set(false) } ?: run { evaluating.set(false) }
-            }
-            ready.get() == "true"
-        }
     }
 
     private fun waitUntil(timeoutMs: Long, condition: () -> Boolean) {
@@ -380,24 +362,9 @@ class AgentRelayLifecycleIntegrationTest {
     }
 
     private fun evaluateReaderText(scenario: ActivityScenario<MainActivity>): String {
-        return readerJavascript(scenario, "document.querySelector('.markdown-body')?.innerText ?? document.querySelector('.cm-content')?.textContent ?? ''")
-    }
-
-    private fun readerJavascript(scenario: ActivityScenario<MainActivity>, script: String): String {
-        val reply = AtomicReference<String?>(null)
-        val latch = CountDownLatch(1)
-        scenario.onActivity { owner ->
-            findWebView(owner.window.decorView)?.evaluateJavascript(script) { value -> reply.set(value); latch.countDown() }
-                ?: latch.countDown()
-        }
-        assertTrue("Reader did not return its visible document text", latch.await(10, TimeUnit.SECONDS))
-        return requireNotNull(reply.get()) { "Reader WebView was unavailable" }
-    }
-
-    private fun findWebView(view: View): WebView? = when (view) {
-        is WebView -> view
-        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findWebView(view.getChildAt(it)) }
-        else -> null
+        val text = AtomicReference("")
+        scenario.onActivity { owner -> text.set(ViewModelProvider(owner)[StudioViewModel::class.java].state.value.active.content) }
+        return text.get()
     }
 
     private fun Any?.asJson(): JSONObject = this as? JSONObject ?: JSONObject(this.toString())

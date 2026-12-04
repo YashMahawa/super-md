@@ -6,6 +6,7 @@ pub mod theme;
 pub mod pdf_assets;
 pub mod frontmatter;
 pub mod reader_plan;
+pub mod agent_ops;
 pub mod android_native;
 mod diagram;
 mod equations;
@@ -1535,6 +1536,23 @@ pub extern "system" fn Java_dev_supermd_studio_NativeRender_live(
     mut env: jni::JNIEnv, _class: jni::objects::JClass, markdown: jni::objects::JString,
 ) -> jni::sys::jstring {
     let payload = jni_guard(String::new(), || Ok(android_native::live_json(&String::from(env.get_string(&markdown)?))));
+    jni_string(env, &payload)
+}
+
+/// An agent document operation: `{"result": …}` or `{"error": "…"}`.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dev_supermd_studio_NativeRender_agent(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, request: jni::objects::JString, content: jni::objects::JString,
+) -> jni::sys::jstring {
+    let payload = jni_guard(String::new(), || {
+        let request: serde_json::Value = serde_json::from_str(&String::from(env.get_string(&request)?))?;
+        let content = String::from(env.get_string(&content)?);
+        Ok(match agent_ops::handle(&request, &content) {
+            Ok(result) => serde_json::json!({ "result": result }),
+            Err(error) => serde_json::json!({ "error": error }),
+        }.to_string())
+    });
     jni_string(env, &payload)
 }
 

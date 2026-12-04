@@ -26,19 +26,11 @@ run_phase() {
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   printf '\n### Android release build phase timings\n\n| Phase | Seconds |\n| --- | ---: |\n' >> "$GITHUB_STEP_SUMMARY"
 fi
-run_phase "vite-build" nice -n 10 taskset -c "$build_cpus" npm run build:native
-run_phase "verify-reader-assets" node scripts/report-web-assets.mjs dist --verify-native --public-root public
 run_phase "jni-rust-build" nice -n 10 taskset -c "$build_cpus" cargo rustc --locked --release --target aarch64-linux-android --manifest-path smd-core/Cargo.toml --lib -- -C link-arg=-Wl,-z,max-page-size=16384
 stage_android_assets() {
-mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/web
+mkdir -p android/app/src/main/jniLibs/arm64-v8a
 cp smd-core/target/aarch64-linux-android/release/libsmd_core.so android/app/src/main/jniLibs/arm64-v8a/
-rsync -a --delete dist/ android/app/src/main/assets/web/
-node --input-type=module <<'NODE'
-import { writeFileSync, readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-writeFileSync('android/app/src/main/assets/web/build-info.json', JSON.stringify({ version: JSON.parse(readFileSync('package.json')).version, commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain').length > 0 }));
-NODE
+node scripts/stage-android-assets.mjs
 }
 run_phase "asset-staging" stage_android_assets
 cd android

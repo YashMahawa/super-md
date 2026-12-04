@@ -480,7 +480,6 @@ class FolderActionsTest {
             val recoveryStore = ViewModelStore().also(viewModels::add)
             val recoveryKey = "folder-actions-recovery-${UUID.randomUUID()}".also(workspaceKeys::add)
             val recoveryModel = StudioViewModel(enforcingApp, recoveryKey).also {
-                it.readerFlushRequester = { true }
                 recoveryStore.put("recovery", it)
             }
             recoveryModel.open(plainLectureUri)
@@ -575,7 +574,6 @@ class FolderActionsTest {
         val store = ViewModelStore().also(viewModels::add)
         val key = explicitKey ?: "folder-actions-${UUID.randomUUID()}".also(workspaceKeys::add)
         val model = StudioViewModel(app, key)
-        model.readerFlushRequester = { true }
         store.put("model-${UUID.randomUUID()}", model)
         return model
     }

@@ -29,7 +29,6 @@ internal class ExternalRefreshCoordinator<Snapshot>(
     private val closingNoteIds: Set<String>,
     private val autosavePending: MutableSet<String>,
     private val savedPortableAssets: MutableMap<String, JSONObject>,
-    private val readerEcho: MutableMap<String, String>,
     private val documentAccessClearSeq: AtomicLong,
     private val readDocumentAccess: () -> DocumentAccess,
     private val readState: () -> StudioState,
@@ -42,7 +41,6 @@ internal class ExternalRefreshCoordinator<Snapshot>(
     private val sameDocumentUri: (String, String) -> Boolean,
     private val markDocumentWriteBlocked: (String) -> Unit,
     private val invalidateNoteAssets: (String) -> Unit,
-    private val clearReaderEditProtocol: (String) -> Unit,
     private val pendingRefreshLock: Any,
     private val pendingRefreshUris: MutableMap<String, Long>,
     private val readRefreshAllGeneration: () -> Long,
@@ -376,8 +374,6 @@ internal class ExternalRefreshCoordinator<Snapshot>(
                 }
                 adoptableUpdates.forEach { (id, update) ->
                     invalidateNoteAssets(id)
-                    readerEcho.remove(id)
-                    clearReaderEditProtocol(id)
                     if (update.directory != null && update.assets != null) {
                         savedPortableAssets[id] = update.assets
                     }

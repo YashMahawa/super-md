@@ -146,7 +146,6 @@ class WorkspaceFolderAndRenameTest {
     private fun newModel(key: String): StudioViewModel {
         val store = ViewModelStore().also(viewModels::add)
         val model = StudioViewModel(app, key)
-        model.readerFlushRequester = { true }
         store.put("model-${System.nanoTime()}", model)
         return model
     }

@@ -416,9 +416,9 @@ jobs:
           export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
           export AR_x86_64_linux_android="$NDK_BIN/llvm-ar"
           cargo rustc --locked --release --target x86_64-linux-android --manifest-path smd-core/Cargo.toml --lib -- -C link-arg=-Wl,-z,max-page-size=16384
-          mkdir -p android/app/src/main/jniLibs/x86_64 android/app/src/main/assets/web
+          mkdir -p android/app/src/main/jniLibs/x86_64
           cp smd-core/target/x86_64-linux-android/release/libsmd_core.so android/app/src/main/jniLibs/x86_64/
-          cp -a dist/. android/app/src/main/assets/web/
+          node scripts/stage-android-assets.mjs
           echo "SUPERMD_BUILD_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
       - name: Enable emulator acceleration
         run: |

@@ -54,10 +54,7 @@ class StudioSettingsAndProtocolCoordinatorTest {
     }
 
     private fun newModel(key: String = "sp-${UUID.randomUUID()}".also(keys::add)): StudioViewModel =
-        StudioViewModel(app, key).also {
-            it.readerFlushStatusRequester = { ReaderFlushStatus.ACKNOWLEDGED }
-            ViewModelStore().also(stores::add).put("vm", it)
-        }
+        StudioViewModel(app, key).also { ViewModelStore().also(stores::add).put("vm", it) }
 
     private fun await(predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000L
@@ -139,40 +136,8 @@ class StudioSettingsAndProtocolCoordinatorTest {
         assertEquals("Portable Draft.smd", model.state.value.active.name)
         assertEquals(smdId, model.lastOutlineNoteId)
 
-        assertTrue(model.readerSync(smdId, "ep-1", 0L, "# Seed").getBoolean("accepted"))
-        assertTrue(model.readerPatch(smdId, "ep-1", 0L, 1L, listOf(ReaderEditChange(6, 6, "\nBody"))).getBoolean("accepted"))
+        model.readerEdit(smdId, "# Seed\nBody")
         assertEquals("# Seed\nBody", model.state.value.active.content)
-        assertTrue(model.readerStateIsNativeAuthoritative(smdId))
-
-        val conflict = model.readerResync(smdId, "ep-2", 0L, listOf("# StaleBase"), "# Conflicting reader text")
-        assertFalse(conflict.getBoolean("accepted"))
-        model.preserveMalformedReaderResync(smdId, "# Malformed envelope draft")
-        val conflictDir = File(app.filesDir, "reader-conflicts")
-        await { (conflictDir.listFiles { f -> f.extension == "json" }?.size ?: 0) == 2 && model.state.value.error != null }
-        val payloads = conflictDir.listFiles { f -> f.extension == "json" }!!.map { JSONObject(it.readText()).getString("content") }.toSet()
-        assertEquals(setOf("# Conflicting reader text", "# Malformed envelope draft"), payloads)
-        assertEquals("Reader edits conflicted with newer native content. A private recovery copy was saved.", model.state.value.error)
     }
 
-    @Test fun concurrentReaderConflictPreservationCreatesDirectoryWithoutRace() {
-        val model = newModel()
-        model.reading(autosave = false)
-        model.newNote(content = "# Native")
-        waitUntil { model.state.value.active.name == "Untitled.md" }
-        val noteId = model.state.value.active.id
-        val conflictDir = File(app.filesDir, "reader-conflicts").apply { deleteRecursively() }
-        assertFalse(conflictDir.exists())
-
-        repeat(10) { index ->
-            if (index % 2 == 0) {
-                assertFalse(model.readerResync(noteId, "ep-$index", 0L, listOf("# Stale-$index"), "# Draft $index").getBoolean("accepted"))
-            } else {
-                model.preserveMalformedReaderResync(noteId, "# Draft $index")
-            }
-        }
-        waitUntil { (conflictDir.listFiles { f -> f.extension == "json" }?.size ?: 0) == 10 && model.state.value.error != null }
-        val payloads = conflictDir.listFiles { f -> f.extension == "json" }!!.map { JSONObject(it.readText()).getString("content") }.toSet()
-        assertEquals((0 until 10).map { "# Draft $it" }.toSet(), payloads)
-        assertEquals("Reader edits conflicted with newer native content. A private recovery copy was saved.", model.state.value.error)
-    }
 }

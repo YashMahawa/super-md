@@ -5,7 +5,6 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
-import android.webkit.WebView
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,7 +18,7 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class NativeDocumentReadTest {
     @Test
-    fun readAndSourceShareTheNoteWithoutTheCompatibilityView() {
+    fun readAndSourceShareTheNote() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val preferences = context.getSharedPreferences("studio", 0)
@@ -33,23 +32,11 @@ class NativeDocumentReadTest {
                 val body = "This paragraph has bold text."
                 val accessibility = instrumentation.uiAutomation
 
-                await("The compatibility reader never mounted") {
-                    var hasWeb = false
-                    scenario.onActivity { hasWeb = hasWebView(it.window.decorView) }
-                    hasWeb
-                }
-                scenario.onActivity { activity ->
-                    val model = ViewModelProvider(activity)[StudioViewModel::class.java]
-                    activity.intent.putExtra("supermd.nativeRead", true)
-                    model.mode("reader")
-                }
-                await("Switching to Compose retained the compatibility reader") {
-                    var native = false
-                    scenario.onActivity {
-                        val model = ViewModelProvider(it)[StudioViewModel::class.java]
-                        native = model.state.value.mode == "reader" && !hasWebView(it.window.decorView)
-                    }
-                    native
+                scenario.onActivity { activity -> ViewModelProvider(activity)[StudioViewModel::class.java].mode("reader") }
+                await("Read mode never activated") {
+                    var reading = false
+                    scenario.onActivity { reading = ViewModelProvider(it)[StudioViewModel::class.java].state.value.mode == "reader" }
+                    reading
                 }
                 scenario.onActivity { activity ->
                     val model = ViewModelProvider(activity)[StudioViewModel::class.java]
@@ -63,10 +50,8 @@ class NativeDocumentReadTest {
                 } catch (failure: AssertionError) {
                     throw AssertionError("Visible Android text: ${visibleText(accessibility.rootInActiveWindow)}", failure)
                 }
-                scenario.onActivity { assertTrue(!hasWebView(it.window.decorView)) }
                 scenario.onActivity { activity ->
                     val model = ViewModelProvider(activity)[StudioViewModel::class.java]
-                    activity.intent.putExtra("supermd.nativeSource", true)
                     model.mode("editor")
                 }
                 val editedBody = "This document has bold text."
@@ -78,7 +63,6 @@ class NativeDocumentReadTest {
                 scenario.onActivity { activity ->
                     val model = ViewModelProvider(activity)[StudioViewModel::class.java]
                     val source = checkNotNull(sourceEditor(activity.window.decorView))
-                    assertTrue(!hasWebView(activity.window.decorView))
                     assertTrue(source.find("paragraph", 1))
                     assertTrue(source.replaceMatch("paragraph", "document"))
                     assertTrue(model.state.value.active.content.contains("This document has **bold** text."))
@@ -107,9 +91,6 @@ class NativeDocumentReadTest {
         }
         assertTrue(message, ready())
     }
-
-    private fun hasWebView(view: View): Boolean =
-        view is WebView || view is ViewGroup && (0 until view.childCount).any { hasWebView(view.getChildAt(it)) }
 
     private fun sourceEditor(view: View): NativeSourceEditor? = when (view) {
         is NativeSourceEditor -> view

@@ -1,6 +1,5 @@
 package dev.supermd.studio
 
-import android.webkit.WebResourceResponse
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -54,42 +53,5 @@ class ReaderAssetPathTest {
         }
     }
 
-    @Test fun staleOrClosedCapabilitiesReturnExplicitEmptyResponseWithoutOpeningProvider() {
-        val capabilities = ReaderAssetCapabilities()
-        val stale = requireNotNull(capabilities.register("closed-note", "images/photo.png", "image/png", "revision-1"))
-        var opens = 0
-        val handler = ReaderAssetPathHandler(
-            capabilities,
-            open = { _, _, _ -> opens++; error("closed note must not open") },
-            noteIsOpen = { false },
-        )
 
-        val response: WebResourceResponse = handler.handle(stale.token)
-        assertEquals(404, response.statusCode)
-        assertEquals("text/plain", response.mimeType)
-        assertEquals("Not Found", response.reasonPhrase)
-        assertEquals("no-store", response.responseHeaders["Cache-Control"])
-        assertEquals(-1, response.data.read())
-        assertEquals(0, opens)
-    }
-
-    @Test fun staleFingerprintDoesNotStreamChangedSource() {
-        val capabilities = ReaderAssetCapabilities()
-        val stale = requireNotNull(capabilities.register("open-note", "images/photo.png", "image/png", "old-revision"))
-        var opens = 0
-        val handler = ReaderAssetPathHandler(
-            capabilities,
-            open = { _, _, _ -> opens++; OpenReaderAsset("image/png", "new-revision", java.io.ByteArrayInputStream(byteArrayOf(1))) },
-            noteIsOpen = { true },
-        )
-
-        val response = handler.handle(stale.token)
-        assertEquals(404, response.statusCode)
-        assertEquals("text/plain", response.mimeType)
-        assertEquals("Not Found", response.reasonPhrase)
-        assertEquals("no-store", response.responseHeaders["Cache-Control"])
-        assertEquals(-1, response.data.read())
-        assertEquals(1, opens)
-        assertEquals(0, capabilities.size())
-    }
 }

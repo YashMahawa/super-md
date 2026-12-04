@@ -321,7 +321,6 @@ class ExternalRefreshTest {
         val store = ViewModelStore().also(viewModels::add)
         val key = "external-refresh-${System.nanoTime()}".also(workspaceKeys::add)
         val model = StudioViewModel(app, key)
-        model.readerFlushRequester = { true }
         store.put("model", model)
         return model
     }

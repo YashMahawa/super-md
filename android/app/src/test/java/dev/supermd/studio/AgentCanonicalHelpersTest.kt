@@ -158,23 +158,8 @@ class AgentCanonicalHelpersTest {
         }
     }
 
-    @Test fun preservesExactlyOnceReplyCompletionExportBoundsTabIdIsolationAndCredentialFreeGuides() {
+    @Test fun preservesExportBoundsTabIdIsolationAndCredentialFreeGuides() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
-
-        val delivered = mutableListOf<Pair<Any?, String?>>()
-        activity.captureAgentReply("req_once") { result, error -> delivered += (result to error) }
-        activity.deliverAgentReply("req_once", "ok", null)
-        activity.deliverAgentReply("req_once", "duplicate", "late error")
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(19))
-        assertEquals(listOf<Pair<Any?, String?>>("ok" to null), delivered)
-
-        val timedOut = mutableListOf<Pair<Any?, String?>>()
-        activity.captureAgentReply("req_timeout") { result, error -> timedOut += (result to error) }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(19))
-        activity.deliverAgentReply("req_timeout", "too_late", null)
-        assertEquals(1, timedOut.size)
-        assertNull(timedOut.single().first)
-        assertEquals("The live reader did not finish this request before its deadline", timedOut.single().second)
 
         assertEquals("note_1", activity.localAgentTabId("note_1"))
         assertNull(activity.localAgentTabId(""))

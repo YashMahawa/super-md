@@ -89,7 +89,7 @@ class ExternalRefreshCoordinatorTest {
     @Test fun refreshAdoptsCleanNotesFlagsDirtyConflictAndCleansOnlyUnreferencedPortableDirs() {
         val key = "erc-${UUID.randomUUID()}".also(keys::add)
         val model = StudioViewModel(app, key).also {
-            it.readerFlushRequester = { true }; ViewModelStore().also(stores::add).put("vm", it)
+            ViewModelStore().also(stores::add).put("vm", it)
         }
         val closedSmd = File(tempDir, "Closed.smd").also { it.outputStream().use { s -> model.media.writeFmd(s, "# Closed\n", JSONObject().put("assets/c.svg", SVG_A)) } }
         val cleanMd = File(tempDir, "Clean.md").apply { writeText("# Clean v1\n") }
@@ -144,7 +144,7 @@ class ExternalRefreshCoordinatorTest {
         }
         val key = "erc-guard-${UUID.randomUUID()}".also(keys::add)
         val model = StudioViewModel(app, key).also {
-            it.readerFlushRequester = { true }; ViewModelStore().also(stores::add).put("vm", it)
+            ViewModelStore().also(stores::add).put("vm", it)
         }
         val rw = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val readOnlyFile = File(tempDir, "ReadOnly.md").apply { writeText("# ReadOnly v1\n") }

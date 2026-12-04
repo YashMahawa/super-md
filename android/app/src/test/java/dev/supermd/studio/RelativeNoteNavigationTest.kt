@@ -12,8 +12,6 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
 import androidx.lifecycle.ViewModelStore
 import java.io.File
 import java.nio.file.Files
@@ -65,39 +63,22 @@ class RelativeNoteNavigationTest {
         workspaceKeys.forEach { File(app.filesDir, "workspaces/$it").deleteRecursively() }
     }
 
-    @Test fun readerUrlOverrideNeverLaunchesBrowserForAppAssetsUrls() {
-        val web = attachedWebView()
-        val model = newModel()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        configureReader(web, model, scope, ready = {}, rendererGone = {})
-        val client = shadowOf(web).webViewClient
-        shadowOf(app).clearNextStartedActivities()
-
-        val readerRequest = fakeRequest("https://appassets.androidplatform.net/assets/web/android-reader.html", mainFrame = true)
-        assertFalse(client.shouldOverrideUrlLoading(web, readerRequest))
-        assertFalse(client.shouldOverrideUrlLoading(web, fakeRequest("https://appassets.androidplatform.net/assets/web/assets/mermaid-sandbox-jTIoFmLD.html", mainFrame = false)))
-        assertFalse(client.shouldOverrideUrlLoading(web, fakeRequest("about:blank", mainFrame = false)))
-        assertNull(shadowOf(app).nextStartedActivity)
-
+    @Test fun noteLinksNeverLaunchBrowserForAppAssetsUrls() {
         for (blockedUrl in listOf(
             "https://appassets.androidplatform.net/assets/web/Lecture%202.md",
-            "https://appassets.androidplatform.net/assets/web/study.smd",
-            "https://appassets.androidplatform.net/assets/web/assets/mermaid-sandbox-jTIoFmLD.html",
             "https://appassets.androidplatform.net/outside.md",
             "http://appassets.androidplatform.net/assets/web/Lecture%202.md",
+            "javascript:alert(1)",
+            "file:///sdcard/secret.md",
         )) {
-            assertTrue(client.shouldOverrideUrlLoading(web, fakeRequest(blockedUrl, mainFrame = true)))
-            assertNull("Must never launch external browser for $blockedUrl", shadowOf(app).nextStartedActivity)
+            assertEquals(blockedUrl, ReaderUrlDecision.BLOCK_INTERNAL, classifyReaderNavigationUrl(Uri.parse(blockedUrl), isForMainFrame = true))
         }
-
-        assertTrue(client.shouldOverrideUrlLoading(web, fakeRequest("https://example.org/reference", mainFrame = true)))
-        val external = shadowOf(app).nextStartedActivity
-        assertNotNull(external)
-        assertEquals(Intent.ACTION_VIEW, external.action)
-        assertEquals(Uri.parse("https://example.org/reference"), external.data)
+        assertEquals(ReaderUrlDecision.BLOCK_INTERNAL, classifyReaderNavigationUrl(Uri.parse("https://example.org/frame"), isForMainFrame = false))
+        assertEquals(ReaderUrlDecision.OPEN_EXTERNAL, classifyReaderNavigationUrl(Uri.parse("https://example.org/reference"), isForMainFrame = true))
+        assertEquals(ReaderUrlDecision.OPEN_EXTERNAL, classifyReaderNavigationUrl(Uri.parse("mailto:a@example.org"), isForMainFrame = true))
     }
 
-    @Test fun treeGrantedWorkspaceOpensRelativeNotesFlushesEditsAndAppliesOneShotPendingHeading() {
+    @Test fun treeGrantedWorkspaceOpensRelativeNotesAndAppliesOneShotPendingHeading() {
         val treeUri = DocumentsContract.buildTreeDocumentUri(authority, "course")
         val indexUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, "course/Index.md")
         val lectureUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, "course/Lecture 2.md")
@@ -107,30 +88,12 @@ class RelativeNoteNavigationTest {
             grantReadWrite(uri)
         }
 
-        var flushedIds = mutableListOf<String>()
-        val model = newModel { activeId ->
-            flushedIds += activeId
-            true
-        }
+        val model = newModel()
         model.open(indexUri)
         await { model.state.value.active.uri == indexUri.toString() }
-        val indexId = model.state.value.active.id
-        flushedIds.clear()
 
-        val web = attachedWebView()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        configureReader(web, model, scope, ready = {}, rendererGone = {})
-        val bridge = web.getTag(R.id.reader_bridge_tag) as ReaderBridge
-
-        bridge.post("req-1", "open_workspace_link", JSONObject()
-            .put("documentPath", indexUri.toString())
-            .put("target", "Lecture 2")
-            .put("fragment", "bayes")
-            .put("wikilink", true)
-            .toString())
-
+        assertTrue(callSuspend { model.openWorkspaceLink(indexUri.toString(), "Lecture 2", "bayes", wikilink = true) }.getBoolean("opened"))
         await { model.state.value.active.uri == lectureUri.toString() }
-        assertEquals(listOf(indexId), flushedIds)
         val lectureNote = model.state.value.active
         val pendingJump = model.state.value.pendingHeading
         assertNotNull(pendingJump)
@@ -191,11 +154,6 @@ class RelativeNoteNavigationTest {
         assertNull(shadowOf(app).nextStartedActivity)
     }
 
-    private fun attachedWebView(): WebView {
-        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
-        return WebView(activity).also { activity.setContentView(it) }
-    }
-
     private fun grantRead(uri: Uri) {
         provider.grant(uri)
         app.grantUriPermission(app.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -206,20 +164,10 @@ class RelativeNoteNavigationTest {
         app.grantUriPermission(app.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
     }
 
-    private fun fakeRequest(rawUrl: String, mainFrame: Boolean): WebResourceRequest = object : WebResourceRequest {
-        override fun getUrl(): Uri = Uri.parse(rawUrl)
-        override fun isForMainFrame(): Boolean = mainFrame
-        override fun isRedirect(): Boolean = false
-        override fun hasGesture(): Boolean = true
-        override fun getMethod(): String = "GET"
-        override fun getRequestHeaders(): Map<String, String> = emptyMap()
-    }
-
-    private fun newModel(flush: suspend (String) -> Boolean = { true }): StudioViewModel {
+    private fun newModel(): StudioViewModel {
         val store = ViewModelStore().also(viewModels::add)
         val key = "relative-note-${System.nanoTime()}".also(workspaceKeys::add)
         val model = StudioViewModel(app, key)
-        model.readerFlushRequester = flush
         store.put("model", model)
         return model
     }

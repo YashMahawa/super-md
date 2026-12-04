@@ -2504,6 +2504,7 @@ dependencies = [
  "mitex-spec-gen",
  "percent-encoding",
  "pulldown-cmark",
+ "regex",
  "resvg",
  "roxmltree 0.21.1",
  "serde",

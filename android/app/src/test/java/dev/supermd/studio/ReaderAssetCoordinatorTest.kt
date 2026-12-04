@@ -47,27 +47,15 @@ class ReaderAssetCoordinatorTest {
         cleanups.forEach { it.deleteRecursively() }
     }
 
-    @Test fun capabilityLifecycleInvalidationAndTargetMatchingRoundTrip() {
+    @Test fun assetTargetMatchingRoundTrip() {
         val model = newModel()
         val note = model.state.value.active
-        val attached = ReaderAssetCapabilities().also(model::attachReaderCapabilities)
-        val detached = ReaderAssetCapabilities().also(model::attachReaderCapabilities).also(model::detachReaderCapabilities)
-        attached.register(note.id, "assets/a.png", "image/png", "rev-1")
-        detached.register(note.id, "assets/a.png", "image/png", "rev-1")
-
         assertTrue(model.matchesReaderAssetNote(note.id))
         assertFalse(model.matchesReaderAssetNote("missing-note"))
         val matching = ReaderAssetTarget.LocalFile(tempDir, File(tempDir, "a.png"), note.uri, note.relative, note.assetDirectory)
         assertTrue(model.matchesReaderAssetNote(note.id, matching))
         assertFalse(model.matchesReaderAssetNote(note.id, matching.copy(noteUri = "content://other/doc")))
         assertFalse(model.matchesReaderAssetNote(note.id, matching.copy(noteRelative = "Moved.md")))
-
-        model.invalidateNoteAssets(note.id)
-        assertEquals(0, attached.size())
-        assertEquals(1, detached.size())
-        attached.register(note.id, "assets/b.png", "image/png", "rev-2")
-        model.invalidateAllNoteAssets()
-        assertEquals(0, attached.size())
     }
 
     @Test fun textAssetLoadsGrantedMermaidSourcesAndRejectsNonMermaidOrMalformedUtf8() {
@@ -86,7 +74,7 @@ class ReaderAssetCoordinatorTest {
         assertThrows(MalformedInputException::class.java) { runBlocking { model.textAsset(note.id, "diagrams/bad.mmd") } }
     }
 
-    @Test fun portableLocalAssetFastPathAndCapabilityRevalidationEnforceFreshOpenTarget() {
+    @Test fun portableLocalAssetFastPathResolvesAndRefingerprintsChangedFiles() {
         val model = newModel()
         var created: Note? = null
         model.newNote(titleHint = "Portable", format = "smd") { created = it }
@@ -97,18 +85,10 @@ class ReaderAssetCoordinatorTest {
 
         assertTrue(runBlocking { model.asset(note.id, "assets/plot.png") }.startsWith("data:image/png;base64,"))
         val (_, resolved) = model.resolveReaderAsset(note.id, "assets/plot.png")
-        val cap = ReaderAssetCapabilities().register(note.id, "assets/plot.png", resolved.mime, resolved.fingerprint, resolved.target)!!
-        assertArrayEquals(png, model.openReaderAsset(cap).stream.use { it.readBytes() })
-        assertArrayEquals(png, model.openReaderAsset(note.id, "assets/plot.png", resolved.fingerprint).stream.use { it.readBytes() })
-
-        assertThrows(IllegalArgumentException::class.java) {
-            model.openReaderAsset(cap.copy(target = (resolved.target as ReaderAssetTarget.LocalFile).copy(noteRelative = "Other.smd")))
-        }
+        assertArrayEquals(png, resolved.open().use { it.readBytes() })
+        // A changed file gets a new fingerprint, so cached pictures are redrawn.
         file.writeBytes(png + byteArrayOf(9)); file.setLastModified(file.lastModified() + 5_000L); model.media.invalidateLocalAsset(file)
-        assertThrows(IllegalArgumentException::class.java) { model.openReaderAsset(cap) }
-        model.close(note.id, discardChanges = true)
-        idleUntil { model.state.value.tabs.none { it.id == note.id } }
-        assertThrows(IllegalStateException::class.java) { model.openReaderAsset(cap) }
+        assertNotEquals(resolved.fingerprint, model.resolveReaderAsset(note.id, "assets/plot.png").second.fingerprint)
     }
 
     private fun grantLinkedAsset(model: StudioViewModel, note: Note, source: String, name: String, uri: Uri) {
@@ -120,7 +100,7 @@ class ReaderAssetCoordinatorTest {
     }
 
     private fun newModel() = StudioViewModel(app, "coord-${System.nanoTime()}".also { cleanups += File(app.filesDir, "workspaces/$it") }).also {
-        it.readerFlushRequester = { true }; ViewModelStore().also(stores::add).put("m", it)
+        ViewModelStore().also(stores::add).put("m", it)
     }
 
     private fun idleUntil(condition: () -> Boolean) {

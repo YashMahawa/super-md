@@ -113,22 +113,13 @@ class ReloadFromDiskCoordinatorTest {
         model.state.value.closedTabs.mapNotNull { it.assetDirectory }.forEach { File(app.filesDir, "portable-assets/$it").deleteRecursively() }
     }
 
-    @Test fun dirtyDraftArchivesOnReloadWhileFailedReaderBarrierPreservesDraftUntouched() = withModel { _, temp, model ->
+    @Test fun dirtyDraftArchivesOnReload() = withModel { _, temp, model ->
         val file = File(temp, "Draft.md").apply { writeText("# Disk initial\n", Charsets.UTF_8) }
         model.open(Uri.fromFile(file)); await { model.state.value.active.uri == Uri.fromFile(file).toString() }
         val id = model.state.value.active.id
         model.edit(id, "# Local draft keep safe\n")
         file.writeText("# Disk replacement\n", Charsets.UTF_8)
 
-        model.readerFlushRequester = { false }
-        val blockedJob = model.reloadFromDisk(id)
-        await { blockedJob.isCompleted }
-        assertEquals("# Local draft keep safe\n", model.state.value.active.content)
-        assertTrue(model.state.value.active.dirty)
-        assertTrue(model.state.value.closedTabs.isEmpty())
-        assertTrue(model.state.value.message?.contains("reader could not confirm") == true)
-
-        model.readerFlushRequester = { true }
         val reloadJob = model.reloadFromDisk(id)
         await { reloadJob.isCompleted && model.state.value.active.content == "# Disk replacement\n" }
         assertFalse(model.state.value.active.dirty)

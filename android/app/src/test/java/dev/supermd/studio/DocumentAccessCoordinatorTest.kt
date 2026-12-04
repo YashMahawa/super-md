@@ -74,7 +74,7 @@ class DocumentAccessCoordinatorTest {
         val wrongAssetUri = docUri("folder/wrong.png", "wrong")
         val rightAssetUri = docUri("folder/diagram.png", "right")
         val ws = "coord-${System.nanoTime()}".also(workspaces::add)
-        val model = StudioViewModel(app, ws).also { it.readerFlushRequester = { true }; ViewModelStore().also(stores::add).put("m", it) }
+        val model = StudioViewModel(app, ws).also { ViewModelStore().also(stores::add).put("m", it) }
 
         model.open(noteUri)
         await { model.state.value.tabs.any { it.uri == noteUri.toString() } }

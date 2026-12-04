@@ -40,7 +40,7 @@ class SafWorkspaceCoordinatorTest {
         keys.forEach { k -> File(app.filesDir, "workspaces/$k.json").delete(); File(app.filesDir, "workspaces/$k").deleteRecursively(); app.deleteSharedPreferences("studio-window-$k") }
     }
     private fun newModel(key: String = "saf-ws-${UUID.randomUUID()}".also(keys::add)): StudioViewModel =
-        StudioViewModel(app, key).also { it.readerFlushRequester = { true }; ViewModelStore().also(stores::add).put("vm", it) }
+        StudioViewModel(app, key).also { ViewModelStore().also(stores::add).put("vm", it) }
     private fun await(predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000L
         while (System.currentTimeMillis() < deadline && !predicate()) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20)); Thread.sleep(10) }

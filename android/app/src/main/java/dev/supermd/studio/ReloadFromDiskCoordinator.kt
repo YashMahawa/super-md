@@ -28,7 +28,6 @@ internal class ReloadFromDiskCoordinator(
     private val documentWrites: Mutex,
     private val closingNoteIds: Set<String>,
     private val autosavePending: MutableSet<String>,
-    private val readerEcho: MutableMap<String, String>,
     private val savedPortableAssets: MutableMap<String, JSONObject>,
     private val viewModelRetired: AtomicBoolean,
     private val readState: () -> StudioState,
@@ -42,7 +41,6 @@ internal class ReloadFromDiskCoordinator(
     private val collectNativePortableAssets: (Note) -> JSONObject,
     private val cleanupPortableDirectories: suspend (Set<String>) -> Unit,
     private val invalidateNoteAssets: (String) -> Unit,
-    private val clearReaderEditProtocol: (String) -> Unit,
     private val recordPortableBaseline: (String, String?) -> Unit,
     private val isDocumentAccessFailure: (Throwable) -> Boolean,
     private val requestDocumentAccess: (rawUri: String, existingNote: Note?, writing: Boolean, explicit: Boolean) -> Unit,
@@ -259,8 +257,6 @@ internal class ReloadFromDiskCoordinator(
                             }
                             autosavePending.remove(id)
                             invalidateNoteAssets(id)
-                            readerEcho.remove(id)
-                            clearReaderEditProtocol(id)
                             if (loadedNote.portable) {
                                 recordPortableBaseline(id, loadedNote.assetDirectory)
                             } else {

@@ -434,7 +434,7 @@ class MediaStorage(private val context: Context) {
         val canonical = file.canonicalFile
         require(canonical.isFile) { "Image not found" }
         val size = canonical.length()
-        require(size <= BoundedAssetInputStream.MAX_READER_ASSET_BYTES) { "Image exceeds 25 MB" }
+        require(size <= MAX_READER_ASSET_BYTES) { "Image exceeds 25 MB" }
         val mime = imageMime(canonical.name, null)
         val open = { canonical.inputStream() }
         return ReaderAssetSource(mime, readerAssetFingerprint(canonical.path, size, canonical.lastModified(), open), size, open)
@@ -444,7 +444,7 @@ class MediaStorage(private val context: Context) {
         val canonical = containedFile(target.root, target.file) ?: error("Image not found")
         require(canonical.path == target.file.path && canonical.isFile) { "Image not found" }
         val size = canonical.length()
-        require(size <= BoundedAssetInputStream.MAX_READER_ASSET_BYTES) { "Image exceeds 25 MB" }
+        require(size <= MAX_READER_ASSET_BYTES) { "Image exceeds 25 MB" }
         val mime = imageMime(canonical.name, null)
         val open = { canonical.inputStream() }
         val fingerprint = readerAssetFingerprint(canonical.path, size, canonical.lastModified(), open)

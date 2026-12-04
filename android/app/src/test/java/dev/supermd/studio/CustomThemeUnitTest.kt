@@ -200,7 +200,6 @@ class CustomThemeUnitTest {
         val store = ViewModelStore().also(viewModels::add)
         val key = "custom-theme-${System.nanoTime()}".also(workspaceKeys::add)
         val model = StudioViewModel(app, key)
-        model.readerFlushRequester = { true }
         model.themeValidator = { raw -> JSONObject().put("theme", JSONObject(raw)).toString() }
         model.bundledThemeReader = { preset ->
             JSONObject()

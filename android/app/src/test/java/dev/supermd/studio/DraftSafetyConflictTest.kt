@@ -294,7 +294,6 @@ class DraftSafetyConflictTest {
 
     @Test
     fun closeAfterReaderBarrierEmptyTabDiscardClearsConflictPendingAndAutosaveState() = withWorkspace { _, temp, model ->
-        model.readerFlushRequester = { true }
         val smdFile = File(temp, "LockHolder.smd")
         smdFile.outputStream().use { out ->
             model.media.writeFmd(out, "# Lock holder\n", JSONObject().put("assets/fig.png", pngOne))
@@ -388,8 +387,6 @@ class DraftSafetyConflictTest {
             assertEquals("Derived Draft.smd", model.state.value.active.name)
             assertEquals(draftId, model.lastOutlineNoteId)
 
-            // Pre-supermdLoad handoff (#130): readerFlushStatusRequester reports WRONG_ACTIVE_NOTE while native state is authoritative.
-            model.readerFlushStatusRequester = { ReaderFlushStatus.WRONG_ACTIVE_NOTE }
             var requestedSaveAsName: String? = null
             model.requestSaveAs = { note ->
                 requestedSaveAsName = note.name
@@ -409,23 +406,13 @@ class DraftSafetyConflictTest {
                 File(app.filesDir, "portable-assets/${savedPortable.directory}").deleteRecursively()
             }
 
-            // Make backgroundId inactive, then saveManual(noteId = backgroundId) across WRONG_ACTIVE_NOTE handoff.
+            // Make backgroundId inactive, then saveManual(noteId = backgroundId).
             model.newNote()
             waitUntil { model.state.value.active.id != backgroundId }
             model.saveManual(noteId = backgroundId)
             waitUntil { model.state.value.active.id == backgroundId && !model.state.value.active.dirty && !model.state.value.busy }
             assertEquals("v2\n", backgroundMd.readText(Charsets.UTF_8))
 
-            // Failed reader barrier aborts save-on-close cleanly and clears closeAfterSaveNoteId.
-            model.edit(backgroundId, "v3\n")
-            model.requestClose(backgroundId)
-            waitUntil { model.state.value.pendingCloseNoteId == backgroundId }
-            val closeAfterSaveField = StudioViewModel::class.java.getDeclaredField("closeAfterSaveNoteId").apply { isAccessible = true }
-            model.readerFlushStatusRequester = { ReaderFlushStatus.FAILED }
-            model.resolveCloseConfirmation("save")
-            waitUntil { closeAfterSaveField.get(model) == null && model.state.value.pendingCloseNoteId == null }
-            assertTrue(model.state.value.tabs.any { it.id == backgroundId })
-            assertEquals("v2\n", backgroundMd.readText(Charsets.UTF_8))
         } finally {
             draftAssetDir = draftAssetDir ?: model.state.value.tabs.find { it.id == draftId }?.assetDirectory
             draftAssetDir?.let { File(app.filesDir, "portable-assets/$it").deleteRecursively() }

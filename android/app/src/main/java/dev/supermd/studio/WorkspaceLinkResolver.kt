@@ -24,29 +24,15 @@ data class WorkspaceFolderPrompt(
 )
 
 internal enum class ReaderUrlDecision {
-    ALLOW_READER,
     BLOCK_INTERNAL,
     OPEN_EXTERNAL,
 }
 
-/**
- * Classifies main-frame and subresource URL navigations inside the Android reader WebView.
- * Allows only the bundled offline reader entrypoint on the main frame and its opaque-origin
- * Mermaid sandbox subframe, and never opens `appassets.androidplatform.net` URLs externally.
- */
+/** Where a tapped note link may go: web and mail links open outside the app; nothing else leaves it. */
 internal fun classifyReaderNavigationUrl(url: Uri?, isForMainFrame: Boolean): ReaderUrlDecision {
-    if (url == null) return ReaderUrlDecision.BLOCK_INTERNAL
-    if (!shouldOverrideReaderNavigation(url, isForMainFrame)) {
-        return ReaderUrlDecision.ALLOW_READER
-    }
-    if (url.host.equals("appassets.androidplatform.net", ignoreCase = true)) {
-        return ReaderUrlDecision.BLOCK_INTERNAL
-    }
-    val scheme = url.scheme?.lowercase()
-    if (isForMainFrame && scheme in setOf("https", "http", "mailto")) {
-        return ReaderUrlDecision.OPEN_EXTERNAL
-    }
-    return ReaderUrlDecision.BLOCK_INTERNAL
+    val scheme = url?.scheme?.lowercase() ?: return ReaderUrlDecision.BLOCK_INTERNAL
+    if (url.host.equals("appassets.androidplatform.net", ignoreCase = true)) return ReaderUrlDecision.BLOCK_INTERNAL
+    return if (isForMainFrame && scheme in setOf("https", "http", "mailto")) ReaderUrlDecision.OPEN_EXTERNAL else ReaderUrlDecision.BLOCK_INTERNAL
 }
 
 internal class WorkspaceLinkException(message: String) : IllegalArgumentException(message)
@@ -571,4 +557,11 @@ internal class WorkspaceLinkCache(
         const val MAX_SCAN_DEPTH = 16
         const val CACHE_TTL_MILLIS = 5_000L
     }
+}
+
+internal fun launchExternalReaderUri(context: android.content.Context, uri: Uri) {
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+        if (context !is android.app.Activity) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
 }

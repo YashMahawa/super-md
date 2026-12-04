@@ -432,7 +432,6 @@ class ExternalDocumentEntryPointTest {
         val store = ViewModelStore().also(viewModels::add)
         val key = "entry-guard-${System.nanoTime()}".also(workspaceKeys::add)
         val model = StudioViewModel(app, key)
-        model.readerFlushRequester = { true }
         if (attachOpenHandler) {
             attachModelOpenHandler(model)
         }

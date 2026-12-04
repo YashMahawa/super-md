@@ -218,7 +218,6 @@ class WorkspaceLinkResolverTest {
         val store = ViewModelStore().also(viewModels::add)
         val key = "workspace-link-${System.nanoTime()}".also(workspaceKeys::add)
         val model = StudioViewModel(app, key)
-        model.readerFlushRequester = { true }
         store.put("model", model)
         return model
     }

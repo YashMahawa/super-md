@@ -26,7 +26,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -84,32 +83,20 @@ class FolderSearchControllerTest {
     }
 
     @Test
-    fun lifecycleFlushesReaderClearsEmptyQuerySeedsNonceAndCancelsOnClear() {
-        val flushedIds = CopyOnWriteArrayList<String>()
-        val model = newModel { activeId, vm ->
-            flushedIds.add(activeId)
-            vm.readerEdit(activeId, "# Live Note\n\nFlushedSearchNeedle appears here.\n")
-            true
-        }
+    fun lifecycleSeesEditsClearsEmptyQuerySeedsNonceAndCancelsOnClear() {
+        val model = newModel()
         val activeId = model.state.value.active.id
+        // Editors hand edits over synchronously, so a search sees them at once.
+        model.readerEdit(activeId, "# Live Note\n\nFlushedSearchNeedle appears here.\n")
 
         model.openFolderSearch("FlushedSearchNeedle")
         await { !model.folderSearch.value.scanning && model.folderSearch.value.matches.size == 1 }
         assertTrue(model.folderSearch.value.visible)
-        assertEquals(listOf(activeId), flushedIds.toList())
         assertEquals(3, model.folderSearch.value.matches.single().line)
 
-        // Verify readerFlushStatusRequester (#130) also flushes live edits before scanning without readerFlushRequester.
-        val statusFlushedIds = CopyOnWriteArrayList<String>()
-        model.readerFlushRequester = null
-        model.readerFlushStatusRequester = { id ->
-            statusFlushedIds.add(id)
-            model.readerEdit(id, "# Live Note\n\nStatusFlushNeedle on line three.\n")
-            ReaderFlushStatus.ACKNOWLEDGED
-        }
+        model.readerEdit(activeId, "# Live Note\n\nStatusFlushNeedle on line three.\n")
         model.openFolderSearch("StatusFlushNeedle")
         await { !model.folderSearch.value.scanning && model.folderSearch.value.matches.size == 1 }
-        assertEquals(listOf(activeId), statusFlushedIds.toList())
         assertEquals("StatusFlushNeedle on line three.", model.folderSearch.value.matches.single().snippet)
 
         model.updateFolderSearch(query = "", caseSensitive = true, includeDiagrams = true)
@@ -160,29 +147,10 @@ class FolderSearchControllerTest {
         assertNull(unindexedSeed.sourceEnd)
         assertNull(unindexedSeed.matchText)
         model.consumeSeededFind(unindexedSeed.nonce)
-
-        val flushEntered = AtomicBoolean(false)
-        val jobCancelled = AtomicBoolean(false)
-        val gate = CompletableDeferred<Boolean>()
-        val inFlightStore = ViewModelStore().also(stores::add)
-        val inFlightModel = newModel(inFlightStore) { _, _ ->
-            flushEntered.set(true)
-            try {
-                gate.await()
-            } catch (cancelled: CancellationException) {
-                jobCancelled.set(true)
-                throw cancelled
-            }
-        }
-        inFlightModel.openFolderSearch("PendingCancelQuery")
-        await { flushEntered.get() && inFlightModel.folderSearch.value.scanning }
-        inFlightStore.clear()
-        await { jobCancelled.get() }
-        assertTrue(jobCancelled.get())
     }
 
     @Test
-    fun cancellationDuringFlushOrActiveFolderScanAbortsWorkAndDropsStaleResults() {
+    fun cancellationDuringActiveFolderScanAbortsWorkAndDropsStaleResults() {
         val rootDir = newTempDir("search-cancel")
         File(rootDir, "01-blocked.md").writeText("# One\nCancelScanNeedle\n")
         File(rootDir, "02-later.md").writeText("# Two\nCancelScanNeedle and ReplacementNeedle\n")
@@ -192,35 +160,10 @@ class FolderSearchControllerTest {
         val treeUri = DocumentsContract.buildTreeDocumentUri(authority, "root")
         grantTreeReadWrite(treeUri)
 
-        val flushGate = CompletableDeferred<Boolean>()
-        val flushEntered = AtomicBoolean(false)
-        val flushCancelled = AtomicBoolean(false)
-        val model = newModel { _, _ ->
-            if (!flushEntered.getAndSet(true)) {
-                try {
-                    flushGate.await()
-                } catch (cancelled: CancellationException) {
-                    flushCancelled.set(true)
-                    throw cancelled
-                }
-            } else {
-                true
-            }
-        }
+        val model = newModel()
         model.setFolder(treeUri)
         await { model.state.value.folder == treeUri.toString() && model.state.value.files.size == 2 }
         provider.readOpenCounts.clear()
-
-        // Cancelling while openFolderSearch awaits active-reader flush must propagate CancellationException
-        // and never begin scanning folder files on IO.
-        model.openFolderSearch("CancelScanNeedle")
-        await { flushEntered.get() && model.folderSearch.value.scanning }
-        model.cancelWorkspaceSearch()
-        await { flushCancelled.get() }
-        assertFalse(model.folderSearch.value.visible)
-        assertFalse(model.folderSearch.value.scanning)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60))
-        assertEquals(0, provider.totalReadOpens())
 
         // Cancelling mid-scan (or superseding via updateFolderSearch) must not commit stale batches,
         // and a replacement query must publish only its own matches.
@@ -296,7 +239,7 @@ class FolderSearchControllerTest {
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
         )
 
-        val model = newModel { _, _ -> true }
+        val model = newModel()
         model.setFolder(treeUri)
         await { model.state.value.folder == treeUri.toString() && model.state.value.files.size == 4 }
 
@@ -421,7 +364,7 @@ class FolderSearchControllerTest {
                 Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
         )
 
-        val model = newModel { _, _ -> true }
+        val model = newModel()
         model.setFolder(treeUri)
         await { model.state.value.folder == treeUri.toString() && model.state.value.files.size == 2 }
 
@@ -489,11 +432,7 @@ class FolderSearchControllerTest {
         val unicodeTreeUri = DocumentsContract.buildTreeDocumentUri(unicodeAuthority, "root")
         grantTreeReadWrite(unicodeTreeUri)
 
-        val barrierFlushedIds = CopyOnWriteArrayList<String>()
-        val model = newModel { activeId, _ ->
-            barrierFlushedIds.add(activeId)
-            true
-        }
+        val model = newModel()
         model.setFolder(unicodeTreeUri)
         await { model.state.value.folder == unicodeTreeUri.toString() && model.state.value.files.size == 1 }
 
@@ -538,9 +477,8 @@ class FolderSearchControllerTest {
         val unicodeTabId = model.state.value.active.id
         model.edit(unicodeTabId, "# Shortened after search\nOnly one AuroraSignal remains.\n")
         assertTrue(fourthOccurrence.sourceEnd > model.state.value.active.content.length)
-        barrierFlushedIds.clear()
         model.openSearchMatch(fourthOccurrence)
-        await { barrierFlushedIds.contains(unicodeTabId) }
+        await { model.seededFind.value != null }
         val staleRangeSeed = model.seededFind.value!!
         assertEquals(fourthOccurrence.sourceStart, staleRangeSeed.sourceStart)
         assertEquals(fourthOccurrence.sourceEnd, staleRangeSeed.sourceEnd)
@@ -619,15 +557,9 @@ class FolderSearchControllerTest {
     private fun newTempDir(prefix: String): File =
         Files.createTempDirectory(prefix).toFile().also(tempDirs::add)
 
-    private fun newModel(
-        store: ViewModelStore = ViewModelStore().also(stores::add),
-        flush: suspend (String, StudioViewModel) -> Boolean,
-    ): StudioViewModel {
+    private fun newModel(store: ViewModelStore = ViewModelStore().also(stores::add)): StudioViewModel {
         val key = "folder-search-ctrl-${UUID.randomUUID()}".also(keys::add)
-        return StudioViewModel(app, key).also { vm ->
-            vm.readerFlushRequester = { id -> flush(id, vm) }
-            store.put("vm-$key", vm)
-        }
+        return StudioViewModel(app, key).also { vm -> store.put("vm-$key", vm) }
     }
 
     private fun awaitLatch(latch: CountDownLatch) {

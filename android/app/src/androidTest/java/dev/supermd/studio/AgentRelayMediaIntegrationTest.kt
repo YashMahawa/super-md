@@ -58,17 +58,6 @@ class AgentRelayMediaIntegrationTest {
                 }
                 handler.get() != null
             }
-            val readerReady = AtomicReference<String?>(null)
-            val evaluating = java.util.concurrent.atomic.AtomicBoolean(false)
-            waitUntil(20_000) {
-                if (readerReady.get() == "true") return@waitUntil true
-                if (evaluating.compareAndSet(false, true)) scenario.onActivity { owner ->
-                    findWebView(owner.window.decorView)?.evaluateJavascript(
-                        "!!window.supermdAgentRequest && document.readyState === 'complete'",
-                    ) { ready -> readerReady.set(ready); evaluating.set(false) } ?: run { evaluating.set(false) }
-                }
-                readerReady.get() == "true"
-            }
             val note = model!!.state.value.active
             note.assetDirectory?.let(assetDirectories::add)
             assertTrue(note.portable)
@@ -181,12 +170,6 @@ class AgentRelayMediaIntegrationTest {
             Thread.sleep(20)
         }
         assertTrue("Condition timed out", condition())
-    }
-
-    private fun findWebView(view: android.view.View): android.webkit.WebView? = when (view) {
-        is android.webkit.WebView -> view
-        is android.view.ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findWebView(view.getChildAt(it)) }
-        else -> null
     }
 
     private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")

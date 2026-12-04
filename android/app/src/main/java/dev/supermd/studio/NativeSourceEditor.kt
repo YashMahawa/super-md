@@ -53,6 +53,21 @@ internal open class NativeSourceEditor(
         if (!TextUtils.equals(text, content)) bindText(content)
     }
 
+    /** Replaces the selection with [markdown] as the person's own edit. */
+    fun insertAtCaret(markdown: String) {
+        val editable = text ?: return
+        val start = maxOf(0, minOf(selectionStart, selectionEnd))
+        val end = maxOf(selectionStart, selectionEnd).coerceIn(start, editable.length)
+        val before = if (start > 0 && editable[start - 1] != '\n') "\n\n" else ""
+        editable.replace(start, end, before + markdown + "\n")
+    }
+
+    /** The characters (UTF-16) laid out on screen, or null before layout. */
+    fun visibleRange(): IntRange? {
+        val layout = layout ?: return null
+        return layout.getLineStart(layout.getLineForVertical(scrollY)) until layout.getLineEnd(layout.getLineForVertical(scrollY + height))
+    }
+
     /** Called after the person changes the text (not after [bindText]). */
     protected open fun onTextEdited() = Unit
 

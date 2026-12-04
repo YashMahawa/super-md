@@ -1,16 +1,10 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package dev.supermd.studio
 
-import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
-import android.view.View
 import android.view.WindowManager
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.view.inputmethod.InputMethodManager
-import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
@@ -83,53 +77,23 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.window.layout.FoldingFeature
-import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
-import kotlinx.coroutines.suspendCancellableCoroutine
 
-internal fun shouldShowNativeBusyOverlay(busy: Boolean, readerReady: Boolean, readerOwnsProgress: Boolean): Boolean =
-    !readerOwnsProgress && (busy || !readerReady)
 
 internal fun isSystemMotionEnabled(context: android.content.Context): Boolean =
     android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
-private suspend fun View.awaitWindowFocus() {
-    if (hasWindowFocus()) return
-    suspendCancellableCoroutine<Unit> { continuation ->
-        val observer = viewTreeObserver
-        val completed = AtomicBoolean(false)
-        lateinit var listener: android.view.ViewTreeObserver.OnWindowFocusChangeListener
-        fun removeListener() { if (observer.isAlive) observer.removeOnWindowFocusChangeListener(listener) }
-        fun resumeIfFocused() {
-            if (hasWindowFocus() && completed.compareAndSet(false, true)) {
-                removeListener()
-                continuation.resume(Unit)
-            }
-        }
-        listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-            if (hasFocus) resumeIfFocused()
-        }
-        observer.addOnWindowFocusChangeListener(listener)
-        continuation.invokeOnCancellation { removeListener() }
-        resumeIfFocused()
-    }
-}
-
 class MainActivity : ComponentActivity() {
-    var dismissDocument: (() -> Unit)? = null
-    var saveReaderPosition: (() -> Unit)? = null
     var openReaderFind: ((Boolean) -> Unit)? = null
     var stepReaderFind: ((Int) -> Unit)? = null
     var formatDocument: ((String) -> Unit)? = null
@@ -223,7 +187,7 @@ class MainActivity : ComponentActivity() {
         model.retainDocumentAccess(uri)
         model.requestOpen(uri, relative)
     }
-    override fun onStop() { saveReaderPosition?.invoke(); model.flush(); agentController.onStop(); super.onStop() }
+    override fun onStop() { model.flush(); agentController.onStop(); super.onStop() }
     override fun onResume() { super.onResume(); model.refreshMetadata(); model.refreshExternal(); model.reloadCustomTheme(); refreshAgentRelay() }
     internal fun agentConfigForThisWindow(): AgentAccessConfig? = agentController.agentConfigForThisWindow()
     internal fun localAgentTabId(value: String): String? = agentController.localAgentTabId(value)
@@ -236,13 +200,10 @@ class MainActivity : ComponentActivity() {
     internal suspend fun completeAgentExport(jobId: String, uri: android.net.Uri, fallbackName: String, format: String) = agentController.completeAgentExport(jobId, uri, fallbackName, format)
     internal suspend fun readAgentExportChunk(jobId: String, offset: Long, limit: Int): JSONObject = agentController.readAgentExportChunk(jobId, offset, limit)
     internal fun revokeAgentAccess(completion: (serverRevoked: Boolean) -> Unit) = agentController.revokeAgentAccess(completion)
-    internal fun deliverAgentReply(requestId: String, result: Any?, error: String?) = agentController.deliverAgentReply(requestId, result, error)
-    internal fun captureAgentReply(requestId: String, callback: (Any?, String?) -> Unit) = agentController.captureAgentReply(requestId, callback)
-    internal fun dispatchAgentRequest(web: WebView, request: JSONObject, reply: (Any?, String?) -> Unit) = agentController.dispatchAgentRequest(web, request, reply)
-    internal fun dispatchAgentCompute(web: WebView, request: JSONObject, reply: (Any?, String?) -> Unit) = agentController.dispatchAgentCompute(web, request, reply)
     internal fun agentRevision(value: String): String = agentController.agentRevision(value)
     internal fun agentSourceLength(value: String): Int = agentController.agentSourceLength(value)
-    internal suspend fun captureAgentViewport(reader: WebView, requestedWidth: Int, imageFormat: String = "png"): JSONObject = agentController.captureAgentViewport(reader, requestedWidth, imageFormat, model)
+    internal suspend fun nativeAgent(request: JSONObject, content: String): JSONObject = agentController.nativeAgent(request, content)
+    internal suspend fun captureAgentViewport(source: android.graphics.Rect, context: JSONObject, requestedWidth: Int, imageFormat: String = "png"): JSONObject = agentController.captureAgentViewport(source, context, requestedWidth, imageFormat, model)
     internal fun refreshAgentRelay() = agentController.refreshAgentRelay(agentRelayState, { agentUiHandler }, { agentBridgeHandler })
     fun handleShortcut(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
@@ -272,7 +233,7 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
                 if (model.state.value.fullscreen || model.state.value.readerOverlay) {
-                    dismissDocument?.invoke() ?: model.fullscreen(false)
+                    model.fullscreen(false)
                     return true
                 }
             }
@@ -500,36 +461,27 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     }
     var exporting by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
-    var readerPdfOwnsProgress by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var findRequest by remember { mutableIntStateOf(0) }
-    var findReplace by remember { mutableStateOf(false) }
     var renaming by rememberSaveable {mutableStateOf(false)}
     var pendingRenameKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingRenameInput by rememberSaveable { mutableStateOf<String?>(null) }
     var contentsShown by remember {mutableStateOf(false)}
     var readingChromeVisible by remember {mutableStateOf(true)}
-    LaunchedEffect(state.busy) { if (!state.busy) readerPdfOwnsProgress = false }
     LaunchedEffect(state.active.id, state.mode, settings) { if (!state.fullscreen) readingChromeVisible = true }
     LaunchedEffect(state.fullscreen) { if (state.fullscreen) readingChromeVisible = false }
-    // A delayed single tap allows Live's double tap to enter editing without
-    // hiding chrome or resizing the viewport in the middle of that action.
-    val chromeTapJob=remember {arrayOfNulls<kotlinx.coroutines.Job>(1)}
-    DisposableEffect(Unit){onDispose{chromeTapJob[0]?.cancel()}}
-    var web by remember { mutableStateOf<WebView?>(null) }
     var chromeHeight by remember { mutableIntStateOf(0) }
-    val readerNote = remember { arrayOfNulls<String>(1) }
     // Every mode is native: Read is Compose over the shared Rust model, Live
     // and Source are Android text editors styled by the same model.
-    val hasNote = state.active.id.isNotEmpty()
+    // The model always keeps one tab; a lone blank, never-saved one is a
+    // placeholder, shown as the empty state until the user starts writing in it.
+    var revealedBlank by rememberSaveable { mutableStateOf<String?>(null) }
+    val placeholder = state.tabs.singleOrNull()?.takeIf { it.uri == null && !it.portable && it.content.isEmpty() && it.id != revealedBlank }
+    val hasNote = state.active.id.isNotEmpty() && placeholder == null
     val nativeRead = hasNote && state.mode == "reader"
     val nativeSource = hasNote && state.mode == "editor"
     val nativeLive = hasNote && (state.mode == "live" || state.mode == "split")
     val nativeEditor = nativeSource || nativeLive
     val nativeSurface = nativeRead || nativeEditor
-    val nativePdfReady = nativeRead || (nativeSource && remember(state.active.content) {
-        canOpenNativeAndroidRead(state.active)
-    })
     var sourceEditor by remember { mutableStateOf<NativeSourceEditor?>(null) }
     // Undo history per open note, shared by Live and Source.
     val histories = remember { HashMap<String, EditHistory>() }
@@ -554,66 +506,12 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var nativeSearchDirection by remember(state.active.id) { mutableIntStateOf(1) }
     var nativeHeadingIndex by remember(state.active.id) { mutableStateOf<Int?>(null) }
     var nativeAnchor by remember(state.active.id) { mutableStateOf<String?>(null) }
-    // WebView timer controls are process-wide. Track every reader so a stopped
-    // activity cannot pause another window that is still visible.
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, web) {
-        val currentWeb = web
-        if (currentWeb == null) {
-            // No reader exists during initial composition or renderer recovery;
-            // registering that gap would create an owner with no view through
-            // which to apply WebView's process-wide timer call.
-            onDispose { }
-        } else {
-            val owner = Any()
-            fun applyGlobalAction(action: ReaderTimerOwners.GlobalAction) {
-                when (action) {
-                    ReaderTimerOwners.GlobalAction.PAUSE -> currentWeb.pauseTimers()
-                    ReaderTimerOwners.GlobalAction.RESUME -> currentWeb.resumeTimers()
-                    ReaderTimerOwners.GlobalAction.NONE -> Unit
-                }
-            }
-            val started = lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-            // A view can be recreated while its Activity is already STOPPED;
-            // explicitly pause that view even when another reader keeps the
-            // process-wide timers running.
-            if (started) currentWeb.onResume() else currentWeb.onPause()
-            applyGlobalAction(ReaderTimerOwners.process.acquire(owner, started))
-            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                when (event) {
-                    androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
-                        currentWeb.onPause()
-                        applyGlobalAction(ReaderTimerOwners.process.setStarted(owner, false))
-                    }
-                    androidx.lifecycle.Lifecycle.Event.ON_START -> {
-                        applyGlobalAction(ReaderTimerOwners.process.setStarted(owner, true))
-                        currentWeb.onResume()
-                    }
-                    else -> Unit
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                applyGlobalAction(ReaderTimerOwners.process.release(owner))
-            }
-        }
-    }
-    DisposableEffect(activity, web, nativeRead, nativeSource) {
-        model.assetAccessRestored = { document, source ->
-            web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('supermd-asset-access-restored',{detail:{documentPath:${JSONObject.quote(document)},source:${JSONObject.quote(source)}}}))", null)
-        }
-        activity.dismissDocument = { web?.evaluateJavascript("window.supermdDismiss?.() || false") { dismissed -> if (dismissed != "true") model.fullscreen(false) } ?: model.fullscreen(false) }
-        activity.saveReaderPosition={web?.evaluateJavascript("window.supermdSavePosition?.()",null)}
+    DisposableEffect(activity, nativeRead, nativeEditor) {
         activity.openReaderFind = { replace ->
             menu = false
             if (nativeSurface) {
                 nativeReplaceOpen = replace && nativeEditor
                 nativeFindOpen = true
-            }
-            else {
-                findReplace = replace
-                findRequest++
             }
         }
         activity.stepReaderFind = { direction ->
@@ -623,86 +521,28 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             } else if (nativeRead) {
                 nativeSearchDirection = if (direction < 0) -1 else 1
                 nativeSearchRequest++
-            } else web?.let { reader ->
-                reader.requestFocus(View.FOCUS_DOWN)
-                reader.evaluateJavascript("window.supermdFindStep?.(${if (direction < 0) -1 else 1}); true", null)
             }
         }
-        onDispose { activity.dismissDocument = null;activity.saveReaderPosition=null;activity.openReaderFind=null;activity.stepReaderFind=null;model.assetAccessRestored=null }
+        onDispose { activity.openReaderFind = null; activity.stepReaderFind = null }
     }
-    LaunchedEffect(findRequest, menu, web) {
-        if (findRequest == 0 || menu) return@LaunchedEffect
-        val requested = findRequest
-        val replace = findReplace
-        // Wait for the popup window to release native focus before asking the
-        // WebView for focus. This follows the actual dismissal instead of
-        // estimating its transition duration.
-        val reader = web ?: return@LaunchedEffect
-        reader.awaitWindowFocus()
-        if (menu || requested != findRequest || reader !== web) return@LaunchedEffect
-        findRequest = 0
-        findReplace = false
-        reader.requestFocus(View.FOCUS_DOWN)
-        reader.evaluateJavascript("window.supermdFind?.(${if (replace) "true" else ""}); true") {
-            reader.post {
-                reader.requestFocus(View.FOCUS_DOWN)
-                val hasHardwareKeyboard = activity.resources.configuration.keyboard != android.content.res.Configuration.KEYBOARD_NOKEYS
-                val showImeWithHardware = android.provider.Settings.Secure.getInt(activity.contentResolver, "show_ime_with_hard_keyboard", 0) == 1
-                val inputMethod = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                if (!hasHardwareKeyboard || showImeWithHardware) {
-                    inputMethod?.showSoftInput(reader, InputMethodManager.SHOW_IMPLICIT)
-                } else {
-                    // WebView.focus() can itself open the software keyboard
-                    // after an input receives focus. Honor the hardware-keyboard
-                    // preference even when DOM focus was restored natively.
-                    inputMethod?.hideSoftInputFromWindow(reader.windowToken, 0)
-                }
-            }
+    DisposableEffect(activity, model) {
+        val handler = OpenIntentDispatcher.Handler<OpenDocumentTarget> { target, relative ->
+            model.openDocument(
+                target.uri,
+                relative,
+                externalIntentFlags = target.externalIntentFlags,
+                externalCaller = target.externalCaller,
+            )
         }
-    }
-    var readerReady by remember { mutableStateOf(false) }
-    var readerGeneration by remember { mutableIntStateOf(0) }
-    DisposableEffect(model, readerReady, readerGeneration, web, nativeSurface, state.active.id) {
-        val nativeNoteId = state.active.id.takeIf { nativeSurface }
-        if (nativeNoteId != null) model.clearReaderEditProtocol(nativeNoteId)
-        model.readerFlushRequester = { noteId ->
-            val current = web
-            if (noteId == nativeNoteId) true
-            else if (!readerReady || current == null) model.readerStateIsNativeAuthoritative(noteId)
-            else (current.getTag(R.id.reader_bridge_tag) as? ReaderBridge)?.requestFlush(noteId) ?: false
-        }
-        model.readerFlushStatusRequester = { noteId ->
-            val current = web
-            if (noteId == nativeNoteId) ReaderFlushStatus.ACKNOWLEDGED
-            else if (!readerReady || current == null) {
-                if (model.readerStateIsNativeAuthoritative(noteId)) ReaderFlushStatus.ACKNOWLEDGED
-                else ReaderFlushStatus.FAILED
-            } else {
-                (current.getTag(R.id.reader_bridge_tag) as? ReaderBridge)?.requestFlushStatus(noteId)
-                    ?: ReaderFlushStatus.FAILED
-            }
-        }
-        onDispose {
-            model.readerFlushRequester = null
-            model.readerFlushStatusRequester = null
-        }
-    }
-    DisposableEffect(activity, model, readerReady, nativeSurface) {
-        val handler = if (readerReady || nativeSurface) {
-            OpenIntentDispatcher.Handler<OpenDocumentTarget> { target, relative ->
-                model.openDocument(
-                    target.uri,
-                    relative,
-                    externalIntentFlags = target.externalIntentFlags,
-                    externalCaller = target.externalCaller,
-                )
-            }
-        } else null
         model.attachReaderOpenHandler(handler)
-        onDispose { if (handler != null) model.detachReaderOpenHandler(handler) }
+        onDispose { model.detachReaderOpenHandler(handler) }
     }
-    DisposableEffect(activity, model, readerReady, web, state.tabs, state.activeId) {
-        val bridge: ((JSONObject, (Any?, String?) -> Unit) -> Unit)? = if (!readerReady || web == null) null else bridge@{ incoming, reply ->
+    // The window region the reading pane covers, for agent viewport captures.
+    val agentPane = remember { android.graphics.Rect() }
+    // Read mode's visible span as fractions of the note, for agent context.
+    val readSpan = remember { floatArrayOf(0f, 0f) }
+    DisposableEffect(activity, model) {
+        val bridge: (JSONObject, (Any?, String?) -> Unit) -> Unit = bridge@{ incoming, reply ->
             val request = JSONObject(incoming.toString())
             val globallyQualified = request.optString("tabId")
             val rawTabId = if (globallyQualified.isNotBlank()) activity.localAgentTabId(globallyQualified) else null
@@ -722,65 +562,52 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         .put("sourceLength", activity.agentSourceLength(current.content)).toString())
                 } else reply(result, error)
             }
-            fun withSelectedTab(snapshotSafeWhenInactive: Boolean = false, action: suspend () -> Unit) {
-                val target = request.optString("tabId").takeIf { it.isNotBlank() }
-                if (target == null) { scope.launch { action() }; return }
-                val snapshot = model.state.value.tabs.firstOrNull { it.id == target }
-                if (snapshot == null) { reply(null, "The requested tab is not open on this device"); return }
-                val suppliedRevision = request.optString("expectedRevision").takeIf { it.isNotBlank() }
-                if (suppliedRevision != null && !activity.agentRevision(snapshot.content).equals(suppliedRevision, ignoreCase = true)) {
-                    sendAgentReply(target, null, "Revision conflict: the note changed; read it again before editing")
-                    return
+            fun JSONObject.with(other: JSONObject) = apply { other.keys().forEach { put(it, other.get(it)) } }
+            /**
+             * Runs [action] on an open tab's current text, natively and off
+             * the main thread, after checking any supplied revision. Every
+             * tab works; [visible] actions need it on screen.
+             */
+            fun withTab(visible: Boolean = false, action: suspend (note: Note, base: JSONObject) -> Any?) {
+                val target = request.optString("tabId").ifBlank { model.state.value.activeId }
+                val note = model.state.value.tabs.firstOrNull { it.id == target }
+                if (note == null) { reply(null, "The requested tab is not open on this device"); return }
+                if (visible && model.state.value.activeId != target) { reply(null, "This Android action requires the requested tab to be active"); return }
+                scope.launch {
+                    try {
+                        val revision = withContext(Dispatchers.Default) { activity.agentRevision(note.content) }
+                        val supplied = request.optString("expectedRevision")
+                        if (supplied.isNotEmpty() && supplied != revision) sendAgentReply(target, null, "Revision conflict: the note changed; read it again before editing")
+                        else reply(action(note, JSONObject().put("tabId", canonicalTabId(note)).put("revision", revision)
+                            .put("sourceLength", activity.agentSourceLength(note.content))), null)
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        sendAgentReply(target, null, error.message ?: "The agent request failed")
+                    }
                 }
-                if (model.state.value.activeId != target && snapshotSafeWhenInactive) {
-                    if (request.optString("action") !in setOf("read_tab", "search_tab", "outline_tab", "list_diagrams", "get_diagram", "patch_tab")) {
-                        reply(null, "This Android action requires the requested tab to be active")
-                        return
-                    }
-                    val contentBytes = snapshot.content.toByteArray(Charsets.UTF_8)
-                    if (contentBytes.size > MAX_AGENT_SNAPSHOT_BYTES) { reply(null, "This document exceeds Android's 2 MiB inactive-tab snapshot limit; activate it and retry"); return }
-                    val compute = JSONObject().put("requestId", request.optString("requestId"))
-                        .put("action", request.optString("action")).put("tabId", target).put("content", snapshot.content)
-                    listOf("expectedRevision", "operations", "offset", "limit", "query", "context", "heading", "view", "diagramId", "caseSensitive", "wholeWord", "regex", "excludeDiagrams")
-                        .forEach { key -> if (request.has(key)) compute.put(key, request.get(key)) }
-                    if (request.has("expectedRevision")) compute.put("expectedRevision", request.getString("expectedRevision").lowercase())
-                    activity.dispatchAgentCompute(web!!, compute) { raw, error ->
-                        if (error != null) { reply(null, error); return@dispatchAgentCompute }
-                        val result = raw as? JSONObject
-                        if (result == null) { reply(null, "Android could not read the computed document result"); return@dispatchAgentCompute }
-                        val snapshotRevision = activity.agentRevision(snapshot.content)
-                        val actionName = request.optString("action")
-                        if (result.optString("tabId") != target) {
-                            reply(null, "The document result did not match the captured Android note snapshot")
-                            return@dispatchAgentCompute
-                        }
-                        if (request.optString("action") == "patch_tab") {
-                            val patchedContent = result.optString("patchedContent", "")
-                            if (!result.optString("baseRevision").equals(snapshotRevision, ignoreCase = true) ||
-                                result.optInt("baseSourceLength", -1) != activity.agentSourceLength(snapshot.content) ||
-                                result.optInt("sourceLength", -1) != activity.agentSourceLength(patchedContent) ||
-                                !request.optString("expectedRevision").equals(snapshotRevision, ignoreCase = true)) {
-                            sendAgentReply(target, null, "Revision conflict: the note changed; read it again before editing")
-                                return@dispatchAgentCompute
-                            }
-                            scope.launch {
-                                runCatching {
-                                    model.commitAgentSnapshotPatch(target, snapshotRevision, patchedContent, result.optString("revision"))
-                                }.onFailure { sendAgentReply(target, null, it.message ?: "Could not save the inactive-tab patch") }
-                                    .onSuccess { result.remove("patchedContent"); result.put("tabId", canonicalTabId(snapshot)); reply(result, null) }
-                            }
-                        } else {
-                            if (!result.optString("revision").equals(snapshotRevision, ignoreCase = true) || result.optInt("sourceLength", -1) != activity.agentSourceLength(snapshot.content)) {
-                                reply(null, "The document revision changed while Android was reading it; retry")
-                            } else {
-                                result.put("tabId", canonicalTabId(snapshot))
-                                reply(result, null)
-                            }
-                        }
-                    }
-                } else if (model.state.value.activeId != target) {
-                    reply(null, "The requested tab is inactive. Activate it in Super MD before using this Android reader action.")
-                } else scope.launch { action() }
+            }
+            fun requireRevision() = require(request.optString("expectedRevision").isNotEmpty()) { "A current expectedRevision is required to edit a tab" }
+            /** What is on screen: the visible source span, selection and viewport. */
+            suspend fun context(note: Note, base: JSONObject): JSONObject {
+                val editor = sourceEditor
+                val text = note.content
+                val (from, to) = editor?.visibleRange()?.takeIf { editor.text?.length == text.length }
+                    ?.let { maxOf(0, it.first) to minOf(text.length, it.last + 1) }
+                    ?: (text.length * readSpan[0]).toInt() to (text.length * readSpan[1]).toInt().coerceAtLeast(minOf(text.length, 2000))
+                val safe = { index: Int -> index.coerceIn(0, text.length).let { if (it in 1 until text.length && Character.isLowSurrogate(text[it])) it - 1 else it } }
+                val query = JSONObject().put("action", "get_context").put("visibleStart", text.codePointCount(0, safe(from)))
+                    .put("visibleEnd", text.codePointCount(0, safe(maxOf(from, to))))
+                if (request.has("limit")) query.put("limit", request.get("limit"))
+                val selected = editor?.takeIf { it.hasSelection() }?.let { it.text?.subSequence(it.selectionStart, it.selectionEnd)?.toString() }.orEmpty()
+                val density = activity.resources.displayMetrics.density
+                val metrics = activity.resources.displayMetrics
+                return base.with(activity.nativeAgent(query, text)).put("mode", model.state.value.mode).put("zoom", model.state.value.zoom)
+                    .put("selection", JSONObject().put("text", selected.take(2000)))
+                    .put("viewport", JSONObject().put("x", agentPane.left / density).put("y", agentPane.top / density)
+                        .put("width", agentPane.width() / density).put("height", agentPane.height() / density)
+                        .put("viewportWidth", metrics.widthPixels / density).put("viewportHeight", metrics.heightPixels / density)
+                        .put("devicePixelRatio", density))
             }
             fun replySavedTab(target: String, nameOverride: String? = null, pathOverride: String? = null, savedAs: Boolean = false) {
                 val saved = model.state.value.tabs.firstOrNull { it.id == target }
@@ -789,16 +616,30 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     nameOverride = nameOverride, pathOverride = pathOverride, uriOverride = pathOverride,
                     active = saved.id == model.state.value.activeId, saved = !saved.dirty, savedAs = if (savedAs) true else null), null)
             }
-            fun withFlushedActiveTab(fallbackError: String, notifyAssetsChanged: (JSONObject) -> Boolean, mutation: suspend () -> JSONObject) = withSelectedTab {
-                val flush = JSONObject(request.toString()).put("action", "flush_current")
-                activity.dispatchAgentRequest(web!!, flush) { _, flushError ->
-                    if (flushError != null) reply(null, flushError)
-                    else scope.launch {
-                        runCatching { mutation() }
-                            .onSuccess { if (notifyAssetsChanged(it)) web?.evaluateJavascript("window.dispatchEvent(new Event('supermd-assets-changed'))", null); reply(it, null) }
-                            .onFailure { sendAgentReply(request.optString("tabId"), null, it.message ?: fallbackError) }
-                    }
+            // Other document actions are the tab actions under another name.
+            if (request.optString("action") == "document_action" &&
+                request.optString("documentAction") !in setOf("create", "activate", "save", "close", "open", "job_status", "export_chunk")) {
+                val action = when (request.optString("documentAction")) {
+                    "latexfix" -> if (request.optJSONObject("options")?.has("repairIndices") == true) "latex_apply" else "latex_review"
+                    "outline" -> "outline_tab"
+                    "export" -> "export_document"
+                    else -> request.optString("documentAction")
                 }
+                request.optJSONObject("options")?.let { options ->
+                    if (action == "latex_apply" && !request.has("repairIndices")) request.put("repairIndices", options.getJSONArray("repairIndices"))
+                    listOf("offset", "limit").forEach { field -> if (!request.has(field) && options.has(field)) request.put(field, options.get(field)) }
+                }
+                if (action == "export_document") {
+                    val options = request.optJSONObject("options")
+                    val requestedName = request.optString("filename").takeIf { it.isNotBlank() } ?: options?.optString("filename").orEmpty()
+                    val filename = requestedName.takeIf { it.isNotBlank() }?.let { it.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\u0000-\\u001f\\u007f]"), "").take(240) }
+                        ?.takeIf { it.isNotBlank() }
+                    request.put("format", request.optString("format").takeIf { it.isNotBlank() } ?: options?.optString("format", "pdf") ?: "pdf")
+                    if (filename != null) request.put("filename", filename)
+                    options?.remove("filename")
+                    options?.remove("format")
+                }
+                request.put("action", action)
             }
             when (request.optString("action")) {
                 "list_tabs" -> {
@@ -836,21 +677,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             model.select(target)
                             scope.launch {
                                 val selected = kotlinx.coroutines.withTimeoutOrNull(5_000) { model.state.first { it.activeId == target } }
-                                if (selected == null) reply(null, "Could not activate the requested open tab")
-                                else {
-                                    // ActiveId changes before the WebView's React tree has necessarily received
-                                    // supermdLoad for the new tab. Do not report activation complete until the
-                                    // live reader has acknowledged this exact native snapshot; otherwise an
-                                    // immediate close can safely fail its own flush while JS still holds the
-                                    // previous tab. The close barrier remains mandatory after this handshake.
-                                    val readerReady = model.awaitReaderSnapshot(target)
-                                    if (!readerReady) reply(null, "The requested tab is still loading in the reader; retry activation shortly")
-                                    else {
-                                        val note = model.state.value.tabs.firstOrNull { it.id == target }
-                                        if (note == null || model.state.value.activeId != target) reply(null, "The requested tab is no longer open")
-                                        else reply(buildAgentTabJson(note, canonicalTabId(note), activity.agentRevision(note.content), active = true), null)
-                                    }
-                                }
+                                val note = model.state.value.tabs.firstOrNull { it.id == target }
+                                if (selected == null || note == null) reply(null, "Could not activate the requested open tab")
+                                else reply(buildAgentTabJson(note, canonicalTabId(note), activity.agentRevision(note.content), active = true), null)
                             }
                         }
                     }
@@ -907,42 +736,57 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         try { reply(activity.readAgentExportChunk(request.getString("jobId"), request.optLong("offset", 0L), request.optInt("limit", 262_144)), null) }
                         catch (error: Exception) { reply(null, error.message ?: "Could not read this export chunk") }
                     }
-                    else -> {
-                        val action = when (request.optString("documentAction")) {
-                            "latexfix" -> if (request.optJSONObject("options")?.has("repairIndices") == true) "latex_apply" else "latex_review"
-                            "outline" -> "outline_tab"
-                            "snapshot" -> "snapshot"
-                            else -> request.optString("documentAction")
-                        }
-                        if (request.optString("documentAction") in setOf("latexfix", "latex_apply") && action == "latex_apply" && !request.has("repairIndices"))
-                            request.optJSONObject("options")?.takeIf { it.has("repairIndices") }?.let { request.put("repairIndices", it.getJSONArray("repairIndices")) }
-                        request.optJSONObject("options")?.let { options ->
-                            listOf("offset", "limit").forEach { field -> if (!request.has(field) && options.has(field)) request.put(field, options.get(field)) }
-                        }
-                        if (request.optString("documentAction") == "export") {
-                            val options = request.optJSONObject("options")
-                            val requestedName = request.optString("filename").takeIf { it.isNotBlank() } ?: options?.optString("filename").orEmpty()
-                            val filename = requestedName.takeIf { it.isNotBlank() }?.let { it.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\u0000-\\u001f\\u007f]"), "").take(240) }
-                                ?.takeIf { it.isNotBlank() }
-                            val exportFormat = request.optString("format").takeIf { it.isNotBlank() } ?: options?.optString("format", "pdf") ?: "pdf"
-                            request.put("action", "export_document").put("format", exportFormat)
-                            if (filename != null) request.put("filename", filename)
-                            options?.remove("filename")
-                            options?.remove("format")
-                        }
-                        else request.put("action", action)
-                        if (request.optString("action") == "snapshot") withSelectedTab { runCatching { activity.captureAgentViewport(web!!, request.optInt("width", 1200)) }.onSuccess { reply(it, null) }.onFailure { reply(null, it.message ?: "Could not capture the reading viewport") } }
-                        else withSelectedTab { activity.dispatchAgentRequest(web!!, request) { result, error -> sendAgentReply(request.optString("tabId"), result, error) } }
+                }
+                "read_tab", "search_tab", "outline_tab", "list_diagrams", "get_diagram", "latex_review" ->
+                    withTab { note, base -> base.with(activity.nativeAgent(request, note.content)) }
+                "patch_tab", "latex_apply" -> withTab { note, base ->
+                    requireRevision()
+                    val result = activity.nativeAgent(request, note.content)
+                    val patched = result.remove("patchedContent") as String
+                    val revision = withContext(Dispatchers.Default) { activity.agentRevision(patched) }
+                    model.commitAgentSnapshotPatch(note.id, base.getString("revision"), patched, revision)
+                    base.with(result).put("revision", revision)
+                }
+                "get_diagram_image" -> withTab { note, base ->
+                    val diagram = activity.nativeAgent(JSONObject(request.toString()).put("action", "diagram_source"), note.content)
+                    val width = request.optInt("width", 1600).coerceIn(64, 1600)
+                    val drawn = when (val kind = diagram.getString("kind")) {
+                        "svg", "mermaid" -> Pictures.vector(diagram.getString("source"), kind == "mermaid", false, width)
+                        "image" -> model.resolveReaderAsset(note.id, diagram.getString("url")).second.let { Pictures.image(it.fingerprint, width, it.mime.contains("svg"), it.open) }
+                        else -> error("Android draws only SVG, Mermaid and image diagrams; read this one's source with get_diagram")
+                    } ?: error("Could not draw this diagram")
+                    base.with(encodeAgentImage(drawn.bitmap, request.optString("imageFormat"))).put("diagramId", diagram.getString("id"))
+                }
+                "get_context" -> withTab(visible = true) { note, base -> context(note, base) }
+                "snapshot", "render_tab" -> withTab(visible = true) { note, base ->
+                    activity.captureAgentViewport(android.graphics.Rect(agentPane), context(note, base), request.optInt("width", 1200),
+                        if (request.optString("action") == "snapshot") "png" else request.optString("imageFormat", "png"))
+                }
+                "export_document" -> withTab { note, base ->
+                    requireRevision()
+                    val format = request.optString("format")
+                    require(format in setOf("pdf", "smd", "md", "mdzip")) { "Export format must be pdf, smd, md or mdzip" }
+                    val options = JSONObject((request.optJSONObject("options") ?: JSONObject()).toString())
+                    val rawArchive = options.opt("archive") ?: request.opt("archive")
+                    require(rawArchive == null || rawArchive is Boolean) { "Export archive option must be a boolean" }
+                    require(rawArchive != true || format == "md" || format == "mdzip") { "Archive mode is only supported for Markdown exports" }
+                    val archive = format == "mdzip" || rawArchive == true
+                    val section = if (options.has("section")) activity.nativeAgent(JSONObject().put("action", "export_section").put("heading", options.get("section")), note.content) else null
+                    options.remove("section"); options.remove("archive")
+                    val content = section?.getString("text") ?: note.content
+                    activity.requestAgentExport(JSONObject().put("requestId", request.optString("requestId")).put("expectedRevision", base.getString("revision"))
+                        .put("content", content).put("assets", model.nativeExportAssets(note, content, pdf = format == "pdf"))
+                        .put("format", if (archive) "mdzip" else format).put("archive", archive).put("options", options)
+                        .put("filename", request.optString("filename").ifBlank { noteStem(note.name).ifBlank { "Untitled" } }))
+                    JSONObject().put("accepted", true).put("jobId", request.optString("requestId")).apply {
+                        section?.let { put("sectionStart", it.get("sectionStart")).put("sectionEnd", it.get("sectionEnd")).put("documentLength", it.get("documentLength")) }
                     }
                 }
-                "render_tab" -> withSelectedTab { runCatching { activity.captureAgentViewport(web!!, request.optInt("width", 1200), request.optString("imageFormat", "png")) }.onSuccess { reply(it, null) }.onFailure { reply(null, it.message ?: "Could not capture the reading viewport") } }
-                "get_diagram", "get_diagram_image", "list_diagrams" -> withSelectedTab(snapshotSafeWhenInactive = true) { activity.dispatchAgentRequest(web!!, request) { result, error -> sendAgentReply(request.optString("tabId"), result, error) } }
-                "replace_tab_asset" -> withFlushedActiveTab("Could not replace the portable image", { it.optBoolean("changed") }) {
+                "replace_tab_asset" -> withTab { _, _ ->
                     model.replacePortableAsset(request.getString("tabId"), request.getString("assetName"), request.getString("assetPath"), request.getString("expectedRevision"))
                 }
-                "asset_action" -> withFlushedActiveTab("Could not use the portable image asset", { request.optString("assetAction") == "attach" }) { model.agentAssetAction(request) }
-                "read_tab", "search_tab", "patch_tab", "get_context", "outline_tab", "latex_review", "latex_apply" -> withSelectedTab(snapshotSafeWhenInactive = request.optString("action") in setOf("read_tab", "search_tab", "patch_tab", "outline_tab")) { activity.dispatchAgentRequest(web!!, request) { result, error -> sendAgentReply(request.optString("tabId"), result, error) } }
-                else -> reply(null, "This action is not supported by the Android live reader.")
+                "asset_action" -> withTab { _, _ -> model.agentAssetAction(request) }
+                else -> reply(null, "This action is not supported by Super MD on Android.")
             }
         }
         activity.setAgentRequestHandlers(bridge, null)
@@ -950,7 +794,6 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     }
     var createFolderRequest by remember { mutableStateOf<CreateFolderRequest?>(null) }
     var renameFolderTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var hinge by remember { mutableStateOf<FoldingFeature?>(null) }
     val recent by model.recent.collectAsStateWithLifecycle()
     val folderSearch by model.folderSearch.collectAsStateWithLifecycle()
     val seededFind by model.seededFind.collectAsStateWithLifecycle()
@@ -961,17 +804,39 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         val request = model.documentAccessRequests.value
         if (uri != null && request != null) model.restoreDocumentAccess(request, uri) else model.dismissDocumentAccess()
     }
-    var imageCallback by remember { mutableStateOf<android.webkit.ValueCallback<Array<android.net.Uri>>?>(null) }
     var imageNote by remember { mutableStateOf("") }
+    // Formula repairs come from the shared Rust core, applied as one undoable edit.
+    val fixLatex: (Note) -> Unit = { note ->
+        scope.launch {
+            try {
+                val review = activity.nativeAgent(JSONObject().put("action", "latex_review"), note.content)
+                val count = minOf(review.getInt("total"), 40)
+                if (count == 0) { model.notify("No formula problems found"); return@launch }
+                val fixed = activity.nativeAgent(JSONObject().put("action", "latex_apply").put("repairIndices", org.json.JSONArray(List(count) { it })), note.content)
+                if (model.state.value.tabs.firstOrNull { it.id == note.id }?.content != note.content) return@launch
+                edit(note.id, fixed.getString("patchedContent"))
+                model.notify(if (count == 1) "Fixed 1 formula" else "Fixed $count formulas")
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                model.fail("Could not fix formulas: ${error.message}")
+            }
+        }
+    }
+    // Pictures land at the caret of the open editor, else after the note.
+    val insertImages = rememberUpdatedState<(org.json.JSONArray) -> Unit> { images ->
+        val markdown = imageMarkdown(images)
+        val editor = sourceEditor
+        if (editor != null && editor.text?.toString() == model.state.value.active.content) editor.insertAtCaret(markdown)
+        else model.state.value.active.let { note -> edit(note.id, note.content.trimEnd() + "\n\n" + markdown + "\n") }
+    }
     DisposableEffect(model, activity) {
         model.shareReady = { activity.startActivity(Intent.createChooser(it, "Share note")) }
         onDispose { model.shareReady = null }
     }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        imageCallback?.onReceiveValue(null); imageCallback = null
-        if (uris.isNotEmpty()) model.importDropped(uris, imageNote) { images -> images?.let { web?.evaluateJavascript("window.supermdInsertImages?.($it)", null) } }
+        if (uris.isNotEmpty()) model.importDropped(uris, imageNote) { images -> images?.let { insertImages.value(it) } }
     }
-    LaunchedEffect(activity) { WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).collect { info -> hinge = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull { it.isSeparating && it.orientation == FoldingFeature.Orientation.VERTICAL } } }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> activity.requestOpen(uri) } }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {it?.let(model::importFont)}
     val themePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {it?.let {uri->model.importCustomTheme(uri)}}
@@ -990,7 +855,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     fun renderNativePdf(note: Note, options: String) {
         scope.launch {
             try {
-                model.export(note.content, options, JSONObject())
+                model.export(note.content, options, model.nativeExportAssets(note, pdf = true))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1002,16 +867,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if (uri != null) {
             model.setPdfDestination(uri)
             model.busy(true)
-            if (nativePdfReady) renderNativePdf(state.active, state.pdf)
-            else {
-                readerPdfOwnsProgress = true
-                web?.evaluateJavascript("window.supermdExport?.(${state.pdf})", null)
-                    ?: model.fail("The reader is not ready. Open the note again.")
-            }
+            renderNativePdf(state.active, state.pdf)
         }
     }
     val portable = rememberLauncherForActivityResult(NoteDestination("application/vnd.supermd.smd", model::noteLocation)) { uri ->
-        if (uri != null) { model.setPortableDestination(uri); model.busy(true); web?.evaluateJavascript("window.supermdPortable?.(false)", null) ?: model.fail("The reader is not ready") }
+        if (uri != null) { model.setPortableDestination(uri); model.busy(true); model.exportPortable() }
     }
     BindAgentExportHandler(activity = activity, model = model, activeNoteName = state.active.name, pdfOptionsJson = state.pdf)
     DisposableEffect(activity, open, save, model) {
@@ -1037,18 +897,6 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         }
         onDispose { model.requestSaveAs = null }
     }
-    DisposableEffect(web, readerReady, model) {
-        model.requestPortableWrite = if (readerReady && web != null) { request ->
-            model.busy(true)
-            val options = JSONObject()
-                .put("id", request.noteId)
-                .put("localAssets", org.json.JSONArray(request.localAssets))
-                .put("omitLocalAssets", true)
-            web?.evaluateJavascript("window.supermdPortable?.(${request.save},$options)", null)
-            true
-        } else null
-        onDispose { model.requestPortableWrite = null }
-    }
     val saveAction: () -> Unit = { model.saveManual() }
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); model.dismissMessage() } }
     val immersive = (state.fullscreen || !readingChromeVisible || state.readerOverlay) && !settings
@@ -1065,12 +913,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                 scope.launch { drawer.close() }
             }
         } else {
-            web?.evaluateJavascript("window.supermdDismiss?.() || false") { dismissed -> if (dismissed != "true") model.fullscreen(false) }
+            model.fullscreen(false)
         }
     }
     val palette = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val tokens = remember(palette) { JSONObject().put("primary", hex(palette.primary)).put("on-primary", hex(palette.onPrimary)).put("primary-container",hex(palette.primaryContainer)).put("on-primary-container",hex(palette.onPrimaryContainer)).put("surface", hex(palette.surface)).put("surface-low", hex(palette.surfaceContainerLow)).put("surface-high", hex(palette.surfaceContainerHigh)).put("text", hex(palette.onSurface)).put("muted", hex(palette.onSurfaceVariant)).put("outline", hex(palette.outlineVariant)) }
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.surface)) {
         // A phone in landscape is wide but still short. Keep its three single
         // pane modes; offer split only when both dimensions have tablet room.
@@ -1079,17 +926,12 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         val actualMode = if (!wide && state.mode == "split") "live" else state.mode
         val imeVisible = WindowInsets.ime.getBottom(density) > 0
         val modalOpen = settings || exporting || renaming || contentsShown || folderSearch.visible || drawer.isOpen || (!accessPickerShowing && accessRequest != null) || state.pendingCloseNote != null || state.pendingSaveConflictNote != null || state.error != null || !state.welcomed
-        val showFormattingBar = shouldShowKeyboardFormattingBar(actualMode, imeVisible, state.editorFocused, readerReady, state.readerOverlay, modalOpen)
+        val showFormattingBar = shouldShowKeyboardFormattingBar(actualMode, imeVisible, state.editorFocused, nativeSurface, state.readerOverlay, modalOpen)
         val triggerFormat = rememberUpdatedState<(String) -> Unit> { action ->
-            sourceEditor?.let { editor -> editor.format(action); return@rememberUpdatedState }
-            val reader = web
-            if (reader != null && readerReady) {
-                if (!reader.hasFocus()) reader.requestFocus(View.FOCUS_DOWN)
-                reader.evaluateJavascript("window.supermdFormat?.(${JSONObject.quote(action)}); true", null)
-            }
+            sourceEditor?.format(action)
         }
         val canFormatNow = rememberUpdatedState {
-            canTriggerHardwareFormatShortcut(actualMode, state.editorFocused, readerReady, state.readerOverlay, modalOpen)
+            canTriggerHardwareFormatShortcut(actualMode, state.editorFocused, nativeSurface, state.readerOverlay, modalOpen)
         }
         DisposableEffect(activity) {
             activity.formatDocument = { action -> triggerFormat.value(action) }
@@ -1099,84 +941,31 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                 activity.canFormatEditor = null
             }
         }
-        val readerContent=remember {arrayOfNulls<String>(1)}
-        LaunchedEffect(readerReady, state.active, state.pendingHeading, actualMode, dark, state.fullscreen, state.font, state.size, state.widthPercent,state.lineHeight,state.spellCheck,state.grammarCheck,state.latexAutofix,state.typewriterScroll,state.restorePosition,state.centerLock,state.imageAppearance,state.svgAppearance,state.imageContrast,state.fullDocumentAccessibility,state.customTheme,state.patternKind,state.patternOpacity,state.patternSize,state.patternSpacing,tokens, hinge, motion, seededFind) {
-            if (!readerReady) readerNote[0] = null
-            if (readerReady && state.active.id.isNotEmpty()) {
-                val note = state.active
-                val pendingHeading = state.pendingHeading?.takeIf { it.noteId == note.id }
-                val matchingSeed = seededFind?.takeIf { model.activeMatchesSeedTarget(note, it) }
-                val payload = JSONObject().put("id", note.id).put("editProtocol", 1).apply { if (readerNote[0] == note.id && (readerContent[0] === note.content || model.readerEcho[note.id] === note.content)) put("contentUnchanged", true) else put("content", note.content) }.put("path", note.uri ?: note.id).put("portable", note.portable).put("mode", actualMode).put("dark", dark).put("fullscreen", state.fullscreen).put("font", state.font).put("size", state.size).put("widthPercent",state.widthPercent).put("lineHeight",state.lineHeight).put("spellCheck",state.spellCheck).put("grammarCheck",state.grammarCheck).put("latexAutofix",state.latexAutofix).put("typewriterScroll",state.typewriterScroll).put("restorePosition",state.restorePosition).put("centerLock",state.centerLock).put("imageAppearance",state.imageAppearance).put("svgAppearance",state.svgAppearance).put("imageContrast",state.imageContrast).put("fullDocumentAccessibility",state.fullDocumentAccessibility).put("colors", tokens).put("zoom", state.zoom).put("motion", motion)
-                if (pendingHeading != null) {
-                    payload.put("pendingHeading", JSONObject().put("heading", pendingHeading.heading).put("token", pendingHeading.token))
-                }
-                payload.put("readingLocation",model.readingLocation(note.uri))
-                payload.put(
-                    "localAssets",
-                    org.json.JSONArray(
-                        if (note.portable && note.assetDirectory != null) model.bundlePortableAssetKeys(note.assetDirectory)
-                        else emptyList<String>(),
-                    ),
-                )
-                payload.put("customStyle",themeStyle(themeDocument(state.customTheme),if(state.fullscreen)state.fullscreenTheme else state.theme,dark,state.patternKind,state.patternOpacity,state.patternSize,state.patternSpacing))
-                if (matchingSeed != null) {
-                    val seededJson = JSONObject()
-                        .put("query", matchingSeed.query)
-                        .put("caseSensitive", matchingSeed.caseSensitive)
-                        .put("nonce", matchingSeed.nonce)
-                    if (matchingSeed.sourceStart != null && matchingSeed.sourceEnd != null && matchingSeed.sourceStart >= 0 && matchingSeed.sourceEnd >= matchingSeed.sourceStart) {
-                        seededJson.put("sourceStart", matchingSeed.sourceStart)
-                        seededJson.put("sourceEnd", matchingSeed.sourceEnd)
-                        if (!matchingSeed.matchText.isNullOrEmpty()) {
-                            seededJson.put("matchText", matchingSeed.matchText)
-                        }
-                    }
-                    payload.put("seededFind", seededJson)
-                }
-                web?.evaluateJavascript("document.documentElement.dataset.platform='android';window.supermdLoad?.($payload)", null)
-                if (pendingHeading != null) model.consumePendingHeading(pendingHeading.token)
-                if (matchingSeed != null) {
-                    model.consumeSeededFind(matchingSeed.nonce)
-                }
-                readerNote[0] = note.id
-                readerContent[0] = note.content
-                val hingeGap = if (hinge != null && actualMode == "split") hinge!!.bounds.width() / density.density else 0f
-                web?.evaluateJavascript("document.querySelector('.android-document')?.style.setProperty('gap','${hingeGap}px')", null)
+        // A folder search opens its match with the same query ready to step through.
+        LaunchedEffect(seededFind, state.active.id, nativeSurface) {
+            val seed = seededFind?.takeIf { nativeSurface && model.activeMatchesSeedTarget(state.active, it) } ?: return@LaunchedEffect
+            nativeQuery = seed.query
+            if (nativeRead) { nativeSearchDirection = 1; nativeSearchRequest = 0 }
+            else sourceEditor?.let { editor ->
+                val start = seed.sourceStart?.takeIf { it in 0..editor.length() }
+                if (start != null) editor.setSelection(start, (seed.sourceEnd ?: start).coerceIn(start, editor.length())) else editor.find(seed.query, 1)
             }
-        }
-        LaunchedEffect(readerReady, state.zoomCommand) {
-            if (readerReady) web?.evaluateJavascript("window.supermdSetZoom?.(${state.zoom},${state.zoomCommand})", null)
+            model.consumeSeededFind(seed.nonce)
         }
         val headings by model.headings.collectAsStateWithLifecycle()
         val imageOverlay by model.imageOverlay.collectAsStateWithLifecycle()
         val chromeShown = !state.readerOverlay && !imageOverlay && (readingChromeVisible || state.activeConflicted)
         val chromeReveal by animateFloatAsState(if(chromeShown) 1f else 0f,
             animationSpec=tween(if(motion) 120 else 0),label="Reading chrome")
-        LaunchedEffect(readerReady,chromeHeight) {
-            if(readerReady) web?.evaluateJavascript("window.supermdChromeInset?.(${chromeHeight/density.density})",null)
-        }
-        // Navigation needs to avoid visible controls, but showing/hiding an
-        // overlay must never resize the reader or change its first-note spacer.
-        LaunchedEffect(readerReady,chromeHeight,chromeShown) {
-            val visibleInset=if(chromeShown) chromeHeight/density.density else 0f
-            if(readerReady) web?.evaluateJavascript("document.documentElement.style.setProperty('--native-visible-chrome-inset','${visibleInset}px')",null)
-        }
-        // Reader overlays (search, repair) hide the top bar and system bars, so
-        // they anchor to the cutout-safe top edge, not the hidden chrome height.
-        val safeTop = WindowInsets.displayCutout.getTop(density) / density.density
-        LaunchedEffect(readerReady,safeTop) {
-            if(readerReady) web?.evaluateJavascript("document.documentElement.style.setProperty('--native-safe-top','${safeTop}px')",null)
-        }
         if (contentsShown) {
             ContentsBottomSheet(headings = headings, noteId = state.active.id, motion = motion, onDismiss = { contentsShown = false }) { heading ->
                 if (actualMode in listOf("live", "reader") || state.fullscreen) readingChromeVisible = false
                 if (nativeRead) nativeHeadingIndex = heading.offset
-                else web?.evaluateJavascript("window.supermdHeading?.(${JSONObject.quote(heading.id)},${heading.offset})", null)
                 contentsShown = false
             }
         }
         // Closed-drawer drag recognition steals diagonal scrolls and pinch
-        // gestures from WebView. Opening is deliberate (menu button); dragging
+        // gestures from the editors. Opening is deliberate (menu button); dragging
         // still dismisses an already-open drawer.
         ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen && !state.fullscreen, drawerContent = {
             ModalDrawerSheet(modifier = Modifier.widthIn(max = 340.dp)) {
@@ -1207,7 +996,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             }
         }) {
             // Measure chrome even when hidden, but place it in a separate layer.
-            // Its visibility must never resize/recreate the WebView underneath.
+            // Its visibility must never resize/recreate the editor underneath.
             Box(Modifier.fillMaxSize().imePadding().clipToBounds()) {
                     Column(Modifier.fillMaxWidth().zIndex(2f).onSizeChanged {chromeHeight=it.height}
                         .graphicsLayer {translationY=-size.height*(1f-chromeReveal);alpha=chromeReveal}
@@ -1222,9 +1011,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             wide = wide,
                             actualMode = actualMode,
                             centerLock = state.centerLock,
-                            readerReady = readerReady || nativeSurface,
-                            exportReady = readerReady || nativePdfReady,
-                            rendererActions = !nativeSurface,
+                            readerReady = nativeSurface,
+                            exportReady = nativeSurface,
+                            rendererActions = nativeEditor,
                             busy = state.busy,
                             menuExpanded = menu,
                             onMenuExpandedChange = { menu = it },
@@ -1238,23 +1027,16 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onFolderSearch = { model.openFolderSearch() },
                             onFind = { activity.openReaderFind?.invoke(false) },
                             onSave = saveAction,
-                            onExport = {
-                                if (nativePdfReady) pdf.launch(noteStem(state.active.name).ifBlank { "Untitled" } + ".pdf")
-                                else { sharing = false; exporting = true }
-                            },
+                            onExport = { sharing = false; exporting = true },
                             onToggleFullscreen = { model.fullscreen(!state.fullscreen) },
                             onToggleCenterLock = { model.centerLock(!state.centerLock) },
                             canReopenClosedTab = state.closedTabs.isNotEmpty(),
                             onReopenClosedTab = model::reopen,
                             onSaveAs = model::beginSaveAs,
                             onNewWindow = activity::newWindow,
-                            onShare = {
-                                if (nativePdfReady) {
-                                    if (model.prepareShare("pdf")) renderNativePdf(state.active, state.pdf)
-                                } else { sharing = true; exporting = true }
-                            },
-                            onInsertMedia = { web?.evaluateJavascript("window.supermdMedia?.()", null) },
-                            onFixLatex = { web?.evaluateJavascript("window.supermdRepairMath?.()", null) },
+                            onShare = { sharing = true; exporting = true },
+                            onInsertMedia = { imageNote = state.active.id; imagePicker.launch(arrayOf("image/*")) },
+                            onFixLatex = { fixLatex(state.active) },
                             onRename = { renaming = true },
                             onSettings = { settingsSection = null; settings = true },
                         )
@@ -1263,17 +1045,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             wide = wide,
                             actualMode = actualMode,
                             centerLock = state.centerLock,
-                            readerReady = readerReady || nativeSurface,
+                            readerReady = nativeSurface,
                             onShowContents = { contentsShown = true },
                             onSelectMode = model::mode,
-                            onUndo = {
-                                if (nativeEditor) history(false)
-                                else web?.evaluateJavascript("window.supermdHistory?.('undo')", null)
-                            },
-                            onRedo = {
-                                if (nativeEditor) history(true)
-                                else web?.evaluateJavascript("window.supermdHistory?.('redo')", null)
-                            },
+                            onUndo = { history(false) },
+                            onRedo = { history(true) },
                             onEnterFullscreen = { model.fullscreen(true) },
                             onToggleCenterLock = { model.centerLock(!state.centerLock) },
                         )
@@ -1289,7 +1065,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     }
                 // The reading surface is edge-to-edge in BOTH chrome states.
                 // Only controls receive safe insets, not the document width.
-                val handleExternalDrop = rememberUpdatedState<(WebView, android.view.DragEvent) -> Unit> { reader, event ->
+                val handleExternalDrop = rememberUpdatedState<(android.view.DragEvent) -> Unit> { event ->
                     if (shouldBlockNativeDrop(
                             model.state.value,
                             folderSearchVisible = model.folderSearch.value.visible,
@@ -1304,24 +1080,14 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     }
                     val permissions = activity.requestDragAndDropPermissions(event)
                     val uris = extractDroppedFileUris(event.clipData)
-                    if (uris.isNotEmpty()) {
-                        val id = model.state.value.active.id
-                        val currentDensity = reader.resources.displayMetrics.density.takeIf { it > 0f } ?: density.density
-                        val x = event.x / currentDensity
-                        val y = event.y / currentDensity
-                        reader.evaluateJavascript("window.supermdCaptureInsertion?.($x,$y)", null)
-                        model.importDropped(uris, id) { images ->
-                            permissions?.release()
-                            images?.let { reader.evaluateJavascript("window.supermdInsertImages?.($it)", null) }
-                        }
-                    } else {
+                    model.importDropped(uris, model.state.value.active.id) { images ->
                         permissions?.release()
-                        if ((event.clipData?.itemCount ?: 0) > 0) {
-                            model.importDropped(emptyList(), model.state.value.active.id) {}
-                        }
+                        images?.let { insertImages.value(it) }
                     }
                 }
-                Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f)) {
+                Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f).onGloballyPositioned { pane ->
+                    pane.boundsInWindow().let { agentPane.set(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
+                }) {
                     if (nativeLive) key(state.active.id) {
                         val id = state.active.id
                         val gutter = with(density) { 20.dp.roundToPx() }
@@ -1334,6 +1100,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     runCatching { model.resolveReaderAsset(id, source).second }.getOrNull()
                                 }).apply {
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
+                                    setOnDragListener(ExternalDropDragController { handleExternalDrop.value(it) })
                                     setOnFocusChangeListener { _, focused -> model.editorFocus(focused) }
                                     sourceEditor = this
                                 }
@@ -1358,6 +1125,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             factory = { context ->
                                 NativeSourceEditor(context) { edit(id, it) }.apply {
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
+                                    setOnDragListener(ExternalDropDragController { handleExternalDrop.value(it) })
                                     setOnFocusChangeListener { _, focused -> model.editorFocus(focused) }
                                     sourceEditor = this
                                 }
@@ -1394,6 +1162,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             dark = dark,
                             openAsset = { source -> runCatching { model.resolveReaderAsset(state.active.id, source).second }.getOrNull() },
                             runPython = { code -> PythonCellRunner.run(activity.application, scope, code) },
+                            span = readSpan,
                             onLink = { target ->
                                 val uri = android.net.Uri.parse(target)
                                 when {
@@ -1414,100 +1183,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 }
                             },
                         )
-                    } else key(readerGeneration) { AndroidView(factory = { context -> FrameLayout(context).apply {
-                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                        clipChildren = true
-                        clipToPadding = true
-                        addView(SelectionReaderWebView(context, model).apply {
-                            // Percentage-height HTML needs MATCH_PARENT, not
-                            // WRAP_CONTENT. The native container also confines
-                            // WebView's accelerated drawing to the reading pane.
-                            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                            web = this
-                            setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
-                            setBackgroundColor(AndroidColor.TRANSPARENT)
-                            configureReader(this, model, scope, ready = { if (web === this) readerReady = true }, onAgentReply = activity::deliverAgentReply, onAgentExport = activity::requestAgentExport, rendererGone = { failedView ->
-                                val wasCurrent = web === failedView
-                                retireAndDestroyReader(failedView)
-                                if (wasCurrent) {
-                                    readerReady = false
-                                    readerPdfOwnsProgress = false
-                                    model.editorFocus(false)
-                                    readerNote[0] = null
-                                    readerGeneration++
-                                    web = null
-                                    scope.launch {
-                                        snackbar.showSnackbar("The reader restarted. Changes already received by Super MD were restored; an edit still in transit may be missing.")
-                                    }
-                                }
-                            })
-                            var touchY=0f
-                            var downX=0f
-                            var downY=0f
-                            var downTime=0L
-                            var moved=false
-                            var multiTouch=false
-                            var chromeIntent:Boolean?=null
-                            var gestureEpoch=0L
-                            var gestureActive=false
-                            setOnTouchListener {_,event->
-                                if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN) {
-                                    chromeTapJob[0]?.cancel()
-                                    gestureEpoch++
-                                    gestureActive=true
-                                    touchY=event.rawY
-                                    downX=event.x;downY=event.y;downTime=event.eventTime;moved=false
-                                    multiTouch=false
-                                    chromeIntent=null
-                                }
-                                if(event.actionMasked==android.view.MotionEvent.ACTION_POINTER_DOWN) {multiTouch=true;chromeIntent=null}
-                                if(event.actionMasked==android.view.MotionEvent.ACTION_MOVE && !multiTouch && event.pointerCount==1 && model.state.value.mode in listOf("live","reader") && !model.state.value.readerOverlay) {
-                                    if(kotlin.math.hypot(event.x-downX,event.y-downY)>8*density.density)moved=true
-                                    val travel=event.rawY-touchY
-                                    if(kotlin.math.abs(travel)>36*density.density){chromeIntent=travel>0;touchY=event.rawY}
-                                }
-                                // Never resize the viewport under an active
-                                // gesture, selection handle or live editor.
-                                if(event.actionMasked==android.view.MotionEvent.ACTION_UP && !multiTouch) {
-                                    gestureActive=false
-                                    val completedEpoch=gestureEpoch
-                                    val show=chromeIntent
-                                    val tap=!moved && event.eventTime-downTime<350 && model.state.value.mode in listOf("live","reader") && !model.state.value.readerOverlay
-                                    if(show!=null || tap) {
-                                        val x=event.x/density.density;val y=event.y/density.density
-                                        chromeTapJob[0]=scope.launch {
-                                            if(tap)delay(260)
-                                            evaluateJavascript("(() => { const e=document.elementFromPoint($x,$y); return !!document.querySelector('.live-active-block textarea:focus') || !!window.getSelection()?.toString() || ${if(tap) "!!e?.closest('a,button,input,textarea,summary,img,.note-image,[data-independent-zoom],.interactive-chart,.media-dialog,.reading-search,.math-repair-panel')" else "false"}; })()") { interacting ->
-                                                if(interacting!="true" && !gestureActive && completedEpoch==gestureEpoch) {
-                                                    readingChromeAfterGesture(model.state.value.fullscreen, readingChromeVisible, show, tap)?.let { readingChromeVisible=it }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                if(event.actionMasked==android.view.MotionEvent.ACTION_UP || event.actionMasked==android.view.MotionEvent.ACTION_CANCEL)gestureActive=false
-                                false
-                            }
-                            webChromeClient = object : android.webkit.WebChromeClient() {
-                                override fun onShowFileChooser(view: WebView, callback: android.webkit.ValueCallback<Array<android.net.Uri>>, parameters: FileChooserParams): Boolean {
-                                    imageCallback?.onReceiveValue(null); imageCallback = callback; imageNote = model.state.value.active.id
-                                    imagePicker.launch(arrayOf("image/*")); return true
-                                }
-                            }
-                            setOnDragListener(ExternalDropDragController { event ->
-                                handleExternalDrop.value(this, event)
-                            })
-                        })
-                    } }, modifier = Modifier.fillMaxSize().clipToBounds(), onRelease = { frame ->
-                        val released = frame.getChildAt(0) as? WebView
-                        if (released != null) {
-                            if (web === released) { web = null; readerReady = false; model.editorFocus(false) }
-                            retireAndDestroyReader(released)
-                        }
-                        frame.removeAllViews()
-                    }) }
+                    } else EmptyWorkspace(chromeHeight = (chromeHeight / density.density).dp, motion = motion,
+                        onNew = { placeholder?.let { revealedBlank = it.id } ?: model.newNote() }, onOpen = { open.launch(noteOpenMimeTypes()) },
+                        onFolder = { scope.launch { drawer.open() } })
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
-                    if (shouldShowNativeBusyOverlay(state.busy, readerReady || nativeSurface, readerPdfOwnsProgress)) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text(if(state.busy) "Preparing your document…" else "Opening your workspace…") } }
+                    if (state.busy) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text("Preparing your document…") } }
                 }
                 if (showFormattingBar) KeyboardFormattingBar(onFormat = { triggerFormat.value(it) }) }
             }
@@ -1526,7 +1206,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         BackHandler { if (settingsSection != null) settingsSection = null else { settings = false; settingsSection = null } }
         Surface(Modifier.fillMaxSize(), color = palette.surface) { Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopAppBar(title = { Text(settingsSection ?: "Settings") }, navigationIcon = { IconButton(onClick = { if (settingsSection != null) settingsSection = null else { settings = false; settingsSection = null } }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } })
-            Settings(state, model, activity, noteLocation, settingsSection, { settingsSection = it }, {noteFolder.launch(noteLocation.takeIf{it.isNotBlank()}?.let(android.net.Uri::parse))}, {model.recoverDeletedDraft();settings=false;settingsSection=null}, {themePicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}, {themeExport.launch("My theme.supermd-theme.json")}, {settings=false;settingsSection=null;web?.evaluateJavascript("window.supermdThemeGuide?.()",null)}, readerReady) {fontPicker.launch(arrayOf("font/ttf","font/otf","application/x-font-ttf","application/vnd.ms-opentype","application/octet-stream"))}
+            Settings(state, model, activity, noteLocation, settingsSection, { settingsSection = it }, {noteFolder.launch(noteLocation.takeIf{it.isNotBlank()}?.let(android.net.Uri::parse))}, {model.recoverDeletedDraft();settings=false;settingsSection=null}, {themePicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}, {themeExport.launch("My theme.supermd-theme.json")}, {settings=false;settingsSection=null;scope.launch {
+                runCatching { withContext(Dispatchers.IO) { activity.assets.open("bundled/THEMING.md").bufferedReader().use { it.readText() } } }
+                    .onSuccess { model.newNote("Theme authoring guide", it) }.onFailure { model.fail("The theme guide is missing from this build") }
+            }}) {fontPicker.launch(arrayOf("font/ttf","font/otf","application/x-font-ttf","application/vnd.ms-opentype","application/octet-stream"))}
         } }
     }
     FolderActionDialogs(
@@ -1620,11 +1303,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         exporting = false
         if (format in listOf("md", "mdzip")) {
             val archive = format == "mdzip"
-            if (model.prepareMarkdownExport(sharing, archive)) web?.evaluateJavascript("window.supermdExportMarkdown?.($archive)", null) ?: model.fail("The reader is not ready")
+            if (model.prepareMarkdownExport(sharing, archive)) model.exportMarkdown(state.active, archive)
         } else if (sharing) {
             if (model.prepareShare(format)) {
-                if (format == "pdf") readerPdfOwnsProgress = true
-                when (format) { "pdf" -> web?.evaluateJavascript("window.supermdExport?.(${state.pdf})", null) ?: model.fail("The reader is not ready"); "smd" -> web?.evaluateJavascript("window.supermdPortable?.(false)", null) ?: model.fail("The reader is not ready") }
+                if (format == "pdf") renderNativePdf(state.active, state.pdf) else model.exportPortable()
             }
         } else {
             val stem = noteStem(state.active.name).ifBlank { "Untitled" }
@@ -2260,9 +1942,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
         IconButton(onClick=action, enabled=enabled, modifier=Modifier.size(48.dp)) {Icon(painterResource(resource),label,Modifier.size(24.dp))}
     }
 }
-private fun hex(color: Color) = "#%06x".format(color.toArgb() and 0xffffff)
 
-@Composable private fun Settings(state: StudioState, model: StudioViewModel, activity:MainActivity, noteLocation: String, section: String?, onSection: (String?)->Unit, chooseNoteLocation: ()->Unit, recoverDraft:()->Unit, importTheme:()->Unit, exportTheme:()->Unit, showThemeGuide:()->Unit, themeGuideReady:Boolean, importFont: ()->Unit) {
+@Composable private fun Settings(state: StudioState, model: StudioViewModel, activity:MainActivity, noteLocation: String, section: String?, onSection: (String?)->Unit, chooseNoteLocation: ()->Unit, recoverDraft:()->Unit, importTheme:()->Unit, exportTheme:()->Unit, showThemeGuide:()->Unit, importFont: ()->Unit) {
     val update by model.updates.state.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
     var confirmPythonCleanup by remember { mutableStateOf(false) }
@@ -2376,7 +2057,7 @@ private fun hex(color: Color) = "#%06x".format(color.toArgb() and 0xffffff)
                     TextButton(onClick=model::resetThemeBackground){Text("Use theme's background settings")}
                 }
                 Text("Edit the exported JSON with an editor or AI, then import it. Providers that support notifications update automatically; otherwise tap Reload.",style=MaterialTheme.typography.bodySmall)
-                TextButton(enabled=themeGuideReady,onClick=showThemeGuide){Text("Theme authoring guide")}
+                TextButton(onClick=showThemeGuide){Text("Theme authoring guide")}
             }
             if (section == "Reading & media") SettingsGroup("Reading") {
                 Row(verticalAlignment=Alignment.CenterVertically){Text("Continue from last reading position",Modifier.weight(1f));Switch(state.restorePosition,model::restorePosition)}
@@ -2557,7 +2238,7 @@ private fun hex(color: Color) = "#%06x".format(color.toArgb() and 0xffffff)
                 else pairingExport("SuperMD-pairing.json", file.toByteArray(Charsets.UTF_8))
             }) { Text("Export trusted pairing file…") }
             OutlinedButton(onClick = {
-                runCatching { activity.assets.open("web/super-md-skill.zip").use { it.readBytes() } }
+                runCatching { activity.assets.open("bundled/super-md-skill.zip").use { it.readBytes() } }
                     .onSuccess { bytes -> skillExport("super-md-skill.zip", bytes) }
                     .onFailure { message = "Could not load skill package: ${it.message}" }
             }) { Text("Export skill package (.zip)…") }
@@ -2570,7 +2251,7 @@ private fun hex(color: Color) = "#%06x".format(color.toArgb() and 0xffffff)
                     message = "Private MCP connector URL copied. Share it only with the intended AI client."
                 }) { Text("Copy private MCP URL") }
                 TextButton(onClick = {
-                    val skill = runCatching { activity.assets.open("web/super-md-agent-SKILL.md").bufferedReader().use { it.readText() } }.getOrNull()
+                    val skill = runCatching { activity.assets.open("bundled/super-md-agent-SKILL.md").bufferedReader().use { it.readText() } }.getOrNull()
                     guideExport("SuperMD-Live-Agent-setup.md", AgentSetupGuide.instructions(config, skill).toByteArray(Charsets.UTF_8))
                 }) { Text("Save setup instructions…") }
             }

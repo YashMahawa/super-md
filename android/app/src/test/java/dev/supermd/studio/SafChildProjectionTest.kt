@@ -618,7 +618,6 @@ class SafChildProjectionTest {
         val store = ViewModelStore().also(viewModels::add)
         val key = existingKey ?: "saf-projection-${System.nanoTime()}".also(workspaceKeys::add)
         val model = StudioViewModel(app, key)
-        model.readerFlushRequester = { true }
         store.put("model-${System.nanoTime()}", model)
         return model
     }

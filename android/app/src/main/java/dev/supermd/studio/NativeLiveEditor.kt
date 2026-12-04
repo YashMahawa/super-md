@@ -132,11 +132,6 @@ internal class NativeLiveEditor(
         }
     }
 
-    private fun visibleRange(): IntRange? {
-        val layout = layout ?: return null
-        return layout.getLineStart(layout.getLineForVertical(scrollY)) until layout.getLineEnd(layout.getLineForVertical(scrollY + height))
-    }
-
     private var caretLine = -1 to -1
 
     /**

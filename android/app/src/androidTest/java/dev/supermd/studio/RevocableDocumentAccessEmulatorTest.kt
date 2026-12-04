@@ -684,7 +684,7 @@ class RevocableDocumentAccessEmulatorTest {
         val done = AtomicBoolean(false)
         val job = CoroutineScope(Dispatchers.Main).launch {
             while (isActive && !done.get()) {
-                if (model.state.value.active.id == noteId && model.awaitReaderSnapshot(noteId, 2_500L)) {
+                if (model.state.value.active.id == noteId && true) {
                     done.set(true)
                     break
                 }

@@ -31,7 +31,6 @@ internal class FolderSearchController(
     private val documentAccess: DocumentAccess,
     private val readState: () -> StudioState,
     private val readRecent: () -> List<RecentNote>,
-    private val flushActiveReader: suspend (String) -> Unit,
     private val sameDocumentUri: (String, String) -> Boolean,
     private val onBarrierActiveTab: suspend (String) -> Unit,
     private val onSelectTab: (String) -> Unit,
@@ -61,17 +60,6 @@ internal class FolderSearchController(
             truncated = false,
         )
         folderSearchJob = scope.launch {
-            if (readState().tabs.isNotEmpty()) {
-                val activeId = readState().active.id
-                if (activeId.isNotEmpty()) {
-                    try {
-                        flushActiveReader(activeId)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                    }
-                }
-            }
             if (nextQuery.isNotEmpty()) {
                 runFolderSearchScan(nextQuery, previous.caseSensitive, previous.includeDiagrams)
             }

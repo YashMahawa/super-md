@@ -18,6 +18,8 @@ internal object NativeRender {
     @JvmStatic external fun live(markdown: String): String
     @JvmStatic external fun formulas(snippets: String, pxPerPt: Float, ink: String): ByteArray
     @JvmStatic external fun picture(source: String, mermaid: Boolean, dark: Boolean, width: Float, density: Float): ByteArray
+    /** An agent document operation on [content]: `{"result": …}` or `{"error": "…"}`. */
+    @JvmStatic external fun agent(request: String, content: String): String
 }
 
 /** A drawn picture; [baseline] is pixels from the top (maths only). */

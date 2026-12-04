@@ -171,9 +171,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     private val promptedAssetAccess = mutableSetOf<String>()
     private val pendingAccessHeadings = java.util.concurrent.ConcurrentHashMap<String, String>()
     internal val readerFolderIndex = ReaderFolderIndex()
-    private val readerCapabilities = java.util.concurrent.CopyOnWriteArraySet<ReaderAssetCapabilities>()
-    internal fun attachReaderCapabilities(capabilities: ReaderAssetCapabilities) = readerAssetCoordinator.attachReaderCapabilities(capabilities)
-    internal fun detachReaderCapabilities(capabilities: ReaderAssetCapabilities) = readerAssetCoordinator.detachReaderCapabilities(capabilities)
     internal fun invalidateNoteAssets(noteId: String) = readerAssetCoordinator.invalidateNoteAssets(noteId)
     internal fun invalidateAllNoteAssets() = readerAssetCoordinator.invalidateAllNoteAssets()
     internal fun matchesReaderAssetNote(noteId: String, target: ReaderAssetTarget? = null): Boolean =
@@ -244,14 +241,8 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     private fun loadRecent()=runCatching { val list=JSONArray(prefs.getString("recent","[]"));orderedRecents((0 until minOf(list.length(),100)).map {i->val n=list.getJSONObject(i);RecentNote(n.getString("name"),n.getString("uri"),n.optString("relative").takeIf {it.isNotBlank()},n.optBoolean("pinned"))}) }.getOrDefault(emptyList())
     private val recentMutable = MutableStateFlow(loadRecent())
     val recent = recentMutable.asStateFlow()
-    data class PortableWriteRequest(
-        val save: Boolean,
-        val noteId: String,
-        val localAssets: List<String> = emptyList(),
-    )
     var requestPortable: (() -> Unit)? = null
     var requestSaveAs: ((Note) -> Unit)? = null
-    var requestPortableWrite: ((PortableWriteRequest) -> Boolean)? = null
     private val savedPortableAssets = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
     private var closeAfterSaveNoteId: String? = null
     private var portableForceOverwrite = false
@@ -279,8 +270,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         change { s -> s.copy(tabs = s.tabs.map { if (it.id == id && !it.assetsDirty) it.copy(assetsDirty = true) else it }) }
         scheduleAutosave(id)
     }
-    @Volatile internal var readerFlushRequester: (suspend (String) -> Boolean)? = null
-    @Volatile internal var readerFlushStatusRequester: (suspend (String) -> ReaderFlushStatus)? = null
     private val readerActionMutex = Mutex()
     private val openRequests = OpenRequestGate()
     private val openIntentDispatcher = OpenIntentDispatcher<OpenDocumentTarget> { left, right -> left.uri == right.uri }
@@ -324,44 +313,10 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     }
     internal fun attachReaderOpenHandler(handler: OpenIntentDispatcher.Handler<OpenDocumentTarget>?) = openIntentDispatcher.attach(handler)
     internal fun detachReaderOpenHandler(handler: OpenIntentDispatcher.Handler<OpenDocumentTarget>) = openIntentDispatcher.detach(handler)
-    private suspend fun flushActiveNoteLocked(expectedActiveId: String): Boolean {
-        if (mutable.value.tabs.isEmpty() && expectedActiveId.isEmpty()) return true
-        if (mutable.value.active.id != expectedActiveId) return false
-        val statusRequester = readerFlushStatusRequester
-        if (statusRequester != null) {
-            val status = try {
-                statusRequester.invoke(expectedActiveId)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                ReaderFlushStatus.FAILED
-            }
-            return when (status) {
-                ReaderFlushStatus.ACKNOWLEDGED -> mutable.value.active.id == expectedActiveId
-                ReaderFlushStatus.WRONG_ACTIVE_NOTE ->
-                    // Compose delivers supermdLoad asynchronously after native switches
-                    // activeId. When the live reader confirms a different note is still
-                    // mounted (with no unacknowledged draft for expectedActiveId) and
-                    // native remains authoritative for expectedActiveId, there are no
-                    // pending reader edits on expectedActiveId to flush.
-                    mutable.value.active.id == expectedActiveId &&
-                        readerStateIsNativeAuthoritative(expectedActiveId)
-                ReaderFlushStatus.FAILED -> false
-            }
-        }
-        // A missing bridge is not an implicit flush acknowledgement. Only
-        // proceed when the native snapshot is already the last acknowledged
-        // reader state (for example, before the reader has ever attached).
-        val accepted = try {
-            readerFlushRequester?.invoke(expectedActiveId)
-                ?: readerStateIsNativeAuthoritative(expectedActiveId)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
-        }
-        return accepted && mutable.value.active.id == expectedActiveId
-    }
+    // Native editors hand every keystroke to the model synchronously, so the
+    // model already holds the active note's latest text; only the tab can move.
+    private fun flushActiveNoteLocked(expectedActiveId: String): Boolean =
+        (mutable.value.tabs.isEmpty() && expectedActiveId.isEmpty()) || mutable.value.active.id == expectedActiveId
     private suspend fun performReaderBarrier(expectedActiveId: String, action: () -> Unit): Boolean = readerActionMutex.withLock {
         if (!flushActiveNoteLocked(expectedActiveId)) return@withLock false
         action()
@@ -373,43 +328,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         action(currentActiveId)
         true
     }
-    /** Waits until the reader reflects an already-selected native tab. This is
-     * a read/flush acknowledgement only; it never changes focus or retries a
-     * document write. */
-    internal suspend fun awaitReaderSnapshot(noteId: String, timeoutMillis: Long = 8_000): Boolean =
-        kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) {
-            while (true) {
-                val current = mutable.value
-                if (current.activeId != noteId || current.active.id != noteId) return@withTimeoutOrNull false
-                val statusRequester = readerFlushStatusRequester
-                if (statusRequester != null) {
-                    val status = try {
-                        statusRequester.invoke(noteId)
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        ReaderFlushStatus.FAILED
-                    }
-                    when (status) {
-                        ReaderFlushStatus.ACKNOWLEDGED -> return@withTimeoutOrNull true
-                        ReaderFlushStatus.FAILED -> return@withTimeoutOrNull false
-                        ReaderFlushStatus.WRONG_ACTIVE_NOTE -> kotlinx.coroutines.delay(40)
-                    }
-                } else {
-                    val acknowledged = try {
-                        readerFlushRequester?.invoke(noteId) ?: readerStateIsNativeAuthoritative(noteId)
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (acknowledged) return@withTimeoutOrNull true
-                    kotlinx.coroutines.delay(40)
-                }
-            }
-            @Suppress("UNREACHABLE_CODE")
-            false
-        } == true
     private fun readerBarrierFailed() {
         mutable.value = mutable.value.copy(message = "The reader could not confirm its latest edits. The action was canceled; keep the note open and try again.")
     }
@@ -852,7 +770,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 if(archived.isFailure){fail("Could not preserve a deleted note's edits. Its draft is still open; save it to another file.");return@launch}
                 if(mutable.value!==s){refreshMetadata();return@launch} // Never overwrite edits made during archive I/O.
             }
-            discarded.forEach {readerEcho.remove(it.id)}
             val kept=s.tabs.filter {it.uri !in removed}.map {note->metadata[note.uri]?.takeIf {it.isNotBlank()}?.let {note.copy(name=it,relative=renamedRelative(note.relative,it))} ?: note}
             if(discarded.isNotEmpty()||kept!=s.tabs) change {it.copy(tabs=kept.ifEmpty {listOf(Note())},closedTabs=(recovered+it.closedTabs).take(12),message=if(discarded.isNotEmpty())"File deleted. Its tab was closed; unsaved edits remain recoverable in Settings." else "Updated renamed note")}
             val recents=recentMutable.value.filter {it.uri !in removed}.map {note->metadata[note.uri]?.takeIf {it.isNotBlank()}?.let {note.copy(name=it,relative=renamedRelative(note.relative,it))} ?: note}
@@ -886,11 +803,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         documentAccess = documentAccess,
         readState = { mutable.value },
         readRecent = { recentMutable.value },
-        flushActiveReader = { activeId ->
-            val statusRequester = readerFlushStatusRequester
-            if (statusRequester != null) statusRequester.invoke(activeId)
-            else readerFlushRequester?.invoke(activeId)
-        },
         sameDocumentUri = ::sameDocumentUri,
         onBarrierActiveTab = { id -> performReaderBarrier(id) { } },
         onSelectTab = ::select,
@@ -936,7 +848,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         viewModelRetired.set(true)
         metadataJob?.cancel()
         listFolderJob?.cancel()
-        readerFlushRequester = null
         folderSearchController.cancel()
         invalidateAllNoteAssets()
         recoveryWriter.closeAfterLatest(mutable.value)
@@ -1217,26 +1128,10 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     private fun schedulePersist() { recoveryWriter.schedule(mutable.value) }
     fun flush(): Job? = recoveryWriter.flush(mutable.value)
     internal suspend fun flushRecoveryAndAwait(): Boolean = recoveryWriter.flushAndAwait(mutable.value)
-    // The exact String the reader last sent per note. Echoing it back on every
-    // keystroke re-serializes the whole note on both sides and costs battery.
-    val readerEcho = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val readerEditProtocol = ReaderEditProtocol()
     private val readerProtocolAndOutline = ReaderProtocolAndOutlineCoordinator(
-        app = getApplication(), scope = viewModelScope,
-        readerEcho = readerEcho, readerEditProtocol = readerEditProtocol,
-        readState = { mutable.value }, changeState = ::change, editNote = ::edit, fail = ::fail,
+        readState = { mutable.value }, changeState = ::change, editNote = ::edit,
     )
-    internal fun clearReaderEditProtocol(id: String) = readerProtocolAndOutline.clearReaderEditProtocol(id)
-    internal fun readerStateIsNativeAuthoritative(id: String): Boolean = readerProtocolAndOutline.readerStateIsNativeAuthoritative(id)
-    fun readerEdit(id: String, content: String, protocolPatch: Boolean = false) = readerProtocolAndOutline.readerEdit(id, content, protocolPatch)
-    internal fun readerSync(id: String, epoch: String, revision: Long, content: String): JSONObject =
-        readerProtocolAndOutline.readerSync(id, epoch, revision, content)
-    internal fun readerPatch(id: String, epoch: String, baseRevision: Long, revision: Long, changes: List<ReaderEditChange>): JSONObject =
-        readerProtocolAndOutline.readerPatch(id, epoch, baseRevision, revision, changes)
-    internal fun readerResync(id: String, epoch: String, revision: Long, bases: List<String>, content: String): JSONObject =
-        readerProtocolAndOutline.readerResync(id, epoch, revision, bases, content)
-    internal fun preserveMalformedReaderResync(id: String?, content: String?) =
-        readerProtocolAndOutline.preserveMalformedReaderResync(id, content)
+    fun readerEdit(id: String, content: String) = readerProtocolAndOutline.readerEdit(id, content)
 
     fun edit(id: String, content: String) { change { s -> s.copy(tabs = s.tabs.map { if (it.id == id) it.copy(content = content) else it }) }; scheduleAutosave(id) }
     /** Commit an inactive-note patch computed from an immutable reader snapshot. */
@@ -1247,8 +1142,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         require(agentContentRevision(patchedContent).equals(patchedRevision, ignoreCase = true)) { "The computed patch failed revision verification" }
         require(!closingNoteIds.contains(id)) { "The note is closing; retry the patch after it remains open" }
         if (note.content != patchedContent) {
-            readerEcho.remove(id)
-            readerEditProtocol.clear(id)
             change { state -> state.copy(tabs = state.tabs.map { if (it.id == id) it.copy(content = patchedContent) else it }) }
             scheduleAutosave(id)
         }
@@ -1316,7 +1209,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     app = getApplication(), workspaceKey = workspaceKey, scope = viewModelScope,
                     media = media, closedNoteStore = closedNoteStore, documentWrites = documentWrites,
                     closingNoteIds = closingNoteIds, autosavePending = autosavePending,
-                    savedPortableAssets = savedPortableAssets, readerEcho = readerEcho,
+                    savedPortableAssets = savedPortableAssets,
                     documentAccessClearSeq = documentAccessClearSeq,
                     readDocumentAccess = { documentAccess },
                     readState = { mutable.value }, changeState = ::change,
@@ -1326,7 +1219,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     baselinePortableAssets = ::baselinePortableAssets, sameDocumentUri = ::sameDocumentUri,
                     markDocumentWriteBlocked = ::markDocumentWriteBlocked,
                     invalidateNoteAssets = ::invalidateNoteAssets,
-                    clearReaderEditProtocol = ::clearReaderEditProtocol,
                     pendingRefreshLock = pendingRefreshLock, pendingRefreshUris = pendingRefreshUris,
                     readRefreshAllGeneration = { refreshAllGeneration }, writeRefreshAllGeneration = { refreshAllGeneration = it },
                     readRefreshGeneration = { refreshGeneration }, writeRefreshGeneration = { refreshGeneration = it },
@@ -1429,8 +1321,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 (!note.assetsDirty && runCatching { media.portableAssets(note.assetDirectory).length() == 0 }.getOrDefault(false))
         )
     private fun discardEmptyTab(id: String) {
-        readerEcho.remove(id)
-        clearReaderEditProtocol(id)
         autosavePending.remove(id)
         savedPortableAssets.remove(id)
         change { state ->
@@ -1467,13 +1357,11 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         confirmIfRequired: Boolean = false,
         onComplete: ((String?) -> Unit)? = null,
     ) {
-        var previousActiveId = ""
         var requestedConfirmation = false
         var preserve = false
         var revisionError: String? = null
         var closeError: String? = null
-        val accepted = performCurrentReaderBarrier { currentActiveId ->
-            previousActiveId = currentActiveId
+        val accepted = performCurrentReaderBarrier {
             val note = mutable.value.tabs.find { it.id == id } ?: return@performCurrentReaderBarrier
             if (confirmIfRequired && note.requiresCloseConfirmation) {
                 change { state -> state.copy(activeId = if (state.tabs.any { it.id == id }) id else state.activeId, pendingCloseNoteId = id) }
@@ -1509,12 +1397,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         val afterClose = mutable.value
         if (afterClose.tabs.any { it.id == id }) {
             onComplete?.invoke("The note could not be closed; it remains open")
-            return
-        }
-        if (afterClose.active.id != previousActiveId && !awaitReaderSnapshot(afterClose.active.id)) {
-            val message = "The note was closed and preserved, but the active reader is still loading; refresh the tabs before the next action."
-            mutable.value = mutable.value.copy(message = message)
-            onComplete?.invoke(message)
             return
         }
         onComplete?.invoke(null)
@@ -1567,8 +1449,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 mutable.value = mutable.value.copy(message = "The note changed while it was closing. It remains open with the latest text.")
                 return
             }
-            readerEcho.remove(id)
-            clearReaderEditProtocol(id)
             autosavePending.remove(id)
             change { state ->
                 val remaining = state.tabs.filterNot { it.id == id }
@@ -1601,7 +1481,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             val accepted = closedNoteMutex.withLock {
                 performCurrentReaderBarrier {
                     if(mutable.value.closedTabs.none {it.id==referenceNote.id})return@performCurrentReaderBarrier
-                    readerEcho.remove(note.id)
                     if (note.portable && note.uri != null && !note.assetsDirty) recordPortableBaseline(note.id, note.assetDirectory)
                     closedNoteRefs=closedNoteRefs.filterNot {it.id==note.id}
                     updatedRefs = closedNoteRefs
@@ -1794,6 +1673,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     }
     fun welcomeDone() { change { it.copy(welcomed = true) }; prefs.edit().putBoolean("welcomed", true).apply() }
     fun dismissMessage() { mutable.value = mutable.value.copy(message = null) }
+    fun notify(message: String) { mutable.value = mutable.value.copy(message = message) }
     fun dismissError() { mutable.value = mutable.value.copy(error = null) }
     internal fun clearPendingPortableWriteState() {
         portableOutput = null
@@ -2382,31 +2262,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     }
     internal fun bundlePortableAssetKeys(directory: String?): List<String> =
         runCatching { media.portableAssetKeys(directory) }.getOrDefault(emptyList())
-    private fun localPortableAssetKeys(note: Note): List<String> {
-        val keys = LinkedHashSet(bundlePortableAssetKeys(note.assetDirectory))
-        val sources = JSONArray(markdownImageSourcesJson(note.content))
-        for (i in 0 until sources.length()) {
-            val source = sources.getString(i)
-            if (!keys.contains(source) && media.validKey(source) && media.local(source, note.assetDirectory) != null) {
-                keys.add(source)
-            }
-        }
-        return keys.toList()
-    }
-    private fun canWritePortableNatively(note: Note): Boolean {
-        if (note.content.contains("![[")) return false
-        val directory = note.assetDirectory
-        if (directory != null) {
-            if (!Regex("[a-f0-9-]{36}").matches(directory)) return false
-            if (runCatching { media.portableAssetKeys(directory); true }.getOrDefault(false).not()) return false
-        }
-        val sources = JSONArray(markdownImageSourcesJson(note.content))
-        for (i in 0 until sources.length()) {
-            val source = sources.getString(i)
-            if (!media.validKey(source) || media.local(source, directory) == null) return false
-        }
-        return true
-    }
     private fun collectNativePortableAssets(note: Note): JSONObject {
         val existing = media.portableAssets(note.assetDirectory)
         val assets = JSONObject()
@@ -2419,6 +2274,32 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             }
         }
         return assets
+    }
+    /** [note]'s local pictures that [content] uses, as base64 keyed by source; PDF keys must be plain names. */
+    internal suspend fun nativeExportAssets(note: Note, content: String = note.content, pdf: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+        val all = runCatching { collectNativePortableAssets(note.copy(content = content)) }.getOrDefault(JSONObject())
+        if (!pdf) all else JSONObject().apply { all.keys().forEach { key -> if (Regex("[a-zA-Z0-9_.-]+").matches(key)) put(key, all.get(key)) } }
+    }
+    /** Writes [note] as a portable .smd to the destination or share target already chosen. */
+    fun exportPortable(note: Note = mutable.value.active) = viewModelScope.launch {
+        try {
+            writePortable(note.id, note.content, nativeExportAssets(note), save = false, originalContent = note.content)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            clearPendingPortableWriteState()
+            fail("Could not export portable note: ${error.message}")
+        }
+    }
+    /** Exports [note] as Markdown (or a zip with its pictures) to the note folder or share target. */
+    fun exportMarkdown(note: Note, archive: Boolean) = viewModelScope.launch {
+        try {
+            shareMarkdown(note.id, note.content, nativeExportAssets(note), archive)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            fail("Could not export Markdown: ${error.message}")
+        }
     }
     fun cancelSaveAs() {
         clearPendingPortableWriteState()
@@ -2454,48 +2335,23 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         }
         return note to switchedActiveTab
     }
-    private suspend fun launchPortableWriteOrFallback(note: Note, save: Boolean, switchedActiveTab: Boolean) {
-        if (requestPortableWrite == null && readerFlushRequester == null && readerFlushStatusRequester == null && !readerStateIsNativeAuthoritative(note.id)) {
+    private suspend fun launchPortableWriteOrFallback(note: Note, save: Boolean) {
+        busy(true)
+        try {
+            val latest = mutable.value.tabs.find { it.id == note.id }
+                ?.takeUnless { closingNoteIds.contains(note.id) }
+                ?: error("The note is no longer open")
+            require(latest.content == note.content) { "The note changed while preparing the portable save; try saving again" }
+            writePortable(latest.id, latest.content, nativeExportAssets(latest), save = save, originalContent = latest.content)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
             clearPendingPortableWriteState()
-            fail("The reader is not ready")
-            return
-        }
-        val useNativeFastPath = withContext(Dispatchers.IO) { canWritePortableNatively(note) }
-        if (useNativeFastPath) {
-            busy(true)
-            try {
-                val latest = mutable.value.tabs.find { it.id == note.id }
-                    ?.takeUnless { closingNoteIds.contains(note.id) }
-                    ?: error("The note is no longer open")
-                require(latest.content == note.content) { "The note changed while preparing the portable save; try saving again" }
-                val assets = withContext(Dispatchers.IO) { collectNativePortableAssets(latest) }
-                writePortable(latest.id, latest.content, assets, save = save, originalContent = latest.content)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                clearPendingPortableWriteState()
-                mutable.value = mutable.value.copy(busy = false)
-                throw cancelled
-            } catch (error: Exception) {
-                clearPendingPortableWriteState()
-                val fallback = "Could not save portable note: ${error.message}"
-                if (save) reportDocumentSaveFailure(note.id, error, fallback) else fail(fallback)
-            }
-            return
-        }
-        val localAssets = withContext(Dispatchers.IO) { localPortableAssetKeys(note) }
-        if (switchedActiveTab && (readerFlushStatusRequester != null || readerFlushRequester != null) && !awaitReaderSnapshot(note.id)) {
+            mutable.value = mutable.value.copy(busy = false)
+            throw cancelled
+        } catch (error: Exception) {
             clearPendingPortableWriteState()
-            readerBarrierFailed()
-            return
+            val fallback = "Could not save portable note: ${error.message}"
+            if (save) reportDocumentSaveFailure(note.id, error, fallback) else fail(fallback)
         }
-        val current = mutable.value.tabs.find { it.id == note.id }
-        if (closingNoteIds.contains(note.id) || current == null || current.content != note.content) {
-            clearPendingPortableWriteState()
-            fail("Could not save portable note: ${if (current == null || closingNoteIds.contains(note.id)) "The note is no longer open" else "The note changed while preparing the portable save; try saving again"}")
-            return
-        }
-        if (requestPortableWrite?.invoke(PortableWriteRequest(save = save, noteId = note.id, localAssets = localAssets)) == true) return
-        clearPendingPortableWriteState()
-        fail("The reader is not ready")
     }
     fun beginSaveAs(noteId: String = mutable.value.active.id) {
         if (mutable.value.busy) return
@@ -2513,11 +2369,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 fail("Could not save portable note: The note is no longer open")
                 return@launch
             }
-            if (requestPortableWrite == null && readerFlushRequester == null && readerFlushStatusRequester == null && !readerStateIsNativeAuthoritative(noteId)) {
-                clearPendingPortableWriteState()
-                fail("The reader is not ready")
-                return@launch
-            }
             promptedAssetAccess.removeAll { it.startsWith("$noteId\n") }
             val synced = synchronizeNoteForSave(noteId) ?: run {
                 clearPendingPortableWriteState()
@@ -2528,7 +2379,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             portableDestinationIsNew = true
             portableSaveAsNoteId = note.id
             portableForceOverwrite = true
-            launchPortableWriteOrFallback(note, save = false, switchedActiveTab = switchedActiveTab)
+            launchPortableWriteOrFallback(note, save = false)
         }
     }
     fun saveManual(noteId: String = mutable.value.active.id, forceOverwrite: Boolean = false) {
@@ -2556,7 +2407,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             if (note.portable) {
                 portableSaveAsNoteId = null
                 portableForceOverwrite = forceOverwrite
-                launchPortableWriteOrFallback(note, save = true, switchedActiveTab = switchedActiveTab)
+                launchPortableWriteOrFallback(note, save = true)
             } else {
                 save(uri = null, noteId = note.id, forceOverwrite = forceOverwrite, manualGuard = true)
             }
@@ -2590,7 +2441,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     documentWrites = documentWrites,
                     closingNoteIds = closingNoteIds,
                     autosavePending = autosavePending,
-                    readerEcho = readerEcho,
                     savedPortableAssets = savedPortableAssets,
                     viewModelRetired = viewModelRetired,
                     readState = { mutable.value },
@@ -2604,7 +2454,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     collectNativePortableAssets = ::collectNativePortableAssets,
                     cleanupPortableDirectories = ::cleanupPortableDirectories,
                     invalidateNoteAssets = ::invalidateNoteAssets,
-                    clearReaderEditProtocol = ::clearReaderEditProtocol,
                     recordPortableBaseline = ::recordPortableBaseline,
                     isDocumentAccessFailure = ::isDocumentAccessFailure,
                     requestDocumentAccess = { rawUri, existingNote, writing, explicit ->
@@ -3393,7 +3242,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             if (!::readerAssetCoordinatorCache.isInitialized) {
                 readerAssetCoordinatorCache = ReaderAssetCoordinator(
                     prefs = prefs, resolver = resolver, media = media,
-                    readerFolderIndex = readerFolderIndex, readerCapabilities = readerCapabilities,
+                    readerFolderIndex = readerFolderIndex,
                     readState = { mutable.value }, sameDocumentUri = ::sameDocumentUri,
                     noteForAsset = ::noteForAsset, resolveLinkedAssetUri = ::resolveLinkedAssetUri,
                     openWorkspaceLink = { documentPath, target, fragment, wikilink -> openWorkspaceLink(documentPath, target, fragment, wikilink) },
@@ -3407,9 +3256,6 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     suspend fun asset(document: String, source: String): String = readerAssetCoordinator.asset(document, source)
     internal fun resolveReaderAsset(document: String, source: String): Pair<String, ReaderAssetSource> =
         readerAssetCoordinator.resolveReaderAsset(document, source)
-    internal fun openReaderAsset(capability: ReaderAssetCapability): OpenReaderAsset = readerAssetCoordinator.openReaderAsset(capability)
-    internal fun openReaderAsset(noteId: String, source: String, expectedFingerprint: String): OpenReaderAsset =
-        readerAssetCoordinator.openReaderAsset(noteId, source, expectedFingerprint)
 
     /** Replace one image inside a saved portable note, without changing Markdown or other assets. */
     internal suspend fun replacePortableAsset(id: String, assetName: String, replacementPath: String, expectedRevision: String): JSONObject = withContext(Dispatchers.IO) {
@@ -3431,7 +3277,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             val old = media.readerAsset(target)
             val (_, incoming) = resolveReaderAsset(note.id, replacementPath)
             require(incoming.mime == old.mime) { "Replacement must keep the current image type and extension" }
-            require(incoming.size in 1..BoundedAssetInputStream.MAX_READER_ASSET_BYTES) { "Replacement image must be at most 25 MB" }
+            require(incoming.size in 1..MAX_READER_ASSET_BYTES) { "Replacement image must be at most 25 MB" }
             val incomingBytes = incoming.open().use { readLimited(it, 25_000_000) }
             val backup = target.readBytes()
             require(backup.size <= 25_000_000) { "Current image exceeds 25 MB" }
@@ -3771,10 +3617,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             if (mutable.value.active.id == id) {
                 result(images)
             } else {
-                val insertion = (0 until images.length()).joinToString("\n\n") { i ->
-                    val image = images.getJSONObject(i)
-                    "![${image.getString("alt").replace("[", "\\[").replace("]", "\\]")}](<${image.getString("source")}>)"
-                }
+                val insertion = imageMarkdown(images)
                 val note = mutable.value.tabs.find { it.id == id }
                 if (note != null) edit(id, note.content + "\n\n" + insertion + "\n")
                 result(null)
@@ -3815,4 +3658,10 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             throw error
         } finally { staging.deleteRecursively() }
     }
+}
+
+/** Markdown image lines for imported pictures (`alt`, `source` objects). */
+internal fun imageMarkdown(images: JSONArray): String = (0 until images.length()).joinToString("\n\n") { i ->
+    val image = images.getJSONObject(i)
+    "![${image.getString("alt").replace("[", "\\[").replace("]", "\\]")}](<${image.getString("source")}>)"
 }

@@ -100,12 +100,9 @@ class PortableAgentSaveSafetyTest {
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
                 StudioViewModel(app, workspaceKey).apply {
                     reading(autosave = false)
-                    readerFlushRequester = { true }
                 } as T
         }
         val model = androidx.lifecycle.ViewModelProvider(store, factory)[StudioViewModel::class.java]
-        val capabilities = ReaderAssetCapabilities()
-        model.attachReaderCapabilities(capabilities)
         try {
             val file = File(tempDir, "refresh.smd")
             file.outputStream().use { model.media.writeFmd(it, "# Version 1\n\n![Fig](assets/fig.svg)\n", svgAssets("assets/fig.svg", svgA)) }
@@ -123,8 +120,7 @@ class PortableAgentSaveSafetyTest {
                 bundlesRoot.listFiles()?.map { it.name }?.toSet().orEmpty() == baselineDirs + initialDir
             }
 
-            // 2. Updating only an embedded asset externally reloads assetDirectory, invalidates reader assets, and deletes initialDir.
-            val staleCapability = capabilities.register(noteId, "assets/fig.svg", "image/svg+xml", "fp-1")!!
+            // 2. Updating only an embedded asset externally reloads assetDirectory and deletes initialDir.
             file.outputStream().use { model.media.writeFmd(it, "# Version 1\n\n![Fig](assets/fig.svg)\n", svgAssets("assets/fig.svg", svgB)) }
             model.refreshExternal()
             awaitJob(model.refreshJob!!)
@@ -132,7 +128,6 @@ class PortableAgentSaveSafetyTest {
             val assetUpdatedDir = model.state.value.active.assetDirectory!!
             assertNotEquals(initialDir, assetUpdatedDir)
             assertArrayEquals(svgB, model.media.local("assets/fig.svg", assetUpdatedDir)!!.readBytes())
-            assertNull(capabilities.lookup(staleCapability.token) { true })
             awaitCondition {
                 !File(bundlesRoot, initialDir).exists() &&
                     bundlesRoot.listFiles()?.map { it.name }?.toSet().orEmpty() == baselineDirs + assetUpdatedDir
@@ -211,7 +206,6 @@ class PortableAgentSaveSafetyTest {
             model.refreshExternalPreIoObserver = null
             model.refreshExternalIoObserver = null
             model.refreshPostAdoptObserver = null
-            model.detachReaderCapabilities(capabilities)
             val openDirs = model.state.value.tabs.mapNotNull { it.assetDirectory }
             store.clear()
             openDirs.forEach { File(bundlesRoot, it).deleteRecursively() }
@@ -233,7 +227,6 @@ class PortableAgentSaveSafetyTest {
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
                 StudioViewModel(app, workspaceKey).apply {
                     reading(autosave = false)
-                    readerFlushRequester = { true }
                 } as T
         }
         val model = androidx.lifecycle.ViewModelProvider(store, factory)[StudioViewModel::class.java]
@@ -411,7 +404,6 @@ class PortableAgentSaveSafetyTest {
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
                 StudioViewModel(app, workspaceKey).apply {
                     reading(autosave = false)
-                    readerFlushRequester = { true }
                 } as T
         }
         val model = androidx.lifecycle.ViewModelProvider(store, factory)[StudioViewModel::class.java]

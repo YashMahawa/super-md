@@ -19,7 +19,7 @@ data class BundledThemePreset(
     val name: String,
     val filename: String = "$id.supermd-theme.json",
 ) {
-    val assetPath: String get() = "web/themes/$filename"
+    val assetPath: String get() = "bundled/themes/$filename"
 }
 
 data class SavedThemeEntry(
@@ -49,7 +49,7 @@ private fun parseBundledThemeCatalog(raw: String): List<BundledThemePreset> {
 
 internal val BUNDLED_THEMES: List<BundledThemePreset> by lazy {
     sequenceOf(
-        "src/main/assets/web/themes/index.json",
+        "src/main/assets/bundled/themes/index.json",
         "../public/themes/index.json",
         "../../public/themes/index.json",
         "public/themes/index.json",
@@ -61,9 +61,9 @@ internal val BUNDLED_THEMES: List<BundledThemePreset> by lazy {
 
 internal fun bundledThemes(assets: AssetManager? = null): List<BundledThemePreset> {
     val catalog = runCatching {
-        assets?.open("web/themes/index.json")?.use(::readBoundedThemeStream)
+        assets?.open("bundled/themes/index.json")?.use(::readBoundedThemeStream)
     }.getOrNull()?.let(::parseBundledThemeCatalog)?.takeIf { it.isNotEmpty() } ?: BUNDLED_THEMES
-    val files = runCatching { assets?.list("web/themes")?.toSet() }.getOrNull().orEmpty()
+    val files = runCatching { assets?.list("bundled/themes")?.toSet() }.getOrNull().orEmpty()
     if (files.isEmpty()) return catalog
     val known = catalog.associateBy { it.filename }
     val matched = catalog.filter { it.filename in files }.toMutableList()
@@ -72,7 +72,7 @@ internal fun bundledThemes(assets: AssetManager? = null): List<BundledThemePrese
         val id = filename.removeSuffix(".supermd-theme.json")
         if (!PRESET_ID_REGEX.matches(id)) continue
         val label = runCatching {
-            val raw = assets!!.open("web/themes/$filename").use(::readBoundedThemeStream)
+            val raw = assets!!.open("bundled/themes/$filename").use(::readBoundedThemeStream)
             JSONObject(raw).optString("name").takeIf { it.isNotBlank() }
         }.getOrNull() ?: id.replace('-', ' ').replaceFirstChar(Char::uppercase)
         matched += BundledThemePreset(id, label, filename)
