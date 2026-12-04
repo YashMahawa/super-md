@@ -7,6 +7,35 @@
 @define-color smd_accent #f2c492;
 @define-color smd_on_accent #38220f;
 
+/* GTK's built-in theme paints states we don't restyle (pressed rows,
+   entries, popovers, dialogs, selections) from these names; derive them
+   from the theme so no state ever falls back to Adwaita's white. */
+@define-color window_bg_color @smd_background;
+@define-color window_fg_color @smd_text;
+@define-color view_bg_color @smd_background;
+@define-color view_fg_color @smd_text;
+@define-color headerbar_bg_color @smd_surface;
+@define-color headerbar_fg_color @smd_text;
+@define-color card_bg_color @smd_surface;
+@define-color card_fg_color @smd_text;
+@define-color popover_bg_color @smd_surface;
+@define-color popover_fg_color @smd_text;
+@define-color dialog_bg_color @smd_surface;
+@define-color dialog_fg_color @smd_text;
+@define-color sidebar_bg_color @smd_surface;
+@define-color sidebar_fg_color @smd_text;
+@define-color accent_bg_color @smd_accent;
+@define-color accent_fg_color @smd_on_accent;
+@define-color accent_color @smd_accent;
+@define-color theme_bg_color @smd_background;
+@define-color theme_fg_color @smd_text;
+@define-color theme_base_color @smd_background;
+@define-color theme_text_color @smd_text;
+@define-color theme_selected_bg_color @smd_accent;
+@define-color theme_selected_fg_color @smd_on_accent;
+@define-color insensitive_bg_color @smd_surface;
+@define-color borders @smd_line;
+
 .supermd-window {
   font-size: 16px;
   /* Just below opaque: GTK then declares no opaque region, so compositors
@@ -31,7 +60,7 @@
 }
 
 .supermd-window button:hover {
-  background: shade(@smd_surface_high, 1.22);
+  background: mix(@smd_surface_high, @smd_text, .09);
 }
 
 .supermd-window button:active, .supermd-window button:checked,
@@ -132,7 +161,7 @@
 }
 .supermd-window switch:hover slider { background: alpha(@smd_text, .78); box-shadow: 0 0 0 10px alpha(@smd_text, .08); }
 .supermd-window switch:checked slider { transform: none; background: @smd_on_accent; }
-.supermd-window switch:checked:hover slider { background: shade(@smd_on_accent, 1.25); box-shadow: 0 0 0 6px alpha(@smd_accent, .14); }
+.supermd-window switch:checked:hover slider { background: mix(@smd_on_accent, @smd_accent, .12); box-shadow: 0 0 0 6px alpha(@smd_accent, .14); }
 .supermd-window switch:active slider, .supermd-window switch:checked:active slider { transform: scale(1.17); }
 .supermd-window switch image { color: transparent; }
 
@@ -148,7 +177,7 @@
   font-weight: 500;
   transition: border-radius 160ms ease-out, background-color 140ms ease-out;
 }
-.supermd-window button.choice-field.open { border-radius: 14px; background: shade(@smd_surface_high, 1.15); }
+.supermd-window button.choice-field.open { border-radius: 14px; background: mix(@smd_surface_high, @smd_text, .07); }
 .choice-caret { transition: -gtk-icon-transform 160ms ease-out; }
 .choice-field.open .choice-caret { -gtk-icon-transform: rotate(180deg); }
 popover.smd-menu { background: transparent; box-shadow: none; padding: 0; }
@@ -267,7 +296,7 @@ popover.smd-menu entry.menu-search:focus-within { box-shadow: inset 0 0 0 2px @s
   color: @smd_text;
   font-weight: 600;
 }
-.supermd-window .viewer-bar button.pill:hover { background: shade(@smd_surface_high, 1.22); }
+.supermd-window .viewer-bar button.pill:hover { background: mix(@smd_surface_high, @smd_text, .09); }
 expressive-slider { min-height: 44px; }
 .expressive-slider-value { color: @smd_secondary; font-weight: 600; font-feature-settings: "tnum"; }
 .content-zoom-slider { margin: 0 4px; }
@@ -442,7 +471,7 @@ expressive-slider { min-height: 44px; }
 .code-header button.code-copy:hover { background: alpha(@smd_accent, 0.24); }
 .code-header button.code-copy:active { border-radius: 10px; }
 .code-header button.code-run { background: @smd_accent; color: @smd_on_accent; }
-.code-header button.code-run:hover { background: shade(@smd_accent, 1.08); }
+.code-header button.code-run:hover { background: mix(@smd_accent, @smd_text, .1); }
 .code-header button.code-run.running { background: alpha(@smd_accent, 0.24); color: @smd_text; }
 /* `.cell-output`: the Python cell's printed text and figures. */
 .cell-output {
@@ -678,7 +707,7 @@ popover.smd-menu .menu-shortcut { color: @smd_secondary; font-size: 15px; }
   background: transparent;
   box-shadow: none;
 }
-.supermd-window .document-modes button.icon-button:hover { background: shade(@smd_surface_high, 1.2); }
+.supermd-window .document-modes button.icon-button:hover { background: mix(@smd_surface_high, @smd_text, .09); }
 /* Qt ThemeSurface: the toolbar and mode bar are surface-low; tabs sit on
    the surface between them. */
 .window-header { background: @smd_surface; }
@@ -721,7 +750,7 @@ popover.smd-menu .menu-shortcut { color: @smd_secondary; font-size: 15px; }
   box-shadow: none;
 }
 .supermd-window .find-bar button.find-option image { -gtk-icon-size: 20px; }
-.supermd-window .find-bar button.find-option:hover { background: shade(@smd_surface, 1.3); }
+.supermd-window .find-bar button.find-option:hover { background: mix(@smd_surface, @smd_text, .1); }
 .supermd-window .find-bar button.find-option:checked { background: @smd_accent; color: @smd_on_accent; }
 /* Step decks (src/styles.css `.step-cards`). */
 .step-cards {
