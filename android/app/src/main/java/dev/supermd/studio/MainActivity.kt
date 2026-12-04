@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -49,6 +50,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -2116,11 +2118,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 ToggleButton(
                     checked = actualMode == mode,
                     onCheckedChange = { onSelectMode(mode) },
-                    shapes = when (index) {
-                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                    },
+                    shapes = connectedShapes(index, modes.lastIndex),
+                    colors = connectedColors(),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { role = Role.RadioButton },
                 ) {
@@ -2654,31 +2653,38 @@ private fun hex(color: Color) = "#%06x".format(color.toArgb() and 0xffffff)
 
 @Composable private fun SettingsHome(onOpen: (String?)->Unit) {
     val categories = listOf(
-        "Appearance" to "Themes, colors, motion and custom theme files",
-        "Reading & media" to "Typography, reading layout, images and diagrams",
-        "Files & startup" to "Autosave, startup behavior, note location and recovery",
-        "Writing & shortcuts" to "Spelling, LaTeX, selected text and Python",
-        "Agent connection" to "Pair and manage local agent access",
-        "Storage" to "Inspect app-owned storage",
-        "Updates & about" to "Release updates, notifications and app details"
+        Triple("Appearance", "Themes, colors, motion and custom theme files", Icons.Rounded.Palette),
+        Triple("Reading & media", "Typography, reading layout, images and diagrams", Icons.AutoMirrored.Rounded.MenuBook),
+        Triple("Files & startup", "Autosave, startup behavior, note location and recovery", Icons.Rounded.FolderOpen),
+        Triple("Writing & shortcuts", "Spelling, LaTeX, selected text and Python", Icons.Rounded.EditNote),
+        Triple("Agent connection", "Pair and manage local agent access", Icons.Rounded.Hub),
+        Triple("Storage", "Inspect app-owned storage", Icons.Rounded.Storage),
+        Triple("Updates & about", "Release updates, notifications and app details", Icons.Rounded.Info),
     )
+    val palette = MaterialTheme.colorScheme
+    val badges = listOf(palette.primaryContainer to palette.onPrimaryContainer, palette.secondaryContainer to palette.onSecondaryContainer,
+        palette.tertiaryContainer to palette.onTertiaryContainer)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Personalize Super MD", style = MaterialTheme.typography.headlineSmall)
-            Text("Choose a settings section", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
-            categories.forEach { (title, description) ->
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth().clickable { onOpen(title) }
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(title, style = MaterialTheme.typography.titleMedium)
-                            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Choose a settings section", style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+            Spacer(Modifier.height(14.dp))
+            // One connected group, as Android's own settings: round outer
+            // corners, tight inner ones, a tinted badge for each section.
+            categories.forEachIndexed { index, (title, description, icon) ->
+                val outer = 24.dp; val inner = 6.dp
+                val shape = RoundedCornerShape(if (index == 0) outer else inner, if (index == 0) outer else inner,
+                    if (index == categories.lastIndex) outer else inner, if (index == categories.lastIndex) outer else inner)
+                Surface(shape = shape, color = palette.surfaceContainer, modifier = Modifier.fillMaxWidth().clip(shape).clickable { onOpen(title) }) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val (container, content) = badges[index % badges.size]
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
+                            Icon(icon, null, Modifier.size(22.dp), tint = content)
                         }
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(20.dp).graphicsLayer(rotationZ = 180f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleMedium)
+                            Text(description, style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -2695,9 +2701,24 @@ private fun hex(color: Color) = "#%06x".format(color.toArgb() and 0xffffff)
     }
 }
 
+/** Material 3 Expressive connected button group shapes for item [index] of [last]+1. */
+@Composable internal fun connectedShapes(index: Int, last: Int) = when (index) {
+    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+    last -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+}
+
+/** Unchecked buttons on a tinted container, so the group reads as one control on any surface. */
+@Composable internal fun connectedColors() = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+
 @Composable internal fun Choice(label: String, value: String, choices: List<Pair<String,String>>, change: (String) -> Unit) {
     Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { choices.forEach { (key, name) -> FilterChip(selected = value == key, onClick = { change(key) }, label = { Text(name) }) } }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        choices.forEachIndexed { index, (key, name) ->
+            ToggleButton(checked = value == key, onCheckedChange = { change(key) }, shapes = connectedShapes(index, choices.lastIndex), colors = connectedColors(),
+                modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton }) { Text(name, maxLines = 1) }
+        }
+    }
 }
 
 @Composable internal fun StudySlider(value: Float, valueRange: ClosedFloatingPointRange<Float>, onCommit: (Float) -> Unit) {

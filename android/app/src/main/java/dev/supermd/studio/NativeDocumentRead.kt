@@ -55,6 +55,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.LocalTextStyle
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -322,7 +326,7 @@ private fun Paragraph(
             when {
                 picture != null -> {
                     val id = "m$math"
-                    inline[id] = mathContent(picture, density)
+                    inline[id] = mathContent(picture, density, with(density) { size.sp.toPx() })
                     appendInlineContent(id, run.text)
                 }
                 run.target != null && run.kind != "math" -> {
@@ -334,15 +338,26 @@ private fun Paragraph(
             }
         }
     }
-    Text(text, modifier.fillMaxWidth(), inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight)
+    // Minimum, not fixed, line height: a line holding a tall formula grows.
+    Text(text, modifier.fillMaxWidth(), inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
+        style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES))
 }
 
-private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density): InlineTextContent = with(density) {
-    val width = picture.bitmap.width.toSp()
-    // The placeholder covers the part above the baseline; the rest hangs below.
-    InlineTextContent(Placeholder(width, picture.baseline.toSp(), PlaceholderVerticalAlign.AboveBaseline)) {
+/**
+ * A formula placeholder centred on the text's middle (about 0.34 em above
+ * the baseline) and padded to be symmetric, so it reserves room for the
+ * formula's depth below the baseline as well as its height above, and the
+ * line grows instead of overlapping its neighbours.
+ */
+private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density, emPx: Float): InlineTextContent = with(density) {
+    val middle = 0.34f * emPx
+    val above = picture.baseline - middle
+    val below = picture.bitmap.height - picture.baseline + middle
+    val half = maxOf(above, below) + 0.08f * emPx
+    InlineTextContent(Placeholder(picture.bitmap.width.toSp(), (2 * half).toSp(), PlaceholderVerticalAlign.TextCenter)) {
         Image(picture.bitmap.asImageBitmap(), null,
             Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                .offset { androidx.compose.ui.unit.IntOffset(0, (half - above).roundToInt()) }
                 .requiredSize(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
     }
 }
@@ -503,3 +518,5 @@ internal fun NativeReadFindDialog(query: String, onQuery: (String) -> Unit, onFi
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }
+
+private val GROWING_LINES = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None, LineHeightStyle.Mode.Minimum)
