@@ -419,4 +419,15 @@
     <string name="pdf_exported">PDF diekspor</string>
     <string name="could_not_insert_image">Tidak dapat menyisipkan gambar: %1$s</string>
     <string name="unsupported_drop_image">Hanya gambar yang didukung (PNG, JPEG, GIF, WebP, AVIF, SVG) yang dapat dijatuhkan ke catatan.</string>
+    <string name="accent_custom">Kustom</string>
+    <string name="seed_hue">Rona</string>
+    <string name="seed_chroma">Kroma</string>
+    <string name="seed_tone">Tingkat terang</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Warna heksadesimal</string>
+    <string name="seed_hex_invalid">Gunakan enam digit heksadesimal, seperti #386aaf</string>
+    <string name="seed_suggestions">Warna yang disarankan</string>
+    <string name="seed_swatch">Gunakan %1$s</string>
+    <string name="seed_reset">Setel ulang</string>
+    <string name="seed_adjusted">Warna utama memakai tingkat terang %1$d agar teks tetap terbaca.</string>
 </resources>

@@ -419,4 +419,15 @@
     <string name="pdf_exported">Đã xuất PDF</string>
     <string name="could_not_insert_image">Không thể chèn hình ảnh: %1$s</string>
     <string name="unsupported_drop_image">Chỉ có thể thả hình ảnh được hỗ trợ (PNG, JPEG, GIF, WebP, AVIF, SVG) vào ghi chú.</string>
+    <string name="accent_custom">Tùy chỉnh</string>
+    <string name="seed_hue">Sắc độ</string>
+    <string name="seed_chroma">Độ bão hòa</string>
+    <string name="seed_tone">Độ sáng</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Màu hex</string>
+    <string name="seed_hex_invalid">Nhập sáu chữ số hex, ví dụ #386aaf</string>
+    <string name="seed_suggestions">Màu gợi ý</string>
+    <string name="seed_swatch">Dùng %1$s</string>
+    <string name="seed_reset">Đặt lại</string>
+    <string name="seed_adjusted">Màu chính dùng độ sáng %1$d để văn bản luôn dễ đọc.</string>
 </resources>

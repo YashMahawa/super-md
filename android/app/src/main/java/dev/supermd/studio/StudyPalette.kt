@@ -30,5 +30,6 @@ internal fun studyLightColors(base: ColorScheme): ColorScheme {
 
 // Google's Material Color Utilities TONALSPOT roles, same seeds as desktop.
 internal fun accentColors(base:ColorScheme,name:String,dark:Boolean):ColorScheme {
+    seedOf(name)?.let { return seedScheme(Hct.of(it), dark) }
     return if(name=="system") base else manualAccent(name,dark)
 }

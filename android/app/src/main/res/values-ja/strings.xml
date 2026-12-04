@@ -419,4 +419,15 @@
     <string name="pdf_exported">PDF をエクスポートしました</string>
     <string name="could_not_insert_image">画像を挿入できませんでした: %1$s</string>
     <string name="unsupported_drop_image">ノートにドロップできるのは対応する画像 (PNG、JPEG、GIF、WebP、AVIF、SVG) のみです。</string>
+    <string name="accent_custom">カスタム</string>
+    <string name="seed_hue">色相</string>
+    <string name="seed_chroma">彩度</string>
+    <string name="seed_tone">トーン</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">16 進カラー</string>
+    <string name="seed_hex_invalid">#386aaf のように 16 進数 6 桁で入力してください</string>
+    <string name="seed_suggestions">おすすめの色</string>
+    <string name="seed_swatch">%1$s を使用</string>
+    <string name="seed_reset">リセット</string>
+    <string name="seed_adjusted">テキストを読みやすく保つため、メインカラーはトーン %1$d を使用します。</string>
 </resources>

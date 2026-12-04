@@ -422,4 +422,15 @@
     <string name="pdf_exported">PDF geëxporteerd</string>
     <string name="could_not_insert_image">Afbeelding kon niet worden ingevoegd: %1$s</string>
     <string name="unsupported_drop_image">Alleen ondersteunde afbeeldingen (PNG, JPEG, GIF, WebP, AVIF of SVG) kunnen in een notitie worden neergezet.</string>
+    <string name="accent_custom">Aangepast</string>
+    <string name="seed_hue">Tint</string>
+    <string name="seed_chroma">Chroma</string>
+    <string name="seed_tone">Toon</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Hexkleur</string>
+    <string name="seed_hex_invalid">Gebruik zes hexcijfers, zoals #386aaf</string>
+    <string name="seed_suggestions">Voorgestelde kleuren</string>
+    <string name="seed_swatch">%1$s gebruiken</string>
+    <string name="seed_reset">Herstellen</string>
+    <string name="seed_adjusted">De hoofdkleur gebruikt toon %1$d zodat tekst leesbaar blijft.</string>
 </resources>

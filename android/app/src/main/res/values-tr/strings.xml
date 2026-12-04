@@ -422,4 +422,15 @@
     <string name="pdf_exported">PDF dışa aktarıldı</string>
     <string name="could_not_insert_image">Görsel eklenemedi: %1$s</string>
     <string name="unsupported_drop_image">Bir nota yalnızca desteklenen görseller (PNG, JPEG, GIF, WebP, AVIF, SVG) bırakılabilir.</string>
+    <string name="accent_custom">Özel</string>
+    <string name="seed_hue">Ton açısı</string>
+    <string name="seed_chroma">Kroma</string>
+    <string name="seed_tone">Ton</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Onaltılık renk</string>
+    <string name="seed_hex_invalid">#386aaf gibi altı onaltılık basamak kullanın</string>
+    <string name="seed_suggestions">Önerilen renkler</string>
+    <string name="seed_swatch">%1$s kullan</string>
+    <string name="seed_reset">Sıfırla</string>
+    <string name="seed_adjusted">Metnin okunaklı kalması için ana renk %1$d tonunu kullanır.</string>
 </resources>

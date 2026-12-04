@@ -425,4 +425,15 @@
     <string name="pdf_exported">PDF esportato</string>
     <string name="could_not_insert_image">Impossibile inserire l\'immagine: %1$s</string>
     <string name="unsupported_drop_image">Nella nota si possono trascinare solo immagini supportate (PNG, JPEG, GIF, WebP, AVIF o SVG).</string>
+    <string name="accent_custom">Personalizzato</string>
+    <string name="seed_hue">Tinta</string>
+    <string name="seed_chroma">Croma</string>
+    <string name="seed_tone">Tono</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Colore esadecimale</string>
+    <string name="seed_hex_invalid">Usa sei cifre esadecimali, come #386aaf</string>
+    <string name="seed_suggestions">Colori suggeriti</string>
+    <string name="seed_swatch">Usa %1$s</string>
+    <string name="seed_reset">Ripristina</string>
+    <string name="seed_adjusted">Il colore principale usa il tono %1$d per mantenere il testo leggibile.</string>
 </resources>

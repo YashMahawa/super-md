@@ -419,4 +419,15 @@
     <string name="pdf_exported">已匯出 PDF</string>
     <string name="could_not_insert_image">無法插入圖片：%1$s</string>
     <string name="unsupported_drop_image">只能將支援的圖片（PNG、JPEG、GIF、WebP、AVIF 或 SVG）拖放到筆記中。</string>
+    <string name="accent_custom">自訂</string>
+    <string name="seed_hue">色相</string>
+    <string name="seed_chroma">色度</string>
+    <string name="seed_tone">色調</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">十六進位顏色</string>
+    <string name="seed_hex_invalid">請輸入六位十六進位數字，例如 #386aaf</string>
+    <string name="seed_suggestions">建議顏色</string>
+    <string name="seed_swatch">使用 %1$s</string>
+    <string name="seed_reset">重設</string>
+    <string name="seed_adjusted">主色使用色調 %1$d，讓文字保持清楚易讀。</string>
 </resources>

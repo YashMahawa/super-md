@@ -469,4 +469,15 @@
     <string name="pdf_exported">PDF exported</string>
     <string name="could_not_insert_image">Could not insert image: %1$s</string>
     <string name="unsupported_drop_image">Only supported images (PNG, JPEG, GIF, WebP, AVIF, or SVG) can be dropped into a note.</string>
+    <string name="accent_custom">Custom</string>
+    <string name="seed_hue">Hue</string>
+    <string name="seed_chroma">Chroma</string>
+    <string name="seed_tone">Tone</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Hex colour</string>
+    <string name="seed_hex_invalid">Use six hex digits, like #386aaf</string>
+    <string name="seed_suggestions">Suggested colours</string>
+    <string name="seed_swatch">Use %1$s</string>
+    <string name="seed_reset">Reset</string>
+    <string name="seed_adjusted">Primary uses tone %1$d so text stays readable.</string>
 </resources>

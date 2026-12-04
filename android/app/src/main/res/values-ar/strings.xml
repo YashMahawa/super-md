@@ -434,4 +434,15 @@
     <string name="pdf_exported">تم تصدير PDF</string>
     <string name="could_not_insert_image">تعذّر إدراج الصورة: %1$s</string>
     <string name="unsupported_drop_image">لا يمكن إفلات سوى الصور المدعومة (PNG أو JPEG أو GIF أو WebP أو AVIF أو SVG) في ملاحظة.</string>
+    <string name="accent_custom">مخصص</string>
+    <string name="seed_hue">درجة اللون</string>
+    <string name="seed_chroma">الإشباع</string>
+    <string name="seed_tone">الدرجة</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">لون سداسي عشري</string>
+    <string name="seed_hex_invalid">استخدم ستة أرقام سداسية عشرية، مثل #386aaf</string>
+    <string name="seed_suggestions">ألوان مقترحة</string>
+    <string name="seed_swatch">استخدام %1$s</string>
+    <string name="seed_reset">إعادة الضبط</string>
+    <string name="seed_adjusted">يستخدم اللون الأساسي الدرجة %1$d ليبقى النص مقروءًا.</string>
 </resources>

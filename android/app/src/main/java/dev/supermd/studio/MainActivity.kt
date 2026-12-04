@@ -339,15 +339,18 @@ internal fun validateAgentSavePrecheck(
     val custom=remember(state.customTheme){themeDocument(state.customTheme)}
     val colors = remember(context,dark,theme,state.accent,custom) {
         var base = when { Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context); dark -> darkColorScheme(primary = Color(0xffb2c8ff), secondary = Color(0xffbcc6dc)); else -> lightColorScheme(primary = Color(0xff42669e), onPrimary = Color.White, primaryContainer = Color(0xffd7e3ff), onPrimaryContainer = Color(0xff162c4c), secondary = Color(0xff56647c), surface = Color(0xfff7f9fd), background = Color(0xfff7f9fd), surfaceContainerLow = Color(0xfff0f3fa), surfaceContainerHigh = Color(0xffe5ebf5)) }
-        base=accentColors(base,custom?.optString("accent")?:state.accent,dark)
+        val accent=custom?.optString("accent")?:state.accent
+        base=accentColors(base,accent,dark)
         if (!dark) base = studyLightColors(base)
+        if (seedOf(accent) != null) base = keepSeedReadable(base, dark)
         if (theme == "black") base = manualAccent("neutral",true).copy(primary=Color(0xffdedede),onPrimary=Color(0xff1a1a1a),primaryContainer=Color(0xff343434),onPrimaryContainer=Color(0xfff0f0f0),background=Color.Black,surface=Color.Black,surfaceContainer=Color(0xff171717),surfaceContainerLow=Color(0xff101010),surfaceContainerHigh=Color(0xff242424))
         customThemeColors(base,custom,theme,dark)
     }
     val systemMotion = isSystemMotionEnabled(context)
     val shapes=remember(custom){val radius=custom?.optJSONObject("metrics")?.optDouble("controlRadius",Double.NaN);if(radius!=null&&radius.isFinite())Shapes().copy(small=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),medium=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),large=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp))else Shapes()}
-    MaterialExpressiveTheme(colorScheme = colors, shapes=shapes, motionScheme = if (state.motion && systemMotion) MotionScheme.expressive() else NoMotionScheme) {
-        Surface(Modifier.fillMaxSize(), color = colors.surface, contentColor = colors.onSurface) {
+    val shown = fadedScheme(colors, custom?.optString("accent") ?: state.accent, dark, state.motion && systemMotion)
+    MaterialExpressiveTheme(colorScheme = shown, shapes=shapes, motionScheme = if (state.motion && systemMotion) MotionScheme.expressive() else NoMotionScheme) {
+        Surface(Modifier.fillMaxSize(), color = shown.surface, contentColor = shown.onSurface) {
             StudioContent(model, state, activity, dark, state.motion && systemMotion)
         }
     }
@@ -1996,7 +1999,13 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 Text(stringResource(R.string.appearance_intro), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Choice(stringResource(R.string.workspace_theme), state.theme, themes) { model.appearance(theme = it) }
                 Choice(stringResource(R.string.fullscreen_theme), state.fullscreenTheme, themes) { model.appearance(fullTheme = it) }
-                if(state.customTheme.isBlank())Choice(stringResource(R.string.theme_color),state.accent,listOf("system" to stringResource(R.string.theme_system),"blue" to stringResource(R.string.accent_blue),"violet" to stringResource(R.string.accent_violet),"rose" to stringResource(R.string.accent_rose),"amber" to stringResource(R.string.accent_amber))){model.appearance(accent=it)}
+                if(state.customTheme.isBlank()) {
+                    val primary = MaterialTheme.colorScheme.primary
+                    Choice(stringResource(R.string.theme_color),if(seedOf(state.accent)!=null)"custom" else state.accent,listOf("system" to stringResource(R.string.theme_system),"blue" to stringResource(R.string.accent_blue),"violet" to stringResource(R.string.accent_violet),"rose" to stringResource(R.string.accent_rose),"amber" to stringResource(R.string.accent_amber),"custom" to stringResource(R.string.accent_custom))){
+                        if(it=="custom") { if(seedOf(state.accent)==null) model.appearance(accent=seedNear(primary)) } else model.appearance(accent=it)
+                    }
+                    SeedColorPicker(state.accent, state.motion, onApply = { model.appearance(accent = it) }, onReset = { model.appearance(accent = "system") })
+                }
                 else Text(stringResource(R.string.custom_theme_colors_note),style=MaterialTheme.typography.bodySmall)
                 SwitchRow(stringResource(R.string.expressive_motion), state.motion, description = stringResource(R.string.motion_description)) { model.appearance(motion = it) }
             }

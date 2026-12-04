@@ -425,4 +425,15 @@
     <string name="pdf_exported">PDF exporté</string>
     <string name="could_not_insert_image">Impossible d\'insérer l\'image : %1$s</string>
     <string name="unsupported_drop_image">Seules les images prises en charge (PNG, JPEG, GIF, WebP, AVIF ou SVG) peuvent être déposées dans une note.</string>
+    <string name="accent_custom">Personnalisée</string>
+    <string name="seed_hue">Teinte</string>
+    <string name="seed_chroma">Chroma</string>
+    <string name="seed_tone">Luminosité</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Couleur hexadécimale</string>
+    <string name="seed_hex_invalid">Utilisez six chiffres hexadécimaux, comme #386aaf</string>
+    <string name="seed_suggestions">Couleurs suggérées</string>
+    <string name="seed_swatch">Utiliser %1$s</string>
+    <string name="seed_reset">Réinitialiser</string>
+    <string name="seed_adjusted">La couleur principale utilise la luminosité %1$d pour garder le texte lisible.</string>
 </resources>

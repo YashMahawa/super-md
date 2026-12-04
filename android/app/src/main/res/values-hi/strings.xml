@@ -422,4 +422,15 @@
     <string name="pdf_exported">PDF एक्सपोर्ट हुआ</string>
     <string name="could_not_insert_image">चित्र नहीं डाला जा सका: %1$s</string>
     <string name="unsupported_drop_image">नोट में सिर्फ़ समर्थित चित्र (PNG, JPEG, GIF, WebP, AVIF या SVG) डाले जा सकते हैं।</string>
+    <string name="accent_custom">कस्टम</string>
+    <string name="seed_hue">ह्यू</string>
+    <string name="seed_chroma">क्रोमा</string>
+    <string name="seed_tone">टोन</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">हेक्स रंग</string>
+    <string name="seed_hex_invalid">छह हेक्स अंक लिखें, जैसे #386aaf</string>
+    <string name="seed_suggestions">सुझाए गए रंग</string>
+    <string name="seed_swatch">%1$s इस्तेमाल करें</string>
+    <string name="seed_reset">रीसेट करें</string>
+    <string name="seed_adjusted">प्राइमरी टोन %1$d पर है, ताकि टेक्स्ट पढ़ने योग्य रहे।</string>
 </resources>

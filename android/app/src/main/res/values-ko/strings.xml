@@ -419,4 +419,15 @@
     <string name="pdf_exported">PDF를 내보냈습니다</string>
     <string name="could_not_insert_image">이미지를 삽입하지 못했습니다: %1$s</string>
     <string name="unsupported_drop_image">지원되는 이미지(PNG, JPEG, GIF, WebP, AVIF, SVG)만 노트에 끌어다 놓을 수 있습니다.</string>
+    <string name="accent_custom">사용자 지정</string>
+    <string name="seed_hue">색상</string>
+    <string name="seed_chroma">채도</string>
+    <string name="seed_tone">톤</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">16진수 색상</string>
+    <string name="seed_hex_invalid">#386aaf처럼 16진수 여섯 자리를 입력하세요</string>
+    <string name="seed_suggestions">추천 색상</string>
+    <string name="seed_swatch">%1$s 사용</string>
+    <string name="seed_reset">재설정</string>
+    <string name="seed_adjusted">텍스트를 읽기 쉽도록 기본 색상은 톤 %1$d을(를) 사용합니다.</string>
 </resources>

@@ -422,4 +422,15 @@
     <string name="pdf_exported">PDF এক্সপোর্ট হয়েছে</string>
     <string name="could_not_insert_image">ছবি যোগ করা যায়নি: %1$s</string>
     <string name="unsupported_drop_image">নোটে শুধু সমর্থিত ছবি (PNG, JPEG, GIF, WebP, AVIF, SVG) ছাড়া যায়।</string>
+    <string name="accent_custom">কাস্টম</string>
+    <string name="seed_hue">রঙের ধরন</string>
+    <string name="seed_chroma">ক্রোমা</string>
+    <string name="seed_tone">টোন</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">হেক্স রং</string>
+    <string name="seed_hex_invalid">#386aaf-এর মতো ছয়টি হেক্স অঙ্ক দিন</string>
+    <string name="seed_suggestions">প্রস্তাবিত রং</string>
+    <string name="seed_swatch">%1$s ব্যবহার করুন</string>
+    <string name="seed_reset">রিসেট করুন</string>
+    <string name="seed_adjusted">লেখা পাঠযোগ্য রাখতে প্রধান রং টোন %1$d ব্যবহার করে।</string>
 </resources>

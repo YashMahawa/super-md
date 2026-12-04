@@ -422,4 +422,15 @@
     <string name="pdf_exported">PDF exportiert</string>
     <string name="could_not_insert_image">Bild konnte nicht eingefügt werden: %1$s</string>
     <string name="unsupported_drop_image">Nur unterstützte Bilder (PNG, JPEG, GIF, WebP, AVIF oder SVG) können in eine Notiz gezogen werden.</string>
+    <string name="accent_custom">Eigene</string>
+    <string name="seed_hue">Farbton</string>
+    <string name="seed_chroma">Buntheit</string>
+    <string name="seed_tone">Helligkeit</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Hex-Farbe</string>
+    <string name="seed_hex_invalid">Sechs Hex-Ziffern verwenden, z. B. #386aaf</string>
+    <string name="seed_suggestions">Vorgeschlagene Farben</string>
+    <string name="seed_swatch">%1$s verwenden</string>
+    <string name="seed_reset">Zurücksetzen</string>
+    <string name="seed_adjusted">Primärfarbe nutzt Helligkeit %1$d, damit Text lesbar bleibt.</string>
 </resources>

@@ -428,4 +428,15 @@
     <string name="pdf_exported">PDF экспортирован</string>
     <string name="could_not_insert_image">Не удалось вставить изображение: %1$s</string>
     <string name="unsupported_drop_image">В заметку можно перетащить только поддерживаемые изображения (PNG, JPEG, GIF, WebP, AVIF или SVG).</string>
+    <string name="accent_custom">Свой</string>
+    <string name="seed_hue">Оттенок</string>
+    <string name="seed_chroma">Насыщенность</string>
+    <string name="seed_tone">Тон</string>
+    <string name="seed_degrees">%1$d°</string>
+    <string name="seed_hex">Цвет в HEX</string>
+    <string name="seed_hex_invalid">Введите шесть шестнадцатеричных цифр, например #386aaf</string>
+    <string name="seed_suggestions">Предлагаемые цвета</string>
+    <string name="seed_swatch">Использовать %1$s</string>
+    <string name="seed_reset">Сбросить</string>
+    <string name="seed_adjusted">Основной цвет использует тон %1$d, чтобы текст оставался читаемым.</string>
 </resources>
