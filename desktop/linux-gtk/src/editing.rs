@@ -12,19 +12,21 @@ use std::{
     rc::Rc,
 };
 
-/// `[Writing]` switches read once and kept: (auto-pairing, YouTube cards).
-static FLAGS: std::sync::Mutex<Option<(bool, bool)>> = std::sync::Mutex::new(None);
+/// `[Writing]` switches read once and kept: (auto-pairing, YouTube cards,
+/// Split scroll sync).
+static FLAGS: std::sync::Mutex<Option<(bool, bool, bool)>> = std::sync::Mutex::new(None);
 
-fn flags() -> (bool, bool) {
+fn flags() -> (bool, bool, bool) {
     *FLAGS.lock().unwrap().get_or_insert_with(|| {
         let file = glib::KeyFile::new();
         let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
         let read = |key, default| file.boolean("Writing", key).unwrap_or(default);
-        (read("AutoPair", true), read("YouTubeCards", true))
+        (read("AutoPair", true), read("YouTubeCards", true), read("SplitScrollSync", true))
     })
 }
 
-/// Turn a `[Writing]` switch on or off (`AutoPair`, `YouTubeCards`).
+/// Turn a `[Writing]` switch on or off (`AutoPair`, `YouTubeCards`,
+/// `SplitScrollSync`).
 pub(super) fn set_flag(key: &'static str, on: bool) {
     crate::fonts::update_settings(|file| file.set_boolean("Writing", key, on));
     FLAGS.lock().unwrap().take();
@@ -38,6 +40,11 @@ pub(super) fn auto_pair() -> bool {
 /// thumbnails (a request to YouTube); off, they stay plain links.
 pub(super) fn youtube_cards() -> bool {
     flags().1
+}
+
+/// Split view scrolls the source and the reader together.
+pub(super) fn split_scroll_sync() -> bool {
+    flags().2
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -54,6 +61,8 @@ enum Choice {
     Note(String),
     /// Run a note action (`note.insert-media`).
     Action(&'static str),
+    /// Link a note that does not exist yet, creating it beside this one.
+    Create(String),
 }
 
 struct CaretMenu {
@@ -589,6 +598,15 @@ fn fill_menu(document: &Rc<DocumentWindow>, state: &Rc<Editing>) -> bool {
                     }
                 }
             } else {
+                let typed = query.trim();
+                if !typed.is_empty()
+                    && !state.loading.get()
+                    && !notes.iter().any(|path| edit::note_key(path) == edit::note_key(typed))
+                    && document.file.path().is_some_and(|own| crate::links::new_note_path(&own, typed).is_some())
+                {
+                    let title = trf!("Create note “{name}”", name = typed);
+                    rows.push((i64::MIN, title, String::new(), Choice::Create(typed.to_owned())));
+                }
                 let own = document.file.path();
                 let root = workspace_root(document);
                 for path in notes.iter() {
@@ -602,6 +620,7 @@ fn fill_menu(document: &Rc<DocumentWindow>, state: &Rc<Editing>) -> bool {
                     }
                 }
             }
+            // The "Create note" row (scored lowest) stays last.
             rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.len().cmp(&b.1.len())));
         }
     }
@@ -711,6 +730,27 @@ fn accept(document: &Rc<DocumentWindow>, state: &Rc<Editing>, index: i32) {
             if text == "[[]]" {
                 open_menu(document, state, MenuKind::Wiki, start + 2);
             }
+        }
+        Choice::Create(name) => {
+            let created = document
+                .file
+                .path()
+                .and_then(|own| crate::links::new_note_path(&own, &name))
+                .map(|path| crate::links::create_note(&path).map(|_| path));
+            match created {
+                Some(Ok(path)) => {
+                    let file = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    document.notify(&trf!("Created {name}", name = file));
+                    // Completion lists it from now on.
+                    state.notes.replace(None);
+                }
+                Some(Err(error)) => document.notify(&trf!("Could not create the note. {error}", error = error)),
+                None => {}
+            }
+            let closed = slice(&buffer, caret, caret + 2) == "]]";
+            let new = if closed { name } else { format!("{name}]]") };
+            let end = new.chars().count() + if closed { 2 } else { 0 };
+            apply(&buffer, start, &old, &new, (end, end));
         }
         Choice::Action(name) => {
             apply(&buffer, start, &old, "", (0, 0));
@@ -913,7 +953,7 @@ pub(super) fn insert_image_bytes(document: &Rc<DocumentWindow>, bytes: &[u8], ex
 /// Keep image bytes with the note: in an `.smd` bundle's assets, or in an
 /// `assets` folder beside a Markdown note. Returns the link target.
 pub(super) fn store(document: &DocumentWindow, bytes: &[u8], extension: &str, stem: &str) -> Option<String> {
-    let mime = smd_portable::asset_mime(extension)?;
+    smd_portable::asset_mime(extension)?;
     let stamp = glib::DateTime::now_local().and_then(|now| now.format("%Y%m%d-%H%M%S")).map_or_else(|_| "0".into(), |s| s.to_string());
     if bytes.len() > smd_portable::MAX_IMAGE {
         document.notify(tr("Images up to 25 MB can be added to a note."));
@@ -927,10 +967,17 @@ pub(super) fn store(document: &DocumentWindow, bytes: &[u8], extension: &str, st
             name = edit::asset_file_name(&format!("{stem}-{count}"), &stamp, extension);
             count += 1;
         }
-        let key = document.format.add_asset(&name, mime, bytes);
-        // The bundle changed even if the text has not yet.
-        document.saved.replace(String::new());
-        return key;
+        return match document.format.add_asset(&name, bytes) {
+            Ok(key) => {
+                // The bundle changed even if the text has not yet.
+                document.saved.replace(String::new());
+                key
+            }
+            Err(error) => {
+                document.notify(&trf!("Could not save the image. {error}", error = error));
+                None
+            }
+        };
     }
     if document.untitled.get() {
         document.notify(tr("Save the note first so its images have a folder to live in."));

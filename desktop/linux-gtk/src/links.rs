@@ -69,6 +69,70 @@ pub(super) fn note_index(root: &Path) -> Vec<PathBuf> {
     crate::quick_switcher::walk(root)
 }
 
+/// A link target as `[[wikilinks]]` name notes: a relative path first, then
+/// the same with a note extension, then any note in the workspace with that
+/// name (case, spaces, dashes and underscores folded), the nearest to the
+/// linking note winning.
+pub(super) fn resolve_link(source: &Path, workspace: &Path, relative: &str) -> Option<PathBuf> {
+    if let Some(path) = resolve_note(source, workspace, relative) {
+        return Some(path);
+    }
+    if crate::workspace::is_note_path(Path::new(relative)) {
+        return None;
+    }
+    for extension in ["md", "smd"] {
+        if let Some(path) = resolve_note(source, workspace, &format!("{relative}.{extension}")) {
+            return Some(path);
+        }
+    }
+    let key = smd_document::editing::note_key(relative);
+    let folder = source.parent()?;
+    let workspace = workspace.canonicalize().ok()?;
+    note_index(&workspace)
+        .into_iter()
+        .filter(|path| smd_document::editing::note_key(&path.to_string_lossy()) == key)
+        .filter(|path| {
+            // A folder in the link (`[[week 2/notes]]`) must match too.
+            relative.rsplit_once('/').is_none_or(|(dirs, _)| {
+                path.parent().is_some_and(|parent| parent.to_string_lossy().to_lowercase().ends_with(&dirs.to_lowercase()))
+            })
+        })
+        .min_by_key(|path| (!path.starts_with(folder), path.components().count()))
+}
+
+/// Where clicking an unresolved `[[New note]]` creates it: beside the
+/// linking note, as Markdown. `None` for targets that are not plain names.
+pub(super) fn new_note_path(source: &Path, relative: &str) -> Option<PathBuf> {
+    let name = relative.trim();
+    if name.is_empty()
+        || name.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+        || name.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        || name.chars().count() > 200
+    {
+        return None;
+    }
+    let file = if Path::new(name).extension().is_some_and(|suffix| suffix.eq_ignore_ascii_case("md")) {
+        name.to_owned()
+    } else if crate::workspace::is_note_path(Path::new(name)) {
+        return None;
+    } else {
+        format!("{name}.md")
+    };
+    Some(source.parent()?.join(file))
+}
+
+/// Create `path` as a Markdown note headed with its name (never replacing
+/// a file).
+pub(super) fn create_note(path: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let title = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(format!("# {title}\n\n").as_bytes())
+}
+
 pub(super) fn tag_range(
     buffer: &gtk::TextBuffer,
     from: &gtk::TextIter,
@@ -250,5 +314,31 @@ mod tests {
         assert_eq!(resolve_note(&original, &root, "Signal.smd"), Some(target));
         assert_eq!(resolve_note(&original, &root, "../../Private.md"), None);
         assert_eq!(resolve_note(&original, &root, "escape.md"), None);
+    }
+    #[test]
+    fn wikilink_names_resolve_anywhere_in_the_workspace_and_new_notes_stay_beside() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("week 2")).unwrap();
+        std::fs::create_dir_all(root.join("course")).unwrap();
+        let heap = root.join("week 2").join("Heap_Sort.md");
+        let graphs = root.join("course").join("Graphs.smd");
+        std::fs::write(&heap, "# Heap\n").unwrap();
+        std::fs::write(&graphs, "").unwrap();
+        let source = root.join("course").join("Index.md");
+        assert_eq!(resolve_link(&source, &root, "heap sort"), Some(heap.clone()));
+        assert_eq!(resolve_link(&source, &root, "week 2/Heap Sort"), Some(heap));
+        assert_eq!(resolve_link(&source, &root, "Graphs"), Some(graphs));
+        assert_eq!(resolve_link(&source, &root, "other/Heap Sort"), None);
+        assert_eq!(resolve_link(&source, &root, "Missing"), None);
+        assert_eq!(new_note_path(&source, "Missing"), Some(root.join("course").join("Missing.md")));
+        assert_eq!(new_note_path(&source, "sub/New.md"), Some(root.join("course").join("sub").join("New.md")));
+        for bad in ["", "../Up", "a//b", "x.smd", "what?"] {
+            assert_eq!(new_note_path(&source, bad), None, "{bad}");
+        }
+        let created = root.join("course").join("Missing.md");
+        create_note(&created).unwrap();
+        assert_eq!(std::fs::read_to_string(&created).unwrap(), "# Missing\n\n");
+        assert!(create_note(&created).is_err(), "never replaces a note");
     }
 }

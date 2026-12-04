@@ -1,6 +1,7 @@
 #[macro_use]
 mod i18n;
 mod agent_bridge;
+mod animation;
 mod app_pages;
 mod appearance;
 mod assets;
@@ -17,6 +18,7 @@ mod glass;
 mod formula_job;
 mod formula_texture;
 mod graphics;
+mod link_preview;
 mod links;
 mod live;
 mod math_break;
@@ -44,6 +46,7 @@ mod repair_panel;
 mod recent;
 mod remote;
 mod session;
+mod split_sync;
 mod shortcuts;
 mod tab_placement;
 mod table;
@@ -116,8 +119,10 @@ struct DocumentWindow {
     placeholder: Cell<bool>,
     /// Qt's autosave: an existing note is written 900 ms after its last edit.
     autosave: RefCell<Option<glib::SourceId>>,
-    /// Where each rendered block starts: (reader offset, source byte).
-    anchors: RefCell<Vec<(i32, usize)>>,
+    /// Where each rendered block starts: (reader offset, source offset),
+    /// both in characters.
+    anchors: RefCell<Vec<(i32, i32)>>,
+    split_scroll: split_sync::State,
 }
 
 type DocumentView = (
@@ -566,6 +571,7 @@ impl DocumentWindow {
             placeholder: Cell::new(false),
             autosave: RefCell::new(None),
             anchors: RefCell::new(Vec::new()),
+            split_scroll: Default::default(),
         });
         session::track_position(&document);
         let target = Rc::downgrade(&document);
@@ -744,6 +750,8 @@ impl DocumentWindow {
         });
         note_actions.add_action(&notify);
         editing::attach(&document);
+        split_sync::attach(&document);
+        link_preview::attach(&document);
         context_menu::attach(&document.editor);
         context_menu::attach(&document.preview);
         let diagram_click = gtk::GestureClick::new();
@@ -986,6 +994,19 @@ impl DocumentWindow {
             .set_start_child(displays_source.then_some(&self.source_column));
         self.body
             .set_end_child(displays_read.then_some(&self.read_viewport));
+        if mode == Mode::Split {
+            // Source and reader share the width evenly, both wholly on
+            // screen; the divider then moves where it is dragged.
+            let body = self.body.downgrade();
+            self.body.add_tick_callback(move |_, _| {
+                let Some(body) = body.upgrade() else { return glib::ControlFlow::Break };
+                if body.width() <= 0 {
+                    return glib::ControlFlow::Continue;
+                }
+                body.set_position(body.width() / 2);
+                glib::ControlFlow::Break
+            });
+        }
         let live = mode == Mode::Live;
         self.editor.set_monospace(!live);
         if live {
@@ -1078,7 +1099,7 @@ impl DocumentWindow {
         let (file, format) = (self.file.clone(), self.format.clone());
         reader.mount_steps(steps, &move |target| assets::Image::resolve(&file, &format, target));
         self.outline.install(&text, Some(&buffer), headings);
-        self.anchors.replace(anchors);
+        self.anchors.replace(char_anchors(&text, anchors));
         self.rendered_revision.set(Some(self.revision.get()));
         self.outline_revision.set(Some(self.revision.get()));
         self.graphics.replace(GraphicsPreview::new(
@@ -1095,6 +1116,9 @@ impl DocumentWindow {
             }
         }
         self.load_visible_graphics();
+        if self.mode.get() == Mode::Split {
+            split_sync::align(self);
+        }
     }
 
     fn reading_size(&self) -> f64 {
@@ -1258,9 +1282,7 @@ impl DocumentWindow {
         let rect = self.preview.visible_rect();
         let (middle, _) = self.preview.line_at_y(rect.y() + rect.height() / 2);
         let anchors = self.anchors.borrow();
-        let &(_, byte) = anchors.iter().find(|(at, _)| *at > middle.offset())?;
-        let text = self.text();
-        Some(text.get(..byte)?.chars().count() as i32)
+        anchors.iter().find(|(at, _)| *at > middle.offset()).map(|(_, source)| *source)
     }
 
     pub(crate) fn source_text(&self) -> String {
@@ -1392,6 +1414,12 @@ impl DocumentWindow {
         if heading.trim().is_empty() {
             return;
         }
+        if let Some(id) = heading.trim().strip_prefix('^') {
+            if !self.open_block(id) {
+                self.notify(tr("Linked block not found."));
+            }
+            return;
+        }
         if self.preview.is_mapped() && self.rendered_revision.get() != Some(self.revision.get()) {
             self.render();
         } else {
@@ -1407,6 +1435,33 @@ impl DocumentWindow {
         {
             self.notify(tr("Linked heading not found."));
         }
+    }
+
+    /// Scroll to the line carrying `^id` (a block reference), in the
+    /// reader through the block anchors, in the editor at its line.
+    fn open_block(&self, id: &str) -> bool {
+        let text = self.text();
+        let Some(offset) = smd_document::editing::block_offset(&text, id) else { return false };
+        if self.preview.is_mapped() {
+            if self.rendered_revision.get() != Some(self.revision.get()) {
+                self.render();
+            }
+            let anchors = self.anchors.borrow();
+            let at = anchors.iter().take_while(|(_, source)| *source <= offset as i32).last().map_or(0, |(at, _)| *at);
+            if let Some(reader) = self.preview.downcast_ref::<decorations::ReaderView>() {
+                reader.jump(&self.preview.buffer().iter_at_offset(at), 0.06);
+            }
+        } else if self.editor.is_mapped() {
+            let at = self.projection.get().map_or(offset as i32, |projection| projection.to_view(offset as i32));
+            let buffer = self.editor.buffer();
+            let iter = buffer.iter_at_offset(at);
+            buffer.place_cursor(&iter);
+            self.editor.grab_focus();
+            if let Some(reader) = self.editor.downcast_ref::<decorations::ReaderView>() {
+                reader.jump(&iter, 0.06);
+            }
+        }
+        true
     }
 
     fn reveal_linked_heading(self: &Rc<Self>, heading: String) {
@@ -1464,8 +1519,13 @@ impl DocumentWindow {
                 let window = Rc::downgrade(&host);
                 glib::spawn_future_local(async move {
                     let workspace = root.clone();
+                    // A missing `[[New note]]` is created beside this one,
+                    // as Obsidian does.
                     let path = gio::spawn_blocking(move || {
-                        links::resolve_note(&source, &workspace, &relative)
+                        links::resolve_link(&source, &workspace, &relative).map(Ok).or_else(|| {
+                            let path = links::new_note_path(&source, &relative)?;
+                            Some(links::create_note(&path).map(|_| path))
+                        })
                     })
                     .await
                     .ok()
@@ -1476,9 +1536,16 @@ impl DocumentWindow {
                     if document.link_request.get() != request || !host.is_active(&document) {
                         return;
                     }
-                    let Some(path) = path else {
-                        document.notify(tr("Could not find the linked note in this workspace."));
-                        return;
+                    let path = match path {
+                        Some(Ok(path)) => path,
+                        Some(Err(error)) => {
+                            document.notify(&trf!("Could not create the note. {error}", error = error));
+                            return;
+                        }
+                        None => {
+                            document.notify(tr("Could not find the linked note in this workspace."));
+                            return;
+                        }
                     };
                     let mut location = workspace::Location::new(gio::File::for_path(root));
                     if let Some(folder) = path.parent() {
@@ -1672,6 +1739,22 @@ fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
     });
     view.add_controller(input);
     pane
+}
+
+/// Block anchors with their source byte turned into a character offset.
+fn char_anchors(text: &str, anchors: Vec<(i32, usize)>) -> Vec<(i32, i32)> {
+    let (mut chars, mut byte) = (0i32, 0usize);
+    let mut out = Vec::with_capacity(anchors.len());
+    for (reader, source) in anchors {
+        if source < byte {
+            continue;
+        }
+        let Some(between) = text.get(byte..source) else { continue };
+        chars += between.chars().count() as i32;
+        byte = source;
+        out.push((reader, chars));
+    }
+    out
 }
 
 fn preview_buffer(

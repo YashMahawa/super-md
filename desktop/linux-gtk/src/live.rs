@@ -216,6 +216,11 @@ impl LiveEditor {
 
     /// Syntax colours. Source follows the Qt CodeMirror theme (One Dark in
     /// dark schemes: coral headings, sage markers, muted underlined links).
+    /// The character at `iter` is part of a link (Live and Source colouring).
+    pub(super) fn is_link(&self, iter: &gtk::TextIter) -> bool {
+        iter.has_tag(&self.link)
+    }
+
     pub(super) fn colour(&self) {
         let live = self.live.get();
         let (light, accent) = crate::appearance::Skin::callout_appearance();

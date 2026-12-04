@@ -486,7 +486,13 @@ impl GraphicsPreview {
                             if let Some((rendered, (source, look), title, elapsed)) = picture {
                                 let mut cap = if matches!(source, Image::YouTube { .. }) { 560.0 } else { f64::INFINITY };
                                 let visual = match rendered {
-                                    Rendered::Raster(texture) => FormulaTexture::picture(texture),
+                                    Rendered::Raster(texture) => {
+                                        let picture = FormulaTexture::picture(texture);
+                                        if source.is_gif() {
+                                            picture.animate(source.clone());
+                                        }
+                                        picture
+                                    }
                                     Rendered::Vector(tree) => {
                                         let size = tree.size();
                                         // Never blow a small diagram up past

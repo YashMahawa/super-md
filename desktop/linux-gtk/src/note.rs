@@ -130,14 +130,14 @@ impl Format {
         }
     }
 
-    /// Keep `bytes` in the bundle as `assets/<name>` (original bytes, no
-    /// re-encoding); `None` for plain Markdown, which stores files beside it.
-    pub(super) fn add_asset(&self, name: &str, mime: &str, bytes: &[u8]) -> Option<String> {
-        let Self::Portable { assets, .. } = self else { return None };
-        use base64::Engine;
+    /// Keep `bytes` in the bundle as `assets/<name>`, byte for byte (an
+    /// animated GIF keeps its frames); `Ok(None)` for plain Markdown, which
+    /// stores files beside it.
+    pub(super) fn add_asset(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+        let Self::Portable { assets, .. } = self else { return Ok(None) };
         let key = format!("assets/{name}");
-        let data = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+        let data = smd_portable::asset_data(&key, bytes).map_err(|error| error.to_string())?;
         assets.write().unwrap().insert(key.clone(), data.into());
-        Some(key)
+        Ok(Some(key))
     }
 }

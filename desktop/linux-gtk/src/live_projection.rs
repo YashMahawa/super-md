@@ -288,6 +288,11 @@ impl Projection {
         }
     }
 
+    /// The character at `iter` (in the Live view) is part of a link.
+    pub(super) fn on_link(&self, iter: &gtk::TextIter) -> bool {
+        self.styling.is_link(iter)
+    }
+
     pub(super) fn toggle(self: &Rc<Self>, active: bool, size: f64) {
         if self.active.get() == active {
             return;
@@ -793,7 +798,13 @@ impl Projection {
                         let visual = media.map(|(rendered, media)| Visual {
                             glyph: {
                                 let glyph = match rendered {
-                                    LiveRender::Raster(texture) => FormulaTexture::picture(texture),
+                                    LiveRender::Raster(texture) => {
+                                        let picture = FormulaTexture::picture(texture);
+                                        if media.source.is_gif() {
+                                            picture.animate(media.source.clone());
+                                        }
+                                        picture
+                                    }
                                     LiveRender::Vector(tree, (width, height)) => FormulaTexture::vector(
                                         crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height),
                                     ),

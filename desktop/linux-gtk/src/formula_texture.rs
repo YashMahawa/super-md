@@ -28,6 +28,8 @@ mod imp {
         pub(super) tint: Cell<Option<gdk::RGBA>>,
         /// The formula draws in one colour only, so it may take a tint.
         pub(super) monochrome: Cell<bool>,
+        /// An animated GIF's frames, drawn over `image` once decoded.
+        pub(super) gif: RefCell<Option<std::rc::Rc<crate::animation::Gif>>>,
     }
 
     #[glib::object_subclass]
@@ -99,6 +101,8 @@ mod imp {
                 if tint.is_some() {
                     snap.pop();
                 }
+            } else if let Some(frame) = self.gif.borrow().as_ref().and_then(|gif| gif.frame()) {
+                super::draw_texture(snap, &frame, width, height);
             } else if let Some(texture) = self.image.borrow().as_ref() {
                 super::draw_texture(snap, texture, width, height);
             }
@@ -154,6 +158,12 @@ impl FormulaTexture {
         let picture = Self::new(texture, 1.0);
         picture.imp().adaptive.set(true);
         picture
+    }
+
+    /// Animate a GIF picture while it is on screen.
+    pub(super) fn animate(&self, source: crate::assets::Image) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().gif.replace(Some(crate::animation::Gif::new(source, self)));
     }
 
     /// The same formula drawn in the ink of its surrounding text, sharing

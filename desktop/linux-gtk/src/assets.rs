@@ -125,7 +125,8 @@ impl Image {
             }
         }
         let texture = self.texture(width, height, budget)?;
-        Some(if matches!(self, Self::YouTube { .. }) { texture } else { look.apply(texture) })
+        // A GIF's frames are drawn as they are; its first frame matches them.
+        Some(if matches!(self, Self::YouTube { .. }) || self.is_gif() { texture } else { look.apply(texture) })
     }
 
     /// The themed SVG as a vector tree, when its look needs no pixel
@@ -210,6 +211,25 @@ impl Image {
         };
         asset_mime(path.extension()?.to_str()?)?;
         Some(Self::Local(path))
+    }
+
+    /// A GIF picture (which may animate).
+    pub(super) fn is_gif(&self) -> bool {
+        match self {
+            Self::Embedded(data) => data.starts_with("data:image/gif;"),
+            Self::Local(path) => path.extension().is_some_and(|suffix| suffix.eq_ignore_ascii_case("gif")),
+            _ => false,
+        }
+    }
+
+    /// A GIF's own bytes, for animating it.
+    pub(super) fn gif_bytes(&self) -> Option<Vec<u8>> {
+        let bytes = match self {
+            Self::Embedded(data) => image_bytes(data).ok()?.1,
+            Self::Local(path) => read_image(path)?,
+            _ => return None,
+        };
+        bytes.starts_with(b"GIF8").then_some(bytes)
     }
 
     pub(super) fn texture(&self, width: f64, height: f64, budget: u32) -> Option<gdk::Texture> {
