@@ -6,6 +6,7 @@
 @define-color smd_secondary #cbb9a8;
 @define-color smd_accent #f2c492;
 @define-color smd_on_accent #38220f;
+@define-color smd_selection #5a4636;
 
 /* GTK's built-in theme paints states we don't restyle (pressed rows,
    entries, popovers, dialogs, selections) from these names; derive them
@@ -244,13 +245,11 @@ popover.smd-menu entry.menu-search:focus-within { box-shadow: inset 0 0 0 2px @s
 .document-read { font-size: 18px; }
 .document-source { font-size: 16px; }
 .document-source.document-live { font-size: 18px; }
-.document-read text selection {
-  color: @smd_on_accent;
-  background: @smd_accent;
-}
-.document-source text selection {
-  color: @smd_on_accent;
-  background: @smd_accent;
+/* An accent tint, not a slab: body ink (and the formulas drawn in it)
+   stays readable on it, as in Obsidian. */
+text selection, label selection, .document-read text selection, .document-source text selection {
+  color: @smd_text;
+  background: @smd_selection;
 }
 .supermd-window paned > separator { background: @smd_line; }
 

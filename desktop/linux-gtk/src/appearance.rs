@@ -372,8 +372,10 @@ impl Skin {
         let theme = &value["theme"];
         let variant = Self::variant(&value, scheme);
         let mut css = crate::settings::scale_css(include_str!("style.css"));
+        let mut ink = std::collections::HashMap::new();
         for &(token, role, dark, light) in ROLES {
             let color = Self::color(variant, scheme, Self::accent(&value), role, dark, light);
+            ink.insert(token, color);
             if matches!(token, "smd_background" | "smd_surface" | "smd_surface_high" | "smd_accent" | "smd_primary_container") {
                 // A hair under opaque: GTK 4 then reports no opaque region to
                 // the compositor, so Hyprland blurs the wallpaper behind the
@@ -383,6 +385,7 @@ impl Skin {
                 writeln!(css, "@define-color {token} {color};").unwrap();
             }
         }
+        writeln!(css, "@define-color smd_selection {};", selection(ink["smd_background"], ink["smd_accent"], ink["smd_text"])).unwrap();
         for (area, selector) in [
             ("reader", ".supermd-window"),
             ("sidebar", ".workspace-drawer"),
@@ -897,4 +900,21 @@ fn media_ink(paper: [u8; 3], accent: [u8; 3]) -> [u8; 3] {
         step += 1;
     }
     ink
+}
+
+/// The selection band: an opaque accent tint on the paper, as strong as it
+/// can be (up to 40 %) while text and formula glyphs, which keep the body
+/// ink, still read at 4.5:1 on it, in any theme and accent.
+fn selection(paper: &str, accent: &str, text: &str) -> String {
+    let rgb = |hex: &str| {
+        let c = gdk::RGBA::parse(hex).unwrap_or(gdk::RGBA::new(0.5, 0.5, 0.5, 1.0));
+        [c.red(), c.green(), c.blue()].map(|v| f64::from(v) * 255.0)
+    };
+    let (paper, accent, text) = (rgb(paper), rgb(accent), rgb(text));
+    let band = (0..=10)
+        .rev()
+        .map(|step| [0, 1, 2].map(|i| paper[i] + (accent[i] - paper[i]) * 0.04 * f64::from(step)))
+        .find(|band| crate::svg_theme::contrast(text, *band) >= 4.5)
+        .unwrap_or(paper);
+    format!("#{:02x}{:02x}{:02x}", band[0].round() as u8, band[1].round() as u8, band[2].round() as u8)
 }
