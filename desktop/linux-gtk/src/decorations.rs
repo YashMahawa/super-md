@@ -1,4 +1,5 @@
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
+use crate::i18n::tr;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -482,23 +483,23 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
     let chevron = gtk::Image::from_icon_name("smd-caret-down-symbolic");
     chevron.add_css_class("code-chevron");
     row.append(&chevron);
-    let name = if language.is_empty() { "code".to_owned() } else { language.to_lowercase() };
+    let name = if language.is_empty() { tr("code").to_owned() } else { language.to_lowercase() };
     row.append(&gtk::Label::builder().label(name).css_classes(["code-language"]).build());
-    let count = if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") };
-    row.append(&gtk::Label::builder().label(count).css_classes(["code-lines"]).build());
+    let count = if lines == 1 { tr("1 line").to_owned() } else { trf!("{count} lines", count = lines) };
+    row.append(&gtk::Label::builder().label(count.as_str()).css_classes(["code-lines"]).build());
     let summary = gtk::Button::builder()
         .child(&row)
         .hexpand(true)
         .css_classes(["code-summary"])
         .build();
     summary.set_cursor_from_name(Some("pointer"));
-    summary.update_property(&[gtk::accessible::Property::Label(&format!(
-        "{} code, {}",
-        if language.is_empty() { "Untitled" } else { language },
-        if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") }
+    summary.update_property(&[gtk::accessible::Property::Label(&trf!(
+        "{language} code, {lines}",
+        language = if language.is_empty() { tr("Untitled") } else { language },
+        lines = count
     ))]);
     let copy = gtk::Button::builder()
-        .label("Copy code")
+        .label(tr("Copy code"))
         .valign(gtk::Align::Center)
         .css_classes(["code-copy"])
         .build();
@@ -507,7 +508,7 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
     let reset: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     copy.connect_clicked(move |button| {
         button.clipboard().set_text(&copied);
-        button.set_label("Copied");
+        button.set_label(tr("Copied"));
         if let Some(previous) = reset.borrow_mut().take() {
             previous.remove();
         }
@@ -516,7 +517,7 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
         *reset.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(1600), move || {
             slot.borrow_mut().take();
             if let Some(button) = weak.upgrade() {
-                button.set_label("Copy code");
+                button.set_label(tr("Copy code"));
             }
         }));
     });
@@ -536,12 +537,12 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
 /// The Python cell's Run button: Run, then Stop while it runs.
 fn run_button(source: &str, area: gtk::Box, folder: Option<std::path::PathBuf>) -> gtk::Button {
     let run = gtk::Button::builder()
-        .label("Run")
+        .label(tr("Run"))
         .valign(gtk::Align::Center)
         .css_classes(["code-copy", "code-run"])
         .build();
     run.set_cursor_from_name(Some("pointer"));
-    run.set_tooltip_text(Some("Run this Python cell locally"));
+    run.set_tooltip_text(Some(tr("Run this Python cell locally")));
     let source = source.to_owned();
     let running: Rc<RefCell<Option<crate::python_cell::Running>>> = Rc::default();
     run.connect_clicked(move |button| {
@@ -549,7 +550,7 @@ fn run_button(source: &str, area: gtk::Box, folder: Option<std::path::PathBuf>) 
             active.stop();
             return;
         }
-        button.set_label("Stop");
+        button.set_label(tr("Stop"));
         button.add_css_class("running");
         let weak = button.downgrade();
         let output = area.downgrade();
@@ -557,7 +558,7 @@ fn run_button(source: &str, area: gtk::Box, folder: Option<std::path::PathBuf>) 
         let started = crate::python_cell::run(&source, folder.as_deref(), move |result| {
             slot.borrow_mut().take();
             if let Some(button) = weak.upgrade() {
-                button.set_label("Run");
+                button.set_label(tr("Run"));
                 button.remove_css_class("running");
             }
             if let Some(area) = output.upgrade() {

@@ -1,4 +1,5 @@
 use gtk::prelude::*;
+use crate::i18n::{n_, tr};
 use gtk::{gio, glib};
 use std::cell::{OnceCell, RefCell};
 use std::path::PathBuf;
@@ -93,18 +94,18 @@ fn import_font(source: &std::path::Path) -> Result<String, String> {
         .filter(|suffix| suffix == "ttf" || suffix == "otf");
     let size = source.metadata().map(|meta| meta.len()).unwrap_or(0);
     let (Some(suffix), true) = (suffix, size > 0 && size <= FONT_BYTES) else {
-        return Err("Choose a TrueType or OpenType font under 20 MB.".into());
+        return Err(tr("Choose a TrueType or OpenType font under 20 MB.").into());
     };
     let data = std::fs::read(source).map_err(|error| error.to_string())?;
     let digest = glib::compute_checksum_for_data(glib::ChecksumType::Sha256, &data)
-        .ok_or("This file could not be read as a font.")?;
+        .ok_or(tr("This file could not be read as a font."))?;
     let directory = library();
     let target = directory.join(format!("{digest}.{suffix}"));
     let mut records = library_files();
     if !records.contains(&target) {
         let total: u64 = records.iter().filter_map(|path| path.metadata().ok()).map(|meta| meta.len()).sum();
         if records.len() >= LIBRARY_FILES || total + data.len() as u64 > LIBRARY_BYTES {
-            return Err("The font library limit is 32 files or 64 MB.".into());
+            return Err(tr("The font library limit is 32 files or 64 MB.").into());
         }
     }
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
@@ -113,10 +114,10 @@ fn import_font(source: &std::path::Path) -> Result<String, String> {
         .and_then(|()| std::fs::rename(&partial, &target))
         .map_err(|error| error.to_string())?;
     let before = families();
-    let map = gtk::Label::new(None).pango_context().font_map().ok_or("Fonts are unavailable.")?;
+    let map = gtk::Label::new(None).pango_context().font_map().ok_or(tr("Fonts are unavailable."))?;
     if map.add_font_file(&target).is_err() {
         let _ = std::fs::remove_file(&target);
-        return Err("This file could not be read as a font.".into());
+        return Err(tr("This file could not be read as a font.").into());
     }
     // A new family shows up in the font map; a font already registered (an
     // earlier import) is named by fontconfig instead.
@@ -134,7 +135,7 @@ fn import_font(source: &std::path::Path) -> Result<String, String> {
                 .map(|name| name.trim().to_owned())
                 .filter(|name| !name.is_empty())
         })
-        .ok_or("This file could not be read as a font.")?;
+        .ok_or(tr("This file could not be read as a font."))?;
     if !records.contains(&target) {
         records.push(target);
     }
@@ -261,8 +262,9 @@ impl ReadingFont {
         self.current.borrow().family.clone()
     }
 
+    /// The reading size in pixels, with the desktop's text scaling applied.
     pub(super) fn size(&self) -> f64 {
-        self.current.borrow().size
+        self.current.borrow().size * crate::settings::system_text_scale()
     }
     pub(super) fn width(&self) -> f64 {
         self.current.borrow().width
@@ -300,8 +302,8 @@ impl ReadingFont {
         self.provider.load_from_data(&format!(
             "textview.document-read, textview.document-live, .table-cell {{ {family} font-size: {}px; }}\
              textview.document-source.source-code {{ font-family: \"JetBrains Mono\", \"JetBrainsMono Nerd Font Mono\", \"Noto Sans Mono\", monospace; font-size: {:.1}px; }}",
-            font.size,
-            font.size * SOURCE_SCALE,
+            font.size * crate::settings::system_text_scale(),
+            font.size * crate::settings::system_text_scale() * SOURCE_SCALE,
         ));
         drop(font);
         self.observers.borrow_mut().retain(|watcher| {
@@ -349,38 +351,39 @@ impl ReadingFont {
         let notify: Rc<dyn Fn(&str)> = Rc::new(notify);
         let current = self.current.borrow().clone();
         let family = crate::choice::FontField::new(current.family.as_deref().unwrap_or(DEFAULT_FAMILY));
-        let reset = gtk::Button::with_label("Use default font");
+        let reset = gtk::Button::with_label(tr("Use default font"));
         reset.add_css_class("settings-text-button");
         let reading = crate::settings::section();
-        reading.append(&crate::settings::heading("Reading"));
+        reading.append(&crate::settings::heading(tr("Reading")));
         let layout = crate::settings::card();
         let font_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
         font_row.add_css_class("appearance-row");
         font_row.append(
             &gtk::Label::builder()
-                .label("Reading font")
+                .label(tr("Reading font"))
                 .hexpand(true)
                 .xalign(0.0)
                 .build(),
         );
         font_row.append(family.widget());
         let font_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let import = crate::settings::glyph_button("smd-add-symbolic", "Import font…");
+        family.widget().update_property(&[gtk::accessible::Property::Description(tr("Reading font"))]);
+        let import = crate::settings::glyph_button("smd-add-symbolic", tr("Import font…"));
         font_actions.append(&import);
         font_actions.append(&reset);
         font_row.append(&font_actions);
-        font_row.append(&crate::settings::note(
+        font_row.append(&crate::settings::note(tr(
             "TTF and OTF fonts stay private to the app and also appear in PDF export and sharing.",
-        ));
+        )));
         layout.append(&font_row);
-        self.setting_slider(&layout, "Text size", (6.0, 32.0, 1.0), current.size, |font, value| font.size = value, true);
-        self.setting_slider(&layout, "Reading width", (50.0, 150.0, 1.0), current.width, |font, value| font.width = value, false);
-        layout.append(&crate::settings::note(
+        self.setting_slider(&layout, n_("Text size"), (6.0, 32.0, 1.0), current.size, |font, value| font.size = value, true);
+        self.setting_slider(&layout, n_("Reading width"), (50.0, 150.0, 1.0), current.width, |font, value| font.width = value, false);
+        layout.append(&crate::settings::note(tr(
             "Adapts to this window and fullscreen, without a fixed pixel limit.",
-        ));
+        )));
         self.setting_slider(
             &layout,
-            "Vertical spacing",
+            n_("Vertical spacing"),
             (1.15, 2.2, 0.05),
             current.line_height,
             |font, value| font.line_height = value,
@@ -388,7 +391,7 @@ impl ReadingFont {
         );
         self.setting_slider(
             &layout,
-            "Touchpad scroll speed",
+            n_("Touchpad scroll speed"),
             (50.0, 200.0, 5.0),
             current.touchpad,
             |font, value| font.touchpad = value,
@@ -413,13 +416,13 @@ impl ReadingFont {
         let told = notify.clone();
         import.connect_clicked(move |_| {
             let filter = gtk::FileFilter::new();
-            filter.set_name(Some("Fonts (TTF, OTF)"));
+            filter.set_name(Some(tr("Fonts (TTF, OTF)")));
             filter.add_suffix("ttf");
             filter.add_suffix("otf");
             let filters = gio::ListStore::new::<gtk::FileFilter>();
             filters.append(&filter);
             let dialog = gtk::FileDialog::builder()
-                .title("Import font")
+                .title(tr("Import font"))
                 .modal(true)
                 .filters(&filters)
                 .default_filter(&filter)
@@ -433,7 +436,7 @@ impl ReadingFont {
                         chooser.show(&name);
                         draft.current.borrow_mut().family = Some(name.clone());
                         draft.apply(false);
-                        told(&format!("Imported {name} for reading and PDF export"));
+                        told(&trf!("Imported {name} for reading and PDF export", name = name));
                     }
                     Err(error) => told(&error),
                 }
@@ -441,47 +444,49 @@ impl ReadingFont {
         });
         let writing = crate::settings::section();
         writing.append(&crate::session::writing_controls(root));
-        writing.append(&crate::settings::heading("Writing assistance"));
+        writing.append(&crate::settings::heading(tr("Writing assistance")));
         let assistance = crate::settings::card();
         let owner = self.clone();
         assistance.append(&crate::settings::switch_row(
-            "LaTeX autofix on paste",
-            Some("Repairs validated LaTeX and escaped Markdown in pasted text (ChatGPT-style \\( \\) and \\[ \\] delimiters) in Source, Split and Live. Code, links and currency are protected; Undo restores the paste."),
+            tr("LaTeX autofix on paste"),
+            Some(tr("Repairs validated LaTeX and escaped Markdown in pasted text (ChatGPT-style \\( \\) and \\[ \\] delimiters) in Source, Split and Live. Code, links and currency are protected; Undo restores the paste.")),
             current.latex_autofix,
             move |on| owner.set_latex_autofix(on),
         ));
         let (spell, grammar) = crate::spell::settings();
         for (title, description, key, active) in [
-            ("Spell check", "Offline spelling in English, French and Spanish. Set the note’s lang property to en, fr or es to override the system language.", "SpellCheck", spell),
-            ("Grammar check", "Repeated words and a/an checks in English.", "GrammarCheck", grammar),
+            (n_("Spell check"), n_("Offline spelling with the dictionaries chosen under Language. A note’s lang property (for example lang: de) overrides them."), "SpellCheck", spell),
+            (n_("Grammar check"), n_("Repeated words and a/an checks in English."), "GrammarCheck", grammar),
         ] {
-            assistance.append(&crate::settings::switch_row(title, Some(description), active, move |on| {
+            assistance.append(&crate::settings::switch_row(tr(title), Some(tr(description)), active, move |on| {
                 update_settings(|file| file.set_boolean("Writing", key, on));
                 crate::spell::settings_changed();
             }));
         }
         writing.append(&assistance);
-        writing.append(&crate::settings::note(
+        writing.append(&crate::settings::note(tr(
             "Review LaTeX repairs (the bug button in the toolbar) lists every suggested fix in the open note before anything changes.",
-        ));
+        )));
         let appearance = crate::settings::section();
         appearance.append(&crate::appearance::Skin::controls(root, notify.clone()));
         let saved = self.clone();
         crate::settings::present(
             root,
             vec![
-                ("appearance", "Appearance", appearance.upcast()),
-                ("reading", "Reading", reading.upcast()),
-                ("writing", "Writing", writing.upcast()),
-                ("python", "Python", crate::python_cell::settings_page()),
-                ("updates", "Updates", crate::app_pages::updates_page()),
-                ("storage", "Storage", crate::app_pages::storage_page()),
-                ("agents", "AI agents", crate::agent_bridge::settings_page(notify.clone())),
+                ("appearance", n_("Appearance"), appearance.upcast()),
+                ("reading", n_("Reading"), reading.upcast()),
+                ("writing", n_("Writing"), writing.upcast()),
+                ("language", n_("Language"), crate::settings::language_page()),
+                ("accessibility", n_("Accessibility"), crate::settings::accessibility_page(notify.clone())),
+                ("python", n_("Python"), crate::python_cell::settings_page()),
+                ("updates", n_("Updates"), crate::app_pages::updates_page()),
+                ("storage", n_("Storage"), crate::app_pages::storage_page()),
+                ("agents", n_("AI agents"), crate::agent_bridge::settings_page(notify.clone())),
             ],
             "appearance",
             move || {
                 if let Err(error) = saved.persist() {
-                    notify(&format!("Could not save reading appearance. {error}"));
+                    notify(&trf!("Could not save reading appearance. {error}", error = error));
                 }
             },
         );
@@ -501,7 +506,7 @@ impl ReadingFont {
         let caption = gtk::Label::builder().xalign(0.0).build();
         row.append(&caption);
         let scale = crate::slider::Slider::with_range(range.0, range.1, range.2);
-        scale.update_property(&[gtk::accessible::Property::Label(label)]);
+        scale.update_property(&[gtk::accessible::Property::Label(tr(label))]);
         scale.set_value(initial);
         let suffix = match label {
             "Text size" => " px",
@@ -509,7 +514,7 @@ impl ReadingFont {
             _ => "",
         };
         let digits = if range.2 < 1.0 { 2 } else { 0 };
-        let name = label.to_owned();
+        let name = tr(label).to_owned();
         let show = move |value: f64| format!("{name}: {value:.digits$}{suffix}");
         caption.set_text(&show(initial));
         let target = caption.downgrade();

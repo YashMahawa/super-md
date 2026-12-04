@@ -4,6 +4,7 @@
 //! (exact name, prefix, word start, substring, folder, then fuzzy letters).
 
 use crate::chrome;
+use crate::i18n::tr;
 use gtk::prelude::*;
 use gtk::{gio, glib, pango};
 use std::cell::RefCell;
@@ -279,10 +280,10 @@ pub(super) fn present(
     panel.add_css_class("workspace-search");
     panel.add_css_class("quick-switcher");
     let entry = gtk::SearchEntry::builder()
-        .placeholder_text("Go to note…")
+        .placeholder_text(tr("Go to note…"))
         .hexpand(true)
         .build();
-    entry.update_property(&[gtk::accessible::Property::Label("Note name")]);
+    entry.update_property(&[gtk::accessible::Property::Label(tr("Note name"))]);
     panel.append(&entry);
     let status = gtk::Label::builder().xalign(0.0).wrap(true).build();
     status.add_css_class("workspace-search-status");
@@ -331,13 +332,13 @@ pub(super) fn present(
         let folder = name.next_sibling().and_downcast::<gtk::Label>().unwrap();
         let badge = row.last_child().and_downcast::<gtk::Label>().unwrap();
         name.set_markup(&row_markup(&candidate, &letters));
-        folder.set_text(if candidate.parent.is_empty() { "Workspace folder" } else { &candidate.parent });
+        folder.set_text(if candidate.parent.is_empty() { tr("Workspace folder") } else { &candidate.parent });
         badge.set_text(if candidate.active {
-            "Current"
+            tr("Current")
         } else if candidate.open {
-            "Open"
+            tr("Open")
         } else if candidate.recent.is_some() {
-            "Recent"
+            tr("Recent")
         } else {
             ""
         });
@@ -355,13 +356,13 @@ pub(super) fn present(
             .build(),
     );
     let hint = gtk::Label::builder()
-        .label("↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes")
+        .label(tr("↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes"))
         .xalign(0.0)
         .build();
     hint.add_css_class("switcher-hint");
     panel.append(&hint);
 
-    let close = chrome::dialog(root, "Quick switcher", &panel, chrome::DialogSize::Centered(640), || {});
+    let close = chrome::dialog(root, tr("Quick switcher"), &panel, chrome::DialogSize::Centered(640), || {});
     let refresh = {
         let (items, shown, list, status, selection) = (items.clone(), shown.clone(), list.clone(), status.clone(), selection.clone());
         Rc::new(move |query: &str| {
@@ -380,11 +381,11 @@ pub(super) fn present(
             }
             let total = items.borrow().len();
             status.set_text(&match (query.trim().is_empty(), rows.len()) {
-                (true, _) => format!("{total} notes · open and recent first"),
-                (false, 0) => "No note name matches. Ctrl+Shift+F searches inside notes.".to_owned(),
-                (false, 1) => "1 note".to_owned(),
-                (false, count) if count >= MAX_RESULTS => format!("Best {MAX_RESULTS} of many"),
-                (false, count) => format!("{count} notes"),
+                (true, _) => trf!("{total} notes · open and recent first", total = total),
+                (false, 0) => tr("No note name matches. Ctrl+Shift+F searches inside notes.").to_owned(),
+                (false, 1) => tr("1 note").to_owned(),
+                (false, count) if count >= MAX_RESULTS => trf!("Best {count} of many", count = MAX_RESULTS),
+                (false, count) => trf!("{count} notes", count = count),
             });
         })
     };

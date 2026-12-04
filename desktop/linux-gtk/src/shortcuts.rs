@@ -4,6 +4,7 @@
 //! actions this edition has are listed; text-editing keys (copy, paste,
 //! undo …) stay the toolkit's own.
 use gtk::{gdk, glib, glib::translate::IntoGlib, prelude::*};
+use crate::i18n::{n_, tr};
 
 pub(super) struct Shortcut {
     pub id: &'static str,
@@ -23,43 +24,43 @@ const fn entry(
 }
 
 pub(super) const SHORTCUTS: &[Shortcut] = &[
-    entry("new_window", "New window", "app.new-window", &["<Control>n", "<Control><Shift>n"]),
-    entry("new_note", "New note", "note.new-note", &["<Control>t"]),
-    entry("open", "Open note", "note.open", &["<Control>o"]),
-    entry("save", "Save note", "note.save", &["<Control>s"]),
-    entry("save_as", "Save as", "note.save-as", &["<Control><Shift>s"]),
-    entry("redo", "Redo", "note.redo", &["<Control>y"]),
-    entry("find", "Find in note", "note.find", &["<Control>f"]),
-    entry("find_next", "Find next match", "note.find-next", &["F3"]),
-    entry("find_previous", "Find previous match", "note.find-previous", &["<Shift>F3"]),
-    entry("quick_switcher", "Quick switcher", "note.quick-switcher", &["<Control>p"]),
-    entry("search_folder", "Search across notes", "note.search-workspace", &["<Control><Shift>f"]),
-    entry("close_tab", "Close note tab", "win.close-tab", &["<Control>w"]),
-    entry("next_tab", "Next tab", "win.next-tab", &["<Control>Tab", "<Control>Page_Down"]),
-    entry("previous_tab", "Previous tab", "win.previous-tab", &["<Control><Shift>Tab", "<Control>Page_Up"]),
-    entry("move_tab_left", "Move tab left", "win.move-tab-left", &["<Control><Shift>Page_Up"]),
-    entry("move_tab_right", "Move tab right", "win.move-tab-right", &["<Control><Shift>Page_Down"]),
-    entry("reopen_tab", "Reopen closed tab", "note.reopen-tab", &["<Control><Shift>t"]),
-    entry("tab_1", "Switch to tab 1", "win.tab(1)", &["<Control>1"]),
-    entry("tab_2", "Switch to tab 2", "win.tab(2)", &["<Control>2"]),
-    entry("tab_3", "Switch to tab 3", "win.tab(3)", &["<Control>3"]),
-    entry("tab_4", "Switch to tab 4", "win.tab(4)", &["<Control>4"]),
-    entry("tab_5", "Switch to tab 5", "win.tab(5)", &["<Control>5"]),
-    entry("tab_6", "Switch to tab 6", "win.tab(6)", &["<Control>6"]),
-    entry("tab_7", "Switch to tab 7", "win.tab(7)", &["<Control>7"]),
-    entry("tab_8", "Switch to tab 8", "win.tab(8)", &["<Control>8"]),
-    entry("tab_9", "Switch to tab 9", "win.tab(9)", &["<Control>9"]),
-    entry("close_window", "Close window", "win.close-window", &["<Control><Shift>w"]),
-    entry("settings", "Settings", "note.settings", &["<Control>comma"]),
-    entry("fullscreen", "Toggle fullscreen", "win.study", &["F11"]),
-    entry("zoom_in", "Zoom in", "note.zoom-in", &["<Control>plus", "<Control>equal", "<Control>KP_Add"]),
-    entry("zoom_out", "Zoom out", "note.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
-    entry("zoom_reset", "Reset zoom", "note.zoom-reset", &["<Control>0", "<Control>KP_0"]),
-    entry("typewriter_scroll", "Toggle typewriter scrolling", "app.typewriter", &["<Control><Alt>t"]),
-    entry("mode_live", "Live mode", "note.mode-live", &["<Control><Alt>1"]),
-    entry("mode_editor", "Source mode", "note.mode-source", &["<Control><Alt>2"]),
-    entry("mode_reader", "Read mode", "note.mode-read", &["<Control><Alt>3"]),
-    entry("mode_split", "Split mode", "note.mode-split", &["<Control><Alt>4"]),
+    entry("new_window", n_("New window"), "app.new-window", &["<Control>n", "<Control><Shift>n"]),
+    entry("new_note", n_("New note"), "note.new-note", &["<Control>t"]),
+    entry("open", n_("Open note"), "note.open", &["<Control>o"]),
+    entry("save", n_("Save note"), "note.save", &["<Control>s"]),
+    entry("save_as", n_("Save as"), "note.save-as", &["<Control><Shift>s"]),
+    entry("redo", n_("Redo"), "note.redo", &["<Control>y"]),
+    entry("find", n_("Find in note"), "note.find", &["<Control>f"]),
+    entry("find_next", n_("Find next match"), "note.find-next", &["F3"]),
+    entry("find_previous", n_("Find previous match"), "note.find-previous", &["<Shift>F3"]),
+    entry("quick_switcher", n_("Quick switcher"), "note.quick-switcher", &["<Control>p"]),
+    entry("search_folder", n_("Search across notes"), "note.search-workspace", &["<Control><Shift>f"]),
+    entry("close_tab", n_("Close note tab"), "win.close-tab", &["<Control>w"]),
+    entry("next_tab", n_("Next tab"), "win.next-tab", &["<Control>Tab", "<Control>Page_Down"]),
+    entry("previous_tab", n_("Previous tab"), "win.previous-tab", &["<Control><Shift>Tab", "<Control>Page_Up"]),
+    entry("move_tab_left", n_("Move tab left"), "win.move-tab-left", &["<Control><Shift>Page_Up"]),
+    entry("move_tab_right", n_("Move tab right"), "win.move-tab-right", &["<Control><Shift>Page_Down"]),
+    entry("reopen_tab", n_("Reopen closed tab"), "note.reopen-tab", &["<Control><Shift>t"]),
+    entry("tab_1", n_("Switch to tab 1"), "win.tab(1)", &["<Control>1"]),
+    entry("tab_2", n_("Switch to tab 2"), "win.tab(2)", &["<Control>2"]),
+    entry("tab_3", n_("Switch to tab 3"), "win.tab(3)", &["<Control>3"]),
+    entry("tab_4", n_("Switch to tab 4"), "win.tab(4)", &["<Control>4"]),
+    entry("tab_5", n_("Switch to tab 5"), "win.tab(5)", &["<Control>5"]),
+    entry("tab_6", n_("Switch to tab 6"), "win.tab(6)", &["<Control>6"]),
+    entry("tab_7", n_("Switch to tab 7"), "win.tab(7)", &["<Control>7"]),
+    entry("tab_8", n_("Switch to tab 8"), "win.tab(8)", &["<Control>8"]),
+    entry("tab_9", n_("Switch to tab 9"), "win.tab(9)", &["<Control>9"]),
+    entry("close_window", n_("Close window"), "win.close-window", &["<Control><Shift>w"]),
+    entry("settings", n_("Settings"), "note.settings", &["<Control>comma"]),
+    entry("fullscreen", n_("Toggle fullscreen"), "win.study", &["F11"]),
+    entry("zoom_in", n_("Zoom in"), "note.zoom-in", &["<Control>plus", "<Control>equal", "<Control>KP_Add"]),
+    entry("zoom_out", n_("Zoom out"), "note.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
+    entry("zoom_reset", n_("Reset zoom"), "note.zoom-reset", &["<Control>0", "<Control>KP_0"]),
+    entry("typewriter_scroll", n_("Toggle typewriter scrolling"), "app.typewriter", &["<Control><Alt>t"]),
+    entry("mode_live", n_("Live mode"), "note.mode-live", &["<Control><Alt>1"]),
+    entry("mode_editor", n_("Source mode"), "note.mode-source", &["<Control><Alt>2"]),
+    entry("mode_reader", n_("Read mode"), "note.mode-read", &["<Control><Alt>3"]),
+    entry("mode_split", n_("Split mode"), "note.mode-split", &["<Control><Alt>4"]),
 ];
 
 const GROUP: &str = "Shortcuts";
@@ -130,7 +131,7 @@ pub(super) fn labels(shortcut: &Shortcut) -> String {
             labels.push(text);
         }
     }
-    if labels.is_empty() { "Disabled".to_owned() } else { labels.join("  /  ") }
+    if labels.is_empty() { tr("Disabled").to_owned() } else { labels.join("  /  ") }
 }
 
 /// The keys for shortcut `id` as menus show them ("" when disabled).
@@ -139,7 +140,7 @@ pub(super) fn hint(id: &str) -> String {
         .iter()
         .find(|shortcut| shortcut.id == id)
         .map(labels)
-        .filter(|text| text != "Disabled")
+        .filter(|text| text != tr("Disabled"))
         .unwrap_or_default()
 }
 
@@ -180,11 +181,11 @@ pub(super) fn capture(key: gdk::Key, state: gdk::ModifierType) -> Result<String,
     let function = (gdk::Key::F1.into_glib()..=gdk::Key::F35.into_glib()).contains(&key.into_glib());
     let chord = mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK);
     if !chord && !function && key != gdk::Key::Escape {
-        return Err("Use Ctrl, Alt or a function key.");
+        return Err(tr("Use Ctrl, Alt or a function key."));
     }
     let accel = gtk::accelerator_name(key, mods).to_string();
     if accel.is_empty() || parse(&accel).is_none() {
-        return Err("That key cannot be used as a shortcut.");
+        return Err(tr("That key cannot be used as a shortcut."));
     }
     Ok(accel)
 }
@@ -200,12 +201,12 @@ fn same(left: &str, right: &str) -> bool {
 /// another action already uses, as Qt does.
 pub(super) fn set(app: &gtk::Application, id: &str, accel: Option<&str>) -> Result<(), String> {
     let Some(shortcut) = SHORTCUTS.iter().find(|shortcut| shortcut.id == id) else {
-        return Err("Unknown shortcut action.".into());
+        return Err(tr("Unknown shortcut action.").into());
     };
     if let Some(accel) = accel {
         for other in SHORTCUTS.iter().filter(|other| other.id != id && other.action != shortcut.action) {
             if bindings(other).iter().any(|bound| same(bound, accel)) {
-                return Err(format!("That shortcut conflicts with {}.", other.label));
+                return Err(trf!("That shortcut conflicts with {action}.", action = tr(other.label)));
             }
         }
     }
@@ -226,10 +227,10 @@ pub(super) fn reset(app: &gtk::Application) {
 pub(super) fn page(app: Option<gtk::Application>) -> gtk::Box {
     use crate::settings::{card, heading, note};
     let section = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    section.append(&heading("Keyboard shortcuts"));
-    section.append(&note(
+    section.append(&heading(tr("Keyboard shortcuts")));
+    section.append(&note(tr(
         "Select a shortcut, then press the combination you want. Ctrl, Alt and function keys are supported. Backspace disables a shortcut.",
-    ));
+    )));
     let Some(app) = app else { return section };
     let list = card();
     let mut recorders: Vec<gtk::Button> = Vec::new();
@@ -237,16 +238,16 @@ pub(super) fn page(app: Option<gtk::Application>) -> gtk::Box {
         let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
         row.add_css_class("appearance-row");
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        line.append(&gtk::Label::builder().label(shortcut.label).xalign(0.0).hexpand(true).wrap(true).build());
+        line.append(&gtk::Label::builder().label(tr(shortcut.label)).xalign(0.0).hexpand(true).wrap(true).build());
         let recorder = gtk::Button::builder()
             .label(labels(shortcut))
             .width_request(230)
             .css_classes(["shortcut-recorder"])
             .build();
-        recorder.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{}: {}. Activate to change.",
-            shortcut.label,
-            labels(shortcut)
+        recorder.update_property(&[gtk::accessible::Property::Label(&trf!(
+            "{action}: {keys}. Activate to change.",
+            action = tr(shortcut.label),
+            keys = labels(shortcut)
         ))]);
         line.append(&recorder);
         row.append(&line);
@@ -257,7 +258,7 @@ pub(super) fn page(app: Option<gtk::Application>) -> gtk::Box {
         recorders.push(recorder);
     }
     section.append(&list);
-    let reset_button = gtk::Button::with_label("Reset shortcuts to defaults");
+    let reset_button = gtk::Button::with_label(tr("Reset shortcuts to defaults"));
     reset_button.add_css_class("settings-tonal");
     reset_button.set_hexpand(true);
     let target = app.downgrade();
@@ -303,7 +304,7 @@ fn attach_recorder(app: &gtk::Application, shortcut: &'static Shortcut, recorder
             }
             message.set_visible(false);
             recorder.add_css_class("recording");
-            recorder.set_label("Press a shortcut · Esc to cancel");
+            recorder.set_label(tr("Press a shortcut · Esc to cancel"));
             recorder.grab_focus();
         });
     }

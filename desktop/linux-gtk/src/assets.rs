@@ -1,4 +1,5 @@
 use gtk::{gdk, gdk_pixbuf, gio, glib, prelude::*};
+use crate::i18n::n_;
 use smd_portable::{asset_mime, image_bytes, MAX_IMAGE};
 use std::{
     fs::File,
@@ -25,11 +26,11 @@ pub(super) enum MediaMode {
 
 impl MediaMode {
     pub(super) const CHOICES: [(&'static str, &'static str); 5] = [
-        ("Original", "original"),
-        ("Invert in dark themes", "invert"),
-        ("Auto adapt to theme", "auto"),
-        ("Theme monochrome", "monochrome"),
-        ("Separate from theme", "contrast"),
+        (n_("Original"), "original"),
+        (n_("Invert in dark themes"), "invert"),
+        (n_("Auto adapt to theme"), "auto"),
+        (n_("Theme monochrome"), "monochrome"),
+        (n_("Separate from theme"), "contrast"),
     ];
 
     pub(super) fn read(value: &str) -> Self {

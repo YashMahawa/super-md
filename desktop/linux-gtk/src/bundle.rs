@@ -1,4 +1,5 @@
 use crate::{assets, note::Format};
+use crate::i18n::tr;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use smd_portable::{asset_mime, image_bytes, PortableDocument};
@@ -29,18 +30,18 @@ pub(super) fn write(
         .symlink_metadata()
         .is_ok_and(|meta| meta.is_symlink())
     {
-        return Err("Choose a destination that is not a symbolic link.".into());
+        return Err(tr("Choose a destination that is not a symbolic link.").into());
     }
     let folder = output
         .parent()
         .and_then(|parent| parent.canonicalize().ok())
-        .ok_or("The export folder is unavailable.")?;
-    let output = folder.join(output.file_name().ok_or("Choose a file for the export.")?);
+        .ok_or(tr("The export folder is unavailable."))?;
+    let output = folder.join(output.file_name().ok_or(tr("Choose a file for the export."))?);
     if source.canonicalize().is_ok_and(|path| path == output) {
-        return Err("Choose a different path to preserve the original note.".into());
+        return Err(tr("Choose a different path to preserve the original note.").into());
     }
     if markdown.len() > 20_000_000 {
-        return Err("The export supports up to 20 MB of note text.".into());
+        return Err(tr("The export supports up to 20 MB of note text.").into());
     }
     let portable = prepare(markdown, source, original, matches!(kind, Export::Archive))?;
     match kind {
@@ -119,7 +120,7 @@ fn prepare(
                         continue;
                     };
                     let Some((mime, data)) = image_data(image) else {
-                        return Err(format!("Could not bundle the image {target}."));
+                        return Err(trf!("Could not bundle the image {target}.", target = target));
                     };
                     let name = insert(&mut assets, &mut ids, &mut bytes, mime, data)?;
                     mapped.insert(target.into(), name.clone());
@@ -219,7 +220,7 @@ fn insert(
     data: Arc<str>,
 ) -> Result<String, String> {
     if assets.len() == 512 || *bytes + data.len() > 101_000_000 {
-        return Err("The export contains too many images or exceeds the image size budget.".into());
+        return Err(tr("The export contains too many images or exceeds the image size budget.").into());
     }
     let suffix = mime
         .trim_start_matches("image/")
@@ -244,7 +245,7 @@ fn publish(
     let result = (|| -> io::Result<()> {
         let folder = output
             .parent()
-            .ok_or_else(|| io::Error::other("No export folder"))?;
+            .ok_or_else(|| io::Error::other(tr("No export folder")))?;
         let mut staged = NamedTempFile::new_in(folder)?;
         write(staged.as_file_mut())?;
         staged.as_file().sync_all()?;
@@ -259,14 +260,14 @@ fn write_markdown(output: &Path, bundle: Bundle) -> Result<(), String> {
     let result = publish(output, |file| {
         let parent = output
             .parent()
-            .ok_or_else(|| io::Error::other("No export folder"))?;
+            .ok_or_else(|| io::Error::other(tr("No export folder")))?;
         if !bundle.assets.is_empty() {
             let folder = parent.join("assets");
             match fs::create_dir(&folder) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     if !folder.symlink_metadata()?.is_dir() {
-                        return Err(io::Error::other("The assets path must be a folder."));
+                        return Err(io::Error::other(tr("The assets path must be a folder.")));
                     }
                 }
                 Err(error) => return Err(error),
@@ -298,9 +299,9 @@ fn publish_asset(path: PathBuf, bytes: &[u8], copied: &mut Vec<PathBuf>) -> io::
                 || metadata.len() != bytes.len() as u64
                 || assets::read_image(&path).as_deref() != Some(bytes)
             {
-                return Err(io::Error::other(format!(
-                    "An image with different contents already exists at {}.",
-                    path.display()
+                return Err(io::Error::other(trf!(
+                    "An image with different contents already exists at {path}.",
+                    path = path.display()
                 )));
             }
         }

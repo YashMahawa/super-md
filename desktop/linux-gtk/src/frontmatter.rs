@@ -2,6 +2,7 @@
 //! Only the common YAML shapes Super MD notes use are understood: scalars,
 //! quoted strings, flow lists `[a, b]` and block lists of `- item`.
 use gtk::prelude::*;
+use crate::i18n::tr;
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Properties {
@@ -167,7 +168,7 @@ pub(super) fn widget(properties: &Properties) -> gtk::Widget {
         .spacing(10)
         .css_classes(["document-properties"])
         .build();
-    card.update_property(&[gtk::accessible::Property::Label("Document properties")]);
+    card.update_property(&[gtk::accessible::Property::Label(tr("Document properties"))]);
     if properties.title.is_some() || properties.subtitle.is_some() {
         let heading = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -184,17 +185,17 @@ pub(super) fn widget(properties: &Properties) -> gtk::Widget {
     }
     let rows: Vec<(&str, gtk::Widget)> = [
         (!properties.authors.is_empty())
-            .then(|| ("Author", label(&properties.authors.join(", "), "document-property-value").upcast())),
+            .then(|| (tr("Author"), label(&properties.authors.join(", "), "document-property-value").upcast())),
         properties
             .date
             .as_ref()
-            .map(|date| ("Date", label(date, "document-property-value").upcast())),
+            .map(|date| (tr("Date"), label(date, "document-property-value").upcast())),
         properties
             .description
             .as_ref()
-            .map(|text| ("Description", label(text, "document-property-value").upcast())),
-        (!properties.tags.is_empty()).then(|| ("Tags", badges(&properties.tags, false).upcast())),
-        (!properties.aliases.is_empty()).then(|| ("Aliases", badges(&properties.aliases, true).upcast())),
+            .map(|text| (tr("Description"), label(text, "document-property-value").upcast())),
+        (!properties.tags.is_empty()).then(|| (tr("Tags"), badges(&properties.tags, false).upcast())),
+        (!properties.aliases.is_empty()).then(|| (tr("Aliases"), badges(&properties.aliases, true).upcast())),
     ]
     .into_iter()
     .flatten()

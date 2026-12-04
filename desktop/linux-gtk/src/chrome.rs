@@ -1,4 +1,5 @@
 use gtk::{gdk, gio, glib, pango, prelude::*};
+use crate::i18n::tr;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -54,9 +55,9 @@ pub(super) fn labeled_action(icon: &str, label: &str) -> gtk::Button {
 
 fn update_maximize(button: &gtk::Button, window: &gtk::Window) {
     let (icon, label) = if window.is_maximized() {
-        ("smd-restore-symbolic", "Restore window")
+        ("smd-restore-symbolic", tr("Restore window"))
     } else {
-        ("smd-maximize-symbolic", "Maximize")
+        ("smd-maximize-symbolic", tr("Maximize"))
     };
     button.set_icon_name(icon);
     button.set_tooltip_text(Some(label));
@@ -71,9 +72,9 @@ pub(super) fn header(title: &str) -> Header {
     caption.add_css_class("window-caption");
     let start = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let end = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let minimize = action_button("smd-minimize-symbolic", "Minimize");
-    let maximize = action_button("smd-maximize-symbolic", "Maximize");
-    let close = action_button("smd-close-symbolic", "Close window");
+    let minimize = action_button("smd-minimize-symbolic", tr("Minimize"));
+    let maximize = action_button("smd-maximize-symbolic", tr("Maximize"));
+    let close = action_button("smd-close-symbolic", tr("Close window"));
     minimize.connect_clicked(|button| {
         if let Some(window) = button.root().and_downcast::<gtk::Window>() {
             window.minimize();
@@ -249,7 +250,11 @@ pub(super) fn dialog(
     let shade = gtk::Box::new(gtk::Orientation::Vertical, 0);
     shade.add_css_class("modal-scrim");
     stage.set_child(Some(&shade));
-    let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let panel = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .accessible_role(gtk::AccessibleRole::Dialog)
+        .build();
+    panel.update_property(&[gtk::accessible::Property::Label(title), gtk::accessible::Property::Modal(true)]);
     panel.add_css_class("modal-panel");
     let full = matches!(size, DialogSize::Bare);
     let bare = matches!(size, DialogSize::Bare | DialogSize::Sheet(..));
@@ -267,7 +272,7 @@ pub(super) fn dialog(
         .ellipsize(pango::EllipsizeMode::End)
         .build();
     line.set_center_widget(Some(&title));
-    let close_button = action_button("smd-close-symbolic", "Close");
+    let close_button = action_button("smd-close-symbolic", tr("Close"));
     close_button.add_css_class("icon-button");
     line.set_end_widget(Some(&close_button));
     if !bare {
@@ -382,9 +387,9 @@ pub(super) fn prompt(
     actions.set_halign(gtk::Align::End);
     body.append(&actions);
     let cancel = gtk::Button::with_label(if destructive.is_some() {
-        "Keep editing"
+        tr("Keep editing")
     } else {
-        "Close"
+        tr("Close")
     });
     cancel.add_css_class("pill");
     actions.append(&cancel);
@@ -443,7 +448,7 @@ pub(super) fn toast(
         }
     });
     if timed {
-        let button = action_button("smd-close-symbolic", "Dismiss");
+        let button = action_button("smd-close-symbolic", tr("Dismiss"));
         button.add_css_class("icon-button");
         let dismiss = close.clone();
         button.connect_clicked(move |_| dismiss());
@@ -452,6 +457,8 @@ pub(super) fn toast(
         glib::timeout_add_local_once(Duration::from_secs(5), move || dismiss());
     }
     root.add_overlay(&row);
+    // Screen readers hear the message without focus moving to it.
+    row.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
     let weak = row.downgrade();
     crate::motion::spring(
         &row,

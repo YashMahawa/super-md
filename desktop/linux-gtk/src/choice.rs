@@ -2,6 +2,7 @@
 //! `FontDialogButton`, matching the Qt build's `ChoiceField.qml` and
 //! `FontField.qml`: a tonal field with a caret, and a rounded menu surface.
 use gtk::{glib, pango, prelude::*};
+use crate::i18n::tr;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -149,7 +150,9 @@ impl ChoiceField {
     fn refresh(&self) {
         let text = self.0.choices.get(self.selected() as usize).map_or("", String::as_str);
         self.0.label.set_text(text);
+        // The value is the button's name; what it sets is its description.
         self.1.update_property(&[gtk::accessible::Property::Label(text)]);
+        self.1.update_property(&[gtk::accessible::Property::HasPopup(true)]);
     }
 
     fn open(&self) {
@@ -244,7 +247,7 @@ impl FontField {
         attributes.insert(pango::AttrString::new_family(family));
         self.0.label.set_attributes(Some(&attributes));
         self.1
-            .update_property(&[gtk::accessible::Property::Label(&format!("Font: {family}"))]);
+            .update_property(&[gtk::accessible::Property::Label(&trf!("Font: {family}", family = family))]);
     }
 
     pub(super) fn connect_chosen(&self, handler: impl Fn(&str) + 'static) {
@@ -271,10 +274,10 @@ impl FontField {
         families.sort_by_key(|name| name.to_lowercase());
         families.dedup();
         let query = gtk::Entry::builder()
-            .placeholder_text("Search fonts")
+            .placeholder_text(tr("Search fonts"))
             .css_classes(["menu-search"])
             .build();
-        query.update_property(&[gtk::accessible::Property::Label("Search fonts")]);
+        query.update_property(&[gtk::accessible::Property::Label(tr("Search fonts"))]);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let current = self.family();
         let mut rows = Vec::with_capacity(families.len());

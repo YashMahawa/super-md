@@ -1,4 +1,5 @@
 use gtk::{gio, glib, prelude::*};
+use crate::i18n::tr;
 use smd_portable::{Note, PortableDocument, MAX_FILE};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -33,10 +34,10 @@ impl Format {
             )
             .map_err(|error| error.to_string())?;
         if info.file_type() != gio::FileType::Regular {
-            return Err("Choose a regular note file.".into());
+            return Err(tr("Choose a regular note file.").into());
         }
         if info.size() as u64 > MAX_FILE as u64 {
-            return Err("Note exceeds 120 MB.".into());
+            return Err(tr("Note exceeds 120 MB.").into());
         }
         let (bytes, etag) = file
             .load_contents(gio::Cancellable::NONE)
@@ -69,7 +70,7 @@ impl Format {
                 ),
             };
         if text.contains('\0') {
-            return Err("Open a Markdown or Super MD note.".into());
+            return Err(tr("Open a Markdown or Super MD note.").into());
         }
         Ok((text, etag, format))
     }

@@ -1,3 +1,5 @@
+#[macro_use]
+mod i18n;
 mod agent_bridge;
 mod app_pages;
 mod appearance;
@@ -46,6 +48,7 @@ mod workspace_search;
 mod zoom;
 mod zoom_surface;
 
+use crate::i18n::{n_, tr};
 use graphics::{Graphic, GraphicRange, GraphicsPreview};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
@@ -168,18 +171,18 @@ impl DocumentWindow {
         let owner = Rc::new(RefCell::new(Rc::downgrade(host)));
         let note_actions = gio::SimpleActionGroup::new();
         let header = chrome::header("");
-        let open = chrome::labeled_action("smd-file-symbolic", "Open note");
-        let save = chrome::action_button("smd-save-symbolic", "Save note");
+        let open = chrome::labeled_action("smd-file-symbolic", tr("Open note"));
+        let save = chrome::action_button("smd-save-symbolic", tr("Save note"));
         let folders = gtk::ToggleButton::builder()
             .icon_name("smd-sidebar-symbolic")
-            .tooltip_text("Workspace folders")
+            .tooltip_text(tr("Workspace folders"))
             .build();
-        folders.update_property(&[gtk::accessible::Property::Label("Workspace folders")]);
+        folders.update_property(&[gtk::accessible::Property::Label(tr("Workspace folders"))]);
         folders.add_css_class("header-action");
-        let open_folder = chrome::action_button("smd-folder-symbolic", "Open folder");
+        let open_folder = chrome::action_button("smd-folder-symbolic", tr("Open folder"));
         header.start.append(&folders);
-        let undo = chrome::action_button("smd-undo-symbolic", "Undo");
-        let redo = chrome::action_button("smd-redo-symbolic", "Redo");
+        let undo = chrome::action_button("smd-undo-symbolic", tr("Undo"));
+        let redo = chrome::action_button("smd-redo-symbolic", tr("Redo"));
         for button in [&open_folder, &open, &save, &undo, &redo] {
             button.add_css_class("header-action");
             header.start.append(button);
@@ -197,15 +200,16 @@ impl DocumentWindow {
                 }
             });
         }
-        let find_button = chrome::action_button("smd-find-symbolic", "Find in note");
+        let find_button = chrome::action_button("smd-find-symbolic", tr("Find in note"));
         find_button.add_css_class("header-action");
         header.end.append(&find_button);
         // As the Qt toolbar: insert media, LaTeX repair, share and a menu of
         // less frequent note actions.
-        let insert = chrome::action_button("smd-image-symbolic", "Insert image or link");
-        let repair = chrome::action_button("smd-bug-symbolic", "Fix LaTeX");
-        let share = chrome::action_button("smd-share-symbolic", "Share note");
-        let more = chrome::action_button("smd-more-symbolic", "More note actions");
+        let insert = chrome::action_button("smd-image-symbolic", tr("Insert image or link"));
+        let repair = chrome::action_button("smd-bug-symbolic", tr("Fix LaTeX"));
+        let share = chrome::action_button("smd-share-symbolic", tr("Share note"));
+        let more = chrome::action_button("smd-more-symbolic", tr("More note actions"));
+        more.update_property(&[gtk::accessible::Property::HasPopup(true)]);
         insert.set_action_name(Some("note.insert-media"));
         repair.set_action_name(Some("note.latex-repair"));
         share.set_action_name(Some("note.share"));
@@ -227,15 +231,15 @@ impl DocumentWindow {
             let (reopen, save_as, switcher) =
                 (shortcuts::hint("reopen_tab"), shortcuts::hint("save_as"), shortcuts::hint("quick_switcher"));
             let mut items = vec![
-                ("smd-undo-symbolic", "Reopen closed tab", reopen.as_str(), "note.reopen-tab"),
-                ("smd-save-symbolic", "Save as", save_as.as_str(), "note.save-as"),
-                ("smd-file-symbolic", "Quick switcher", switcher.as_str(), "note.quick-switcher"),
+                ("smd-undo-symbolic", tr("Reopen closed tab"), reopen.as_str(), "note.reopen-tab"),
+                ("smd-save-symbolic", tr("Save as"), save_as.as_str(), "note.save-as"),
+                ("smd-file-symbolic", tr("Quick switcher"), switcher.as_str(), "note.quick-switcher"),
             ];
             if narrow.get() {
                 items.extend([
-                    ("smd-image-symbolic", "Insert image or link", "", "note.insert-media"),
-                    ("smd-bug-symbolic", "Fix LaTeX", "", "note.latex-repair"),
-                    ("smd-share-symbolic", "Share note", "", "note.share"),
+                    ("smd-image-symbolic", tr("Insert image or link"), "", "note.insert-media"),
+                    ("smd-bug-symbolic", tr("Fix LaTeX"), "", "note.latex-repair"),
+                    ("smd-share-symbolic", tr("Share note"), "", "note.share"),
                 ]);
             }
             let menu = chrome::action_menu(button, &items);
@@ -244,7 +248,7 @@ impl DocumentWindow {
                 menu.connect_closed(move |_| action.set_enabled(true));
             }
         });
-        let export = chrome::labeled_action("smd-export-symbolic", "Export");
+        let export = chrome::labeled_action("smd-export-symbolic", tr("Export"));
         export.add_css_class("suggested-action");
         header.end.append(&export);
         chrome::on_width(&header.handle, {
@@ -265,11 +269,12 @@ impl DocumentWindow {
         });
         let fullscreen = gtk::Button::builder()
             .icon_name("smd-fullscreen-symbolic")
-            .tooltip_text("Study fullscreen (F11)")
+            .tooltip_text(tr("Study fullscreen (F11)"))
             .action_name("win.study")
             .build();
+        fullscreen.update_property(&[gtk::accessible::Property::Label(tr("Study fullscreen (F11)"))]);
         fullscreen.add_css_class("icon-button");
-        let appearance = chrome::action_button("smd-settings-symbolic", "Settings");
+        let appearance = chrome::action_button("smd-settings-symbolic", tr("Settings"));
         appearance.add_css_class("header-action");
         header.end.append(&appearance);
         let modes = mode_switcher::Switcher::new();
@@ -288,13 +293,14 @@ impl DocumentWindow {
         zoom_surface::set_center_lock(locked);
         let describe = |button: &gtk::ToggleButton| {
             let (icon, tip) = if button.is_active() {
-                ("smd-lock-symbolic", "Centre locked · click to allow horizontal movement")
+                ("smd-lock-symbolic", tr("Centre locked · click to allow horizontal movement"))
             } else {
-                ("smd-lock-open-symbolic", "Lock document to centre")
+                ("smd-lock-open-symbolic", tr("Lock document to centre"))
             };
             button.set_icon_name(icon);
             button.set_tooltip_text(Some(tip));
-            button.update_property(&[gtk::accessible::Property::Label(tip)]);
+            // A stable name; the pressed state says whether it is locked.
+            button.update_property(&[gtk::accessible::Property::Label(tr("Lock document to centre"))]);
         };
         describe(&center_lock);
         center_lock.connect_toggled(move |button| {
@@ -320,12 +326,12 @@ impl DocumentWindow {
         // after the pointer does. Event driven, no timer while idle.
         let study_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         study_bar.add_css_class("study-bar");
-        let study_contents = chrome::action_button("smd-contents-symbolic", "Table of contents");
+        let study_contents = chrome::action_button("smd-contents-symbolic", tr("Table of contents"));
         let study_title = gtk::Label::builder().hexpand(true).xalign(0.0).ellipsize(pango::EllipsizeMode::End).css_classes(["study-title"]).build();
-        let study_save = chrome::action_button("smd-save-symbolic", "Save note");
+        let study_save = chrome::action_button("smd-save-symbolic", tr("Save note"));
         study_save.set_action_name(Some("note.save"));
-        let study_export = chrome::action_button("smd-export-symbolic", "Export note");
-        let study_exit = chrome::action_button("smd-fullscreen-exit-symbolic", "Exit fullscreen (Esc · F11)");
+        let study_export = chrome::action_button("smd-export-symbolic", tr("Export note"));
+        let study_exit = chrome::action_button("smd-fullscreen-exit-symbolic", tr("Exit fullscreen (Esc · F11)"));
         study_exit.set_action_name(Some("win.study"));
         let study_lock = gtk::ToggleButton::new();
         for button in [study_contents.upcast_ref::<gtk::Widget>(), study_save.upcast_ref(), study_export.upcast_ref(), study_exit.upcast_ref(), study_lock.upcast_ref()] {
@@ -348,6 +354,7 @@ impl DocumentWindow {
         center_lock.bind_property("active", &study_lock, "active").bidirectional().sync_create().build();
         center_lock.bind_property("icon-name", &study_lock, "icon-name").sync_create().build();
         center_lock.bind_property("tooltip-text", &study_lock, "tooltip-text").sync_create().build();
+        study_lock.update_property(&[gtk::accessible::Property::Label(tr("Lock document to centre"))]);
         let workspace = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let sidebar = gtk::Revealer::builder()
             .transition_type(gtk::RevealerTransitionType::SlideRight)
@@ -434,9 +441,9 @@ impl DocumentWindow {
         pages.set_vexpand(true);
         pages.add_named(&folder_page, Some("folder"));
         pages.add_named(&outline.widget, Some("contents"));
-        let file_section = gtk::ToggleButton::with_label("Folder");
+        let file_section = gtk::ToggleButton::with_label(tr("Folder"));
         file_section.set_active(true);
-        let contents = gtk::ToggleButton::with_label("Contents");
+        let contents = gtk::ToggleButton::with_label(tr("Contents"));
         contents.set_group(Some(&file_section));
         let switcher = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         switcher.add_css_class("mode-switcher");
@@ -446,7 +453,7 @@ impl DocumentWindow {
         sidebar_panel.add_css_class("workspace-drawer");
         sidebar_panel.append(
             &gtk::Label::builder()
-                .label("Your files")
+                .label(tr("Your files"))
                 .xalign(0.0)
                 .css_classes(["workspace-title"])
                 .build(),
@@ -459,11 +466,11 @@ impl DocumentWindow {
                 host.add(&file, workspace::location_for(&recent_location.borrow(), &file));
             }
         }));
-        let new_window = gtk::Button::with_label("New window");
+        let new_window = gtk::Button::with_label(tr("New window"));
         new_window.add_css_class("pill");
         new_window.add_css_class("new-window");
         new_window.set_action_name(Some("app.new-window"));
-        new_window.set_tooltip_text(Some("New window (Ctrl+N)"));
+        new_window.set_tooltip_text(Some(tr("New window (Ctrl+N)")));
         sidebar_panel.append(&new_window);
         sidebar.set_child(Some(&sidebar_panel));
         let folder_stack = pages.clone();
@@ -589,12 +596,12 @@ impl DocumentWindow {
             session::last_mode()
         };
         for (mode, label, action_name) in [
-            (Mode::Live, "Live", "mode-live"),
-            (Mode::Source, "Source", "mode-source"),
-            (Mode::Read, "Read", "mode-read"),
-            (Mode::Split, "Split", "mode-split"),
+            (Mode::Live, n_("Live"), "mode-live"),
+            (Mode::Source, n_("Source"), "mode-source"),
+            (Mode::Read, n_("Read"), "mode-read"),
+            (Mode::Split, n_("Split"), "mode-split"),
         ] {
-            let button = gtk::ToggleButton::with_label(label);
+            let button = gtk::ToggleButton::with_label(tr(label));
             if mode == Mode::Split {
                 split_button.replace(Some(button.clone()));
             }
@@ -827,7 +834,7 @@ impl DocumentWindow {
             ("reopen-tab", |document| {
                 if let Some(host) = document.host() {
                     if !host.reopen_closed() {
-                        document.notify("No recently closed notes.");
+                        document.notify(tr("No recently closed notes."));
                     }
                 }
             }),
@@ -1103,7 +1110,7 @@ impl DocumentWindow {
     /// toolbar's "Insert image or link".
     fn insert_media(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.choose_media("Insert image or link", move |markdown| {
+        self.choose_media(tr("Insert image or link"), move |markdown| {
             if let Some(document) = weak.upgrade() {
                 document.insert_markdown(&markdown);
                 document.refresh_reader();
@@ -1115,14 +1122,14 @@ impl DocumentWindow {
     fn choose_media(self: &Rc<Self>, title: &str, chosen: impl Fn(String) + 'static) {
         let Some(host) = self.host() else { return };
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Images"));
+        filter.set_name(Some(tr("Images")));
         for suffix in ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"] {
             filter.add_suffix(suffix);
         }
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
         let any = gtk::FileFilter::new();
-        any.set_name(Some("All files"));
+        any.set_name(Some(tr("All files")));
         any.add_pattern("*");
         filters.append(&any);
         let dialog = gtk::FileDialog::builder()
@@ -1163,7 +1170,7 @@ impl DocumentWindow {
     fn edit_image(self: &Rc<Self>, target: &str, occurrence: usize, action: &'static str) {
         let text = self.text().to_string();
         let Some((start, end)) = image_link_ranges(&text, target).into_iter().nth(occurrence) else {
-            self.notify("Couldn't locate this image in the source. Use Source mode to edit its reference.");
+            self.notify(tr("Couldn't locate this image in the source. Use Source mode to edit its reference."));
             return;
         };
         let (from, to) = (text[..start].chars().count() as i32, text[..end].chars().count() as i32);
@@ -1182,7 +1189,7 @@ impl DocumentWindow {
             source.delete(&mut source.iter_at_offset(from), &mut source.iter_at_offset(to));
             source.end_user_action();
             self.refresh_reader();
-            self.notify("Removed the image. Undo brings it back.");
+            self.notify(tr("Removed the image. Undo brings it back."));
             return;
         }
         let alt = text[start..end]
@@ -1192,14 +1199,14 @@ impl DocumentWindow {
             .unwrap_or_default();
         let weak = Rc::downgrade(self);
         let expected = text[start..end].to_owned();
-        self.choose_media("Replace image", move |markdown| {
+        self.choose_media(tr("Replace image"), move |markdown| {
             let Some(document) = weak.upgrade() else { return };
             let source = &document.source;
             let mut first = source.iter_at_offset(from);
             let mut last = source.iter_at_offset(to);
             // The note may have changed while the chooser was open.
             if source.text(&first, &last, true).as_str() != expected {
-                document.notify("The note changed; the image was not replaced.");
+                document.notify(tr("The note changed; the image was not replaced."));
                 return;
             }
             let markdown = match (alt.is_empty(), markdown.strip_prefix("![").and_then(|rest| rest.split_once("]("))) {
@@ -1235,7 +1242,7 @@ impl DocumentWindow {
         text.push_str(markdown);
         text.push('\n');
         source.insert(&mut at, &text);
-        self.notify("Inserted link to the file.");
+        self.notify(tr("Inserted link to the file."));
     }
 
     pub(crate) fn source_text(&self) -> String {
@@ -1272,9 +1279,9 @@ impl DocumentWindow {
     fn save_as(self: &Rc<Self>) {
         let Some(host) = self.host() else { return };
         let dialog = gtk::FileDialog::builder()
-            .title("Save note as")
+            .title(tr("Save note as"))
             .modal(true)
-            .accept_label("Save")
+            .accept_label(tr("Save"))
             .build();
         if let Some(name) = self.file.basename() {
             dialog.set_initial_name(Some(&name.to_string_lossy()));
@@ -1302,7 +1309,7 @@ impl DocumentWindow {
                         host.add(&file, None);
                     }
                 }
-                Err(error) => document.notify(&format!("Could not save a copy. {error}")),
+                Err(error) => document.notify(&trf!("Could not save a copy. {error}", error = error)),
             }
         });
     }
@@ -1311,9 +1318,9 @@ impl DocumentWindow {
     fn save_untitled(self: &Rc<Self>) {
         let Some(host) = self.host() else { return };
         let dialog = gtk::FileDialog::builder()
-            .title("Save note")
+            .title(tr("Save note"))
             .modal(true)
-            .accept_label("Save")
+            .accept_label(tr("Save"))
             .initial_folder(&session::new_note_folder())
             .build();
         if let Some(name) = self.file.basename() {
@@ -1335,7 +1342,7 @@ impl DocumentWindow {
                     document.saved.replace(content);
                     recent::remember(&file);
                     session::schedule();
-                    document.notify("Note saved");
+                    document.notify(tr("Note saved"));
                 }
                 Ok(_) => {
                     // Mark the text saved so the tab closes without asking.
@@ -1344,7 +1351,7 @@ impl DocumentWindow {
                         host.replace_untitled(&document, &file);
                     }
                 }
-                Err(error) => document.notify(&format!("Could not save note. {error}")),
+                Err(error) => document.notify(&trf!("Could not save note. {error}", error = error)),
             }
         });
     }
@@ -1380,7 +1387,7 @@ impl DocumentWindow {
                     .map_or(offset, |projection| projection.to_view(offset))
             })
         {
-            self.notify("Linked heading not found.");
+            self.notify(tr("Linked heading not found."));
         }
     }
 
@@ -1416,7 +1423,7 @@ impl DocumentWindow {
                     gio::Cancellable::NONE,
                     move |result| {
                         if let (Err(error), Some(document)) = (result, target.upgrade()) {
-                            document.notify(&format!("Could not open link. {error}"));
+                            document.notify(&trf!("Could not open link. {error}", error = error));
                         }
                     },
                 );
@@ -1452,7 +1459,7 @@ impl DocumentWindow {
                         return;
                     }
                     let Some(path) = path else {
-                        document.notify("Could not find the linked note in this workspace.");
+                        document.notify(tr("Could not find the linked note in this workspace."));
                         return;
                     };
                     let mut location = workspace::Location::new(gio::File::for_path(root));
@@ -1466,7 +1473,7 @@ impl DocumentWindow {
                     }
                 });
             }
-            None => self.notify("This link format is unsupported."),
+            None => self.notify(tr("This link format is unsupported.")),
         }
     }
 
@@ -1522,7 +1529,7 @@ impl DocumentWindow {
                     Ok(bytes) => document.write_note(content, bytes, announce),
                     Err(error) => {
                         document.saving.set(false);
-                        document.notify(&format!("Could not save note. {error}"));
+                        document.notify(&trf!("Could not save note. {error}", error = error));
                     }
                 }
             }
@@ -1547,14 +1554,14 @@ impl DocumentWindow {
                         document.etag.replace(etag);
                         document.saved.replace(content);
                         if announce {
-                            document.notify("Note saved");
+                            document.notify(tr("Note saved"));
                         }
                         // Edits made while writing get their own autosave.
                         if document.is_dirty() {
                             document.autosave_later();
                         }
                     }
-                    Err((_, error)) => document.notify(&format!("Could not save note. {error}")),
+                    Err((_, error)) => document.notify(&trf!("Could not save note. {error}", error = error)),
                 }
             },
         );
@@ -1564,9 +1571,9 @@ impl DocumentWindow {
         let Some(host) = self.host() else { return };
         chrome::prompt(
             &host.root,
-            "Discard unsaved changes?",
-            "Your edits have not been saved to the file.",
-            Some(("Discard changes", discard)),
+            tr("Discard unsaved changes?"),
+            tr("Your edits have not been saved to the file."),
+            Some((tr("Discard changes"), discard)),
         );
     }
 }
@@ -2284,9 +2291,9 @@ fn show_error(app: &gtk::Application, title: &str, detail: &str) {
 
 fn pick_note(parent: &impl IsA<gtk::Window>, open: impl FnOnce(gio::File) + 'static) {
     let chooser = gtk::FileDialog::builder()
-        .title("Open note")
+        .title(tr("Open note"))
         .modal(true)
-        .accept_label("Open")
+        .accept_label(tr("Open"))
         .build();
     chooser.open(
         Some(parent.as_ref()),
@@ -2307,7 +2314,7 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     let window = chrome::window(app, &title, 600, 640);
     let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let header = chrome::header(&title);
-    let choose = chrome::action_button("smd-folder-symbolic", "Open folder");
+    let choose = chrome::action_button("smd-folder-symbolic", tr("Open folder"));
     choose.add_css_class("header-action");
     header.start.append(&choose);
     toolbar.append(&header.handle);
@@ -2351,6 +2358,7 @@ fn main() -> glib::ExitCode {
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
+        i18n::init();
         shortcuts::apply(app);
         if let Some(display) = gdk::Display::default() {
             chrome::load_icons(&display);
@@ -2358,6 +2366,7 @@ fn main() -> glib::ExitCode {
             qt_import::run();
             appearance::Skin::install(&display);
             appearance::apply_motion();
+            settings::apply_accessibility();
         }
         if agent_bridge::enabled_setting() {
             if let Err(error) = agent_bridge::set_enabled(true) {

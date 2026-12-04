@@ -1,4 +1,5 @@
 use gtk::prelude::*;
+use crate::i18n::tr;
 use gtk::{gdk, gio, glib, pango};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -38,23 +39,23 @@ pub(super) fn sidebar(
 ) -> gtk::Box {
     let open_note: Rc<dyn Fn(gio::File, Location)> = Rc::new(open_note);
     let heading = gtk::Label::builder()
-        .label("Folder")
+        .label(tr("Folder"))
         .xalign(0.0)
         .ellipsize(pango::EllipsizeMode::Middle)
         .hexpand(true)
         .build();
     heading.add_css_class("title-4");
-    let up = crate::chrome::action_button("smd-caret-down-symbolic", "Parent folder");
+    let up = crate::chrome::action_button("smd-caret-down-symbolic", tr("Parent folder"));
     up.add_css_class("reverse-icon");
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     header.append(&up);
     header.append(&heading);
 
     let filter_entry = gtk::Entry::builder()
-        .placeholder_text("Filter this folder")
+        .placeholder_text(tr("Filter this folder"))
         .primary_icon_name("smd-folder-search-symbolic")
         .build();
-    filter_entry.update_property(&[gtk::accessible::Property::Label("Filter this folder")]);
+    filter_entry.update_property(&[gtk::accessible::Property::Label(tr("Filter this folder"))]);
     let directory = gtk::DirectoryList::new(
         Some("standard::name,standard::display-name,standard::type"),
         gio::File::NONE,
@@ -189,7 +190,7 @@ pub(super) fn sidebar(
         }
     });
     let empty = gtk::Label::builder()
-        .label("No names here match. Search across notes looks inside every note.")
+        .label(tr("No names here match. Search across notes looks inside every note."))
         .wrap(true)
         .xalign(0.0)
         .visible(false)
@@ -209,10 +210,10 @@ pub(super) fn sidebar(
     browser.set_vexpand(true);
     browser.append(&header);
     browser.append(&filter_entry);
-    let search = crate::chrome::labeled_action("smd-folder-search-symbolic", "Search across notes");
+    let search = crate::chrome::labeled_action("smd-folder-search-symbolic", tr("Search across notes"));
     search.add_css_class("pill");
     search.set_action_name(Some("note.search-workspace"));
-    search.set_tooltip_text(Some("Search across notes (Ctrl+Shift+F)"));
+    search.set_tooltip_text(Some(tr("Search across notes (Ctrl+Shift+F)")));
     browser.append(&search);
     browser.append(&status);
     browser.append(&empty);
@@ -233,7 +234,7 @@ pub(super) fn sidebar(
         let label = folder
             .and_then(gio::File::basename)
             .map(|part| part.to_string_lossy().into_owned());
-        heading.set_text(label.as_deref().unwrap_or("Folder"));
+        heading.set_text(label.as_deref().unwrap_or(tr("Folder")));
         directory.set_file(folder);
     });
     let set_location = {
@@ -289,7 +290,7 @@ pub(super) fn sidebar(
             return;
         };
         let dialog = gtk::FileDialog::builder()
-            .title("Open workspace folder")
+            .title(tr("Open workspace folder"))
             .build();
         if let Some(active) = current.borrow().as_ref() {
             dialog.set_initial_folder(Some(&active.folder));
@@ -407,20 +408,20 @@ fn entry_menu(
     }));
     add("copy-path", Rc::new(|list, file, _| {
         list.clipboard().set_text(&file.parse_name());
-        notify(list, "Path copied.");
+        notify(list, tr("Path copied."));
     }));
     let point = anchor.clone();
     add("rename", Rc::new(move |list, file, _| {
         let is_open = crate::tabs::agent_tabs().iter().any(|tab| tab.document.file.equal(&file));
         if is_open {
-            notify(list, "Close this note before renaming it.");
+            notify(list, tr("Close this note before renaming it."));
             return;
         }
         let name = file.basename().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let target = file.clone();
-        ask_name(list, *point.borrow(), "Rename", &name, "Rename", move |list, next| {
+        ask_name(list, *point.borrow(), tr("Rename"), &name, tr("Rename"), move |list, next| {
             if let Err(error) = target.set_display_name(&next, gio::Cancellable::NONE) {
-                notify(list, &format!("Could not rename: {}", error.message()));
+                notify(list, &trf!("Could not rename: {error}", error = error.message()));
             }
         });
     }));
@@ -429,12 +430,12 @@ fn entry_menu(
         let Some(active) = location.borrow().clone() else { return };
         let parent = if folder { file } else { file.parent().unwrap_or(active.folder.clone()) };
         let opener = opener.clone();
-        ask_name(list, *point.borrow(), "New note", "Untitled.md", "Create", move |list, name| {
+        ask_name(list, *point.borrow(), tr("New note"), &format!("{}.md", tr("Untitled")), tr("Create"), move |list, name| {
             let name = if is_note_path(std::path::Path::new(&name)) { name } else { format!("{name}.md") };
             let note = parent.child(&name);
             match note.create(gio::FileCreateFlags::NONE, gio::Cancellable::NONE) {
                 Ok(_) => opener.as_ref()(note, Location { root: active.root.clone(), folder: parent.clone() }),
-                Err(error) => notify(list, &format!("Could not create the note: {}", error.message())),
+                Err(error) => notify(list, &trf!("Could not create the note: {error}", error = error.message())),
             }
         });
     }));
@@ -442,9 +443,9 @@ fn entry_menu(
     add("new-folder", Rc::new(move |list, file, folder| {
         let Some(active) = location.borrow().clone() else { return };
         let parent = if folder { file } else { file.parent().unwrap_or(active.folder) };
-        ask_name(list, *point.borrow(), "New folder", "New folder", "Create", move |list, name| {
+        ask_name(list, *point.borrow(), tr("New folder"), tr("New folder"), tr("Create"), move |list, name| {
             if let Err(error) = parent.child(&name).make_directory(gio::Cancellable::NONE) {
-                notify(list, &format!("Could not create the folder: {}", error.message()));
+                notify(list, &trf!("Could not create the folder: {error}", error = error.message()));
             }
         });
     }));
@@ -479,19 +480,19 @@ fn entry_menu(
         let menu = gio::Menu::new();
         if on_entry {
             let first = gio::Menu::new();
-            first.append(Some(if folder { "Open folder" } else { "Open note" }), Some("entry.open"));
+            first.append(Some(if folder { tr("Open folder") } else { tr("Open note") }), Some("entry.open"));
             menu.append_section(None, &first);
         }
         let create = gio::Menu::new();
-        create.append(Some(if folder && on_entry { "New note in this folder…" } else { "New note…" }), Some("entry.new-note"));
-        create.append(Some(if folder && on_entry { "New folder inside…" } else { "New folder…" }), Some("entry.new-folder"));
+        create.append(Some(if folder && on_entry { tr("New note in this folder…") } else { tr("New note…") }), Some("entry.new-note"));
+        create.append(Some(if folder && on_entry { tr("New folder inside…") } else { tr("New folder…") }), Some("entry.new-folder"));
         menu.append_section(None, &create);
         let manage = gio::Menu::new();
         if on_entry {
-            manage.append(Some("Rename…"), Some("entry.rename"));
+            manage.append(Some(tr("Rename…")), Some("entry.rename"));
         }
-        manage.append(Some("Show in Files"), Some("entry.reveal"));
-        manage.append(Some("Copy path"), Some("entry.copy-path"));
+        manage.append(Some(tr("Show in Files")), Some("entry.reveal"));
+        manage.append(Some(tr("Copy path")), Some("entry.copy-path"));
         menu.append_section(None, &manage);
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.add_css_class("note-context-menu");
@@ -525,7 +526,8 @@ fn ask_name(
     column.append(&entry);
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     buttons.set_halign(gtk::Align::End);
-    let cancel = gtk::Button::with_label("Cancel");
+    entry.update_property(&[gtk::accessible::Property::Label(title)]);
+    let cancel = gtk::Button::with_label(tr("Cancel"));
     cancel.add_css_class("flat");
     let ok = gtk::Button::with_label(confirm);
     ok.add_css_class("export-primary");

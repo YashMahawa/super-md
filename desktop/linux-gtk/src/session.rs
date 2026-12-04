@@ -7,6 +7,7 @@
 //! * Each note reopens where it was last read.
 
 use crate::DocumentWindow;
+use crate::i18n::tr;
 use gtk::{gio, glib, prelude::*};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -58,15 +59,15 @@ pub(super) fn writing_controls(root: &gtk::Overlay) -> gtk::Box {
     use crate::settings::{card, glyph_button, note, switch_row};
     let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let switches = card();
-    switches.append(&switch_row("Autosave existing notes", None, autosaves(), |on| {
+    switches.append(&switch_row(tr("Autosave existing notes"), None, autosaves(), |on| {
         crate::fonts::update_settings(|file| file.set_boolean("Writing", "Autosave", on));
     }));
-    switches.append(&switch_row("Continue from the last reading position", None, restores_positions(), |on| {
+    switches.append(&switch_row(tr("Continue from the last reading position"), None, restores_positions(), |on| {
         crate::fonts::update_settings(|file| file.set_boolean("Session", "RestorePosition", on));
     }));
     switches.append(&switch_row(
-        "Typewriter scrolling",
-        Some("Off by default. Vertically centers the active line in Source, Split and Live while typing."),
+        tr("Typewriter scrolling"),
+        Some(tr("Off by default. Vertically centers the active line in Source, Split and Live while typing.")),
         crate::source_chrome::typewriter(),
         crate::source_chrome::set_typewriter,
     ));
@@ -75,20 +76,21 @@ pub(super) fn writing_controls(root: &gtk::Overlay) -> gtk::Box {
     let startup = card();
     let row = gtk::Box::new(gtk::Orientation::Vertical, 10);
     row.add_css_class("appearance-row");
-    row.append(&gtk::Label::builder().label("On startup").xalign(0.0).build());
-    let choice = crate::choice::ChoiceField::from_strings(&["Restore previous tabs", "Open a new blank note"]);
+    row.append(&gtk::Label::builder().label(tr("On startup")).xalign(0.0).build());
+    let choice = crate::choice::ChoiceField::from_strings(&[tr("Restore previous tabs"), tr("Open a new blank note")]);
+    choice.widget().update_property(&[gtk::accessible::Property::Description(tr("On startup"))]);
     choice.set_selected(u32::from(!restores_tabs()));
     choice.connect_selected_notify(|choice| {
         let value = if choice.selected() == 1 { "new" } else { "restore" };
         crate::fonts::update_settings(|file| file.set_string("Session", "Startup", value));
     });
     row.append(choice.widget());
-    row.append(&note("Unsaved drafts are recovered in either mode. Welcome is shown only on first use."));
+    row.append(&note(tr("Unsaved drafts are recovered in either mode. Welcome is shown only on first use.")));
     startup.append(&row);
 
     let row = gtk::Box::new(gtk::Orientation::Vertical, 10);
     row.add_css_class("appearance-row");
-    row.append(&gtk::Label::builder().label("New note location").xalign(0.0).css_classes(["settings-strong"]).build());
+    row.append(&gtk::Label::builder().label(tr("New note location")).xalign(0.0).css_classes(["settings-strong"]).build());
     let location = glyph_button("smd-folder-symbolic", &location_label());
     location.set_halign(gtk::Align::Fill);
     if let Some(content) = location.child() {
@@ -99,7 +101,7 @@ pub(super) fn writing_controls(root: &gtk::Overlay) -> gtk::Box {
     let parent = root.clone();
     location.connect_clicked(move |button| {
         let dialog = gtk::FileDialog::builder()
-            .title("New note location")
+            .title(tr("New note location"))
             .modal(true)
             .initial_folder(&new_note_folder())
             .build();
@@ -122,7 +124,7 @@ pub(super) fn writing_controls(root: &gtk::Overlay) -> gtk::Box {
         });
     });
     row.append(&location);
-    row.append(&note("New notes stay recoverable until you choose a file. Empty untitled notes are discarded."));
+    row.append(&note(tr("New notes stay recoverable until you choose a file. Empty untitled notes are discarded.")));
     startup.append(&row);
     column.append(&startup);
     column
@@ -135,7 +137,7 @@ fn location_label() -> String {
         .string("Session", "NewNoteLocation")
         .ok()
         .filter(|path| !path.is_empty())
-        .map_or_else(|| "Downloads".to_owned(), |path| path.to_string())
+        .map_or_else(|| tr("Downloads").to_owned(), |path| path.to_string())
 }
 
 /// The mode last chosen, for newly opened notes (Qt's `readingMode`).
@@ -165,7 +167,7 @@ pub(super) fn untitled_file() -> gio::File {
     let folder = new_note_folder();
     let file = (1..)
         .map(|n| {
-            let name = if n == 1 { "Untitled.md".to_owned() } else { format!("Untitled {n}.md") };
+            let name = if n == 1 { format!("{}.md", tr("Untitled")) } else { format!("{} {n}.md", tr("Untitled")) };
             folder.child(name)
         })
         .find(|file| {

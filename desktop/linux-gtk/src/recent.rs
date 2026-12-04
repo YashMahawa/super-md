@@ -1,4 +1,5 @@
 use crate::chrome;
+use crate::i18n::tr;
 use gtk::{gio, glib, pango, prelude::*};
 use std::cell::OnceCell;
 use std::io::Read;
@@ -114,7 +115,7 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
                 open(gio::File::for_uri(&note.borrow::<Entry>().0));
             }
         });
-        let pin = chrome::action_button("smd-pin-symbolic", "Pin note");
+        let pin = chrome::action_button("smd-pin-symbolic", tr("Pin note"));
         pin.add_css_class("recent-pin");
         let target = item.downgrade();
         pin.connect_clicked(move |_| {
@@ -150,7 +151,7 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
         ));
         button.set_tooltip_text(Some(&file.parse_name()));
         let pin = row.last_child().and_downcast::<gtk::Button>().unwrap();
-        let action = if data.1 { "Unpin note" } else { "Pin note" };
+        let action = if data.1 { tr("Unpin note") } else { tr("Pin note") };
         pin.set_tooltip_text(Some(action));
         pin.update_property(&[gtk::accessible::Property::Label(action)]);
         if data.1 {
@@ -173,7 +174,7 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 4);
     panel.add_css_class("recent-notes");
     let title = gtk::Label::builder()
-        .label("Recent notes")
+        .label(tr("Recent notes"))
         .xalign(0.0)
         .build();
     title.add_css_class("recent-title");

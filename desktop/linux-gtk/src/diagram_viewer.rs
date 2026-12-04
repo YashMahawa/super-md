@@ -1,4 +1,5 @@
 use gtk::prelude::*;
+use crate::i18n::tr;
 use gtk::{gdk, glib, graphene};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -66,7 +67,7 @@ impl Canvas {
         canvas.set_hexpand(true);
         canvas.set_vexpand(true);
         canvas.set_overflow(gtk::Overflow::Hidden);
-        canvas.update_property(&[gtk::accessible::Property::Label("Diagram preview")]);
+        canvas.update_property(&[gtk::accessible::Property::Label(tr("Diagram preview"))]);
         canvas
     }
 
@@ -177,10 +178,10 @@ pub(super) fn present(
     let zoom = gtk::Adjustment::new(1.0, 0.25, 8.0, 0.01, 0.1, 0.0);
     let amount = gtk::Label::new(Some("100%"));
     amount.add_css_class("viewer-zoom");
-    amount.update_property(&[gtk::accessible::Property::Label("Diagram zoom")]);
-    let fit = gtk::Button::with_label("Fit");
+    amount.update_property(&[gtk::accessible::Property::Label(tr("Diagram zoom"))]);
+    let fit = gtk::Button::with_label(tr("Fit"));
     fit.add_css_class("pill");
-    fit.set_tooltip_text(Some("Fit to window (Ctrl+0 or double-click)"));
+    fit.set_tooltip_text(Some(tr("Fit to window (Ctrl+0 or double-click)")));
     let controls = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     controls.add_css_class("viewer-bar");
     controls.add_css_class("viewer-footer");
@@ -188,7 +189,7 @@ pub(super) fn present(
     controls.append(&fit);
     let mut edits = Vec::new();
     if edit.is_some() {
-        for (label, action) in [("Replace", "replace"), ("Remove", "remove")] {
+        for (label, action) in [(tr("Replace"), "replace"), (tr("Remove"), "remove")] {
             let button = gtk::Button::with_label(label);
             button.add_css_class("pill");
             controls.append(&button);
@@ -205,9 +206,9 @@ pub(super) fn present(
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .css_classes(["viewer-title"])
         .build();
-    let close = gtk::Button::with_label("Close");
+    let close = gtk::Button::with_label(tr("Close"));
     close.add_css_class("pill");
-    close.update_property(&[gtk::accessible::Property::Label("Close diagram viewer")]);
+    close.update_property(&[gtk::accessible::Property::Label(tr("Close diagram viewer"))]);
     heading.append(&caption);
     heading.append(&close);
     let focal = Rc::new(Cell::new(None));

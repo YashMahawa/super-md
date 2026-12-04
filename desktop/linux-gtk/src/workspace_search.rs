@@ -1,4 +1,5 @@
 use crate::{chrome, workspace};
+use crate::i18n::tr;
 use gtk::{gio, glib, pango, prelude::*};
 use regex::{Regex, RegexBuilder};
 use std::{
@@ -68,15 +69,15 @@ pub(super) fn present(
     panel.add_css_class("workspace-search");
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let entry = gtk::SearchEntry::builder()
-        .placeholder_text("Find text in notes")
+        .placeholder_text(tr("Find text in notes"))
         .hexpand(true)
         .build();
-    entry.update_property(&[gtk::accessible::Property::Label("Find text in notes")]);
+    entry.update_property(&[gtk::accessible::Property::Label(tr("Find text in notes"))]);
     row.append(&entry);
-    let case = gtk::ToggleButton::with_label("Match case");
+    let case = gtk::ToggleButton::with_label(tr("Match case"));
     case.add_css_class("pill");
     row.append(&case);
-    let diagrams = gtk::ToggleButton::with_label("Diagram source");
+    let diagrams = gtk::ToggleButton::with_label(tr("Diagram source"));
     diagrams.add_css_class("pill");
     row.append(&diagrams);
     panel.append(&row);
@@ -87,8 +88,8 @@ pub(super) fn present(
         .as_ref()
         .and_then(|active| active.root.basename())
         .map_or_else(
-            || "Open notes".into(),
-            |name| format!("{} and open notes", name.display()),
+            || tr("Open notes").into(),
+            |name| trf!("{folder} and open notes", folder = name.display()),
         );
     status.set_text(&scope);
     panel.append(&status);
@@ -137,7 +138,7 @@ pub(super) fn present(
     let cancel = search.clone();
     let close = chrome::dialog(
         root,
-        "Search across notes",
+        tr("Search across notes"),
         &panel,
         chrome::DialogSize::Centered(700),
         move || {
@@ -216,7 +217,7 @@ impl Search {
             status.set_text(if text.is_empty() {
                 empty
             } else {
-                "Searching…"
+                tr("Searching…")
             });
         }
     }
@@ -236,10 +237,10 @@ impl Search {
         }
         if let Some(status) = self.status.upgrade() {
             if text.len() > 512 {
-                status.set_text("Search text is too long.");
+                status.set_text(tr("Search text is too long."));
                 return;
             }
-            status.set_text("Searching…");
+            status.set_text(tr("Searching…"));
         }
         self.queued.replace(Some(Query {
             text: text.into(),
@@ -276,7 +277,7 @@ impl Search {
                     Ok(results) => state.show(results),
                     Err(_) => {
                         if let Some(status) = state.status.upgrade() {
-                            status.set_text("Could not search the workspace.");
+                            status.set_text(tr("Could not search the workspace."));
                         }
                     }
                 }
@@ -290,18 +291,17 @@ impl Search {
             return;
         };
         let mut message = match results.hits.len() {
-            0 => "No matches".into(),
-            1 => "1 match".into(),
-            count => format!("{count} matches"),
+            0 => tr("No matches").to_owned(),
+            1 => tr("1 match").to_owned(),
+            count => trf!("{count} matches", count = count),
         };
         if results.limited {
-            message.push_str(" · Refine the search for more specific results");
+            message.push_str(" · ");
+            message.push_str(tr("Refine the search for more specific results"));
         }
         if results.skipped > 0 {
-            message.push_str(&format!(
-                " · {} files or folders could not be read",
-                results.skipped
-            ));
+            message.push_str(" · ");
+            message.push_str(&trf!("{count} files or folders could not be read", count = results.skipped));
         }
         status.set_text(&message);
         let rows: Vec<_> = results

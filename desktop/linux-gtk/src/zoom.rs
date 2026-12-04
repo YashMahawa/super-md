@@ -1,4 +1,5 @@
 use crate::{zoom_surface, DocumentWindow};
+use crate::i18n::tr;
 use gtk::{gio, glib, prelude::*};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -81,7 +82,7 @@ impl Zoom {
         slider.set_halign(gtk::Align::Center);
         slider.set_valign(gtk::Align::Center);
         slider.add_css_class("content-zoom-slider");
-        slider.update_property(&[gtk::accessible::Property::Label("Content zoom")]);
+        slider.update_property(&[gtk::accessible::Property::Label(tr("Content zoom"))]);
         let percent = gtk::Entry::builder()
             .text(percentage(&self.adjustment))
             .width_chars(3)
@@ -92,7 +93,7 @@ impl Zoom {
             .css_classes(["content-zoom-percent"])
             .width_request(76)
             .build();
-        percent.update_property(&[gtk::accessible::Property::Label("Zoom percentage")]);
+        percent.update_property(&[gtk::accessible::Property::Label(tr("Zoom percentage"))]);
         let target = percent.downgrade();
         let handler = self.adjustment.connect_value_changed(move |zoom| {
             if let Some(target) = target.upgrade() {

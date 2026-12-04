@@ -1,4 +1,5 @@
 use gtk::{gdk, gio, glib, prelude::*};
+use crate::i18n::{n_, tr};
 use serde_json::{json, Value};
 use std::{
     cell::{OnceCell, RefCell},
@@ -35,8 +36,8 @@ fn black_role(role: &str) -> Option<&'static str> {
 const LIMIT: usize = 2 * 1024 * 1024;
 const SCHEMES: [&str; 3] = ["dark", "light", "black"];
 /// Qt's theme choices, in its order; "system" follows the desktop.
-const CHOICES: [(&str, &str); 4] = [("system", "System"), ("light", "Light"), ("dark", "Dark"), ("black", "Pure black")];
-const ACCENTS: [(&str, &str); 5] = [("system", "System accent"), ("blue", "Blue"), ("violet", "Violet"), ("rose", "Rose"), ("amber", "Amber")];
+const CHOICES: [(&str, &str); 4] = [("system", n_("System")), ("light", n_("Light")), ("dark", n_("Dark")), ("black", n_("Pure black"))];
+const ACCENTS: [(&str, &str); 5] = [("system", n_("System accent")), ("blue", n_("Blue")), ("violet", n_("Violet")), ("rose", n_("Rose")), ("amber", n_("Amber"))];
 
 /// Qt's fixed theme colours (`ui/theme.py` ACCENTS through Material
 /// TonalSpot), generated once with the Qt code: (accent-scheme, role, colour).
@@ -373,7 +374,7 @@ impl Skin {
         let scheme = Self::scheme(&value);
         let theme = &value["theme"];
         let variant = Self::variant(&value, scheme);
-        let mut css = String::from(include_str!("style.css"));
+        let mut css = crate::settings::scale_css(include_str!("style.css"));
         for &(token, role, dark, light) in ROLES {
             let color = Self::color(variant, scheme, Self::accent(&value), role, dark, light);
             if matches!(token, "smd_background" | "smd_surface" | "smd_surface_high" | "smd_accent" | "smd_primary_container") {
@@ -412,7 +413,7 @@ impl Skin {
             fonts.appearance_changed();
         }
         if let Err(error) = self.persist() {
-            notify(&format!("Could not save appearance. {error}"));
+            notify(&trf!("Could not save appearance. {error}", error = error));
         }
     }
 
@@ -439,22 +440,23 @@ impl Skin {
             return section;
         };
         section.set_spacing(12);
-        section.append(&crate::settings::heading("Appearance"));
-        section.append(&crate::settings::note(
+        section.append(&crate::settings::heading(tr("Appearance")));
+        section.append(&crate::settings::note(tr(
             "System follows your desktop colors. Fullscreen can have a different theme.",
-        ));
+        )));
         let theme_card = crate::settings::card();
         for (key, title, default) in [
-            ("scheme", "Workspace theme", "system"),
-            ("fullscreen", "Fullscreen theme", "black"),
+            ("scheme", n_("Workspace theme"), "system"),
+            ("fullscreen", n_("Fullscreen theme"), "black"),
         ] {
             let theme_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
             theme_row.add_css_class("appearance-row");
-            theme_row.append(&gtk::Label::builder().label(title).xalign(0.0).build());
-            let modes = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+            theme_row.append(&gtk::Label::builder().label(tr(title)).xalign(0.0).build());
+            let modes = gtk::Box::builder().spacing(2).accessible_role(gtk::AccessibleRole::Group).build();
             modes.add_css_class("mode-switcher");
             modes.add_css_class("settings-modes");
             modes.set_homogeneous(true);
+            modes.update_property(&[gtk::accessible::Property::Label(tr(title))]);
             let current = skin.value.borrow()[key]
                 .as_str()
                 .filter(|name| CHOICES.iter().any(|(id, _)| id == name))
@@ -462,7 +464,7 @@ impl Skin {
                 .to_owned();
             let mut group: Option<gtk::ToggleButton> = None;
             for (mode, label) in CHOICES {
-                let button = gtk::ToggleButton::with_label(label);
+                let button = gtk::ToggleButton::with_label(tr(label));
                 button.set_group(group.as_ref());
                 group.get_or_insert_with(|| button.clone());
                 button.set_active(mode == current);
@@ -481,8 +483,9 @@ impl Skin {
         // Theme colour, as Qt; a custom theme brings its own colours.
         let accent_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
         accent_row.add_css_class("appearance-row");
-        accent_row.append(&gtk::Label::builder().label("Theme color").xalign(0.0).build());
-        let accent = crate::choice::ChoiceField::from_strings(&ACCENTS.map(|(_, label)| label));
+        accent_row.append(&gtk::Label::builder().label(tr("Theme color")).xalign(0.0).build());
+        let accent = crate::choice::ChoiceField::from_strings(&ACCENTS.map(|(_, label)| tr(label)));
+        accent.widget().update_property(&[gtk::accessible::Property::Description(tr("Theme color"))]);
         let chosen = Self::accent(&skin.value.borrow()).to_owned();
         accent.set_selected(ACCENTS.iter().position(|(id, _)| *id == chosen).unwrap_or(0) as u32);
         accent.widget().set_sensitive(skin.value.borrow()["theme"]["variants"].is_null());
@@ -494,33 +497,38 @@ impl Skin {
             }
         });
         accent_row.append(accent.widget());
-        accent_row.append(&crate::settings::note(
+        accent_row.append(&crate::settings::note(tr(
             "System uses your desktop accent when available; otherwise app blue. Choose a color independently of light or dark mode.",
-        ));
+        )));
         theme_card.append(&accent_row);
-        let reference = skin.clone();
         let report = notify.clone();
         let motion = skin.value.borrow()["motion"].as_bool().unwrap_or(true);
-        theme_card.append(&crate::settings::switch_row("Expressive motion", None, motion, move |on| {
-            reference.update("motion", json!(on), report.as_ref());
-            apply_motion();
-        }));
+        let motion_row = crate::settings::switch_row(
+            tr("Expressive motion"),
+            Some(tr("Springy transitions. Off when the desktop turns animations off.")),
+            motion,
+            move |on| set_motion(on, report.as_ref()),
+        );
+        if let Some(switch) = motion_row.last_child().and_downcast::<gtk::Switch>() {
+            watch_motion(&switch, false);
+        }
+        theme_card.append(&motion_row);
         let picker_field = accent.clone();
         section.append(&theme_card);
-        section.append(&crate::settings::heading("Custom theme"));
+        section.append(&crate::settings::heading(tr("Custom theme")));
         let custom = crate::settings::card();
         let presets: Vec<Value> = PRESETS
             .iter()
             .filter_map(|input| serde_json::from_str(input).ok())
             .collect();
-        let mut names = vec!["Built-in appearance"];
+        let mut names = vec![tr("Built-in appearance")];
         names.extend(presets.iter().filter_map(|theme| theme["name"].as_str()));
         let picker = crate::choice::ChoiceField::from_strings(&names);
         let current = gtk::Label::builder().xalign(0.0).wrap(true).build();
         current.set_text(
             skin.value.borrow()["theme"]["name"]
                 .as_str()
-                .unwrap_or("Built-in appearance"),
+                .unwrap_or(tr("Built-in appearance")),
         );
         if let Some(index) = names
             .iter()
@@ -528,7 +536,7 @@ impl Skin {
         {
             picker.set_selected(index as u32);
         }
-        row(&custom, "Theme preset", picker.widget());
+        row(&custom, tr("Theme preset"), picker.widget());
         let reference = skin.clone();
         let display = current.downgrade();
         let report = notify.clone();
@@ -538,35 +546,35 @@ impl Skin {
                 .cloned()
                 .unwrap_or_default();
             if let Some(label) = display.upgrade() {
-                label.set_text(next["name"].as_str().unwrap_or("Built-in appearance"));
+                label.set_text(next["name"].as_str().unwrap_or(tr("Built-in appearance")));
             }
             picker_field.widget().set_sensitive(next["variants"].is_null());
             reference.update("theme", next, report.as_ref());
         });
-        let file = gtk::Button::with_label("Import theme…");
+        let file = gtk::Button::with_label(tr("Import theme…"));
         file.add_css_class("pill");
         file.set_halign(gtk::Align::Start);
-        row(&custom, "Active theme", &current);
+        row(&custom, tr("Active theme"), &current);
         section.append(&custom);
         section.append(&file);
-        section.append(&crate::settings::heading("Images & diagrams"));
-        section.append(&crate::settings::note(
+        section.append(&crate::settings::heading(tr("Images & diagrams")));
+        section.append(&crate::settings::note(tr(
             "Auto adapts neutral ink and paper, preserving readable colours. Theme monochrome recolours the whole image. Separation keeps original colours and adds a readable backing. Original files and PDF exports are unchanged.",
-        ));
+        )));
         let media = crate::settings::card();
         section.append(&media);
         for (key, label) in [
-            ("images", "Image appearance"),
-            ("diagrams", "Diagram appearance"),
+            ("images", n_("Image appearance")),
+            ("diagrams", n_("Diagram appearance")),
         ] {
             let choices = crate::assets::MediaMode::CHOICES;
-            let field = crate::choice::ChoiceField::from_strings(&choices.map(|(title, _)| title));
+            let field = crate::choice::ChoiceField::from_strings(&choices.map(|(title, _)| tr(title)));
             let state = skin.value.borrow()[key]
                 .as_str()
                 .unwrap_or("auto")
                 .to_owned();
             field.set_selected(choices.iter().position(|(_, id)| state == *id).unwrap_or(2) as u32);
-            row(&media, label, field.widget());
+            row(&media, tr(label), field.widget());
             let reference = skin.clone();
             let report = notify.clone();
             field.connect_selected_notify(move |field| {
@@ -585,7 +593,7 @@ impl Skin {
                 return;
             };
             let dialog = gtk::FileDialog::builder()
-                .title("Import Super MD theme")
+                .title(tr("Import Super MD theme"))
                 .modal(true)
                 .build();
             let reference = skin.clone();
@@ -607,7 +615,7 @@ impl Skin {
         notify: Rc<dyn Fn(&str)>,
     ) {
         let Some(engine) = crate::engine_path() else {
-            notify("The native theme validator is unavailable.");
+            notify(tr("The native theme validator is unavailable."));
             return;
         };
         let loaded = file.path().and_then(|path| {
@@ -620,7 +628,7 @@ impl Skin {
                 .filter(|text| text.len() <= LIMIT)
         });
         let Some(input) = loaded else {
-            notify("Choose a theme JSON file under 2 MB.");
+            notify(tr("Choose a theme JSON file under 2 MB."));
             return;
         };
         let Ok(worker) = gio::Subprocess::newv(
@@ -629,7 +637,7 @@ impl Skin {
                 | gio::SubprocessFlags::STDOUT_PIPE
                 | gio::SubprocessFlags::STDERR_SILENCE,
         ) else {
-            notify("Could not start the native theme validator.");
+            notify(tr("Could not start the native theme validator."));
             return;
         };
         let skin = self.clone();
@@ -642,7 +650,7 @@ impl Skin {
                 if response["theme"].is_object() {
                     let theme = response["theme"].clone();
                     if let Some(label) = title.upgrade() {
-                        label.set_text(theme["name"].as_str().unwrap_or("Imported theme"));
+                        label.set_text(theme["name"].as_str().unwrap_or(tr("Imported theme")));
                     }
                     skin.update("theme", theme, notify.as_ref());
                     return;
@@ -652,7 +660,7 @@ impl Skin {
                     return;
                 }
             }
-            notify("Could not validate the theme.");
+            notify(tr("Could not validate the theme."));
         });
     }
 }
@@ -832,6 +840,47 @@ fn system_dark() -> bool {
 
 /// Expressive motion (Qt's `motion`): GTK's own animation switch, which
 /// also drives this edition's springs and transitions.
+/// Rebuild the stylesheet (after interface text size or focus changes).
+pub(super) fn refresh() {
+    if let Some(skin) = SKIN.with(|slot| slot.get().cloned()) {
+        skin.apply();
+    }
+}
+
+/// Whether Expressive motion is on (the setting, not the desktop's).
+pub(super) fn motion() -> bool {
+    SKIN.with(|slot| slot.get().and_then(|skin| skin.value.borrow()["motion"].as_bool())).unwrap_or(true)
+}
+
+thread_local! {
+    /// Switches showing the motion setting; `true` marks "Reduce motion".
+    static MOTION_SWITCHES: RefCell<Vec<(glib::WeakRef<gtk::Switch>, bool)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn watch_motion(switch: &gtk::Switch, inverted: bool) {
+    MOTION_SWITCHES.with(|all| all.borrow_mut().push((switch.downgrade(), inverted)));
+}
+
+/// Turn Expressive motion on or off and keep every switch showing it in step.
+pub(super) fn set_motion(on: bool, notify: &dyn Fn(&str)) {
+    if let Some(skin) = SKIN.with(|slot| slot.get().cloned()) {
+        if skin.value.borrow()["motion"].as_bool().unwrap_or(true) != on {
+            skin.update("motion", json!(on), notify);
+        }
+    }
+    apply_motion();
+    let switches: Vec<_> = MOTION_SWITCHES.with(|all| {
+        let mut all = all.borrow_mut();
+        all.retain(|(switch, _)| switch.upgrade().is_some());
+        all.iter().filter_map(|(switch, inverted)| switch.upgrade().map(|switch| (switch, *inverted))).collect()
+    });
+    for (switch, inverted) in switches {
+        if switch.is_active() != (on != inverted) {
+            switch.set_active(on != inverted);
+        }
+    }
+}
+
 pub(super) fn apply_motion() {
     thread_local! {
         static SYSTEM: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };

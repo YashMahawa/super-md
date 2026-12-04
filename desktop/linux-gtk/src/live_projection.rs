@@ -7,6 +7,7 @@ use crate::{
     note,
 };
 use gtk::{gdk, gio, glib, prelude::*};
+use crate::i18n::tr;
 use smd_document::{LiveElement, MathSnippet};
 use std::{
     cell::{Cell, RefCell},
@@ -692,7 +693,7 @@ impl Projection {
                     LiveElement::Diagram {
                         source,
                         mermaid: false,
-                    } => Some(make_media(Image::Svg(source.clone()), "SVG diagram".into())),
+                    } => Some(make_media(Image::Svg(source.clone()), tr("SVG diagram").into())),
                     LiveElement::Diagram {
                         source,
                         mermaid: true,
@@ -705,7 +706,7 @@ impl Projection {
                             make_media(
                                 source,
                                 if title.is_empty() {
-                                    "Image".into()
+                                    tr("Image").into()
                                 } else {
                                     title.to_string()
                                 },
@@ -734,7 +735,7 @@ impl Projection {
                                         smd_document::mermaid::render_with(&source, &palette)?.into(),
                                     ),
                                     look,
-                                    title: "Mermaid diagram".into(),
+                                    title: tr("Mermaid diagram").into(),
                                 }}
                             };
                             let (width, height) = if element.display() {
@@ -864,7 +865,7 @@ impl Projection {
         let widget = gtk::Overlay::new();
         widget.add_css_class("live-table");
         widget.set_child(Some(&table.widget));
-        let edit = crate::chrome::action_button("smd-code-symbolic", "Edit table Markdown");
+        let edit = crate::chrome::action_button("smd-code-symbolic", tr("Edit table Markdown"));
         edit.add_css_class("icon-button");
         edit.add_css_class("table-edit");
         edit.set_halign(gtk::Align::End);

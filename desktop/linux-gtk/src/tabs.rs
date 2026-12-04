@@ -1,4 +1,5 @@
 use crate::{chrome, recent, workspace, DocumentWindow};
+use crate::i18n::tr;
 use gtk::{gdk, gio, glib, pango, prelude::*};
 use std::{
     cell::{Cell, RefCell},
@@ -261,7 +262,7 @@ impl Window {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         row.add_css_class("tab-strip");
         row.append(&items);
-        let add = chrome::action_button("smd-add-symbolic", "New note");
+        let add = chrome::action_button("smd-add-symbolic", tr("New note"));
         add.add_css_class("icon-button");
         add.add_css_class("tab-add");
         row.append(&add);
@@ -482,7 +483,7 @@ impl Window {
         let mut start = buffer.iter_at_offset(span.start);
         let end = buffer.iter_at_offset(span.end);
         if buffer.text(&start, &end, true).as_str() != expected {
-            document.notify("This match changed. Search again for its current location.");
+            document.notify(tr("This match changed. Search again for its current location."));
             return;
         }
         actions.activate_action("mode-source", None);
@@ -511,7 +512,7 @@ impl Window {
             return true;
         }
         let title = file.basename().map_or_else(
-            || "Untitled".into(),
+            || tr("Untitled").into(),
             |path| path.to_string_lossy().into_owned(),
         );
         let location = location.or_else(|| file.parent().map(workspace::Location::new));
@@ -520,12 +521,12 @@ impl Window {
             Err(error) => {
                 if self.tabs.borrow().is_empty() {
                     if let Some(app) = self.window.application() {
-                        crate::show_error(&app, "Could not open note", &error);
+                        crate::show_error(&app, tr("Could not open note"), &error);
                     }
                 } else {
                     chrome::toast(
                         &self.root,
-                        &format!("Could not open {title}. {error}"),
+                        &trf!("Could not open {title}. {error}", title = title, error = error),
                         None::<(&str, fn())>,
                     );
                 }
@@ -553,7 +554,7 @@ impl Window {
             .tooltip_text(&place)
             .build();
         select.add_css_class("tab-select");
-        let close = chrome::action_button("smd-close-symbolic", &format!("Close {title}"));
+        let close = chrome::action_button("smd-close-symbolic", &trf!("Close {title}", title = title));
         close.add_css_class("tab-close");
         let button = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         button.add_css_class("note-tab");
@@ -760,7 +761,7 @@ impl Window {
             popover.set_has_arrow(false);
             popover.set_parent(&tab);
             popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-            let button = gtk::Button::with_label("Move to new window");
+            let button = gtk::Button::with_label(tr("Move to new window"));
             button.add_css_class("pill");
             popover.set_child(Some(&button));
             popover.connect_closed(|popover| popover.unparent());
@@ -917,7 +918,7 @@ impl Window {
             .iter()
             .any(|tab| tab.document.file.equal(&document.file))
         {
-            document.notify("This note is already open in the destination window.");
+            document.notify(tr("This note is already open in the destination window."));
             return false;
         }
         let Some(tab) = self.take_tab(id) else {
@@ -943,9 +944,9 @@ impl Window {
             .map(|tab| tab.document.clone());
         let Some(document) = document else { return };
         if document.saving.get() {
-            document.notify("Finishing save…");
+            document.notify(tr("Finishing save…"));
         } else if document.exporting.get() {
-            document.notify("Finish or cancel the PDF export before closing.");
+            document.notify(tr("Finish or cancel the PDF export before closing."));
         } else if document.is_dirty() {
             self.select(id, false);
             let target = Rc::downgrade(self);

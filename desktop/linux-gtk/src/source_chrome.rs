@@ -2,6 +2,7 @@
 //! with line numbers and heading fold chevrons, an active-line tint, and a
 //! status bar (language, Ln/Col, Typewriter, Wrap lines, UTF-8).
 use gtk::{glib, graphene, gsk, pango, prelude::*};
+use crate::i18n::tr;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -131,7 +132,7 @@ impl SourceChrome {
         buffer.tag_table().add(&folded);
         let gutter: Gutter = glib::Object::new();
         gutter.add_css_class("source-gutter");
-        let position = gtk::Label::builder().label("Ln 1, Col 1").css_classes(["source-position"]).build();
+        let position = gtk::Label::builder().label(trf!("Ln {line}, Col {column}", line = 1, column = 1)).css_classes(["source-position"]).build();
         let status = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         status.add_css_class("source-status");
         status.append(&gtk::Label::builder().label("Markdown").css_classes(["source-language"]).build());
@@ -139,10 +140,10 @@ impl SourceChrome {
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
         status.append(&spacer);
-        let typewriter_button = gtk::ToggleButton::with_label("Typewriter");
-        typewriter_button.set_tooltip_text(Some("Toggle typewriter scrolling (Ctrl+Alt+T)"));
-        let wrap_button = gtk::ToggleButton::with_label("Wrap lines");
-        wrap_button.set_tooltip_text(Some("Toggle line wrapping"));
+        let typewriter_button = gtk::ToggleButton::with_label(tr("Typewriter"));
+        typewriter_button.set_tooltip_text(Some(tr("Toggle typewriter scrolling (Ctrl+Alt+T)")));
+        let wrap_button = gtk::ToggleButton::with_label(tr("Wrap lines"));
+        wrap_button.set_tooltip_text(Some(tr("Toggle line wrapping")));
         status.append(&typewriter_button);
         status.append(&wrap_button);
         status.append(&gtk::Label::builder().label("UTF-8").css_classes(["source-encoding"]).build());
@@ -290,7 +291,7 @@ impl SourceChrome {
 
     fn cursor_moved(&self) {
         let insert = self.buffer.iter_at_mark(&self.buffer.get_insert());
-        self.position.set_text(&format!("Ln {}, Col {}", insert.line() + 1, insert.line_offset() + 1));
+        self.position.set_text(&trf!("Ln {line}, Col {column}", line = insert.line() + 1, column = insert.line_offset() + 1));
         let (start, end) = self.buffer.bounds();
         crate::live::clear_tag(&self.buffer, &self.active, &start, &end);
         if !self.buffer.has_selection() {

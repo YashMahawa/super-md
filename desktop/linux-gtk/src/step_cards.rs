@@ -2,6 +2,7 @@
 //! one figure at a time with the step title, its description, and
 //! previous/next buttons around a slider. Figures stay vector.
 use crate::assets::Image;
+use crate::i18n::tr;
 use crate::formula_texture::{FormulaTexture, VectorTexture};
 use gtk::{gdk, glib, prelude::*};
 use serde_json::Value;
@@ -92,7 +93,7 @@ pub(super) fn widget(source: &str, resolve: &dyn Fn(&str) -> Option<Image>) -> O
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("step-cards");
     root.set_focusable(true);
-    root.update_property(&[gtk::accessible::Property::Label(&format!("{} step cards", deck.title))]);
+    root.update_property(&[gtk::accessible::Property::Label(&trf!("{title} step cards", title = deck.title))]);
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     heading.add_css_class("step-cards-heading");
     heading.append(
@@ -142,20 +143,23 @@ pub(super) fn widget(source: &str, resolve: &dyn Fn(&str) -> Option<Image>) -> O
     controls.add_css_class("step-cards-controls");
     let previous = gtk::Button::builder().css_classes(["step-cards-arrow"]).build();
     let previous_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    previous_row.append(&gtk::Label::builder().label("‹").css_classes(["step-cards-glyph"]).build());
-    previous_row.append(&gtk::Label::new(Some("Previous")));
+    // The arrows point the way the row reads (mirrored in RTL).
+    let rtl = gtk::Widget::default_direction() == gtk::TextDirection::Rtl;
+    let (back, forward) = if rtl { ("›", "‹") } else { ("‹", "›") };
+    previous_row.append(&gtk::Label::builder().label(back).css_classes(["step-cards-glyph"]).build());
+    previous_row.append(&gtk::Label::new(Some(tr("Previous"))));
     previous.set_child(Some(&previous_row));
-    previous.set_tooltip_text(Some("Previous step (←)"));
+    previous.set_tooltip_text(Some(tr("Previous step (←)")));
     let next = gtk::Button::builder().css_classes(["step-cards-arrow"]).build();
     let next_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    next_row.append(&gtk::Label::new(Some("Next")));
-    next_row.append(&gtk::Label::builder().label("›").css_classes(["step-cards-glyph"]).build());
+    next_row.append(&gtk::Label::new(Some(tr("Next"))));
+    next_row.append(&gtk::Label::builder().label(forward).css_classes(["step-cards-glyph"]).build());
     next.set_child(Some(&next_row));
-    next.set_tooltip_text(Some("Next step (→)"));
+    next.set_tooltip_text(Some(tr("Next step (→)")));
     let slider = crate::slider::Slider::with_range(1.0, count as f64, 1.0);
     slider.set_hexpand(true);
     slider.set_valign(gtk::Align::Center);
-    slider.update_property(&[gtk::accessible::Property::Label("Step")]);
+    slider.update_property(&[gtk::accessible::Property::Label(tr("Step"))]);
     controls.append(&previous);
     controls.append(&slider);
     controls.append(&next);

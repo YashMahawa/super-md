@@ -2,10 +2,28 @@
 //! delimiter and Markdown fixes listed for review; nothing changes until
 //! they are applied, and the whole apply is one undo step.
 use crate::{chrome, DocumentWindow};
+use crate::i18n::{n_, tr};
 use gtk::{glib, pango, prelude::*};
 use smd_document::repair::{suggest_repairs, Repair};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// The engine's repair reasons, translated where they are listed.
+const _: [&str; 13] = [
+    n_("Remove stray dollars around LaTeX delimiters"),
+    n_("Normalize LaTeX delimiters"),
+    n_("Match LaTeX opening and closing delimiters"),
+    n_("Remove Markdown escapes inside a formula"),
+    n_("Repair formula syntax"),
+    n_("Restore copied math dollar delimiters"),
+    n_("Enclose a standalone LaTeX environment"),
+    n_("Enclose a standalone formula missing dollar signs"),
+    n_("Complete an unfinished math dollar delimiter"),
+    n_("Restore a missing opening math dollar delimiter"),
+    n_("Enclose an inline formula missing dollar signs"),
+    n_("Remove bold markers wrapping a heading"),
+    n_("Remove chat tracking from a cited link"),
+];
 
 fn char_offset(text: &str, byte: usize) -> i32 {
     text[..byte].chars().count() as i32
@@ -56,9 +74,9 @@ pub(super) fn present(document: &Rc<DocumentWindow>, root: &gtk::Overlay) {
     body.append(
         &gtk::Label::builder()
             .label(if repairs.is_empty() {
-                "No safe repairs found. Ambiguous prose or unsupported TeX commands need manual review."
+                tr("No safe repairs found. Ambiguous prose or unsupported TeX commands need manual review.")
             } else {
-                "Review validated formula, delimiter and Markdown changes before applying. Code, links and currency are protected."
+                tr("Review validated formula, delimiter and Markdown changes before applying. Code, links and currency are protected.")
             })
             .xalign(0.0)
             .wrap(true)
@@ -77,11 +95,8 @@ pub(super) fn present(document: &Rc<DocumentWindow>, root: &gtk::Overlay) {
         let total = repairs.len();
         Rc::new(move || {
             let selected = chosen.borrow().iter().filter(|&&on| on).count();
-            count.set_text(&format!("{selected} of {total} selected"));
-            apply_button.set_label(&format!(
-                "Apply {selected} {}",
-                if selected == 1 { "repair" } else { "repairs" }
-            ));
+            count.set_text(&trf!("{selected} of {total} selected", selected = selected, total = total));
+            apply_button.set_label(&if selected == 1 { tr("Apply 1 repair").to_owned() } else { trf!("Apply {count} repairs", count = selected) });
             apply_button.set_sensitive(selected > 0);
         })
     };
@@ -90,13 +105,13 @@ pub(super) fn present(document: &Rc<DocumentWindow>, root: &gtk::Overlay) {
         item.add_css_class("repair-item");
         let check = gtk::CheckButton::new();
         check.set_active(true);
-        check.update_property(&[gtk::accessible::Property::Label(&format!("Apply repair {}", index + 1))]);
+        check.update_property(&[gtk::accessible::Property::Label(&trf!("Apply repair {number}", number = index + 1))]);
         let heading = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         heading.append(&check);
         let titles = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        titles.append(&gtk::Label::builder().label(repair.reason).xalign(0.0).wrap(true).css_classes(["repair-reason"]).build());
+        titles.append(&gtk::Label::builder().label(tr(repair.reason)).xalign(0.0).wrap(true).css_classes(["repair-reason"]).build());
         let line = text[..repair.from].matches('\n').count() + 1;
-        titles.append(&gtk::Label::builder().label(format!("Line {line}")).xalign(0.0).css_classes(["repair-line"]).build());
+        titles.append(&gtk::Label::builder().label(trf!("Line {line}", line = line)).xalign(0.0).css_classes(["repair-line"]).build());
         heading.append(&titles);
         item.append(&heading);
         item.append(&code_label(&repair.after));
@@ -104,13 +119,13 @@ pub(super) fn present(document: &Rc<DocumentWindow>, root: &gtk::Overlay) {
             .transition_type(gtk::RevealerTransitionType::SlideDown)
             .child(&code_label(&repair.before))
             .build();
-        let toggle = gtk::Button::with_label("Original source");
+        let toggle = gtk::Button::with_label(tr("Original source"));
         toggle.add_css_class("repair-toggle");
         let revealer = original.clone();
         toggle.connect_clicked(move |button| {
             let open = !revealer.reveals_child();
             revealer.set_reveal_child(open);
-            button.set_label(if open { "Hide original" } else { "Original source" });
+            button.set_label(if open { tr("Hide original") } else { tr("Original source") });
         });
         toggle.set_halign(gtk::Align::Start);
         item.append(&toggle);
@@ -126,7 +141,7 @@ pub(super) fn present(document: &Rc<DocumentWindow>, root: &gtk::Overlay) {
     }
     if !repairs.is_empty() {
         let selection = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        for (label, on) in [("Select all", true), ("Select none", false)] {
+        for (label, on) in [(tr("Select all"), true), (tr("Select none"), false)] {
             let button = gtk::Button::with_label(label);
             button.add_css_class("pill");
             let checks = checks.clone();
@@ -149,7 +164,7 @@ pub(super) fn present(document: &Rc<DocumentWindow>, root: &gtk::Overlay) {
     let footer = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     footer.append(
         &gtk::Label::builder()
-            .label("No changes until you apply")
+            .label(tr("No changes until you apply"))
             .hexpand(true)
             .xalign(0.0)
             .css_classes(["repair-line"])
@@ -158,7 +173,7 @@ pub(super) fn present(document: &Rc<DocumentWindow>, root: &gtk::Overlay) {
     footer.append(&apply_button);
     body.append(&footer);
     refresh();
-    let close = chrome::dialog(root, "Review LaTeX repairs", &body, chrome::DialogSize::Centered(760), || {});
+    let close = chrome::dialog(root, tr("Review LaTeX repairs"), &body, chrome::DialogSize::Centered(760), || {});
     let weak = Rc::downgrade(document);
     apply_button.connect_clicked(move |_| {
         let Some(document) = weak.upgrade() else { return };
@@ -169,14 +184,14 @@ pub(super) fn present(document: &Rc<DocumentWindow>, root: &gtk::Overlay) {
             .collect();
         let current = document.source_text();
         if current != text {
-            document.notify_text("The note changed. Open the review again to see current repairs.");
+            document.notify_text(tr("The note changed. Open the review again to see current repairs."));
             close();
             return;
         }
         let applied = apply(&document.source_buffer(), &text, &selected);
         close();
         document.refresh_reader();
-        let message = format!("Applied {applied} {}.", if applied == 1 { "repair" } else { "repairs" });
+        let message = if applied == 1 { tr("Applied 1 repair.").to_owned() } else { trf!("Applied {count} repairs.", count = applied) };
         glib::idle_add_local_once(move || document.notify_text(&message));
     });
 }

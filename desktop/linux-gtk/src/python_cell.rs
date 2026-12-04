@@ -5,6 +5,7 @@
 //! cell behaves the same in both editions.
 
 use gtk::prelude::*;
+use crate::i18n::tr;
 use gtk::{gio, glib};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -117,13 +118,13 @@ pub(super) fn run(
     done: impl FnOnce(Result<Output, String>) + 'static,
 ) -> Option<Running> {
     if code.len() > MAX_CODE {
-        done(Err("Python cell exceeds 200 KB".to_owned()));
+        done(Err(tr("Python cell exceeds 200 KB").to_owned()));
         return None;
     }
     let folder = match tempfile::Builder::new().prefix("supermd-cell-").tempdir() {
         Ok(folder) => folder,
         Err(error) => {
-            done(Err(format!("Could not prepare the cell: {error}")));
+            done(Err(trf!("Could not prepare the cell: {error}", error = error)));
             return None;
         }
     };
@@ -131,7 +132,7 @@ pub(super) fn run(
     let result = folder.path().join("result.json");
     let payload = serde_json::json!({ "code": code }).to_string();
     if let Err(error) = std::fs::write(&source, payload) {
-        done(Err(format!("Could not prepare the cell: {error}")));
+        done(Err(trf!("Could not prepare the cell: {error}", error = error)));
         return None;
     }
     let cwd = cwd.filter(|path| path.is_dir()).unwrap_or(folder.path()).to_path_buf();
@@ -146,9 +147,10 @@ pub(super) fn run(
     let process = match launcher(&cwd).spawn(&argv) {
         Ok(process) => process,
         Err(error) => {
-            done(Err(format!(
-                "Could not start {executable}: {}. Choose an interpreter in Settings > Python.",
-                error.message()
+            done(Err(trf!(
+                "Could not start {executable}: {error}. Choose an interpreter in Settings › Python.",
+                executable = executable,
+                error = error.message()
             )));
             return None;
         }
@@ -172,13 +174,13 @@ pub(super) fn run(
             .and_then(|(_, stderr)| stderr.map(|text| text.to_string()))
             .unwrap_or_default();
         if waiting.has_signaled() {
-            done(Err("Python cell stopped.".to_owned()));
+            done(Err(tr("Python cell stopped.").to_owned()));
             return;
         }
         let Ok(text) = std::fs::read_to_string(&result) else {
             let reason = stderr_tail.trim();
             let reason = &reason[reason.len().saturating_sub(2000)..];
-            done(Err(if reason.is_empty() { "Python exited without a result.".to_owned() } else { reason.to_owned() }));
+            done(Err(if reason.is_empty() { tr("Python exited without a result.").to_owned() } else { reason.to_owned() }));
             return;
         };
         done(parse(&text));
@@ -187,7 +189,7 @@ pub(super) fn run(
 }
 
 fn parse(text: &str) -> Result<Output, String> {
-    let value: serde_json::Value = serde_json::from_str(text).map_err(|_| "The cell's result was unreadable.".to_owned())?;
+    let value: serde_json::Value = serde_json::from_str(text).map_err(|_| tr("The cell's result was unreadable.").to_owned())?;
     let field = |name: &str| value.get(name).and_then(|value| value.as_str()).unwrap_or("").to_owned();
     use base64::Engine;
     let figures = value
@@ -268,7 +270,7 @@ pub(super) fn show(area: &gtk::Box, result: Result<Output, String>, width: i32) 
                 area.append(&picture);
             }
             if area.first_child().is_none() {
-                area.append(&text("The cell ran without output.", false));
+                area.append(&text(tr("The cell ran without output."), false));
             }
         }
     }
@@ -278,10 +280,10 @@ pub(super) fn show(area: &gtk::Box, result: Result<Output, String>, width: i32) 
 /// Settings > Python: choose the interpreter cells run with.
 pub(super) fn settings_page() -> gtk::Widget {
     let section = crate::settings::section();
-    section.append(&crate::settings::heading("Python"));
-    section.append(&crate::settings::note(
+    section.append(&crate::settings::heading(tr("Python")));
+    section.append(&crate::settings::note(tr(
         "Python cells run only when you press Run, locally with the interpreter chosen here. Matplotlib figures appear under the cell.",
-    ));
+    )));
     let list = crate::settings::card();
     section.append(&list);
     let current = interpreter();
@@ -300,7 +302,7 @@ pub(super) fn settings_page() -> gtk::Widget {
         words.set_hexpand(true);
         let title = gtk::Label::builder().label(&shown).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
         title.add_css_class("choice-title");
-        let detail = gtk::Label::builder().label("Checking…").xalign(0.0).wrap(true).build();
+        let detail = gtk::Label::builder().label(tr("Checking…")).xalign(0.0).wrap(true).build();
         detail.add_css_class("choice-detail");
         words.append(&title);
         words.append(&detail);
@@ -313,7 +315,7 @@ pub(super) fn settings_page() -> gtk::Widget {
         choice.set_group(group.as_ref());
         group.get_or_insert_with(|| choice.clone());
         choice.set_active(shown == current);
-        choice.update_property(&[gtk::accessible::Property::Label(&format!("Python interpreter {shown}"))]);
+        choice.update_property(&[gtk::accessible::Property::Label(&trf!("Python interpreter {path}", path = shown))]);
         list.append(&choice);
         let chosen = shown.clone();
         choice.connect_toggled(move |choice| {
@@ -323,12 +325,13 @@ pub(super) fn settings_page() -> gtk::Widget {
         });
         probe(&shown, move |summary| detail.set_label(&summary));
     }
-    section.append(&crate::settings::heading("Custom interpreter path"));
+    section.append(&crate::settings::heading(tr("Custom interpreter path")));
     let custom = gtk::Entry::builder()
         .placeholder_text("/path/to/venv/bin/python")
         .text(if current.contains('/') { current.as_str() } else { "" })
         .build();
-    let status_label = crate::settings::note("Press Enter to use this interpreter.");
+    custom.update_property(&[gtk::accessible::Property::Label(tr("Custom interpreter path"))]);
+    let status_label = crate::settings::note(tr("Press Enter to use this interpreter."));
     let status = status_label.clone();
     custom.connect_activate(move |entry| {
         let path = entry.text().trim().to_owned();
@@ -337,12 +340,12 @@ pub(super) fn settings_page() -> gtk::Widget {
         }
         set_interpreter(&path);
         let status = status.clone();
-        status.set_label("Checking…");
-        probe(&path, move |summary| status.set_label(&format!("In use · {summary}")));
+        status.set_label(tr("Checking…"));
+        probe(&path, move |summary| status.set_label(&trf!("In use · {summary}", summary = summary)));
     });
     section.append(&custom);
     section.append(&status_label);
-    section.append(&crate::settings::note("Local Python is not sandboxed. Only run cells from notes you trust."));
+    section.append(&crate::settings::note(tr("Local Python is not sandboxed. Only run cells from notes you trust.")));
     section.upcast()
 }
 
@@ -384,7 +387,7 @@ fn probe(executable: &str, report: impl FnOnce(String) + 'static) {
     let cwd = glib::tmp_dir();
     let argv = [std::ffi::OsStr::new(executable), std::ffi::OsStr::new("-c"), std::ffi::OsStr::new(PROBE)];
     let Ok(process) = launcher(&cwd).spawn(&argv) else {
-        report("Not runnable".to_owned());
+        report(tr("Not runnable").to_owned());
         return;
     };
     let timer = {
@@ -406,13 +409,13 @@ fn probe(executable: &str, report: impl FnOnce(String) + 'static) {
                 let flag = |name: &str| info.get(name).and_then(|value| value.as_bool()).unwrap_or(false);
                 let mut parts = vec![format!("Python {}", info.get("version").and_then(|v| v.as_str()).unwrap_or("?"))];
                 if flag("venv") {
-                    parts.push("virtual environment".to_owned());
+                    parts.push(tr("virtual environment").to_owned());
                 }
-                parts.push(if flag("matplotlib") { "Matplotlib".to_owned() } else { "no Matplotlib".to_owned() });
-                parts.push(if flag("numpy") { "NumPy".to_owned() } else { "no NumPy".to_owned() });
+                parts.push(if flag("matplotlib") { "Matplotlib".to_owned() } else { tr("no Matplotlib").to_owned() });
+                parts.push(if flag("numpy") { "NumPy".to_owned() } else { tr("no NumPy").to_owned() });
                 parts.join(" · ")
             })
-            .unwrap_or_else(|| "Not runnable".to_owned());
+            .unwrap_or_else(|| tr("Not runnable").to_owned());
         report(summary);
     });
 }

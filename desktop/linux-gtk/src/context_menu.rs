@@ -5,6 +5,7 @@
 //! and nothing for links or selections.
 
 use gtk::prelude::*;
+use crate::i18n::tr;
 use gtk::{gdk, gio, glib};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -43,7 +44,7 @@ pub(super) fn attach(view: &gtk::TextView) {
         let query: String = glib::Uri::escape_string(target.selection.trim(), None, false).into();
         let url = format!("https://www.google.com/search?q={query}");
         if url.len() > 8000 {
-            notify(view, "This selection is too long for a search. Select a smaller excerpt.");
+            notify(view, tr("This selection is too long for a search. Select a smaller excerpt."));
             return;
         }
         launch(view, &url);
@@ -53,7 +54,7 @@ pub(super) fn attach(view: &gtk::TextView) {
         // to the clipboard and the person reviews it before sending.
         view.clipboard().set_text(&target.selection);
         launch(view, "https://chatgpt.com/");
-        notify(view, "Selected text copied. Paste it into ChatGPT, review it, then send.");
+        notify(view, tr("Selected text copied. Paste it into ChatGPT, review it, then send."));
     }));
     view.insert_action_group("ctx", Some(&actions));
 
@@ -116,36 +117,36 @@ fn popup(view: &gtk::TextView, target: &Target, x: f64, y: f64) {
     if let Some(href) = &target.link {
         let section = gio::Menu::new();
         let external = href.contains("://") || href.starts_with("mailto:");
-        section.append(Some(if external { "Open link" } else { "Open linked note" }), Some("ctx.open-link"));
-        section.append(Some("Copy link address"), Some("ctx.copy-link"));
+        section.append(Some(if external { tr("Open link") } else { tr("Open linked note") }), Some("ctx.open-link"));
+        section.append(Some(tr("Copy link address")), Some("ctx.copy-link"));
         menu.append_section(None, &section);
     }
     let edit = gio::Menu::new();
     if editable {
-        edit.append(Some("Undo"), Some("note.undo"));
-        edit.append(Some("Redo"), Some("note.redo"));
+        edit.append(Some(tr("Undo")), Some("note.undo"));
+        edit.append(Some(tr("Redo")), Some("note.redo"));
         menu.append_section(None, &edit);
     }
     let clipboard = gio::Menu::new();
     if editable {
-        clipboard.append(Some("Cut"), Some("clipboard.cut"));
+        clipboard.append(Some(tr("Cut")), Some("clipboard.cut"));
     }
-    clipboard.append(Some("Copy"), Some("clipboard.copy"));
+    clipboard.append(Some(tr("Copy")), Some("clipboard.copy"));
     if editable {
-        clipboard.append(Some("Paste"), Some("clipboard.paste"));
+        clipboard.append(Some(tr("Paste")), Some("clipboard.paste"));
     }
-    clipboard.append(Some("Select all"), Some("selection.select-all"));
+    clipboard.append(Some(tr("Select all")), Some("selection.select-all"));
     menu.append_section(None, &clipboard);
     if selected {
         let section = gio::Menu::new();
-        section.append(Some("Search Google"), Some("ctx.google"));
-        section.append(Some("Ask ChatGPT…"), Some("ctx.assistant"));
+        section.append(Some(tr("Search Google")), Some("ctx.google"));
+        section.append(Some(tr("Ask ChatGPT…")), Some("ctx.assistant"));
         menu.append_section(None, &section);
     }
     let note = gio::Menu::new();
-    note.append(Some("Find in note"), Some("note.find"));
+    note.append(Some(tr("Find in note")), Some("note.find"));
     if !editable {
-        note.append(Some("Edit in Live"), Some("note.mode-live"));
+        note.append(Some(tr("Edit in Live")), Some("note.mode-live"));
     }
     menu.append_section(None, &note);
 

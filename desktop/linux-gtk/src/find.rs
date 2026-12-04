@@ -1,4 +1,5 @@
 use gtk::{gdk, gio, glib, prelude::*};
+use crate::i18n::tr;
 
 pub(super) fn bar(
     actions: &gio::SimpleActionGroup,
@@ -16,25 +17,25 @@ pub(super) fn bar(
     row.set_margin_top(12);
     row.set_visible(false);
     let input = gtk::Entry::builder()
-        .placeholder_text("Find in this note")
+        .placeholder_text(tr("Find in this note"))
         .width_chars(40)
         .hexpand(true)
         .build();
-    input.update_property(&[gtk::accessible::Property::Label("Find in note")]);
+    input.update_property(&[gtk::accessible::Property::Label(tr("Find in note"))]);
     row.append(&input);
     let status = gtk::Label::new(None);
     status.add_css_class("find-status");
     row.append(&status);
-    let previous = crate::chrome::action_button("smd-find-previous-symbolic", "Previous match (Shift+Enter)");
-    let next = crate::chrome::action_button("smd-find-next-symbolic", "Next match (Enter)");
+    let previous = crate::chrome::action_button("smd-find-previous-symbolic", tr("Previous match (Shift+Enter)"));
+    let next = crate::chrome::action_button("smd-find-next-symbolic", tr("Next match (Enter)"));
     for button in [&previous, &next] {
         button.add_css_class("find-option");
         row.append(button);
     }
     let [case, word, pattern] = [
-        ("smd-match-case-symbolic", "Match case"),
-        ("smd-whole-word-symbolic", "Match whole word"),
-        ("smd-regex-symbolic", "Regular expression"),
+        ("smd-match-case-symbolic", tr("Match case")),
+        ("smd-whole-word-symbolic", tr("Match whole word")),
+        ("smd-regex-symbolic", tr("Regular expression")),
     ]
     .map(|(icon, hint)| {
         let toggle = gtk::ToggleButton::new();
@@ -45,7 +46,7 @@ pub(super) fn bar(
         row.append(&toggle);
         toggle
     });
-    let close = crate::chrome::action_button("smd-close-symbolic", "Close search (Esc)");
+    let close = crate::chrome::action_button("smd-close-symbolic", tr("Close search (Esc)"));
     close.add_css_class("find-option");
     row.append(&close);
 
@@ -73,9 +74,9 @@ pub(super) fn bar(
         status.set_text(&result);
         if loose {
             status.add_css_class("loose");
-            status.set_tooltip_text(Some(
+            status.set_tooltip_text(Some(tr(
                 "No exact match. Showing close matches: spacing and punctuation ignored, small typos allowed.",
-            ));
+            )));
         } else {
             status.remove_css_class("loose");
             status.set_tooltip_text(None);
@@ -312,7 +313,7 @@ fn select_match(
         .build()
     else {
         clear_view_match(view);
-        return ("Invalid pattern".into(), false);
+        return (tr("Invalid pattern").into(), false);
     };
     let (head, tail) = search_buffer.bounds();
     let text = search_buffer.slice(&head, &tail, true);
@@ -362,7 +363,7 @@ fn select_match(
     }
     if matches.is_empty() {
         clear_view_match(view);
-        return ("No matches".into(), false);
+        return (tr("No matches").into(), false);
     }
     let cursor = search_buffer.cursor_position();
     let offset_of = |name| {
@@ -442,7 +443,7 @@ fn select_match(
     }
     let position = format!("{} / {}", index + 1, matches.len());
     if loose {
-        (format!("No exact match · close {position}"), true)
+        (trf!("No exact match · close {position}", position = position), true)
     } else {
         (position, false)
     }

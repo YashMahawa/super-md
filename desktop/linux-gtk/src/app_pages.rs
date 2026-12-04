@@ -5,6 +5,7 @@
 //! published release and opens its page; it never downloads or installs.
 
 use gtk::prelude::*;
+use crate::i18n::{n_, tr};
 use gtk::{gio, glib};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -38,22 +39,22 @@ fn categories() -> Vec<Category> {
     ];
     vec![
         Category {
-            label: "Settings and session",
+            label: n_("Settings and session"),
             class: Class::Protected,
             paths: settings.iter().map(|name| config.join(name)).collect(),
         },
         Category {
-            label: "Fonts",
+            label: n_("Fonts"),
             class: Class::Protected,
             paths: vec![glib::user_data_dir().join("SuperMD/super-md/qt-studio/fonts")],
         },
         Category {
-            label: "AI agent sessions",
+            label: n_("AI agent sessions"),
             class: Class::Protected,
             paths: vec![glib::user_data_dir().join("SuperMD/super-md/qt-studio/agent-sessions")],
         },
         Category {
-            label: "Background artwork cache",
+            label: n_("Background artwork cache"),
             class: Class::Clearable,
             paths: vec![glib::user_cache_dir().join("super-md/native-gtk-artwork")],
         },
@@ -91,14 +92,14 @@ fn measure(paths: &[PathBuf], budget: &mut usize) -> (u64, u64, bool) {
 }
 
 fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    const UNITS: [&str; 4] = [n_("B"), n_("KB"), n_("MB"), n_("GB")];
     let mut value = bytes as f64;
     let mut unit = 0;
     while value >= 1024.0 && unit + 1 < UNITS.len() {
         value /= 1024.0;
         unit += 1;
     }
-    if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) }
+    if unit == 0 { format!("{bytes} {}", tr(UNITS[0])) } else { format!("{value:.1} {}", tr(UNITS[unit])) }
 }
 
 /// Remove a clearable cache folder's contents, refusing anything that is
@@ -117,15 +118,15 @@ fn clear(paths: &[PathBuf]) -> std::io::Result<()> {
 
 pub(super) fn storage_page() -> gtk::Widget {
     let section = crate::settings::section();
-    section.append(&crate::settings::heading("App storage"));
-    section.append(&crate::settings::note(
+    section.append(&crate::settings::heading(tr("App storage")));
+    section.append(&crate::settings::note(tr(
         "Inspect the data this app keeps. Notes, settings, fonts and agent sessions are protected; only regenerable caches can be cleared.",
-    ));
-    let inspect = gtk::Button::with_label("Inspect app storage");
+    )));
+    let inspect = gtk::Button::with_label(tr("Inspect app storage"));
     inspect.add_css_class("pill");
     inspect.set_halign(gtk::Align::Start);
     section.append(&inspect);
-    let status = crate::settings::note("No inventory has been run.");
+    let status = crate::settings::note(tr("No inventory has been run."));
     section.append(&status);
     let list = crate::settings::card();
     list.set_visible(false);
@@ -136,7 +137,7 @@ pub(super) fn storage_page() -> gtk::Widget {
     let again = rerun.clone();
     let scan: Rc<dyn Fn()> = Rc::new(move || {
         let (list, status, again) = (list_ref.clone(), status_ref.clone(), again.clone());
-        status.set_label("Scanning app-owned storage…");
+        status.set_label(tr("Scanning app-owned storage…"));
         glib::spawn_future_local(async move {
             let report = gio::spawn_blocking(|| {
                 let mut budget = MAX_ENTRIES;
@@ -153,13 +154,13 @@ pub(super) fn storage_page() -> gtk::Widget {
             })
             .await;
             let Ok((rows, complete, scanned)) = report else {
-                status.set_label("The inventory could not be completed.");
+                status.set_label(tr("The inventory could not be completed."));
                 return;
             };
             status.set_label(&if complete {
-                format!("Inventory complete · {scanned} entries checked")
+                trf!("Inventory complete · {scanned} entries checked", scanned = scanned)
             } else {
-                "Partial inventory · some entries could not be checked or the scan was bounded".to_owned()
+                tr("Partial inventory · some entries could not be checked or the scan was bounded").to_owned()
             });
             while let Some(child) = list.first_child() {
                 list.remove(&child);
@@ -169,25 +170,22 @@ pub(super) fn storage_page() -> gtk::Widget {
                 row.add_css_class("appearance-row");
                 row.append(
                     &gtk::Label::builder()
-                        .label(category.label)
+                        .label(tr(category.label))
                         .xalign(0.0)
                         .hexpand(true)
                         .css_classes(["settings-strong"])
                         .build(),
                 );
                 row.append(&crate::settings::note(match category.class {
-                    Class::Protected => "Protected",
-                    Class::Clearable => "Clearable",
+                    Class::Protected => tr("Protected"),
+                    Class::Clearable => tr("Clearable"),
                 }));
-                let size = crate::settings::note(&format!(
-                    "{} · {files} {}",
-                    format_bytes(bytes),
-                    if files == 1 { "file" } else { "files" }
-                ));
+                let count = if files == 1 { tr("1 file").to_owned() } else { trf!("{count} files", count = files) };
+                let size = crate::settings::note(&format!("{} · {count}", format_bytes(bytes)));
                 size.set_wrap(false);
                 row.append(&size);
                 if category.class == Class::Clearable {
-                    let button = gtk::Button::with_label("Clear");
+                    let button = gtk::Button::with_label(tr("Clear"));
                     button.add_css_class("pill");
                     button.set_sensitive(files > 0);
                     let paths = category.paths.clone();
@@ -196,17 +194,17 @@ pub(super) fn storage_page() -> gtk::Widget {
                     button.connect_clicked(move |button| {
                         // A second press confirms, as Qt's confirmation does.
                         if !armed.replace(true) {
-                            button.set_label("Confirm clear");
+                            button.set_label(tr("Confirm clear"));
                             return;
                         }
                         match clear(&paths) {
                             Ok(()) => {
-                                status.set_label("Cleared. The cache is rebuilt when needed.");
+                                status.set_label(tr("Cleared. The cache is rebuilt when needed."));
                                 if let Some(scan) = again.borrow().clone() {
                                     scan();
                                 }
                             }
-                            Err(error) => status.set_label(&format!("Could not clear it: {error}")),
+                            Err(error) => status.set_label(&trf!("Could not clear it: {error}", error = error)),
                         }
                     });
                     row.append(&button);
@@ -235,8 +233,8 @@ fn newer(release: &serde_json::Value, current: &str) -> Result<Option<String>, S
     {
         return Ok(None);
     }
-    let tag = release.get("tag_name").and_then(|tag| tag.as_str()).ok_or("The release has no version.")?;
-    let (latest, here) = (version(tag).ok_or("The release version is not valid.")?, version(current).ok_or("This build's version is not valid.")?);
+    let tag = release.get("tag_name").and_then(|tag| tag.as_str()).ok_or(tr("The release has no version."))?;
+    let (latest, here) = (version(tag).ok_or(tr("The release version is not valid."))?, version(current).ok_or(tr("This build's version is not valid."))?);
     Ok((latest > here).then(|| tag.trim_start_matches('v').to_owned()))
 }
 
@@ -247,17 +245,17 @@ fn open_releases(widget: &impl IsA<gtk::Widget>) {
 
 pub(super) fn updates_page() -> gtk::Widget {
     let section = crate::settings::section();
-    section.append(&crate::settings::heading("Updates"));
-    section.append(&crate::settings::note(&format!(
-        "Super MD {} (native GTK). Checking asks GitHub for the latest published release; nothing is downloaded or installed.",
-        env!("CARGO_PKG_VERSION")
+    section.append(&crate::settings::heading(tr("Updates")));
+    section.append(&crate::settings::note(&trf!(
+        "Super MD {version} (native GTK). Checking asks GitHub for the latest published release; nothing is downloaded or installed.",
+        version = env!("CARGO_PKG_VERSION")
     )));
     let status = crate::settings::note("");
     status.set_visible(false);
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let check = gtk::Button::with_label("Check for updates");
+    let check = gtk::Button::with_label(tr("Check for updates"));
     check.add_css_class("pill");
-    let open = gtk::Button::with_label("Open latest release on GitHub");
+    let open = gtk::Button::with_label(tr("Open latest release on GitHub"));
     open.add_css_class("pill");
     open.connect_clicked(|button| open_releases(button));
     buttons.append(&check);
@@ -266,9 +264,9 @@ pub(super) fn updates_page() -> gtk::Widget {
     section.append(&status);
     check.connect_clicked(move |button| {
         button.set_sensitive(false);
-        button.set_label("Checking…");
+        button.set_label(tr("Checking…"));
         status.set_visible(true);
-        status.set_label("Asking GitHub for the latest release…");
+        status.set_label(tr("Asking GitHub for the latest release…"));
         let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE);
         let argv = [
             "curl", "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--max-time", "30",
@@ -279,13 +277,13 @@ pub(super) fn updates_page() -> gtk::Widget {
         let (button, status) = (button.clone(), status.clone());
         let finish = move |message: String| {
             button.set_sensitive(true);
-            button.set_label("Check for updates");
+            button.set_label(tr("Check for updates"));
             status.set_label(&message);
         };
         let process = match launcher.spawn(&argv) {
             Ok(process) => process,
             Err(_) => {
-                finish("Could not check: curl is not available. Open the release page instead.".to_owned());
+                finish(tr("Could not check: curl is not available. Open the release page instead.").to_owned());
                 return;
             }
         };
@@ -293,17 +291,18 @@ pub(super) fn updates_page() -> gtk::Widget {
             let message = match outcome {
                 Ok((Some(body), _)) if !body.is_empty() => {
                     match serde_json::from_str::<serde_json::Value>(body.as_str())
-                        .map_err(|_| "The update service sent an unreadable reply.".to_owned())
+                        .map_err(|_| tr("The update service sent an unreadable reply.").to_owned())
                         .and_then(|release| newer(&release, env!("CARGO_PKG_VERSION")))
                     {
-                        Ok(Some(latest)) => format!(
-                            "Super MD {latest} is available. Open the release page to download it."
+                        Ok(Some(latest)) => trf!(
+                            "Super MD {latest} is available. Open the release page to download it.",
+                            latest = latest
                         ),
-                        Ok(None) => format!("You have the latest version ({}).", env!("CARGO_PKG_VERSION")),
+                        Ok(None) => trf!("You have the latest version ({version}).", version = env!("CARGO_PKG_VERSION")),
                         Err(reason) => reason,
                     }
                 }
-                _ => "Could not reach the update service. Check your connection and try again.".to_owned(),
+                _ => tr("Could not reach the update service. Check your connection and try again.").to_owned(),
             };
             finish(message);
         });

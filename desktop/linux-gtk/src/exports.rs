@@ -1,4 +1,5 @@
 use crate::{bundle, chrome, engine_path, DocumentWindow};
+use crate::i18n::{n_, tr};
 use gtk::prelude::*;
 use gtk::gio;
 use std::cell::Cell;
@@ -14,10 +15,10 @@ const PAPER: [(&str, &str); 11] = [
     ("B4 (ISO)", "iso-b4"),
     ("B5 (ISO)", "iso-b5"),
     ("B6 (ISO)", "iso-b6"),
-    ("Letter", "letter"),
-    ("Legal", "legal"),
-    ("Tabloid", "tabloid"),
-    ("Executive", "executive"),
+    (n_("Letter"), "letter"),
+    (n_("Legal"), "legal"),
+    (n_("Tabloid"), "tabloid"),
+    (n_("Executive"), "executive"),
 ];
 
 #[derive(Clone, Copy)]
@@ -29,9 +30,9 @@ enum Output {
 impl Output {
     const OPTIONS: [(&'static str, Self); 4] = [
         ("PDF", Self::Pdf),
-        ("Portable SMD", Self::Note(bundle::Export::Portable)),
+        (n_("Portable SMD"), Self::Note(bundle::Export::Portable)),
         ("Markdown", Self::Note(bundle::Export::Markdown)),
-        ("Markdown ZIP", Self::Note(bundle::Export::Archive)),
+        (n_("Markdown ZIP"), Self::Note(bundle::Export::Archive)),
     ];
 
     fn extension(self) -> &'static str {
@@ -57,36 +58,36 @@ struct PdfControls {
 
 impl PdfControls {
     fn new(form: &gtk::Box, options: &serde_json::Value) -> Self {
-        let page = card(form, "Page");
-        let paper = crate::choice::ChoiceField::from_strings(&PAPER.map(|(name, _)| name));
+        let page = card(form, tr("Page"));
+        let paper = crate::choice::ChoiceField::from_strings(&PAPER.map(|(name, _)| tr(name)));
         let code = options["pageSize"].as_str().unwrap_or("a4");
         paper.set_selected(PAPER.iter().position(|(_, key)| *key == code).unwrap_or(1) as u32);
-        add_field(&page, "Page size", paper.widget());
-        let margin = slider(&page, "Margins", " mm", (4.0, 60.0, 1.0), options["margin"].as_f64().unwrap_or(14.0), 0);
-        let text_card = card(form, "Text");
+        add_field(&page, tr("Page size"), paper.widget());
+        let margin = slider(&page, tr("Margins"), " mm", (4.0, 60.0, 1.0), options["margin"].as_f64().unwrap_or(14.0), 0);
+        let text_card = card(form, tr("Text"));
         let font = crate::choice::FontField::new(options["fontFamily"].as_str().unwrap_or("Manrope"));
-        add_field(&text_card, "Document font", font.widget());
-        let text = slider(&text_card, "Text size", " pt", (5.0, 24.0, 0.5), options["fontSize"].as_f64().unwrap_or(10.5), 1);
-        let line = slider(&text_card, "Line spacing", "×", (0.9, 2.2, 0.05), options["lineHeight"].as_f64().unwrap_or(1.5), 2);
+        add_field(&text_card, tr("Document font"), font.widget());
+        let text = slider(&text_card, tr("Text size"), " pt", (5.0, 24.0, 0.5), options["fontSize"].as_f64().unwrap_or(10.5), 1);
+        let line = slider(&text_card, tr("Line spacing"), "×", (0.9, 2.2, 0.05), options["lineHeight"].as_f64().unwrap_or(1.5), 2);
         let paragraph = slider(
             &text_card,
-            "Paragraph spacing",
+            tr("Paragraph spacing"),
             " em",
             (0.0, 3.0, 0.1),
             options["paragraphSpacing"].as_f64().unwrap_or(0.65),
             2,
         );
-        let extras = card(form, "Extras");
+        let extras = card(form, tr("Extras"));
         let page_numbers = gtk::Switch::builder()
             .active(options["pageNumbers"].as_bool().unwrap_or(true))
             .valign(gtk::Align::Center)
             .build();
-        add_switch(&extras, "Page numbers", "Centred in the footer of every page.", &page_numbers);
+        add_switch(&extras, tr("Page numbers"), tr("Centred in the footer of every page."), &page_numbers);
         let themed = gtk::Switch::builder()
             .active(options["themed"].as_bool().unwrap_or(false))
             .valign(gtk::Align::Center)
             .build();
-        add_switch(&extras, "Light Material theme", "Page, code and callouts tinted with the theme accent instead of plain white.", &themed);
+        add_switch(&extras, tr("Light Material theme"), tr("Page, code and callouts tinted with the theme accent instead of plain white."), &themed);
         Self {
             paper,
             font,
@@ -256,7 +257,7 @@ impl DocumentWindow {
         let mut buttons = Vec::new();
         for (index, (label, icon)) in [
             ("PDF", "smd-file-symbolic"),
-            ("Portable", "smd-share-symbolic"),
+            (tr("Portable"), "smd-share-symbolic"),
             ("Markdown", "smd-file-symbolic"),
             ("ZIP", "smd-folder-symbolic"),
         ]
@@ -268,7 +269,7 @@ impl DocumentWindow {
             content.append(&gtk::Image::from_icon_name(icon));
             content.append(&gtk::Label::new(Some(label)));
             let button = gtk::ToggleButton::builder().child(&content).build();
-            button.set_tooltip_text(Some(Output::OPTIONS[index].0));
+            button.set_tooltip_text(Some(tr(Output::OPTIONS[index].0)));
             button.set_group(group.as_ref());
             group.get_or_insert_with(|| button.clone());
             buttons.push(button.clone());
@@ -286,7 +287,7 @@ impl DocumentWindow {
         next.add_css_class("pill");
         next.add_css_class("suggested-action");
         next.add_css_class("export-primary");
-        let cancel = gtk::Button::with_label("Cancel");
+        let cancel = gtk::Button::with_label(tr("Cancel"));
         cancel.add_css_class("settings-text-button");
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         actions.set_halign(gtk::Align::End);
@@ -301,10 +302,10 @@ impl DocumentWindow {
                     return;
                 };
                 let (hint, action) = match index {
-                    1 => ("Editable Markdown and its images in one .smd file.", if sharing { "Prepare share copy" } else { "Export SMD…" }),
-                    2 => ("Editable Markdown with an accompanying assets folder.", "Export Markdown…"),
-                    3 => ("Markdown, images and SVG diagrams in one archive.", "Export ZIP…"),
-                    _ => ("A print-ready PDF with vector maths and diagrams.", "Export PDF…"),
+                    1 => (tr("Editable Markdown and its images in one .smd file."), if sharing { tr("Prepare share copy") } else { tr("Export SMD…") }),
+                    2 => (tr("Editable Markdown with an accompanying assets folder."), tr("Export Markdown…")),
+                    3 => (tr("Markdown, images and SVG diagrams in one archive."), tr("Export ZIP…")),
+                    _ => (tr("A print-ready PDF with vector maths and diagrams."), tr("Export PDF…")),
                 };
                 description.set_text(hint);
                 pdf.set_visible(index == 0);
@@ -326,7 +327,7 @@ impl DocumentWindow {
         self.export_dialog_open.set(true);
         let closed = chrome::dialog(
             &host.root,
-            if sharing { "Share note" } else { "Export note" },
+            if sharing { tr("Share note") } else { tr("Export note") },
             &body,
             chrome::DialogSize::Centered(640),
             move || {
@@ -345,11 +346,11 @@ impl DocumentWindow {
                 closed();
                 if matches!(output, Output::Pdf) {
                     if engine_path().is_none() {
-                        document.notify("The native PDF engine is unavailable.");
+                        document.notify(tr("The native PDF engine is unavailable."));
                         return;
                     }
                     if let Err(error) = save_options(&options) {
-                        document.notify(&format!("Could not save PDF settings. {error}"));
+                        document.notify(&trf!("Could not save PDF settings. {error}", error = error));
                     }
                 }
                 document.pick_export_destination(output, options);
@@ -363,18 +364,18 @@ impl DocumentWindow {
         let filter = gtk::FileFilter::new();
         filter.add_suffix(extension);
         let dialog = gtk::FileDialog::builder()
-            .title("Export note")
+            .title(tr("Export note"))
             .modal(true)
-            .accept_label("Export")
+            .accept_label(tr("Export"))
             .default_filter(&filter)
             .build();
         let basename = self.file.basename().unwrap_or_default();
-        let stem = basename.file_stem().unwrap_or_else(|| OsStr::new("Note"));
+        let stem = basename.file_stem().unwrap_or_else(|| OsStr::new(tr("Note")));
         let suffix = if basename
             .extension()
             .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
         {
-            " (export)"
+            tr(" (export)")
         } else {
             ""
         };
@@ -390,18 +391,18 @@ impl DocumentWindow {
                 document.export_dialog_open.set(false);
                 if let Ok(file) = result {
                     let Some(output) = file.path() else {
-                        document.notify("Choose a local folder for the export.");
+                        document.notify(tr("Choose a local folder for the export."));
                         return;
                     };
                     if !output
                         .extension()
                         .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
                     {
-                        document.notify(&format!("Choose a filename ending in .{extension}."));
+                        document.notify(&trf!("Choose a filename ending in .{extension}.", extension = extension));
                         return;
                     }
                     if document.file.equal(&file) {
-                        document.notify("Choose a different path to preserve the original note.");
+                        document.notify(tr("Choose a different path to preserve the original note."));
                         return;
                     }
                     match kind {
@@ -420,7 +421,7 @@ impl DocumentWindow {
     fn export_note(self: &Rc<Self>, output: std::path::PathBuf, kind: bundle::Export) {
         let Some(host) = self.host() else { return };
         let Some(source) = self.file.path() else {
-            self.notify("Open the note from a local folder before exporting.");
+            self.notify(tr("Open the note from a local folder before exporting."));
             return;
         };
         if self.exporting.replace(true) {
@@ -433,7 +434,7 @@ impl DocumentWindow {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let dismiss = chrome::toast(&host.root, "Exporting note…", None::<(&str, fn())>);
+        let dismiss = chrome::toast(&host.root, tr("Exporting note…"), None::<(&str, fn())>);
         let weak = Rc::downgrade(self);
         gtk::glib::spawn_future_local(async move {
             let result =
@@ -443,11 +444,11 @@ impl DocumentWindow {
             if let Some(document) = weak.upgrade() {
                 document.exporting.set(false);
                 match result {
-                    Ok(Ok(())) => document.notify(&format!("Exported {name}")),
+                    Ok(Ok(())) => document.notify(&trf!("Exported {name}", name = name)),
                     Ok(Err(error)) => {
-                        document.notify(&format!("Could not export the note. {error}"))
+                        document.notify(&trf!("Could not export the note. {error}", error = error))
                     }
-                    Err(_) => document.notify("Could not export the note."),
+                    Err(_) => document.notify(tr("Could not export the note.")),
                 }
             }
         });
@@ -476,7 +477,7 @@ impl DocumentWindow {
                 | gio::SubprocessFlags::STDOUT_SILENCE
                 | gio::SubprocessFlags::STDERR_SILENCE,
         ) else {
-            self.notify("Could not start the PDF export.");
+            self.notify(tr("Could not start the PDF export."));
             return;
         };
         self.exporting.set(true);
@@ -485,15 +486,15 @@ impl DocumentWindow {
         let worker = process.clone();
         let dismiss = chrome::toast(
             &host.root,
-            "Typesetting PDF…",
-            Some(("Cancel", move || {
+            tr("Typesetting PDF…"),
+            Some((tr("Cancel"), move || {
                 cancel.set(true);
                 worker.force_exit();
             })),
         );
         let finished = process.clone();
         let weak = Rc::downgrade(self);
-        let success = format!("Exported {name}");
+        let success = trf!("Exported {name}", name = name);
         process.communicate_utf8_async(Some(input), gio::Cancellable::NONE, move |result| {
             dismiss();
             if let Some(document) = weak.upgrade() {
@@ -501,9 +502,9 @@ impl DocumentWindow {
                 if result.is_ok() && finished.is_successful() {
                     document.notify(&success);
                 } else if cancelled.get() {
-                    document.notify("PDF export canceled.");
+                    document.notify(tr("PDF export canceled."));
                 } else {
-                    document.notify("Could not export the PDF.");
+                    document.notify(tr("Could not export the PDF."));
                 }
             }
         });

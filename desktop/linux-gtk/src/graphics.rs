@@ -5,6 +5,7 @@ use crate::{
     note,
 };
 use gtk::prelude::*;
+use crate::i18n::tr;
 use gtk::{gdk, gio, glib, pango};
 use resvg::{tiny_skia, usvg};
 use smd_document::{FormulaImage, MathSnippet};
@@ -106,11 +107,11 @@ impl GraphicsPreview {
         if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
             for item in &pending {
                 let (source, title, raw) = match &item.content {
-                    Graphic::Svg(svg) => (Some(Image::Svg(svg.clone().into())), "SVG diagram", String::new()),
-                    Graphic::Mermaid(text) => (None, "Mermaid diagram", text.clone()),
+                    Graphic::Svg(svg) => (Some(Image::Svg(svg.clone().into())), tr("SVG diagram"), String::new()),
+                    Graphic::Mermaid(text) => (None, tr("Mermaid diagram"), text.clone()),
                     Graphic::Picture(target, alt) => (
                         Image::resolve(&file, &format, target),
-                        if alt.is_empty() { "Image" } else { alt.as_str() },
+                        if alt.is_empty() { tr("Image") } else { alt.as_str() },
                         String::new(),
                     ),
                     Graphic::Formula(..) | Graphic::Table(_) => continue,
@@ -388,16 +389,16 @@ impl GraphicsPreview {
             };
             let themed = matches!(content, Graphic::Mermaid(_));
             let (source, title) = match content {
-                Graphic::Svg(svg) => (Some(Image::Svg(svg.into())), String::from("SVG diagram")),
+                Graphic::Svg(svg) => (Some(Image::Svg(svg.into())), String::from(tr("SVG diagram"))),
                 Graphic::Mermaid(text) => (
                     smd_document::mermaid::render_with(&text, &crate::appearance::Skin::media_look(true).mermaid().1)
                         .map(|svg| Image::Svg(svg.into())),
-                    String::from("Mermaid diagram"),
+                    String::from(tr("Mermaid diagram")),
                 ),
                 Graphic::Picture(target, alt) => (
                     Image::resolve(&self.file, &self.format, &target),
                     if alt.is_empty() {
-                        String::from("Image")
+                        String::from(tr("Image"))
                     } else {
                         alt
                     },
