@@ -67,7 +67,7 @@ fn follow(document: &DocumentWindow, from_reader: bool) {
     if document.mode.get() != Mode::Split || document.split_scroll.busy.get() || !crate::editing::split_scroll_sync() {
         return;
     }
-    let anchors = document.anchors.borrow();
+    let anchors = document.anchors();
     if anchors.is_empty() {
         return;
     }

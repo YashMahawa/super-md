@@ -289,6 +289,10 @@ fn on_key(document: &Rc<DocumentWindow>, state: &Rc<Editing>, key: gdk::Key, mod
                 if crate::links::href_at(&caret).is_some() {
                     return false;
                 }
+                if let Some(href) = crate::link_preview::editor_href(document, &caret) {
+                    crate::links::activate(&document.editor, &href);
+                    return true;
+                }
                 per_line(document, edit::toggle_task);
             }
             _ => return false,
@@ -1024,13 +1028,17 @@ pub(super) fn insert_block(document: &Rc<DocumentWindow>, markdown: &str) {
     buffer.begin_user_action();
     buffer.delete_selection(true, true);
     let caret = buffer.iter_at_mark(&buffer.get_insert());
+    let at = caret.offset();
+    // A blank line on each side keeps a picture its own paragraph.
+    let before = slice(&buffer, (at - 2).max(0), at);
+    let after = slice(&buffer, at, (at + 2).min(buffer.char_count()));
     let mut text = String::new();
-    if !caret.starts_line() {
-        text.push('\n');
+    if at > 0 && !before.ends_with("\n\n") {
+        text.push_str(if before.ends_with('\n') { "\n" } else { "\n\n" });
     }
     text.push_str(markdown);
-    if !caret.ends_line() {
-        text.push('\n');
+    if !after.starts_with("\n\n") {
+        text.push_str(if after.starts_with('\n') || at == buffer.char_count() { "\n" } else { "\n\n" });
     }
     buffer.insert_at_cursor(&text);
     buffer.end_user_action();

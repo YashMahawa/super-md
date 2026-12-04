@@ -121,7 +121,9 @@ struct DocumentWindow {
     autosave: RefCell<Option<glib::SourceId>>,
     /// Where each rendered block starts: (reader offset, source offset),
     /// both in characters.
-    anchors: RefCell<Vec<(i32, i32)>>,
+    /// Marks, not offsets: rendered formulas and pictures replace their
+    /// source text in the reader afterwards.
+    anchors: RefCell<Vec<(gtk::TextMark, i32)>>,
     split_scroll: split_sync::State,
 }
 
@@ -995,16 +997,24 @@ impl DocumentWindow {
         self.body
             .set_end_child(displays_read.then_some(&self.read_viewport));
         if mode == Mode::Split {
+            // Margins sized for the whole window would make the reader's
+            // minimum wider than its half, pushing its text off screen.
+            // Tables and cards are sized to the reading column too, so
+            // lay the reader out for its half before it is allocated.
             // Source and reader share the width evenly, both wholly on
             // screen; the divider then moves where it is dragged.
-            let body = self.body.downgrade();
+            let (body, preview) = (self.body.downgrade(), self.preview.downgrade());
             self.body.add_tick_callback(move |_, _| {
                 let Some(body) = body.upgrade() else { return glib::ControlFlow::Break };
                 if body.width() <= 0 {
                     return glib::ControlFlow::Continue;
                 }
+                if let Some(preview) = preview.upgrade() {
+                    let percent = fonts::ReadingFont::get().map_or(90.0, |font| font.width());
+                    chrome::set_reading_margins(&preview, (body.width() / 2 - 8).max(1), percent);
+                }
                 body.set_position(body.width() / 2);
-                glib::ControlFlow::Break
+glib::ControlFlow::Break
             });
         }
         let live = mode == Mode::Live;
@@ -1099,7 +1109,11 @@ impl DocumentWindow {
         let (file, format) = (self.file.clone(), self.format.clone());
         reader.mount_steps(steps, &move |target| assets::Image::resolve(&file, &format, target));
         self.outline.install(&text, Some(&buffer), headings);
-        self.anchors.replace(char_anchors(&text, anchors));
+        let marks = char_anchors(&text, anchors)
+            .into_iter()
+            .map(|(at, source)| (buffer.create_mark(None, &buffer.iter_at_offset(at), true), source))
+            .collect();
+        self.anchors.replace(marks);
         self.rendered_revision.set(Some(self.revision.get()));
         self.outline_revision.set(Some(self.revision.get()));
         self.graphics.replace(GraphicsPreview::new(
@@ -1276,13 +1290,22 @@ impl DocumentWindow {
         });
     }
 
+    /// Where each rendered block starts now: (reader offset, source offset).
+    fn anchors(&self) -> Vec<(i32, i32)> {
+        self.anchors
+            .borrow()
+            .iter()
+            .filter(|(mark, _)| !mark.is_deleted())
+            .filter_map(|(mark, source)| Some((mark.buffer()?.iter_at_mark(mark).offset(), *source)))
+            .collect()
+    }
+
     /// The source offset (in characters) of the first block below the
     /// middle of the reader, where Read mode inserts pictures.
     fn block_after_view(&self) -> Option<i32> {
         let rect = self.preview.visible_rect();
         let (middle, _) = self.preview.line_at_y(rect.y() + rect.height() / 2);
-        let anchors = self.anchors.borrow();
-        anchors.iter().find(|(at, _)| *at > middle.offset()).map(|(_, source)| *source)
+        self.anchors().into_iter().find(|(at, _)| *at > middle.offset()).map(|(_, source)| source)
     }
 
     pub(crate) fn source_text(&self) -> String {
@@ -1446,8 +1469,7 @@ impl DocumentWindow {
             if self.rendered_revision.get() != Some(self.revision.get()) {
                 self.render();
             }
-            let anchors = self.anchors.borrow();
-            let at = anchors.iter().take_while(|(_, source)| *source <= offset as i32).last().map_or(0, |(at, _)| *at);
+            let at = self.anchors().into_iter().take_while(|(_, source)| *source <= offset as i32).last().map_or(0, |(at, _)| at);
             if let Some(reader) = self.preview.downcast_ref::<decorations::ReaderView>() {
                 reader.jump(&self.preview.buffer().iter_at_offset(at), 0.06);
             }

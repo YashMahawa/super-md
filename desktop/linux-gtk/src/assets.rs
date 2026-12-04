@@ -412,7 +412,12 @@ fn escape_xml(text: &str) -> String {
 fn youtube_card(id: &str, title: &str, jpeg: Option<&[u8]>) -> String {
     use base64::Engine;
     let (width, height) = (640.0, 360.0);
-    let title: String = title.chars().take(90).collect();
+    // One line across the card: about 44 characters at this size.
+    let title: String = if title.chars().count() > 44 {
+        title.chars().take(43).collect::<String>().trim_end().to_owned() + "…"
+    } else {
+        title.to_owned()
+    };
     let title = escape_xml(if title.trim().is_empty() || title == "YouTube video" { "YouTube" } else { title.trim() });
     let picture = match jpeg {
         Some(bytes) => format!(

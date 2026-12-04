@@ -43,17 +43,22 @@ fn href_at(document: &DocumentWindow, view: &gtk::TextView, x: i32, y: i32) -> O
     if view == &document.preview {
         return crate::links::href_at(&iter);
     }
+    editor_href(document, &iter)
+}
+
+/// The link at `iter` in the editor (Live or Source), if any.
+pub(super) fn editor_href(document: &DocumentWindow, iter: &gtk::TextIter) -> Option<String> {
     // The editor: Live projects the note; Source shows it as it is. Parse
     // only over a link, as the colouring marks it.
     let offset = match document.mode.get() {
         Mode::Live => {
             let projection = document.projection.get()?;
-            if !projection.on_link(&iter) {
+            if !projection.on_link(iter) {
                 return None;
             }
             projection.to_source(iter.offset())
         }
-        Mode::Source | Mode::Split if document.live.is_link(&iter) => iter.offset(),
+        Mode::Source | Mode::Split if document.live.is_link(iter) => iter.offset(),
         _ => return None,
     };
     // Links sit on one line: parse that line, not the whole note, as the
@@ -167,7 +172,12 @@ fn plain(markdown: &str) -> String {
     let mut out = String::new();
     for block in smd_document::rich_presentation(markdown) {
         let line: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut words: Vec<&str> = line.split_whitespace().collect();
+        // A trailing `^block-id` is an anchor, not text.
+        if words.last().is_some_and(|word| word.len() > 1 && word.starts_with('^')) {
+            words.pop();
+        }
+        let line = words.join(" ");
         if line.is_empty() {
             continue;
         }
@@ -192,8 +202,8 @@ mod tests {
     #[test]
     fn excerpts_follow_the_heading_or_block_and_skip_syntax() {
         let note = "---\ntags: [a]\n---\n# Title\n\nFirst **bold** line.\n\n## Part two\n\nSecond part. ^key\n";
-        assert_eq!(excerpt(note, ""), "Title\nFirst bold line.\nPart two\nSecond part. ^key");
-        assert_eq!(excerpt(note, "part two"), "Second part. ^key");
+        assert_eq!(excerpt(note, ""), "Title\nFirst bold line.\nPart two\nSecond part.");
+        assert_eq!(excerpt(note, "part two"), "Second part.");
         assert_eq!(excerpt(note, "^key"), "Second part.");
         assert_eq!(excerpt(note, "Nowhere"), "");
         let long = format!("{}\n", "word ".repeat(200));
