@@ -315,6 +315,7 @@ class AgentSetupInstructionsTests(unittest.TestCase):
                         "super-md/references/visual-authoring.md",
                         "super-md/references/agent-connection.md",
                         "super-md/assets/study-visual-example.svg",
+                        "super-md/assets/study-visual-example.png",
                     ):
                         self.assertIn(required, names)
                     self.assertFalse(any("local-preferences.md" in name for name in names))
@@ -355,6 +356,7 @@ class AgentSetupInstructionsTests(unittest.TestCase):
                         "references/visual-authoring.md",
                         "references/agent-connection.md",
                         "assets/study-visual-example.svg",
+                        "assets/study-visual-example.png",
                     ):
                         self.assertTrue((expected_dir / rel).is_file(), f"Missing {rel} for {preset}")
 

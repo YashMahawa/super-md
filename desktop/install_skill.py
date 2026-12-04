@@ -9,6 +9,7 @@ REQUIRED_SKILL_FILES = (
     "references/visual-authoring.md",
     "references/agent-connection.md",
     "assets/study-visual-example.svg",
+    "assets/study-visual-example.png",
 )
 
 

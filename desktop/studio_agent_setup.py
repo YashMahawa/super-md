@@ -155,6 +155,7 @@ def agent_mcp_setup_config(
 _REQUIRED_SKILL_PACKAGE_FILES = (
     "SKILL.md", "references/study-notes.md", "references/visual-authoring.md",
     "references/agent-connection.md", "assets/study-visual-example.svg",
+    "assets/study-visual-example.png",
 )
 
 

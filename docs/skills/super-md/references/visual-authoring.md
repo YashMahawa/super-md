@@ -1,6 +1,6 @@
 # Diagram and interaction guide
 
-For visual notes, open the bundled `assets/study-visual-example.svg` with an image viewer (render to PNG first if needed). Reading this paragraph alone does not inspect the image. Use it as a style reference, never as subject evidence. A user-supplied newer reference takes precedence.
+For visual notes, open the bundled `assets/study-visual-example.png` (in the skill folder, beside `SKILL.md`) with your image viewer. It is the PNG rendering of `assets/study-visual-example.svg`, the editable source; image viewers generally cannot open SVG. Reading this paragraph alone does not inspect the image. Use it as a style reference, never as subject evidence. A user-supplied newer reference takes precedence.
 
 ## Choose the medium
 
