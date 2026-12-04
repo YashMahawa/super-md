@@ -117,7 +117,7 @@ class NativeUiFlowTest {
         compose.onNodeWithText("Language").assertExists()
         compose.onNodeWithText("Language").performClick()
         compose.onNodeWithText("System default").assertExists()
-        compose.onNodeWithText("Deutsch").assertExists()
+        compose.onNodeWithText("हिन्दी").assertExists()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntil(5_000) { editor<NativeSourceEditor>() != null }

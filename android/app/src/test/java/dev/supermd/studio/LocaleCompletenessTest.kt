@@ -51,7 +51,8 @@ class LocaleCompletenessTest {
         val english = read(File(res, "values/strings.xml"), translatableOnly = true)
         assertTrue(english.strings.size > 300)
         val problems = ArrayList<String>()
-        assertEquals(AppLanguage.languages.size - 1, localeFolders.size)
+        assertEquals(19, localeFolders.size)
+        assertEquals(20, AppLanguage.languages.size)
         localeFolders.forEach { folder ->
             val translated = read(File(folder, "strings.xml"), translatableOnly = false)
             val locale = folder.name.removePrefix("values-")
@@ -90,5 +91,10 @@ class LocaleCompletenessTest {
     @Test fun matchesSystemLocalesToSupportedTags() {
         assertEquals("de", AppLanguage.match(java.util.Locale.forLanguageTag("de-AT")))
         assertEquals("en", AppLanguage.match(java.util.Locale.forLanguageTag("en-GB")))
+        assertEquals("id", AppLanguage.match(java.util.Locale("in", "ID")))
+        assertEquals("zh-TW", AppLanguage.match(java.util.Locale.forLanguageTag("zh-Hant-HK")))
+        assertEquals("zh-CN", AppLanguage.match(java.util.Locale.forLanguageTag("zh-SG")))
+        assertEquals("pt-BR", AppLanguage.match(java.util.Locale.forLanguageTag("pt-PT")))
+        assertEquals("ar", AppLanguage.match(java.util.Locale.forLanguageTag("ar-EG")))
     }
 }

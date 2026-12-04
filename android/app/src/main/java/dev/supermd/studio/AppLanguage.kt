@@ -17,7 +17,25 @@ internal object AppLanguage {
     /** BCP 47 tag to the language's own name, in Settings order. */
     val languages: List<Pair<String, String>> = listOf(
         "en" to "English",
+        "ar" to "العربية",
+        "bn" to "বাংলা",
         "de" to "Deutsch",
+        "es" to "Español",
+        "fr" to "Français",
+        "hi" to "हिन्दी",
+        "id" to "Bahasa Indonesia",
+        "it" to "Italiano",
+        "ja" to "日本語",
+        "ko" to "한국어",
+        "nl" to "Nederlands",
+        "pl" to "Polski",
+        "pt-BR" to "Português (Brasil)",
+        "ru" to "Русский",
+        "tr" to "Türkçe",
+        "uk" to "Українська",
+        "vi" to "Tiếng Việt",
+        "zh-CN" to "简体中文",
+        "zh-TW" to "繁體中文",
     )
 
     private const val PREFS = "studio-language"

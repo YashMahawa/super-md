@@ -36,6 +36,8 @@ internal open class NativeSourceEditor(
         setHorizontallyScrolling(false)
         // High-quality breaking and hyphenation made a 200 KB note take over a
         // second to lay out; simple breaking reads the same for prose.
+        // Same value (0) as LineBreaker.BREAK_STRATEGY_SIMPLE, which needs API 29.
+        //noinspection WrongConstant
         breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         typeface = Typeface.MONOSPACE
