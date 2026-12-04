@@ -64,8 +64,10 @@
   background: mix(@smd_surface_high, @smd_text, .09);
 }
 
-.supermd-window button:active, .supermd-window button:checked,
-.supermd-window button.suggested-action {
+/* Pressing is a deeper hover, never the accent slab and on-accent ink
+   (white in light themes): that flashed on every click. */
+.supermd-window button:active { background: mix(@smd_surface_high, @smd_text, .14); }
+.supermd-window button:checked, .supermd-window button.suggested-action {
   color: @smd_on_accent;
   background: @smd_accent;
 }
@@ -89,6 +91,7 @@
 }
 .supermd-window button.header-action { background: transparent; }
 .supermd-window button.header-action:hover { background: @smd_surface_high; }
+.supermd-window button.header-action:active { background: mix(@smd_surface_high, @smd_text, .1); }
 .supermd-window button.header-action:checked { background: @smd_accent; }
 .window-header button image, button.icon-button image { -gtk-icon-size: 22px; }
 .supermd-window .window-header .labeled-action { padding: 0 13px; font-size: 16px; }

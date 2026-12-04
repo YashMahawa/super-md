@@ -1072,6 +1072,11 @@ impl DocumentWindow {
             self.format.clone(),
             size,
         ));
+        if self.mode.get() != Mode::Split {
+            if let Some(graphics) = self.graphics.borrow().as_ref() {
+                graphics.reveal_with_formulas();
+            }
+        }
         self.load_visible_graphics();
     }
 

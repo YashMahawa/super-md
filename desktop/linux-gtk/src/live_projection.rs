@@ -59,6 +59,8 @@ pub(super) struct Projection {
     styling: Rc<LiveEditor>,
     placements: RefCell<Vec<Placement>>,
     cached: RefCell<HashMap<LiveElement, Option<Visual>>>,
+    /// Paper the cache was drawn for: it survives mode switches, not themes.
+    cached_paper: Cell<Option<gdk::RGBA>>,
     rise_tags: RefCell<HashMap<i32, gtk::TextTag>>,
     display: gtk::TextTag,
     elements: RefCell<Elements>,
@@ -177,6 +179,7 @@ impl Projection {
             worker: RefCell::new(None),
             loading_media: Cell::new(false),
             palette_version: Cell::new(0),
+            cached_paper: Cell::new(None),
             defer_reveal: Cell::new(None),
             size: Cell::new(crate::fonts::DEFAULT_SIZE),
         });
@@ -295,9 +298,23 @@ impl Projection {
         if active {
             self.active.set(true);
             self.size.set(size);
+            let paper = Some(crate::appearance::Skin::role("surface"));
+            if self.cached_paper.replace(paper) != paper {
+                self.cached.borrow_mut().clear();
+            }
             self.reset_buffer(&view);
             view.set_buffer(Some(&self.buffer));
             self.styling.set_mode(true, true);
+            // Raw `$…$` source would show for the parse and formula round
+            // trip; keep the page blank (its themed paper) until the first
+            // projection lands, or briefly at most.
+            view.set_opacity(0.0);
+            let weak = view.downgrade();
+            glib::timeout_add_local_once(Duration::from_millis(400), move || {
+                if let Some(view) = weak.upgrade() {
+                    view.set_opacity(1.0);
+                }
+            });
             self.schedule();
         } else {
             self.sync_selection();
@@ -308,16 +325,17 @@ impl Projection {
                 timer.remove();
             }
             view.set_buffer(Some(&self.source));
+            view.set_opacity(1.0);
             self.clear();
         }
     }
 
     pub(super) fn appearance(self: &Rc<Self>, size: f64) {
         self.size.set(size);
+        self.cached.borrow_mut().clear();
         if self.active.get() {
             self.palette_version
                 .set(self.palette_version.get().wrapping_add(1));
-            self.cached.borrow_mut().clear();
             self.styling.colour();
             if let Some(view) = self.view.upgrade() {
                 self.reset_buffer(&view);
@@ -443,7 +461,6 @@ impl Projection {
     fn clear(&self) {
         self.delete_all_placements();
         self.buffer.set_text("");
-        self.cached.borrow_mut().clear();
         self.elements.borrow_mut().clear();
         self.parsed_version.set(None);
         self.palette_version
@@ -594,6 +611,9 @@ impl Projection {
             view.downcast_ref::<crate::decorations::ReaderView>()
                 .unwrap()
                 .keep_jump_visible();
+        }
+        if formulas.is_empty() && media.is_empty() {
+            view.set_opacity(1.0);
         }
         self.request(formulas);
         self.request_media(&view, media);

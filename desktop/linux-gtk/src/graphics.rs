@@ -80,6 +80,7 @@ pub struct GraphicsPreview {
     scheduled: Cell<bool>,
     remaining_bytes: Cell<u32>,
     font_scale: f64,
+    shown: Cell<bool>,
 }
 
 impl GraphicsPreview {
@@ -134,6 +135,7 @@ impl GraphicsPreview {
             scheduled: Cell::new(false),
             remaining_bytes: Cell::new(20 * 1024 * 1024),
             font_scale: font_size / crate::fonts::DEFAULT_SIZE,
+            shown: Cell::new(true),
         });
         let weak = Rc::downgrade(&preview);
         crate::formula_texture::on_density_change(move || {
@@ -144,6 +146,13 @@ impl GraphicsPreview {
             true
         });
         Some(preview)
+    }
+
+    /// Hold the first screen back (briefly) until its formulas arrive, for
+    /// a page being revealed; a re-render under the reader's eyes (Split
+    /// while typing) keeps showing as it fills in.
+    pub fn reveal_with_formulas(&self) {
+        self.shown.set(false);
     }
 
     fn stale(picture: &Picture) -> bool {
@@ -295,12 +304,26 @@ impl GraphicsPreview {
             }
             return;
         };
+        // The first screen waits (briefly) for its formulas rather than
+        // flashing their TeX source.
+        if !self.shown.replace(true) {
+            view.set_opacity(0.0);
+            let weak = view.downgrade();
+            glib::timeout_add_local_once(Duration::from_millis(400), move || {
+                if let Some(view) = weak.upgrade() {
+                    view.set_opacity(1.0);
+                }
+            });
+        }
         let weak = Rc::downgrade(self);
         let process = crate::formula_job::start(engine, &batch, move |result| {
             let Some(preview) = weak.upgrade() else {
                 return;
             };
             preview.process.take();
+            if let Some(view) = preview.view.upgrade() {
+                view.set_opacity(1.0);
+            }
             if let Some(images) = result {
                 if trace {
                     eprintln!("Received {} native formula images", images.len());
