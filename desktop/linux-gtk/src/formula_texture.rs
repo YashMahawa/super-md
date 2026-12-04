@@ -23,6 +23,11 @@ mod imp {
         /// box without making the line taller (a browser's leading does the
         /// same for KaTeX): the reported height excludes them.
         pub(super) bleed: Cell<(f64, f64)>,
+        /// Ink of the text around an inline formula (a coloured heading,
+        /// callout title or span), painted over its single-colour glyphs.
+        pub(super) tint: Cell<Option<gdk::RGBA>>,
+        /// The formula draws in one colour only, so it may take a tint.
+        pub(super) monochrome: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -80,7 +85,20 @@ mod imp {
                 snap.push_rounded_clip(&shape);
             }
             if let Some(vector) = self.vector.borrow().as_ref() {
+                let tint = self.tint.get();
+                if let Some(tint) = tint {
+                    // Keep coverage (alpha), replace the colour.
+                    let mut keep = [0.0f32; 16];
+                    keep[15] = 1.0;
+                    snap.push_color_matrix(
+                        &gtk::graphene::Matrix::from_float(keep),
+                        &gtk::graphene::Vec4::new(tint.red(), tint.green(), tint.blue(), 0.0),
+                    );
+                }
                 vector.snapshot(snapshot, width, height);
+                if tint.is_some() {
+                    snap.pop();
+                }
             } else if let Some(texture) = self.image.borrow().as_ref() {
                 super::draw_texture(snap, texture, width, height);
             }
@@ -136,6 +154,31 @@ impl FormulaTexture {
         let picture = Self::new(texture, 1.0);
         picture.imp().adaptive.set(true);
         picture
+    }
+
+    /// The same formula drawn in the ink of its surrounding text, sharing
+    /// the vector and its rasters. `None` when it already matches or uses
+    /// colours of its own (`\color`), which a tint would flatten.
+    pub(super) fn tinted(&self, ink: &gdk::RGBA, base: &gdk::RGBA) -> Option<Self> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let imp = self.imp();
+        let same = |a: &gdk::RGBA, b: &gdk::RGBA| {
+            [a.red() - b.red(), a.green() - b.green(), a.blue() - b.blue()].iter().all(|d| d.abs() < 0.01)
+        };
+        if !imp.monochrome.get() || same(ink, base) {
+            return None;
+        }
+        let vector = imp.vector.borrow().clone()?;
+        let copy = Self::vector(vector);
+        copy.imp().bleed.set(imp.bleed.get());
+        copy.imp().monochrome.set(true);
+        copy.imp().tint.set(Some(*ink));
+        Some(copy)
+    }
+
+    pub(super) fn set_monochrome(&self, monochrome: bool) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().monochrome.set(monochrome);
     }
 
     /// Let an inline formula overhang its line by `top`/`bottom` pixels.
@@ -202,6 +245,18 @@ impl FormulaTexture {
             self.invalidate_size();
         }
     }
+}
+
+/// The colour text has at `iter`: the highest-priority tag that sets one
+/// (Find's highlight and Live's maths-source colours aside), else `base`.
+pub(super) fn ink_at(iter: &gtk::TextIter, base: gdk::RGBA) -> gdk::RGBA {
+    iter.tags()
+        .iter()
+        .rev()
+        .filter(|tag| !tag.name().is_some_and(|name| name.starts_with("find-") || name.starts_with("live-math")))
+        .find(|tag| tag.is_foreground_set())
+        .and_then(|tag| tag.foreground_rgba())
+        .unwrap_or(base)
 }
 
 // Device pixels per logical pixel for vector graphics: the screen scale

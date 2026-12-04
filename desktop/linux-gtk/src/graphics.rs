@@ -576,10 +576,15 @@ impl GraphicsPreview {
             true,
         );
         self.remaining_bytes.set(budget);
+        let base = view.color();
         for (start, end, index, display, original) in placements {
             let Some(Some((texture, rise))) = textures.get(*index) else {
                 continue;
             };
+            // Inline maths takes the colour of the text around it.
+            let ink = crate::formula_texture::ink_at(&self.buffer.iter_at_mark(start), base);
+            let tinted = (!*display).then(|| texture.tinted(&ink, &base)).flatten();
+            let texture = tinted.as_ref().unwrap_or(texture);
             if let Some(position) = self.insert(start, end, texture, *display, *rise, true) {
                 if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
                     reader.retain_formula_source(position, original.clone());
@@ -725,6 +730,10 @@ pub(super) fn formula_paintables(
             let paintable = crate::formula_texture::FormulaTexture::vector(
                 crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height),
             );
+            // Only black ink: a formula with `\color` keeps its own colours.
+            static HEX: std::sync::LazyLock<regex::Regex> =
+                std::sync::LazyLock::new(|| regex::Regex::new(r"#[0-9a-fA-F]{6}\b").unwrap());
+            paintable.set_monochrome(HEX.find_iter(&image.svg).all(|found| found.as_str() == "#000000"));
             let rise = image.baseline.map_or(0, |baseline| {
                 let full = f64::from(paintable.intrinsic_height());
                 let descent = (1.0 - baseline / image.height).clamp(0.0, 1.0);

@@ -318,6 +318,7 @@ impl Projection {
             self.palette_version
                 .set(self.palette_version.get().wrapping_add(1));
             self.cached.borrow_mut().clear();
+            self.styling.colour();
             if let Some(view) = self.view.upgrade() {
                 self.reset_buffer(&view);
             }
@@ -834,9 +835,14 @@ impl Projection {
     }
 
     fn project(&self, source: &Range<i32>, element: &LiveElement, visual: &Visual) {
+        // Inline maths takes the colour of the text around it (a heading,
+        // a callout title, a coloured span).
+        let base = self.view.upgrade().map_or(gdk::RGBA::BLACK, |view| view.color());
+        let ink = crate::formula_texture::ink_at(&self.buffer.iter_at_offset(self.to_view(source.start)), base);
+        let tinted = (!element.display()).then(|| visual.glyph.tinted(&ink, &base)).flatten();
         self.replace_range(source, element, |start| {
             let position = start.offset();
-            self.buffer.insert_paintable(start, &visual.glyph);
+            self.buffer.insert_paintable(start, tinted.as_ref().unwrap_or(&visual.glyph));
             let left = self.buffer.iter_at_offset(position);
             if element.display() {
                 self.buffer.apply_tag(&self.display, &left, start);
