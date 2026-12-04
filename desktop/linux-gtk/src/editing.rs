@@ -445,6 +445,7 @@ fn open_menu(document: &Rc<DocumentWindow>, state: &Rc<Editing>, kind: MenuKind,
         .child(&scroll)
         .build();
     popover.add_css_class("caret-popover");
+    crate::glass::frost(&popover, 17.0, "surface-low");
     popover.set_parent(&document.editor);
     let (weak, target) = (Rc::downgrade(document), Rc::downgrade(state));
     list.connect_row_activated(move |_, row| {

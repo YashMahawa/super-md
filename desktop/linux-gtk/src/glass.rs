@@ -81,6 +81,7 @@ mod imp {
         pub(super) tried: Cell<u8>,
         pub(super) radius: Cell<f32>,
         pub(super) role: Cell<&'static str>,
+        pub(super) size: Cell<(i32, i32)>,
     }
 
     #[glib::object_subclass]
@@ -113,6 +114,15 @@ mod imp {
                 if native.css_name() == "tooltip" {
                     native.add_css_class("glass");
                 }
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            // A menu that grows or shrinks as it filters needs what is
+            // behind its new size.
+            if self.size.replace((width, height)) != (width, height) {
+                self.obj().invalidate();
             }
         }
 
@@ -149,6 +159,13 @@ impl Glass {
         glass.imp().role.set(role);
         child.set_parent(&glass);
         glass
+    }
+
+    /// Capture what is behind again on the next frame.
+    fn invalidate(&self) {
+        self.imp().backdrop.take();
+        self.imp().tried.set(0);
+        self.queue_draw();
     }
 
     /// The window under this widget, blurred, as a texture of its size;
@@ -202,6 +219,13 @@ pub(super) fn frost(popover: &impl IsA<gtk::Popover>, radius: f32, role: &'stati
     popover.set_child(None::<&gtk::Widget>);
     let glass = Glass::new(&child, radius, role);
     popover.set_child(Some(&glass));
+    // A popover that follows the caret moves over a different background.
+    let weak = glass.downgrade();
+    popover.connect_notify_local(Some("pointing-to"), move |_, _| {
+        if let Some(glass) = weak.upgrade() {
+            glass.invalidate();
+        }
+    });
     popover.add_css_class("glass");
 }
 

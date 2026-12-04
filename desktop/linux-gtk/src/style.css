@@ -1134,6 +1134,7 @@ list.caret-menu > row:selected { background: @smd_primary_container; color: @smd
 glass { padding: 8px; }
 popover.tab-menu glass { padding: 6px; }
 popover.name-prompt glass { padding: 16px; }
+popover.caret-popover glass { padding: 6px; }
 
 /* Frosted tooltips: the tooltip node keeps its border and shadow, the glass
  * inside draws the blurred window and the tint. */
