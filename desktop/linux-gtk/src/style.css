@@ -1001,21 +1001,23 @@ popover.menu arrow { background: transparent; border: none; }
 .settings-card > .switch-row:first-child { border-top-left-radius: 24px; border-top-right-radius: 24px; }
 .settings-card > .switch-row:last-child { border-bottom-left-radius: 24px; border-bottom-right-radius: 24px; }
 .settings-card > .switch-row:hover { background: alpha(@smd_text, .09); }
-.settings-card button.choice-field, .settings-card button.font-field { background: alpha(@smd_background, .55); box-shadow: none; }
-.settings-card button.choice-field:hover, .settings-card button.font-field:hover { background: alpha(@smd_background, .35); }
+/* Controls inside a card sit a subtle step from its surface, towards the
+ * text colour (darker on light themes, lighter on dark), never a paler slab. */
+.settings-card button.choice-field, .settings-card button.font-field { background: alpha(@smd_text, .05); box-shadow: none; }
+.settings-card button.choice-field:hover, .settings-card button.font-field:hover { background: alpha(@smd_text, .09); }
 /* Connected button group: tinted segments, inner corners small, the chosen
  * one a filled full pill. */
 .settings-heading + .settings-note { margin: 0 20px; }
 .supermd-window .settings-card .settings-modes button, .supermd-window .settings-card .settings-modes button:not(:checked) {
   min-height: 44px;
   border-radius: 10px;
-  background: alpha(@smd_background, .55);
+  background: alpha(@smd_text, .05);
   color: @smd_text;
   transition: border-radius 260ms cubic-bezier(.34, 1.36, .64, 1), background-color 160ms ease-out;
 }
 .supermd-window .settings-card .settings-modes button:first-child { border-top-left-radius: 22px; border-bottom-left-radius: 22px; }
 .supermd-window .settings-card .settings-modes button:last-child { border-top-right-radius: 22px; border-bottom-right-radius: 22px; }
-.supermd-window .settings-card .settings-modes button:hover:not(:checked) { background: alpha(@smd_background, .3); }
+.supermd-window .settings-card .settings-modes button:hover:not(:checked) { background: alpha(@smd_text, .09); }
 .supermd-window .settings-card .settings-modes button:checked { border-radius: 22px; background: @smd_accent; color: @smd_on_accent; font-weight: 650; }
 .settings-column .settings-heading:first-child { margin-top: 6px; }
 .settings-card > .appearance-row > label:not(.settings-note), .settings-card > .switch-row > box > label:not(.settings-note) { font-weight: 500; }
@@ -1031,7 +1033,8 @@ popover.menu arrow { background: transparent; border: none; }
   -gtk-icon-source: none;
 }
 .supermd-window checkbutton radio:checked { border-color: @smd_accent; box-shadow: inset 0 0 0 3px @smd_surface, inset 0 0 0 10px @smd_accent; }
-.settings-card button.settings-tonal { background: alpha(@smd_background, .55); box-shadow: none; }
+.settings-card button.settings-tonal { background: alpha(@smd_text, .07); box-shadow: none; }
+.settings-card button.settings-tonal:hover { background: alpha(@smd_text, .11); }
 
 /* Sidebar: Folder and Contents, M3 Expressive navigation-drawer rows. The
  * open note and the section in view wear the secondary-container pill. */
