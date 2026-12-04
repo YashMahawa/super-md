@@ -30,6 +30,8 @@ pub(super) struct LiveEditor {
     link: gtk::TextTag,
     reveal: gtk::TextTag,
     blank: gtk::TextTag,
+    /// Callout title colours by callout kind, as Read draws them.
+    title_kinds: RefCell<std::collections::HashMap<String, gtk::TextTag>>,
     /// Hanging list indents by (depth, visible marker width in pixels).
     lists: RefCell<std::collections::HashMap<(u8, i32), gtk::TextTag>>,
 }
@@ -70,6 +72,7 @@ impl LiveEditor {
             // An empty line's newline sets its height: a short one gives the
             // reader's paragraph margin instead of a whole blank line.
             blank: gtk::TextTag::builder().scale(0.45).build(),
+            title_kinds: RefCell::new(std::collections::HashMap::new()),
             lists: RefCell::new(std::collections::HashMap::new()),
         });
         for tag in editor
@@ -87,6 +90,26 @@ impl LiveEditor {
                     editor.reveal_line(*cursor);
                 }
             }
+        });
+        // GTK scrolls only until the caret's own box shows; on a heading
+        // the caret sits in a hidden marker, so Ctrl+Home or arrowing up
+        // left the large heading cut off at the top. Show its whole line.
+        let weak = Rc::downgrade(&editor);
+        view.connect_move_cursor(move |view, _, _, _| {
+            let Some(editor) = weak.upgrade().filter(|editor| editor.live.get()) else { return };
+            let view = view.downgrade();
+            glib::idle_add_local_once(move || {
+                let Some(view) = view.upgrade() else { return };
+                let Some(adjustment) = view.vadjustment() else { return };
+                let cursor = editor.buffer.iter_at_mark(&editor.buffer.get_insert());
+                let (top, height) = view.line_yrange(&cursor);
+                let visible = view.visible_rect();
+                if cursor.line() == 0 {
+                    adjustment.set_value(adjustment.lower());
+                } else if top < visible.y() && height < visible.height() {
+                    adjustment.set_value(f64::from(top));
+                }
+            });
         });
         let weak = Rc::downgrade(&editor);
         editor.buffer.connect_changed(move |_| {
@@ -144,7 +167,7 @@ impl LiveEditor {
             {
                 clear_tag(&self.buffer, tag, &start, &end);
             }
-            for tag in self.lists.borrow().values() {
+            for tag in self.lists.borrow().values().chain(self.title_kinds.borrow().values()) {
                 clear_tag(&self.buffer, tag, &start, &end);
             }
         }
@@ -182,6 +205,9 @@ impl LiveEditor {
             tag.set_foreground_rgba((!live).then_some(&heading));
         }
         self.callout_title.set_foreground_rgba(Some(&accent));
+        for (kind, tag) in self.title_kinds.borrow().iter() {
+            tag.set_foreground_rgba(Some(&decorations::callout_color(kind)));
+        }
         self.marker.set_foreground_rgba(Some(&quiet));
         self.code.set_foreground_rgba((!live).then_some(&code));
         self.math.set_foreground_rgba(Some(&formula));
@@ -293,6 +319,7 @@ impl LiveEditor {
         if self.live.get() {
             self.sync_lists(&text, &spans, &offset_at);
         }
+        self.sync_title_kinds(&spans, &bands, &offset_at);
         if self.live.get() {
             if let Some(view) = self.view.upgrade().and_downcast::<ReaderView>() {
                 let decorations = bands
@@ -358,6 +385,38 @@ impl LiveEditor {
         }
         for (key, tag) in lists.iter() {
             let mut ranges = wanted.remove(key).unwrap_or_default();
+            ranges.sort_unstable_by_key(|range| range.start);
+            self.update_tag(tag, &ranges);
+        }
+    }
+
+    /// Live colours each callout title by its kind (example purple, warning
+    /// orange…) as Read does; Source keeps the single syntax colour.
+    fn sync_title_kinds(&self, spans: &[smd_document::LiveSpan], bands: &[LiveDecoration], offset_at: &dyn Fn(usize) -> i32) {
+        let mut wanted: std::collections::HashMap<String, Vec<Range<i32>>> = std::collections::HashMap::new();
+        if self.live.get() {
+            for span in spans.iter().filter(|span| span.style == LiveStyle::CalloutTitle) {
+                let kind = bands.iter().find_map(|band| match band {
+                    LiveDecoration::Callout(range, kind) if range.start <= span.bytes.start && span.bytes.start < range.end.max(range.start + 1) => Some(kind),
+                    _ => None,
+                });
+                if let Some(kind) = kind {
+                    wanted.entry(kind.clone()).or_default().push(offset_at(span.bytes.start)..offset_at(span.bytes.end));
+                }
+            }
+        }
+        let mut kinds = self.title_kinds.borrow_mut();
+        for kind in wanted.keys() {
+            kinds.entry(kind.clone()).or_insert_with(|| {
+                let tag = gtk::TextTag::builder()
+                    .foreground_rgba(&decorations::callout_color(kind))
+                    .build();
+                self.buffer.tag_table().add(&tag);
+                tag
+            });
+        }
+        for (kind, tag) in kinds.iter() {
+            let mut ranges = wanted.remove(kind).unwrap_or_default();
             ranges.sort_unstable_by_key(|range| range.start);
             self.update_tag(tag, &ranges);
         }
