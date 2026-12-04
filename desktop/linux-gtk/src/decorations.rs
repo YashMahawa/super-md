@@ -579,7 +579,7 @@ fn run_button(source: &str, area: gtk::Box, folder: Option<std::path::PathBuf>) 
         .css_classes(["code-copy", "code-run"])
         .build();
     run.set_cursor_from_name(Some("pointer"));
-    run.set_tooltip_text(Some(tr("Run this Python cell locally")));
+    crate::glass::tip(&run, tr("Run this Python cell locally"));
     let source = source.to_owned();
     let running: Rc<RefCell<Option<crate::python_cell::Running>>> = Rc::default();
     run.connect_clicked(move |button| {

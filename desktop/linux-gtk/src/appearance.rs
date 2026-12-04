@@ -2,6 +2,7 @@ use gtk::{gdk, gio, glib, prelude::*};
 use crate::i18n::{n_, tr};
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     cell::{OnceCell, RefCell},
     fmt::Write,
     hash::{DefaultHasher, Hash, Hasher},
@@ -12,6 +13,8 @@ use std::{
 
 thread_local! {
     static SKIN: OnceCell<Rc<Skin>> = const { OnceCell::new() };
+    /// The window whose Settings changed the theme, for the crossfade.
+    static FADE_ROOT: RefCell<Option<glib::WeakRef<gtk::Overlay>>> = const { RefCell::new(None) };
     /// A window is in study fullscreen, which may use its own theme.
     static FULLSCREEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -37,7 +40,14 @@ const LIMIT: usize = 2 * 1024 * 1024;
 const SCHEMES: [&str; 3] = ["dark", "light", "black"];
 /// Qt's theme choices, in its order; "system" follows the desktop.
 const CHOICES: [(&str, &str); 4] = [("system", n_("System")), ("light", n_("Light")), ("dark", n_("Dark")), ("black", n_("Pure black"))];
-const ACCENTS: [(&str, &str); 5] = [("system", n_("System accent")), ("blue", n_("Blue")), ("violet", n_("Violet")), ("rose", n_("Rose")), ("amber", n_("Amber"))];
+const ACCENTS: [(&str, &str); 6] = [
+    ("system", n_("System accent")),
+    ("blue", n_("Blue")),
+    ("violet", n_("Violet")),
+    ("rose", n_("Rose")),
+    ("amber", n_("Amber")),
+    ("custom", n_("Custom")),
+];
 
 /// Qt's fixed theme colours (`ui/theme.py` ACCENTS through Material
 /// TonalSpot), generated once with the Qt code: (accent-scheme, role, colour).
@@ -198,7 +208,7 @@ impl Skin {
                 .find(|entry| entry.1 == role)
                 .map_or(("#808080", "#808080"), |entry| (entry.2, entry.3));
             let color = Self::color(Self::variant(value, scheme), scheme, Self::accent(value), role, dark, light);
-            let mut rgba = gdk::RGBA::parse(color).unwrap_or(gdk::RGBA::new(0.5, 0.5, 0.5, 1.0));
+            let mut rgba = gdk::RGBA::parse(color.as_ref()).unwrap_or(gdk::RGBA::new(0.5, 0.5, 0.5, 1.0));
             if matches!(role, "surface" | "surface-low" | "surface-high" | "primary" | "primary-container") {
                 // See `apply`: keep fills off GTK's opaque region so the
                 // compositor still blurs behind them.
@@ -222,7 +232,7 @@ impl Skin {
                 "#f2c492",
                 "#79522d",
             );
-            (scheme == "light", gdk::RGBA::parse(accent).unwrap())
+            (scheme == "light", gdk::RGBA::parse(accent.as_ref()).unwrap())
         })
     }
 
@@ -344,10 +354,19 @@ impl Skin {
         role: &str,
         dark: &'a str,
         light: &'a str,
-    ) -> &'a str {
+    ) -> Cow<'a, str> {
         if scheme == "black" {
             if let Some(color) = black_role(role) {
-                return color;
+                return Cow::Borrowed(color);
+            }
+        }
+        // A custom theme's own colours win over a seed.
+        if let Some(color) = variant["colors"][role].as_str().filter(|ink| is_hex(ink)) {
+            return Cow::Borrowed(color);
+        }
+        if let Some(seed) = crate::seed::seed_of(accent) {
+            if let Some(color) = crate::seed::role(seed, scheme != "light", role) {
+                return Cow::Owned(color);
             }
         }
         let fixed = || {
@@ -357,13 +376,14 @@ impl Skin {
                 .find(|(name, known, _)| *name == key && *known == role)
                 .map(|(_, _, color)| *color)
         };
-        variant["colors"][role]
-            .as_str()
-            .filter(|ink| is_hex(ink))
-            // A custom theme wins; otherwise Qt's fixed theme colour.
-            .or_else(|| (accent != "system").then(fixed).flatten())
-            .or_else(|| system_color(scheme, role))
-            .unwrap_or(if scheme == "light" { light } else { dark })
+        // Qt's fixed theme colour, else the desktop's.
+        Cow::Borrowed(
+            (accent != "system")
+                .then(fixed)
+                .flatten()
+                .or_else(|| system_color(scheme, role))
+                .unwrap_or(if scheme == "light" { light } else { dark }),
+        )
     }
 
     fn apply(&self) {
@@ -375,7 +395,8 @@ impl Skin {
         let mut ink = std::collections::HashMap::new();
         for &(token, role, dark, light) in ROLES {
             let color = Self::color(variant, scheme, Self::accent(&value), role, dark, light);
-            ink.insert(token, color);
+            let color = color.into_owned();
+            ink.insert(token, color.clone());
             if matches!(token, "smd_background" | "smd_surface" | "smd_surface_high" | "smd_accent" | "smd_primary_container") {
                 // A hair under opaque: GTK 4 then reports no opaque region to
                 // the compositor, so Hyprland blurs the wallpaper behind the
@@ -385,7 +406,7 @@ impl Skin {
                 writeln!(css, "@define-color {token} {color};").unwrap();
             }
         }
-        writeln!(css, "@define-color smd_selection {};", selection(ink["smd_background"], ink["smd_accent"], ink["smd_text"])).unwrap();
+        writeln!(css, "@define-color smd_selection {};", selection(&ink["smd_background"], &ink["smd_accent"], &ink["smd_text"])).unwrap();
         for (area, selector) in [
             ("reader", ".supermd-window"),
             ("sidebar", ".workspace-drawer"),
@@ -404,9 +425,13 @@ impl Skin {
             }
         }
         self.provider.load_from_data(&css);
+        crate::glass::refresh();
     }
 
     fn update(&self, key: &str, next: Value, notify: &dyn Fn(&str)) {
+        if matches!(key, "scheme" | "fullscreen" | "accent" | "theme") && self.value.borrow()[key] != next {
+            crossfade();
+        }
         self.value.borrow_mut()[key] = next;
         self.apply();
         if let Some(fonts) = crate::fonts::ReadingFont::get() {
@@ -486,17 +511,83 @@ impl Skin {
         accent_row.append(&gtk::Label::builder().label(tr("Theme color")).xalign(0.0).build());
         let accent = crate::choice::ChoiceField::from_strings(&ACCENTS.map(|(_, label)| tr(label)));
         accent.widget().update_property(&[gtk::accessible::Property::Description(tr("Theme color"))]);
+        FADE_ROOT.with(|cell| cell.replace(Some(root.downgrade())));
         let chosen = Self::accent(&skin.value.borrow()).to_owned();
-        accent.set_selected(ACCENTS.iter().position(|(id, _)| *id == chosen).unwrap_or(0) as u32);
+        let custom_index = ACCENTS.len() as u32 - 1;
+        let seeded = crate::seed::seed_of(&chosen);
+        accent.set_selected(match seeded {
+            Some(_) => custom_index,
+            None => ACCENTS.iter().position(|(id, _)| *id == chosen).unwrap_or(0) as u32,
+        });
         accent.widget().set_sensitive(skin.value.borrow()["theme"]["variants"].is_null());
+        // The custom colour picker, under the field while Custom is chosen.
+        let custom_picker = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideDown)
+            .transition_duration(260)
+            .build();
+        let build_picker = {
+            let reference = skin.clone();
+            let report = notify.clone();
+            let field = accent.clone();
+            move |seed: crate::seed::Rgb| -> gtk::Widget {
+                let apply_to = reference.clone();
+                let apply_report = report.clone();
+                let reset_to = reference.clone();
+                let reset_report = report.clone();
+                let reset_field = field.clone();
+                crate::seed_picker::picker(
+                    seed,
+                    Rc::new(move |rgb| apply_to.update("accent", json!(crate::seed::hex(rgb)), apply_report.as_ref())),
+                    Rc::new(move || {
+                        reset_to.update("accent", json!("system"), reset_report.as_ref());
+                        reset_field.set_selected(0);
+                    }),
+                )
+                .upcast()
+            }
+        };
+        let build_picker = Rc::new(build_picker);
+        if let Some(seed) = seeded {
+            custom_picker.set_child(Some(&build_picker(seed)));
+            custom_picker.set_reveal_child(true);
+        }
         let reference = skin.clone();
         let report = notify.clone();
+        let reveal = custom_picker.downgrade();
+        let rebuild = build_picker.clone();
         accent.connect_selected_notify(move |field| {
-            if let Some((id, _)) = ACCENTS.get(field.selected() as usize) {
-                reference.update("accent", json!(id), report.as_ref());
+            let Some((id, _)) = ACCENTS.get(field.selected() as usize) else { return };
+            let current = Self::accent(&reference.value.borrow()).to_owned();
+            let next = if *id == "custom" {
+                match crate::seed::seed_of(&current) {
+                    Some(_) => current.clone(),
+                    None => {
+                        let primary = Self::role("primary");
+                        let rgb = [primary.red(), primary.green(), primary.blue()]
+                            .map(|c| (c * 255.0).round() as u32);
+                        crate::seed::hex(crate::seed::near((rgb[0] << 16) | (rgb[1] << 8) | rgb[2]))
+                    }
+                }
+            } else {
+                (*id).to_owned()
+            };
+            if next != current {
+                reference.update("accent", json!(next), report.as_ref());
+            }
+            if let Some(revealer) = reveal.upgrade() {
+                match crate::seed::seed_of(&next) {
+                    Some(seed) => {
+                        if revealer.child().is_none() || next != current {
+                            revealer.set_child(Some(&rebuild(seed)));
+                        }
+                        revealer.set_reveal_child(true);
+                    }
+                    None => revealer.set_reveal_child(false),
+                }
             }
         });
         accent_row.append(accent.widget());
+        accent_row.append(&custom_picker);
         accent_row.append(&crate::settings::note(tr(
             "System uses your desktop accent when available; otherwise app blue. Choose a color independently of light or dark mode.",
         )));
@@ -917,4 +1008,40 @@ fn selection(paper: &str, accent: &str, text: &str) -> String {
         .find(|band| crate::svg_theme::contrast(text, *band) >= 4.5)
         .unwrap_or(paper);
     format!("#{:02x}{:02x}{:02x}", band[0].round() as u8, band[1].round() as u8, band[2].round() as u8)
+}
+
+/// Fade the window from its look before a theme change to the new one, so
+/// colours never jump or flash.
+fn crossfade() {
+    let Some(root) = FADE_ROOT.with(|cell| cell.borrow().as_ref().and_then(glib::WeakRef::upgrade)) else {
+        return;
+    };
+    if !crate::motion::enabled(root.upcast_ref()) || !root.is_mapped() || root.width() < 1 {
+        return;
+    }
+    let image = gtk::WidgetPaintable::new(Some(&root)).current_image();
+    let picture = gtk::Picture::for_paintable(&image);
+    picture.set_can_target(false);
+    picture.set_can_focus(false);
+    picture.set_content_fit(gtk::ContentFit::Fill);
+    picture.add_css_class("theme-crossfade");
+    root.add_overlay(&picture);
+    let start = std::cell::Cell::new(None::<i64>);
+    let host = root.downgrade();
+    picture.add_tick_callback(move |picture, clock| {
+        let now = clock.frame_time();
+        let began = *start.get().get_or_insert(now);
+        start.set(Some(began));
+        let t = ((now - began) as f64 / 360_000.0).clamp(0.0, 1.0);
+        // Material's emphasized decelerate, roughly.
+        let eased = 1.0 - (1.0 - t).powi(3);
+        picture.set_opacity(1.0 - eased);
+        if t >= 1.0 {
+            if let Some(root) = host.upgrade() {
+                root.remove_overlay(picture);
+            }
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
 }

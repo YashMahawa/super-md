@@ -181,7 +181,7 @@ pub(super) fn present(
     amount.update_property(&[gtk::accessible::Property::Label(tr("Diagram zoom"))]);
     let fit = gtk::Button::with_label(tr("Fit"));
     fit.add_css_class("pill");
-    fit.set_tooltip_text(Some(tr("Fit to window (Ctrl+0 or double-click)")));
+    crate::glass::tip(&fit, tr("Fit to window (Ctrl+0 or double-click)"));
     let controls = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     controls.add_css_class("viewer-bar");
     controls.add_css_class("viewer-footer");

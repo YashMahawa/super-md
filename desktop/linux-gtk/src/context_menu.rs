@@ -159,6 +159,7 @@ fn popup(view: &gtk::TextView, target: &Target, x: f64, y: f64) {
     popover.set_has_arrow(false);
     popover.set_halign(gtk::Align::Start);
     popover.set_parent(view);
+    crate::glass::frost(&popover, 19.0, "surface-low");
     popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
     popover.connect_closed(|popover| {
         let popover = popover.clone();

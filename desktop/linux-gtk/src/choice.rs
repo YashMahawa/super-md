@@ -176,6 +176,7 @@ impl ChoiceField {
             list.append(&item);
         }
         popover.set_child(Some(&scroller(&list, self.0.choices.len())));
+        crate::glass::frost(&popover, 23.0, "surface-low");
         let width = self.1.width().clamp(180, 440);
         popover.set_size_request(width, -1);
         popover.connect_closed(|popover| {
@@ -319,6 +320,7 @@ impl FontField {
         layout.append(&query);
         layout.append(&scroll);
         popover.set_child(Some(&layout));
+        crate::glass::frost(&popover, 23.0, "surface-low");
         popover.set_size_request(self.1.width().clamp(260, 440), -1);
         popover.connect_closed(|popover| {
             let popover = popover.clone();

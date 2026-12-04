@@ -555,11 +555,9 @@ impl Window {
             .xalign(0.5)
             .build();
         let place = file.path().map_or_else(|| title.clone(), |path| path.display().to_string());
-        let select = gtk::Button::builder()
-            .child(&label)
-            .tooltip_text(&place)
-            .build();
+        let select = gtk::Button::builder().child(&label).build();
         select.add_css_class("tab-select");
+        crate::glass::hover_tip(&select, &place);
         let close = chrome::action_button("smd-close-symbolic", &trf!("Close {title}", title = title));
         close.add_css_class("tab-close");
         let button = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -770,6 +768,7 @@ impl Window {
             let button = gtk::Button::with_label(tr("Move to new window"));
             button.add_css_class("pill");
             popover.set_child(Some(&button));
+            crate::glass::frost(&popover, 18.0, "surface-low");
             popover.connect_closed(|popover| popover.unparent());
             let menu = popover.downgrade();
             let target = target.clone();

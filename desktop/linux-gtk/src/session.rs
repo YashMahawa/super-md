@@ -97,7 +97,7 @@ pub(super) fn writing_controls(root: &gtk::Overlay) -> gtk::Box {
         content.set_halign(gtk::Align::Center);
     }
     location.add_css_class("settings-tonal");
-    location.set_tooltip_text(Some(&location_label()));
+    crate::glass::tip(&location, &location_label());
     let parent = root.clone();
     location.connect_clicked(move |button| {
         let dialog = gtk::FileDialog::builder()
@@ -113,7 +113,7 @@ pub(super) fn writing_controls(root: &gtk::Overlay) -> gtk::Box {
                 file.set_string("Session", "NewNoteLocation", &path.to_string_lossy());
             });
             let text = location_label();
-            button.set_tooltip_text(Some(&text));
+            crate::glass::tip(&button, &text);
             if let Some(label) = button
                 .child()
                 .and_then(|content| content.last_child())

@@ -149,10 +149,10 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
             glib::markup_escape_text(&name.to_string_lossy()),
             glib::markup_escape_text(&folder)
         ));
-        button.set_tooltip_text(Some(&file.parse_name()));
+        crate::glass::tip(&button, &file.parse_name());
         let pin = row.last_child().and_downcast::<gtk::Button>().unwrap();
         let action = if data.1 { tr("Unpin note") } else { tr("Pin note") };
-        pin.set_tooltip_text(Some(action));
+        crate::glass::tip(&pin, action);
         pin.update_property(&[gtk::accessible::Property::Label(action)]);
         if data.1 {
             pin.add_css_class("pinned");

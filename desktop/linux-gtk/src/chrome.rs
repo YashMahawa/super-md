@@ -36,7 +36,7 @@ pub(super) fn load_icons(display: &gdk::Display) {
 
 pub(super) fn action_button(icon: &str, label: &str) -> gtk::Button {
     let button = gtk::Button::from_icon_name(icon);
-    button.set_tooltip_text(Some(label));
+    crate::glass::tip(&button, label);
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     button
 }
@@ -60,7 +60,7 @@ fn update_maximize(button: &gtk::Button, window: &gtk::Window) {
         ("smd-maximize-symbolic", tr("Maximize"))
     };
     button.set_icon_name(icon);
-    button.set_tooltip_text(Some(label));
+    crate::glass::tip(button, label);
     button.update_property(&[gtk::accessible::Property::Label(label)]);
 }
 
@@ -247,9 +247,6 @@ pub(super) fn dialog(
 ) -> Close {
     let stage = gtk::Overlay::new();
     stage.add_css_class("modal-layer");
-    let shade = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    shade.add_css_class("modal-scrim");
-    stage.set_child(Some(&shade));
     let panel = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .accessible_role(gtk::AccessibleRole::Dialog)
@@ -258,6 +255,19 @@ pub(super) fn dialog(
     panel.add_css_class("modal-panel");
     let full = matches!(size, DialogSize::Bare);
     let bare = matches!(size, DialogSize::Bare | DialogSize::Sheet(..));
+    // The scrim: the page blurred and darkened once on opening, with the
+    // panel's own frosted surface drawn under the panel.
+    let page = root.child().filter(|_| !full);
+    let shade: gtk::Widget = match &page {
+        Some(page) => {
+            panel.add_css_class("frosted");
+            let radius = if matches!(size, DialogSize::Sheet(..)) { 32.0 } else { 27.0 };
+            crate::glass::Backdrop::new(page, &panel, radius).upcast()
+        }
+        None => gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(),
+    };
+    shade.add_css_class("modal-scrim");
+    stage.set_child(Some(&shade));
     if full {
         panel.add_css_class("full-viewer");
     } else {
@@ -306,7 +316,6 @@ pub(super) fn dialog(
         root.remove_overlay(&stage);
         if let Some(body) = root.child() {
             body.set_sensitive(true);
-            body.remove_css_class("modal-background");
         }
         if let Some(focus) = prior_focus.as_ref().and_then(glib::WeakRef::upgrade) {
             focus.grab_focus();
@@ -342,9 +351,6 @@ pub(super) fn dialog(
     stage.add_controller(key);
     if let Some(body) = root.child() {
         body.set_sensitive(false);
-        if !full {
-            body.add_css_class("modal-background");
-        }
     }
     root.add_overlay(&stage);
     if !bare {
@@ -522,6 +528,7 @@ pub(super) fn action_menu(anchor: &gtk::Button, items: &[(&str, &str, &str, &str
         list.append(&button);
     }
     popover.set_child(Some(&list));
+    crate::glass::frost(&popover, 23.0, "surface-low");
     popover.connect_closed(|popover| {
         let popover = popover.clone();
         glib::idle_add_local_once(move || popover.unparent());

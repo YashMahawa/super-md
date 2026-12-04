@@ -257,7 +257,6 @@ text selection, label selection, .document-read text selection, .document-source
 .supermd-window paned > separator { background: @smd_line; }
 
 .modal-scrim { background: rgba(9, 6, 4, 0.58); }
-.modal-background { filter: blur(7px); }
 .modal-panel {
   background: alpha(@smd_surface, .95);
   border: 1px solid @smd_line;
@@ -1129,3 +1128,48 @@ list.caret-menu > row:selected { background: @smd_primary_container; color: @smd
 .caret-menu-row { font-size: 15px; font-weight: 500; }
 .caret-menu-detail, .caret-menu-empty { color: @smd_secondary; font-size: 13px; }
 .caret-menu-empty { padding: 10px 12px; }
+
+/* Frosted menus (glass.rs draws the blurred window and the tint). */
+.supermd-window popover.glass > contents, popover.glass > contents { background: transparent; padding: 0; }
+glass { padding: 8px; }
+popover.tab-menu glass { padding: 6px; }
+popover.name-prompt glass { padding: 16px; }
+
+/* Frosted tooltips: the tooltip node keeps its border and shadow, the glass
+ * inside draws the blurred window and the tint. */
+tooltip.glass { padding: 0; background: transparent; border-radius: 10px; border: 1px solid alpha(@smd_line, .85); box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
+tooltip.glass glass { padding: 5px 11px; }
+tooltip.glass label { font-size: 14px; color: @smd_text; }
+/* Frosted dialogs: the scrim (glass.rs Backdrop) draws the blurred page and
+ * the panel's tinted surface, so the panel itself is clear. */
+backdrop.modal-scrim { background: transparent; }
+.modal-panel.frosted, .modal-panel.sheet.frosted { background: transparent; }
+/* Custom theme colour picker (seed_picker.rs), as Android's SeedColorPicker. */
+.seed-picker { margin-top: 8px; }
+.seed-picker .seed-label { font-size: 15px; font-weight: 600; }
+.seed-picker .seed-value { color: @smd_secondary; font-size: 14px; }
+.seed-picker gradient-slider:focus-visible { outline: none; }
+.seed-picker flowbox, .seed-picker flowboxchild { background: transparent; padding: 0; }
+.supermd-window button.seed-swatch {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  margin: 4px;
+  border-radius: 100px;
+  border: none;
+  box-shadow: inset 0 0 0 0 alpha(@smd_surface, 0), 0 0 0 0 alpha(@smd_text, 0);
+  transition: box-shadow 360ms cubic-bezier(.34, 1.56, .64, 1);
+}
+.supermd-window button.seed-swatch image { opacity: 0; -gtk-icon-size: 20px; transition: opacity 160ms ease-out; }
+.supermd-window button.seed-swatch:hover { box-shadow: inset 0 0 0 0 alpha(@smd_surface, 0), 0 0 0 2px alpha(@smd_text, .3); }
+.supermd-window button.seed-swatch.chosen { box-shadow: inset 0 0 0 4px @smd_surface, 0 0 0 2px @smd_text; }
+.supermd-window button.seed-swatch.chosen image { opacity: 1; }
+.supermd-window button.seed-swatch:focus-visible { outline: 2px solid @smd_accent; outline-offset: 3px; }
+.supermd-window entry.seed-hex { min-height: 44px; border-radius: 14px; padding: 0 12px; font-family: monospace; font-size: 15px; background: alpha(@smd_text, .06); color: @smd_text; border: none; box-shadow: none; }
+.supermd-window entry.seed-hex:focus-within { box-shadow: inset 0 0 0 2px @smd_accent; }
+.supermd-window entry.seed-hex.error { box-shadow: inset 0 0 0 2px #e5534b; }
+.seed-picker .seed-error { color: #e5534b; }
+.supermd-window button.seed-reset { min-height: 44px; }
+popover.hover-tip > contents { padding: 0; background: transparent; border-radius: 10px; border: 1px solid alpha(@smd_line, .85); box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
+popover.hover-tip glass { padding: 5px 11px; }
+popover.hover-tip label { font-size: 14px; color: @smd_text; }

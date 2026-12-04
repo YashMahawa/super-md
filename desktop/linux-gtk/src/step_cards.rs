@@ -149,13 +149,13 @@ pub(super) fn widget(source: &str, resolve: &dyn Fn(&str) -> Option<Image>) -> O
     previous_row.append(&gtk::Label::builder().label(back).css_classes(["step-cards-glyph"]).build());
     previous_row.append(&gtk::Label::new(Some(tr("Previous"))));
     previous.set_child(Some(&previous_row));
-    previous.set_tooltip_text(Some(tr("Previous step (←)")));
+    crate::glass::tip(&previous, tr("Previous step (←)"));
     let next = gtk::Button::builder().css_classes(["step-cards-arrow"]).build();
     let next_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     next_row.append(&gtk::Label::new(Some(tr("Next"))));
     next_row.append(&gtk::Label::builder().label(forward).css_classes(["step-cards-glyph"]).build());
     next.set_child(Some(&next_row));
-    next.set_tooltip_text(Some(tr("Next step (→)")));
+    crate::glass::tip(&next, tr("Next step (→)"));
     let slider = crate::slider::Slider::with_range(1.0, count as f64, 1.0);
     slider.set_hexpand(true);
     slider.set_valign(gtk::Align::Center);

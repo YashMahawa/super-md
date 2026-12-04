@@ -141,9 +141,9 @@ impl SourceChrome {
         spacer.set_hexpand(true);
         status.append(&spacer);
         let typewriter_button = gtk::ToggleButton::with_label(tr("Typewriter"));
-        typewriter_button.set_tooltip_text(Some(tr("Toggle typewriter scrolling (Ctrl+Alt+T)")));
+        crate::glass::tip(&typewriter_button, tr("Toggle typewriter scrolling (Ctrl+Alt+T)"));
         let wrap_button = gtk::ToggleButton::with_label(tr("Wrap lines"));
-        wrap_button.set_tooltip_text(Some(tr("Toggle line wrapping")));
+        crate::glass::tip(&wrap_button, tr("Toggle line wrapping"));
         status.append(&typewriter_button);
         status.append(&wrap_button);
         status.append(&gtk::Label::builder().label("UTF-8").css_classes(["source-encoding"]).build());

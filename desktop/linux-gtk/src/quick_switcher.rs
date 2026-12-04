@@ -343,7 +343,7 @@ pub(super) fn present(
             ""
         });
         badge.set_visible(!badge.text().is_empty());
-        row.set_tooltip_text(Some(&candidate.path.display().to_string()));
+        crate::glass::tip(&row, &candidate.path.display().to_string());
     });
     let view = gtk::ListView::new(Some(selection.clone()), Some(factory));
     view.set_single_click_activate(true);

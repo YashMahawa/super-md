@@ -269,7 +269,7 @@ impl DocumentWindow {
             content.append(&gtk::Image::from_icon_name(icon));
             content.append(&gtk::Label::new(Some(label)));
             let button = gtk::ToggleButton::builder().child(&content).build();
-            button.set_tooltip_text(Some(tr(Output::OPTIONS[index].0)));
+            crate::glass::tip(&button, tr(Output::OPTIONS[index].0));
             button.set_group(group.as_ref());
             group.get_or_insert_with(|| button.clone());
             buttons.push(button.clone());

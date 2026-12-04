@@ -13,6 +13,7 @@ mod exports;
 mod find;
 mod frontmatter;
 mod fonts;
+mod glass;
 mod formula_job;
 mod formula_texture;
 mod graphics;
@@ -21,6 +22,8 @@ mod live;
 mod math_break;
 mod python_cell;
 mod quick_switcher;
+mod seed;
+mod seed_picker;
 mod syntax;
 mod live_projection;
 mod mode_switcher;
@@ -182,6 +185,7 @@ impl DocumentWindow {
             .build();
         folders.update_property(&[gtk::accessible::Property::Label(tr("Workspace folders"))]);
         folders.add_css_class("header-action");
+        crate::glass::install(&folders);
         let open_folder = chrome::action_button("smd-folder-symbolic", tr("Open folder"));
         header.start.append(&folders);
         let undo = chrome::action_button("smd-undo-symbolic", tr("Undo"));
@@ -275,6 +279,7 @@ impl DocumentWindow {
             .build();
         fullscreen.update_property(&[gtk::accessible::Property::Label(tr("Study fullscreen (F11)"))]);
         fullscreen.add_css_class("icon-button");
+        crate::glass::install(&fullscreen);
         let appearance = chrome::action_button("smd-settings-symbolic", tr("Settings"));
         appearance.add_css_class("header-action");
         header.end.append(&appearance);
@@ -299,7 +304,7 @@ impl DocumentWindow {
                 ("smd-lock-open-symbolic", tr("Lock document to centre"))
             };
             button.set_icon_name(icon);
-            button.set_tooltip_text(Some(tip));
+            crate::glass::tip(button, tip);
             // A stable name; the pressed state says whether it is locked.
             button.update_property(&[gtk::accessible::Property::Label(tr("Lock document to centre"))]);
         };
@@ -355,6 +360,7 @@ impl DocumentWindow {
         center_lock.bind_property("active", &study_lock, "active").bidirectional().sync_create().build();
         center_lock.bind_property("icon-name", &study_lock, "icon-name").sync_create().build();
         center_lock.bind_property("tooltip-text", &study_lock, "tooltip-text").sync_create().build();
+        crate::glass::install(&study_lock);
         study_lock.update_property(&[gtk::accessible::Property::Label(tr("Lock document to centre"))]);
         let workspace = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let sidebar = gtk::Revealer::builder()
@@ -471,7 +477,7 @@ impl DocumentWindow {
         new_window.add_css_class("pill");
         new_window.add_css_class("new-window");
         new_window.set_action_name(Some("app.new-window"));
-        new_window.set_tooltip_text(Some(tr("New window (Ctrl+N)")));
+        crate::glass::tip(&new_window, tr("New window (Ctrl+N)"));
         sidebar_panel.append(&new_window);
         sidebar.set_child(Some(&sidebar_panel));
         let folder_stack = pages.clone();

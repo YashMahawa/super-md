@@ -141,7 +141,7 @@ pub(super) fn sidebar(
             Some((_, letters)) => label.set_markup(&crate::quick_switcher::marked(&name, &letters)),
             None => label.set_text(&name),
         }
-        row.set_tooltip_text(Some(&name));
+        crate::glass::tip(&row, &name);
     });
     let list = gtk::ListView::new(Some(rows.clone()), Some(factory.clone()));
     {
@@ -213,7 +213,7 @@ pub(super) fn sidebar(
     let search = crate::chrome::labeled_action("smd-folder-search-symbolic", tr("Search across notes"));
     search.add_css_class("pill");
     search.set_action_name(Some("note.search-workspace"));
-    search.set_tooltip_text(Some(tr("Search across notes (Ctrl+Shift+F)")));
+    crate::glass::tip(&search, tr("Search across notes (Ctrl+Shift+F)"));
     browser.append(&search);
     browser.append(&status);
     browser.append(&empty);
@@ -499,6 +499,7 @@ fn entry_menu(
         popover.set_has_arrow(false);
         popover.set_halign(gtk::Align::Start);
         popover.set_parent(&list);
+        crate::glass::frost(&popover, 19.0, "surface-low");
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         popover.connect_closed(|popover| {
             let popover = popover.clone();
@@ -535,6 +536,7 @@ fn ask_name(
     buttons.append(&ok);
     column.append(&buttons);
     popover.set_child(Some(&column));
+    crate::glass::frost(&popover, 24.0, "surface-high");
     popover.set_parent(list);
     popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
     popover.connect_closed(|popover| {

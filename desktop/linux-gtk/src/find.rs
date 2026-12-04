@@ -24,6 +24,7 @@ pub(super) fn bar(
     input.update_property(&[gtk::accessible::Property::Label(tr("Find in note"))]);
     row.append(&input);
     let status = gtk::Label::new(None);
+    crate::glass::install(&status);
     status.add_css_class("find-status");
     row.append(&status);
     let previous = crate::chrome::action_button("smd-find-previous-symbolic", tr("Previous match (Shift+Enter)"));
@@ -41,7 +42,7 @@ pub(super) fn bar(
         let toggle = gtk::ToggleButton::new();
         toggle.set_icon_name(icon);
         toggle.add_css_class("find-option");
-        toggle.set_tooltip_text(Some(hint));
+        crate::glass::tip(&toggle, hint);
         toggle.update_property(&[gtk::accessible::Property::Label(hint)]);
         row.append(&toggle);
         toggle

@@ -151,6 +151,7 @@ pub(super) fn present(
         content.append(&gtk::Label::builder().label(label).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
         let item = gtk::ToggleButton::builder().child(&content).tooltip_text(label).build();
         item.add_css_class("settings-nav");
+        crate::glass::install(&item);
         item.update_property(&[gtk::accessible::Property::Label(label)]);
         item.set_group(group.as_ref());
         group.get_or_insert_with(|| item.clone());

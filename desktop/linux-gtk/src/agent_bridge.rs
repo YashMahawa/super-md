@@ -431,7 +431,7 @@ pub(super) fn settings_page(notify: std::rc::Rc<dyn Fn(&str)>) -> gtk::Widget {
     section.append(&card);
     section.append(&crate::settings::note(&trf!(
         "MCP clients find this session in {folder}.",
-        folder = sessions_dir().display()
+        folder = crate::glass::home_short(&sessions_dir().display().to_string())
     )));
     section.upcast()
 }

@@ -50,7 +50,7 @@ impl Outline {
             if let Some((level, title)) = entry.string().split_once('\t') {
                 let label = item.child().and_downcast::<gtk::Label>().unwrap();
                 label.set_label(title);
-                label.set_tooltip_text(Some(title));
+                crate::glass::tip(&label, title);
                 let level = level.parse::<i32>().unwrap_or(1).clamp(1, 6);
                 label.set_margin_start(8 + 14 * (level - 1));
                 // Weight and tone step down with depth so the outline reads
