@@ -13,6 +13,11 @@ pub(super) struct LiveEditor {
     enabled: Cell<bool>,
     live: Cell<bool>,
     pending: RefCell<Option<glib::SourceId>>,
+    /// A mouse button is down (or a double click may follow): the caret's
+    /// line reveals its syntax only afterwards, so the words under the
+    /// pointer do not move between the clicks of a double click.
+    held: Cell<bool>,
+    hold_end: RefCell<Option<glib::SourceId>>,
     line_start: gtk::TextMark,
     line_end: gtk::TextMark,
     marker: gtk::TextTag,
@@ -47,6 +52,8 @@ impl LiveEditor {
             enabled: Cell::new(false),
             live: Cell::new(false),
             pending: RefCell::new(None),
+            held: Cell::new(false),
+            hold_end: RefCell::new(None),
             marker: gtk::TextTag::builder().invisible(true).build(),
             headings: decorations::HEADINGS
                 .map(|(_, weight, _, _)| gtk::TextTag::builder().weight(weight).build()),
@@ -86,11 +93,45 @@ impl LiveEditor {
         let weak = Rc::downgrade(&editor);
         editor.buffer.connect_mark_set(move |buffer, cursor, mark| {
             if *mark == buffer.get_insert() {
-                if let Some(editor) = weak.upgrade().filter(|editor| editor.live.get()) {
+                if let Some(editor) = weak.upgrade().filter(|editor| editor.live.get() && !editor.held.get()) {
                     editor.reveal_line(*cursor);
                 }
             }
         });
+        let press = gtk::GestureClick::new();
+        press.set_button(gtk::gdk::BUTTON_PRIMARY);
+        press.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&editor);
+        press.connect_pressed(move |_, _, _, _| {
+            if let Some(editor) = weak.upgrade() {
+                editor.held.set(true);
+                if let Some(timer) = editor.hold_end.take() {
+                    timer.remove();
+                }
+            }
+        });
+        let weak = Rc::downgrade(&editor);
+        let release = move || {
+            let Some(editor) = weak.upgrade() else { return };
+            if let Some(timer) = editor.hold_end.take() {
+                timer.remove();
+            }
+            let later = Rc::downgrade(&editor);
+            let delay = view_double_click_time(&editor);
+            editor.hold_end.replace(Some(glib::timeout_add_local_once(delay, move || {
+                if let Some(editor) = later.upgrade() {
+                    editor.hold_end.take();
+                    editor.held.set(false);
+                    if editor.live.get() {
+                        editor.reveal_line(editor.buffer.iter_at_mark(&editor.buffer.get_insert()));
+                    }
+                }
+            })));
+        };
+        let on_stop = release.clone();
+        press.connect_released(move |_, _, _, _| release());
+        press.connect_stopped(move |_| on_stop());
+        view.add_controller(press);
         // GTK scrolls only until the caret's own box shows; on a heading
         // the caret sits in a hidden marker, so Ctrl+Home or arrowing up
         // left the large heading cut off at the top. Show its whole line.
@@ -432,7 +473,14 @@ impl LiveEditor {
         line_end.forward_line();
         let old_start = self.buffer.iter_at_mark(&self.line_start);
         let old_end = self.buffer.iter_at_mark(&self.line_end);
-        if cursor == old_start && line_end == old_end && old_start.has_tag(&self.reveal) {
+        // Text typed into the line has no tags of its own: reapply unless
+        // the whole line is still covered (a typed `]]` must show at once).
+        let mut covered = old_start;
+        if cursor == old_start
+            && line_end == old_end
+            && old_start.has_tag(&self.reveal)
+            && (!covered.forward_to_tag_toggle(Some(&self.reveal)) || covered >= old_end)
+        {
             return;
         }
         self.buffer.remove_tag(&self.reveal, &old_start, &old_end);
@@ -440,6 +488,16 @@ impl LiveEditor {
         self.buffer.move_mark(&self.line_end, &line_end);
         self.buffer.apply_tag(&self.reveal, &cursor, &line_end);
     }
+}
+
+/// How long to wait after a click for a possible second click.
+fn view_double_click_time(editor: &LiveEditor) -> Duration {
+    let millis = editor
+        .view
+        .upgrade()
+        .map(|view| view.settings().gtk_double_click_time())
+        .unwrap_or(400);
+    Duration::from_millis(millis.clamp(150, 600) as u64)
 }
 
 /// `text` faded `amount` of the way towards `surface`, but never below
