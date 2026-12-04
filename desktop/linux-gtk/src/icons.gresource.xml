@@ -21,11 +21,15 @@
     <file alias="smd-minimize-symbolic.symbolic.png">Minimize.symbolic.png</file>
     <file alias="smd-pin-symbolic.symbolic.png">PinLight.symbolic.png</file>
     <file alias="smd-redo-symbolic.svg">Redo.svg</file>
+    <file alias="smd-redo-rtl-symbolic.svg">Undo.svg</file>
+    <file alias="smd-redo-symbolic-rtl.svg">Undo.svg</file>
     <file alias="smd-restore-symbolic.symbolic.png">Restore.symbolic.png</file>
     <file alias="smd-save-symbolic.svg">FloppyDisk.svg</file>
     <file alias="smd-settings-symbolic.svg">GearSix.svg</file>
     <file alias="smd-sidebar-symbolic.svg">SidebarSimple.svg</file>
     <file alias="smd-undo-symbolic.svg">Undo.svg</file>
+    <file alias="smd-undo-rtl-symbolic.svg">Redo.svg</file>
+    <file alias="smd-undo-symbolic-rtl.svg">Redo.svg</file>
     <file alias="smd-image-symbolic.svg">Image.svg</file>
     <file alias="smd-bug-symbolic.svg">Bug.svg</file>
     <file alias="smd-share-symbolic.svg">ShareNetwork.svg</file>

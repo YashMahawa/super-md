@@ -82,10 +82,36 @@ fn draw_bullet(view: &gtk::TextView, snapshot: &gtk::Snapshot, at: &gtk::TextIte
         .filter(|tag| tag.property::<bool>("left-margin-set"))
         .map(gtk::TextTag::left_margin)
         .sum();
-    let x = view.left_margin() + margins;
-    snapshot.translate(&graphene::Point::new((x - width) as f32, top as f32));
+    let mut end = at.clone();
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    let x = if starts_right_to_left(&at.visible_text(&end)) {
+        // An RTL item starts at the right edge; its marker hangs after it.
+        let right: i32 = at
+            .tags()
+            .iter()
+            .filter(|tag| tag.property::<bool>("right-margin-set"))
+            .map(gtk::TextTag::right_margin)
+            .sum();
+        view.width() - view.right_margin() - right
+    } else {
+        view.left_margin() + margins - width
+    };
+    snapshot.translate(&graphene::Point::new(x as f32, top as f32));
     snapshot.append_layout(&layout, &view.color());
     snapshot.restore();
+}
+
+/// Whether text's first strong character is right-to-left (Hebrew, Arabic,
+/// Syriac, Thaana, N'Ko and their presentation forms), as Pango decides a
+/// paragraph's base direction.
+pub(super) fn starts_right_to_left(text: &str) -> bool {
+    text.chars()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(|c| {
+            matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
+        })
 }
 
 pub(super) fn callout_icon(kind: &str) -> &'static str {
@@ -1090,5 +1116,20 @@ fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
     scroller.set_size_request(width.max(1), -1);
     if column > 0 {
         scroller.set_max_content_width(column);
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    #[test]
+    fn first_strong_character_sets_direction() {
+        use super::starts_right_to_left as rtl;
+        assert!(rtl("عنصر قائمة"));
+        assert!(rtl("2026 זוהי פסקה"));
+        assert!(rtl("یہ اردو"));
+        assert!(!rtl("English then عربي"));
+        assert!(!rtl("हिन्दी"));
+        assert!(!rtl("日本語"));
+        assert!(!rtl("123 ..."));
     }
 }

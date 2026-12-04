@@ -314,8 +314,10 @@ pub(super) fn system_text_scale() -> f64 {
 pub(super) fn scale_css(css: &str) -> String {
     let scale = interface_scale() * system_text_scale();
     let extra = if strong_focus() {
-        "\n.supermd-window *:focus-visible, .supermd-window switch:focus-visible, .step-cards:focus-visible { outline: 3px solid @smd_accent; outline-offset: 2px; }\n\
-         .supermd-window button:focus-visible, .supermd-window entry:focus-within { outline: 3px solid @smd_accent; outline-offset: 1px; }\n"
+        // GTK marks the whole focus chain :focus-visible, so ring only the
+        // focused widget itself.
+        "\n.supermd-window *:focus:focus-visible, .step-cards:focus:focus-visible { outline: 3px solid @smd_accent; outline-offset: 2px; }\n\
+         .supermd-window button:focus:focus-visible, .supermd-window entry:focus-within { outline: 3px solid @smd_accent; outline-offset: 1px; }\n"
     } else {
         ""
     };

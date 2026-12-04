@@ -122,7 +122,7 @@
  "Enclose a standalone LaTeX environment": "إحاطة بيئة LaTeX مستقلة",
  "Enclose a standalone formula missing dollar signs": "إحاطة صيغة مستقلة تنقصها علامات الدولار",
  "Enclose an inline formula missing dollar signs": "إحاطة صيغة مضمّنة تنقصها علامات الدولار",
- "Every control can be reached with Tab and the arrow keys; Ctrl+, opens Settings. Screen readers announce buttons, switches and messages.": "يمكن الوصول إلى كل عنصر تحكم بمفتاح Tab ومفاتيح الأسهم؛ ويفتح Ctrl+, الإعدادات. تُعلن قارئات الشاشة عن الأزرار والمفاتيح والرسائل.",
+ "Every control can be reached with Tab and the arrow keys; Ctrl+, opens Settings. Screen readers announce buttons, switches and messages.": "يمكن الوصول إلى كل عنصر تحكم بمفتاح Tab ومفاتيح الأسهم؛ ويفتح ⁦Ctrl+,⁩ الإعدادات. تُعلن قارئات الشاشة عن الأزرار والمفاتيح والرسائل.",
  "Executive": "Executive",
  "Exit fullscreen (Esc · F11)": "الخروج من ملء الشاشة (Esc · F11)",
  "Export": "تصدير",

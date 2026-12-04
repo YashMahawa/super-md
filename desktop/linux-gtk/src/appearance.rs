@@ -838,8 +838,6 @@ fn system_dark() -> bool {
     })
 }
 
-/// Expressive motion (Qt's `motion`): GTK's own animation switch, which
-/// also drives this edition's springs and transitions.
 /// Rebuild the stylesheet (after interface text size or focus changes).
 pub(super) fn refresh() {
     if let Some(skin) = SKIN.with(|slot| slot.get().cloned()) {
