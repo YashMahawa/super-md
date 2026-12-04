@@ -138,6 +138,12 @@ def main(argv: list[str] | None = None) -> int:
         except ImportError:
             from mcp_server import main as mcp_main
         return mcp_main(argv[1:])
+    if argv and argv[0] == "integrations":
+        try:
+            from .agent_integrations import main as integrations_main
+        except ImportError:
+            from agent_integrations import main as integrations_main
+        return integrations_main(argv[1:])
     if argv and argv[0] == "live":
         try:
             from .agent_live_cli import main as live_main

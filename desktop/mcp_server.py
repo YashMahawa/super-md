@@ -40,15 +40,41 @@ def _valid_diagram_id(value: Any) -> bool:
 
 
 class BearerAuth:
-    """Small ASGI gate that protects every HTTP route before MCP dispatch."""
+    """Small ASGI gate that protects every HTTP route before MCP dispatch.
 
-    def __init__(self, app, token: str):
+    Clients that can set headers send ``Authorization: Bearer TOKEN``. With
+    ``path_token`` set, clients that only accept a URL (such as web chat
+    connectors) may instead put the token in a secret path prefix,
+    ``/s/TOKEN/mcp``; the prefix is checked in constant time and removed
+    before dispatch, so the MCP app only ever sees ``/mcp``.
+    """
+
+    def __init__(self, app, token: str, *, path_token: bool = False):
         self.app = app
         self.expected = token.encode("utf-8")
+        self.path_token = path_token
+
+    def _strip_path_token(self, scope):
+        path = scope.get("path", "")
+        if not self.path_token or not path.startswith("/s/"):
+            return None
+        supplied, slash, rest = path[3:].partition("/")
+        if not slash or not hmac.compare_digest(supplied.encode("utf-8"), self.expected):
+            return None
+        stripped = dict(scope)
+        stripped["path"] = "/" + rest
+        raw = scope.get("raw_path")
+        if isinstance(raw, (bytes, bytearray)):
+            stripped["raw_path"] = b"/" + bytes(raw)[3 + len(supplied.encode("utf-8")) + 1:]
+        return stripped
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
+        stripped = self._strip_path_token(scope)
+        if stripped is not None:
+            await self.app(stripped, receive, send)
             return
         headers = {key.lower(): value for key, value in scope.get("headers", [])}
         supplied = headers.get(b"authorization", b"")
@@ -1183,6 +1209,33 @@ def build_mcp_server(roots: list[str], live_client=None):
     return server, store
 
 
+_HOSTNAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+# Web chat connectors call remote MCP servers from these origins.
+_CONNECTOR_ORIGINS = ("https://claude.ai", "https://chatgpt.com")
+
+
+def _public_hostname(value: str) -> str:
+    host = (value or "").strip().lower().rstrip(".")
+    if not _HOSTNAME.match(host):
+        raise ValueError(f"--public-host must be a plain DNS hostname, not {value!r}")
+    return host
+
+
+def public_tunnel_hosts(public_hosts) -> list[str]:
+    """Host header allowlist for a loopback server behind a tunnel."""
+    hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+    for value in public_hosts or ():
+        host = _public_hostname(value)
+        hosts += [host, f"{host}:443"]
+    return hosts
+
+
+def public_tunnel_origins(public_hosts) -> list[str]:
+    origins = ["http://127.0.0.1:*", "http://localhost:*", *_CONNECTOR_ORIGINS]
+    origins += [f"https://{_public_hostname(value)}" for value in public_hosts or ()]
+    return origins
+
+
 def _token(args) -> str:
     token = os.environ.get("SUPERMD_MCP_TOKEN", "")
     if args.token_file:
@@ -1207,6 +1260,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-sessions-dir", help="Opt in to currently open desktop tabs from this private discovery folder")
     parser.add_argument("--allow-host", action="append", help="Exact HTTP Host allowlist entry; repeatable for public/proxy deployment")
     parser.add_argument("--allow-origin", action="append", help="Exact browser Origin allowlist entry; repeatable")
+    parser.add_argument("--public-host", action="append",
+                        help="Public tunnel hostname that forwards to this loopback server (for example a Cloudflare "
+                             "named tunnel); repeatable. Requires the bearer token like every HTTP request.")
+    parser.add_argument("--path-token", action="store_true",
+                        help="Also accept the token as a secret path prefix, /s/TOKEN/mcp, for clients that only take a URL")
     args = parser.parse_args(argv)
     try:
         live_client = None
@@ -1232,7 +1290,14 @@ def main(argv: list[str] | None = None) -> int:
 
         kwargs = {"host": args.host, "port": args.port,
                   "streamable_http_path": "/mcp", "max_request_body_size": 2 * 1024 * 1024}
-        if is_loopback:
+        if is_loopback and args.public_host:
+            if args.allow_host:
+                raise ValueError("Use --public-host for tunnel hostnames in loopback mode")
+            kwargs["transport_security"] = TransportSecuritySettings(
+                allowed_hosts=public_tunnel_hosts(args.public_host),
+                allowed_origins=public_tunnel_origins(args.public_host) + list(args.allow_origin or []),
+            )
+        elif is_loopback:
             if args.allow_host or args.allow_origin:
                 raise ValueError("Loopback mode uses the SDK's built-in localhost DNS-rebinding protection; remove allowlists")
             kwargs["host"] = args.host
@@ -1243,7 +1308,7 @@ def main(argv: list[str] | None = None) -> int:
                 allowed_hosts=args.allow_host,
                 allowed_origins=args.allow_origin or [],
             )
-        app = BearerAuth(server.streamable_http_app(**kwargs), token)
+        app = BearerAuth(server.streamable_http_app(**kwargs), token, path_token=args.path_token)
         # Single worker only: agent edits use process-local operations plus
         # stable filesystem locks, and no public/multi-user deployment is implied.
         uvicorn.run(app, host=args.host, port=args.port, access_log=False,

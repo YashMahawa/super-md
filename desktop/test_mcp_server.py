@@ -37,6 +37,41 @@ class BearerAuthTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, ["/mcp"])
 
 
+    async def test_path_token_is_opt_in_constant_time_and_stripped(self):
+        calls = []
+        async def app(scope, receive, send):
+            calls.append((scope["path"], scope.get("raw_path")))
+            await send({"type": "http.response.start", "status": 204, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+        token = "T" * 43
+        sent = []
+        async def receive(): return {"type": "http.request", "body": b"", "more_body": False}
+        async def send(message): sent.append(message)
+        scope = {"type": "http", "path": f"/s/{token}/mcp", "raw_path": f"/s/{token}/mcp".encode(), "headers": []}
+        await BearerAuth(app, token)(scope, receive, send)
+        self.assertEqual(sent[-1 - 1]["status"], 401, "path tokens stay off unless enabled")
+        protected = BearerAuth(app, token, path_token=True)
+        for wrong in (f"/s/{token[:-1]}/mcp", f"/s/{token}x/mcp", f"/s/{token}", "/s//mcp", "/mcp"):
+            sent.clear()
+            await protected({"type": "http", "path": wrong, "headers": []}, receive, send)
+            self.assertEqual(sent[0]["status"], 401, wrong)
+        self.assertEqual(calls, [])
+        sent.clear()
+        await protected(scope, receive, send)
+        self.assertEqual(sent[0]["status"], 204)
+        self.assertEqual(calls, [("/mcp", b"/mcp")])
+
+    def test_public_tunnel_hosts_accept_only_plain_hostnames(self):
+        from mcp_server import public_tunnel_hosts, public_tunnel_origins
+        hosts = public_tunnel_hosts(["Notes.Example.com."])
+        self.assertIn("notes.example.com", hosts)
+        self.assertIn("127.0.0.1:*", hosts)
+        self.assertIn("https://notes.example.com", public_tunnel_origins(["notes.example.com"]))
+        for bad in ("http://x.com", "x.com/path", "*.example.com", "localhost", "a b.com", ""):
+            with self.assertRaises(ValueError, msg=bad):
+                public_tunnel_hosts([bad])
+
+
 class MultiSessionLiveClientTest(unittest.TestCase):
     def test_explicit_discovery_is_mapped_to_a_session_qualified_tab_without_token_output(self):
         with tempfile.TemporaryDirectory() as folder:
