@@ -310,8 +310,8 @@ pub fn link_at(source: &str, character: i32) -> Option<String> {
     let (offset, _) = source
         .char_indices()
         .nth(usize::try_from(character).ok()?)?;
-    Parser::new_ext(source, markdown_options())
-        .into_offset_iter()
+    Prepared::new(source)
+        .events()
         .find_map(|(event, span)| match event {
             Event::Start(Tag::Link { dest_url, .. }) if span.contains(&offset) => {
                 Some(dest_url.into_string())
@@ -320,13 +320,122 @@ pub fn link_at(source: &str, character: i32) -> Option<String> {
         })
 }
 
+/// Markdown as the parser should read it: a backslash goes where GFM or the
+/// wikilink extension would misread the note, and event ranges map back to
+/// the untouched source.
+pub struct Prepared<'a> {
+    text: std::borrow::Cow<'a, str>,
+    /// Byte positions in `text` of each inserted backslash.
+    inserted: Vec<usize>,
+}
+
+impl<'a> Prepared<'a> {
+    pub fn new(source: &'a str) -> Self {
+        let mut inserts = table_math_pipes(source);
+        inserts.extend(nested_bracket_pairs(source));
+        if inserts.is_empty() {
+            return Self { text: source.into(), inserted: Vec::new() };
+        }
+        inserts.sort_unstable();
+        let mut text = String::with_capacity(source.len() + inserts.len());
+        let mut inserted = Vec::with_capacity(inserts.len());
+        let mut last = 0;
+        for at in inserts {
+            text.push_str(&source[last..at]);
+            inserted.push(text.len());
+            text.push('\\');
+            last = at;
+        }
+        text.push_str(&source[last..]);
+        Self { text: text.into(), inserted }
+    }
+
+    pub(crate) fn original(&self, offset: usize) -> usize {
+        offset - self.inserted.partition_point(|at| *at < offset)
+    }
+
+    /// Parser events with ranges in the untouched source.
+    pub fn events(&self) -> impl Iterator<Item = (Event<'_>, std::ops::Range<usize>)> {
+        Parser::new_ext(&self.text, markdown_options())
+            .into_offset_iter()
+            .map(|(event, range)| (event, self.original(range.start)..self.original(range.end)))
+    }
+}
+
+/// The wikilink extension reads `[[4,2],[2,4]]` inside an image's alt text
+/// as a link to `4,2],[2,4`. Obsidian targets never contain brackets, so a
+/// `[[…]]` holding one is plain nested brackets, as CommonMark allows in
+/// link text: escape its outer pair. Code and maths stay untouched.
+fn nested_bracket_pairs(input: &str) -> Vec<usize> {
+    let bytes = input.as_bytes();
+    let mut candidates = Vec::new();
+    let mut at = 0;
+    while let Some(found) = input[at..].find("[[") {
+        let open = at + found;
+        at = open + 2;
+        if open > 0 && bytes[open - 1] == b'\\' {
+            continue;
+        }
+        let line_end = input[open..].find('\n').map_or(input.len(), |end| open + end);
+        let Some(close) = input[open + 2..line_end].find("]]").map(|end| open + 2 + end) else { continue };
+        if !input[open + 2..close].contains(['[', ']']) {
+            continue;
+        }
+        // The `]` that balances the outer `[`.
+        let mut depth = 0usize;
+        let mut index = open;
+        let mut matched = None;
+        while index < line_end {
+            match bytes[index] {
+                b'\\' => index += 1,
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        matched = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        if let Some(matched) = matched {
+            candidates.push((open, matched));
+            at = matched + 1;
+        }
+    }
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let options = Options::ENABLE_MATH | Options::ENABLE_TABLES;
+    let protected: Vec<_> = Parser::new_ext(input, options)
+        .into_offset_iter()
+        .filter(|(event, _)| {
+            matches!(
+                event,
+                Event::Code(_)
+                    | Event::InlineMath(_)
+                    | Event::DisplayMath(_)
+                    | Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)
+                    | Event::InlineHtml(_)
+            )
+        })
+        .map(|(_, range)| range)
+        .collect();
+    candidates
+        .into_iter()
+        .filter(|(open, _)| !protected.iter().any(|range| range.contains(open)))
+        .flat_map(|(open, close)| [open, close])
+        .collect()
+}
+
 /// GFM splits table cells at every unescaped `|`, even inside `$…$`, so
 /// `$|x(t)|^2$` in a table breaks the row apart. Escape those pipes the way
-/// the PDF typesetter does. Returns the new text and the byte positions (in
-/// the new text) of each inserted backslash, to map offsets back.
-pub fn escape_table_math_pipes(input: &str) -> Option<(String, Vec<usize>)> {
+/// the PDF typesetter does: the source positions that need a backslash.
+fn table_math_pipes(input: &str) -> Vec<usize> {
     if !input.contains('|') || !input.contains('$') {
-        return None;
+        return Vec::new();
     }
     let mut starts = Vec::new();
     let mut offset = 0;
@@ -363,7 +472,7 @@ pub fn escape_table_math_pipes(input: &str) -> Option<(String, Vec<usize>)> {
         }
     }
     if !rows.iter().any(|row| *row) {
-        return None;
+        return Vec::new();
     }
     // Find math spans per table row by scanning `$` delimiters outside code.
     let mut inserts = Vec::new();
@@ -399,40 +508,22 @@ pub fn escape_table_math_pipes(input: &str) -> Option<(String, Vec<usize>)> {
             at += 1;
         }
     }
-    if inserts.is_empty() {
-        return None;
-    }
-    let mut output = String::with_capacity(input.len() + inserts.len());
-    let mut positions = Vec::with_capacity(inserts.len());
-    let mut last = 0;
-    for at in inserts {
-        output.push_str(&input[last..at]);
-        positions.push(output.len());
-        output.push('\\');
-        last = at;
-    }
-    output.push_str(&input[last..]);
-    Some((output, positions))
+    inserts
 }
 
 fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
-    let escaped = escape_table_math_pipes(source);
-    let (source, inserted) = match &escaped {
-        Some((text, positions)) => (text.as_str(), positions.as_slice()),
-        None => (source, &[][..]),
-    };
-    let original = |offset: usize| offset - inserted.partition_point(|at| *at < offset);
+    let prepared = Prepared::new(source);
     let mut reader = Reader::default();
     let mut metadata = false;
     let mut open_callout: Option<(usize, String, bool)> = None;
-    for (event, span) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
+    for (event, span) in prepared.events() {
         match event {
             Event::Start(Tag::MetadataBlock(_)) => metadata = true,
             Event::End(TagEnd::MetadataBlock(_)) => metadata = false,
             _ if metadata => {}
             Event::Start(tag @ Tag::Heading { .. }) if callouts => {
                 reader.start(tag);
-                reader.current.heading_source = Some(original(span.start));
+                reader.current.heading_source = Some(span.start);
             }
             Event::Start(tag @ Tag::BlockQuote(_)) if callouts && reader.quote_depth == 0 => {
                 reader.start(tag);
@@ -507,13 +598,39 @@ mod table_math_tests {
         assert!(math.iter().any(|tex| tex.contains("|x(t)|")), "{math:?}");
         let heading = blocks.iter().find(|block| block.kind == BlockKind::Heading).unwrap();
         assert_eq!(heading.heading_source, note.find("# After"));
-        assert!(escape_table_math_pipes("no table $|x|$").is_none());
+        assert!(Prepared::new("no table $|x|$").inserted.is_empty());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_brackets_in_alt_text_are_not_wikilinks() {
+        let note = "![PCA for S = [[4,2],[2,4]]](assets/pca-proj.svg)\n\n[[Real note]] and `[[a],[b]]` and $[[1],[2]]$\n\n![a \\[b\\]](x.svg)[[Next]]\n";
+        let blocks = presentation(note);
+        let image = &blocks[0].runs[0];
+        assert!(image.kind == RunKind::Image);
+        assert_eq!(image.target.as_deref(), Some("assets/pca-proj.svg"));
+        assert_eq!(image.text, "PCA for S = [[4,2],[2,4]]");
+        let runs = &blocks[1].runs;
+        assert_eq!(runs[0].target.as_deref(), Some("Real note"), "{:?}", runs.iter().map(|r| &r.text).collect::<Vec<_>>());
+        assert!(runs.iter().any(|run| run.kind == RunKind::Code && run.text == "[[a],[b]]"));
+        assert!(runs.iter().any(|run| run.kind == RunKind::Math && run.text == "[[1],[2]]"));
+        assert_eq!(blocks[2].runs[0].text, "a [b]");
+        assert!(blocks[2].runs.iter().any(|run| run.target.as_deref() == Some("Next")));
+        let images: Vec<_> = live_elements(note)
+            .into_iter()
+            .filter_map(|(range, element)| match element {
+                LiveElement::Image { target, .. } => Some((range, target)),
+                _ => None,
+            })
+            .collect();
+        let first = note.split('\n').next().unwrap();
+        assert_eq!(images[0], (0..first.chars().count() as i32, "assets/pca-proj.svg".into()));
+        assert_eq!(link_at(note, note.find("Real").unwrap() as i32).as_deref(), Some("Real note"));
+    }
 
     #[test]
     fn keeps_renderable_semantics_outside_the_widget_layer() {

@@ -1,4 +1,4 @@
-use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +75,8 @@ impl LiveElement {
 
 /// Positions use Unicode character offsets in the untouched Markdown.
 pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
-    let mut events = Parser::new_ext(source, crate::markdown_options()).into_offset_iter();
+    let prepared = crate::Prepared::new(source);
+    let mut events = prepared.events();
     let mut elements = Vec::new();
     let mut previous = 0;
     let mut previous_end = 0;
@@ -181,7 +182,8 @@ pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecorati
     // list (or their end) to know where their own lines stop.
     let mut verbatim: Vec<Range<usize>> = Vec::new();
     let mut items: Vec<(usize, u8, u8, Option<usize>)> = Vec::new();
-    for (event, range) in Parser::new_ext(source, crate::markdown_options()).into_offset_iter() {
+    let prepared = crate::Prepared::new(source);
+    for (event, range) in prepared.events() {
         let text = &source[range.clone()];
         let line_range = range.start..range.start + text.trim_end_matches(['\r', '\n']).len();
         let delimiter = match event {

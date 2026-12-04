@@ -1,7 +1,7 @@
 use crate::{assets, note::Format};
 use crate::i18n::tr;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use smd_portable::{asset_mime, image_bytes, PortableDocument};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -103,7 +103,9 @@ fn prepare(
     let mut ids = 0;
     let mut mapped = HashMap::<String, String>::new();
     let mut replacements = Vec::new();
-    let mut events = Parser::new_ext(&markdown, Options::all()).into_offset_iter();
+    // Parse as the reader does, so images it shows are the ones packed.
+    let prepared = smd_document::Prepared::new(&markdown);
+    let mut events = prepared.events();
     while let Some((event, range)) = events.next() {
         match event {
             Event::Start(Tag::Image {
@@ -180,6 +182,8 @@ fn prepare(
             _ => {}
         }
     }
+    drop(events);
+    drop(prepared);
     let mut markdown = markdown;
     for (range, text) in replacements.into_iter().rev() {
         markdown.replace_range(range, &text);
