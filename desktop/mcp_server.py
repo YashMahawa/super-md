@@ -1263,6 +1263,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--public-host", action="append",
                         help="Public tunnel hostname that forwards to this loopback server (for example a Cloudflare "
                              "named tunnel); repeatable. Requires the bearer token like every HTTP request.")
+    parser.add_argument("--tunnel", action="store_true",
+                        help="Loopback server behind a tunnel: also accept web connector origins (claude.ai, chatgpt.com)")
     parser.add_argument("--path-token", action="store_true",
                         help="Also accept the token as a secret path prefix, /s/TOKEN/mcp, for clients that only take a URL")
     args = parser.parse_args(argv)
@@ -1288,9 +1290,9 @@ def main(argv: list[str] | None = None) -> int:
         import uvicorn
         from mcp.server.transport_security import TransportSecuritySettings
 
-        kwargs = {"host": args.host, "port": args.port,
+        kwargs = {"host": args.host,
                   "streamable_http_path": "/mcp", "max_request_body_size": 2 * 1024 * 1024}
-        if is_loopback and args.public_host:
+        if is_loopback and (args.public_host or args.tunnel):
             if args.allow_host:
                 raise ValueError("Use --public-host for tunnel hostnames in loopback mode")
             kwargs["transport_security"] = TransportSecuritySettings(
