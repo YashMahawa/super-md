@@ -280,10 +280,131 @@ class Launcher(unittest.TestCase):
         self.assertIn(f"Exec={wrapper} %F\n", self.entry())
         self.assertEqual((self.data / "super-md/desktop-integration").read_text(), f"{image} 9.9.9\n")
 
+    def test_remove_user_install_moves_the_home_copy_aside(self):
+        home = Path(self.env["HOME"])
+        image = home / ".local/lib/super-md/Super-MD.AppImage"
+        image.parent.mkdir(parents=True)
+        image.write_text("")
+        self.run_launcher("desktop-integration", APPIMAGE=str(image))
+        # The app's "Use the package only" button runs this.
+        out = self.run_launcher("remove-user-install").stdout
+        self.assertIn("Moved the user install", out)
+        self.assertFalse(image.exists())
+        self.assertFalse((self.data / "applications/dev.supermd.SuperMD.desktop").exists())
+        [backup] = sorted((self.data / "super-md").glob("old-user-install-*"))
+        self.assertTrue((backup / ".local/lib/super-md/Super-MD.AppImage").exists())
+        self.assertIn("no user install", self.run_launcher("remove-user-install").stdout)
+
     def test_opt_out_and_agent_commands_do_not_integrate(self):
         self.run_launcher(SUPERMD_NO_DESKTOP_INTEGRATION="1")
         self.run_launcher("--version")
         self.assertFalse((self.data / "applications").exists())
+
+
+FAKE_APPIMAGE = """#!/bin/sh
+# Stands in for the AppImage: unpacks its desktop files, ignores the rest.
+if [ "${1-}" = --appimage-extract ]; then
+    mkdir -p squashfs-root/usr && cp -R "@SHARE@" squashfs-root/usr/share
+fi
+exit 0
+"""
+
+
+@unittest.skipUnless(shutil.which("openssl") and shutil.which("sha256sum"), "needs openssl and sha256sum")
+class InstallerHome(unittest.TestCase):
+    """install.sh in a throwaway HOME, from a signed stand-in release (--from)."""
+
+    def setUp(self):
+        import base64
+        self.root = Path(tempfile.mkdtemp(prefix="supermd-home-"))
+        self.addCleanup(shutil.rmtree, self.root)
+        share = self.root / "share"
+        (share / "applications").mkdir(parents=True)
+        (share / "applications/dev.supermd.SuperMD.desktop").write_text(
+            (HERE / "files/dev.supermd.SuperMD.desktop").read_text().replace("@EXEC@", "super-md").replace("@TRYEXEC@", "super-md"))
+        (share / "mime/packages").mkdir(parents=True)
+        shutil.copy2(HERE / "files/dev.supermd.SuperMD.xml", share / "mime/packages")
+        (share / "icons/hicolor/48x48/apps").mkdir(parents=True)
+        (share / "icons/hicolor/48x48/apps/dev.supermd.SuperMD.png").write_text("x")
+        release = self.root / "release"
+        release.mkdir()
+        image = release / "Super-MD-9.9.9-x86_64.AppImage"
+        image.write_text(FAKE_APPIMAGE.replace("@SHARE@", str(share)))
+        image.chmod(0o755)
+        key = self.root / "key.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(key)], check=True)
+        public = base64.b64encode(subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"],
+                                                 check=True, capture_output=True).stdout).decode()
+        package.build_sums(argparse.Namespace(dir=release, key=str(key), public=public))
+        key.unlink()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.data = self.home / ".local/share"
+        self.bin = self.home / ".local/bin"
+        self.system = self.root / "system"
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "xdg-mime").write_text("#!/bin/sh\nexit 0\n")  # keep the real one out of the test
+        (tools / "xdg-mime").chmod(0o755)
+        self.env = {"HOME": str(self.home), "PATH": f"{tools}:/usr/bin:/bin", "SUPERMD_TEST_RELEASE_KEY": public,
+                    "SUPERMD_TEST_SYSTEM_ROOT": str(self.system), "LC_ALL": "C"}
+
+    def install(self, *args):
+        result = subprocess.run(["sh", str(HERE / "install.sh"), "--from", str(self.root / "release"), "--no-agents", *args],
+                                env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stderr
+
+    def backups(self) -> list[Path]:
+        return sorted(self.data.glob("super-md/old-user-install-*"))
+
+    def test_a_foreign_launcher_link_is_moved_aside_not_written_through(self):
+        other = self.root / "qt/super-md"
+        other.parent.mkdir()
+        other.write_text("#!/bin/sh\nexec qt-app\n")
+        self.bin.mkdir(parents=True)
+        (self.bin / "super-md").symlink_to(other)
+        log = self.install()
+        self.assertEqual(other.read_text(), "#!/bin/sh\nexec qt-app\n", "wrote through the link")
+        launcher = self.bin / "super-md"
+        self.assertFalse(launcher.is_symlink())
+        self.assertIn("# Installed by the Super MD installer", launcher.read_text())
+        [backup] = self.backups()
+        self.assertEqual((backup / ".local/bin/super-md").readlink(), other)
+        self.assertIn("not written by this installer", log)
+        # The desktop files are replaced through a rename too.
+        entry = self.data / "applications/dev.supermd.SuperMD.desktop"
+        self.assertFalse(entry.is_symlink())
+        self.assertIn(f"TryExec={launcher}", entry.read_text())
+        # --uninstall removes our launcher but leaves anyone else's alone.
+        self.install("--uninstall")
+        self.assertFalse(launcher.exists())
+        launcher.write_text("#!/bin/sh\nexec qt-app\n")
+        self.assertIn("did not write it", self.install("--uninstall"))
+        self.assertTrue(launcher.exists())
+
+    def test_a_user_install_shadowing_the_package_is_moved_aside(self):
+        self.install()
+        user_files = [self.bin / "super-md", self.home / ".local/lib/super-md/Super-MD.AppImage",
+                      self.data / "applications/dev.supermd.SuperMD.desktop",
+                      self.data / "mime/packages/dev.supermd.SuperMD.xml",
+                      self.data / "icons/hicolor/48x48/apps/dev.supermd.SuperMD.png"]
+        for path in user_files:
+            self.assertTrue(path.exists(), path)
+        # A system package arrives: the installer warns about the AppImage...
+        (self.system / "usr/lib/super-md").mkdir(parents=True)
+        (self.system / "usr/lib/super-md/install-kind").write_text("pacman\n")
+        self.assertIn("also installed system-wide", self.install("--yes"))
+        # ...and moves the user install aside, keeping each file.
+        log = self.install("--remove-user-install")
+        self.assertIn("so the system package runs", log)
+        for path in user_files:
+            self.assertFalse(path.exists() or path.is_symlink(), path)
+        [backup] = self.backups()
+        for path in user_files:
+            self.assertTrue((backup / path.relative_to(self.home)).exists(), path)
+        self.assertFalse((self.home / ".local/lib/super-md").exists())
+        self.assertIn("no user install", self.install("--remove-user-install"))
 
 
 class AptVersions(unittest.TestCase):

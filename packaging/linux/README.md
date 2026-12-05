@@ -132,7 +132,16 @@ fingerprint before trusting it. Anywhere else, or with `--appimage` /
 integration. It then sets up the MCP runtime and offers to add the skill and
 MCP server to detected agents. `--uninstall [--purge]` removes the package,
 the repository configuration and key, the user desktop entries and the
-`.smd` default it set. Test it without touching your HOME:
+`.smd` default it set.
+
+A per-user AppImage install would shadow a system package (`~/.local/bin`
+comes first on PATH and `~/.local/share/applications` overrides the system
+menu entry), so after a package install the installer moves an earlier user
+install aside into `~/.local/share/super-md/old-user-install-DATE/`;
+`--remove-user-install` does only that, and the app's Settings › Updates
+offers the same when it finds both. The installer never writes through a
+symlink: a `~/.local/bin/super-md` it did not write is moved aside, not
+overwritten, and `--uninstall` leaves it alone. Test it without touching your HOME:
 
 ```sh
 HOME=~/.cache/supermd-installer-test/h sh packaging/linux/install.sh --from dist/linux --yes

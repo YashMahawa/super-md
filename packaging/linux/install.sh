@@ -24,6 +24,10 @@
 #   --uninstall       remove Super MD and what this installer added
 #                     (package, repository configuration and signing key)
 #   --purge           with --uninstall, also delete the MCP runtime and tokens
+#   --remove-user-install
+#                     move an AppImage install in ~/.local aside (to
+#                     ~/.local/share/super-md/old-user-install-*) so the
+#                     system package is the one that runs
 #   --help
 set -eu
 
@@ -52,6 +56,11 @@ STATE="$DATA/super-md/installer"
 APPIMAGE="$LIB/Super-MD.AppImage"
 # .smd types this installer (or the AppImage) made Super MD the default for.
 CLAIMED="$DATA/super-md/desktop-claimed"
+# The line under the shebang of the launcher this installer writes.
+MARKER="# Installed by the Super MD installer"
+# A system package (deb, rpm, pacman) installs these. Tests point
+# SUPERMD_TEST_SYSTEM_ROOT at a stand-in folder.
+SYSTEM_ROOT="${SUPERMD_TEST_SYSTEM_ROOT-}"
 
 method="" agents="ask" assume_yes=0 from="" action="install" purge=0 version=""
 
@@ -70,7 +79,8 @@ while [ $# -gt 0 ]; do
         --version) shift; version="${1:?--version needs a version, e.g. 0.7.0-beta.1}"; version="${version#v}"; method="appimage" ;;
         --uninstall) action="uninstall" ;;
         --purge) purge=1 ;;
-        --help|-h) sed -n '2,28p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --remove-user-install) action="remove-user-install" ;;
+        --help|-h) sed -n '2,32p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1 (see --help)" ;;
     esac
     shift
@@ -256,21 +266,28 @@ install_appimage() {
     chmod 755 "$tmp/$name"
 
     mkdir -p "$LIB" "$BIN"
+    [ ! -L "$APPIMAGE" ] || backup "$APPIMAGE"
     mv -f "$tmp/$name" "$APPIMAGE"
     run="$APPIMAGE"
     if ! have fusermount3 && ! have fusermount; then
         note "FUSE is missing, so the AppImage runs by unpacking itself each time (slower)."
         note "Install fuse3 (or libfuse2) to start it faster."
     fi
-    cat > "$BIN/super-md" <<EOF
+    # Never write through a link or over someone else's super-md command.
+    if { [ -e "$BIN/super-md" ] || [ -L "$BIN/super-md" ]; } && ! ours "$BIN/super-md"; then
+        backup "$BIN/super-md"
+        note "Moved the existing $BIN/super-md (not written by this installer) to $backup_dir."
+    fi
+    cat > "$tmp/launcher" <<EOF
 #!/bin/sh
-# Installed by the Super MD installer; runs the AppImage.
+$MARKER; runs the AppImage.
 if ! command -v fusermount3 >/dev/null 2>&1 && ! command -v fusermount >/dev/null 2>&1; then
     export APPIMAGE_EXTRACT_AND_RUN=1
 fi
 exec "$run" "\$@"
 EOF
-    chmod 755 "$BIN/super-md"
+    chmod 755 "$tmp/launcher"
+    put "$tmp/launcher" "$BIN/super-md"
     integrate_desktop
     echo appimage > "$STATE/method"
 }
@@ -290,12 +307,13 @@ integrate_desktop() {
              /^TryExec=/ { print ENVIRON["TRY_LINE"]; next }
              /^X-SuperMD-Source=/ { next }
              { print }
-             END { print ENVIRON["SOURCE_LINE"] }' "$share/applications/$APP_ID.desktop" > "$DATA/applications/$APP_ID.desktop"
-    cp "$share/mime/packages/$APP_ID.xml" "$DATA/mime/packages/$APP_ID.xml"
+             END { print ENVIRON["SOURCE_LINE"] }' "$share/applications/$APP_ID.desktop" > "$tmp/$APP_ID.desktop"
+    put "$tmp/$APP_ID.desktop" "$DATA/applications/$APP_ID.desktop"
+    put "$share/mime/packages/$APP_ID.xml" "$DATA/mime/packages/$APP_ID.xml"
     for icon in "$share"/icons/hicolor/*/apps/$APP_ID.*; do
         size=$(basename "$(dirname "$(dirname "$icon")")")
         mkdir -p "$DATA/icons/hicolor/$size/apps"
-        cp "$icon" "$DATA/icons/hicolor/$size/apps/"
+        put "$icon" "$DATA/icons/hicolor/$size/apps/${icon##*/}"
     done
     refresh_caches
 }
@@ -307,6 +325,54 @@ desktop_quote() {
             printf '"%s"' "$(printf '%s' "$1" | sed -e 's/[\\"`$]/\\\\&/g' -e 's/%/%%/g')" ;;
         *) printf '%s' "$1" ;;
     esac
+}
+
+# Copy SRC to DEST through a temporary file and a rename, so a link at
+# DEST is replaced, never written through.
+put() { # SRC DEST
+    cp "$1" "$2.supermd-new.$$" && chmod 644 "$2.supermd-new.$$" &&
+        { [ ! -x "$1" ] || chmod 755 "$2.supermd-new.$$"; } && mv -f "$2.supermd-new.$$" "$2"
+}
+
+# The launcher this installer wrote: a plain file with its marker line.
+ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -q "^$MARKER" "$1" 2>/dev/null; }
+
+# Move PATH (a link is moved as the link) into this run's backup folder,
+# keeping its place under $HOME.
+backup_dir=""
+backup() { # PATH
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    [ -n "$backup_dir" ] || backup_dir="$DATA/super-md/old-user-install-$(date +%Y%m%d-%H%M%S)"
+    rel=${1#"$HOME"/}
+    mkdir -p "$backup_dir/$(dirname "$rel")"
+    mv -f "$1" "$backup_dir/$rel"
+}
+
+system_installed() {
+    [ -f "$SYSTEM_ROOT/usr/share/applications/$APP_ID.desktop" ] || [ -f "$SYSTEM_ROOT/usr/lib/super-md/install-kind" ]
+}
+
+# What an AppImage install (this installer's or the AppImage's own) put in
+# ~/.local. Any super-md command there shadows the package's too.
+user_install_files() {
+    for file in "$BIN/super-md" "$APPIMAGE" "$APPIMAGE.previous" "$DATA/applications/$APP_ID.desktop" \
+        "$DATA/mime/packages/$APP_ID.xml" "$DATA"/icons/hicolor/*/apps/$APP_ID.*; do
+        if [ -e "$file" ] || [ -L "$file" ]; then printf '%s\n' "$file"; fi
+    done
+}
+
+# Move an earlier user-level install aside so the system package runs.
+migrate_user_install() {
+    files=$(user_install_files)
+    [ -n "$files" ] || return 0
+    old_ifs=$IFS; IFS='
+'
+    for file in $files; do backup "$file"; done
+    IFS=$old_ifs
+    rm -f "$DATA/super-md/desktop-integration"
+    rmdir "$LIB" 2>/dev/null || true
+    refresh_caches
+    note "Moved the earlier user install (AppImage, launcher, menu entry) to $backup_dir so the system package runs."
 }
 
 refresh_caches() {
@@ -394,8 +460,20 @@ do_install() {
         fi
         [ -n "$method" ] && echo "$method" > "$STATE/method"
     fi
-    if [ -z "$method" ] || [ "$method" = appimage ]; then
+    if [ -n "$method" ] && [ "$method" != appimage ]; then
+        migrate_user_install
+    else
         method=appimage
+        if system_installed; then
+            say "Super MD is also installed system-wide by your package manager."
+            if [ "$assume_yes" = 0 ] && ask "Keep only the system package (skip the AppImage, move any user copy aside)?"; then
+                migrate_user_install
+                say "Super MD is installed (system package)."
+                return 0
+            fi
+            note "The AppImage in ~/.local will run instead of the system package. To undo:"
+            note "curl -fsSL $PAGES/install.sh | sh -s -- --remove-user-install"
+        fi
         install_appimage
     fi
     claim_smd_if_free
@@ -436,7 +514,10 @@ do_uninstall() {
         say "Removing the package"; as_root pacman -R --noconfirm super-md-bin </dev/null || true
     fi
     say "Removing the app files"
-    rm -f "$APPIMAGE" "$APPIMAGE.previous" "$BIN/super-md" "$DATA/applications/$APP_ID.desktop" \
+    if ours "$BIN/super-md"; then rm -f "$BIN/super-md"
+    elif [ -e "$BIN/super-md" ] || [ -L "$BIN/super-md" ]; then note "Left $BIN/super-md alone: this installer did not write it."
+    fi
+    rm -f "$APPIMAGE" "$APPIMAGE.previous" "$DATA/applications/$APP_ID.desktop" \
         "$DATA/mime/packages/$APP_ID.xml" "$DATA/super-md/desktop-integration"
     rm -f "$DATA"/icons/hicolor/*/apps/$APP_ID.*
     rmdir "$LIB" 2>/dev/null || true
@@ -457,4 +538,13 @@ do_uninstall() {
     say "Super MD is uninstalled."
 }
 
-if [ "$action" = uninstall ]; then do_uninstall; else do_install; fi
+case "$action" in
+    uninstall) do_uninstall ;;
+    remove-user-install)
+        if [ -z "$(user_install_files)" ]; then say "There is no user install of Super MD in ~/.local."
+        else
+            migrate_user_install
+            system_installed || note "No system package of Super MD was found: rerun this installer to get one."
+        fi ;;
+    *) do_install ;;
+esac

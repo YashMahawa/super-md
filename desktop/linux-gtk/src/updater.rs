@@ -70,6 +70,39 @@ pub(crate) fn package_command(kind: Kind) -> Option<&'static str> {
     }
 }
 
+/// The first line under the shebang of the launcher install.sh writes.
+const INSTALLER_MARKER: &str = "# Installed by the Super MD installer";
+const APP_ID: &str = "dev.supermd.SuperMD";
+
+/// A system package (deb, rpm, pacman) is installed under `root`.
+fn system_install_in(root: &Path) -> bool {
+    root.join("usr/share/applications").join(format!("{APP_ID}.desktop")).is_file()
+        || root.join("usr/lib/super-md/install-kind").is_file()
+}
+
+/// A per-user install in ~/.local: the installer's AppImage or launcher, or
+/// a menu entry the AppImage or tarball added for itself.
+fn user_install_in(home: &Path, data: &Path) -> bool {
+    let launcher = home.join(".local/bin/super-md");
+    home.join(".local/lib/super-md/Super-MD.AppImage").exists()
+        || data.join("applications").join(format!("{APP_ID}.desktop")).exists()
+        || std::fs::read_to_string(&launcher).is_ok_and(|text| text.lines().nth(1).is_some_and(|line| line.starts_with(INSTALLER_MARKER)))
+}
+
+/// Super MD is installed both by the package manager and per user; the
+/// per-user copy comes first in the launcher and on PATH, so it runs.
+pub(crate) fn installed_twice() -> bool {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return false };
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join(".local/share"));
+    system_install_in(Path::new("/")) && user_install_in(&home, &data)
+}
+
+/// The launcher script next to this binary: `super-md remove-user-install`
+/// moves the per-user install aside.
+pub(crate) fn launcher_script() -> Option<PathBuf> {
+    std::env::current_exe().ok().map(|exe| exe.with_file_name("super-md")).filter(|path| path.is_file())
+}
+
 /// The release's AppImage asset name.
 pub(crate) fn appimage_asset(version: &str) -> String {
     format!("Super-MD-{version}-x86_64.AppImage")
@@ -165,6 +198,28 @@ mod tests {
         assert!(package_command(Kind::Arch).unwrap().contains("super-md-bin"));
         assert_eq!(package_command(Kind::AppImage), None);
         assert_eq!(package_command(Kind::Manual), None);
+    }
+
+    #[test]
+    fn a_user_install_next_to_a_package_is_found() {
+        let root = std::env::temp_dir().join(format!("supermd-twice-{}", std::process::id()));
+        let (system, home) = (root.join("system"), root.join("home"));
+        let data = home.join(".local/share");
+        std::fs::create_dir_all(system.join("usr/lib/super-md")).unwrap();
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        assert!(!system_install_in(&system));
+        std::fs::write(system.join("usr/lib/super-md/install-kind"), "pacman\n").unwrap();
+        assert!(system_install_in(&system));
+        // Someone else's super-md command is not a Super MD user install.
+        std::fs::write(home.join(".local/bin/super-md"), "#!/bin/sh\nexec other-app\n").unwrap();
+        assert!(!user_install_in(&home, &data));
+        std::fs::write(home.join(".local/bin/super-md"), "#!/bin/sh\n# Installed by the Super MD installer; runs the AppImage.\n").unwrap();
+        assert!(user_install_in(&home, &data));
+        std::fs::remove_file(home.join(".local/bin/super-md")).unwrap();
+        std::fs::create_dir_all(data.join("applications")).unwrap();
+        std::fs::write(data.join("applications/dev.supermd.SuperMD.desktop"), "[Desktop Entry]\n").unwrap();
+        assert!(user_install_in(&home, &data));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -7,6 +7,10 @@
 #                               add this copy (AppImage or tarball) to the app
 #                               launcher, icons and the .smd file type for the
 #                               current user, or take it out again
+#   super-md remove-user-install
+#                               move a per-user install (AppImage, launcher,
+#                               menu entry, icons in ~/.local) aside so the
+#                               system package is the one that runs
 #   super-md --version
 #
 # An AppImage or unpacked tarball integrates itself on its first start and
@@ -32,6 +36,35 @@ refresh_desktop_caches() { # DATA
         gtk-update-icon-cache -q -t "$1/icons/hicolor" 2>/dev/null || true
     fi
     touch "$1/icons/hicolor" 2>/dev/null || true
+}
+
+# Copy through a temporary file and a rename: a link at DEST is replaced,
+# never written through.
+put() { # SRC DEST
+    cp "$1" "$2.supermd-new.$$" && chmod 644 "$2.supermd-new.$$" && mv -f "$2.supermd-new.$$" "$2"
+}
+
+# Move a per-user install aside (into ~/.local/share/super-md/old-user-
+# install-DATE, keeping each file's place under $HOME) so the system
+# package's launcher entry and command are the ones that run.
+remove_user_install() {
+    data="${XDG_DATA_HOME:-$HOME/.local/share}"
+    appimage="$HOME/.local/lib/super-md/Super-MD.AppImage"
+    backup="$data/super-md/old-user-install-$(date +%Y%m%d-%H%M%S)"
+    moved=0
+    for file in "$HOME/.local/bin/super-md" "$appimage" "$appimage.previous" "$data/applications/$APP_ID.desktop" \
+        "$data/mime/packages/$APP_ID.xml" "$data"/icons/hicolor/*/apps/"$APP_ID".*; do
+        [ -e "$file" ] || [ -L "$file" ] || continue
+        rel=${file#"$HOME"/}
+        mkdir -p "$backup/$(dirname "$rel")"
+        mv -f "$file" "$backup/$rel"
+        moved=1
+    done
+    rm -f "$data/super-md/desktop-integration"
+    rmdir "$HOME/.local/lib/super-md" 2>/dev/null || true
+    [ "$moved" = 1 ] || { echo "There is no user install of Super MD in ~/.local."; return 0; }
+    refresh_desktop_caches "$data"
+    echo "Moved the user install of Super MD to $backup."
 }
 
 desktop_integration() {
@@ -99,12 +132,12 @@ desktop_integration() {
              END { print ENVIRON["SOURCE_LINE"] }' "$share/applications/$APP_ID.desktop" > "$entry.new"
     chmod 644 "$entry.new"
     mv -f "$entry.new" "$entry"
-    cp "$share/mime/packages/$APP_ID.xml" "$data/mime/packages/$APP_ID.xml"
+    put "$share/mime/packages/$APP_ID.xml" "$data/mime/packages/$APP_ID.xml"
     for icon in "$share"/icons/hicolor/*/apps/"$APP_ID".*; do
         [ -f "$icon" ] || continue
         size=$(basename "$(dirname "$(dirname "$icon")")")
         mkdir -p "$data/icons/hicolor/$size/apps"
-        cp "$icon" "$data/icons/hicolor/$size/apps/"
+        put "$icon" "$data/icons/hicolor/$size/apps/${icon##*/}"
     done
     refresh_desktop_caches "$data"
     # .smd and .fmd open in Super MD unless another app already claims them.
@@ -123,6 +156,7 @@ case "${1-}" in
     agent) shift; exec "$here/super-md-agent" "$@" ;;
     engine) shift; exec "$here/smd-engine" "$@" ;;
     desktop-integration) shift; desktop_integration "$@"; exit $? ;;
+    remove-user-install) remove_user_install; exit $? ;;
     --version|-V) cat "$here/VERSION"; exit 0 ;;
 esac
 case "$(cat "$here/install-kind" 2>/dev/null || true)" in

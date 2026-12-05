@@ -306,6 +306,9 @@ pub(super) fn updates_page() -> gtk::Widget {
         note.set_selectable(true);
         section.append(&note);
     }
+    if let Some(script) = crate::updater::launcher_script().filter(|_| crate::updater::installed_twice()) {
+        section.append(&twice_notice(script));
+    }
     let status = crate::settings::note("");
     status.set_visible(false);
     let action = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -367,6 +370,39 @@ pub(super) fn updates_page() -> gtk::Widget {
         });
     });
     section.upcast()
+}
+
+/// Two installs: offer to move the per-user one aside so the package runs.
+fn twice_notice(script: PathBuf) -> gtk::Widget {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let note = crate::settings::note(tr("Super MD is installed twice: by your package manager and as an AppImage in your home folder. The copy in your home folder runs instead of the package."));
+    let button = gtk::Button::with_label(tr("Use the package only"));
+    button.add_css_class("pill");
+    button.set_halign(gtk::Align::Start);
+    column.append(&note);
+    column.append(&button);
+    button.connect_clicked(move |button| {
+        button.set_sensitive(false);
+        let argv = [script.as_os_str(), std::ffi::OsStr::new("remove-user-install")];
+        let note = note.clone();
+        let button = button.clone();
+        match gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE) {
+            Ok(process) => process.wait_check_async(gio::Cancellable::NONE, move |outcome| {
+                if outcome.is_ok() {
+                    note.set_label(tr("Moved the copy in your home folder aside. Start Super MD again from your app launcher."));
+                    button.set_visible(false);
+                } else {
+                    note.set_label(tr("Could not move the copy in your home folder aside."));
+                    button.set_sensitive(true);
+                }
+            }),
+            Err(_) => {
+                note.set_label(tr("Could not move the copy in your home folder aside."));
+                button.set_sensitive(true);
+            }
+        }
+    });
+    column.upcast()
 }
 
 /// What to do about an available update, by install kind.
