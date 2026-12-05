@@ -26,6 +26,10 @@ class MultiSessionLiveClient:
         directory = Path(sessions_dir).expanduser()
         if directory.is_symlink():
             raise ValueError("Live discovery directory must not be a symlink")
+        if not directory.exists() and not directory.parent.is_symlink():
+            # An agent configured before the app first shared its tabs: wait
+            # for sessions in the private folder the app will use.
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.directory = directory.resolve(strict=True)
         if not self.directory.is_dir():
             raise ValueError("Live discovery path must be a directory")

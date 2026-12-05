@@ -73,6 +73,15 @@ class BearerAuthTest(unittest.IsolatedAsyncioTestCase):
 
 
 class MultiSessionLiveClientTest(unittest.TestCase):
+    def test_missing_discovery_folder_is_created_private(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder) / "share" / "agent-sessions"
+            live = MultiSessionLiveClient(directory)
+            self.assertTrue(directory.is_dir())
+            if os.name == "posix":
+                self.assertEqual(directory.stat().st_mode & 0o077, 0)
+            self.assertEqual(live.list_tabs()["tabs"], [])
+
     def test_explicit_discovery_is_mapped_to_a_session_qualified_tab_without_token_output(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
