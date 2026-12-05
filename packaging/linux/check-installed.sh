@@ -8,7 +8,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 super-md --version
 kind=$(cat "$lib/install-kind")
-case "$kind" in deb|rpm|arch) echo "install-kind: $kind" ;; *) fail "install-kind is $kind" ;; esac
+case "$kind" in deb|rpm|arch|pacman) echo "install-kind: $kind" ;; *) fail "install-kind is $kind" ;; esac
 if ldd "$lib/supermd-linux" "$lib/smd-engine" | grep 'not found'; then fail "missing shared libraries"; fi
 for file in /usr/share/applications/dev.supermd.SuperMD.desktop /usr/share/mime/packages/dev.supermd.SuperMD.xml \
     /usr/share/metainfo/dev.supermd.SuperMD.metainfo.xml /usr/share/icons/hicolor/scalable/apps/dev.supermd.SuperMD.svg; do

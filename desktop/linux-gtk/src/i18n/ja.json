@@ -556,6 +556,7 @@
  "Unpin note": "ノートのピン留めを外す",
  "Unsaved drafts are recovered in either mode. Welcome is shown only on first use.": "保存していない下書きはどちらのモードでも復元されます。ようこそ画面は初回のみ表示されます。",
  "Untitled": "無題",
+ "Update command: {command}": "更新コマンド: {command}",
  "Updates": "アップデート",
  "Use Ctrl, Alt or a function key.": "Ctrl、Alt、またはファンクションキーを使ってください。",
  "Use default font": "既定のフォントを使用",

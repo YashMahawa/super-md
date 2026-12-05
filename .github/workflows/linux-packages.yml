@@ -1,9 +1,13 @@
 name: Linux packages (native GTK)
 
 # Builds the native GTK edition's Linux packages from one set of release
-# binaries, installs each in a clean container, and (only when asked)
-# publishes them:
+# binaries, installs each in a clean container from a locally signed
+# repository (apt, pacman, dnf) and through the one-line installer, and
+# (only when asked) publishes them to the release and to the signed apt,
+# pacman and dnf repositories on GitHub Pages:
 #   gh workflow run linux-packages.yml -f tag=v0.7.0 -f publish=true
+# Without publish=true the workflow builds and tests the dispatched branch
+# (the tag is only used when publishing, and must match the app version).
 #
 # Secrets used when publishing (added by the maintainer, in the `release`
 # environment):
@@ -11,7 +15,8 @@ name: Linux packages (native GTK)
 #                               SHA256SUMS-linux for the in-app updater and
 #                               the installer; its public half is
 #                               packaging/keys/update-signing.pub
-#   APT_GPG_PRIVATE_KEY         armoured GPG secret key that signs the apt repo
+#   APT_GPG_PRIVATE_KEY         armoured GPG secret key that signs the apt,
+#                               pacman and dnf repositories (and the packages)
 #   APT_GPG_PASSPHRASE          its passphrase (may be empty)
 
 on:
@@ -22,7 +27,7 @@ on:
         required: true
         type: string
       publish:
-        description: Upload to the GitHub release and update the apt repository
+        description: Upload to the GitHub release and update the apt, pacman and dnf repositories
         type: boolean
         default: false
   pull_request:
@@ -35,6 +40,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
+  # What to build: the tag when publishing, else the dispatched commit.
+  SOURCE_REF: ${{ inputs.publish && inputs.tag || github.sha }}
   APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
   APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 
@@ -53,7 +60,10 @@ jobs:
             libgtk-4-dev libenchant-2-dev python3 librsvg2-bin dpkg-dev desktop-file-utils appstream file openssl
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ env.SOURCE_REF }}
+      - name: The tag matches the app version
+        if: inputs.publish
+        run: test "v$(python3 packaging/linux/stage.py --out . --kind tarball --print-version)" = "${{ inputs.tag }}"
       - name: Test the packaging scripts
         run: python3 -m unittest discover -s packaging/linux -p 'test_*.py'
       - uses: dtolnay/rust-toolchain@stable
@@ -109,6 +119,32 @@ jobs:
           name: linux-rpm
           path: rpm
 
+  arch:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - name: makepkg the repository package (super-md) and the AUR package (super-md-bin)
+        run: |
+          useradd -m builder
+          mkdir -p /home/builder/arch /home/builder/aur
+          cp dist/arch/PKGBUILD dist/super-md-*-x86_64.tar.gz /home/builder/arch/
+          cp -r dist/aur/. dist/super-md-*-x86_64.tar.gz /home/builder/aur/
+          chown -R builder /home/builder
+          su builder -c 'cd ~/aur && makepkg --printsrcinfo | diff - .SRCINFO && makepkg --noconfirm --nodeps'
+          su builder -c 'cd ~/arch && makepkg --noconfirm --nodeps'
+          mkdir arch && cp /home/builder/arch/super-md-*-x86_64.pkg.tar.zst arch/
+          ls -la arch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arch
+          path: arch
+
   test-deb:
     needs: build
     runs-on: ubuntu-24.04
@@ -118,64 +154,172 @@ jobs:
         image: ["debian:trixie", "ubuntu:rolling"]
     container: ${{ matrix.image }}
     steps:
+      - run: |
+          apt-get update && apt-get install -y --no-install-recommends gnupg python3 dpkg-dev ca-certificates \
+            desktop-file-utils shared-mime-info xdg-utils
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ env.SOURCE_REF }}
       - uses: actions/download-artifact@v4
         with:
           name: linux-packages
           path: dist
-      - name: Install from a signed apt repository (throwaway key)
+      - name: Sign a local apt repository with a throwaway key
         run: |
-          apt-get update && apt-get install -y --no-install-recommends gnupg python3 dpkg-dev ca-certificates
           export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --passphrase '' --quick-gen-key "CI <ci@invalid>" ed25519 sign 1d
+          gpg --batch --passphrase '' --quick-gen-key "Super MD CI test key <ci@invalid>" ed25519 sign 1d
           key=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
-          python3 packaging/linux/package.py apt-repo --debs dist --repo "$RUNNER_TEMP/apt" --key-id "$key" --url "file://$RUNNER_TEMP/apt"
-          install -Dm644 "$RUNNER_TEMP/apt/super-md-archive-keyring.gpg" /usr/share/keyrings/super-md-archive-keyring.gpg
-          cp "$RUNNER_TEMP/apt/super-md.sources" /etc/apt/sources.list.d/
+          echo "REPO_KEY=$key" >> "$GITHUB_ENV"
+          python3 packaging/linux/package.py apt-repo --debs dist --repo "$RUNNER_TEMP/site/apt" --key-id "$key" \
+            --url "file://$RUNNER_TEMP/site/apt"
+          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$RUNNER_TEMP/site/super-md.asc"
+      - name: Install from the signed apt repository by hand
+        run: |
+          install -Dm644 "$RUNNER_TEMP/site/apt/super-md-archive-keyring.gpg" /usr/share/keyrings/super-md-archive-keyring.gpg
+          cp "$RUNNER_TEMP/site/apt/super-md.sources" /etc/apt/sources.list.d/
           apt-get update
           apt-get install -y super-md
-      - name: Check the installed app
-        run: sh packaging/linux/check-installed.sh
+      - run: sh packaging/linux/check-installed.sh
+      - run: sh packaging/linux/check-desktop.sh system
+      - name: Remove it again
+        run: |
+          apt-get remove -y super-md
+          rm /etc/apt/sources.list.d/super-md.sources /usr/share/keyrings/super-md-archive-keyring.gpg
+      - name: One-line installer (apt repository), then --uninstall
+        run: |
+          export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          sh packaging/linux/install.sh --yes --no-agents
+          test "$(cat "$HOME/.local/share/super-md/installer/method")" = apt
+          dpkg -s super-md >/dev/null
+          sh packaging/linux/check-desktop.sh system
+          sh packaging/linux/install.sh --uninstall
+          ! dpkg -s super-md >/dev/null 2>&1
+          test ! -e /etc/apt/sources.list.d/super-md.sources
+          test ! -e /usr/share/keyrings/super-md-archive-keyring.gpg
+          ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
+
+  test-arch:
+    needs: arch
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed python gnupg desktop-file-utils shared-mime-info xdg-utils
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_REF }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arch
+          path: arch
+      - name: Sign a local pacman repository with a throwaway key
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-gen-key "Super MD CI test key <ci@invalid>" ed25519 sign 1d
+          key=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          echo "REPO_KEY=$key" >> "$GITHUB_ENV"
+          python3 packaging/linux/package.py pacman-repo --pkgs arch --repo "$RUNNER_TEMP/site/arch/x86_64" --key-id "$key"
+          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$RUNNER_TEMP/site/super-md.asc"
+          ls -la "$RUNNER_TEMP/site/arch/x86_64"
+          cp /etc/pacman.conf "$RUNNER_TEMP/pacman.conf.orig"
+      - name: Install from the signed pacman repository by hand (SigLevel = Required)
+        run: |
+          pacman-key --add "$RUNNER_TEMP/site/super-md.asc"
+          pacman-key --lsign-key "$REPO_KEY"
+          printf '\n[super-md]\nSigLevel = Required\nServer = file://%s/arch/$arch\n' "$RUNNER_TEMP/site" >> /etc/pacman.conf
+          pacman -Sy --noconfirm super-md
+          test "$(cat /usr/lib/super-md/install-kind)" = pacman
+      - run: sh packaging/linux/check-installed.sh
+      - run: sh packaging/linux/check-desktop.sh system
+      - name: A tampered database is refused
+        run: |
+          db="$RUNNER_TEMP/site/arch/x86_64/super-md.db"
+          cp "$db" "$RUNNER_TEMP/db.orig"
+          printf 'tampered' >> "$db"
+          if pacman -Syy; then echo "pacman accepted a tampered database"; exit 1; fi
+          cp "$RUNNER_TEMP/db.orig" "$db"
+      - name: Remove it again
+        run: |
+          pacman -Rns --noconfirm super-md
+          cp "$RUNNER_TEMP/pacman.conf.orig" /etc/pacman.conf
+          pacman-key --delete "$REPO_KEY"
+      - name: One-line installer (pacman repository), then --uninstall
+        run: |
+          export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          sh packaging/linux/install.sh --yes --no-agents
+          test "$(cat "$HOME/.local/share/super-md/installer/method")" = pacman
+          grep -A2 -x '\[super-md\]' /etc/pacman.conf
+          grep -A2 -x '\[super-md\]' /etc/pacman.conf | grep -qx 'SigLevel = Required'
+          pacman-key --list-keys "$REPO_KEY" >/dev/null
+          pacman -Q super-md
+          sh packaging/linux/check-desktop.sh system
+          sh packaging/linux/install.sh --uninstall
+          ! pacman -Q super-md 2>/dev/null
+          cmp /etc/pacman.conf "$RUNNER_TEMP/pacman.conf.orig"
+          ! pacman-key --list-keys "$REPO_KEY" >/dev/null 2>&1
+          ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
 
   test-rpm:
     needs: rpm
     runs-on: ubuntu-24.04
-    container: fedora:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Built on Fedora 42; installed on every supported Fedora.
+        image: ["fedora:41", "fedora:42", "fedora:rawhide"]
+    container: ${{ matrix.image }}
     steps:
+      - run: dnf -y install python3 gnupg2 rpm-sign createrepo_c desktop-file-utils shared-mime-info xdg-utils findutils
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ env.SOURCE_REF }}
       - uses: actions/download-artifact@v4
         with:
           name: linux-rpm
           path: rpm
-      - run: dnf -y install $(ls rpm/*.x86_64.rpm) python3
-      - run: sh packaging/linux/check-installed.sh
-
-  test-arch:
-    needs: build
-    runs-on: ubuntu-24.04
-    container: archlinux:latest
-    steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git python
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.sha }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-packages
-          path: dist
-      - name: makepkg the AUR package from the local tarball
+      - name: Sign a local dnf repository with a throwaway key
         run: |
-          useradd -m builder
-          cp -r dist/aur /home/builder/aur && cp dist/super-md-*-x86_64.tar.gz /home/builder/aur/
-          chown -R builder /home/builder/aur
-          su builder -c 'cd ~/aur && makepkg --printsrcinfo | diff - .SRCINFO && makepkg --noconfirm --nodeps'
-          # builder cannot install the runtime dependencies; pacman -U pulls them from the repos.
-          pacman -U --noconfirm /home/builder/aur/super-md-bin-*.pkg.tar.zst
+          export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-gen-key "Super MD CI test key <ci@invalid>" ed25519 sign 1d
+          key=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          echo "REPO_KEY=$key" >> "$GITHUB_ENV"
+          site="$RUNNER_TEMP/site"
+          python3 packaging/linux/package.py rpm-repo --rpms rpm --repo "$site/rpm/fedora/x86_64" --key-id "$key" \
+            --url "file://$site/rpm/fedora/x86_64" --key-url "file://$site/super-md.asc"
+          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$site/super-md.asc"
+          ls -la "$site/rpm/fedora/x86_64" "$site/rpm/fedora/x86_64/repodata"
+          cat "$site/rpm/super-md.repo"
+      - name: Install from the signed dnf repository by hand (gpgcheck=1, repo_gpgcheck=1)
+        run: |
+          cp "$RUNNER_TEMP/site/rpm/super-md.repo" /etc/yum.repos.d/super-md.repo
+          dnf -y install super-md
+          rpm -q super-md
+          # dnf installed it with gpgcheck=1; the package carries our signature.
+          rpm -Kv "$(ls "$RUNNER_TEMP"/site/rpm/fedora/x86_64/super-md-*.x86_64.rpm | head -n1)" | tee /dev/stderr |
+            grep -Eqi 'signature.*: OK' 
       - run: sh packaging/linux/check-installed.sh
+      - run: sh packaging/linux/check-desktop.sh system
+      - name: Remove it again
+        run: |
+          dnf -y remove super-md
+          rm /etc/yum.repos.d/super-md.repo
+          rpmkeys --delete "$REPO_KEY" 2>/dev/null || rpm -e --allmatches "gpg-pubkey-$(printf '%s' "$REPO_KEY" | tail -c 8 | tr A-F a-f)"
+      - name: One-line installer (dnf repository), then --uninstall
+        run: |
+          export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          sh packaging/linux/install.sh --yes --no-agents
+          test "$(cat "$HOME/.local/share/super-md/installer/method")" = dnf
+          grep -qx 'gpgcheck=1' /etc/yum.repos.d/super-md.repo
+          grep -qx 'repo_gpgcheck=1' /etc/yum.repos.d/super-md.repo
+          rpm -q super-md
+          sh packaging/linux/check-desktop.sh system
+          sh packaging/linux/install.sh --uninstall
+          ! rpm -q super-md
+          test ! -e /etc/yum.repos.d/super-md.repo
+          ! { rpmkeys --list 2>/dev/null; rpm -q gpg-pubkey --qf '%{SUMMARY}\n' 2>/dev/null; } | grep -qi 'super md ci test key'
+          ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
 
   test-appimage:
     needs: build
@@ -187,7 +331,7 @@ jobs:
             openssl xdg-utils desktop-file-utils shared-mime-info ca-certificates curl
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ env.SOURCE_REF }}
       - uses: actions/download-artifact@v4
         with:
           name: linux-packages
@@ -201,14 +345,52 @@ jobs:
           sh packaging/linux/install.sh --from dist --appimage --agents
           "$HOME/.local/bin/super-md" --version
           grep -q super-md "$HOME/.codex/config.toml"
-          test -f "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          sh packaging/linux/check-desktop.sh user
+          grep -qx "Exec=$HOME/.local/bin/super-md %F" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          # The AppImage's first start refreshes the entry but keeps the installer's wrapper.
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 "$HOME/.local/bin/super-md" || true
+          grep -q "$HOME/.local/lib/super-md/Super-MD.AppImage" "$HOME/.local/share/super-md/desktop-integration"
+          grep -qx "Exec=$HOME/.local/bin/super-md %F" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
           sh packaging/linux/install.sh --uninstall --purge
           test ! -e "$HOME/.local/bin/super-md"
+          test ! -e "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          test ! -e "$HOME/.local/share/mime/packages/dev.supermd.SuperMD.xml"
+          ! ls "$HOME"/.local/share/icons/hicolor/*/apps/dev.supermd.SuperMD.* 2>/dev/null
+          ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
           ! grep -q super-md "$HOME/.codex/config.toml"
+      - name: A downloaded AppImage integrates itself on first start, and after an update
+        run: |
+          export HOME="$RUNNER_TEMP/home-appimage" APPIMAGE_EXTRACT_AND_RUN=1
+          image="$HOME/Applications/Super MD.AppImage"
+          mkdir -p "$HOME/Applications" && cp dist/Super-MD-*-x86_64.AppImage "$image"
+          timeout 60 "$image" || true
+          sh packaging/linux/check-desktop.sh user
+          grep -qx "Exec=\"$image\" %F" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          # A self-update replaces the file in place: the next start refreshes the entry.
+          echo "$image 0.0.1" > "$HOME/.local/share/super-md/desktop-integration"
+          rm "$HOME/.local/share/icons/hicolor/256x256/apps/dev.supermd.SuperMD.png"
+          timeout 60 "$image" || true
+          test -f "$HOME/.local/share/icons/hicolor/256x256/apps/dev.supermd.SuperMD.png"
+          grep -qx "$image $("$image" --version)" "$HOME/.local/share/super-md/desktop-integration"
+          "$image" desktop-integration --remove
+          test ! -e "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
+      - name: An unpacked tarball integrates itself too
+        run: |
+          export HOME="$RUNNER_TEMP/home-tarball"
+          mkdir -p "$HOME/opt" && tar -xzf dist/super-md-*-x86_64.tar.gz -C "$HOME/opt"
+          app=$(ls -d "$HOME"/opt/super-md-*)
+          "$app/usr/bin/super-md" desktop-integration
+          sh packaging/linux/check-desktop.sh user
+          grep -qx "TryExec=$app/usr/lib/super-md/super-md" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          "$app/usr/bin/super-md" desktop-integration --remove
+          test ! -e "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          timeout 60 "$app/usr/bin/super-md" || true
+          sh packaging/linux/check-desktop.sh user
 
   publish:
     if: inputs.publish
-    needs: [build, rpm, test-deb, test-rpm, test-arch, test-appimage]
+    needs: [build, rpm, arch, test-deb, test-rpm, test-arch, test-appimage]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -228,6 +410,10 @@ jobs:
         with:
           name: linux-rpm
           path: rpm
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arch
+          path: arch
       - name: Sign the checksums for the in-app updater and installer
         env:
           SUPERMD_UPDATE_SIGNING_KEY: ${{ secrets.SUPERMD_UPDATE_SIGNING_KEY }}
@@ -235,33 +421,59 @@ jobs:
           umask 077
           printf '%s\n' "$SUPERMD_UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update.pem"
           mkdir release
-          cp dist/*.AppImage dist/*.deb dist/*.tar.gz rpm/*.rpm release/
+          cp dist/*.AppImage dist/*.deb dist/*.tar.gz rpm/*.rpm arch/*.pkg.tar.zst release/
           python3 packaging/linux/package.py sums --dir release --key "$RUNNER_TEMP/update.pem"
           rm -f "$RUNNER_TEMP/update.pem"
       - name: Upload to the GitHub release
         run: gh release upload "$TAG" release/* --clobber
-      - name: Update the signed apt repository and installer on GitHub Pages
+      - name: Import the repository signing key
         env:
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
+          umask 077
           export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
           printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
-          key=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
           printf '%s' "$APT_GPG_PASSPHRASE" > "$RUNNER_TEMP/passphrase"
+          # repo-add and rpmsign call gpg themselves: give every gpg the passphrase.
+          printf 'batch\npinentry-mode loopback\npassphrase-file %s\n' "$RUNNER_TEMP/passphrase" > "$GNUPGHOME/gpg.conf"
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          echo "REPO_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')" >> "$GITHUB_ENV"
+      - name: Check out the Pages site
+        run: |
           if git fetch origin gh-pages; then
             git worktree add -B gh-pages site FETCH_HEAD
           else
             git worktree add --orphan -b gh-pages site
           fi
-          python3 packaging/linux/package.py apt-repo --debs dist --repo site/apt --key-id "$key" \
+      - name: Update the signed apt repository and the public key
+        run: |
+          python3 packaging/linux/package.py apt-repo --debs dist --repo site/apt --key-id "$REPO_KEY" \
             --passphrase-file "$RUNNER_TEMP/passphrase"
+          python3 packaging/linux/package.py repo-key --key-id "$REPO_KEY" --out site/super-md.asc
+          # The containers below start their own gpg-agent on the same keyring.
+          gpgconf --kill gpg-agent
+      - name: Update the signed pacman repository (repo-add in Arch)
+        run: |
+          docker run --rm -e GNUPGHOME -e REPO_KEY -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$PWD:$PWD" -w "$PWD" archlinux:latest \
+            sh -c 'pacman -Sy --noconfirm --needed python gnupg >/dev/null &&
+                   python3 packaging/linux/package.py pacman-repo --pkgs arch --repo site/arch/x86_64 --key-id "$REPO_KEY" &&
+                   gpgconf --kill gpg-agent'
+      - name: Update the signed dnf repository (rpmsign and createrepo_c in Fedora)
+        run: |
+          docker run --rm -e GNUPGHOME -e REPO_KEY -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$PWD:$PWD" -w "$PWD" fedora:42 \
+            sh -c 'dnf -y -q install python3 gnupg2 rpm-sign createrepo_c >/dev/null &&
+                   python3 packaging/linux/package.py rpm-repo --rpms rpm --repo site/rpm/fedora/x86_64 --key-id "$REPO_KEY" &&
+                   gpgconf --kill gpg-agent'
+      - name: Publish the repositories and the installer on GitHub Pages
+        run: |
+          sudo rm -rf "$RUNNER_TEMP/passphrase" "$GNUPGHOME"
           cp packaging/linux/install.sh site/install.sh
           touch site/.nojekyll
           cd site
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A && git commit -m "apt repository and installer for $TAG" && git push origin gh-pages
+          git add -A && git commit -m "apt, pacman and dnf repositories and installer for $TAG" && git push origin gh-pages
       - uses: actions/upload-artifact@v4
         with:
           name: aur-copr-flatpak

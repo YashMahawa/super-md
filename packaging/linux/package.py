@@ -5,11 +5,22 @@
     package.py appimage  --out dist [--tool T] AppImage (needs appimagetool)
     package.py tarball   --out dist            portable .tar.gz (AUR, COPR, Flatpak)
     package.py rpm-spec  --out dist            Fedora spec for the tarball
-    package.py pkgbuild  --out dist            AUR PKGBUILD + .SRCINFO for the tarball
+    package.py pkgbuild  --out dist            AUR PKGBUILD + .SRCINFO (super-md-bin) and the
+                                               pacman-repository PKGBUILD (super-md, arch/)
     package.py flatpak   --out dist            Flatpak manifest for the tarball
     package.py sums      --dir dist [--key K]  SHA256SUMS-linux (+ Ed25519 .sig)
     package.py apt-repo  --debs dist --repo R --key-id ID
                                                add .debs to a signed apt repository
+    package.py pacman-repo --pkgs dist --repo R --key-id ID
+                                               add .pkg.tar.zst to a signed pacman repository
+    package.py rpm-repo  --rpms dist --repo R --key-id ID
+                                               add .rpm to a signed dnf repository
+    package.py repo-key  --key-id ID --out super-md.asc
+                                               export the repositories' public key
+
+Repositories keep the newest --keep (3) versions. Signing uses the GPG
+key in $GNUPGHOME; with a passphrase, put `pinentry-mode loopback` and
+`passphrase-file` in its gpg.conf so repo-add and rpmsign can sign too.
 
 Every format installs the same tree (see stage.py). Binaries default to
 $CARGO_TARGET_DIR/release/{supermd-linux,smd-engine}.
@@ -37,6 +48,7 @@ ROOT = staging.ROOT
 APP_ID = staging.APP_ID
 REPO = "YashMahawa/super-md"
 HOMEPAGE = f"https://github.com/{REPO}"
+PAGES = "https://yashmahawa.github.io/super-md"
 MAINTAINER = "Yash Mahawar <yashmahawar4338@gmail.com>"
 SUMMARY = "Markdown and portable .smd study-notes editor"
 DESCRIPTION = (
@@ -245,14 +257,23 @@ def build_rpm_spec(args) -> Path:
 
 
 def build_pkgbuild(args) -> Path:
+    """The AUR's super-md-bin (PKGBUILD + .SRCINFO, downloads the release
+    tarball) and arch/PKGBUILD for Super MD's own pacman repository (package
+    super-md, built by CI next to a copy of the tarball)."""
     ver = version()
     sha = tarball_sha(args, ver)
+    common = dict(VERSION=staging.arch_version(ver), UPSTREAM_VERSION=ver, URL=HOMEPAGE,
+                  SOURCE=release_url(ver, tarball_name(ver)), SHA256=sha, SUMMARY=SUMMARY, MAINTAINER=MAINTAINER)
+    aur = dict(common, PKGNAME="super-md-bin", PROVIDES="'super-md'", CONFLICTS="'super-md'", INSTALL_KIND="arch",
+               PURPOSE="AUR package: updated by an AUR helper.")
+    repo = dict(common, PKGNAME="super-md", PROVIDES="", CONFLICTS="'super-md-bin'", INSTALL_KIND="pacman",
+                PURPOSE="Super MD's pacman repository (https://yashmahawa.github.io/super-md/arch): updated by pacman -Syu.")
     folder = args.out / "aur"
     folder.mkdir(exist_ok=True)
-    values = dict(VERSION=staging.arch_version(ver), UPSTREAM_VERSION=ver, URL=HOMEPAGE, SOURCE=release_url(ver, tarball_name(ver)),
-                  SHA256=sha, SUMMARY=SUMMARY, MAINTAINER=MAINTAINER)
-    (folder / "PKGBUILD").write_text(render("aur/PKGBUILD.in", **values))
-    (folder / ".SRCINFO").write_text(render("aur/SRCINFO.in", **values))
+    (folder / "PKGBUILD").write_text(render("aur/PKGBUILD.in", **aur))
+    (folder / ".SRCINFO").write_text(render("aur/SRCINFO.in", **common))
+    (args.out / "arch").mkdir(exist_ok=True)
+    (args.out / "arch/PKGBUILD").write_text(render("aur/PKGBUILD.in", **repo))
     return folder
 
 
@@ -366,6 +387,113 @@ def build_apt_repo(args) -> Path:
     return repo
 
 
+# ── Signed pacman and dnf repositories (served from GitHub Pages) ───────
+
+PACMAN_PACKAGE = re.compile(r"super-md-(\d+\.\d+\.\d+(?:[A-Za-z][0-9A-Za-z.]*)?)-(\d+)-x86_64\.pkg\.tar\.zst$")
+RPM_PACKAGE = re.compile(r"super-md-(\d+\.\d+\.\d+(?:~[0-9A-Za-z.]+)?)-(\d+)\.[^.]+\.x86_64\.rpm$")
+
+
+def pacman_key(name: str) -> tuple:
+    """Order super-md-<pkgver>-<pkgrel>-x86_64.pkg.tar.zst like vercmp (0.7.0beta.1 < 0.7.0)."""
+    match = PACMAN_PACKAGE.match(name)
+    if not match:
+        return (0,)
+    base, pre = re.fullmatch(r"(\d+\.\d+\.\d+)(.*)", match.group(1)).groups()
+    try:
+        return (1, staging.version_key(f"{base}-{pre}" if pre else base), int(match.group(2)))
+    except ValueError:
+        return (0,)
+
+
+def rpm_key(name: str) -> tuple:
+    """Order super-md-<version>-<release>.<dist>.x86_64.rpm like rpm (0.7.0~beta.1 < 0.7.0)."""
+    match = RPM_PACKAGE.match(name)
+    if not match:
+        return (0,)
+    try:
+        return (1, staging.version_key(match.group(1).replace("~", "-", 1)), int(match.group(2)))
+    except ValueError:
+        return (0,)
+
+
+def gpg_command(args) -> list[str]:
+    command = ["gpg", "--batch", "--yes", "--local-user", args.key_id]
+    if getattr(args, "passphrase_file", None):
+        command += ["--pinentry-mode", "loopback", "--passphrase-file", str(args.passphrase_file)]
+    return command
+
+
+def collect(source: Path, repo: Path, pattern: re.Pattern, key, keep: int) -> tuple[list[Path], list[Path]]:
+    """Copy new packages into repo, drop all but the newest `keep`; (kept, added)."""
+    repo.mkdir(parents=True, exist_ok=True)
+    added = []
+    for package in sorted(source.iterdir()):
+        if pattern.match(package.name):
+            shutil.copy2(package, repo / package.name)
+            added.append(repo / package.name)
+    packages = sorted((p for p in repo.iterdir() if pattern.match(p.name)), key=lambda p: key(p.name))
+    for old in packages[:-keep]:
+        old.unlink()
+        for leftover in (old.with_name(old.name + ".sig"),):
+            leftover.unlink(missing_ok=True)
+    packages = packages[-keep:]
+    if not packages:
+        sys.exit(f"No packages to publish from {source}")
+    return packages, [p for p in added if p in packages]
+
+
+def build_pacman_repo(args) -> Path:
+    repo: Path = args.repo
+    packages, added = collect(args.pkgs, repo, PACMAN_PACKAGE, pacman_key, args.keep)
+    for package in packages:
+        signature = package.with_name(package.name + ".sig")
+        if package in added or not signature.is_file():
+            subprocess.run([*gpg_command(args), "--detach-sign", "--no-armor", "--output", str(signature), str(package)],
+                           check=True)
+    # The database lists the newest package; older files stay for downgrades.
+    for old in repo.glob(f"{args.name}.db*"):
+        old.unlink()
+    for old in repo.glob(f"{args.name}.files*"):
+        old.unlink()
+    env = dict(os.environ, GPGKEY=args.key_id)
+    subprocess.run(["repo-add", "--sign", "--key", args.key_id, str(repo / f"{args.name}.db.tar.gz"), str(packages[-1])],
+                   check=True, env=env)
+    # GitHub Pages does not serve symlinks: replace them with copies.
+    for link in [p for p in repo.iterdir() if p.is_symlink()]:
+        target = link.resolve()
+        link.unlink()
+        shutil.copy2(target, link)
+    return repo
+
+
+def build_rpm_repo(args) -> Path:
+    repo: Path = args.repo
+    packages, added = collect(args.rpms, repo, RPM_PACKAGE, rpm_key, args.keep)
+    if added:
+        subprocess.run(["rpmsign", "--addsign", "--define", f"_gpg_name {args.key_id}", *map(str, added)], check=True)
+    shutil.rmtree(repo / "repodata", ignore_errors=True)
+    subprocess.run(["createrepo_c", "--quiet", str(repo)], check=True)
+    repomd = repo / "repodata/repomd.xml"
+    subprocess.run([*gpg_command(args), "--armor", "--detach-sign", "--output", str(repomd) + ".asc", str(repomd)],
+                   check=True)
+    (args.repo_file or repo.parent.parent / "super-md.repo").write_text(
+        "[super-md]\n"
+        "name=Super MD\n"
+        f"baseurl={args.url}\n"
+        "enabled=1\n"
+        "gpgcheck=1\n"
+        "repo_gpgcheck=1\n"
+        f"gpgkey={args.key_url}\n"
+        "metadata_expire=6h\n"
+    )
+    return repo
+
+
+def build_repo_key(args) -> Path:
+    subprocess.run(["gpg", "--batch", "--yes", "--armor", "--export", "--output", str(args.out_file), args.key_id], check=True)
+    return args.out_file
+
+
 def version_key(name: str) -> tuple:
     """Sort super-md_<cargo version>_amd64.deb by version, betas before their release."""
     match = re.match(r"super-md_([^_]+)_amd64\.deb$", name)
@@ -407,6 +535,23 @@ def main(argv: list[str]) -> int:
     apt.add_argument("--passphrase-file", type=Path)
     apt.add_argument("--keep", type=int, default=3, help="versions to keep in the pool")
     apt.add_argument("--url", default="https://yashmahawa.github.io/super-md/apt")
+    pacman = command("pacman-repo", out=False)
+    pacman.add_argument("--pkgs", type=Path, default=ROOT / "dist/linux", help="folder with super-md-*.pkg.tar.zst")
+    pacman.add_argument("--repo", type=Path, required=True, help="the arch/x86_64/ folder of the Pages site")
+    pacman.add_argument("--name", default="super-md", help="repository name ([super-md] in pacman.conf)")
+    rpm = command("rpm-repo", out=False)
+    rpm.add_argument("--rpms", type=Path, default=ROOT / "dist/linux", help="folder with super-md-*.x86_64.rpm")
+    rpm.add_argument("--repo", type=Path, required=True, help="the rpm/fedora/x86_64/ folder of the Pages site")
+    rpm.add_argument("--repo-file", type=Path, help="where to write super-md.repo (default: rpm/super-md.repo)")
+    rpm.add_argument("--url", default=f"{PAGES}/rpm/fedora/x86_64")
+    rpm.add_argument("--key-url", default=f"{PAGES}/super-md.asc")
+    for sub in (pacman, rpm):
+        sub.add_argument("--key-id", required=True, help="GPG key that signs the packages and metadata")
+        sub.add_argument("--passphrase-file", type=Path)
+        sub.add_argument("--keep", type=int, default=3, help="versions to keep")
+    key = command("repo-key", out=False)
+    key.add_argument("--key-id", required=True)
+    key.add_argument("--out", dest="out_file", type=Path, required=True, help="armoured public key to write")
     args = parser.parse_args(argv)
 
     if getattr(args, "out", None):
@@ -415,6 +560,7 @@ def main(argv: list[str]) -> int:
     built = {
         "deb": build_deb, "appimage": build_appimage, "tarball": build_tarball, "rpm-spec": build_rpm_spec,
         "pkgbuild": build_pkgbuild, "flatpak": build_flatpak, "sums": build_sums, "apt-repo": build_apt_repo,
+        "pacman-repo": build_pacman_repo, "rpm-repo": build_rpm_repo, "repo-key": build_repo_key,
     }[args.command](args)
     print(built)
     return 0

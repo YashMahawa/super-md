@@ -4,12 +4,14 @@
 #   curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh
 #   curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh -s -- --uninstall
 #
-# Installs the app with your system's package manager when Super MD has a
-# repository for it (apt, dnf via COPR, the AUR through yay/paru), or else
-# as an AppImage in ~/.local (no root needed). Also installs the `super-md`
-# command and the MCP runtime, and can set up the Super MD skill and MCP
-# server in the AI agents it finds (Claude Code, Claude Desktop, Codex,
-# Antigravity, Gemini CLI, Cursor). The app keeps those skills up to date.
+# Installs the app with your system's package manager from Super MD's
+# signed repositories on GitHub Pages (apt on Debian/Ubuntu, pacman on Arch
+# and derivatives, dnf on Fedora), or else as an AppImage in ~/.local (no
+# root needed). Either way Super MD appears in the app launcher with its
+# icon and opens .smd files. Also installs the `super-md` command and the
+# MCP runtime, and can set up the Super MD skill and MCP server in the AI
+# agents it finds (Claude Code, Claude Desktop, Codex, Antigravity, Gemini
+# CLI, Cursor). The app keeps those skills up to date.
 #
 # Options:
 #   --appimage        always install the AppImage, even if a package exists
@@ -20,15 +22,23 @@
 #                     the default is the latest stable release
 #   --from DIR        use release files already in DIR (offline/testing)
 #   --uninstall       remove Super MD and what this installer added
+#                     (package, repository configuration and signing key)
 #   --purge           with --uninstall, also delete the MCP runtime and tokens
 #   --help
 set -eu
 
 REPO="YashMahawa/super-md"
 RELEASES="https://github.com/$REPO/releases"
-PAGES="https://yashmahawa.github.io/super-md"
+# SUPERMD_TEST_PAGES / SUPERMD_TEST_REPO_KEY let CI install from a local
+# copy of the repositories (file://…) signed with a throwaway key.
+PAGES="${SUPERMD_TEST_PAGES:-https://yashmahawa.github.io/super-md}"
 APT_URL="$PAGES/apt"
-COPR="yashmahawa/super-md"
+ARCH_URL="$PAGES/arch"
+RPM_URL="$PAGES/rpm/fedora/x86_64"
+# Fingerprint of the GPG key that signs the apt, pacman and dnf repositories.
+REPO_KEY="${SUPERMD_TEST_REPO_KEY:-7F2F4DE0749FCB6CF258F571E10363086D934BF4}"
+PACMAN_CONF=/etc/pacman.conf
+YUM_REPO=/etc/yum.repos.d/super-md.repo
 APP_ID="dev.supermd.SuperMD"
 # Ed25519 release key (DER, base64): verifies SHA256SUMS-linux.sig.
 # SUPERMD_TEST_RELEASE_KEY lets CI test with a throwaway key and --from.
@@ -40,6 +50,8 @@ BIN="$HOME/.local/bin"
 LIB="$HOME/.local/lib/super-md"
 STATE="$DATA/super-md/installer"
 APPIMAGE="$LIB/Super-MD.AppImage"
+# .smd types this installer (or the AppImage) made Super MD the default for.
+CLAIMED="$DATA/super-md/desktop-claimed"
 
 method="" agents="ask" assume_yes=0 from="" action="install" purge=0 version=""
 
@@ -58,7 +70,7 @@ while [ $# -gt 0 ]; do
         --version) shift; version="${1:?--version needs a version, e.g. 0.7.0-beta.1}"; version="${version#v}"; method="appimage" ;;
         --uninstall) action="uninstall" ;;
         --purge) purge=1 ;;
-        --help|-h) sed -n '2,26p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help|-h) sed -n '2,28p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1 (see --help)" ;;
     esac
     shift
@@ -88,43 +100,115 @@ tmp=""
 cleanup() { if [ -n "$tmp" ]; then rm -rf "$tmp"; fi; }
 trap cleanup EXIT INT TERM
 workdir() {
+    [ -z "$tmp" ] || return 0
     # Downloads stay on disk next to the install, not in a RAM-backed /tmp.
     mkdir -p "$STATE"
     tmp=$(mktemp -d "$STATE/download.XXXXXX")
 }
 
-fetch() { # URL FILE
+fetch() { # URL FILE (release files; --from DIR reads them from DIR)
     if [ -n "$from" ]; then
         cp "$from/${1##*/}" "$2"
     else
-        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"
+        get "$1" "$2"
     fi
+}
+
+# Repository files: HTTPS only, or file:// in CI tests.
+get() { # URL FILE
+    case "$1" in
+        file://*) cp "${1#file://}" "$2" ;;
+        *) curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" ;;
+    esac
+}
+
+exists() { # URL
+    case "$1" in
+        file://*) [ -f "${1#file://}" ] ;;
+        *) have curl && curl -fsSL --proto '=https' --tlsv1.2 -o /dev/null "$1" 2>/dev/null ;;
+    esac
 }
 
 # ── Package-manager installs ─────────────────────────────────────────────
 
+# Download the repository key and check it is the one this script trusts.
+fetch_repo_key() {
+    workdir
+    get "$PAGES/super-md.asc" "$tmp/super-md.asc" || return 1
+    have gpg || { note "gpg is missing, so the repository key cannot be checked."; return 1; }
+    fingerprint=$(GNUPGHOME="$tmp" gpg --batch --with-colons --import-options show-only --import "$tmp/super-md.asc" 2>/dev/null |
+        awk -F: '/^fpr/ { print $10; exit }')
+    [ "$fingerprint" = "$REPO_KEY" ] || { note "The repository key is not Super MD's ($fingerprint); skipping the repository."; return 1; }
+}
+
 install_apt() {
-    curl -fsSL --proto '=https' -o /dev/null "$APT_URL/dists/stable/InRelease" 2>/dev/null || return 1
+    exists "$APT_URL/dists/stable/InRelease" || return 1
     say "Adding the Super MD apt repository"
     workdir
-    fetch "$APT_URL/super-md-archive-keyring.gpg" "$tmp/keyring.gpg"
+    get "$APT_URL/super-md-archive-keyring.gpg" "$tmp/keyring.gpg"
     as_root install -Dm644 "$tmp/keyring.gpg" /usr/share/keyrings/super-md-archive-keyring.gpg
     printf 'Types: deb\nURIs: %s\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /usr/share/keyrings/super-md-archive-keyring.gpg\n' \
         "$APT_URL" | as_root tee /etc/apt/sources.list.d/super-md.sources >/dev/null
     as_root apt-get update -o Dir::Etc::sourcelist=sources.list.d/super-md.sources \
         -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 >/dev/null
-    as_root apt-get install -y super-md || {
-        as_root rm -f /etc/apt/sources.list.d/super-md.sources /usr/share/keyrings/super-md-archive-keyring.gpg
-        return 1
-    }
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y super-md </dev/null || { remove_apt_repo; return 1; }
+}
+
+remove_apt_repo() {
+    as_root rm -f /etc/apt/sources.list.d/super-md.sources /usr/share/keyrings/super-md-archive-keyring.gpg
+}
+
+install_pacman() {
+    exists "$ARCH_URL/x86_64/super-md.db" || return 1
+    fetch_repo_key || return 1
+    say "Adding the Super MD pacman repository"
+    [ -d /etc/pacman.d/gnupg ] || as_root pacman-key --init >/dev/null
+    as_root pacman-key --add "$tmp/super-md.asc" >/dev/null 2>&1 || return 1
+    as_root pacman-key --lsign-key "$REPO_KEY" >/dev/null 2>&1 || { remove_pacman_repo; return 1; }
+    if ! grep -qx '\[super-md\]' "$PACMAN_CONF"; then
+        printf '\n# Super MD (added by install.sh; removed by install.sh --uninstall)\n[super-md]\nSigLevel = Required\nServer = %s/$arch\n' \
+            "$ARCH_URL" | as_root tee -a "$PACMAN_CONF" >/dev/null
+    fi
+    as_root pacman -Sy --needed --noconfirm super-md </dev/null || { remove_pacman_repo; return 1; }
+}
+
+remove_pacman_repo() {
+    if [ -f "$PACMAN_CONF" ] && grep -qx '\[super-md\]' "$PACMAN_CONF"; then
+        workdir
+        # Drop the [super-md] section, its comment and the blank line before it.
+        awk 'function flush() { if (blank) print ""; blank = 0 }
+             /^\[super-md\]$/ { skip = 1; blank = 0; next }
+             /^\[/ || /^$/ { skip = 0 }
+             skip { next }
+             /^# Super MD \(added by install\.sh/ { blank = 0; next }
+             /^$/ { flush(); blank = 1; next }
+             { flush(); print }
+             END { flush() }' "$PACMAN_CONF" > "$tmp/pacman.conf"
+        as_root cp "$tmp/pacman.conf" "$PACMAN_CONF"
+    fi
+    if have pacman-key && as_root pacman-key --list-keys "$REPO_KEY" >/dev/null 2>&1; then
+        as_root pacman-key --delete "$REPO_KEY" >/dev/null 2>&1 || true
+    fi
 }
 
 install_dnf() {
-    say "Enabling the Super MD COPR repository"
-    as_root dnf -y copr enable "$COPR" >/dev/null 2>&1 || return 1
-    as_root dnf -y install super-md || { as_root dnf -y copr remove "$COPR" >/dev/null 2>&1 || true; return 1; }
+    exists "$RPM_URL/repodata/repomd.xml" || return 1
+    fetch_repo_key || return 1
+    say "Adding the Super MD dnf repository"
+    printf '[super-md]\nname=Super MD\nbaseurl=%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s\nmetadata_expire=6h\n' \
+        "$RPM_URL" "$PAGES/super-md.asc" | as_root tee "$YUM_REPO" >/dev/null
+    as_root dnf -y install super-md </dev/null || { remove_dnf_repo; return 1; }
 }
 
+remove_dnf_repo() {
+    as_root rm -f "$YUM_REPO"
+    have rpm || return 0
+    # rpm 6 keeps keys by fingerprint; older rpm as gpg-pubkey-<short id> packages.
+    as_root rpmkeys --delete "$REPO_KEY" >/dev/null 2>&1 ||
+        as_root rpm -e --allmatches "gpg-pubkey-$(printf '%s' "$REPO_KEY" | tail -c 8 | tr 'A-F' 'a-f')" >/dev/null 2>&1 || true
+}
+
+# AUR helpers stay a fallback for Arch while the pacman repository is unreachable.
 install_aur() {
     for helper in paru yay; do
         if have "$helper"; then
@@ -196,8 +280,15 @@ integrate_desktop() {
         die "could not read the desktop files from the AppImage"
     share="$tmp/squashfs-root/usr/share"
     mkdir -p "$DATA/applications" "$DATA/mime/packages"
-    sed -e "s|^Exec=.*|Exec=$BIN/super-md %F|" -e "s|^TryExec=.*|TryExec=$BIN/super-md|" \
-        "$share/applications/$APP_ID.desktop" > "$DATA/applications/$APP_ID.desktop"
+    # X-SuperMD-Source tells the AppImage (which refreshes this entry on
+    # its first start and after each update) to keep the wrapper as Exec.
+    EXEC_LINE="Exec=$(desktop_quote "$BIN/super-md") %F" TRY_LINE="TryExec=$BIN/super-md" \
+    SOURCE_LINE="X-SuperMD-Source=$(readlink -f "$APPIMAGE")" \
+        awk '/^Exec=/ { print ENVIRON["EXEC_LINE"]; next }
+             /^TryExec=/ { print ENVIRON["TRY_LINE"]; next }
+             /^X-SuperMD-Source=/ { next }
+             { print }
+             END { print ENVIRON["SOURCE_LINE"] }' "$share/applications/$APP_ID.desktop" > "$DATA/applications/$APP_ID.desktop"
     cp "$share/mime/packages/$APP_ID.xml" "$DATA/mime/packages/$APP_ID.xml"
     for icon in "$share"/icons/hicolor/*/apps/$APP_ID.*; do
         size=$(basename "$(dirname "$(dirname "$icon")")")
@@ -205,6 +296,15 @@ integrate_desktop() {
         cp "$icon" "$DATA/icons/hicolor/$size/apps/"
     done
     refresh_caches
+}
+
+# A desktop-entry Exec argument: plain when safe, else quoted per the spec.
+desktop_quote() {
+    case "$1" in
+        *[!A-Za-z0-9._/+@=,:-]*)
+            printf '"%s"' "$(printf '%s' "$1" | sed -e 's/[\\"`$]/\\\\&/g' -e 's/%/%%/g')" ;;
+        *) printf '%s' "$1" ;;
+    esac
 }
 
 refresh_caches() {
@@ -234,7 +334,7 @@ claim_smd_if_free() {
     for type in application/vnd.supermd.smd application/vnd.supermd.fmd; do
         current=$(xdg-mime query default "$type" 2>/dev/null || true)
         if [ -z "$current" ]; then
-            xdg-mime default "$APP_ID.desktop" "$type" 2>/dev/null && echo "$type" >> "$STATE/claimed" || true
+            xdg-mime default "$APP_ID.desktop" "$type" 2>/dev/null && echo "$type" >> "$CLAIMED" || true
         fi
     done
 }
@@ -286,6 +386,7 @@ do_install() {
     pin_markdown_default
     if [ -z "$method" ] && [ -z "$from" ] && can_root; then
         if have apt-get && install_apt; then method=apt
+        elif have pacman && install_pacman; then method=pacman
         elif have dnf && install_dnf; then method=dnf
         elif have pacman && install_aur; then method=aur
         fi
@@ -313,26 +414,37 @@ do_uninstall() {
         say "Removing Super MD from your AI agents"
         super_md agent integrations uninstall >/dev/null 2>&1 || note "Could not reach the super-md command; agent configs were left as they are."
     fi
-    case "$method" in
-        apt) say "Removing the package"; as_root apt-get remove -y super-md || true
-             as_root rm -f /etc/apt/sources.list.d/super-md.sources /usr/share/keyrings/super-md-archive-keyring.gpg ;;
-        dnf) say "Removing the package"; as_root dnf -y remove super-md || true
-             as_root dnf -y copr remove "$COPR" >/dev/null 2>&1 || true ;;
-        aur) say "Removing the package"; as_root pacman -R --noconfirm super-md-bin || true ;;
-    esac
+    # Repositories are removed even when this HOME has no record of them.
+    if [ "$method" = apt ] || [ -f /etc/apt/sources.list.d/super-md.sources ]; then
+        say "Removing the package and the Super MD apt repository"
+        if dpkg -s super-md >/dev/null 2>&1; then as_root env DEBIAN_FRONTEND=noninteractive apt-get remove -y super-md </dev/null || true; fi
+        remove_apt_repo || true
+    fi
+    if [ "$method" = pacman ] || grep -qx '\[super-md\]' "$PACMAN_CONF" 2>/dev/null; then
+        say "Removing the package and the Super MD pacman repository"
+        if pacman -Q super-md >/dev/null 2>&1; then as_root pacman -Rns --noconfirm super-md </dev/null || true; fi
+        remove_pacman_repo || true
+    fi
+    if [ "$method" = dnf ] || [ -f "$YUM_REPO" ]; then
+        say "Removing the package and the Super MD dnf repository"
+        if rpm -q super-md >/dev/null 2>&1; then as_root dnf -y remove super-md </dev/null || true; fi
+        remove_dnf_repo || true
+    fi
+    if [ "$method" = aur ]; then
+        say "Removing the package"; as_root pacman -R --noconfirm super-md-bin </dev/null || true
+    fi
     say "Removing the app files"
     rm -f "$APPIMAGE" "$APPIMAGE.previous" "$BIN/super-md" "$DATA/applications/$APP_ID.desktop" \
-        "$DATA/mime/packages/$APP_ID.xml"
+        "$DATA/mime/packages/$APP_ID.xml" "$DATA/super-md/desktop-integration"
     rm -f "$DATA"/icons/hicolor/*/apps/$APP_ID.*
     rmdir "$LIB" 2>/dev/null || true
-    if have xdg-mime && [ -f "$CONFIG/mimeapps.list" ]; then
-        # Forget Super MD as the .smd default only where this installer set it.
-        if [ -f "$STATE/claimed" ]; then
-            while read -r type; do
-                sed -i "/^$(printf '%s' "$type" | sed 's|[/.]|\\&|g')=$APP_ID\.desktop;\{0,1\}\$/d" "$CONFIG/mimeapps.list"
-            done < "$STATE/claimed"
-        fi
+    # Forget Super MD as the .smd default only where it was set by us.
+    if [ -f "$CLAIMED" ] && [ -f "$CONFIG/mimeapps.list" ]; then
+        while read -r type; do
+            sed -i "/^$(printf '%s' "$type" | sed 's|[/.]|\\&|g')=$APP_ID\.desktop;\{0,1\}\$/d" "$CONFIG/mimeapps.list"
+        done < "$CLAIMED"
     fi
+    rm -f "$CLAIMED"
     refresh_caches
     if [ "$purge" = 1 ]; then
         rm -rf "$DATA/super-md/agent-runtime" "$DATA/super-md/cloud-mcp"

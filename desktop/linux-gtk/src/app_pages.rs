@@ -301,6 +301,11 @@ pub(super) fn updates_page() -> gtk::Widget {
         crate::updater::Kind::Manual => tr("This copy is not managed by a package manager. Download new versions from the release page."),
         _ => tr("Your package manager installs Super MD updates together with your other software."),
     }));
+    if let Some(command) = crate::updater::package_command(kind) {
+        let note = crate::settings::note(&trf!("Update command: {command}", command = command));
+        note.set_selectable(true);
+        section.append(&note);
+    }
     let status = crate::settings::note("");
     status.set_visible(false);
     let action = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -440,6 +445,7 @@ fn download_appimage(latest: String, status: gtk::Label, action: gtk::Box) {
         }
         match outcome {
             Ok(()) => {
+                crate::updater::refresh_desktop_entry(&target);
                 status.set_label(&trf!("Super MD {latest} is installed. Restart to use it.", latest = latest));
                 let restart = gtk::Button::with_label(tr("Restart now"));
                 restart.add_css_class("pill");

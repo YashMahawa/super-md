@@ -1,7 +1,7 @@
 //! How this copy of Super MD is updated.
 //!
-//! Package installs (deb, rpm, Arch, Flatpak) are updated by their package
-//! manager; the app only says so and gives the command. An AppImage
+//! Package installs (deb, rpm, pacman, AUR, Flatpak) are updated by their
+//! package manager; the app only says so and gives that family's command. An AppImage
 //! updates itself: it downloads the new AppImage from the GitHub release,
 //! checks it against `SHA256SUMS-linux`, whose Ed25519 signature
 //! (`SHA256SUMS-linux.sig`) must verify with the release key built into
@@ -17,8 +17,13 @@ pub(crate) const SIGNATURE: &str = "SHA256SUMS-linux.sig";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
+    /// Super MD's apt repository (or a downloaded .deb).
     Deb,
+    /// Super MD's dnf repository (or a downloaded .rpm).
     Rpm,
+    /// Super MD's pacman repository.
+    Pacman,
+    /// The AUR's super-md-bin.
     Arch,
     Flatpak,
     AppImage,
@@ -38,6 +43,7 @@ pub(crate) fn kind() -> Kind {
     match marker.and_then(|path| std::fs::read_to_string(path).ok()).as_deref().map(str::trim) {
         Some("deb") => Kind::Deb,
         Some("rpm") => Kind::Rpm,
+        Some("pacman") => Kind::Pacman,
         Some("arch") => Kind::Arch,
         Some("flatpak") => Kind::Flatpak,
         _ => Kind::Manual,
@@ -57,6 +63,7 @@ pub(crate) fn package_command(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Deb => Some("sudo apt update && sudo apt install --only-upgrade super-md"),
         Kind::Rpm => Some("sudo dnf upgrade --refresh super-md"),
+        Kind::Pacman => Some("sudo pacman -Syu"),
         Kind::Arch => Some("yay -Syu super-md-bin"),
         Kind::Flatpak => Some("flatpak update dev.supermd.SuperMD"),
         Kind::AppImage | Kind::Manual => None,
@@ -131,10 +138,34 @@ pub(crate) fn install_appimage(staged: &Path, target: &Path, sums: &[u8], signat
     std::fs::rename(staged, target).map_err(|error| error.to_string())
 }
 
+/// Let the new AppImage refresh its launcher entry, icons and file types
+/// now (it also does so on its next start); best effort.
+pub(crate) fn refresh_desktop_entry(target: &Path) {
+    let child = std::process::Command::new(target)
+        .args(["desktop-integration", "--if-needed"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Ok(mut child) = child {
+        std::thread::spawn(move || drop(child.wait()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn each_package_family_gets_its_own_update_command() {
+        assert!(package_command(Kind::Deb).unwrap().contains("apt"));
+        assert!(package_command(Kind::Rpm).unwrap().contains("dnf"));
+        assert!(package_command(Kind::Pacman).unwrap().starts_with("sudo pacman -Syu"));
+        assert!(package_command(Kind::Arch).unwrap().contains("super-md-bin"));
+        assert_eq!(package_command(Kind::AppImage), None);
+        assert_eq!(package_command(Kind::Manual), None);
+    }
 
     #[test]
     fn the_release_key_is_a_valid_ed25519_key() {
