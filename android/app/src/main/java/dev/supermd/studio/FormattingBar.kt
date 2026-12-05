@@ -17,6 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.BorderColor
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.DataObject
+import androidx.compose.material.icons.rounded.FormatStrikethrough
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatQuote
@@ -54,6 +58,10 @@ internal val MARKDOWN_FORMAT_SPECS: List<MarkdownFormatSpec> = listOf(
     MarkdownFormatSpec("list", R.string.fmt_list, "Ctrl+Shift+L", Icons.AutoMirrored.Rounded.FormatListBulleted),
     MarkdownFormatSpec("quote", R.string.fmt_quote, "Ctrl+Shift+Q", Icons.Rounded.FormatQuote),
     MarkdownFormatSpec("inline_math", R.string.fmt_inline_math, "Ctrl+Shift+M", Icons.Rounded.Functions),
+    MarkdownFormatSpec("strike", R.string.fmt_strike, "Ctrl+Shift+X", Icons.Rounded.FormatStrikethrough),
+    MarkdownFormatSpec("highlight", R.string.fmt_highlight, "Ctrl+Shift+E", Icons.Rounded.BorderColor),
+    MarkdownFormatSpec("task", R.string.fmt_task, "Ctrl+Shift+C", Icons.Rounded.CheckBox),
+    MarkdownFormatSpec("wikilink", R.string.fmt_wikilink, "Ctrl+Shift+K", Icons.Rounded.DataObject),
 )
 
 private val EDITABLE_MODES = setOf("editor", "split", "live")
@@ -101,6 +109,10 @@ internal fun markdownFormatActionForKey(
             KeyEvent.KEYCODE_L -> "list"
             KeyEvent.KEYCODE_Q -> "quote"
             KeyEvent.KEYCODE_M -> "inline_math"
+            KeyEvent.KEYCODE_X -> "strike"
+            KeyEvent.KEYCODE_E -> "highlight"
+            KeyEvent.KEYCODE_C -> "task"
+            KeyEvent.KEYCODE_K -> "wikilink"
             else -> null
         }
     }

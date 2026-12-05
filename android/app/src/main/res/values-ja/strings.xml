@@ -446,4 +446,26 @@
     <string name="clear_all_recent">固定を含めすべて消去</string>
     <string name="remove_from_recent">最近から削除</string>
     <string name="remove_from_recent_named">%1$s を最近から削除</string>
+    <string name="slash_heading">見出し %1$d</string>
+    <string name="slash_bullets">箇条書き</string>
+    <string name="slash_numbers">番号付きリスト</string>
+    <string name="slash_tasks">タスクリスト</string>
+    <string name="slash_quote">引用</string>
+    <string name="slash_callout">コールアウト</string>
+    <string name="slash_code">コードブロック</string>
+    <string name="slash_maths">数式ブロック</string>
+    <string name="slash_table">表</string>
+    <string name="slash_diagram">Mermaid 図</string>
+    <string name="slash_divider">区切り線</string>
+    <string name="slash_wikilink">ノートへのリンク</string>
+    <string name="slash_picture">画像</string>
+    <string name="wikilink_create">ノート「%1$s」を作成</string>
+    <string name="editor_suggestions">候補</string>
+    <string name="youtube_cards">YouTube リンクをカード表示</string>
+    <string name="youtube_cards_desc">貼り付けた YouTube リンクは、動画を開くサムネイル付きカードになります。</string>
+    <string name="youtube_open">動画を開く</string>
+    <string name="fmt_strike">取り消し線</string>
+    <string name="fmt_highlight">ハイライト</string>
+    <string name="fmt_task">タスク</string>
+    <string name="fmt_wikilink">ノートへのリンク</string>
 </resources>

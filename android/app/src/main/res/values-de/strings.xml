@@ -449,4 +449,26 @@
     <string name="clear_all_recent">Alles leeren, auch angeheftete</string>
     <string name="remove_from_recent">Aus „Zuletzt“ entfernen</string>
     <string name="remove_from_recent_named">%1$s aus „Zuletzt“ entfernen</string>
+    <string name="slash_heading">Überschrift %1$d</string>
+    <string name="slash_bullets">Aufzählung</string>
+    <string name="slash_numbers">Nummerierte Liste</string>
+    <string name="slash_tasks">Aufgabenliste</string>
+    <string name="slash_quote">Zitat</string>
+    <string name="slash_callout">Hinweisbox</string>
+    <string name="slash_code">Codeblock</string>
+    <string name="slash_maths">Formelblock</string>
+    <string name="slash_table">Tabelle</string>
+    <string name="slash_diagram">Mermaid-Diagramm</string>
+    <string name="slash_divider">Trennlinie</string>
+    <string name="slash_wikilink">Link zu einer Notiz</string>
+    <string name="slash_picture">Bild</string>
+    <string name="wikilink_create">Notiz „%1$s“ erstellen</string>
+    <string name="editor_suggestions">Vorschläge</string>
+    <string name="youtube_cards">YouTube-Links als Karten</string>
+    <string name="youtube_cards_desc">Ein eingefügter YouTube-Link wird zu einer Vorschaukarte, die das Video öffnet.</string>
+    <string name="youtube_open">Video öffnen</string>
+    <string name="fmt_strike">Durchgestrichen</string>
+    <string name="fmt_highlight">Hervorheben</string>
+    <string name="fmt_task">Aufgabe</string>
+    <string name="fmt_wikilink">Link zu einer Notiz</string>
 </resources>

@@ -446,4 +446,26 @@
     <string name="clear_all_recent">고정 항목 포함 모두 지우기</string>
     <string name="remove_from_recent">최근 항목에서 제거</string>
     <string name="remove_from_recent_named">최근 항목에서 %1$s 제거</string>
+    <string name="slash_heading">제목 %1$d</string>
+    <string name="slash_bullets">글머리 기호 목록</string>
+    <string name="slash_numbers">번호 매기기 목록</string>
+    <string name="slash_tasks">할 일 목록</string>
+    <string name="slash_quote">인용</string>
+    <string name="slash_callout">콜아웃</string>
+    <string name="slash_code">코드 블록</string>
+    <string name="slash_maths">수식 블록</string>
+    <string name="slash_table">표</string>
+    <string name="slash_diagram">Mermaid 다이어그램</string>
+    <string name="slash_divider">구분선</string>
+    <string name="slash_wikilink">노트 링크</string>
+    <string name="slash_picture">그림</string>
+    <string name="wikilink_create">노트 “%1$s” 만들기</string>
+    <string name="editor_suggestions">제안</string>
+    <string name="youtube_cards">YouTube 링크를 카드로</string>
+    <string name="youtube_cards_desc">붙여넣은 YouTube 링크가 동영상을 여는 썸네일 카드가 됩니다.</string>
+    <string name="youtube_open">동영상 열기</string>
+    <string name="fmt_strike">취소선</string>
+    <string name="fmt_highlight">강조 표시</string>
+    <string name="fmt_task">할 일</string>
+    <string name="fmt_wikilink">노트 링크</string>
 </resources>

@@ -449,4 +449,26 @@
     <string name="clear_all_recent">পিন করা সহ সব মুছুন</string>
     <string name="remove_from_recent">সাম্প্রতিক থেকে সরান</string>
     <string name="remove_from_recent_named">সাম্প্রতিক থেকে %1$s সরান</string>
+    <string name="slash_heading">শিরোনাম %1$d</string>
+    <string name="slash_bullets">বুলেট তালিকা</string>
+    <string name="slash_numbers">নম্বরযুক্ত তালিকা</string>
+    <string name="slash_tasks">কাজের তালিকা</string>
+    <string name="slash_quote">উদ্ধৃতি</string>
+    <string name="slash_callout">কলআউট</string>
+    <string name="slash_code">কোড ব্লক</string>
+    <string name="slash_maths">গণিত ব্লক</string>
+    <string name="slash_table">টেবিল</string>
+    <string name="slash_diagram">Mermaid চিত্র</string>
+    <string name="slash_divider">বিভাজক</string>
+    <string name="slash_wikilink">নোটের লিঙ্ক</string>
+    <string name="slash_picture">ছবি</string>
+    <string name="wikilink_create">“%1$s” নোট তৈরি করুন</string>
+    <string name="editor_suggestions">পরামর্শ</string>
+    <string name="youtube_cards">YouTube লিঙ্ক কার্ড হিসেবে</string>
+    <string name="youtube_cards_desc">পেস্ট করা YouTube লিঙ্ক একটি থাম্বনেইল কার্ড হয় যা ভিডিও খোলে।</string>
+    <string name="youtube_open">ভিডিও খুলুন</string>
+    <string name="fmt_strike">স্ট্রাইকথ্রু</string>
+    <string name="fmt_highlight">হাইলাইট</string>
+    <string name="fmt_task">কাজ</string>
+    <string name="fmt_wikilink">নোটের লিঙ্ক</string>
 </resources>

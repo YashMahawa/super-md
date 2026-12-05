@@ -157,12 +157,6 @@ internal fun ImmersiveViewer(request: ViewerRequest, motion: Boolean, onDismiss:
     }
     var failed by remember(request) { mutableStateOf(false) }
     LaunchedEffect(request) { delay(8000); if (content == null) failed = true }
-    // Free a large picture as soon as the viewer goes; animations stop.
-    DisposableEffect(content) {
-        val shown = content
-        if (shown is ViewerContent.Moving) (shown.drawable as? AnimatedDrawable)?.start()
-        onDispose { if (shown is ViewerContent.Moving) (shown.drawable as? AnimatedDrawable)?.stop() }
-    }
     val zoom = remember { Animatable(1f) }
     val panX = remember { Animatable(0f) }
     val panY = remember { Animatable(0f) }
@@ -227,9 +221,8 @@ internal fun ImmersiveViewer(request: ViewerRequest, motion: Boolean, onDismiss:
             }
         } else {
             val fit = ViewerMath.fit(imageSize, box)
-            // Animated drawables repaint themselves; a frame clock keeps Compose drawing them.
-            var frame by remember { mutableIntStateOf(0) }
-            if (shown is ViewerContent.Moving) LaunchedEffect(shown) { while (true) { withFrameNanos { frame++ } } }
+            // An animated drawable asks for each next frame; only then does Compose redraw.
+            val frame = if (shown is ViewerContent.Moving) rememberFrameTicks(shown.drawable) else 0
             Canvas(
                 Modifier.fillMaxSize().semantics { contentDescription = label }
                     .pointerInputGestures(
@@ -268,7 +261,7 @@ internal fun ImmersiveViewer(request: ViewerRequest, motion: Boolean, onDismiss:
                     )
                     .graphicsLayer { scaleX = zoom.value; scaleY = zoom.value; translationX = panX.value; translationY = panY.value },
             ) {
-                frame.let { }
+                @Suppress("UNUSED_EXPRESSION") frame
                 val w = imageSize.width * fit
                 val h = imageSize.height * fit
                 val left = (size.width - w) / 2f
@@ -402,4 +395,68 @@ internal fun gifDecodeSize(width: Int, height: Int, maxSide: Int, frameBudget: L
     val bytes = width.toLong() * height * 4 * scale * scale
     if (bytes > frameBudget) scale *= kotlin.math.sqrt(frameBudget / bytes.toDouble()).toFloat()
     return max(1, (width * scale).toInt()) to max(1, (height * scale).toInt())
+}
+
+/**
+ * Redraw ticks for an animated drawable: it invalidates itself when its next
+ * frame is due (and only while it is drawn), so nothing spins between frames.
+ */
+@Composable
+internal fun rememberFrameTicks(drawable: Drawable): Int {
+    var ticks by remember(drawable) { mutableIntStateOf(0) }
+    val callback = remember(drawable) {
+        object : Drawable.Callback {
+            override fun invalidateDrawable(who: Drawable) { ticks++ }
+            override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postAtTime(what, who, `when`)
+            }
+            override fun unscheduleDrawable(who: Drawable, what: Runnable) {
+                android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(what, who)
+            }
+        }
+    }
+    DisposableEffect(drawable) {
+        // Drawables hold their callback weakly: this composition keeps it alive.
+        drawable.callback = callback
+        (drawable as? AnimatedDrawable)?.start()
+        onDispose { (drawable as? AnimatedDrawable)?.stop(); drawable.callback = null }
+    }
+    return ticks
+}
+
+/** A picture handed to the app by another one. */
+internal sealed interface IncomingPicture {
+    /** Opened (VIEW): show it full screen. */
+    data class View(val uri: android.net.Uri, val mime: String, val name: String) : IncomingPicture
+    /** Shared in (SEND): insert into the open note. */
+    data class Share(val uris: List<android.net.Uri>) : IncomingPicture
+}
+
+internal fun incomingPictureOf(intent: android.content.Intent?, resolver: android.content.ContentResolver): IncomingPicture? {
+    intent ?: return null
+    return when (intent.action) {
+        android.content.Intent.ACTION_VIEW -> {
+            val uri = intent.data ?: return null
+            val mime = (intent.type ?: runCatching { resolver.getType(uri) }.getOrNull()).orEmpty()
+            if (mime != "image/gif" && mime != "image/webp") return null
+            val name = runCatching {
+                resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "GIF"
+            IncomingPicture.View(uri, mime, name)
+        }
+        android.content.Intent.ACTION_SEND, android.content.Intent.ACTION_SEND_MULTIPLE -> {
+            if (intent.type?.startsWith("image/") != true) return null
+            val uris = buildList {
+                intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(::add) }
+                if (isEmpty()) {
+                    @Suppress("DEPRECATION")
+                    (intent.getParcelableExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM))?.let(::add)
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM)?.let(::addAll)
+                }
+            }
+            uris.takeIf { it.isNotEmpty() }?.let { IncomingPicture.Share(it) }
+        }
+        else -> null
+    }
 }

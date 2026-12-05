@@ -40,3 +40,11 @@ class FolderTreeTest {
         assertEquals(top, folderRows(top, null, setOf("Pictures")).map { it.entry })
     }
 }
+
+class FolderTreeTextOnlyTest {
+    @Test fun aFolderWithOnlyTextFilesHides() {
+        val tree = FolderTree.of("t", listOf(FileEntry("readme.txt", "u", false, "Empty/Deeper/readme.txt")), 100)
+        assertFalse(tree.shows("Empty"))
+        assertFalse(tree.shows("Empty/Deeper"))
+    }
+}

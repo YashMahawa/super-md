@@ -52,6 +52,151 @@ internal open class NativeSourceEditor(
         doAfterTextChanged { if (!updating && it != null) { onEdit(it.toString()); onTextEdited() } }
     }
 
+    /** Lists continue, brackets pair and pastes convert, as in the desktop editor. */
+    var smartEditing = true
+    /** Pasted YouTube links become thumbnail cards. */
+    var youtubeCards = true
+    /** LaTeX repairs on pasted text (the reading font's autofix setting). */
+    var repairPastes = true
+    /** A pasted or shared picture to store with the note and insert at the caret. */
+    var onPasteImage: ((android.net.Uri, String) -> Unit)? = null
+    /** Typed `/` at a line start or `[[`: the caret offset, for the command and link menus. */
+    var onTrigger: ((kind: String, at: Int) -> Unit)? = null
+
+    private var smartBusy = false
+    private val smartTyping = object : android.text.TextWatcher {
+        private var start = -1
+        private var removed = 0
+        private var added = 0
+        private var markerLine: Pair<Int, String>? = null
+        override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) {
+            markerLine = null
+            // A single Backspace right after a list marker takes the whole marker.
+            if (!updating && !smartBusy && smartEditing && count == 1 && after == 0) {
+                val lineStart = text.lastIndexOf('\n', start - 1) + 1
+                val lineEnd = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+                if (start + 1 <= lineEnd) markerLine = lineStart to text.subSequence(lineStart, lineEnd).toString()
+            }
+        }
+        override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) {
+            this.start = start; removed = before; added = count
+        }
+        override fun afterTextChanged(editable: android.text.Editable) {
+            if (updating || smartBusy || !smartEditing) return
+            smartBusy = true
+            try {
+                val deleted = markerLine
+                if (removed == 1 && added == 0 && deleted != null) backspaceMarker(editable, deleted.first, deleted.second, start)
+                else if (removed == 0 && added == 1 && start in editable.indices) typed(editable, start, editable[start])
+            } finally {
+                smartBusy = false
+            }
+        }
+    }
+
+    init { addTextChangedListener(smartTyping) }
+
+    private fun backspaceMarker(editable: android.text.Editable, lineStart: Int, line: String, deletedAt: Int) {
+        val caret = deletedAt + 1 - lineStart
+        val units = MarkdownEditing.backspace(line, caret) ?: return
+        val from = (lineStart + caret - units).coerceAtLeast(lineStart)
+        if (units > 1 && from < deletedAt) {
+            editable.delete(from, deletedAt)
+            setSelection(from)
+        }
+    }
+
+    private fun typed(editable: android.text.Editable, at: Int, character: Char) {
+        if (character == '\n') {
+            val lineStart = editable.lastIndexOf('\n', at - 1) + 1
+            val lineEnd = editable.indexOf('\n', at + 1).let { if (it < 0) editable.length else it }
+            val line = editable.substring(lineStart, at) + editable.substring(at + 1, lineEnd)
+            when (val enter = MarkdownEditing.enter(line, at - lineStart)) {
+                is MarkdownEditing.Enter.Insert -> {
+                    editable.replace(at, at + 1, enter.text)
+                    setSelection(at + enter.text.length)
+                }
+                is MarkdownEditing.Enter.Replace -> {
+                    // An empty item ends the list (or steps out a level): no new line.
+                    editable.delete(at, at + 1)
+                    editable.replace(lineStart, (lineStart + enter.length).coerceAtMost(editable.length), enter.with)
+                    setSelection((lineStart + enter.with.length).coerceAtMost(editable.length))
+                }
+                null -> Unit
+            }
+            return
+        }
+        val before = editable.getOrNull(at - 1)
+        val after = editable.getOrNull(at + 1)
+        if (character == '/' && (before == null || before == '\n')) onTrigger?.invoke("slash", at + 1)
+        if (character == '[' && before == '[') onTrigger?.invoke("wikilink", at + 1)
+        if (character.code < 32 || character.isLetterOrDigit() || character == ' ') return
+        val pairing = MarkdownEditing.pairing(character, before, after) ?: return
+        if (pairing.stepsOver) {
+            editable.delete(at + 1, at + 2)
+            setSelection(at + 1)
+        } else if (pairing.pairs && pairing.close != null) {
+            editable.insert(at + 1, pairing.close.toString())
+            setSelection(at + 1)
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        // Tab and Shift+Tab indent or outdent the caret's line.
+        if (keyCode == android.view.KeyEvent.KEYCODE_TAB && smartEditing && !event.isCtrlPressed && !event.isAltPressed) {
+            val editable = text ?: return super.onKeyDown(keyCode, event)
+            val caret = selectionStart.coerceAtLeast(0)
+            val lineStart = editable.lastIndexOf('\n', caret - 1) + 1
+            val lineEnd = editable.indexOf('\n', caret).let { if (it < 0) editable.length else it }
+            val line = editable.substring(lineStart, lineEnd)
+            if (event.isShiftPressed || MarkdownEditing.listed(line)) {
+                val (width, indent) = MarkdownEditing.indent(line, event.isShiftPressed) ?: return true
+                smartBusy = true
+                try { editable.replace(lineStart, lineStart + width, indent) } finally { smartBusy = false }
+                setSelection((caret + indent.length - width).coerceIn(lineStart, editable.length))
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onTextContextMenuItem(id: Int): Boolean {
+        if (id == android.R.id.paste && smartPaste()) return true
+        return super.onTextContextMenuItem(id)
+    }
+
+    /**
+     * Paste as the desktop does: a picture is stored with the note, a URL
+     * over a selection links it, a YouTube URL becomes a card, rich HTML
+     * becomes clean Markdown and LaTeX is repaired. "Paste as plain text"
+     * stays verbatim.
+     */
+    private fun smartPaste(): Boolean {
+        if (!smartEditing) return false
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: return false
+        val clip = clipboard.primaryClip?.takeIf { it.itemCount > 0 } ?: return false
+        val item = clip.getItemAt(0)
+        val description = clip.description
+        val imageType = (0 until description.mimeTypeCount).map { description.getMimeType(it) }.firstOrNull { it.startsWith("image/") }
+        if (item.uri != null && imageType != null && onPasteImage != null) {
+            onPasteImage?.invoke(item.uri, imageType)
+            return true
+        }
+        val editable = text ?: return false
+        val start = minOf(selectionStart, selectionEnd).coerceAtLeast(0)
+        val end = maxOf(selectionStart, selectionEnd).coerceIn(start, editable.length)
+        val plain = item.text?.toString() ?: item.coerceToText(context)?.toString() ?: return false
+        val before = editable.substring(maxOf(0, start - 16_384), start)
+        val selected = editable.substring(start, end)
+        val insert = MarkdownEditing.paste(plain, selected, before, youtubeCards)
+            ?: item.htmlText?.takeIf { !MarkdownEditing.inCode(before) }?.let { MarkdownEditing.htmlToMarkdown(it) }
+                ?.takeIf { it.isNotEmpty() && it != plain.trim() }
+            ?: if (repairPastes) MarkdownEditing.repairPaste(plain, before) else plain
+        editable.replace(start, end, insert)
+        setSelection((start + insert.length).coerceAtMost(editable.length))
+        return true
+    }
+
     fun bind(content: String, ink: Int, size: Float, lineSpacing: Float, top: Int, gutter: Int) {
         if (currentTextColor != ink) setTextColor(ink)
         if (textSize != size) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
@@ -119,30 +264,56 @@ internal open class NativeSourceEditor(
         }
     }
 
-    /** The formatting bar and shortcuts: wrap the selection or prefix its lines. */
+    /** The formatting bar and shortcuts, through the shared core's toggles. */
     fun format(action: String) {
         val source = text ?: return
         val start = minOf(selectionStart, selectionEnd).coerceAtLeast(0)
         val end = maxOf(selectionStart, selectionEnd).coerceAtLeast(0)
-        fun wrap(before: String, after: String = before) {
-            source.insert(end, after)
-            source.insert(start, before)
-            setSelection(start + before.length, end + before.length)
+        val lineStart = source.lastIndexOf('\n', start - 1) + 1
+        val lineEnd = source.indexOf('\n', start).let { if (it < 0) source.length else it }
+        val line = source.substring(lineStart, lineEnd)
+        fun apply(edit: TextEdit?) {
+            edit ?: return
+            source.replace(edit.start, edit.end, edit.text)
+            setSelection(edit.selectStart.coerceIn(0, source.length), edit.selectEnd.coerceIn(0, source.length))
+        }
+        fun replaceLine(with: String?) {
+            with ?: return
+            val caret = start - lineStart
+            source.replace(lineStart, lineEnd, with)
+            setSelection((lineStart + caret + with.length - line.length).coerceIn(lineStart, lineStart + with.length))
         }
         fun prefix(marker: String) {
-            val line = source.lastIndexOf('\n', start - 1) + 1
-            if (source.startsWith(marker, line)) source.delete(line, line + marker.length) else source.insert(line, marker)
+            if (source.startsWith(marker, lineStart)) source.delete(lineStart, lineStart + marker.length) else source.insert(lineStart, marker)
         }
+        // The transforms work on a window around the selection: fast in long notes.
+        val windowStart = maxOf(0, source.lastIndexOf('\n', maxOf(0, start - 2000)).coerceAtLeast(0))
+        val windowEnd = minOf(source.length, end + 2000)
+        val window = source.substring(windowStart, windowEnd)
+        fun toggle(marker: String) = apply(MarkdownEditing.toggle(window, start - windowStart, end - windowStart, marker)?.let {
+            TextEdit(it.start + windowStart, it.end + windowStart, it.text, it.selectStart + windowStart, it.selectEnd + windowStart)
+        })
         requestFocus()
         when (action) {
-            "bold" -> wrap("**")
-            "italic" -> wrap("*")
-            "inline_code" -> wrap("`")
-            "inline_math" -> wrap("$")
-            "link" -> wrap("[", "](https://)")
-            "heading" -> prefix("# ")
+            "bold" -> toggle("**")
+            "italic" -> toggle("*")
+            "strike" -> toggle("~~")
+            "highlight" -> toggle("==")
+            "inline_code" -> toggle("`")
+            "inline_math" -> toggle("$")
+            "link" -> apply(MarkdownEditing.link(window, start - windowStart, end - windowStart)?.let {
+                TextEdit(it.start + windowStart, it.end + windowStart, it.text, it.selectStart + windowStart, it.selectEnd + windowStart)
+            })
+            "heading" -> replaceLine(MarkdownEditing.heading(line, (line.takeWhile { it == '#' }.length % 6) + 1))
+            "task" -> replaceLine(MarkdownEditing.task(line))
             "list" -> prefix("- ")
+            "numbered" -> prefix("1. ")
             "quote" -> prefix("> ")
+            "wikilink" -> {
+                source.replace(start, end, "[[" + source.substring(start, end) + "]]")
+                setSelection(start + 2, end + 2)
+                if (start == end) onTrigger?.invoke("wikilink", start + 2)
+            }
         }
     }
 

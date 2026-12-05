@@ -446,4 +446,26 @@
     <string name="clear_all_recent">全部清除（包括已固定）</string>
     <string name="remove_from_recent">从最近中移除</string>
     <string name="remove_from_recent_named">从最近中移除 %1$s</string>
+    <string name="slash_heading">标题 %1$d</string>
+    <string name="slash_bullets">项目符号列表</string>
+    <string name="slash_numbers">编号列表</string>
+    <string name="slash_tasks">任务列表</string>
+    <string name="slash_quote">引用</string>
+    <string name="slash_callout">标注</string>
+    <string name="slash_code">代码块</string>
+    <string name="slash_maths">数学块</string>
+    <string name="slash_table">表格</string>
+    <string name="slash_diagram">Mermaid 图表</string>
+    <string name="slash_divider">分隔线</string>
+    <string name="slash_wikilink">链接到笔记</string>
+    <string name="slash_picture">图片</string>
+    <string name="wikilink_create">创建笔记“%1$s”</string>
+    <string name="editor_suggestions">建议</string>
+    <string name="youtube_cards">YouTube 链接显示为卡片</string>
+    <string name="youtube_cards_desc">粘贴的 YouTube 链接会变成可打开视频的缩略图卡片。</string>
+    <string name="youtube_open">打开视频</string>
+    <string name="fmt_strike">删除线</string>
+    <string name="fmt_highlight">高亮</string>
+    <string name="fmt_task">任务</string>
+    <string name="fmt_wikilink">链接到笔记</string>
 </resources>

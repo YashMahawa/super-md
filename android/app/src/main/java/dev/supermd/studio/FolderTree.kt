@@ -26,12 +26,16 @@ internal data class FolderTree(val folder: String, val notes: List<FileEntry>, v
         fun of(folder: String, notes: List<FileEntry>, limit: Int): FolderTree {
             val dirs = HashSet<String>()
             dirs += ""
+            // Only Markdown notes keep a folder visible (a .txt alone does not).
             for (note in notes) {
+                if (note.name.substringAfterLast('.', "").lowercase(Locale.ROOT) !in NOTE_EXTENSIONS) continue
                 var at = parentOf(normalizeRelativePath(note.relative))
                 while (at.isNotEmpty() && dirs.add(at)) at = parentOf(at)
             }
             return FolderTree(folder, notes, dirs, complete = notes.size < limit)
         }
+
+        private val NOTE_EXTENSIONS = setOf("md", "smd", "fmd", "markdown")
 
         private fun parentOf(relative: String) = relative.substringBeforeLast('/', "")
     }

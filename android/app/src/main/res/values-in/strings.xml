@@ -446,4 +446,26 @@
     <string name="clear_all_recent">Hapus semua, termasuk yang disematkan</string>
     <string name="remove_from_recent">Hapus dari Terbaru</string>
     <string name="remove_from_recent_named">Hapus %1$s dari Terbaru</string>
+    <string name="slash_heading">Judul %1$d</string>
+    <string name="slash_bullets">Daftar berpoin</string>
+    <string name="slash_numbers">Daftar bernomor</string>
+    <string name="slash_tasks">Daftar tugas</string>
+    <string name="slash_quote">Kutipan</string>
+    <string name="slash_callout">Kotak info</string>
+    <string name="slash_code">Blok kode</string>
+    <string name="slash_maths">Blok matematika</string>
+    <string name="slash_table">Tabel</string>
+    <string name="slash_diagram">Diagram Mermaid</string>
+    <string name="slash_divider">Pemisah</string>
+    <string name="slash_wikilink">Tautan ke catatan</string>
+    <string name="slash_picture">Gambar</string>
+    <string name="wikilink_create">Buat catatan “%1$s”</string>
+    <string name="editor_suggestions">Saran</string>
+    <string name="youtube_cards">Tautan YouTube sebagai kartu</string>
+    <string name="youtube_cards_desc">Tautan YouTube yang ditempel menjadi kartu gambar mini yang membuka video.</string>
+    <string name="youtube_open">Buka video</string>
+    <string name="fmt_strike">Coret</string>
+    <string name="fmt_highlight">Sorot</string>
+    <string name="fmt_task">Tugas</string>
+    <string name="fmt_wikilink">Tautan ke catatan</string>
 </resources>

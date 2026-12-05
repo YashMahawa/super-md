@@ -47,6 +47,9 @@ internal object Pictures {
 
     fun store(key: String, drawn: Drawn) { cache.put(key, drawn) }
 
+    /** Drops every drawn picture (a note closed: the open ones redraw what they show). */
+    fun evictAll() = cache.evictAll()
+
     fun trim(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) cache.evictAll()
         else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cache.trimToSize(cache.maxSize() / 2)

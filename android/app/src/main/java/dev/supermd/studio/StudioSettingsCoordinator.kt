@@ -173,6 +173,7 @@ internal class StudioSettingsCoordinator(
     }
 
     fun latexAutofix(enabled: Boolean) { changeState { it.copy(latexAutofix = enabled) }; prefs.edit().putBoolean("latexAutofix", enabled).apply() }
+    fun youtubeCards(enabled: Boolean) { changeState { it.copy(youtubeCards = enabled) }; prefs.edit().putBoolean("youtubeCards", enabled).apply() }
     fun typewriterScroll(enabled: Boolean) { changeState { it.copy(typewriterScroll = enabled) }; prefs.edit().putBoolean("typewriterScroll", enabled).apply() }
     fun overlay(open: Boolean, image: Boolean = false) { writeState(readState().copy(readerOverlay = open)); setImageOverlay(image) }
     fun editorFocus(focused: Boolean) { val s = readState(); if (s.editorFocused != focused) writeState(s.copy(editorFocused = focused)) }

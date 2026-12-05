@@ -446,4 +446,26 @@
     <string name="clear_all_recent">Xóa tất cả, kể cả mục đã ghim</string>
     <string name="remove_from_recent">Xóa khỏi Gần đây</string>
     <string name="remove_from_recent_named">Xóa %1$s khỏi Gần đây</string>
+    <string name="slash_heading">Tiêu đề %1$d</string>
+    <string name="slash_bullets">Danh sách dấu đầu dòng</string>
+    <string name="slash_numbers">Danh sách đánh số</string>
+    <string name="slash_tasks">Danh sách việc cần làm</string>
+    <string name="slash_quote">Trích dẫn</string>
+    <string name="slash_callout">Hộp chú thích</string>
+    <string name="slash_code">Khối mã</string>
+    <string name="slash_maths">Khối công thức</string>
+    <string name="slash_table">Bảng</string>
+    <string name="slash_diagram">Sơ đồ Mermaid</string>
+    <string name="slash_divider">Đường phân cách</string>
+    <string name="slash_wikilink">Liên kết tới ghi chú</string>
+    <string name="slash_picture">Hình ảnh</string>
+    <string name="wikilink_create">Tạo ghi chú “%1$s”</string>
+    <string name="editor_suggestions">Gợi ý</string>
+    <string name="youtube_cards">Liên kết YouTube dạng thẻ</string>
+    <string name="youtube_cards_desc">Liên kết YouTube được dán trở thành thẻ hình thu nhỏ mở video.</string>
+    <string name="youtube_open">Mở video</string>
+    <string name="fmt_strike">Gạch ngang</string>
+    <string name="fmt_highlight">Tô sáng</string>
+    <string name="fmt_task">Việc cần làm</string>
+    <string name="fmt_wikilink">Liên kết tới ghi chú</string>
 </resources>

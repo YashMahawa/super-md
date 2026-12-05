@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val savedDispatcherSession = savedInstanceState?.getString(OPEN_DISPATCHER_SESSION)
+        if (savedInstanceState == null && takePictureIntent(intent)) return
         if (savedDispatcherSession != windowModel.openDispatcherSessionId) {
             handleExternalDocumentIntent(intent, savedInstanceState, initial = true, targetModel = windowModel)
         }
@@ -158,7 +159,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (takePictureIntent(intent)) return
         handleExternalDocumentIntent(intent, savedInstanceState = null, initial = false, targetModel = model)
+    }
+    /** A standalone picture to show in the viewer, or pictures shared in to insert at the caret. */
+    internal var incomingPicture by mutableStateOf<IncomingPicture?>(null)
+    private fun takePictureIntent(incoming: Intent?): Boolean {
+        val picture = incomingPictureOf(incoming, contentResolver) ?: return false
+        incomingPicture = picture
+        return true
     }
     private fun handleExternalDocumentIntent(
         incoming: Intent?,
@@ -352,8 +361,12 @@ internal fun validateAgentSavePrecheck(
         customThemeColors(base,custom,theme,dark)
     }
     val systemMotion = isSystemMotionEnabled(context)
-    val shapes=remember(custom){val radius=custom?.optJSONObject("metrics")?.optDouble("controlRadius",Double.NaN);if(radius!=null&&radius.isFinite())Shapes().copy(small=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),medium=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),large=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp))else Shapes()}
     val shown = fadedScheme(colors, custom?.optString("accent") ?: state.accent, dark, state.motion && systemMotion)
+    // Menus and tooltips (extraSmall) get the same soft corners as the desktop's frosted overlays.
+    val shapes=remember(custom){val radius=custom?.optJSONObject("metrics")?.optDouble("controlRadius",Double.NaN);if(radius!=null&&radius.isFinite())Shapes().copy(extraSmall=RoundedCornerShape(radius.toFloat().coerceIn(0f,16f).dp),small=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),medium=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),large=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp))else Shapes().copy(extraSmall=RoundedCornerShape(14.dp))}
+    // The window behind Compose takes the theme's surface, so no light frame
+    // flashes on a dark theme during launch, rotation, the keyboard or a mode switch.
+    LaunchedEffect(colors.surface) { activity.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(colors.surface.toArgb())) }
     MaterialExpressiveTheme(colorScheme = shown, shapes=shapes, motionScheme = if (state.motion && systemMotion) MotionScheme.expressive() else NoMotionScheme) {
         Surface(Modifier.fillMaxSize(), color = shown.surface, contentColor = shown.onSurface) {
             StudioContent(model, state, activity, dark, state.motion && systemMotion)
@@ -850,6 +863,16 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if (editor != null && editor.text?.toString() == model.state.value.active.content) editor.insertAtCaret(markdown)
         else model.state.value.active.let { note -> edit(note.id, note.content.trimEnd() + "\n\n" + markdown + "\n") }
     }
+    // The `/` command and `[[` link menus follow the caret's query as it is typed.
+    var editorMenu by remember { mutableStateOf<EditorMenuRequest?>(null) }
+    var editorCaretTick by remember { mutableIntStateOf(0) }
+    val editorTrigger = rememberUpdatedState<(String, Int) -> Unit> { kind, at -> editorMenu = EditorMenuRequest(kind, at); editorCaretTick++ }
+    LaunchedEffect(state.active.id, state.mode) { editorMenu = null }
+    // A picture pasted into an editor is stored with the note, like a shared one.
+    val pasteImage = rememberUpdatedState<(android.net.Uri) -> Unit> { uri ->
+        imageNote = model.state.value.active.id
+        model.importDropped(listOf(uri), imageNote) { images -> images?.let { insertImages.value(it) } }
+    }
     DisposableEffect(model, activity) {
         model.shareReady = { activity.startActivity(Intent.createChooser(it, activity.getString(R.string.share_note))) }
         onDispose { model.shareReady = null }
@@ -972,6 +995,16 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                 if (start != null) editor.setSelection(start, (seed.sourceEnd ?: start).coerceIn(start, editor.length())) else editor.find(seed.query, 1)
             }
             model.consumeSeededFind(seed.nonce)
+        }
+        // A link into a heading or ^block of this note lands Live and Source on it too.
+        LaunchedEffect(state.pendingHeading, state.active.id, nativeEditor, sourceEditor) {
+            val pending = state.pendingHeading?.takeIf { nativeEditor && it.noteId == state.active.id } ?: return@LaunchedEffect
+            val editor = sourceEditor ?: return@LaunchedEffect
+            kotlinx.coroutines.delay(120)
+            val content = state.active.content
+            val offset = withContext(Dispatchers.Default) { sourceAnchorOffset(content, pending.heading) }
+            if (offset != null) editor.jumpTo(offset, chromeHeight)
+            model.consumePendingHeading(pending.token)
         }
         // Live and Source edit the source itself: their outline comes from its
         // headings (Read reports its own), so Contents lists and jumps in every mode.
@@ -1151,11 +1184,17 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
                                     setOnDragListener(ExternalDropDragController { handleExternalDrop.value(it) })
                                     setOnFocusChangeListener { view, focused -> model.editorFocus(focused); if (!focused) hideKeyboard(view) }
+                                    onPasteImage = { uri, _ -> pasteImage.value(uri) }
+                                    onTrigger = { kind, at -> editorTrigger.value(kind, at) }
                                     sourceEditor = this
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
                             update = { editor ->
+                                editor.youtubeCards = state.youtubeCards
+                                editor.repairPastes = state.latexAutofix
+                                // An accent tint that keeps text, maths and code readable under a selection.
+                                editor.highlightColor = palette.primary.copy(alpha = if (dark) .34f else .26f).toArgb()
                                 editor.look = look
                                 editor.bind(state.active.content, palette.onSurface.toArgb(), liveSize, state.lineHeight, chromeHeight + gutter, gutter)
                             },
@@ -1176,11 +1215,17 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
                                     setOnDragListener(ExternalDropDragController { handleExternalDrop.value(it) })
                                     setOnFocusChangeListener { view, focused -> model.editorFocus(focused); if (!focused) hideKeyboard(view) }
+                                    onPasteImage = { uri, _ -> pasteImage.value(uri) }
+                                    onTrigger = { kind, at -> editorTrigger.value(kind, at) }
                                     sourceEditor = this
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
                             update = { editor ->
+                                editor.youtubeCards = state.youtubeCards
+                                editor.repairPastes = state.latexAutofix
+                                // An accent tint that keeps text, maths and code readable under a selection.
+                                editor.highlightColor = palette.primary.copy(alpha = if (dark) .34f else .26f).toArgb()
                                 editor.bind(state.active.content, palette.onSurface.toArgb(),
                                     sourceSize, state.lineHeight, chromeHeight + gutter, gutter)
                             },
@@ -1222,8 +1267,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                         launchExternalReaderUri(activity, uri)
                                     uri.scheme == null -> scope.launch {
                                         try {
+                                            // [[Note]] and [[Note#Heading]] name a note without its extension.
+                                            val path = target.substringBefore('#')
+                                            val wikilink = path.isNotEmpty() && !path.substringAfterLast('/').contains('.')
                                             model.openWorkspaceLink(state.active.uri ?: state.active.id,
-                                                target.substringBefore('#'), target.substringAfter('#', ""), wikilink = false)
+                                                path, target.substringAfter('#', ""), wikilink = wikilink)
                                         } catch (error: kotlinx.coroutines.CancellationException) {
                                             throw error
                                         } catch (error: Exception) {
@@ -1237,6 +1285,55 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         onNew = { placeholder?.let { revealedBlank = it.id } ?: model.newNote() }, onOpen = { open.launch(noteOpenMimeTypes()) },
                         onFolder = { scope.launch { drawer.open() } })
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+                    val menuRequest = editorMenu
+                    val menuEditor = sourceEditor
+                    val menuQuery = remember(menuRequest, state.active.content, editorCaretTick) {
+                        if (menuRequest == null || menuEditor == null) null
+                        else menuEditor.text?.let { editorMenuQuery(it, menuRequest, menuEditor.selectionEnd) }
+                    }
+                    LaunchedEffect(menuRequest, menuQuery) { if (menuRequest != null && menuQuery == null) editorMenu = null }
+                    val labelOf: (SlashCommand) -> String = { command ->
+                        if (command.level > 0) activity.getString(command.label, command.level) else activity.getString(command.label)
+                    }
+                    val suggestions = remember(menuRequest?.kind, menuQuery, folderTree, state.tabs.size) {
+                        when {
+                            menuRequest == null || menuQuery == null -> emptyList()
+                            menuRequest.kind == "slash" -> slashMatches(menuQuery, labelOf).map { EditorSuggestion("slash:${it.id}", labelOf(it), null, it.icon) }
+                            else -> {
+                                val notes = (folderTree?.notes.orEmpty().map { noteStem(it.name) to it.relative } +
+                                    state.tabs.map { noteStem(it.name) to (it.relative ?: it.name) }).filter { it.first.isNotBlank() }
+                                val found = wikilinkSuggestions(menuQuery, notes, MarkdownEditing::fuzzy)
+                                    .map { (name, path) -> EditorSuggestion("note:$path", name, path.takeIf { it != name && it.substringBeforeLast('.') != name }, WIKILINK_NOTE_ICON) }
+                                val exact = found.any { it.title.equals(menuQuery.trim(), ignoreCase = true) }
+                                if (menuQuery.isBlank() || exact) found
+                                else found + EditorSuggestion("create:${menuQuery.trim()}", activity.getString(R.string.wikilink_create, menuQuery.trim()), null, WIKILINK_CREATE_ICON)
+                            }
+                        }
+                    }
+                    EditorSuggestionMenu(menuRequest != null && nativeEditor, suggestions, motion, modifier = Modifier.align(Alignment.BottomCenter), onPick = { picked ->
+                        val editor = sourceEditor
+                        val request = editorMenu
+                        val editable = editor?.text
+                        editorMenu = null
+                        if (editor == null || request == null || editable == null) return@EditorSuggestionMenu
+                        val caret = editor.selectionEnd.coerceIn(request.anchor, editable.length)
+                        when {
+                            picked.key.startsWith("slash:") -> {
+                                val command = SLASH_COMMANDS.first { it.id == picked.key.removePrefix("slash:") }
+                                editable.replace(request.anchor - 1, caret, command.insert)
+                                editor.setSelection((request.anchor - 1 + command.insert.length - command.caretBack).coerceIn(0, editable.length))
+                                if (command.id == "picture") { imageNote = state.active.id; imagePicker.launch(arrayOf("image/*")) }
+                                if (command.id == "wikilink") editorTrigger.value("wikilink", editor.selectionStart)
+                            }
+                            else -> {
+                                val name = if (picked.key.startsWith("create:")) picked.key.removePrefix("create:") else picked.title
+                                val closed = editable.length >= caret + 2 && editable.substring(caret, caret + 2) == "]]"
+                                editable.replace(request.anchor, caret, if (closed) name else "$name]]")
+                                editor.setSelection((request.anchor + name.length + 2).coerceAtMost(editable.length))
+                                if (picked.key.startsWith("create:") && state.folder != null) model.createFolderNote(state.folderRelative, name)
+                            }
+                        }
+                    })
                     if (state.busy) Surface(color = palette.surface.copy(alpha = .96f), modifier = Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { if(motion) LoadingIndicator() else Icon(Icons.Rounded.Description,null,Modifier.size(48.dp),tint=palette.primary); Spacer(Modifier.height(16.dp)); Text(stringResource(R.string.preparing_document)) } }
                 }
                 if (showFormattingBar) KeyboardFormattingBar(onFormat = { triggerFormat.value(it) }) }
@@ -1251,6 +1348,29 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     } else if (nativeRead && nativeFindOpen) {
         NativeReadFindDialog(nativeQuery, { nativeQuery = it; nativeSearchRequest = 0 },
             { nativeSearchDirection = 1; nativeSearchRequest++; nativeFindOpen = false }, { nativeFindOpen = false })
+    }
+    // A GIF opened from another app plays in the viewer; shared pictures
+    // are stored with the open note and inserted at its caret.
+    LaunchedEffect(activity.incomingPicture) {
+        val incoming = activity.incomingPicture ?: return@LaunchedEffect
+        activity.incomingPicture = null
+        when (incoming) {
+            is IncomingPicture.View -> viewer = ViewerRequest(incoming.name) { maxSide ->
+                decodeViewerContent({ activity.contentResolver.openInputStream(incoming.uri) ?: error("unreadable") }, incoming.mime, maxSide)
+            }
+            is IncomingPicture.Share -> {
+                imageNote = state.active.id
+                model.importDropped(incoming.uris, imageNote) { images -> images?.let { insertImages.value(it) } }
+            }
+        }
+    }
+    // Closing a note frees its formulas, figures and pictures at once rather
+    // than leaving them in the shared cache until it fills.
+    var tabIds by remember { mutableStateOf(state.tabs.map { it.id }.toSet()) }
+    LaunchedEffect(state.tabs) {
+        val now = state.tabs.map { it.id }.toSet()
+        if ((tabIds - now).isNotEmpty()) Pictures.evictAll()
+        tabIds = now
     }
     // The viewer fades in over the note; its last picture stays while it fades out.
     var shownViewer by remember { mutableStateOf<ViewerRequest?>(null) }
@@ -2179,6 +2299,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 Text(stringResource(R.string.typewriter_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 SwitchRow(stringResource(R.string.spell_check), state.spellCheck) { model.writing(spellCheck = it) }
                 SwitchRow(stringResource(R.string.grammar_check), state.grammarCheck) { model.writing(grammarCheck = it) }
+                SwitchRow(stringResource(R.string.youtube_cards), state.youtubeCards, onChange = model::youtubeCards)
+                Text(stringResource(R.string.youtube_cards_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 SwitchRow(stringResource(R.string.latex_autofix), state.latexAutofix, onChange = model::latexAutofix)
                 Text(stringResource(R.string.latex_autofix_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(stringResource(R.string.spelling_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

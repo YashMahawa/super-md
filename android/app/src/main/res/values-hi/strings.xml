@@ -449,4 +449,26 @@
     <string name="clear_all_recent">पिन किए गए सहित सब साफ़ करें</string>
     <string name="remove_from_recent">हाल के से हटाएँ</string>
     <string name="remove_from_recent_named">हाल के से %1$s हटाएँ</string>
+    <string name="slash_heading">शीर्षक %1$d</string>
+    <string name="slash_bullets">बुलेट सूची</string>
+    <string name="slash_numbers">क्रमांकित सूची</string>
+    <string name="slash_tasks">कार्य सूची</string>
+    <string name="slash_quote">उद्धरण</string>
+    <string name="slash_callout">कॉलआउट</string>
+    <string name="slash_code">कोड ब्लॉक</string>
+    <string name="slash_maths">गणित ब्लॉक</string>
+    <string name="slash_table">तालिका</string>
+    <string name="slash_diagram">Mermaid आरेख</string>
+    <string name="slash_divider">विभाजक</string>
+    <string name="slash_wikilink">नोट का लिंक</string>
+    <string name="slash_picture">चित्र</string>
+    <string name="wikilink_create">नोट “%1$s” बनाएँ</string>
+    <string name="editor_suggestions">सुझाव</string>
+    <string name="youtube_cards">YouTube लिंक कार्ड के रूप में</string>
+    <string name="youtube_cards_desc">चिपकाया गया YouTube लिंक थंबनेल कार्ड बनता है जो वीडियो खोलता है।</string>
+    <string name="youtube_open">वीडियो खोलें</string>
+    <string name="fmt_strike">काटा गया</string>
+    <string name="fmt_highlight">हाइलाइट</string>
+    <string name="fmt_task">कार्य</string>
+    <string name="fmt_wikilink">नोट का लिंक</string>
 </resources>

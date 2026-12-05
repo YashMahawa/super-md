@@ -61,3 +61,16 @@ private fun cleanHeading(raw: String): String =
 internal fun sourceOutlineJson(headings: List<SourceHeading>): JSONArray = JSONArray(headings.map {
     JSONObject().put("id", "source:${it.offset}").put("title", it.title).put("level", it.level).put("offset", it.offset)
 })
+
+/** Where a link fragment points in the source: a `^block` id or a heading (by slug or title). */
+internal fun sourceAnchorOffset(markdown: String, fragment: String): Int? {
+    val wanted = fragment.trim()
+    if (wanted.isEmpty()) return null
+    if (wanted.startsWith("^")) return MarkdownEditing.blockOffset(markdown, wanted.removePrefix("^"))
+    val slug = anchorSlug(wanted)
+    return sourceHeadings(markdown).firstOrNull { it.title.equals(wanted, ignoreCase = true) || anchorSlug(it.title) == slug }?.offset
+}
+
+/** GitHub-style heading slug: lower case, punctuation dropped, spaces as hyphens. */
+internal fun anchorSlug(title: String): String =
+    title.trim().lowercase(java.util.Locale.ROOT).filter { it.isLetterOrDigit() || it == ' ' || it == '-' || it == '_' }.replace(' ', '-')

@@ -455,4 +455,26 @@
     <string name="clear_all_recent">Очистить всё, включая закреплённые</string>
     <string name="remove_from_recent">Убрать из недавних</string>
     <string name="remove_from_recent_named">Убрать %1$s из недавних</string>
+    <string name="slash_heading">Заголовок %1$d</string>
+    <string name="slash_bullets">Маркированный список</string>
+    <string name="slash_numbers">Нумерованный список</string>
+    <string name="slash_tasks">Список задач</string>
+    <string name="slash_quote">Цитата</string>
+    <string name="slash_callout">Выноска</string>
+    <string name="slash_code">Блок кода</string>
+    <string name="slash_maths">Блок формулы</string>
+    <string name="slash_table">Таблица</string>
+    <string name="slash_diagram">Диаграмма Mermaid</string>
+    <string name="slash_divider">Разделитель</string>
+    <string name="slash_wikilink">Ссылка на заметку</string>
+    <string name="slash_picture">Изображение</string>
+    <string name="wikilink_create">Создать заметку «%1$s»</string>
+    <string name="editor_suggestions">Подсказки</string>
+    <string name="youtube_cards">Ссылки YouTube карточками</string>
+    <string name="youtube_cards_desc">Вставленная ссылка YouTube становится карточкой с превью, открывающей видео.</string>
+    <string name="youtube_open">Открыть видео</string>
+    <string name="fmt_strike">Зачёркнутый</string>
+    <string name="fmt_highlight">Выделение</string>
+    <string name="fmt_task">Задача</string>
+    <string name="fmt_wikilink">Ссылка на заметку</string>
 </resources>

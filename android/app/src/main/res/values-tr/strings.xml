@@ -449,4 +449,26 @@
     <string name="clear_all_recent">Sabitlenenler dahil tümünü temizle</string>
     <string name="remove_from_recent">Son kullanılanlardan kaldır</string>
     <string name="remove_from_recent_named">%1$s öğesini son kullanılanlardan kaldır</string>
+    <string name="slash_heading">Başlık %1$d</string>
+    <string name="slash_bullets">Madde işaretli liste</string>
+    <string name="slash_numbers">Numaralı liste</string>
+    <string name="slash_tasks">Görev listesi</string>
+    <string name="slash_quote">Alıntı</string>
+    <string name="slash_callout">Bilgi kutusu</string>
+    <string name="slash_code">Kod bloğu</string>
+    <string name="slash_maths">Matematik bloğu</string>
+    <string name="slash_table">Tablo</string>
+    <string name="slash_diagram">Mermaid diyagramı</string>
+    <string name="slash_divider">Ayırıcı</string>
+    <string name="slash_wikilink">Nota bağlantı</string>
+    <string name="slash_picture">Resim</string>
+    <string name="wikilink_create">“%1$s” notunu oluştur</string>
+    <string name="editor_suggestions">Öneriler</string>
+    <string name="youtube_cards">YouTube bağlantıları kart olarak</string>
+    <string name="youtube_cards_desc">Yapıştırılan YouTube bağlantısı, videoyu açan küçük resimli bir karta dönüşür.</string>
+    <string name="youtube_open">Videoyu aç</string>
+    <string name="fmt_strike">Üstü çizili</string>
+    <string name="fmt_highlight">Vurgula</string>
+    <string name="fmt_task">Görev</string>
+    <string name="fmt_wikilink">Nota bağlantı</string>
 </resources>

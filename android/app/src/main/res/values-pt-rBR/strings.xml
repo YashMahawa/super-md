@@ -452,4 +452,26 @@
     <string name="clear_all_recent">Limpar tudo, inclusive fixadas</string>
     <string name="remove_from_recent">Remover de Recentes</string>
     <string name="remove_from_recent_named">Remover %1$s de Recentes</string>
+    <string name="slash_heading">Título %1$d</string>
+    <string name="slash_bullets">Lista com marcadores</string>
+    <string name="slash_numbers">Lista numerada</string>
+    <string name="slash_tasks">Lista de tarefas</string>
+    <string name="slash_quote">Citação</string>
+    <string name="slash_callout">Destaque</string>
+    <string name="slash_code">Bloco de código</string>
+    <string name="slash_maths">Bloco matemático</string>
+    <string name="slash_table">Tabela</string>
+    <string name="slash_diagram">Diagrama Mermaid</string>
+    <string name="slash_divider">Divisor</string>
+    <string name="slash_wikilink">Link para uma nota</string>
+    <string name="slash_picture">Imagem</string>
+    <string name="wikilink_create">Criar nota “%1$s”</string>
+    <string name="editor_suggestions">Sugestões</string>
+    <string name="youtube_cards">Links do YouTube como cartões</string>
+    <string name="youtube_cards_desc">Um link do YouTube colado vira um cartão com miniatura que abre o vídeo.</string>
+    <string name="youtube_open">Abrir vídeo</string>
+    <string name="fmt_strike">Tachado</string>
+    <string name="fmt_highlight">Destacar</string>
+    <string name="fmt_task">Tarefa</string>
+    <string name="fmt_wikilink">Link para uma nota</string>
 </resources>

@@ -461,4 +461,26 @@
     <string name="clear_all_recent">مسح الكل بما فيه المثبّت</string>
     <string name="remove_from_recent">إزالة من الأخيرة</string>
     <string name="remove_from_recent_named">إزالة %1$s من الأخيرة</string>
+    <string name="slash_heading">عنوان %1$d</string>
+    <string name="slash_bullets">قائمة نقطية</string>
+    <string name="slash_numbers">قائمة مرقمة</string>
+    <string name="slash_tasks">قائمة مهام</string>
+    <string name="slash_quote">اقتباس</string>
+    <string name="slash_callout">تنبيه</string>
+    <string name="slash_code">كتلة شيفرة</string>
+    <string name="slash_maths">كتلة رياضيات</string>
+    <string name="slash_table">جدول</string>
+    <string name="slash_diagram">مخطط Mermaid</string>
+    <string name="slash_divider">فاصل</string>
+    <string name="slash_wikilink">رابط إلى ملاحظة</string>
+    <string name="slash_picture">صورة</string>
+    <string name="wikilink_create">إنشاء ملاحظة «%1$s»</string>
+    <string name="editor_suggestions">اقتراحات</string>
+    <string name="youtube_cards">روابط YouTube كبطاقات</string>
+    <string name="youtube_cards_desc">يصبح رابط YouTube الملصق بطاقة بصورة مصغّرة تفتح الفيديو.</string>
+    <string name="youtube_open">فتح الفيديو</string>
+    <string name="fmt_strike">يتوسطه خط</string>
+    <string name="fmt_highlight">تمييز</string>
+    <string name="fmt_task">مهمة</string>
+    <string name="fmt_wikilink">رابط إلى ملاحظة</string>
 </resources>

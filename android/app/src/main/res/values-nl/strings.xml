@@ -449,4 +449,26 @@
     <string name="clear_all_recent">Alles wissen, ook vastgezette</string>
     <string name="remove_from_recent">Verwijderen uit Recent</string>
     <string name="remove_from_recent_named">%1$s verwijderen uit Recent</string>
+    <string name="slash_heading">Kop %1$d</string>
+    <string name="slash_bullets">Opsomming</string>
+    <string name="slash_numbers">Genummerde lijst</string>
+    <string name="slash_tasks">Takenlijst</string>
+    <string name="slash_quote">Citaat</string>
+    <string name="slash_callout">Kader</string>
+    <string name="slash_code">Codeblok</string>
+    <string name="slash_maths">Formuleblok</string>
+    <string name="slash_table">Tabel</string>
+    <string name="slash_diagram">Mermaid-diagram</string>
+    <string name="slash_divider">Scheidingslijn</string>
+    <string name="slash_wikilink">Link naar notitie</string>
+    <string name="slash_picture">Afbeelding</string>
+    <string name="wikilink_create">Notitie ‘%1$s’ maken</string>
+    <string name="editor_suggestions">Suggesties</string>
+    <string name="youtube_cards">YouTube-links als kaarten</string>
+    <string name="youtube_cards_desc">Een geplakte YouTube-link wordt een kaart met miniatuur die de video opent.</string>
+    <string name="youtube_open">Video openen</string>
+    <string name="fmt_strike">Doorhalen</string>
+    <string name="fmt_highlight">Markeren</string>
+    <string name="fmt_task">Taak</string>
+    <string name="fmt_wikilink">Link naar notitie</string>
 </resources>
