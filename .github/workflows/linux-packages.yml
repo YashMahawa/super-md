@@ -224,6 +224,7 @@ jobs:
           cp /etc/pacman.conf "$RUNNER_TEMP/pacman.conf.orig"
       - name: Install from the signed pacman repository by hand (SigLevel = Required)
         run: |
+          pacman-key --init
           pacman-key --add "$RUNNER_TEMP/site/super-md.asc"
           pacman-key --lsign-key "$REPO_KEY"
           printf '\n[super-md]\nSigLevel = Required\nServer = file://%s/arch/$arch\n' "$RUNNER_TEMP/site" >> /etc/pacman.conf
@@ -362,7 +363,7 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/home-appimage" APPIMAGE_EXTRACT_AND_RUN=1
           image="$HOME/Applications/Super MD.AppImage"
-          mkdir -p "$HOME/Applications" && cp dist/Super-MD-*-x86_64.AppImage "$image"
+          mkdir -p "$HOME/Applications" && cp dist/Super-MD-*-x86_64.AppImage "$image" && chmod 755 "$image"
           timeout 60 "$image" || true
           sh packaging/linux/check-desktop.sh user
           grep -qx "Exec=\"$image\" %F" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"

@@ -162,9 +162,11 @@ install_pacman() {
     exists "$ARCH_URL/x86_64/super-md.db" || return 1
     fetch_repo_key || return 1
     say "Adding the Super MD pacman repository"
-    [ -d /etc/pacman.d/gnupg ] || as_root pacman-key --init >/dev/null
     as_root pacman-key --add "$tmp/super-md.asc" >/dev/null 2>&1 || return 1
-    as_root pacman-key --lsign-key "$REPO_KEY" >/dev/null 2>&1 || { remove_pacman_repo; return 1; }
+    # Local signing needs pacman's own key, which a fresh keyring lacks.
+    as_root pacman-key --lsign-key "$REPO_KEY" >/dev/null 2>&1 ||
+        { as_root pacman-key --init >/dev/null 2>&1 && as_root pacman-key --lsign-key "$REPO_KEY" >/dev/null 2>&1; } ||
+        { remove_pacman_repo; return 1; }
     if ! grep -qx '\[super-md\]' "$PACMAN_CONF"; then
         printf '\n# Super MD (added by install.sh; removed by install.sh --uninstall)\n[super-md]\nSigLevel = Required\nServer = %s/$arch\n' \
             "$ARCH_URL" | as_root tee -a "$PACMAN_CONF" >/dev/null
