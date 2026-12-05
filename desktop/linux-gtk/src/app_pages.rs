@@ -250,8 +250,16 @@ pub(super) fn updates_page() -> gtk::Widget {
         "Super MD {version} (native GTK). Checking asks GitHub for the latest published release; nothing is downloaded or installed.",
         version = env!("CARGO_PKG_VERSION")
     )));
+    let kind = crate::updater::kind();
+    section.append(&crate::settings::note(match kind {
+        crate::updater::Kind::AppImage => tr("This AppImage updates itself: Super MD downloads the new version, checks its signature and replaces this file."),
+        crate::updater::Kind::Manual => tr("This copy is not managed by a package manager. Download new versions from the release page."),
+        _ => tr("Your package manager installs Super MD updates together with your other software."),
+    }));
     let status = crate::settings::note("");
     status.set_visible(false);
+    let action = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    action.set_visible(false);
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let check = gtk::Button::with_label(tr("Check for updates"));
     check.add_css_class("pill");
@@ -262,6 +270,7 @@ pub(super) fn updates_page() -> gtk::Widget {
     buttons.append(&open);
     section.append(&buttons);
     section.append(&status);
+    section.append(&action);
     check.connect_clicked(move |button| {
         button.set_sensitive(false);
         button.set_label(tr("Checking…"));
@@ -274,40 +283,144 @@ pub(super) fn updates_page() -> gtk::Widget {
             "Super-MD-updater", LATEST_API,
         ]
         .map(std::ffi::OsStr::new);
-        let (button, status) = (button.clone(), status.clone());
-        let finish = move |message: String| {
+        let (button, status, action) = (button.clone(), status.clone(), action.clone());
+        let finish = move |message: String, latest: Option<String>| {
             button.set_sensitive(true);
             button.set_label(tr("Check for updates"));
             status.set_label(&message);
+            if let Some(latest) = latest {
+                offer_update(&action, &status, kind, &latest);
+            }
         };
         let process = match launcher.spawn(&argv) {
             Ok(process) => process,
             Err(_) => {
-                finish(tr("Could not check: curl is not available. Open the release page instead.").to_owned());
+                finish(tr("Could not check: curl is not available. Open the release page instead.").to_owned(), None);
                 return;
             }
         };
         process.communicate_utf8_async(None, gio::Cancellable::NONE, move |outcome| {
-            let message = match outcome {
+            let (message, latest) = match outcome {
                 Ok((Some(body), _)) if !body.is_empty() => {
                     match serde_json::from_str::<serde_json::Value>(body.as_str())
                         .map_err(|_| tr("The update service sent an unreadable reply.").to_owned())
                         .and_then(|release| newer(&release, env!("CARGO_PKG_VERSION")))
                     {
-                        Ok(Some(latest)) => trf!(
-                            "Super MD {latest} is available. Open the release page to download it.",
-                            latest = latest
-                        ),
-                        Ok(None) => trf!("You have the latest version ({version}).", version = env!("CARGO_PKG_VERSION")),
-                        Err(reason) => reason,
+                        Ok(Some(latest)) => (trf!("Super MD {latest} is available.", latest = latest), Some(latest)),
+                        Ok(None) => (trf!("You have the latest version ({version}).", version = env!("CARGO_PKG_VERSION")), None),
+                        Err(reason) => (reason, None),
                     }
                 }
-                _ => tr("Could not reach the update service. Check your connection and try again.").to_owned(),
+                _ => (tr("Could not reach the update service. Check your connection and try again.").to_owned(), None),
             };
-            finish(message);
+            finish(message, latest);
         });
     });
     section.upcast()
+}
+
+/// What to do about an available update, by install kind.
+fn offer_update(action: &gtk::Box, status: &gtk::Label, kind: crate::updater::Kind, latest: &str) {
+    use crate::updater::Kind;
+    while let Some(child) = action.first_child() {
+        action.remove(&child);
+    }
+    action.set_visible(true);
+    if let Some(command) = crate::updater::package_command(kind) {
+        status.set_label(&trf!(
+            "Super MD {latest} is available. Update it with your package manager: {command}",
+            latest = latest,
+            command = command
+        ));
+        let copy = gtk::Button::with_label(tr("Copy command"));
+        copy.add_css_class("pill");
+        copy.connect_clicked(move |button| button.clipboard().set_text(command));
+        action.append(&copy);
+        return;
+    }
+    if kind != Kind::AppImage {
+        status.set_label(&trf!("Super MD {latest} is available. Open the release page to download it.", latest = latest));
+        action.set_visible(false);
+        return;
+    }
+    let install = gtk::Button::with_label(tr("Download and install"));
+    install.add_css_class("pill");
+    let latest = latest.to_owned();
+    let status = status.clone();
+    let row = action.clone();
+    install.connect_clicked(move |button| {
+        button.set_sensitive(false);
+        status.set_label(&trf!("Downloading Super MD {latest}…", latest = latest));
+        download_appimage(latest.clone(), status.clone(), row.clone());
+    });
+    action.append(&install);
+}
+
+/// Download the AppImage and its signed checksums with curl, verify, swap.
+fn download_appimage(latest: String, status: gtk::Label, action: gtk::Box) {
+    use crate::updater::{appimage, appimage_asset, asset_url, install_appimage, SIGNATURE, SUMS};
+    let Some(target) = appimage() else { return };
+    let folder = target.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let name = appimage_asset(&latest);
+    let staged = folder.join(format!(".{name}.download"));
+    let sums = folder.join(format!(".{SUMS}.download"));
+    let signature = folder.join(format!(".{SIGNATURE}.download"));
+    let mut argv: Vec<String> = ["curl", "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--max-time", "1800"]
+        .map(String::from)
+        .to_vec();
+    for (file, asset) in [(&staged, name.as_str()), (&sums, SUMS), (&signature, SIGNATURE)] {
+        argv.extend(["--output".to_owned(), file.display().to_string(), asset_url(&latest, asset)]);
+    }
+    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
+    let cleanup = {
+        let files = [staged.clone(), sums.clone(), signature.clone()];
+        move || files.iter().for_each(|file| drop(std::fs::remove_file(file)))
+    };
+    let process = match gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDERR_SILENCE) {
+        Ok(process) => process,
+        Err(_) => {
+            status.set_label(tr("Could not download: curl is not available."));
+            return;
+        }
+    };
+    process.wait_check_async(gio::Cancellable::NONE, move |result| {
+        let outcome = result.map_err(|_| tr("The download failed. Check your connection and try again.").to_owned()).and_then(|_| {
+            let sums = std::fs::read(&sums).map_err(|error| error.to_string())?;
+            let signature = std::fs::read(&signature).map_err(|error| error.to_string())?;
+            install_appimage(&staged, &target, &sums, &signature, &name)
+        });
+        cleanup();
+        while let Some(child) = action.first_child() {
+            action.remove(&child);
+        }
+        match outcome {
+            Ok(()) => {
+                status.set_label(&trf!("Super MD {latest} is installed. Restart to use it.", latest = latest));
+                let restart = gtk::Button::with_label(tr("Restart now"));
+                restart.add_css_class("pill");
+                restart.connect_clicked(move |button| {
+                    // Start the new copy once this one has quit, so it does
+                    // not hand its window back to this process.
+                    let relaunch = [
+                        std::ffi::OsStr::new("sh"),
+                        std::ffi::OsStr::new("-c"),
+                        std::ffi::OsStr::new("sleep 1.5; exec \"$0\""),
+                        target.as_os_str(),
+                    ];
+                    if gio::Subprocess::newv(&relaunch, gio::SubprocessFlags::NONE).is_ok() {
+                        if let Some(app) = button.root().and_downcast::<gtk::Window>().and_then(|window| window.application()) {
+                            app.quit();
+                        }
+                    }
+                });
+                action.append(&restart);
+            }
+            Err(error) => {
+                status.set_label(&trf!("The update was not installed: {error}", error = error));
+                action.set_visible(false);
+            }
+        }
+    });
 }
 
 #[cfg(test)]
