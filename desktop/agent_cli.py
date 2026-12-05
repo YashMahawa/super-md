@@ -138,6 +138,12 @@ def main(argv: list[str] | None = None) -> int:
         except ImportError:
             from mcp_server import main as mcp_main
         return mcp_main(argv[1:])
+    if argv and argv[0] == "cloudflared":
+        try:
+            from .cloudflared_setup import main as cloudflared_main
+        except ImportError:
+            from cloudflared_setup import main as cloudflared_main
+        return cloudflared_main(argv[1:])
     if argv and argv[0] == "integrations":
         try:
             from .agent_integrations import main as integrations_main

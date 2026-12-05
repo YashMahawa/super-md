@@ -1236,6 +1236,85 @@ def public_tunnel_origins(public_hosts) -> list[str]:
     return origins
 
 
+def quick_tunnel_url(line: str) -> str | None:
+    """The public https://NAME.trycloudflare.com address in a cloudflared log line."""
+    match = re.search(r"https://([a-z0-9-]+)\.trycloudflare\.com(?![a-z0-9.-])", line)
+    if not match or match.group(1) == "api":
+        return None
+    return f"https://{match.group(1)}.trycloudflare.com"
+
+
+def quick_tunnel_command(cloudflared: str, port: int) -> list[str]:
+    """cloudflared argv for a quick tunnel to this loopback port; an existing
+    ~/.cloudflared/config.yml must not redirect it."""
+    origin = f"127.0.0.1:{port}"
+    return [cloudflared, "tunnel", "--no-autoupdate", "--config", "/dev/null",
+            "--url", f"http://{origin}", "--http-host-header", origin]
+
+
+def _die_with_parent() -> None:  # runs in the child between fork and exec
+    try:
+        import ctypes
+        import signal
+        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        pass
+
+
+# Seconds between cloudflared's first registered connection and the moment
+# public resolvers answer for the new trycloudflare.com name (measured: under
+# 1.5 s); announcing earlier lets a resolver cache NXDOMAIN for minutes.
+QUICK_TUNNEL_DNS_DELAY = 2.5
+
+
+def start_quick_tunnel(port: int, token: str, *, out=None, progress=None):
+    """Find or install cloudflared, start a quick tunnel to ``port`` and print
+    the links once Cloudflare assigns an address. Returns the child process."""
+    import subprocess
+    import threading
+    import time
+    try:
+        from . import cloudflared_setup
+    except ImportError:
+        import cloudflared_setup
+    out = out or sys.stdout
+    path = cloudflared_setup.find()
+    if path is None:
+        print("Super MD MCP server: cloudflared is missing; downloading it from Cloudflare's GitHub releases…",
+              file=sys.stderr, flush=True)
+        path = cloudflared_setup.install(progress)
+        print(f"Super MD MCP server: installed {cloudflared_setup.version(path)} at {path}", file=sys.stderr, flush=True)
+    child = subprocess.Popen(quick_tunnel_command(str(path), port), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                             start_new_session=True, preexec_fn=_die_with_parent)
+
+    def read():
+        shown, last_error, url = False, "", None
+        for line in child.stderr:
+            if " ERR " in line or "error" in line.lower():
+                last_error = line.split(" ERR ", 1)[-1].strip()[:240]
+            url = url or quick_tunnel_url(line)
+            if url and not shown and "Registered tunnel connection" in line:
+                # Cloudflare publishes the name's DNS a moment after the first
+                # connection; asking earlier gets a cached "no such host".
+                time.sleep(QUICK_TUNNEL_DNS_DELAY)
+                shown = True
+                print(f"Super MD MCP is online through a Cloudflare quick tunnel.\n"
+                      f"  MCP URL:       {url}/mcp   (send: Authorization: Bearer <token>)\n"
+                      f"  Connector URL: {url}/s/{token}/mcp   (claude.ai, ChatGPT; it contains the token)\n"
+                      f"  Claude Code:   claude mcp add --transport http super-md {url}/mcp "
+                      f"--header 'Authorization: Bearer {token}'\n"
+                      f"The address changes every run and stops working when this server stops.",
+                      file=out, flush=True)
+        if not getattr(child, "supermd_stopping", False):
+            # The public address is gone: stop serving rather than linger.
+            import signal
+            print(f"Super MD MCP server: cloudflared stopped. {last_error}".rstrip(), file=sys.stderr, flush=True)
+            os.kill(os.getpid(), signal.SIGTERM)
+    threading.Thread(target=read, daemon=True).start()
+    return child
+
+
 def _token(args) -> str:
     token = os.environ.get("SUPERMD_MCP_TOKEN", "")
     if args.token_file:
@@ -1245,6 +1324,9 @@ def _token(args) -> str:
         if os.name == "posix" and token_path.stat().st_mode & 0o077:
             raise ValueError("Token file must not be readable by group or other users (chmod 600)")
         token = token_path.read_text(encoding="utf-8").strip()
+    if not token and getattr(args, "quick_tunnel", False):
+        import secrets
+        token = secrets.token_urlsafe(32)
     if len(token) < 32:
         raise ValueError("HTTP MCP requires SUPERMD_MCP_TOKEN or --token-file with a token of at least 32 characters")
     return token
@@ -1267,7 +1349,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="Loopback server behind a tunnel: also accept web connector origins (claude.ai, chatgpt.com)")
     parser.add_argument("--path-token", action="store_true",
                         help="Also accept the token as a secret path prefix, /s/TOKEN/mcp, for clients that only take a URL")
+    parser.add_argument("--quick-tunnel", action="store_true",
+                        help="Publish this server on a free Cloudflare quick tunnel (no account; installs cloudflared "
+                             "into ~/.local/share/super-md/bin if missing) and print the links. Implies "
+                             "--transport streamable-http --tunnel --path-token; makes a token if none is given.")
     args = parser.parse_args(argv)
+    if args.quick_tunnel:
+        if args.host not in ("127.0.0.1", "localhost", "::1"):
+            parser.error("--quick-tunnel serves on loopback only")
+        args.transport, args.tunnel, args.path_token = "streamable-http", True, True
     try:
         live_client = None
         if args.live_sessions_dir:
@@ -1311,12 +1401,23 @@ def main(argv: list[str] | None = None) -> int:
                 allowed_origins=args.allow_origin or [],
             )
         app = BearerAuth(server.streamable_http_app(**kwargs), token, path_token=args.path_token)
-        # Single worker only: agent edits use process-local operations plus
-        # stable filesystem locks, and no public/multi-user deployment is implied.
-        uvicorn.run(app, host=args.host, port=args.port, access_log=False,
-                    timeout_keep_alive=10, limit_concurrency=64, log_level="warning")
+        tunnel = start_quick_tunnel(args.port, token) if args.quick_tunnel else None
+        try:
+            # Single worker only: agent edits use process-local operations plus
+            # stable filesystem locks, and no public/multi-user deployment is implied.
+            uvicorn.run(app, host=args.host, port=args.port, access_log=False,
+                        timeout_keep_alive=10, timeout_graceful_shutdown=3, limit_concurrency=64,
+                        log_level="warning")
+        finally:
+            if tunnel is not None:
+                tunnel.supermd_stopping = True
+                tunnel.terminate()
+                try:
+                    tunnel.wait(timeout=5)
+                except Exception:
+                    tunnel.kill()
         return 0
-    except (ValueError, OSError, ImportError) as exc:
+    except (ValueError, OSError, ImportError, RuntimeError) as exc:
         print(f"Super MD MCP server: {exc}", file=sys.stderr)
         return 2
 

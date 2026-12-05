@@ -72,6 +72,114 @@ class BearerAuthTest(unittest.IsolatedAsyncioTestCase):
                 public_tunnel_hosts([bad])
 
 
+class QuickTunnelTest(unittest.TestCase):
+    def test_quick_tunnel_url_is_parsed_strictly(self):
+        from mcp_server import quick_tunnel_url
+        line = "2026-12-05T06:00:00Z INF |  https://able-baker-charlie.trycloudflare.com                    |"
+        self.assertEqual(quick_tunnel_url(line), "https://able-baker-charlie.trycloudflare.com")
+        for bad in ("INF Requesting new quick Tunnel on https://api.trycloudflare.com...",
+                    "see https://developers.cloudflare.com/cloudflare-one",
+                    "https://evil.trycloudflare.com.example.org", "no url here"):
+            self.assertIsNone(quick_tunnel_url(bad), bad)
+
+    def test_quick_tunnel_command_ignores_user_config_and_pins_host_header(self):
+        from mcp_server import quick_tunnel_command
+        argv = quick_tunnel_command("/bin/cloudflared", 8123)
+        self.assertEqual(argv[:5], ["/bin/cloudflared", "tunnel", "--no-autoupdate", "--config", "/dev/null"])
+        self.assertIn("http://127.0.0.1:8123", argv)
+        self.assertEqual(argv[-2:], ["--http-host-header", "127.0.0.1:8123"])
+
+    def test_quick_tunnel_makes_a_token_and_forces_path_token_on_loopback(self):
+        import argparse
+        from mcp_server import _token, main
+        with patch.dict(os.environ, {"SUPERMD_MCP_TOKEN": ""}):
+            token = _token(argparse.Namespace(token_file=None, quick_tunnel=True))
+            self.assertGreaterEqual(len(token), 32)
+            self.assertNotEqual(token, _token(argparse.Namespace(token_file=None, quick_tunnel=True)))
+            with self.assertRaises(ValueError):
+                _token(argparse.Namespace(token_file=None, quick_tunnel=False))
+        with self.assertRaises(SystemExit):
+            main(["--quick-tunnel", "--host", "0.0.0.0", "--root", "."])
+
+
+class CloudflaredSetupTest(unittest.TestCase):
+    def setUp(self):
+        import cloudflared_setup
+        self.setup = cloudflared_setup
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.home = Path(self.folder.name)
+        patcher = patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home / "data"),
+                                          "SUPERMD_CLOUDFLARED_SEARCH_PATH": str(self.home / "empty"),
+                                          "HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # A stand-in binary that answers --version like cloudflared.
+        self.binary = b"#!/bin/sh\necho 'cloudflared version 2026.12.0 (built test)'\n"
+        self.digest = __import__("hashlib").sha256(self.binary).hexdigest()
+
+    def release(self, digest=None, noted=None, tag="2026.12.0"):
+        asset = self.setup.asset_name("x86_64")
+        body = f"### SHA256 Checksums:\n```\n{asset}: {noted}\n```\n" if noted else ""
+        return {"tag_name": tag, "body": body,
+                "assets": [{"name": asset, "digest": f"sha256:{digest}" if digest else None}]}
+
+    def opener(self, data):
+        import io
+        class Response(io.BytesIO):
+            headers = {"Content-Length": str(len(data))}
+        return lambda url, timeout: Response(data)
+
+    def test_asset_names_follow_the_processor(self):
+        self.assertEqual(self.setup.asset_name("x86_64"), "cloudflared-linux-amd64")
+        self.assertEqual(self.setup.asset_name("aarch64"), "cloudflared-linux-arm64")
+        with self.assertRaises(self.setup.SetupError):
+            self.setup.asset_name("mips")
+
+    def test_lookup_prefers_path_then_local_bin_then_data_dir(self):
+        self.assertIsNone(self.setup.find())
+        installed = self.setup.data_bin_dir() / "cloudflared"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes(self.binary); installed.chmod(0o755)
+        self.assertEqual(self.setup.find(), installed)
+        on_path = self.home / "empty" / "cloudflared"
+        on_path.parent.mkdir()
+        on_path.write_bytes(self.binary); on_path.chmod(0o755)
+        self.assertEqual(self.setup.find(), on_path)
+
+    def test_install_verifies_checksum_and_version(self):
+        progress = []
+        path = self.setup.install(lambda done, total: progress.append((done, total)), machine="x86_64",
+                                  fetch=lambda url: self.release(self.digest, self.digest),
+                                  opener=self.opener(self.binary))
+        self.assertEqual(path, self.setup.data_bin_dir() / "cloudflared")
+        self.assertTrue(os.access(path, os.X_OK))
+        self.assertEqual(progress[-1], (len(self.binary), len(self.binary)))
+        self.assertEqual(self.setup.find(), path)
+        self.assertEqual(list(path.parent.glob(".*partial")), [])
+
+    def test_install_refuses_a_mismatch_or_missing_checksum(self):
+        cases = [(self.release("0" * 64), "checksum"),
+                 (self.release(self.digest, "1" * 64), "disagree"),
+                 (self.release(), "no checksum"),
+                 (self.release(self.digest, tag="../../x"), "unreadable")]
+        for release, words in cases:
+            with self.assertRaises(self.setup.SetupError) as caught:
+                self.setup.install(machine="x86_64", fetch=lambda url, r=release: r,
+                                   opener=self.opener(self.binary))
+            self.assertIn(words, str(caught.exception))
+            self.assertIsNone(self.setup.find())
+            self.assertEqual(list(self.setup.data_bin_dir().glob("*")) if self.setup.data_bin_dir().exists() else [], [])
+
+    def test_offline_is_reported_plainly(self):
+        def offline(url, timeout):
+            raise self.setup.SetupError("Could not reach GitHub to download cloudflared.", "offline")
+        with patch.object(self.setup, "_open", offline):
+            with self.assertRaises(self.setup.SetupError) as caught:
+                self.setup.install(machine="x86_64")
+        self.assertEqual(caught.exception.kind, "offline")
+
+
 class MultiSessionLiveClientTest(unittest.TestCase):
     def test_missing_discovery_folder_is_created_private(self):
         with tempfile.TemporaryDirectory() as folder:
