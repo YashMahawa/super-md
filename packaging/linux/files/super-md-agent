@@ -1,0 +1,72 @@
+#!/bin/sh
+# Super MD agent tools. Ordinary note commands use the system Python 3.10+.
+# The MCP server needs the official MCP SDK: on first use it is installed,
+# hash-pinned, into a private runtime under ~/.local/share/super-md.
+# Messages go to stderr only: stdout carries the MCP stdio protocol.
+set -eu
+here=$(dirname -- "$(readlink -f -- "$0")")
+agent="$here/agent"
+lock="$agent/requirements.lock"
+data="${XDG_DATA_HOME:-$HOME/.local/share}/super-md"
+runtime="$data/agent-runtime"
+
+say() { printf 'super-md: %s\n' "$*" >&2; }
+
+find_python() {
+    for candidate in ${SUPERMD_PYTHON-} python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+        if command -v "$candidate" >/dev/null 2>&1 &&
+            "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+            command -v "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+stamp() { cksum < "$lock" | cut -d' ' -f1; }
+
+runtime_ready() {
+    [ -x "$runtime/bin/python" ] && [ "$(cat "$runtime/.lock-stamp" 2>/dev/null)" = "$(stamp)" ]
+}
+
+setup_runtime() {
+    python=$(find_python) || { say "Python 3.10 or newer is required for the MCP server."; exit 3; }
+    mkdir -p "$data"
+    stage="$runtime.new.$$"
+    rm -rf "$stage"
+    say "setting up the MCP runtime (once; about 30 MB)…"
+    if command -v uv >/dev/null 2>&1; then
+        uv venv --quiet --python "$python" "$stage" >&2 &&
+            VIRTUAL_ENV="$stage" uv pip install --quiet --require-hashes --only-binary :all: -r "$lock" >&2
+    else
+        "$python" -m venv "$stage" >&2 || {
+            say "Python's venv module is missing (Debian/Ubuntu: sudo apt install python3-venv)."
+            rm -rf "$stage"; exit 3
+        }
+        "$stage/bin/python" -m pip install --quiet --disable-pip-version-check --no-input \
+            --require-hashes --only-binary :all: -r "$lock" >&2
+    fi || { rm -rf "$stage"; say "could not install the MCP runtime; check your connection and retry."; exit 3; }
+    stamp > "$stage/.lock-stamp"
+    rm -rf "$runtime.old"
+    [ -e "$runtime" ] && mv "$runtime" "$runtime.old"
+    mv "$stage" "$runtime"
+    rm -rf "$runtime.old"
+}
+
+python=""
+case "${1-}" in
+    setup-runtime)
+        runtime_ready || setup_runtime
+        say "MCP runtime ready in $runtime"
+        exit 0 ;;
+    runtime-status)
+        if runtime_ready; then echo ready; elif find_python >/dev/null; then echo missing; else echo no-python; fi
+        exit 0 ;;
+    mcp)
+        runtime_ready || setup_runtime
+        python="$runtime/bin/python" ;;
+esac
+if [ -z "$python" ]; then
+    python=$(find_python) || { say "Python 3.10 or newer is required for agent commands."; exit 3; }
+fi
+PYTHONDONTWRITEBYTECODE=1 exec "$python" -s "$agent/desktop/agent_cli.py" "$@"

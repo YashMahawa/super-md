@@ -1,0 +1,14 @@
+#!/bin/sh
+# Super MD command: the app, its AI agent tools and the native engine.
+#   super-md [FILE…]            open the app
+#   super-md agent …            agent CLI and MCP server (see `super-md agent --help`)
+#   super-md engine …           offline document engine (read, export, pack…)
+#   super-md --version
+set -eu
+here=$(dirname -- "$(readlink -f -- "$0")")
+case "${1-}" in
+    agent) shift; exec "$here/super-md-agent" "$@" ;;
+    engine) shift; exec "$here/smd-engine" "$@" ;;
+    --version|-V) cat "$here/VERSION"; exit 0 ;;
+esac
+exec "$here/supermd-linux" "$@"

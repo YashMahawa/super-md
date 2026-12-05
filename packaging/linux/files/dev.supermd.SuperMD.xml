@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.supermd.smd">
+    <comment>Super MD note</comment>
+    <acronym>SMD</acronym>
+    <expanded-acronym>Super Markdown</expanded-acronym>
+    <generic-icon name="text-x-generic"/>
+    <icon name="dev.supermd.SuperMD"/>
+    <glob pattern="*.smd" weight="80"/>
+  </mime-type>
+  <mime-type type="application/vnd.supermd.fmd">
+    <comment>Legacy Super MD note</comment>
+    <generic-icon name="text-x-generic"/>
+    <icon name="dev.supermd.SuperMD"/>
+    <glob pattern="*.fmd" weight="80"/>
+  </mime-type>
+</mime-info>
