@@ -207,7 +207,9 @@ pub(crate) fn ordinary_bars(tex: &str) -> std::borrow::Cow<'_, str> {
         "left", "right", "middle", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr",
         "biggl", "biggr", "Biggl", "Biggr", "bigm", "Bigm",
     ];
-    if !tex.contains('|') {
+    // Table cells reach here with `|` already spelled `\vert` (see
+    // `normalize_table_math`), so those must be marked ordinary too.
+    if !tex.contains('|') && !tex.contains("\\vert") && !tex.contains("\\Vert") {
         return std::borrow::Cow::Borrowed(tex);
     }
     let chars: Vec<char> = tex.chars().collect();
@@ -490,5 +492,102 @@ mod trailing_operator_tests {
         assert_eq!(trailing_operators(r"x^{n-} + y_{-}"), r"x^{n\mathord{-}} + y_{-}");
         assert_eq!(trailing_operators(r"\begin{array}{c} a- \\ b \end{array}"), r"\begin{array}{c} a\mathord{-} \\ b \end{array}");
         assert_eq!(trailing_operators(r"-1"), r"-1");
+    }
+}
+
+/// `\text{(or with } \omega`: KaTeX keeps a space at the edge of a text
+/// argument, but Typst trims the edge spaces of `#textmath[...]`, so the
+/// PDF read "withω". A no-break space survives and has the text font's
+/// own word width, as in the reader.
+pub(crate) fn text_edge_spaces(tex: &str) -> std::borrow::Cow<'_, str> {
+    const TEXT: &[&str] = &["text", "textrm", "textit", "textbf", "textsf", "texttt", "textnormal", "textup", "mbox", "hbox"];
+    if !TEXT.iter().any(|name| tex.contains(&format!("\\{name}{{"))) {
+        return std::borrow::Cow::Borrowed(tex);
+    }
+    let chars: Vec<char> = tex.chars().collect();
+    let mut out = String::with_capacity(tex.len() + 8);
+    let mut changed = false;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch != '\\' {
+            out.push(ch);
+            index += 1;
+            continue;
+        }
+        let start = index + 1;
+        let mut end = start;
+        while end < chars.len() && chars[end].is_ascii_alphabetic() {
+            end += 1;
+        }
+        if end == start {
+            out.extend(&chars[index..(start + 1).min(chars.len())]);
+            index = start + 1;
+            continue;
+        }
+        let name: String = chars[start..end].iter().collect();
+        out.push('\\');
+        out.push_str(&name);
+        index = end;
+        if !TEXT.contains(&name.as_str()) || chars.get(index) != Some(&'{') {
+            continue;
+        }
+        // Find the matching brace; escaped braces do not count.
+        let mut depth = 0usize;
+        let mut close = None;
+        let mut at = index;
+        while at < chars.len() {
+            match chars[at] {
+                '\\' => at += 1,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(at);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        let Some(close) = close else { continue };
+        let body: String = chars[index + 1..close].iter().collect();
+        let trimmed = body.trim_matches(|c: char| c == ' ' || c == '\t' || c == '\n');
+        if trimmed.is_empty() || trimmed.len() == body.len() {
+            out.extend(&chars[index..=close]);
+        } else {
+            let lead = if body.starts_with([' ', '\t', '\n']) { "\u{a0}" } else { "" };
+            let tail = if body.ends_with([' ', '\t', '\n']) { "\u{a0}" } else { "" };
+            out.push_str(&format!("{{{lead}{trimmed}{tail}}}"));
+            changed = true;
+        }
+        index = close + 1;
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(tex)
+    }
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    use super::{ordinary_bars, text_edge_spaces};
+
+    #[test]
+    fn text_arguments_keep_their_edge_spaces() {
+        assert_eq!(text_edge_spaces(r"\text{(or with } \omega"), "\\text{(or with\u{a0}} \\omega");
+        assert_eq!(text_edge_spaces(r"x\text{ if }y"), "x\\text{\u{a0}if\u{a0}}y");
+        assert_eq!(text_edge_spaces(r"\textbf{a {b} } c"), "\\textbf{a {b}\u{a0}} c");
+        assert_eq!(text_edge_spaces(r"\text{none} \text{ }"), r"\text{none} \text{ }");
+        assert_eq!(text_edge_spaces(r"\textcolor{red}{ x }"), r"\textcolor{red}{ x }");
+    }
+
+    #[test]
+    fn table_cell_vert_bars_are_ordinary() {
+        // Table rows reach the converter with `|` spelled `\vert `.
+        assert_eq!(ordinary_bars(r"e^{-a\vert t\vert }"), r"e^{-a\mathord{\vert} t\mathord{\vert} }");
+        assert_eq!(ordinary_bars(r"\left\vert z \right\vert"), r"\left\vert z \right\vert");
     }
 }

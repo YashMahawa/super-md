@@ -19,7 +19,7 @@ pub use smd_document::{presentation as document_presentation, Block as DocumentB
 #[doc(hidden)]
 pub use typesetter::{diagnostics, COMEMO_EVICT_MAX_AGE, CUSTOM_FONT_CACHE_MAX_BYTES, CUSTOM_FONT_CACHE_MAX_ENTRIES};
 pub(crate) use typesetter::{is_font_asset, validate_asset_path};
-use math_compatibility::{centred_asterisks, compatible_math, grouped_commas, operator_spacing, ordinary_bars, script_primes, spaced_cases};
+use math_compatibility::{centred_asterisks, compatible_math, grouped_commas, operator_spacing, ordinary_bars, script_primes, spaced_cases, text_edge_spaces};
 use anyhow::{bail, Context, Result};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
@@ -1128,7 +1128,7 @@ impl<'a> Renderer<'a> {
                     } else {
                         equations::DisplayEquationPlan { clean_tex: value.to_string(), tag: None, anchor_ids: Vec::new() }
                     };
-                    let (prepared_tex, replacements) = equations::prepare_math_refs_for_mitex(&operator_spacing(&spaced_cases(&centred_asterisks(&ordinary_bars(&script_primes(&grouped_commas(&plan.clean_tex)))))), &self.equations);
+                    let (prepared_tex, replacements) = equations::prepare_math_refs_for_mitex(&operator_spacing(&spaced_cases(&centred_asterisks(&ordinary_bars(&script_primes(&grouped_commas(&text_edge_spaces(&plan.clean_tex))))))), &self.equations);
                     let math = mitex::convert_math(&prepared_tex, None).map_err(|e| anyhow::anyhow!("LaTeX conversion failed for {value}: {e}"))?;
                     let resolved_math = equations::apply_mitex_ref_replacements(&compatible_math(&math), &replacements);
                     let expression = format!("#eval({}, scope: smd-math-scope)", string(&format!("${resolved_math}$")));
