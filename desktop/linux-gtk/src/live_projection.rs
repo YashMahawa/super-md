@@ -72,7 +72,10 @@ pub(super) struct Projection {
     source_version: Cell<u64>,
     parsed_version: Cell<Option<u64>>,
     pending: RefCell<Option<glib::SourceId>>,
-    worker: RefCell<Option<gio::Subprocess>>,
+    worker: RefCell<Option<crate::formula_job::Job>>,
+    /// Formula jobs failed in a row, and when to ask again: a failure is never cached.
+    failures: Cell<u32>,
+    retry_at: Cell<Option<Instant>>,
     loading_media: Cell<bool>,
     palette_version: Cell<u64>,
     defer_reveal: Cell<Option<Instant>>,
@@ -177,6 +180,8 @@ impl Projection {
             parsed_version: Cell::new(None),
             pending: RefCell::new(None),
             worker: RefCell::new(None),
+            failures: Cell::new(0),
+            retry_at: Cell::new(None),
             loading_media: Cell::new(false),
             palette_version: Cell::new(0),
             cached_paper: Cell::new(None),
@@ -652,17 +657,45 @@ impl Projection {
         let Some(engine) = crate::engine_path() else {
             return;
         };
+        if let Some(wait) = self
+            .retry_at
+            .get()
+            .map(|at| at.saturating_duration_since(Instant::now()))
+            .filter(|wait| !wait.is_zero())
+        {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local_once(wait, move || {
+                if let Some(editor) = weak.upgrade() {
+                    editor.schedule();
+                }
+            });
+            return;
+        }
+        let Some(owner) = self.view.upgrade() else {
+            return;
+        };
         let weak = Rc::downgrade(self);
         let keys = batch.clone();
-        let process = crate::formula_job::start(&engine, &batch, move |result| {
+        let process = crate::formula_job::start(&engine, &batch, &owner, move |result| {
             let Some(editor) = weak.upgrade() else { return };
             editor.worker.take();
+            let Some(images) = result else {
+                // Left uncached, so the formulas are asked for again.
+                let failures = editor.failures.get() + 1;
+                editor.failures.set(failures);
+                editor
+                    .retry_at
+                    .set(Some(Instant::now() + crate::formula_job::backoff(failures)));
+                editor.schedule();
+                return;
+            };
+            editor.failures.set(0);
+            editor.retry_at.set(None);
             let Some(view) = editor.view.upgrade().filter(|_| editor.active.get()) else {
                 return;
             };
             let mut budget = BUDGET.saturating_sub(editor.bytes(false));
             let mut cached = editor.cached.borrow_mut();
-            let images = result.unwrap_or_default();
             let mut paintables = crate::graphics::formula_paintables(
                 &images,
                 &view.color(),
@@ -683,7 +716,7 @@ impl Projection {
             drop(cached);
             editor.schedule();
         });
-        self.worker.replace(process);
+        self.worker.replace(Some(process));
     }
 
     fn bytes(&self, media: bool) -> u32 {
@@ -1020,7 +1053,7 @@ impl Drop for Projection {
     fn drop(&mut self) {
         self.delete_all_placements();
         if let Some(worker) = self.worker.take() {
-            worker.force_exit();
+            worker.cancel();
         }
     }
 }

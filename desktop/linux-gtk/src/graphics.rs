@@ -70,7 +70,10 @@ pub struct GraphicsPreview {
     buffer: gtk::TextBuffer,
     pending: RefCell<Vec<PendingGraphic>>,
     engine: Option<PathBuf>,
-    process: RefCell<Option<gio::Subprocess>>,
+    process: RefCell<Option<crate::formula_job::Job>>,
+    /// Formula jobs failed in a row, and when to ask the engine again.
+    failures: Cell<u32>,
+    retry_at: Cell<Option<Instant>>,
     loading_pictures: Cell<bool>,
     file: gio::File,
     format: note::Format,
@@ -126,6 +129,8 @@ impl GraphicsPreview {
             pending: RefCell::new(pending),
             engine,
             process: RefCell::new(None),
+            failures: Cell::new(0),
+            retry_at: Cell::new(None),
             loading_pictures: Cell::new(false),
             file,
             format,
@@ -174,8 +179,14 @@ impl GraphicsPreview {
         {
             return;
         }
+        let delay = self
+            .retry_at
+            .get()
+            .map(|at| at.saturating_duration_since(Instant::now()))
+            .unwrap_or_default()
+            .max(Duration::from_millis(32));
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(Duration::from_millis(32), move || {
+        glib::timeout_add_local_once(delay, move || {
             if let Some(preview) = weak.upgrade() {
                 preview.scheduled.set(false);
                 preview.render_visible();
@@ -243,7 +254,9 @@ impl GraphicsPreview {
             let index = if let Some(index) = indices.get(formula) {
                 *index
             } else {
-                if batch.len() >= 24 {
+                // After failures, smaller batches isolate a formula that
+                // crashes the engine.
+                if batch.len() >= (24 >> self.failures.get().min(4)).max(1) {
                     remaining.push(item);
                     continue;
                 }
@@ -316,7 +329,8 @@ impl GraphicsPreview {
             });
         }
         let weak = Rc::downgrade(self);
-        let process = crate::formula_job::start(engine, &batch, move |result| {
+        let snippets = batch.clone();
+        let process = crate::formula_job::start(engine, &batch, &view, move |result| {
             let Some(preview) = weak.upgrade() else {
                 return;
             };
@@ -328,17 +342,53 @@ impl GraphicsPreview {
                 if trace {
                     eprintln!("Received {} native formula images", images.len());
                 }
+                preview.failures.set(0);
+                preview.retry_at.set(None);
                 preview.paint(images, &placements);
-            } else if trace {
-                eprintln!("Native formula batch failed");
-            }
-            for (start, end, _, _, _) in placements {
-                preview.buffer.delete_mark(&start);
-                preview.buffer.delete_mark(&end);
+                for (start, end, _, _, _) in placements {
+                    preview.buffer.delete_mark(&start);
+                    preview.buffer.delete_mark(&end);
+                }
+            } else {
+                preview.retry(placements, &snippets, trace);
             }
             preview.schedule();
         });
-        self.process.replace(process);
+        self.process.replace(Some(process));
+    }
+
+    /// A failed job (engine busy, killed or crashed) is never final: its
+    /// formulas stay pending and are asked for again, in smaller batches,
+    /// while the page is shown. A lone formula that keeps failing is left as
+    /// source, as the engine rejects it.
+    fn retry(
+        &self,
+        placements: Vec<(gtk::TextMark, gtk::TextMark, usize, bool, String)>,
+        snippets: &[MathSnippet],
+        trace: bool,
+    ) {
+        let failures = self.failures.get() + 1;
+        let give_up = snippets.len() == 1 && failures > 6;
+        if trace {
+            eprintln!("Native formula batch failed ({failures} in a row){}", if give_up { ", left as source" } else { "" });
+        }
+        self.failures.set(if give_up { 0 } else { failures });
+        self.retry_at
+            .set((!give_up).then(|| Instant::now() + crate::formula_job::backoff(failures)));
+        let mut pending = self.pending.borrow_mut();
+        for (start, end, index, _, original) in placements {
+            match snippets.get(index).filter(|_| !give_up) {
+                Some(formula) => pending.push(PendingGraphic {
+                    start,
+                    end,
+                    content: Graphic::Formula(formula.clone(), original),
+                }),
+                None => {
+                    self.buffer.delete_mark(&start);
+                    self.buffer.delete_mark(&end);
+                }
+            }
+        }
     }
 
     fn refill_pictures(&self, from: i32, to: i32) -> Vec<(Image, Look, FormulaTexture)> {
@@ -960,7 +1010,133 @@ thread_local! {
 impl Drop for GraphicsPreview {
     fn drop(&mut self) {
         if let Some(process) = self.process.take() {
-            process.force_exit();
+            process.cancel();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An engine that fails its first `failures` jobs (as one killed by the
+    /// watchdog on a busy machine), then draws a square per formula.
+    fn flaky_engine(failures: u32) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("supermd-flaky-engine-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join("count"));
+        let engine = dir.join("smd-engine");
+        std::fs::write(
+            &engine,
+            format!(
+                r##"#!/bin/sh
+dir=$(dirname "$0"); n=$(cat "$dir/count" 2>/dev/null || echo 0); echo $((n+1)) > "$dir/count"
+input=$(cat)
+[ "$n" -lt {failures} ] && exit 1
+count=$(printf '%s' "$input" | grep -o '"tex"' | wc -l)
+printf '['; i=0
+while [ $i -lt $count ]; do
+  [ $i -gt 0 ] && printf ','
+  printf '{{"width":10,"height":10,"baseline":8,"svg":"<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"10\\" height=\\"10\\"><rect width=\\"10\\" height=\\"10\\" fill=\\"#000000\\"/></svg>"}}'
+  i=$((i+1))
+done
+printf ']'
+"##
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+        engine
+    }
+
+    fn typeset(buffer: &gtk::TextBuffer) -> usize {
+        let mut iter = buffer.start_iter();
+        let mut count = 0;
+        loop {
+            count += usize::from(iter.paintable().is_some());
+            if !iter.forward_char() {
+                return count;
+            }
+        }
+    }
+
+    fn wait_until(condition: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            if condition() {
+                return true;
+            }
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        condition()
+    }
+
+    #[gtk::test]
+    fn a_restored_session_of_six_tabs_never_keeps_raw_latex() {
+        std::env::set_var("SUPERMD_ENGINE_PATH", flaky_engine(3));
+        const FORMULAS: usize = 30;
+        let stack = gtk::Stack::new();
+        let window = gtk::Window::builder().default_width(700).default_height(500).child(&stack).build();
+        let tabs: Vec<_> = (0..6)
+            .map(|tab| {
+                let view = crate::decorations::ReaderView::new();
+                let buffer = view.buffer();
+                let mut text = String::new();
+                let mut graphics = Vec::new();
+                for index in 0..FORMULAS {
+                    text.push_str("Prose before ");
+                    let tex = format!("x_{{{tab}}}^{{{index}}}");
+                    let start = text.chars().count() as i32;
+                    text.push_str(&tex);
+                    graphics.push(GraphicRange {
+                        start,
+                        end: text.chars().count() as i32,
+                        content: Graphic::Formula(MathSnippet { tex: tex.clone(), display: false }, format!("${tex}$")),
+                    });
+                    text.push_str(" and after.\n");
+                }
+                buffer.set_text(&text);
+                let pane = gtk::ScrolledWindow::builder().child(&view).build();
+                stack.add_named(&pane, Some(&tab.to_string()));
+                let preview = GraphicsPreview::new(
+                    view.upcast_ref(),
+                    &buffer,
+                    graphics,
+                    gio::File::for_path("/nonexistent/note.md"),
+                    note::Format::Markdown { utf8_bom: false },
+                    crate::fonts::DEFAULT_SIZE,
+                )
+                .unwrap();
+                (pane, buffer, preview)
+            })
+            .collect();
+        // The session's active tab is shown; the others are restored behind it.
+        stack.set_visible_child(&tabs[4].0);
+        window.present();
+        for (_, _, preview) in &tabs {
+            preview.schedule();
+        }
+        // The visible tab typesets first, through the failed jobs.
+        assert!(
+            wait_until(|| typeset(&tabs[4].1) == FORMULAS),
+            "visible tab kept raw LaTeX: {} of {FORMULAS} typeset",
+            typeset(&tabs[4].1)
+        );
+        assert!(tabs.iter().enumerate().filter(|(index, _)| *index != 4).all(|(_, tab)| typeset(&tab.1) == 0));
+        // Background tabs typeset when they are shown.
+        for (index, (pane, buffer, preview)) in tabs.iter().enumerate() {
+            stack.set_visible_child(pane);
+            preview.schedule();
+            assert!(
+                wait_until(|| typeset(buffer) == FORMULAS),
+                "tab {index} kept raw LaTeX: {} of {FORMULAS} typeset",
+                typeset(buffer)
+            );
+            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+            assert!(!text.contains("x_{"), "tab {index} shows TeX source");
+        }
+        window.destroy();
     }
 }

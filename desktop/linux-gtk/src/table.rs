@@ -397,17 +397,36 @@ fn populate_cell(editor: &gtk::TextView, runs: &[Run], formulas: &mut Formulas) 
 
 impl Formulas {
     fn render(self, widget: &gtk::ScrolledWindow, font_size: f64, layout: std::rc::Weak<Layout>) {
+        self.attempt(widget, font_size, layout, 0);
+    }
+
+    fn attempt(self, widget: &gtk::ScrolledWindow, font_size: f64, layout: std::rc::Weak<Layout>, failures: u32) {
         let Some(engine) = crate::engine_path() else {
             return;
         };
         let target = widget.downgrade();
-        crate::formula_job::start(&engine, &self.sources, move |result| {
+        let sources = self.sources.clone();
+        // The table lives as long as its widget; the job is never cancelled.
+        let _job = crate::formula_job::start(&engine, &sources, widget, move |result| {
             let Some(widget) = target.upgrade() else {
+                return;
+            };
+            let Some(images) = result else {
+                // A failed job is retried, so the cells never keep TeX source
+                // because the engine was busy.
+                if failures < 6 {
+                    let target = widget.downgrade();
+                    glib::timeout_add_local_once(crate::formula_job::backoff(failures + 1), move || {
+                        if let Some(widget) = target.upgrade() {
+                            self.attempt(&widget, font_size, layout, failures + 1);
+                        }
+                    });
+                }
                 return;
             };
             let density = f64::from(widget.scale_factor().clamp(2, 4));
             let paintables = crate::graphics::formula_paintables(
-                &result.unwrap_or_default(),
+                &images,
                 &widget.color(),
                 font_size / crate::fonts::DEFAULT_SIZE,
                 density,
