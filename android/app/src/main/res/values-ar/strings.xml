@@ -445,4 +445,13 @@
     <string name="seed_swatch">استخدام %1$s</string>
     <string name="seed_reset">إعادة الضبط</string>
     <string name="seed_adjusted">يستخدم اللون الأساسي الدرجة %1$d ليبقى النص مقروءًا.</string>
+    <string name="viewer_label">%1$s، قابل للتكبير</string>
+    <string name="viewer_failed">تعذّر فتح هذه الصورة</string>
+    <string name="viewer_close">إغلاق العارض</string>
+    <string name="viewer_zoom_in">تكبير</string>
+    <string name="viewer_zoom_out">تصغير</string>
+    <string name="viewer_fit">ملاءمة الشاشة</string>
+    <string name="viewer_reset">إعادة ضبط التكبير</string>
+    <string name="viewer_open">فتح بملء الشاشة</string>
+    <string name="viewer_diagram">مخطط</string>
 </resources>

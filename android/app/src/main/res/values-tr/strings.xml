@@ -433,4 +433,13 @@
     <string name="seed_swatch">%1$s kullan</string>
     <string name="seed_reset">Sıfırla</string>
     <string name="seed_adjusted">Metnin okunaklı kalması için ana renk %1$d tonunu kullanır.</string>
+    <string name="viewer_label">%1$s, yakınlaştırılabilir</string>
+    <string name="viewer_failed">Bu resim açılamadı</string>
+    <string name="viewer_close">Görüntüleyiciyi kapat</string>
+    <string name="viewer_zoom_in">Yakınlaştır</string>
+    <string name="viewer_zoom_out">Uzaklaştır</string>
+    <string name="viewer_fit">Ekrana sığdır</string>
+    <string name="viewer_reset">Yakınlaştırmayı sıfırla</string>
+    <string name="viewer_open">Tam ekranda aç</string>
+    <string name="viewer_diagram">Diyagram</string>
 </resources>

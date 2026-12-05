@@ -2,6 +2,7 @@ package dev.supermd.studio
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -171,6 +172,7 @@ internal class ReadContext(
     val openLink: (String) -> Unit,
     val openAsset: (String) -> ReaderAssetSource?,
     val runPython: (suspend (String) -> JSONObject)?,
+    val openViewer: ((ViewerRequest) -> Unit)? = null,
 )
 
 @Composable
@@ -191,6 +193,7 @@ internal fun NativeDocumentRead(
     openAsset: (String) -> ReaderAssetSource? = { null },
     runPython: (suspend (String) -> JSONObject)? = null,
     span: FloatArray? = null,
+    openViewer: ((ViewerRequest) -> Unit)? = null,
 ) {
     val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
         value = withContext(Dispatchers.Default) {
@@ -245,7 +248,7 @@ internal fun NativeDocumentRead(
     val palette = MaterialTheme.colorScheme
     val openLink by rememberUpdatedState(onLink)
     val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython) {
-        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython)
+        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer)
     }
     SelectionContainer {
         LazyColumn(
@@ -404,10 +407,21 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
             }.getOrNull()
         }
         val density = LocalDensity.current
+        val title = alt.ifBlank { source.substringAfterLast('/') }
+        val viewerTitle = if (mermaid != null) stringResource(R.string.viewer_diagram) else title
         drawn?.let { picture ->
             val scale = minOf(1f, width.toFloat() / picture.bitmap.width)
+            // A tap opens the picture or diagram in the immersive viewer, drawn
+            // again at screen resolution so zooming stays sharp.
+            val open = context.openViewer?.let { show -> {
+                show(ViewerRequest(viewerTitle) { maxSide ->
+                    if (mermaid != null) Pictures.viewerVector(mermaid, true, context.dark, maxSide)?.let { ViewerContent.Still(it.bitmap) }
+                    else context.openAsset(source)?.let { asset -> decodeViewerContent(asset.open, asset.mime, maxSide) }
+                })
+            } }
             with(density) {
-                Image(picture.bitmap.asImageBitmap(), alt.ifBlank { source.substringAfterLast('/') }, Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp))
+                Image(picture.bitmap.asImageBitmap(), title, Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp))
+                    .then(if (open != null) Modifier.clickable(onClickLabel = stringResource(R.string.viewer_open), onClick = open) else Modifier)
                     .width((picture.bitmap.width * scale).toDp()).height((picture.bitmap.height * scale).toDp()))
             }
         } ?: Text(alt.ifBlank { source }, color = context.ink.copy(alpha = 0.6f), fontSize = (context.size * 0.9f).sp)

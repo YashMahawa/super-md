@@ -433,4 +433,13 @@
     <string name="seed_swatch">%1$s इस्तेमाल करें</string>
     <string name="seed_reset">रीसेट करें</string>
     <string name="seed_adjusted">प्राइमरी टोन %1$d पर है, ताकि टेक्स्ट पढ़ने योग्य रहे।</string>
+    <string name="viewer_label">%1$s, ज़ूम करने योग्य</string>
+    <string name="viewer_failed">यह चित्र नहीं खुल सका</string>
+    <string name="viewer_close">व्यूअर बंद करें</string>
+    <string name="viewer_zoom_in">ज़ूम इन</string>
+    <string name="viewer_zoom_out">ज़ूम आउट</string>
+    <string name="viewer_fit">स्क्रीन में फ़िट करें</string>
+    <string name="viewer_reset">ज़ूम रीसेट करें</string>
+    <string name="viewer_open">पूर्ण स्क्रीन में खोलें</string>
+    <string name="viewer_diagram">आरेख</string>
 </resources>

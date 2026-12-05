@@ -12,6 +12,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -479,6 +484,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var pendingRenameKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingRenameInput by rememberSaveable { mutableStateOf<String?>(null) }
     var contentsShown by remember {mutableStateOf(false)}
+    // The immersive picture/diagram viewer, over everything else.
+    var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var readingChromeVisible by remember {mutableStateOf(true)}
     LaunchedEffect(state.active.id, state.mode, settings) { if (!state.fullscreen) readingChromeVisible = true }
     LaunchedEffect(state.fullscreen) { if (state.fullscreen) readingChromeVisible = false }
@@ -913,7 +920,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     val saveAction: () -> Unit = { model.saveManual() }
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); model.dismissMessage() } }
     val immersive = (state.fullscreen || !readingChromeVisible || state.readerOverlay) && !settings
-    LaunchedEffect(immersive, dark) {
+    LaunchedEffect(immersive, dark, viewer == null) {
+        if (viewer != null) return@LaunchedEffect
         WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark; systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; if (immersive) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars()) }
     }
     BackHandler(contentsShown || state.fullscreen || drawer.isOpen || state.readerOverlay) {
@@ -1193,6 +1201,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             openAsset = { source -> runCatching { model.resolveReaderAsset(state.active.id, source).second }.getOrNull() },
                             runPython = { code -> PythonCellRunner.run(activity.application, scope, code) },
                             span = readSpan,
+                            openViewer = { viewer = it },
                             onLink = { target ->
                                 val uri = android.net.Uri.parse(target)
                                 when {
@@ -1232,6 +1241,14 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         NativeReadFindDialog(nativeQuery, { nativeQuery = it; nativeSearchRequest = 0 },
             { nativeSearchDirection = 1; nativeSearchRequest++; nativeFindOpen = false }, { nativeFindOpen = false })
     }
+    // The viewer fades in over the note; its last picture stays while it fades out.
+    var shownViewer by remember { mutableStateOf<ViewerRequest?>(null) }
+    if (viewer != null) shownViewer = viewer
+    AnimatedVisibility(viewer != null, enter = fadeIn(tween(if (motion) 180 else 0)) + scaleIn(tween(if (motion) 220 else 0), initialScale = 0.94f),
+        exit = fadeOut(tween(if (motion) 160 else 0)) + scaleOut(tween(if (motion) 160 else 0), targetScale = 0.96f)) {
+        shownViewer?.let { request -> ImmersiveViewer(request, motion) { viewer = null } }
+    }
+    LaunchedEffect(viewer) { if (viewer == null) { kotlinx.coroutines.delay(400); if (viewer == null) shownViewer = null } }
     if (settings) {
         BackHandler { if (settingsSection != null) settingsSection = null else { settings = false; settingsSection = null } }
         Surface(Modifier.fillMaxSize(), color = palette.surface) { Column(Modifier.fillMaxSize().safeDrawingPadding()) {

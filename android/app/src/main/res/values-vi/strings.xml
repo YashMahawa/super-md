@@ -430,4 +430,13 @@
     <string name="seed_swatch">Dùng %1$s</string>
     <string name="seed_reset">Đặt lại</string>
     <string name="seed_adjusted">Màu chính dùng độ sáng %1$d để văn bản luôn dễ đọc.</string>
+    <string name="viewer_label">%1$s, có thể phóng to</string>
+    <string name="viewer_failed">Không thể mở hình này</string>
+    <string name="viewer_close">Đóng trình xem</string>
+    <string name="viewer_zoom_in">Phóng to</string>
+    <string name="viewer_zoom_out">Thu nhỏ</string>
+    <string name="viewer_fit">Vừa màn hình</string>
+    <string name="viewer_reset">Đặt lại thu phóng</string>
+    <string name="viewer_open">Mở toàn màn hình</string>
+    <string name="viewer_diagram">Sơ đồ</string>
 </resources>

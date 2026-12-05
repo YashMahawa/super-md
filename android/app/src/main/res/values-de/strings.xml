@@ -433,4 +433,13 @@
     <string name="seed_swatch">%1$s verwenden</string>
     <string name="seed_reset">Zurücksetzen</string>
     <string name="seed_adjusted">Primärfarbe nutzt Helligkeit %1$d, damit Text lesbar bleibt.</string>
+    <string name="viewer_label">%1$s, zoombar</string>
+    <string name="viewer_failed">Bild konnte nicht geöffnet werden</string>
+    <string name="viewer_close">Ansicht schließen</string>
+    <string name="viewer_zoom_in">Vergrößern</string>
+    <string name="viewer_zoom_out">Verkleinern</string>
+    <string name="viewer_fit">An Bildschirm anpassen</string>
+    <string name="viewer_reset">Zoom zurücksetzen</string>
+    <string name="viewer_open">Im Vollbild öffnen</string>
+    <string name="viewer_diagram">Diagramm</string>
 </resources>

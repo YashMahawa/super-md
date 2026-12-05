@@ -430,4 +430,13 @@
     <string name="seed_swatch">使用 %1$s</string>
     <string name="seed_reset">重置</string>
     <string name="seed_adjusted">主色使用色调 %1$d，以保持文字清晰可读。</string>
+    <string name="viewer_label">%1$s，可缩放</string>
+    <string name="viewer_failed">无法打开此图片</string>
+    <string name="viewer_close">关闭查看器</string>
+    <string name="viewer_zoom_in">放大</string>
+    <string name="viewer_zoom_out">缩小</string>
+    <string name="viewer_fit">适合屏幕</string>
+    <string name="viewer_reset">重置缩放</string>
+    <string name="viewer_open">全屏打开</string>
+    <string name="viewer_diagram">图表</string>
 </resources>

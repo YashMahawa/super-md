@@ -436,4 +436,13 @@
     <string name="seed_swatch">Utiliser %1$s</string>
     <string name="seed_reset">Réinitialiser</string>
     <string name="seed_adjusted">La couleur principale utilise la luminosité %1$d pour garder le texte lisible.</string>
+    <string name="viewer_label">%1$s, zoomable</string>
+    <string name="viewer_failed">Impossible d\'ouvrir cette image</string>
+    <string name="viewer_close">Fermer la visionneuse</string>
+    <string name="viewer_zoom_in">Zoom avant</string>
+    <string name="viewer_zoom_out">Zoom arrière</string>
+    <string name="viewer_fit">Ajuster à l\'écran</string>
+    <string name="viewer_reset">Réinitialiser le zoom</string>
+    <string name="viewer_open">Ouvrir en plein écran</string>
+    <string name="viewer_diagram">Diagramme</string>
 </resources>

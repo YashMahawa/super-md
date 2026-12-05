@@ -433,4 +433,13 @@
     <string name="seed_swatch">%1$s ব্যবহার করুন</string>
     <string name="seed_reset">রিসেট করুন</string>
     <string name="seed_adjusted">লেখা পাঠযোগ্য রাখতে প্রধান রং টোন %1$d ব্যবহার করে।</string>
+    <string name="viewer_label">%1$s, জুম করা যায়</string>
+    <string name="viewer_failed">এই ছবিটি খোলা যায়নি</string>
+    <string name="viewer_close">ভিউয়ার বন্ধ করুন</string>
+    <string name="viewer_zoom_in">জুম ইন</string>
+    <string name="viewer_zoom_out">জুম আউট</string>
+    <string name="viewer_fit">স্ক্রিনে মানানসই</string>
+    <string name="viewer_reset">জুম রিসেট</string>
+    <string name="viewer_open">পূর্ণ স্ক্রিনে খুলুন</string>
+    <string name="viewer_diagram">চিত্র</string>
 </resources>

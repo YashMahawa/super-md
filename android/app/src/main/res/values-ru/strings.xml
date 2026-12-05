@@ -439,4 +439,13 @@
     <string name="seed_swatch">Использовать %1$s</string>
     <string name="seed_reset">Сбросить</string>
     <string name="seed_adjusted">Основной цвет использует тон %1$d, чтобы текст оставался читаемым.</string>
+    <string name="viewer_label">%1$s, с масштабированием</string>
+    <string name="viewer_failed">Не удалось открыть изображение</string>
+    <string name="viewer_close">Закрыть просмотр</string>
+    <string name="viewer_zoom_in">Увеличить</string>
+    <string name="viewer_zoom_out">Уменьшить</string>
+    <string name="viewer_fit">По размеру экрана</string>
+    <string name="viewer_reset">Сбросить масштаб</string>
+    <string name="viewer_open">Открыть на весь экран</string>
+    <string name="viewer_diagram">Диаграмма</string>
 </resources>

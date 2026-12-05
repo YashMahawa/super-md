@@ -430,4 +430,13 @@
     <string name="seed_swatch">Gunakan %1$s</string>
     <string name="seed_reset">Setel ulang</string>
     <string name="seed_adjusted">Warna utama memakai tingkat terang %1$d agar teks tetap terbaca.</string>
+    <string name="viewer_label">%1$s, dapat diperbesar</string>
+    <string name="viewer_failed">Tidak dapat membuka gambar ini</string>
+    <string name="viewer_close">Tutup penampil</string>
+    <string name="viewer_zoom_in">Perbesar</string>
+    <string name="viewer_zoom_out">Perkecil</string>
+    <string name="viewer_fit">Sesuaikan layar</string>
+    <string name="viewer_reset">Setel ulang zoom</string>
+    <string name="viewer_open">Buka layar penuh</string>
+    <string name="viewer_diagram">Diagram</string>
 </resources>

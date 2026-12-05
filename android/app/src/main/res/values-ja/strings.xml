@@ -430,4 +430,13 @@
     <string name="seed_swatch">%1$s を使用</string>
     <string name="seed_reset">リセット</string>
     <string name="seed_adjusted">テキストを読みやすく保つため、メインカラーはトーン %1$d を使用します。</string>
+    <string name="viewer_label">%1$s（拡大可能）</string>
+    <string name="viewer_failed">この画像を開けませんでした</string>
+    <string name="viewer_close">ビューアを閉じる</string>
+    <string name="viewer_zoom_in">拡大</string>
+    <string name="viewer_zoom_out">縮小</string>
+    <string name="viewer_fit">画面に合わせる</string>
+    <string name="viewer_reset">ズームをリセット</string>
+    <string name="viewer_open">全画面で開く</string>
+    <string name="viewer_diagram">図</string>
 </resources>

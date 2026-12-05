@@ -433,4 +433,13 @@
     <string name="seed_swatch">%1$s gebruiken</string>
     <string name="seed_reset">Herstellen</string>
     <string name="seed_adjusted">De hoofdkleur gebruikt toon %1$d zodat tekst leesbaar blijft.</string>
+    <string name="viewer_label">%1$s, zoombaar</string>
+    <string name="viewer_failed">Kan deze afbeelding niet openen</string>
+    <string name="viewer_close">Viewer sluiten</string>
+    <string name="viewer_zoom_in">Inzoomen</string>
+    <string name="viewer_zoom_out">Uitzoomen</string>
+    <string name="viewer_fit">Passend maken</string>
+    <string name="viewer_reset">Zoom herstellen</string>
+    <string name="viewer_open">Volledig scherm openen</string>
+    <string name="viewer_diagram">Diagram</string>
 </resources>

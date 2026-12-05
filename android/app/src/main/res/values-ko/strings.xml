@@ -430,4 +430,13 @@
     <string name="seed_swatch">%1$s 사용</string>
     <string name="seed_reset">재설정</string>
     <string name="seed_adjusted">텍스트를 읽기 쉽도록 기본 색상은 톤 %1$d을(를) 사용합니다.</string>
+    <string name="viewer_label">%1$s, 확대 가능</string>
+    <string name="viewer_failed">이 그림을 열 수 없습니다</string>
+    <string name="viewer_close">뷰어 닫기</string>
+    <string name="viewer_zoom_in">확대</string>
+    <string name="viewer_zoom_out">축소</string>
+    <string name="viewer_fit">화면에 맞추기</string>
+    <string name="viewer_reset">확대/축소 초기화</string>
+    <string name="viewer_open">전체 화면으로 열기</string>
+    <string name="viewer_diagram">다이어그램</string>
 </resources>
