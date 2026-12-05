@@ -1007,3 +1007,26 @@ fn nested_footnote_chains_bound_depth_without_stack_overflow_and_preserve_number
         .join()
         .unwrap();
 }
+
+#[test]
+fn empty_greedy_and_colour_commands_typeset_instead_of_failing() {
+    // MiTeX summed the empty argument list of a bare style switch: a note
+    // containing `$\displaystyle$` failed with "cannot calculate sum of
+    // empty array with no default" and could not be exported at all.
+    for tex in [r"\displaystyle", r"x {\displaystyle} y", r"\textstyle", r"{\bf}", r"\sqrt[]{2}"] {
+        let markdown = format!("Before ${tex}$ after.\n");
+        let pdf = export(&markdown, &PdfOptions::default(), &HashMap::new())
+            .unwrap_or_else(|error| panic!("{tex}: {error:#}"));
+        assert!(pdf.starts_with(b"%PDF-"), "{tex}");
+    }
+}
+
+#[test]
+fn table_cell_absolute_values_and_text_edge_spaces_reach_typst() {
+    let markdown = "| f | F |\n|---|---|\n| $e^{-a|t|}$ | $\\int |x(t)|^2\\,dt$ |\n\n$X \\text{(or with } \\omega$\n";
+    let typst = source(markdown, &PdfOptions::default(), &HashMap::new()).unwrap();
+    assert!(typst.contains("e ^(- a mathord(|"), "table bars must stay ordinary: {typst}");
+    assert!(!typst.contains("a |  t |"), "table bars became fences: {typst}");
+    assert!(typst.contains("or with\u{a0}]"), "trailing \\text space lost: {typst}");
+    export(markdown, &PdfOptions::default(), &HashMap::new()).unwrap();
+}

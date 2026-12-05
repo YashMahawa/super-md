@@ -20,7 +20,7 @@
   "teal": rgb(0, 128, 128),
   "olive": rgb(128, 128, 0),
 )
-#let get-tex-str-from-arr(arr) = arr.filter(it => it != [ ] and it != [#math.zws]).map(it => it.text).sum()
+#let get-tex-str-from-arr(arr) = arr.filter(it => it != [ ] and it != [#math.zws]).map(it => it.text).sum(default: "")
 #let get-tex-str(tex) = if tex.has("children") {
   get-tex-str-from-arr(tex.children)
 } else {
@@ -70,7 +70,7 @@
 // 1. functions created to make it easier to define a spec
 #let operatornamewithlimits(it) = math.op(limits: true, math.upright(it))
 #let arrow-handle(arrow-sym) = define-cmd(1, handle: it => $limits(stretch(#arrow-sym)^#it)$)
-#let _greedy-handle(fn) = (..args) => $fn(#args.pos().sum())$
+#let _greedy-handle(fn) = (..args) => $fn(#args.pos().sum(default: []))$
 #let greedy-handle(alias, fn) = define-greedy-cmd(alias, handle: _greedy-handle(fn))
 #let limits-handle(alias, wrap) = define-cmd(1, alias: alias, handle: it => math.limits(wrap(it)))
 #let matrix-handle(delim: none, handle: none) = define-env(
@@ -247,9 +247,9 @@
   color: define-greedy-cmd("#mitexcolor", handle: (model, texcolor, ..args) => {
     let color = get-tex-color(model, texcolor)
     if color != none {
-      text(fill: color, args.pos().sum())
+      text(fill: color, args.pos().sum(default: []))
     } else {
-      args.pos().sum()
+      args.pos().sum(default: [])
     }
   }),
   textcolor: define-glob-cmd("{,b}tt", "#colortext", handle: (model, texcolor, body) => {
@@ -1122,7 +1122,7 @@
       $sqrt(#args.pos().at(0))$
     } else if args.pos().len() == 2 {
       $root(
-        #args.pos().at(0).children.filter(it => it != [\[] and it != [\]]).sum(),
+        #args.pos().at(0).children.filter(it => it != [\[] and it != [\]]).sum(default: []),
         #args.pos().at(1)
       )$
     } else {
