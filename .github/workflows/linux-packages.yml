@@ -1,0 +1,272 @@
+name: Linux packages (native GTK)
+
+# Builds the native GTK edition's Linux packages from one set of release
+# binaries, installs each in a clean container, and (only when asked)
+# publishes them:
+#   gh workflow run linux-packages.yml -f tag=v0.7.0 -f publish=true
+#
+# Secrets used when publishing (added by the maintainer, in the `release`
+# environment):
+#   SUPERMD_UPDATE_SIGNING_KEY  Ed25519 private key (PEM) that signs
+#                               SHA256SUMS-linux for the in-app updater and
+#                               the installer; its public half is
+#                               packaging/keys/update-signing.pub
+#   APT_GPG_PRIVATE_KEY         armoured GPG secret key that signs the apt repo
+#   APT_GPG_PASSPHRASE          its passphrase (may be empty)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build (and publish to), e.g. v0.7.0
+        required: true
+        type: string
+      publish:
+        description: Upload to the GitHub release and update the apt repository
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - packaging/**
+      - .github/workflows/linux-packages.yml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+  APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    # GTK 4.14+ and Pango 1.56+ are needed; Debian 13 has both. Linking
+    # against its glibc sets the oldest supported distribution.
+    container: debian:trixie
+    timeout-minutes: 90
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
+            libgtk-4-dev libenchant-2-dev python3 librsvg2-bin dpkg-dev desktop-file-utils appstream file openssl
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - name: Test the packaging scripts
+        run: python3 -m unittest discover -s packaging/linux -p 'test_*.py'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/linux-gtk -> ../../target
+            smd-core -> ../target
+          shared-key: linux-gtk-packages
+      - name: Build release binaries
+        run: |
+          export CARGO_TARGET_DIR="$PWD/target"
+          cargo build --locked --release --manifest-path desktop/linux-gtk/Cargo.toml
+          cargo build --locked --release --manifest-path smd-core/Cargo.toml --bin smd-engine
+      - name: Fetch the pinned appimagetool
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/appimagetool" "$APPIMAGETOOL_URL"
+          echo "$APPIMAGETOOL_SHA256  $RUNNER_TEMP/appimagetool" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/appimagetool"
+      - name: Build packages
+        run: |
+          git config --global --add safe.directory "$PWD"
+          export CARGO_TARGET_DIR="$PWD/target" SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          for kind in tarball deb rpm-spec pkgbuild flatpak; do python3 packaging/linux/package.py "$kind" --out dist/linux; done
+          python3 packaging/linux/package.py appimage --out dist/linux --tool "$RUNNER_TEMP/appimagetool"
+          desktop-file-validate packaging/linux/files/dev.supermd.SuperMD.desktop 2>&1 | grep -v '@EXEC@' || true
+          ls -la dist/linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/linux
+          include-hidden-files: true
+          if-no-files-found: error
+
+  rpm:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: fedora:42
+    steps:
+      - run: dnf -y install rpm-build desktop-file-utils libappstream-glib
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - name: Build the RPM and source RPM from the release tarball
+        run: |
+          mkdir -p ~/rpmbuild/SOURCES
+          cp dist/super-md-*-x86_64.tar.gz ~/rpmbuild/SOURCES/
+          rpmbuild -ba dist/super-md.spec
+          mkdir -p rpm && cp ~/rpmbuild/RPMS/x86_64/*.rpm ~/rpmbuild/SRPMS/*.rpm rpm/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm
+          path: rpm
+
+  test-deb:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:rolling"]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - name: Install from a signed apt repository (throwaway key)
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends gnupg python3 dpkg-dev ca-certificates
+          export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-gen-key "CI <ci@invalid>" ed25519 sign 1d
+          key=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          python3 packaging/linux/package.py apt-repo --debs dist --repo "$RUNNER_TEMP/apt" --key-id "$key" --url "file://$RUNNER_TEMP/apt"
+          install -Dm644 "$RUNNER_TEMP/apt/super-md-archive-keyring.gpg" /usr/share/keyrings/super-md-archive-keyring.gpg
+          cp "$RUNNER_TEMP/apt/super-md.sources" /etc/apt/sources.list.d/
+          apt-get update
+          apt-get install -y super-md
+      - name: Check the installed app
+        run: sh packaging/linux/check-installed.sh
+
+  test-rpm:
+    needs: rpm
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-rpm
+          path: rpm
+      - run: dnf -y install $(ls rpm/*.x86_64.rpm) python3
+      - run: sh packaging/linux/check-installed.sh
+
+  test-arch:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git python
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - name: makepkg the AUR package from the local tarball
+        run: |
+          useradd -m builder
+          cp -r dist/aur /home/builder/aur && cp dist/super-md-*-x86_64.tar.gz /home/builder/aur/
+          chown -R builder /home/builder/aur
+          su builder -c 'cd ~/aur && makepkg --printsrcinfo | diff - .SRCINFO && makepkg --noconfirm'
+          pacman -U --noconfirm /home/builder/aur/super-md-bin-*.pkg.tar.zst
+      - run: sh packaging/linux/check-installed.sh
+
+  test-appimage:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - run: |
+          apt-get update && apt-get install -y --no-install-recommends libgtk-4-1 libenchant-2-2 python3 python3-venv \
+            openssl xdg-utils desktop-file-utils shared-mime-info ca-certificates curl
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - name: One-line installer in a fresh HOME (AppImage path, throwaway release key)
+        run: |
+          openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/test.pem"
+          export SUPERMD_TEST_RELEASE_KEY="$(openssl pkey -in "$RUNNER_TEMP/test.pem" -pubout -outform DER | base64 -w0)"
+          python3 packaging/linux/package.py sums --dir dist --key "$RUNNER_TEMP/test.pem" --public "$SUPERMD_TEST_RELEASE_KEY"
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME/.codex"
+          sh packaging/linux/install.sh --from dist --appimage --agents
+          "$HOME/.local/bin/super-md" --version
+          grep -q super-md "$HOME/.codex/config.toml"
+          test -f "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          sh packaging/linux/install.sh --uninstall --purge
+          test ! -e "$HOME/.local/bin/super-md"
+          ! grep -q super-md "$HOME/.codex/config.toml"
+
+  publish:
+    if: inputs.publish
+    needs: [build, rpm, test-deb, test-rpm, test-arch, test-appimage]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-rpm
+          path: rpm
+      - name: Sign the checksums for the in-app updater and installer
+        env:
+          SUPERMD_UPDATE_SIGNING_KEY: ${{ secrets.SUPERMD_UPDATE_SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$SUPERMD_UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update.pem"
+          mkdir release
+          cp dist/*.AppImage dist/*.deb dist/*.tar.gz rpm/*.rpm release/
+          python3 packaging/linux/package.py sums --dir release --key "$RUNNER_TEMP/update.pem"
+          rm -f "$RUNNER_TEMP/update.pem"
+      - name: Upload to the GitHub release
+        run: gh release upload "$TAG" release/* --clobber
+      - name: Update the signed apt repository and installer on GitHub Pages
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          key=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          printf '%s' "$APT_GPG_PASSPHRASE" > "$RUNNER_TEMP/passphrase"
+          if git fetch origin gh-pages; then
+            git worktree add -B gh-pages site FETCH_HEAD
+          else
+            git worktree add --orphan -b gh-pages site
+          fi
+          python3 packaging/linux/package.py apt-repo --debs dist --repo site/apt --key-id "$key" \
+            --passphrase-file "$RUNNER_TEMP/passphrase"
+          cp packaging/linux/install.sh site/install.sh
+          touch site/.nojekyll
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -m "apt repository and installer for $TAG" && git push origin gh-pages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aur-copr-flatpak
+          include-hidden-files: true
+          path: |
+            dist/aur
+            dist/super-md.spec
+            dist/dev.supermd.SuperMD.yml
+            rpm/*.src.rpm
