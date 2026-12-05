@@ -20,6 +20,10 @@ internal object NativeRender {
     @JvmStatic external fun picture(source: String, mermaid: Boolean, dark: Boolean, width: Float, density: Float): ByteArray
     /** An agent document operation on [content]: `{"result": …}` or `{"error": "…"}`. */
     @JvmStatic external fun agent(request: String, content: String): String
+    /** An editing transform of the shared core (`android_native::edit_json`); offsets are UTF-16. */
+    @JvmStatic external fun edit(request: String): String
+    /** A GIF's `[width, height, frames]`, or an empty array when it is not a well-formed GIF. */
+    @JvmStatic external fun gifFrames(bytes: ByteArray): IntArray
 }
 
 /** A drawn picture; [baseline] is pixels from the top (maths only). */
@@ -96,6 +100,16 @@ internal object Pictures {
             drawn?.also { cache.put(sized, it) }
         }
     }
+
+    /**
+     * A Mermaid diagram or SVG drawn for the full-screen viewer, up to
+     * [maxSide] pixels across and never cached: it is freed with the viewer.
+     */
+    suspend fun viewerVector(source: String, mermaid: Boolean, dark: Boolean, maxSide: Int): Drawn? = withContext(worker) {
+        unpackOne(NativeRender.picture(source, mermaid, dark, maxSide.toFloat(), 8f))
+    }
+
+    fun unpackOne(bytes: ByteArray): Drawn? = unpack(bytes).firstOrNull()
 
     /** Reads `[width, height, baseline]` headers and premultiplied RGBA rows. */
     private fun unpack(bytes: ByteArray): List<Drawn?> {

@@ -12,10 +12,34 @@ pub const MAX_BITMAP_BYTES: usize = 16 * 1024 * 1024;
 /// Blocks of `source`, including the callout and table-header fields the
 /// desktop JSON leaves out.
 pub fn document_json(source: &str) -> String {
+    // UTF-16 offset of a byte, for Java strings, by walking forward once.
+    let (mut byte, mut unit) = (0usize, 0u32);
+    let mut utf16 = |target: usize| {
+        let target = target.min(source.len());
+        if target < byte {
+            (byte, unit) = (0, 0);
+        }
+        for (at, character) in source[byte..].char_indices() {
+            if byte + at >= target {
+                break;
+            }
+            unit += character.len_utf16() as u32;
+        }
+        // Land on a character boundary at or after `target`.
+        let mut end = target;
+        while end < source.len() && !source.is_char_boundary(end) {
+            end += 1;
+        }
+        byte = end;
+        unit
+    };
     let blocks: Vec<_> = rich_presentation(source)
         .iter()
         .map(|block| {
             let mut value = serde_json::to_value(block).unwrap_or_default();
+            // Where the block starts in the note, so every mode can keep its
+            // place on the same text (Read rows and Live/Source lines).
+            value["source"] = block.source_start.map_or(serde_json::Value::Null, |start| utf16(start).into());
             value["callout"] = serde_json::json!(block.callout_start);
             value["calloutEnd"] = block.callout_end.into();
             value["tableHeader"] = block.table_header.into();
@@ -84,6 +108,117 @@ pub fn live_json(source: &str) -> String {
         }
     }).collect();
     json!({ "spans": spans, "decorations": decorations, "elements": elements }).to_string()
+}
+
+/// UTF-16 offset (Java) → character offset, clamped.
+fn to_chars(text: &str, units: usize) -> usize {
+    let mut count = 0;
+    for (chars, character) in text.chars().enumerate() {
+        if count >= units {
+            return chars;
+        }
+        count += character.len_utf16();
+    }
+    text.chars().count()
+}
+
+/// Character offset → UTF-16 offset.
+fn to_units(text: &str, chars: usize) -> usize {
+    text.chars().take(chars).map(char::len_utf16).sum()
+}
+
+fn edit_value(text: &str, edit: smd_document::editing::Edit) -> serde_json::Value {
+    let result: String = {
+        let chars: Vec<char> = text.chars().collect();
+        let mut out: String = chars[..edit.start].iter().collect();
+        out.push_str(&edit.text);
+        out
+    };
+    let after = result.clone() + &text.chars().skip(edit.end).collect::<String>();
+    serde_json::json!({
+        "start": to_units(text, edit.start),
+        "end": to_units(text, edit.end),
+        "text": edit.text,
+        "select": [to_units(&after, edit.select.0), to_units(&after, edit.select.1)],
+    })
+}
+
+/// The editing transforms of `smd_document::editing` for the Android
+/// editors, as one JSON call: `{"op": …}` in, a JSON result out. Offsets in
+/// and out are UTF-16 units, as Java strings count them.
+pub fn edit_json(request: &str) -> String {
+    use serde_json::{json, Value};
+    use smd_document::editing as edit;
+    let Ok(request) = serde_json::from_str::<Value>(request) else { return "null".into() };
+    let text = |name: &str| request[name].as_str().unwrap_or_default().to_owned();
+    let number = |name: &str| request[name].as_u64().unwrap_or(0) as usize;
+    let character = |name: &str| request[name].as_str().and_then(|s| s.chars().next());
+    let result = match request["op"].as_str().unwrap_or_default() {
+        "enter" => {
+            let line = text("line");
+            match edit::enter(&line, to_chars(&line, number("caret"))) {
+                edit::Enter::Insert(insert) => json!({ "insert": insert }),
+                edit::Enter::Replace { len, with } => json!({ "replace": to_units(&line, len), "with": with }),
+                edit::Enter::Default => Value::Null,
+            }
+        }
+        "backspace" => {
+            let line = text("line");
+            let caret = to_chars(&line, number("caret"));
+            edit::backspace_marker(&line, caret)
+                .map_or(Value::Null, |count| json!(to_units(&line, caret) - to_units(&line, caret - count)))
+        }
+        "indent" => {
+            let line = text("line");
+            let (width, indent) = edit::shift_indent(&line, request["outdent"].as_bool().unwrap_or(false));
+            json!({ "width": to_units(&line, width), "indent": indent })
+        }
+        "listed" => json!(!edit::line_prefix(&text("line")).marker.is_empty()),
+        "toggle" => {
+            let body = text("text");
+            let change = edit::toggle_inline(&body, to_chars(&body, number("start")), to_chars(&body, number("end")), &text("marker"));
+            edit_value(&body, change)
+        }
+        "link" => {
+            let body = text("text");
+            edit_value(&body, edit::make_link(&body, to_chars(&body, number("start")), to_chars(&body, number("end"))))
+        }
+        "heading" => json!(edit::set_heading(&text("line"), number("level"))),
+        "task" => json!(edit::toggle_task(&text("line"))),
+        "pair" => {
+            let open = character("typed");
+            let close = open.and_then(edit::pair);
+            let pairs = open.is_some_and(|open| edit::should_pair(open, character("before"), character("after")));
+            json!({ "close": close.map(String::from), "pairs": pairs,
+                    "stepsOver": open.is_some_and(|open| edit::steps_over(open, character("after"))) })
+        }
+        "paste" => edit::paste_text(&text("clip"), &text("selection"), &text("before"), request["cards"].as_bool().unwrap_or(true))
+            .map_or(Value::Null, Value::from),
+        "inCode" => json!(edit::in_code(&text("before"))),
+        "html" => json!(edit::html_to_markdown(&text("html"))),
+        "youtube" => edit::youtube(&text("url")).map_or(Value::Null, |video| {
+            json!({ "id": video.id, "start": video.start, "thumbnail": edit::youtube_thumbnail(&video.id),
+                    "markdown": edit::youtube_markdown(&text("url"), &text("title")) })
+        }),
+        "youtubeThumbnail" => edit::youtube_thumbnail_id(&text("target")).map_or(Value::Null, Value::from),
+        "isUrl" => json!(edit::is_url(text("text").trim())),
+        "noteKey" => json!(edit::note_key(&text("name"))),
+        "fuzzy" => {
+            let query = text("query");
+            let scores: Vec<Value> = request["candidates"].as_array().map(|list| {
+                list.iter().map(|candidate| edit::fuzzy_score(&query, candidate.as_str().unwrap_or_default()).map_or(Value::Null, Value::from)).collect()
+            }).unwrap_or_default();
+            json!(scores)
+        }
+        "blockOffset" => {
+            let body = text("text");
+            edit::block_offset(&body, &text("id")).map_or(Value::Null, |at| json!(to_units(&body, at)))
+        }
+        "assetName" => json!(edit::asset_file_name(&text("stem"), &text("stamp"), &text("extension"))),
+        "repairPaste" => json!(smd_document::repair::repair_pasted(&text("text"), &text("before"))),
+        _ => Value::Null,
+    };
+    result.to_string()
 }
 
 /// A drawn picture: size in pixels, baseline from the top in pixels (maths
@@ -224,6 +359,30 @@ mod tests {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="2000"><rect width="2000" height="2000"/></svg>"#;
         let raster = rasterize(svg, 50.0, false).unwrap();
         assert!(raster.pixels.len() <= MAX_BITMAP_BYTES);
+    }
+
+    #[test]
+    fn edits_count_java_units() {
+        // "😀" is two UTF-16 units: the toggle's offsets must count them so.
+        let out: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"toggle","text":"😀 word","start":4,"end":4,"marker":"**"}"#)).unwrap();
+        assert_eq!(out["start"], 3);
+        assert_eq!(out["end"], 7);
+        assert_eq!(out["text"], "**word**");
+        assert_eq!(out["select"], serde_json::json!([6, 6]));
+        let enter: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"enter","line":"- [x] done","caret":10}"#)).unwrap();
+        assert_eq!(enter["insert"], "\n- [ ] ");
+        let paste: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"paste","clip":"https://example.com/a","selection":"site","before":"","cards":true}"#)).unwrap();
+        assert_eq!(paste, "[site](https://example.com/a)");
+        let video: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"youtube","url":"https://youtu.be/dQw4w9WgXcQ?t=42","title":""}"#)).unwrap();
+        assert_eq!(video["id"], "dQw4w9WgXcQ");
+        assert_eq!(video["start"], 42);
+    }
+
+    #[test]
+    fn blocks_know_their_utf16_source_offset() {
+        let json: serde_json::Value = serde_json::from_str(&document_json("😀 a\n\n# Head\n")).unwrap();
+        assert_eq!(json[0]["source"], 0);
+        assert_eq!(json[1]["source"], 8);
     }
 
     #[test]

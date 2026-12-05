@@ -1539,6 +1539,32 @@ pub extern "system" fn Java_dev_supermd_studio_NativeRender_live(
     jni_string(env, &payload)
 }
 
+/// An editing transform (`android_native::edit_json`).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dev_supermd_studio_NativeRender_edit(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, request: jni::objects::JString,
+) -> jni::sys::jstring {
+    let payload = jni_guard("null".into(), || Ok(android_native::edit_json(&String::from(env.get_string(&request)?))));
+    jni_string(env, &payload)
+}
+
+/// A GIF's `[width, height, frames]` from its block structure, or `[]`.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dev_supermd_studio_NativeRender_gifFrames(
+    env: jni::JNIEnv, _class: jni::objects::JClass, bytes: jni::objects::JByteArray,
+) -> jni::sys::jintArray {
+    let values = jni_guard(Vec::new(), || {
+        let bytes = env.convert_byte_array(&bytes)?;
+        Ok(smd_portable::gif_frames(&bytes).map_or(Vec::new(), |(w, h, n)| vec![w as i32, h as i32, n as i32]))
+    });
+    env.new_int_array(values.len() as i32)
+        .and_then(|array| env.set_int_array_region(&array, 0, &values).map(|_| array))
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// An agent document operation: `{"result": …}` or `{"error": "…"}`.
 #[cfg(target_os = "android")]
 #[no_mangle]
