@@ -315,12 +315,12 @@ export function htmlCspPlugin(): Plugin {
 export default defineConfig(({mode}) => ({
   base: "./",
   plugins: [woff2MathFontsPlugin(), react(), mermaidSandboxPlugin(), htmlCspPlugin()],
-  // These imports are reached only through the lazy writing worker. Discover
+  // These imports are reached only through lazy background workers. Discover
   // them before serving a page so first use cannot trigger an optimizer reload
   // and discard the native reader's in-memory workspace.
   optimizeDeps: {
     entries: ["index.html", "android-reader.html", "qt-reader.html"],
-    include: ["nspell", "retext-english", "retext-repeated-words", "retext-indefinite-article", "vfile", "pele/lazy", "dompurify"],
+    include: ["nspell", "retext-english", "retext-repeated-words", "retext-indefinite-article", "vfile", "pele/lazy", "dompurify", "unified", "remark-parse", "remark-gfm", "remark-math", "unist-util-visit"],
     exclude: ["mermaid"],
   },
   // The package's browser default allocates a DOM element at import time.
