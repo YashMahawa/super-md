@@ -8,8 +8,15 @@
 //!   (`cloudflared tunnel --url`, a new trycloudflare.com address each
 //!   time) or the person's own named tunnel (a stable hostname).
 //!
-//! Off by default and never started automatically. Both processes die with
-//! the app (PR_SET_PDEATHSIG) and are stopped when it quits.
+//! A quick tunnel is the one-button default: when cloudflared is missing,
+//! `super-md agent cloudflared --install` downloads Cloudflare's checksummed
+//! static binary into ~/.local/share/super-md/bin (no sudo); the CLI's
+//! `agent mcp --quick-tunnel` uses the same lookup and install.
+//!
+//! Off by default and never started automatically. Every child runs in its
+//! own process group, dies with the app (PR_SET_PDEATHSIG) and is stopped,
+//! group and all, when it quits. Quick-tunnel addresses change every run, so
+//! the last one is remembered only to say it has gone.
 use crate::i18n::tr;
 use gtk::glib;
 use std::cell::RefCell;
@@ -31,7 +38,8 @@ pub(crate) enum Mode {
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Status {
     Off,
-    Starting(String),
+    /// A step to show, and its progress (0–1) when it is measurable.
+    Starting(String, Option<f64>),
     /// `url` is the MCP endpoint, ending in /mcp.
     Online { url: String },
     Failed(String),
@@ -43,6 +51,8 @@ struct State {
     generation: u64,
     children: Vec<Child>,
     last_error: String,
+    /// The quick-tunnel address, until its first connection registers.
+    pending_url: Option<String>,
     listeners: Vec<Box<dyn Fn(&Status) -> bool>>,
 }
 
@@ -102,6 +112,36 @@ pub(crate) fn hostname() -> String {
 pub(crate) fn set_hostname(host: &str) {
     let host = host.trim().trim_start_matches("https://").trim_end_matches('/').to_ascii_lowercase();
     crate::fonts::update_settings(|file| file.set_string("Agent", "CloudHostname", &host));
+}
+
+/// Whether the access token is part of the link (`/s/TOKEN/mcp`), so
+/// URL-only connectors (claude.ai, ChatGPT) work. Requests always need the
+/// token; with this off it travels only in the Authorization header.
+pub(crate) fn token_in_link() -> bool {
+    settings().boolean("Agent", "CloudTokenInLink").unwrap_or(true)
+}
+
+pub(crate) fn set_token_in_link(on: bool) {
+    crate::fonts::update_settings(|file| file.set_boolean("Agent", "CloudTokenInLink", on));
+}
+
+/// The quick-tunnel address that was online when Super MD last quit (it
+/// stops working then); empty after a stop or a new link.
+pub(crate) fn expired_quick_url() -> Option<String> {
+    let url = settings().string("Agent", "CloudLastQuickUrl").map(|value| value.to_string()).unwrap_or_default();
+    (!url.is_empty() && status() == Status::Off).then_some(url)
+}
+
+fn remember_quick_url(url: &str) {
+    crate::fonts::update_settings(|file| file.set_string("Agent", "CloudLastQuickUrl", url));
+}
+
+/// The link to paste: the MCP URL, with the token inside when enabled.
+pub(crate) fn share_link(url: &str) -> String {
+    match (token_in_link(), token()) {
+        (true, Ok(token)) => crate::agent_clients::connector_url(url, &token),
+        _ => url.to_owned(),
+    }
 }
 
 /// A plain DNS hostname (what the MCP server's --public-host accepts).
@@ -183,12 +223,24 @@ pub(crate) fn set_tunnel_token(text: &str) -> std::io::Result<()> {
     write_secret(&tunnel_token_path()?, token)
 }
 
-/// The cloudflared to run: PATH, then ~/.local/bin.
+/// Where cloudflared may be, in the order desktop/cloudflared_setup.py
+/// searches: PATH (or SUPERMD_CLOUDFLARED_SEARCH_PATH, for tests),
+/// ~/.local/bin, then the folder Super MD installs it into.
+fn cloudflared_candidates() -> Vec<PathBuf> {
+    let search = std::env::var_os("SUPERMD_CLOUDFLARED_SEARCH_PATH").or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+    let mut found: Vec<PathBuf> =
+        std::env::split_paths(&search).filter(|dir| !dir.as_os_str().is_empty()).map(|dir| dir.join("cloudflared")).collect();
+    found.push(glib::home_dir().join(".local/bin/cloudflared"));
+    found.push(glib::user_data_dir().join("super-md/bin/cloudflared"));
+    found
+}
+
+/// The cloudflared to run, if one is installed.
 pub(crate) fn cloudflared() -> Option<PathBuf> {
-    glib::find_program_in_path("cloudflared").or_else(|| {
-        let local = glib::home_dir().join(".local/bin/cloudflared");
-        local.is_file().then_some(local)
-    })
+    use std::os::unix::fs::PermissionsExt;
+    cloudflared_candidates()
+        .into_iter()
+        .find(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0))
 }
 
 // ── Processes ──────────────────────────────────────────────────────────────
@@ -198,6 +250,13 @@ enum Source {
     Server,
     Tunnel,
 }
+
+/// Seconds between cloudflared's first registered connection and public
+/// DNS answering for a new trycloudflare.com name (measured under 1.5 s).
+/// Showing the link earlier invites a resolver to cache "no such host".
+const QUICK_DNS_DELAY: Duration = Duration::from_millis(2500);
+/// How long a quick tunnel may take to get an address and connect.
+const QUICK_TUNNEL_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// The public quick-tunnel address in a cloudflared log line.
 pub(crate) fn quick_tunnel_url(line: &str) -> Option<String> {
@@ -212,11 +271,14 @@ pub(crate) fn quick_tunnel_url(line: &str) -> Option<String> {
         .then(|| format!("https://{host}"))
 }
 
-fn spawn(mut command: Command) -> std::io::Result<Child> {
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    // SAFETY: prctl is async-signal-safe; the child dies with the app.
+fn spawn(mut command: Command, stdout: bool) -> std::io::Result<Child> {
+    command.stdin(Stdio::null()).stdout(if stdout { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::piped());
+    // SAFETY: setpgid and prctl are async-signal-safe. Its own process
+    // group lets stop() end helpers too (pip, the installer); the child
+    // dies with the app even if the app is killed.
     unsafe {
         command.pre_exec(|| {
+            libc::setpgid(0, 0);
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             Ok(())
         });
@@ -245,7 +307,7 @@ fn on_line(generation: u64, source: Source, line: &str) {
     }
     let lower = line.to_ascii_lowercase();
     if source == Source::Server && line.contains("setting up the MCP runtime") {
-        set_status(Status::Starting(tr("Setting up the MCP runtime (first time only)…").to_owned()));
+        set_status(Status::Starting(tr("Setting up the MCP runtime (first time only)…").to_owned(), None));
     }
     if lower.contains("error") || lower.contains(" err ") || line.starts_with("Super MD MCP server:") || line.starts_with("super-md:") {
         let clean = line.split_once(" ERR ").map_or(line, |(_, rest)| rest).trim();
@@ -257,7 +319,21 @@ fn on_line(generation: u64, source: Source, line: &str) {
     match mode() {
         Mode::Quick => {
             if let Some(url) = quick_tunnel_url(line) {
-                set_status(Status::Online { url: format!("{url}/mcp") });
+                STATE.with(|state| {
+                    state.borrow_mut().pending_url.get_or_insert(url);
+                });
+                set_status(Status::Starting(tr("Connecting to Cloudflare…").to_owned(), Some(0.8)));
+            }
+            let pending = STATE.with(|state| state.borrow().pending_url.clone());
+            if let (Some(url), true) = (pending, line.contains("Registered tunnel connection")) {
+                STATE.with(|state| state.borrow_mut().pending_url = None);
+                set_status(Status::Starting(tr("Publishing the link…").to_owned(), Some(0.92)));
+                glib::timeout_add_local_once(QUICK_DNS_DELAY, move || {
+                    if current(generation) {
+                        remember_quick_url(&url);
+                        set_status(Status::Online { url: format!("{url}/mcp") });
+                    }
+                });
             }
         }
         Mode::Named => {
@@ -278,7 +354,26 @@ fn on_exit(generation: u64, source: Source) {
         Source::Tunnel => tr("cloudflared stopped."),
     };
     stop_processes();
-    set_status(Status::Failed(if detail.is_empty() { message.to_owned() } else { format!("{message} {detail}") }));
+    set_status(Status::Failed(match (source, readable_tunnel_error(&detail)) {
+        (Source::Tunnel, Some(reason)) => reason.to_owned(),
+        _ if detail.is_empty() => message.to_owned(),
+        _ => format!("{message} {detail}"),
+    }));
+}
+
+/// A plain-language reason for common cloudflared failures.
+pub(crate) fn readable_tunnel_error(detail: &str) -> Option<&'static str> {
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("429") || lower.contains("too many requests") {
+        Some(tr("Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again."))
+    } else if ["no such host", "network is unreachable", "dial tcp", "i/o timeout", "connection refused", "failed to request quick tunnel"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        Some(tr("Could not reach Cloudflare. Check your internet connection and try again."))
+    } else {
+        None
+    }
 }
 
 fn stop_processes() {
@@ -288,9 +383,10 @@ fn stop_processes() {
         std::mem::take(&mut state.children)
     });
     for mut child in children {
-        // SIGTERM lets cloudflared unregister its connections promptly.
+        // SIGTERM lets cloudflared unregister its connections promptly; the
+        // group (the child's own, see spawn) includes anything it started.
         unsafe {
-            libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGTERM);
         }
         std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(5);
@@ -300,13 +396,21 @@ fn stop_processes() {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            let _ = child.kill();
+            unsafe {
+                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+            }
             let _ = child.wait();
         });
     }
 }
 
-/// Stop both processes.
+/// Stop and forget the link: the person ended it on purpose.
+pub(crate) fn stop_by_user() {
+    remember_quick_url("");
+    stop();
+}
+
+/// Stop both processes (also on quit, when the link is remembered as gone).
 pub(crate) fn stop() {
     stop_processes();
     if status() != Status::Off {
@@ -323,26 +427,92 @@ fn free_port() -> std::io::Result<u16> {
     Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
 }
 
-/// Start the MCP server, then the tunnel once the server listens.
+/// Make sure cloudflared exists (installing it if needed), start the MCP
+/// server, then the tunnel once the server listens. All waiting happens on
+/// worker threads; the GTK thread only receives status updates.
 pub(crate) fn start() {
     stop_processes();
     let generation = STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.last_error.clear();
+        state.pending_url = None;
         state.generation
     });
-    set_status(Status::Starting(tr("Starting the MCP server…").to_owned()));
+    set_status(Status::Starting(tr("Checking cloudflared…").to_owned(), Some(0.05)));
     let Some(launcher) = crate::agent_clients::launcher() else {
         return fail(tr("The super-md command was not found. Install Super MD with its command-line tools first.").to_owned());
     };
-    let Some(cloudflared) = cloudflared() else {
-        return fail(tr("cloudflared is not installed. See the guide for how to get it.").to_owned());
-    };
     let mode = mode();
-    let host = hostname();
-    if mode == Mode::Named && (!valid_hostname(&host) || !has_tunnel_token()) {
+    if mode == Mode::Named && (!valid_hostname(&hostname()) || !has_tunnel_token()) {
         return fail(tr("Enter the tunnel's public hostname and token first.").to_owned());
     }
+    match cloudflared() {
+        Some(cloudflared) => start_server(generation, launcher, cloudflared, mode),
+        None => install_cloudflared(generation, launcher, mode),
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.0}", bytes as f64 / 1_048_576.0)
+}
+
+/// Run `super-md agent cloudflared --install --progress`: it downloads the
+/// official binary into ~/.local/share/super-md/bin and verifies it.
+fn install_cloudflared(generation: u64, launcher: PathBuf, mode: Mode) {
+    set_status(Status::Starting(tr("Downloading cloudflared from Cloudflare…").to_owned(), Some(0.0)));
+    let mut command = Command::new(&launcher);
+    command.args(["agent", "cloudflared", "--install", "--progress"]);
+    let mut child = match spawn(command, true) {
+        Ok(child) => child,
+        Err(error) => return fail(trf!("Could not start the cloudflared installer: {error}", error = error)),
+    };
+    let (stderr, stdout) = (child.stderr.take(), child.stdout.take());
+    STATE.with(|state| state.borrow_mut().children.push(child));
+    if let Some(stderr) = stderr {
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let mut parts = line.split_whitespace();
+                let (Some("progress"), Some(done), Some(total)) = (parts.next(), parts.next(), parts.next()) else { continue };
+                let (Ok(done), Ok(total)) = (done.parse::<u64>(), total.parse::<u64>()) else { continue };
+                glib::MainContext::default().invoke(move || {
+                    if !current(generation) {
+                        return;
+                    }
+                    let text = if total > 0 {
+                        trf!("Downloading cloudflared: {done} of {total} MB", done = megabytes(done), total = megabytes(total))
+                    } else {
+                        trf!("Downloading cloudflared: {done} MB", done = megabytes(done))
+                    };
+                    set_status(Status::Starting(text, (total > 0).then(|| done as f64 / total as f64)));
+                });
+            }
+        });
+    }
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut stdout) = stdout {
+            let _ = stdout.read_to_string(&mut text);
+        }
+        glib::MainContext::default().invoke(move || {
+            if !current(generation) {
+                return;
+            }
+            let reply: serde_json::Value = serde_json::from_str(text.trim()).unwrap_or_default();
+            if reply["ok"] == true {
+                if let Some(path) = reply["path"].as_str() {
+                    return start_server(generation, launcher, PathBuf::from(path), mode);
+                }
+            }
+            fail(match reply["error"]["message"].as_str() {
+                Some(message) => trf!("Could not install cloudflared: {reason}", reason = message),
+                None => tr("Could not install cloudflared. Check your internet connection and try again.").to_owned(),
+            });
+        });
+    });
+}
+
+fn start_server(generation: u64, launcher: PathBuf, cloudflared: PathBuf, mode: Mode) {
+    set_status(Status::Starting(tr("Starting the MCP server…").to_owned(), Some(0.3)));
     // Agents reach the open tabs through Live Agent Access.
     if !crate::agent_bridge::is_running() {
         crate::fonts::update_settings(|file| file.set_boolean("Agent", "LiveAccess", true));
@@ -360,13 +530,17 @@ pub(crate) fn start() {
         Err(error) => return fail(error.to_string()),
     };
     let mut server = Command::new(&launcher);
-    server.args(["agent", "mcp", "--transport", "streamable-http", "--host", "127.0.0.1", "--path-token", "--tunnel"]);
+    server.args(["agent", "mcp", "--transport", "streamable-http", "--host", "127.0.0.1", "--tunnel"]);
+    // claude.ai and ChatGPT connectors take only a URL: the token rides in it.
+    if token_in_link() {
+        server.arg("--path-token");
+    }
     server.arg("--port").arg(port.to_string()).arg("--token-file").arg(&token_file);
     server.arg("--live-sessions-dir").arg(crate::agent_clients::sessions_dir());
     if mode == Mode::Named {
-        server.arg("--public-host").arg(&host);
+        server.arg("--public-host").arg(hostname());
     }
-    let mut child = match spawn(server) {
+    let mut child = match spawn(server, false) {
         Ok(child) => child,
         Err(error) => return fail(trf!("Could not start the MCP server: {error}", error = error)),
     };
@@ -382,7 +556,7 @@ pub(crate) fn start() {
             if Instant::now() > deadline {
                 break false;
             }
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(150));
         };
         glib::MainContext::default().invoke(move || {
             if !current(generation) {
@@ -397,7 +571,7 @@ pub(crate) fn start() {
 }
 
 fn start_tunnel(generation: u64, cloudflared: &std::path::Path, mode: Mode, port: u16) {
-    set_status(Status::Starting(tr("Opening the Cloudflare tunnel…").to_owned()));
+    set_status(Status::Starting(tr("Opening the Cloudflare tunnel…").to_owned(), Some(0.55)));
     let mut command = Command::new(cloudflared);
     // An existing ~/.cloudflared/config.yml must not redirect the tunnel.
     command.args(["tunnel", "--no-autoupdate", "--config", "/dev/null"]);
@@ -412,10 +586,18 @@ fn start_tunnel(generation: u64, cloudflared: &std::path::Path, mode: Mode, port
             command.arg("run").env("TUNNEL_TOKEN", token.trim());
         }
     }
-    match spawn(command) {
+    match spawn(command, false) {
         Ok(mut child) => {
             watch(&mut child, generation, Source::Tunnel);
             STATE.with(|state| state.borrow_mut().children.push(child));
+            if mode == Mode::Quick {
+                glib::timeout_add_local_once(QUICK_TUNNEL_TIMEOUT, move || {
+                    if current(generation) && matches!(status(), Status::Starting(..)) {
+                        let detail = STATE.with(|state| state.borrow().last_error.clone());
+                        fail(readable_tunnel_error(&detail).unwrap_or(tr("Cloudflare did not answer in time. Try again.")).to_owned());
+                    }
+                });
+            }
         }
         Err(error) => fail(trf!("Could not start cloudflared: {error}", error = error)),
     }
@@ -432,6 +614,14 @@ mod tests {
         assert_eq!(quick_tunnel_url("INF Requesting new quick Tunnel on https://api.trycloudflare.com..."), None);
         assert_eq!(quick_tunnel_url("see https://developers.cloudflare.com/cloudflare-one"), None);
         assert_eq!(quick_tunnel_url("https://evil.trycloudflare.com.example.org"), None);
+    }
+
+    #[test]
+    fn cloudflared_failures_read_plainly() {
+        let offline = "failed to request quick Tunnel: Post \"https://api.trycloudflare.com/tunnel\": dial tcp: lookup api.trycloudflare.com: no such host";
+        assert!(readable_tunnel_error(offline).is_some_and(|text| text.contains("internet")));
+        assert!(readable_tunnel_error("429 Too Many Requests").is_some_and(|text| text.contains("minutes")));
+        assert_eq!(readable_tunnel_error("some other problem"), None);
     }
 
     #[test]

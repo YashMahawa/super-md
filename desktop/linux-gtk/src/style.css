@@ -1213,6 +1213,15 @@ popover.hover-tip label { font-size: 14px; color: @smd_text; }
 .agent-guide-body label.agent-step-number { min-width: 26px; min-height: 26px; border-radius: 13px; background: @smd_accent; color: @smd_on_accent; font-weight: 700; font-size: 14px; }
 .agent-guide-body label.agent-command { font-family: "JetBrains Mono", monospace; font-size: 14px; padding: 6px 10px; border-radius: 9px; background: alpha(@smd_text, .07); color: @smd_text; }
 .agent-setup .settings-note.agent-intro { margin: 0 20px; }
+.supermd-window button.agent-primary { padding: 8px 22px; min-height: 40px; font-size: 16px; font-weight: 600; }
+.supermd-window button.agent-primary:not(.suggested-action) { background: alpha(@smd_text, .08); color: @smd_text; }
+.agent-setup progressbar.agent-progress { margin: 2px 14px 6px; }
+.agent-setup progressbar.agent-progress trough { min-height: 6px; border-radius: 3px; background: alpha(@smd_text, .10); }
+.agent-setup progressbar.agent-progress progress { min-height: 6px; border-radius: 3px; background: @smd_accent; }
+.agent-setup entry.agent-link { min-height: 48px; font-family: "JetBrains Mono", monospace; font-size: 15px; background: alpha(@smd_text, .07); }
+.agent-setup expander.agent-advanced > title { padding: 8px 20px; color: @smd_secondary; font-size: 16px; }
+.agent-setup expander.agent-advanced > title:hover { color: @smd_text; }
+.agent-setup .agent-advanced-body { margin-top: 8px; }
 
 /* Scrollbars inside dialogs, sheets, menus and popovers float as slim
    overlay indicators inset from the rounded edge: clear of the border on
