@@ -24,6 +24,8 @@ mod formula_texture;
 mod graphics;
 mod link_preview;
 mod links;
+mod memory;
+mod momentum;
 mod live;
 mod math_break;
 mod python_cell;
@@ -1747,20 +1749,36 @@ fn document_pane(view: &gtk::TextView) -> gtk::ScrolledWindow {
             scroll.set_value(scroll.lower());
         }
     });
-    let input = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    let input = gtk::EventControllerScroll::new(
+        gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::KINETIC,
+    );
     input.set_propagation_phase(gtk::PropagationPhase::Capture);
     let adjustment = pane.vadjustment();
     let target = view.downgrade();
+    // At a scroll speed other than 100% the pane moves itself, so GTK's
+    // kinetic glide never runs; ours continues from the lift-off speed.
+    let glide = momentum::Momentum::new();
+    let stopping = glide.clone();
     input.connect_scroll(move |controller, _, dy| {
+        stopping.stop();
         if let Some(reader) = target.upgrade().and_downcast::<decorations::ReaderView>() {
             reader.cancel_jump();
         }
-        let speed = fonts::ReadingFont::get().map_or(1.25, |font| font.touchpad_speed());
+        let speed = momentum::speed();
         if controller.unit() == gdk::ScrollUnit::Surface && speed != 1.0 {
-            adjustment.set_value(adjustment.value() + dy * speed);
+            momentum::nudge(&adjustment, dy * speed);
             glib::Propagation::Stop
         } else {
             glib::Propagation::Proceed
+        }
+    });
+    let adjustment = pane.vadjustment();
+    let surface = pane.downgrade();
+    input.connect_decelerate(move |_, _, velocity| {
+        let speed = momentum::speed();
+        if let Some(pane) = surface.upgrade().filter(|_| speed != 1.0) {
+            let adjustment = adjustment.clone();
+            glide.start(&pane, velocity * speed, move |delta| momentum::nudge(&adjustment, delta));
         }
     });
     view.add_controller(input);
@@ -2468,6 +2486,7 @@ fn application_id() -> &'static str {
 }
 
 fn main() -> glib::ExitCode {
+    memory::tune_allocator();
     let app = gtk::Application::builder()
         .application_id(application_id())
         .flags(gio::ApplicationFlags::HANDLES_OPEN)

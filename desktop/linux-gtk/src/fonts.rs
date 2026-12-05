@@ -219,7 +219,7 @@ impl ReadingFont {
             size: number("FontSize", 6.0..=38.0, DEFAULT_SIZE),
             width: number("WidthPercent", 50.0..=150.0, 90.0),
             line_height: number("LineHeight", 1.15..=2.2, DEFAULT_LEADING),
-            touchpad: number("TouchpadScrollSpeed", 50.0..=200.0, 125.0),
+            touchpad: crate::momentum::snap_percent(number("TouchpadScrollSpeed", crate::momentum::MIN_PERCENT..=crate::momentum::MAX_PERCENT, 125.0)),
             center_lock: file.boolean("Reading", "CenterLock").unwrap_or(true),
             latex_autofix: file.boolean("Reading", "LatexAutofix").unwrap_or(true),
         };
@@ -392,9 +392,9 @@ impl ReadingFont {
         self.setting_slider(
             &layout,
             n_("Touchpad scroll speed"),
-            (50.0, 200.0, 5.0),
+            (crate::momentum::MIN_PERCENT, crate::momentum::MAX_PERCENT, 5.0),
             current.touchpad,
-            |font, value| font.touchpad = value,
+            |font, value| font.touchpad = crate::momentum::snap_percent(value),
             false,
         );
         reading.append(&layout);
@@ -527,9 +527,12 @@ impl ReadingFont {
         let show = move |value: f64| format!("{name}: {value:.digits$}{suffix}");
         caption.set_text(&show(initial));
         let target = caption.downgrade();
+        let snapping = label == "Touchpad scroll speed";
         scale.connect_value_changed(move |scale| {
+            // Scroll speed moves in 5% steps up to 150%, 25% above.
+            let value = if snapping { crate::momentum::snap_percent(scale.value()) } else { scale.value() };
             if let Some(caption) = target.upgrade() {
-                caption.set_text(&show(scale.value()));
+                caption.set_text(&show(value));
             }
         });
         scale.set_hexpand(true);

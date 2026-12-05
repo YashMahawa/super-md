@@ -50,7 +50,7 @@ pub(super) fn run() {
             ("size", "FontSize", 6.0, 38.0),
             ("widthPercent", "WidthPercent", 50.0, 150.0),
             ("lineHeight", "LineHeight", 1.15, 2.2),
-            ("touchpadScrollSpeed", "TouchpadScrollSpeed", 50.0, 200.0),
+            ("touchpadScrollSpeed", "TouchpadScrollSpeed", 50.0, 500.0),
             ("normalZoom", "Zoom", 40.0, 300.0),
         ] {
             if let Some(value) = qt[from].as_f64().filter(|value| (low..=high).contains(value)) {

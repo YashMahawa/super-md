@@ -567,10 +567,19 @@ impl Surface {
         self.add_controller(motion);
 
         // Scroll distances are screen pixels, as in Qt, whatever the zoom.
-        let input = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+        let input = gtk::EventControllerScroll::new(
+            gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::KINETIC,
+        );
         input.set_propagation_phase(gtk::PropagationPhase::Capture);
         let target = self.downgrade();
+        // Touchpad scrolling here is ours, so is the glide after lift-off.
+        let glide = crate::momentum::Momentum::new();
+        let stopping = glide.clone();
+        let gliding = Rc::new(Cell::new(false));
+        let claimed = gliding.clone();
         input.connect_scroll(move |input, dx, dy| {
+            stopping.stop();
+            claimed.set(false);
             let Some(surface) = target.upgrade() else {
                 return glib::Propagation::Proceed;
             };
@@ -604,7 +613,21 @@ impl Surface {
                 (dx * speed, dy * speed)
             };
             surface.scroll_by(if space > 0.0 { dx } else { 0.0 }, dy);
+            claimed.set(input.unit() == gdk::ScrollUnit::Surface);
             glib::Propagation::Stop
+        });
+        let target = self.downgrade();
+        input.connect_decelerate(move |_, _, velocity| {
+            let Some(surface) = target.upgrade().filter(|_| gliding.get()) else { return };
+            let speed = crate::momentum::speed();
+            let weak = surface.downgrade();
+            glide.start(&surface, velocity * speed, move |delta| {
+                let Some(surface) = weak.upgrade() else { return false };
+                let Some(scroll) = surface.imp().scroll.upgrade() else { return false };
+                let before = scroll.value();
+                surface.scroll_by(0.0, delta);
+                (scroll.value() - before).abs() > 0.01
+            });
         });
         self.add_controller(input);
 

@@ -99,19 +99,23 @@ pub(super) fn open(
     file: &gio::File,
     location: Option<workspace::Location>,
 ) -> Option<Rc<Window>> {
+    if let Some(host) = active_host(app) {
+        return host.add(file, location).then_some(host);
+    }
+    open_new(app, file, location)
+}
+
+/// The note window that is the app's active window.
+fn active_host(app: &gtk::Application) -> Option<Rc<Window>> {
     let window = app.active_window();
-    let host = WINDOWS.with(|registry| {
+    WINDOWS.with(|registry| {
         let mut known = registry.borrow_mut();
         known.retain(|candidate| candidate.strong_count() != 0);
         known
             .iter()
             .filter_map(Weak::upgrade)
             .find(|host| window.as_ref() == Some(host.window.upcast_ref()))
-    });
-    if let Some(host) = host {
-        return host.add(file, location).then_some(host);
-    }
-    open_new(app, file, location)
+    })
 }
 
 /// Every open note, for saving reading positions.
@@ -981,8 +985,17 @@ impl Window {
                 closed.drain(..excess);
             });
         }
-        if self.take_tab(id).is_some() && self.tabs.borrow().is_empty() {
-            self.window.close();
+        let probes = crate::memory::debugging().then(|| {
+            self.tabs.borrow().iter().find(|tab| tab.id == id).map(|tab| closed_probes(tab))
+        }).flatten();
+        if self.take_tab(id).is_some() {
+            if let Some((name, parts)) = probes {
+                crate::memory::watch_closed(name, parts);
+            }
+            crate::memory::trim_soon();
+            if self.tabs.borrow().is_empty() {
+                self.window.close();
+            }
         }
     }
 
@@ -1009,6 +1022,36 @@ impl Window {
         }
         Some(tab)
     }
+}
+
+/// Liveness probes for the parts of a closing tab (`SUPERMD_DEBUG_MEMORY`).
+fn closed_probes(tab: &Tab) -> (String, Vec<(&'static str, Box<dyn Fn() -> bool>)>) {
+    use crate::memory::probe;
+    let document = &tab.document;
+    let weak = Rc::downgrade(document);
+    let mut parts: Vec<(&'static str, Box<dyn Fn() -> bool>)> = vec![
+        ("document", Box::new(move || weak.upgrade().is_some())),
+        ("reader", probe(&document.preview)),
+        ("editor", probe(&document.editor)),
+        ("source buffer", probe(&document.source)),
+        ("reader buffer", probe(&document.preview.buffer())),
+        ("page", probe(&tab.page)),
+        ("header", probe(&tab.header)),
+        ("actions", probe(&tab.actions)),
+    ];
+    if let Some(graphics) = document.graphics.borrow().as_ref() {
+        let weak = Rc::downgrade(graphics);
+        parts.push(("graphics", Box::new(move || weak.upgrade().is_some())));
+    }
+    if let Some(projection) = document.projection.get() {
+        let weak = Rc::downgrade(projection);
+        parts.push(("projection", Box::new(move || weak.upgrade().is_some())));
+    }
+    let live = Rc::downgrade(&document.live);
+    parts.push(("live editor", Box::new(move || live.upgrade().is_some())));
+    let outline = Rc::downgrade(&document.outline);
+    parts.push(("outline", Box::new(move || outline.upgrade().is_some())));
+    (tab.title.clone(), parts)
 }
 
 /// Scrolls the tab strip just enough to show the selected tab.
