@@ -1,0 +1,11 @@
+Origin: Super MD
+Label: Super MD
+Suite: stable
+Codename: stable
+Architectures: amd64
+Components: main
+Description: Markdown and portable .smd study-notes editor
+Date: Sat, 05 Dec 2026 06:30:41 GMT
+SHA256:
+ a61bd9fd6ec86772cfa4c8473dd29ecb20545601b4ab56064ebbf9f58b06448f        961 main/binary-amd64/Packages
+ b7313027e713a87d49f98021f9cd6403b24caadbe11aecf88e6a14e9b863bb51        633 main/binary-amd64/Packages.gz
