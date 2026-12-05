@@ -1,0 +1,31 @@
+pkgbase = super-md-bin
+	pkgdesc = @SUMMARY@
+	pkgver = @VERSION@
+	pkgrel = 1
+	url = @URL@
+	arch = x86_64
+	license = MIT
+	license = OFL-1.1
+	license = Apache-2.0
+	depends = gtk4>=4.14
+	depends = pango>=1.56
+	depends = glib2
+	depends = cairo
+	depends = gdk-pixbuf2
+	depends = graphene
+	depends = enchant
+	depends = gcc-libs
+	depends = glibc
+	depends = hicolor-icon-theme
+	depends = shared-mime-info
+	optdepends = python: AI agent tools and MCP server (Python 3.10+)
+	optdepends = curl: in-app update checks
+	optdepends = cloudflared: Cloud MCP over a Cloudflare tunnel
+	provides = super-md
+	conflicts = super-md
+	options = !strip
+	options = !debug
+	source = super-md-@VERSION@-x86_64.tar.gz::@SOURCE@
+	sha256sums = @SHA256@
+
+pkgname = super-md-bin
