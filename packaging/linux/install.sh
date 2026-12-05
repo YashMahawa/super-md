@@ -16,6 +16,8 @@
 #   --agents          set up every detected agent without asking
 #   --no-agents       do not touch any agent
 #   --yes             answer yes to every question (agents included)
+#   --version V       install this release's AppImage (e.g. 0.7.0-beta.1);
+#                     the default is the latest stable release
 #   --from DIR        use release files already in DIR (offline/testing)
 #   --uninstall       remove Super MD and what this installer added
 #   --purge           with --uninstall, also delete the MCP runtime and tokens
@@ -39,7 +41,7 @@ LIB="$HOME/.local/lib/super-md"
 STATE="$DATA/super-md/installer"
 APPIMAGE="$LIB/Super-MD.AppImage"
 
-method="" agents="ask" assume_yes=0 from="" action="install" purge=0
+method="" agents="ask" assume_yes=0 from="" action="install" purge=0 version=""
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*" >&2; }
 note() { printf '    %s\n' "$*" >&2; }
@@ -53,9 +55,10 @@ while [ $# -gt 0 ]; do
         --no-agents) agents="no" ;;
         --yes|-y) assume_yes=1 ;;
         --from) shift; from="${1:?--from needs a folder}" ;;
+        --version) shift; version="${1:?--version needs a version, e.g. 0.7.0-beta.1}"; version="${version#v}"; method="appimage" ;;
         --uninstall) action="uninstall" ;;
         --purge) purge=1 ;;
-        --help|-h) sed -n '2,24p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help|-h) sed -n '2,26p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1 (see --help)" ;;
     esac
     shift
@@ -148,9 +151,14 @@ install_appimage() {
     [ "$(uname -m)" = x86_64 ] || die "Super MD for Linux is built for x86_64 only"
     have curl || [ -n "$from" ] || die "curl is required"
     workdir
-    base="$RELEASES/latest/download"
-    say "Downloading Super MD"
-    fetch "$base/SHA256SUMS-linux" "$tmp/SHA256SUMS-linux"
+    case "$version" in
+        "") base="$RELEASES/latest/download" ;;
+        *[!0-9A-Za-z.-]*) die "not a version: $version" ;;
+        *) base="$RELEASES/download/v$version" ;;
+    esac
+    say "Downloading Super MD${version:+ $version}"
+    fetch "$base/SHA256SUMS-linux" "$tmp/SHA256SUMS-linux" ||
+        die "no Linux build found at $base (for a pre-release, pass --version, e.g. --version 0.7.0-beta.1)"
     fetch "$base/SHA256SUMS-linux.sig" "$tmp/SHA256SUMS-linux.sig"
     verify_signature "$tmp/SHA256SUMS-linux" "$tmp/SHA256SUMS-linux.sig"
     name=$(sed -n 's/^[0-9a-f]\{64\}  \(Super-MD-[0-9][0-9A-Za-z.+~-]*-x86_64\.AppImage\)$/\1/p' "$tmp/SHA256SUMS-linux" | head -n1)

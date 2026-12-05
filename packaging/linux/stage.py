@@ -43,6 +43,44 @@ def version() -> str:
     return re.search(r'^version = "([^"]+)"', text, re.M).group(1)
 
 
+# Cargo's "0.7.0-beta.1" (SemVer) sorts before "0.7.0"; each package manager
+# needs its own spelling for that. The AppImage, tarball, release tag and
+# file names keep the Cargo form.
+_SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?")
+
+
+def split_version(ver: str) -> tuple[str, str]:
+    """("0.7.0", "beta.1") for "0.7.0-beta.1"; ("0.7.0", "") for a release."""
+    match = _SEMVER.fullmatch(ver)
+    if not match:
+        raise ValueError(f"not a MAJOR.MINOR.PATCH[-PRE] version: {ver!r}")
+    return ".".join(match.group(1, 2, 3)), match.group(4) or ""
+
+
+def deb_version(ver: str) -> str:
+    """dpkg and rpm: "~" sorts before everything, so 0.7.0~beta.1 < 0.7.0."""
+    base, pre = split_version(ver)
+    return f"{base}~{pre}" if pre else base
+
+
+rpm_version = deb_version
+
+
+def arch_version(ver: str) -> str:
+    """pacman's vercmp ignores "~" (0.7.0~beta.1 > 0.7.0) and pkgver may not
+    contain "-", but a letter right after the number sorts it first:
+    0.7.0beta.1 < 0.7.0rc.1 < 0.7.0."""
+    base, pre = split_version(ver)
+    return base + pre
+
+
+def version_key(ver: str) -> tuple:
+    """SemVer precedence: 0.6.34 < 0.7.0-beta.1 < 0.7.0-beta.10 < 0.7.0-rc.1 < 0.7.0."""
+    base, pre = split_version(ver)
+    identifiers = tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in pre.split(".")) if pre else ()
+    return (*map(int, base.split(".")), 0 if pre else 1, identifiers)
+
+
 def agent_modules() -> list[Path]:
     """Python files the agent CLI and MCP server can import (relative to desktop/)."""
     desktop = ROOT / "desktop"

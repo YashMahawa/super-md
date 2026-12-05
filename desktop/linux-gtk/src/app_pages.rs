@@ -219,14 +219,59 @@ pub(super) fn storage_page() -> gtk::Widget {
     section.upcast()
 }
 
-/// "v0.6.35" or "0.6.35" as numbers.
-fn version(text: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = text.trim().trim_start_matches('v').split('.').map(|part| part.parse::<u32>().ok());
-    let version = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(version)
+/// A pre-release identifier ("beta", "1"); numbers sort before words (SemVer).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Pre {
+    Number(u64),
+    Word(String),
+}
+
+/// "v0.6.35", "0.6.35" or "0.7.0-beta.1", ordered by SemVer precedence:
+/// 0.6.35 < 0.7.0-beta.1 < 0.7.0-beta.2 < 0.7.0-rc.1 < 0.7.0.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    numbers: (u32, u32, u32),
+    /// True for a release: it sorts after every pre-release of the same numbers.
+    release: bool,
+    pre: Vec<Pre>,
+}
+
+fn version(text: &str) -> Option<Version> {
+    let text = text.trim().trim_start_matches('v');
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
+    let mut parts = core.split('.').map(|part| part.parse::<u32>().ok());
+    let numbers = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() {
+        return None;
+    }
+    let pre = match pre {
+        None => Vec::new(),
+        Some(pre) => pre
+            .split('.')
+            .map(|part| {
+                if part.is_empty() || !part.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    None
+                } else if part.chars().all(|c| c.is_ascii_digit()) {
+                    part.parse().ok().map(Pre::Number)
+                } else {
+                    Some(Pre::Word(part.to_owned()))
+                }
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    Some(Version { numbers, release: pre.is_empty(), pre })
 }
 
 /// The newest release's version when it is newer than this build.
+///
+/// Only stable releases are offered: GitHub's "latest release" never names a
+/// pre-release, and one marked `prerelease` is ignored here too, so stable
+/// users never get a beta. A beta build is offered the stable release of the
+/// same or a later version (0.7.0 replaces 0.7.0-beta.1); newer betas are
+/// installed from the release page.
 fn newer(release: &serde_json::Value, current: &str) -> Result<Option<String>, String> {
     if release.get("draft").and_then(|v| v.as_bool()) == Some(true)
         || release.get("prerelease").and_then(|v| v.as_bool()) == Some(true)
@@ -429,8 +474,21 @@ mod tests {
 
     #[test]
     fn compares_release_versions() {
-        assert_eq!(version("v1.2.3"), Some((1, 2, 3)));
+        assert_eq!(version("v1.2.3").map(|v| v.numbers), Some((1, 2, 3)));
         assert_eq!(version("1.2"), None);
+        assert_eq!(version("1.2.3-"), None);
+        assert_eq!(version("1.2.3-beta..1"), None);
+        let order = ["0.6.34", "0.7.0-alpha", "0.7.0-beta.1", "0.7.0-beta.2", "0.7.0-beta.10", "0.7.0-rc.1", "0.7.0", "0.7.1-beta.1", "0.7.1"];
+        for pair in order.windows(2) {
+            assert!(version(pair[0]).unwrap() < version(pair[1]).unwrap(), "{} < {}", pair[0], pair[1]);
+        }
+        let stable = serde_json::json!({ "tag_name": "v0.7.0", "draft": false, "prerelease": false });
+        assert_eq!(newer(&stable, "0.7.0-beta.1"), Ok(Some("0.7.0".to_owned())));
+        let old_stable = serde_json::json!({ "tag_name": "v0.6.34", "draft": false, "prerelease": false });
+        assert_eq!(newer(&old_stable, "0.7.0-beta.1"), Ok(None));
+        let beta = serde_json::json!({ "tag_name": "v0.7.0-beta.2", "draft": false, "prerelease": true });
+        assert_eq!(newer(&beta, "0.6.34"), Ok(None));
+        assert_eq!(newer(&beta, "0.7.0-beta.1"), Ok(None));
         let release = serde_json::json!({ "tag_name": "v0.6.40", "draft": false, "prerelease": false });
         assert_eq!(newer(&release, "0.6.34"), Ok(Some("0.6.40".to_owned())));
         assert_eq!(newer(&release, "0.6.40"), Ok(None));

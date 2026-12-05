@@ -2,6 +2,8 @@
 # Repackages the release tarball (the same binaries as every other format).
 %global debug_package %{nil}
 %global __brp_strip %{nil}
+# The tarball and release tag use the upstream (SemVer) version.
+%global upstream_version @UPSTREAM_VERSION@
 
 Name:           super-md
 Version:        @VERSION@
@@ -26,7 +28,7 @@ BuildRequires:  libappstream-glib
 @DESCRIPTION@
 
 %prep
-%setup -q -n super-md-%{version}
+%setup -q -n super-md-%{upstream_version}
 
 %build
 

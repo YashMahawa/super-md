@@ -18,6 +18,32 @@ updater who installs updates.
 The GTK app needs GTK ≥ 4.14 and Pango ≥ 1.56 (Debian 13, Ubuntu 25.04,
 Fedora 41, Arch or newer). The AppImage uses the system's GTK.
 
+## Versions and pre-releases
+
+The version comes from `desktop/linux-gtk/Cargo.toml` (SemVer, e.g.
+`0.7.0-beta.1`). Each format spells a pre-release so that it sorts before
+its release (`stage.py`, checked by `test_packaging.py`):
+
+| Where | `0.7.0-beta.1` becomes | Why |
+| --- | --- | --- |
+| tag, AppImage, tarball, file names | `0.7.0-beta.1` | SemVer; `~` is unsafe in GitHub asset names |
+| `.deb` control `Version` | `0.7.0~beta.1` | dpkg sorts `~` first |
+| RPM `Version` | `0.7.0~beta.1` (Release `1`) | rpm ≥ 4.10 sorts `~` first |
+| AUR `pkgver` | `0.7.0beta.1` (`_upver` keeps the tarball name) | pacman ignores `~` and forbids `-`; a letter after the number sorts first |
+
+The in-app updater (`app_pages.rs`) compares by SemVer precedence and asks
+GitHub for the *latest* release, which is never a pre-release; releases
+marked `prerelease` are ignored as well. So stable users are never offered
+a beta, and a beta build is offered the next stable release (0.7.0 replaces
+0.7.0-beta.1) but not newer betas: install those from the release page or
+with `install.sh --version`.
+
+Publish a beta as a GitHub pre-release so the previous stable stays
+"Latest". The one-line installer's AppImage path follows "Latest"; pass
+`--version 0.7.0-beta.1` to install a pre-release. The apt repository has a
+single `stable` suite, so publishing a beta with `publish=true` puts it in
+apt as well.
+
 ## Build locally
 
 ```sh

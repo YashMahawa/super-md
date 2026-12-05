@@ -33,10 +33,13 @@ class Templates(unittest.TestCase):
         package.build_flatpak(self.args())
         version = stage.version()
         spec = (self.folder / "super-md.spec").read_text()
-        self.assertIn(f"Version:        {version}", spec)
+        self.assertIn(f"Version:        {stage.rpm_version(version)}", spec)
+        self.assertIn(f"%global upstream_version {version}", spec)
         self.assertIn(f"/v{version}/super-md-{version}-x86_64.tar.gz", spec)
         pkgbuild = (self.folder / "aur/PKGBUILD").read_text()
-        self.assertIn(f"pkgver={version}", pkgbuild)
+        self.assertIn(f"pkgver={stage.arch_version(version)}", pkgbuild)
+        self.assertNotIn("-", stage.arch_version(version), "pkgver may not contain a hyphen")
+        self.assertIn(f"_upver={version}", pkgbuild)
         self.assertIn("ab" * 32, (self.folder / "aur/.SRCINFO").read_text())
         self.assertIn("sha256: " + "ab" * 32, (self.folder / "dev.supermd.SuperMD.yml").read_text())
 
@@ -112,6 +115,50 @@ class AptVersions(unittest.TestCase):
         names = ["super-md_0.6.9_amd64.deb", "super-md_0.6.34_amd64.deb", "super-md_0.7.0_amd64.deb"]
         self.assertEqual(sorted(names, key=package.version_key)[-1], "super-md_0.7.0_amd64.deb")
         self.assertEqual(sorted(names, key=package.version_key)[0], "super-md_0.6.9_amd64.deb")
+
+    def test_pool_orders_betas_before_their_release(self):
+        order = ["0.6.34", "0.7.0-beta.1", "0.7.0-beta.2", "0.7.0-beta.10", "0.7.0-rc.1", "0.7.0", "0.7.1"]
+        names = [f"super-md_{v}_amd64.deb" for v in order]
+        self.assertEqual(sorted(reversed(names), key=package.version_key), names)
+
+
+class PackageVersions(unittest.TestCase):
+    CASES = [("0.6.34", "0.7.0-beta.1"), ("0.7.0-beta.1", "0.7.0-beta.2"), ("0.7.0-beta.9", "0.7.0-beta.10"),
+             ("0.7.0-beta.2", "0.7.0-rc.1"), ("0.7.0-rc.1", "0.7.0"), ("0.7.0", "0.7.1-beta.1")]
+
+    def test_spellings(self):
+        self.assertEqual(stage.deb_version("0.7.0-beta.1"), "0.7.0~beta.1")
+        self.assertEqual(stage.rpm_version("0.7.0-beta.1"), "0.7.0~beta.1")
+        self.assertEqual(stage.arch_version("0.7.0-beta.1"), "0.7.0beta.1")
+        for convert in (stage.deb_version, stage.rpm_version, stage.arch_version):
+            self.assertEqual(convert("0.7.0"), "0.7.0")
+        with self.assertRaises(ValueError):
+            stage.split_version("0.7")
+
+    def test_semver_order(self):
+        for older, newer in self.CASES:
+            self.assertLess(stage.version_key(older), stage.version_key(newer), (older, newer))
+
+    @unittest.skipUnless(shutil.which("dpkg"), "needs dpkg")
+    def test_dpkg_order(self):
+        for older, newer in self.CASES:
+            subprocess.run(["dpkg", "--compare-versions", stage.deb_version(older), "lt", stage.deb_version(newer)],
+                           check=True)
+
+    @unittest.skipUnless(shutil.which("vercmp"), "needs pacman's vercmp")
+    def test_pacman_order(self):
+        for older, newer in self.CASES:
+            result = subprocess.run(["vercmp", stage.arch_version(older), stage.arch_version(newer)],
+                                    check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(result, "-1", (older, newer))
+
+    @unittest.skipUnless(shutil.which("rpm"), "needs rpm")
+    def test_rpm_order(self):
+        for older, newer in self.CASES:
+            older, newer = stage.rpm_version(older), stage.rpm_version(newer)
+            result = subprocess.run(["rpm", "--eval", f"%{{lua: print(rpm.vercmp('{older}', '{newer}'))}}"],
+                                    check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(result, "-1", (older, newer))
 
 
 if __name__ == "__main__":

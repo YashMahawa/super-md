@@ -25,7 +25,7 @@ pkgbase = super-md-bin
 	conflicts = super-md
 	options = !strip
 	options = !debug
-	source = super-md-@VERSION@-x86_64.tar.gz::@SOURCE@
+	source = super-md-@UPSTREAM_VERSION@-x86_64.tar.gz::@SOURCE@
 	sha256sums = @SHA256@
 
 pkgname = super-md-bin

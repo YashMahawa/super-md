@@ -1296,7 +1296,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "supermd-linux"
-version = "0.6.34"
+version = "0.7.0-beta.1"
 dependencies = [
  "base64",
  "ed25519-dalek",

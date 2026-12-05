@@ -110,7 +110,7 @@ def build_deb(args) -> Path:
         debian.mkdir()
         control = "\n".join([
             "Package: super-md",
-            f"Version: {ver}",
+            f"Version: {staging.deb_version(ver)}",
             "Architecture: amd64",
             f"Maintainer: {MAINTAINER}",
             f"Installed-Size: {tree_size_kib(root)}",
@@ -130,6 +130,8 @@ def build_deb(args) -> Path:
         for path in root.rglob("*"):
             if not path.is_symlink():
                 path.chmod(0o755 if path.is_dir() or os.access(path, os.X_OK) else 0o644)
+        # The file name keeps the Cargo form ("~" is not safe in GitHub asset
+        # names); the control Version above is what apt compares.
         out = args.out / f"super-md_{ver}_amd64.deb"
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", str(root), str(out)], check=True)
     return out
@@ -236,7 +238,7 @@ def build_rpm_spec(args) -> Path:
     import datetime
     when = datetime.datetime.fromtimestamp(int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or
                                            datetime.datetime.now().timestamp(), datetime.timezone.utc)
-    out.write_text(render("rpm/super-md.spec.in", VERSION=ver, URL=HOMEPAGE, DATE=when.strftime("%a %b %d %Y"),
+    out.write_text(render("rpm/super-md.spec.in", VERSION=staging.rpm_version(ver), UPSTREAM_VERSION=ver, URL=HOMEPAGE, DATE=when.strftime("%a %b %d %Y"),
                           SOURCE=release_url(ver, tarball_name(ver)), SUMMARY=SUMMARY,
                           DESCRIPTION="\n".join(wrap(DESCRIPTION))))
     return out
@@ -247,7 +249,7 @@ def build_pkgbuild(args) -> Path:
     sha = tarball_sha(args, ver)
     folder = args.out / "aur"
     folder.mkdir(exist_ok=True)
-    values = dict(VERSION=ver, URL=HOMEPAGE, SOURCE=release_url(ver, tarball_name(ver)),
+    values = dict(VERSION=staging.arch_version(ver), UPSTREAM_VERSION=ver, URL=HOMEPAGE, SOURCE=release_url(ver, tarball_name(ver)),
                   SHA256=sha, SUMMARY=SUMMARY, MAINTAINER=MAINTAINER)
     (folder / "PKGBUILD").write_text(render("aur/PKGBUILD.in", **values))
     (folder / ".SRCINFO").write_text(render("aur/SRCINFO.in", **values))
@@ -365,8 +367,12 @@ def build_apt_repo(args) -> Path:
 
 
 def version_key(name: str) -> tuple:
-    match = re.match(r"super-md_([^_]+)_", name)
-    return tuple(int(part) if part.isdigit() else part for part in re.split(r"[.\-~+]", match.group(1))) if match else ()
+    """Sort super-md_<cargo version>_amd64.deb by version, betas before their release."""
+    match = re.match(r"super-md_([^_]+)_amd64\.deb$", name)
+    try:
+        return (1, staging.version_key(match.group(1).replace("~", "-", 1))) if match else (0,)
+    except ValueError:
+        return (0,)
 
 
 def main(argv: list[str]) -> int:
