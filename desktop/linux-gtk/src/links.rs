@@ -64,6 +64,35 @@ pub(super) fn resolve_note(source: &Path, workspace: &Path, relative: &str) -> O
     None
 }
 
+/// Picture files the viewer shows (a GIF animates there).
+pub(super) fn is_picture_path(path: &Path) -> bool {
+    path.extension().is_some_and(|suffix| {
+        ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"]
+            .iter()
+            .any(|extension| suffix.eq_ignore_ascii_case(extension))
+    })
+}
+
+/// A link to an existing file that is not a note (a picture, a PDF),
+/// beside the linking note or below it.
+pub(super) fn resolve_file(source: &Path, relative: &str) -> Option<PathBuf> {
+    if crate::workspace::is_note_path(Path::new(relative)) {
+        return None;
+    }
+    let path = source.parent()?.join(relative).canonicalize().ok()?;
+    path.is_file().then_some(path)
+}
+
+/// Whether a link names a kind of file other than a note, so a missing
+/// one must not become a new `name.gif.md` note.
+fn names_other_file(name: &str) -> bool {
+    Path::new(name).extension().and_then(|suffix| suffix.to_str()).is_some_and(|suffix| {
+        let suffix = suffix.to_ascii_lowercase();
+        smd_portable::asset_mime(&suffix).is_some()
+            || ["pdf", "zip", "docx", "pptx", "xlsx", "csv", "mp4", "mp3", "html", "ipynb", "py"].contains(&suffix.as_str())
+    })
+}
+
 /// Every note in the workspace, for `[[` completion and name lookup.
 pub(super) fn note_index(root: &Path) -> Vec<PathBuf> {
     crate::quick_switcher::walk(root)
@@ -113,7 +142,7 @@ pub(super) fn new_note_path(source: &Path, relative: &str) -> Option<PathBuf> {
     }
     let file = if Path::new(name).extension().is_some_and(|suffix| suffix.eq_ignore_ascii_case("md")) {
         name.to_owned()
-    } else if crate::workspace::is_note_path(Path::new(name)) {
+    } else if crate::workspace::is_note_path(Path::new(name)) || names_other_file(name) {
         return None;
     } else {
         format!("{name}.md")
@@ -333,12 +362,20 @@ mod tests {
         assert_eq!(resolve_link(&source, &root, "Missing"), None);
         assert_eq!(new_note_path(&source, "Missing"), Some(root.join("course").join("Missing.md")));
         assert_eq!(new_note_path(&source, "sub/New.md"), Some(root.join("course").join("sub").join("New.md")));
-        for bad in ["", "../Up", "a//b", "x.smd", "what?"] {
+        // A link to a missing picture or document never becomes a note.
+        for bad in ["", "../Up", "a//b", "x.smd", "what?", "anim.gif", "Diagram.SVG", "paper.pdf"] {
             assert_eq!(new_note_path(&source, bad), None, "{bad}");
         }
         let created = root.join("course").join("Missing.md");
         create_note(&created).unwrap();
         assert_eq!(std::fs::read_to_string(&created).unwrap(), "# Missing\n\n");
         assert!(create_note(&created).is_err(), "never replaces a note");
+        // Existing non-note files resolve beside the note.
+        let gif = root.join("course").join("anim.gif");
+        std::fs::write(&gif, "GIF89a").unwrap();
+        assert_eq!(resolve_file(&source, "anim.gif"), Some(gif.clone()));
+        assert_eq!(resolve_file(&source, "Missing.md"), None);
+        assert_eq!(resolve_file(&source, "nothing.png"), None);
+        assert!(is_picture_path(&gif) && !is_picture_path(&created));
     }
 }

@@ -36,19 +36,37 @@ fn model() -> gio::ListStore {
     })
 }
 
-fn replace(uri: &str, pin: bool) {
+fn entries() -> Vec<Entry> {
     let model = model();
-    let objects: Vec<_> = (0..model.n_items())
+    (0..model.n_items())
         .filter_map(|i| model.item(i).and_downcast::<glib::BoxedAnyObject>())
-        .collect();
-    let mut notes: Vec<_> = objects
-        .iter()
         .map(|note| note.borrow::<Entry>().clone())
-        .collect();
+        .collect()
+}
+
+/// Save `notes` and show them.
+fn store(notes: Vec<Entry>) {
+    if let Err(error) = persist(&notes) {
+        eprintln!("Could not save recent notes: {error}");
+    }
+    let model = model();
+    let rows: Vec<_> = notes.into_iter().map(glib::BoxedAnyObject::new).collect();
+    model.splice(0, model.n_items(), &rows);
+}
+
+fn replace(uri: &str, pin: bool) {
+    if let Some(notes) = touched(entries(), uri, pin) {
+        store(notes);
+    }
+}
+
+/// `notes` after opening `uri` (moved to the front of the unpinned notes)
+/// or toggling its pin; `None` when nothing changes.
+fn touched(mut notes: Vec<Entry>, uri: &str, pin: bool) -> Option<Vec<Entry>> {
     let position = notes.iter().position(|(file, _)| file == uri);
     let pinned = notes.iter().take_while(|(_, pinned)| *pinned).count();
     if !pin && (position.is_some_and(|i| i <= pinned) || pinned == LIMIT) {
-        return;
+        return None;
     }
     let mut note = position.map_or_else(|| (uri.to_owned(), false), |i| notes.remove(i));
     if pin {
@@ -57,11 +75,29 @@ fn replace(uri: &str, pin: bool) {
     let first_unpinned = notes.partition_point(|(_, pinned)| *pinned);
     notes.insert(first_unpinned, note);
     notes.truncate(LIMIT);
-    if let Err(error) = persist(&notes) {
-        eprintln!("Could not save recent notes: {error}");
-    }
-    let rows: Vec<_> = notes.into_iter().map(glib::BoxedAnyObject::new).collect();
-    model.splice(0, model.n_items(), &rows);
+    Some(notes)
+}
+
+/// `notes` without `uri`.
+fn without(mut notes: Vec<Entry>, uri: &str) -> Vec<Entry> {
+    notes.retain(|(file, _)| file != uri);
+    notes
+}
+
+/// `notes` cleared, keeping the pinned ones.
+fn cleared(mut notes: Vec<Entry>) -> Vec<Entry> {
+    notes.retain(|(_, pinned)| *pinned);
+    notes
+}
+
+/// Forget one note.
+pub(super) fn forget(uri: &str) {
+    store(without(entries(), uri));
+}
+
+/// Forget every note that is not pinned.
+pub(super) fn clear() {
+    store(cleared(entries()));
 }
 
 fn persist(notes: &[Entry]) -> std::io::Result<()> {
@@ -124,8 +160,19 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
                 replace(&uri, true);
             }
         });
+        let remove = chrome::action_button("smd-close-symbolic", tr("Remove from recent"));
+        remove.add_css_class("recent-remove");
+        let target = item.downgrade();
+        remove.connect_clicked(move |_| {
+            if let Some(note) = target.upgrade().and_then(|item| entry(&item)) {
+                let uri = note.borrow::<Entry>().0.clone();
+                forget(&uri);
+            }
+        });
         row.append(&file);
         row.append(&pin);
+        row.append(&remove);
+        row_menu(&row, item);
         item.set_child(Some(&row));
     });
     factory.connect_bind(|_, item| {
@@ -150,7 +197,7 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
             glib::markup_escape_text(&folder)
         ));
         crate::glass::tip(&button, &file.parse_name());
-        let pin = row.last_child().and_downcast::<gtk::Button>().unwrap();
+        let pin = button.next_sibling().and_downcast::<gtk::Button>().unwrap();
         let action = if data.1 { tr("Unpin note") } else { tr("Pin note") };
         crate::glass::tip(&pin, action);
         pin.update_property(&[gtk::accessible::Property::Label(action)]);
@@ -178,7 +225,24 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
         .xalign(0.0)
         .build();
     title.add_css_class("recent-title");
-    panel.append(&title);
+    title.set_hexpand(true);
+    let clear_all = gtk::Button::with_label(tr("Clear"));
+    clear_all.add_css_class("recent-clear");
+    crate::glass::tip(&clear_all, tr("Clear recent notes (pinned notes stay)"));
+    clear_all.update_property(&[gtk::accessible::Property::Label(tr("Clear recent notes"))]);
+    clear_all.connect_clicked(|_| clear());
+    // Only unpinned notes clear; with none left the button rests.
+    clear_all.set_sensitive(entries().iter().any(|(_, pinned)| !pinned));
+    let button = clear_all.downgrade();
+    model.connect_items_changed(move |_, _, _, _| {
+        if let Some(button) = button.upgrade() {
+            button.set_sensitive(entries().iter().any(|(_, pinned)| !pinned));
+        }
+    });
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    header.append(&title);
+    header.append(&clear_all);
+    panel.append(&header);
     panel.append(&scroll);
     model
         .bind_property("n-items", &panel, "visible")
@@ -188,6 +252,101 @@ pub(super) fn panel(open: impl Fn(gio::File) + 'static) -> gtk::Box {
     panel
 }
 
+/// Right-click on a recent note: open, pin, remove, or clear the list.
+fn row_menu(row: &gtk::Box, item: &gtk::ListItem) {
+    let click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+    let target = item.downgrade();
+    click.connect_pressed(move |gesture, _, x, y| {
+        let (Some(row), Some(note)) = (gesture.widget(), target.upgrade().and_then(|item| entry(&item))) else {
+            return;
+        };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        let (uri, pinned) = note.borrow::<Entry>().clone();
+        let actions = gio::SimpleActionGroup::new();
+        let add = |name: &str, run: Box<dyn Fn()>| {
+            let action = gio::SimpleAction::new(name, None);
+            action.connect_activate(move |_, _| run());
+            actions.add_action(&action);
+        };
+        let file = row.first_child().and_downcast::<gtk::Button>();
+        add("open", Box::new(move || {
+            if let Some(file) = &file {
+                file.emit_clicked();
+            }
+        }));
+        let pin_uri = uri.clone();
+        add("pin", Box::new(move || replace(&pin_uri, true)));
+        add("remove", Box::new(move || forget(&uri)));
+        add("clear", Box::new(clear));
+        row.insert_action_group("recent", Some(&actions));
+        let menu = gio::Menu::new();
+        let first = gio::Menu::new();
+        first.append(Some(tr("Open note")), Some("recent.open"));
+        first.append(Some(if pinned { tr("Unpin note") } else { tr("Pin note") }), Some("recent.pin"));
+        menu.append_section(None, &first);
+        let manage = gio::Menu::new();
+        manage.append(Some(tr("Remove from recent")), Some("recent.remove"));
+        manage.append(Some(tr("Clear recent notes")), Some("recent.clear"));
+        menu.append_section(None, &manage);
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.add_css_class("note-context-menu");
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        popover.set_parent(&row);
+        crate::glass::frost(&popover, 19.0, "surface-low");
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
+    });
+    row.add_controller(click);
+}
+
 fn entry(item: &gtk::ListItem) -> Option<glib::BoxedAnyObject> {
     item.item().and_downcast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notes(list: &[(&str, bool)]) -> Vec<Entry> {
+        list.iter().map(|(uri, pinned)| (uri.to_string(), *pinned)).collect()
+    }
+
+    #[test]
+    fn opening_moves_a_note_to_the_front_of_the_unpinned_notes() {
+        let list = notes(&[("p", true), ("a", false), ("b", false)]);
+        assert_eq!(touched(list.clone(), "b", false).unwrap(), notes(&[("p", true), ("b", false), ("a", false)]));
+        assert_eq!(touched(list.clone(), "a", false), None);
+        assert_eq!(touched(list, "new", false).unwrap()[1].0, "new");
+    }
+
+    #[test]
+    fn pinning_toggles_and_keeps_pinned_notes_first() {
+        let list = notes(&[("p", true), ("a", false), ("b", false)]);
+        assert_eq!(touched(list.clone(), "b", true).unwrap(), notes(&[("p", true), ("b", true), ("a", false)]));
+        assert_eq!(touched(list, "p", true).unwrap(), notes(&[("p", false), ("a", false), ("b", false)]));
+    }
+
+    #[test]
+    fn the_list_holds_at_most_the_limit() {
+        let mut list = Vec::new();
+        for index in 0..LIMIT + 5 {
+            list = touched(list, &index.to_string(), false).unwrap();
+        }
+        assert_eq!(list.len(), LIMIT);
+        assert_eq!(list[0].0, (LIMIT + 4).to_string());
+    }
+
+    #[test]
+    fn removing_and_clearing_keep_the_rest() {
+        let list = notes(&[("p", true), ("a", false), ("b", false)]);
+        assert_eq!(without(list.clone(), "a"), notes(&[("p", true), ("b", false)]));
+        assert_eq!(without(list.clone(), "missing"), list);
+        assert_eq!(cleared(list), notes(&[("p", true)]));
+        assert!(cleared(Vec::new()).is_empty());
+    }
 }

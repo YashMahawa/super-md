@@ -279,25 +279,44 @@ text selection, label selection, .document-read text selection, .document-source
   padding: 10px 24px;
 }
 .full-viewer .modal-heading label { font-size: 16px; }
-.diagram-canvas { background: @smd_background; }
-/* Image/diagram viewer, as the Qt reader's `.image-viewer`. */
-.diagram-viewer { background: mix(@smd_surface, @smd_background, .04); }
-.viewer-bar {
-  padding: 16px 24px;
-  background: mix(@smd_background, @smd_surface, .55);
-  font-size: 16px;
+/* Immersive image/diagram viewer: an edge-to-edge canvas with floating
+   frosted controls (glass.rs LiveGlass) that fade when idle, as Android. */
+.diagram-canvas { background: mix(@smd_background, @smd_text, .045); }
+.diagram-viewer { background: transparent; }
+.viewer-float-row { margin: 16px 16px 0; opacity: 1; transition: opacity 220ms ease-out; }
+.viewer-float-row.idle { opacity: 0; }
+.viewer-float {
+  border: 1px solid alpha(@smd_text, .12);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .22);
+  color: @smd_text;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
 }
-.viewer-title { font-size: 16px; font-weight: 700; }
-.viewer-zoom { font-feature-settings: "tnum"; min-width: 44px; }
-.supermd-window .viewer-bar button.pill {
-  min-height: 44px;
-  padding: 0 18px;
-  border-radius: 24px;
-  background: @smd_surface_high;
+.viewer-float.idle { opacity: 0; }
+.viewer-title-pill { border-radius: 22px; padding: 0 18px; min-height: 44px; }
+.viewer-title { font-size: 15px; font-weight: 650; }
+.viewer-round { border-radius: 24px; }
+.viewer-controls-pill { border-radius: 26px; padding: 4px 6px; margin-bottom: 18px; }
+.viewer-controls { min-height: 44px; }
+.viewer-zoom { font-feature-settings: "tnum"; min-width: 56px; font-size: 14px; font-weight: 600; }
+label.viewer-zoom { margin: 0 2px; }
+.viewer-divider { margin: 10px 4px; min-width: 1px; background: alpha(@smd_text, .16); }
+.supermd-window button.viewer-button {
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 14px;
+  border-radius: 20px;
+  background: transparent;
   color: @smd_text;
   font-weight: 600;
+  font-size: 14px;
+  box-shadow: none;
 }
-.supermd-window .viewer-bar button.pill:hover { background: mix(@smd_surface_high, @smd_text, .09); }
+.supermd-window button.viewer-button image { -gtk-icon-size: 20px; }
+.supermd-window button.image-button.viewer-button { padding: 0; }
+.supermd-window button.viewer-button:hover { background: alpha(@smd_text, .09); }
+.supermd-window button.viewer-button:active { background: alpha(@smd_accent, .24); }
+.supermd-window button.viewer-close { min-width: 46px; min-height: 46px; border-radius: 23px; }
 expressive-slider { min-height: 44px; }
 .expressive-slider-value { color: @smd_secondary; font-weight: 600; font-feature-settings: "tnum"; }
 .content-zoom-slider { margin: 0 4px; }
@@ -1194,3 +1213,31 @@ popover.hover-tip label { font-size: 14px; color: @smd_text; }
 .agent-guide-body label.agent-step-number { min-width: 26px; min-height: 26px; border-radius: 13px; background: @smd_accent; color: @smd_on_accent; font-weight: 700; font-size: 14px; }
 .agent-guide-body label.agent-command { font-family: "JetBrains Mono", monospace; font-size: 14px; padding: 6px 10px; border-radius: 9px; background: alpha(@smd_text, .07); color: @smd_text; }
 .agent-setup .settings-note.agent-intro { margin: 0 20px; }
+
+/* Scrollbars inside dialogs, sheets, menus and popovers float as slim
+   overlay indicators inset from the rounded edge: clear of the border on
+   the right and of the corner curve top and bottom, so the thumb never
+   runs into the frame. Content keeps its own padding beside them. */
+.modal-panel scrolledwindow > scrollbar.vertical { margin: 22px 7px 22px 0; }
+.modal-panel scrolledwindow > scrollbar.horizontal { margin: 0 22px 7px 22px; }
+popover scrolledwindow > scrollbar.vertical { margin: 14px 3px 14px 0; }
+popover scrolledwindow > scrollbar.horizontal { margin: 0 14px 3px 14px; }
+.modal-panel scrolledwindow > scrollbar trough,
+popover scrolledwindow > scrollbar trough { margin: 0; }
+.modal-panel scrolledwindow > scrollbar:not(.document-scrollbar) slider,
+popover scrolledwindow > scrollbar slider { background-color: alpha(@smd_text, .32); }
+.modal-panel scrolledwindow > scrollbar:not(.document-scrollbar):hover slider,
+popover scrolledwindow > scrollbar:hover slider { background-color: alpha(@smd_accent, .82); }
+
+/* Recent notes: remove (×) appears with the pin on hover; Clear sits
+   quietly beside the heading. */
+.recent-remove { opacity: 0; }
+.recent-row:hover .recent-remove, .recent-remove:focus-visible { opacity: 1; }
+.supermd-window .recent-row button.recent-pin,
+.supermd-window .recent-row button.recent-remove { min-width: 32px; min-height: 32px; padding: 0; border-radius: 10px; }
+.supermd-window button.recent-clear {
+  min-height: 28px; padding: 0 10px; border-radius: 10px;
+  background: transparent; color: alpha(@smd_text, .72); font-size: 14px; font-weight: 600;
+}
+.supermd-window button.recent-clear:hover { background: @smd_surface_high; color: @smd_text; }
+.supermd-window button.recent-clear:disabled { opacity: 0; }

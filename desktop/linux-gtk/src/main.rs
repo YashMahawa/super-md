@@ -26,6 +26,7 @@ mod link_preview;
 mod links;
 mod memory;
 mod momentum;
+mod note_folders;
 mod live;
 mod math_break;
 mod python_cell;
@@ -1534,6 +1535,25 @@ glib::ControlFlow::Break
                 let Some(source) = self.file.path() else {
                     return;
                 };
+                // A linked picture opens in the viewer (a GIF animates); other
+                // files open in their own app.
+                if let Some(path) = links::resolve_file(&source, &relative) {
+                    if links::is_picture_path(&path) {
+                        crate::diagram_viewer::open_picture(&host.root, path);
+                    } else {
+                        let target = Rc::downgrade(self);
+                        gtk::FileLauncher::new(Some(&gio::File::for_path(path))).launch(
+                            Some(&host.window),
+                            gio::Cancellable::NONE,
+                            move |result| {
+                                if let (Err(error), Some(document)) = (result, target.upgrade()) {
+                                    document.notify(&trf!("Could not open link. {error}", error = error));
+                                }
+                            },
+                        );
+                    }
+                    return;
+                }
                 let Some(root) = self
                     .workspace_location
                     .borrow()

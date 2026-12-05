@@ -56,26 +56,31 @@ pub(super) fn sidebar(
         .primary_icon_name("smd-folder-search-symbolic")
         .build();
     filter_entry.update_property(&[gtk::accessible::Property::Label(tr("Filter this folder"))]);
-    let directory = gtk::DirectoryList::new(
-        Some("standard::name,standard::display-name,standard::type"),
-        gio::File::NONE,
-    );
-    directory.set_monitored(true);
     let query = Rc::new(RefCell::new(String::new()));
+    // The folder's note-bearing subfolders, from a shared background walk.
+    let scan: Rc<RefCell<Option<Rc<crate::note_folders::NoteFolders>>>> = Rc::default();
     let term = query.clone();
+    let hidden = scan.clone();
     let filter = gtk::CustomFilter::new(move |item| {
         let Some(info) = item.downcast_ref::<gio::FileInfo>() else {
             return false;
         };
-        if !is_folder(info) && !is_note(info) {
+        if is_folder(info) {
+            let empty = hidden.borrow().as_ref().is_some_and(|scan| {
+                file_of(info).and_then(|file| file.path()).is_some_and(|path| scan.is_empty(&path))
+            });
+            if empty {
+                return false;
+            }
+        } else if !is_note(info) {
             return false;
         }
         let term = term.borrow();
         term.trim().is_empty() || crate::quick_switcher::match_name(&info.display_name(), &term).is_some()
     });
     let filter_change = filter.clone();
+    let filter_change_scan = filter.clone();
     let typed = query.clone();
-    let filtered = gtk::FilterListModel::new(Some(directory.clone()), Some(filter));
     let ranking = query.clone();
     let order = gtk::CustomSorter::new(move |a, b| {
         let Some(a) = a.downcast_ref::<gio::FileInfo>() else {
@@ -101,8 +106,41 @@ pub(super) fn sidebar(
             std::cmp::Ordering::Greater => gtk::Ordering::Larger,
         }
     });
-    let children = gtk::SortListModel::new(Some(filtered.clone()), Some(order.clone()));
-    let rows = gtk::SingleSelection::new(Some(children));
+    // One monitored listing per shown folder level; a change in any of
+    // them (after its first load) refreshes the note-bearing walk.
+    let level = {
+        let (filter, order, scan) = (filter.clone(), order.clone(), scan.clone());
+        Rc::new(move |folder: Option<&gio::File>| {
+            let directory = gtk::DirectoryList::new(
+                Some("standard::name,standard::display-name,standard::type"),
+                folder,
+            );
+            directory.set_monitored(true);
+            let scan = Rc::downgrade(&scan);
+            directory.connect_items_changed(move |directory, _, _, _| {
+                if !directory.is_loading() {
+                    if let Some(scan) = scan.upgrade().and_then(|scan| scan.borrow().clone()) {
+                        scan.changed();
+                    }
+                }
+            });
+            let filtered = gtk::FilterListModel::new(Some(directory), Some(filter.clone()));
+            gtk::SortListModel::new(Some(filtered), Some(order.clone()))
+        })
+    };
+    let top = level(None);
+    let directory = top.model().and_downcast::<gtk::FilterListModel>().and_then(|model| model.model()).and_downcast::<gtk::DirectoryList>().unwrap();
+    let filtered = top.model().and_downcast::<gtk::FilterListModel>().unwrap();
+    let children = level.clone();
+    let tree = gtk::TreeListModel::new(top.clone(), false, false, move |item| {
+        let info = item.downcast_ref::<gio::FileInfo>()?;
+        if !is_folder(info) {
+            return None;
+        }
+        let file = file_of(info)?;
+        Some(children(Some(&file)).upcast())
+    });
+    let rows = gtk::SingleSelection::new(Some(tree.clone()));
     rows.set_autoselect(false);
     rows.set_can_unselect(true);
     let factory = gtk::SignalListItemFactory::new();
@@ -118,16 +156,28 @@ pub(super) fn sidebar(
                 .ellipsize(pango::EllipsizeMode::End)
                 .build(),
         );
-        item.set_child(Some(&row));
-        activate_on_click(item, &row);
+        // The chevron folds the folder; a click anywhere on a folder row
+        // does the same.
+        let expander = gtk::TreeExpander::new();
+        expander.set_indent_for_icon(true);
+        expander.set_indent_for_depth(true);
+        expander.set_child(Some(&row));
+        item.set_child(Some(&expander));
+        activate_on_click(item, &expander);
     });
     let marking = query.clone();
     factory.connect_bind(move |_, object| {
         let item = object.downcast_ref::<gtk::ListItem>().unwrap();
-        let Some(info) = item.item().and_downcast::<gio::FileInfo>() else {
+        let Some(tree_row) = item.item().and_downcast::<gtk::TreeListRow>() else {
             return;
         };
-        let row = item.child().unwrap();
+        let Some(info) = tree_row.item().and_downcast::<gio::FileInfo>() else {
+            return;
+        };
+        let expander = item.child().and_downcast::<gtk::TreeExpander>().unwrap();
+        expander.set_list_row(Some(&tree_row));
+        follow_expansion(&expander, &tree_row);
+        let row = expander.child().unwrap();
         let icon = row.first_child().and_downcast::<gtk::Image>().unwrap();
         let label = row.last_child().and_downcast::<gtk::Label>().unwrap();
         icon.set_icon_name(Some(if is_folder(&info) {
@@ -142,6 +192,13 @@ pub(super) fn sidebar(
             None => label.set_text(&name),
         }
         crate::glass::tip(&row, &name);
+    });
+    factory.connect_unbind(|_, object| {
+        let item = object.downcast_ref::<gtk::ListItem>().unwrap();
+        if let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() {
+            forget_expansion(&expander);
+            expander.set_list_row(None);
+        }
     });
     let list = gtk::ListView::new(Some(rows.clone()), Some(factory.clone()));
     {
@@ -219,7 +276,26 @@ pub(super) fn sidebar(
     browser.append(&empty);
     browser.append(&scroll);
     track_active_note(&browser, &rows, current.clone());
-    entry_menu(&list, &rows, current.clone(), open_note.clone());
+    {
+        // Collapse all, beside the folder name.
+        let collapse = crate::chrome::action_button("smd-contents-symbolic", tr("Collapse all folders"));
+        collapse.add_css_class("collapse-all");
+        let (tree, location) = (tree.downgrade(), current.clone());
+        collapse.connect_clicked(move |_| {
+            let Some(tree) = tree.upgrade() else { return };
+            if let Some(root) = location.borrow().as_ref().and_then(|active| active.folder.path()) {
+                crate::note_folders::collapse_under(&root);
+            }
+            for index in (0..tree.n_items()).rev() {
+                if let Some(row) = tree.item(index).and_downcast::<gtk::TreeListRow>() {
+                    if row.depth() == 0 && row.is_expanded() {
+                        row.set_expanded(false);
+                    }
+                }
+            }
+        });
+        header.append(&collapse);
+    }
 
     let up_button = up.downgrade();
     let apply = Rc::new(move |location: Option<Location>| {
@@ -235,7 +311,19 @@ pub(super) fn sidebar(
             .and_then(gio::File::basename)
             .map(|part| part.to_string_lossy().into_owned());
         heading.set_text(label.as_deref().unwrap_or(tr("Folder")));
-        directory.set_file(folder);
+        let root = folder.and_then(gio::File::path);
+        let same = scan.borrow().as_ref().map(|scan| scan.root().to_path_buf()) == root;
+        if !same {
+            let shared = root.as_deref().map(crate::note_folders::NoteFolders::for_root);
+            if let Some(shared) = &shared {
+                shared.follow(&filter_change_scan);
+            }
+            scan.replace(shared);
+            filter_change_scan.changed(gtk::FilterChange::Different);
+        }
+        if directory.file().as_ref() != folder {
+            directory.set_file(folder);
+        }
     });
     let set_location = {
         let apply = apply.clone();
@@ -245,6 +333,8 @@ pub(super) fn sidebar(
             apply(Some(location));
         })
     };
+    let browse = set_location.clone();
+    entry_menu(&list, current.clone(), open_note.clone(), Rc::new(move |location| browse(location)));
     let initial = current.clone();
     browser.connect_map(move |_| apply(initial.borrow().clone()));
     let location = current.clone();
@@ -263,21 +353,19 @@ pub(super) fn sidebar(
         }
     });
     let location = current.clone();
-    let update = set_location.clone();
     list.connect_activate(move |_, position| {
         let Some(active) = location.borrow().clone() else {
             return;
         };
-        let Some(info) = rows.item(position).and_downcast::<gio::FileInfo>() else {
+        let Some(row) = rows.item(position).and_downcast::<gtk::TreeListRow>() else {
             return;
         };
-        let file = active.folder.child(info.name());
+        let Some(info) = row.item().and_downcast::<gio::FileInfo>() else {
+            return;
+        };
         if is_folder(&info) {
-            update(Location {
-                root: active.root,
-                folder: file,
-            });
-        } else if is_note(&info) {
+            row.set_expanded(!row.is_expanded());
+        } else if let Some(file) = file_of(&info).filter(|_| is_note(&info)) {
             open_note.as_ref()(file, active);
         }
     });
@@ -324,18 +412,11 @@ fn track_active_note(browser: &gtk::Box, rows: &gtk::SingleSelection, current: R
                 && tab.host.upgrade().is_some_and(|host| Some(host.window.upcast_ref::<gtk::Window>()) == window.as_ref())
         });
         let file = active.filter(|tab| !tab.document.untitled.get()).map(|tab| tab.document.file.clone());
-        let folder = current.borrow().as_ref().map(|location| location.folder.clone());
-        let name = file
+        let _ = &current;
+        // Any shown row, at any depth of the tree.
+        let position = file
             .as_ref()
-            .filter(|file| file.parent().zip(folder.as_ref()).is_some_and(|(parent, folder)| parent.equal(folder)))
-            .and_then(gio::File::basename);
-        let position = name
-            .as_ref()
-            .and_then(|name| {
-                (0..rows.n_items()).find(|&index| {
-                    rows.item(index).and_downcast::<gio::FileInfo>().is_some_and(|info| info.name() == *name)
-                })
-            })
+            .and_then(|file| (0..rows.n_items()).find(|&index| row_file(rows.item(index).as_ref()).is_some_and(|(row, _)| row.equal(file))))
             .unwrap_or(gtk::INVALID_LIST_POSITION);
         if rows.selected() != position {
             rows.set_selected(position);
@@ -373,9 +454,9 @@ pub(super) fn activate_on_click(item: &gtk::ListItem, row: &impl IsA<gtk::Widget
 /// note or folder here, rename, show in Files and copy the path.
 fn entry_menu(
     list: &gtk::ListView,
-    rows: &gtk::SingleSelection,
     current: Rc<RefCell<Option<Location>>>,
     open_note: Rc<dyn Fn(gio::File, Location)>,
+    open_folder: Rc<dyn Fn(Location)>,
 ) {
     let target: Rc<RefCell<Option<(gio::File, bool)>>> = Rc::default();
     let actions = gio::SimpleActionGroup::new();
@@ -391,15 +472,14 @@ fn entry_menu(
         });
         actions.add_action(&action);
     };
-    add("open", Rc::new(|list, file, _| {
-        // Same as clicking the row: open the note or browse into the folder.
-        let Some(rows) = list.model() else { return };
-        let name = file.basename();
-        let position = (0..rows.n_items()).find(|&index| {
-            rows.item(index).and_downcast::<gio::FileInfo>().is_some_and(|info| Some(info.name()) == name)
-        });
-        if let Some(position) = position {
-            let _ = list.activate_action("list.activate-item", Some(&position.to_variant()));
+    let (location, opener, browse) = (current.clone(), open_note.clone(), open_folder.clone());
+    add("open", Rc::new(move |_, file, folder| {
+        // A note opens; a folder becomes the list's top.
+        let Some(active) = location.borrow().clone() else { return };
+        if folder {
+            browse(Location { root: active.root, folder: file });
+        } else {
+            opener.as_ref()(file, active);
         }
     }));
     add("reveal", Rc::new(|list, file, _| {
@@ -452,9 +532,8 @@ fn entry_menu(
     list.insert_action_group("entry", Some(&actions));
 
     let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
-    let rows = rows.downgrade();
     click.connect_pressed(move |gesture, _, x, y| {
-        let (Some(list), Some(rows)) = (gesture.widget().and_downcast::<gtk::ListView>(), rows.upgrade()) else {
+        let Some(list) = gesture.widget().and_downcast::<gtk::ListView>() else {
             return;
         };
         let Some(active) = current.borrow().clone() else { return };
@@ -464,15 +543,9 @@ fn entry_menu(
             .pick(x, y, gtk::PickFlags::DEFAULT)
             .and_then(|widget| {
                 std::iter::successors(Some(widget), |widget| widget.parent())
-                    .find(|widget| widget.has_css_class("workspace-item"))
+                    .find_map(|widget| widget.downcast::<gtk::TreeExpander>().ok())
             })
-            .and_then(|row| row.tooltip_text())
-            .and_then(|name| {
-                (0..rows.n_items()).find_map(|index| {
-                    let info = rows.item(index).and_downcast::<gio::FileInfo>()?;
-                    (info.display_name() == name).then(|| (active.folder.child(info.name()), is_folder(&info)))
-                })
-            });
+            .and_then(|expander| row_file(expander.list_row().map(|row| row.upcast::<glib::Object>()).as_ref()));
         let on_entry = picked.is_some();
         let (file, folder) = picked.unwrap_or((active.folder.clone(), true));
         target.replace(Some((file, folder)));
@@ -577,6 +650,44 @@ fn ask_name(
 
 fn notify(widget: &impl IsA<gtk::Widget>, message: &str) {
     let _ = widget.activate_action("note.notify", Some(&message.to_variant()));
+}
+
+/// The file a listed entry stands for (`GtkDirectoryList` attaches it).
+fn file_of(info: &gio::FileInfo) -> Option<gio::File> {
+    info.attribute_object("standard::file").and_downcast::<gio::File>()
+}
+
+/// The file of a folder-list row, and whether it is a folder.
+fn row_file(item: Option<&glib::Object>) -> Option<(gio::File, bool)> {
+    let info = item?.downcast_ref::<gtk::TreeListRow>()?.item().and_downcast::<gio::FileInfo>()?;
+    Some((file_of(&info)?, is_folder(&info)))
+}
+
+/// Expand a bound folder row the folder list showed expanded last time,
+/// and remember each expand or collapse while it is bound. (Rows are made
+/// on demand and dropped when unused, so this lives with the bound item.)
+fn follow_expansion(expander: &gtk::TreeExpander, row: &gtk::TreeListRow) {
+    forget_expansion(expander);
+    let Some((file, true)) = row_file(Some(row.upcast_ref())) else { return };
+    let Some(path) = file.path() else { return };
+    if crate::note_folders::is_expanded(&path) && !row.is_expanded() {
+        // Not while the list is binding.
+        let row = row.clone();
+        glib::idle_add_local_once(move || row.set_expanded(true));
+    }
+    let handler = row.connect_expanded_notify(move |row| crate::note_folders::set_expanded(&path, row.is_expanded()));
+    // SAFETY: this key only ever holds this tuple.
+    unsafe { expander.set_data("smd-expansion", (row.downgrade(), handler)) };
+}
+
+fn forget_expansion(expander: &gtk::TreeExpander) {
+    // SAFETY: as in `follow_expansion`.
+    let old = unsafe { expander.steal_data::<(glib::WeakRef<gtk::TreeListRow>, glib::SignalHandlerId)>("smd-expansion") };
+    if let Some((row, handler)) = old {
+        if let Some(row) = row.upgrade() {
+            row.disconnect(handler);
+        }
+    }
 }
 
 fn is_folder(info: &gio::FileInfo) -> bool {

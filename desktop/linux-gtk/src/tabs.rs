@@ -99,6 +99,22 @@ pub(super) fn open(
     file: &gio::File,
     location: Option<workspace::Location>,
 ) -> Option<Rc<Window>> {
+    // A picture (an animated GIF, a diagram) opens in the viewer over the
+    // current window instead of as a note.
+    if let Some(path) = file.path().filter(|path| crate::links::is_picture_path(path)) {
+        let host = active_host(app).or_else(|| {
+            let host = Window::new(app);
+            if host.new_untitled(true) {
+                Some(host)
+            } else {
+                host.window.destroy();
+                None
+            }
+        })?;
+        host.window.present();
+        crate::diagram_viewer::open_picture(&host.root, path);
+        return Some(host);
+    }
     if let Some(host) = active_host(app) {
         return host.add(file, location).then_some(host);
     }

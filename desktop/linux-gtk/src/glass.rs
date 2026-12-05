@@ -560,3 +560,92 @@ mod tests {
         assert!(is_path("~/Documents/a.md") && !is_path("Close tab"));
     }
 }
+
+// ── Live frost over a canvas ───────────────────────────────────────────────
+
+mod live_imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct LiveGlass {
+        /// What lies behind, drawn live (it pans and zooms under the glass).
+        pub(super) behind: RefCell<Option<(glib::WeakRef<gtk::Widget>, gtk::WidgetPaintable)>>,
+        pub(super) radius: Cell<f32>,
+        pub(super) role: Cell<&'static str>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for LiveGlass {
+        const NAME: &'static str = "SuperMdLiveGlass";
+        type Type = super::LiveGlass;
+        type ParentType = gtk::Widget;
+
+        fn class_init(class: &mut Self::Class) {
+            class.set_layout_manager_type::<gtk::BinLayout>();
+            class.set_css_name("glass");
+        }
+    }
+
+    impl ObjectImpl for LiveGlass {
+        fn dispose(&self) {
+            self.behind.take();
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for LiveGlass {
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let glass = self.obj();
+            let bounds = glass
+                .compute_bounds(&*glass)
+                .unwrap_or_else(|| graphene::Rect::new(0.0, 0.0, glass.width() as f32, glass.height() as f32));
+            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(bounds, self.radius.get()));
+            let mut frosted = false;
+            if let Some((widget, paintable)) = self.behind.borrow().as_ref() {
+                if let Some(widget) = widget.upgrade() {
+                    if let Some(origin) = widget.compute_point(&*glass, &graphene::Point::new(0.0, 0.0)) {
+                        snapshot.push_blur(f64::from(BLUR));
+                        snapshot.translate(&origin);
+                        paintable.snapshot(snapshot, f64::from(widget.width()), f64::from(widget.height()));
+                        snapshot.translate(&graphene::Point::new(-origin.x(), -origin.y()));
+                        snapshot.pop();
+                        frosted = true;
+                    }
+                }
+            }
+            snapshot.append_color(&tint(self.role.get(), frosted), &bounds);
+            snapshot.pop();
+            self.parent_snapshot(snapshot);
+        }
+    }
+}
+
+glib::wrapper! {
+    /// A frosted panel floating over `behind` in the same window (an image
+    /// viewer's controls over its canvas): the blur follows what moves
+    /// underneath, as Android's floating viewer controls do.
+    pub struct LiveGlass(ObjectSubclass<live_imp::LiveGlass>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl LiveGlass {
+    pub(super) fn new(child: &impl IsA<gtk::Widget>, behind: &impl IsA<gtk::Widget>, radius: f32, role: &'static str) -> Self {
+        let glass: LiveGlass = glib::Object::new();
+        glass.imp().radius.set(radius);
+        glass.imp().role.set(role);
+        let paintable = gtk::WidgetPaintable::new(Some(behind));
+        let weak = glass.downgrade();
+        paintable.connect_invalidate_contents(move |_| {
+            if let Some(glass) = weak.upgrade() {
+                glass.queue_draw();
+            }
+        });
+        glass.imp().behind.replace(Some((behind.upcast_ref::<gtk::Widget>().downgrade(), paintable)));
+        child.set_parent(&glass);
+        glass.add_css_class("live-glass");
+        glass
+    }
+}
