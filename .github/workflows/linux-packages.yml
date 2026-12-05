@@ -172,7 +172,8 @@ jobs:
           useradd -m builder
           cp -r dist/aur /home/builder/aur && cp dist/super-md-*-x86_64.tar.gz /home/builder/aur/
           chown -R builder /home/builder/aur
-          su builder -c 'cd ~/aur && makepkg --printsrcinfo | diff - .SRCINFO && makepkg --noconfirm'
+          su builder -c 'cd ~/aur && makepkg --printsrcinfo | diff - .SRCINFO && makepkg --noconfirm --nodeps'
+          # builder cannot install the runtime dependencies; pacman -U pulls them from the repos.
           pacman -U --noconfirm /home/builder/aur/super-md-bin-*.pkg.tar.zst
       - run: sh packaging/linux/check-installed.sh
 
