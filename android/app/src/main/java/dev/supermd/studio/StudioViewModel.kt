@@ -341,6 +341,55 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     }
     fun pinRecent(uri:String)=storeRecent(recentMutable.value.map {if(it.uri==uri)it.copy(pinned=!it.pinned) else it})
     fun clearRecent()=storeRecent(recentMutable.value.filter {it.pinned})
+    /** Empties Recent, pinned notes included. */
+    fun clearAllRecent()=storeRecent(emptyList())
+    fun removeRecent(uri:String)=storeRecent(recentMutable.value.filterNot {sameDocumentUri(it.uri,uri)})
+
+    // The drawer's folder tree: one bounded walk of the open folder, kept
+    // until the listing changes or goes stale, and the expanded folders.
+    private val folderTreeMutable = MutableStateFlow<FolderTree?>(null)
+    internal val folderTree = folderTreeMutable.asStateFlow()
+    private var folderTreeJob: Job? = null
+    private var folderTreeAt = 0L
+    private var lastListing: List<FileEntry>? = null
+    internal fun folderListed(entries: List<FileEntry>) {
+        val changed = lastListing != null && lastListing != entries
+        lastListing = entries
+        refreshFolderTree(force = changed)
+    }
+    internal fun refreshFolderTree(force: Boolean = false) {
+        val folder = mutable.value.folder ?: run { folderTreeJob?.cancel(); folderTreeMutable.value = null; return }
+        val fresh = folderTreeMutable.value?.folder == folder && android.os.SystemClock.elapsedRealtime() - folderTreeAt < 20_000
+        if (!force && (fresh || folderTreeJob?.isActive == true)) return
+        folderTreeJob?.cancel()
+        folderTreeJob = viewModelScope.launch(Dispatchers.IO) {
+            val notes = runCatching { walkFolderTree(resolveSearchRoot(getApplication(), Uri.parse(folder)), FOLDER_TREE_LIMIT) }.getOrNull() ?: return@launch
+            folderTreeAt = android.os.SystemClock.elapsedRealtime()
+            if (mutable.value.folder == folder) folderTreeMutable.value = FolderTree.of(folder, notes, FOLDER_TREE_LIMIT)
+        }
+    }
+    private fun expandedKey(folder: String?) = "drawerExpanded|${folder.orEmpty()}"
+    private val expandedMutable = MutableStateFlow<Set<String>>(emptySet())
+    internal val expandedFolders = expandedMutable.asStateFlow()
+    private var expandedFor: String? = null
+    /** Loads the remembered expanded folders when the open folder changes. */
+    internal fun syncExpandedFolders(folder: String?) {
+        if (folder == expandedFor) return
+        expandedFor = folder
+        expandedMutable.value = runCatching { JSONArray(prefs.getString(expandedKey(folder), "[]")).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } }.getOrDefault(emptySet())
+    }
+    private fun storeExpanded(value: Set<String>) {
+        expandedMutable.value = value
+        prefs.edit().putString(expandedKey(expandedFor), JSONArray(value.toList()).toString()).apply()
+    }
+    fun toggleFolderExpanded(relative: String) {
+        val key = normalizeRelativePath(relative)
+        val now = expandedMutable.value
+        // Collapsing a folder also forgets the folders open inside it.
+        storeExpanded(if (key in now) now.filterNot { it == key || it.startsWith("$key/") }.toSet() else now + key)
+        refreshFolderTree()
+    }
+    fun collapseAllFolders() = storeExpanded(emptySet())
     private val snapshot = if (workspaceKey == "main") File(app.filesDir, "workspace.json") else File(app.filesDir, "workspaces/$workspaceKey.json").also { it.parentFile!!.mkdirs() }
     private val closedNoteStore = ClosedNoteStore(if (workspaceKey == "main") File(app.filesDir, "closed-notes") else File(app.filesDir, "workspaces/$workspaceKey/closed-notes"))
     private var closedNoteIndexError: String? = null

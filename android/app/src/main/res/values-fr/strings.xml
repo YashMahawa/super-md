@@ -445,4 +445,11 @@
     <string name="viewer_reset">Réinitialiser le zoom</string>
     <string name="viewer_open">Ouvrir en plein écran</string>
     <string name="viewer_diagram">Diagramme</string>
+    <string name="collapse_all_folders">Replier tous les dossiers</string>
+    <string name="folder_expanded">Déplié</string>
+    <string name="folder_collapsed">Replié</string>
+    <string name="clear_recent">Effacer</string>
+    <string name="clear_all_recent">Tout effacer, épinglées comprises</string>
+    <string name="remove_from_recent">Retirer des récentes</string>
+    <string name="remove_from_recent_named">Retirer %1$s des récentes</string>
 </resources>

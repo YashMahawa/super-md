@@ -1005,6 +1005,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         // Closed-drawer drag recognition steals diagonal scrolls and pinch
         // gestures from the editors. Opening is deliberate (menu button); dragging
         // still dismisses an already-open drawer.
+        val folderTree by model.folderTree.collectAsStateWithLifecycle()
+        val expandedFolders by model.expandedFolders.collectAsStateWithLifecycle()
+        LaunchedEffect(state.folder) { model.syncExpandedFolders(state.folder) }
+        // Opening the drawer refreshes a stale folder walk (empty folders hide).
+        LaunchedEffect(drawer.isOpen, state.folder) { if (drawer.isOpen) model.refreshFolderTree() }
         ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen && !state.fullscreen, drawerContent = {
             ModalDrawerSheet(modifier = Modifier.widthIn(max = 340.dp)) {
                 FilesDrawerContent(
@@ -1030,6 +1035,12 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     onClearRecent = model::clearRecent,
                     onOpenRecent = { note -> activity.requestOpen(android.net.Uri.parse(note.uri), note.relative); scope.launch { drawer.close() } },
                     onPinRecent = { note -> model.pinRecent(note.uri) },
+                    folderTree = folderTree,
+                    expandedFolders = expandedFolders,
+                    onToggleFolder = model::toggleFolderExpanded,
+                    onCollapseAll = model::collapseAllFolders,
+                    onRemoveRecent = { note -> model.removeRecent(note.uri) },
+                    onClearAllRecent = model::clearAllRecent,
                 )
             }
         }) {
@@ -1914,8 +1925,16 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     onRenameEntry: (FileEntry) -> Unit = {},
     modifier: Modifier = Modifier,
     onFolderSearch: () -> Unit = {},
+    folderTree: FolderTree? = null,
+    expandedFolders: Set<String> = emptySet(),
+    onToggleFolder: (String) -> Unit = {},
+    onCollapseAll: () -> Unit = {},
+    onRemoveRecent: (RecentNote) -> Unit = {},
+    onClearAllRecent: () -> Unit = {},
 ) {
     val palette = MaterialTheme.colorScheme
+    val folderRows = remember(state.files, folderTree, expandedFolders) { folderRows(state.files, folderTree?.takeIf { it.folder == state.folder }, expandedFolders) }
+    var recentMenu by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = modifier.fillMaxSize().themeArtwork(state, "sidebar").safeDrawingPadding(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -1943,17 +1962,20 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                         onNavigateRelative = onNavigateFolderRelative,
                         onRequestCreate = onCreateInFolder,
                         onCloseFolder = onCloseFolder,
+                        onCollapseAll = onCollapseAll.takeIf { expandedFolders.isNotEmpty() },
                     )
                 }
                 Text(stringResource(R.string.no_vault), style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
             }
         }
         folderFileItems(
-            files = state.files,
+            rows = folderRows,
             activeUri = state.active.uri,
             onActivate = onActivateEntry,
             onCreateInFolder = onCreateInFolder,
             onRename = onRenameEntry,
+            onToggle = { onToggleFolder(it.relative) },
+            onOpenFolder = { onNavigateFolderRelative(it.relative) },
         )
         if (recent.isNotEmpty()) {
             item(key = "recent-header") {
@@ -1961,7 +1983,13 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.recent_notes), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                        TextButton(onClick = onClearRecent, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.clear_unpinned)) }
+                        Box {
+                            TextButton(onClick = { recentMenu = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.clear_recent)) }
+                            DropdownMenu(expanded = recentMenu, onDismissRequest = { recentMenu = false }) {
+                                if (recent.any { !it.pinned }) DropdownMenuItem(text = { Text(stringResource(R.string.clear_unpinned)) }, onClick = { recentMenu = false; onClearRecent() })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.clear_all_recent)) }, onClick = { recentMenu = false; onClearAllRecent() })
+                            }
+                        }
                     }
                 }
             }
@@ -1972,6 +2000,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                         selected = state.active.uri == note.uri,
                         onOpen = { onOpenRecent(note) },
                         onPin = { onPinRecent(note) },
+                        onRemove = { onRemoveRecent(note) },
                     )
                 }
             }

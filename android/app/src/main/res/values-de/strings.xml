@@ -442,4 +442,11 @@
     <string name="viewer_reset">Zoom zurücksetzen</string>
     <string name="viewer_open">Im Vollbild öffnen</string>
     <string name="viewer_diagram">Diagramm</string>
+    <string name="collapse_all_folders">Alle Ordner einklappen</string>
+    <string name="folder_expanded">Ausgeklappt</string>
+    <string name="folder_collapsed">Eingeklappt</string>
+    <string name="clear_recent">Leeren</string>
+    <string name="clear_all_recent">Alles leeren, auch angeheftete</string>
+    <string name="remove_from_recent">Aus „Zuletzt“ entfernen</string>
+    <string name="remove_from_recent_named">%1$s aus „Zuletzt“ entfernen</string>
 </resources>

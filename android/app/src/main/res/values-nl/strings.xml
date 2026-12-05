@@ -442,4 +442,11 @@
     <string name="viewer_reset">Zoom herstellen</string>
     <string name="viewer_open">Volledig scherm openen</string>
     <string name="viewer_diagram">Diagram</string>
+    <string name="collapse_all_folders">Alle mappen samenvouwen</string>
+    <string name="folder_expanded">Uitgevouwen</string>
+    <string name="folder_collapsed">Samengevouwen</string>
+    <string name="clear_recent">Wissen</string>
+    <string name="clear_all_recent">Alles wissen, ook vastgezette</string>
+    <string name="remove_from_recent">Verwijderen uit Recent</string>
+    <string name="remove_from_recent_named">%1$s verwijderen uit Recent</string>
 </resources>

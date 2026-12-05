@@ -445,4 +445,11 @@
     <string name="viewer_reset">Reimposta zoom</string>
     <string name="viewer_open">Apri a schermo intero</string>
     <string name="viewer_diagram">Diagramma</string>
+    <string name="collapse_all_folders">Comprimi tutte le cartelle</string>
+    <string name="folder_expanded">Espansa</string>
+    <string name="folder_collapsed">Compressa</string>
+    <string name="clear_recent">Cancella</string>
+    <string name="clear_all_recent">Cancella tutto, anche le fissate</string>
+    <string name="remove_from_recent">Rimuovi da Recenti</string>
+    <string name="remove_from_recent_named">Rimuovi %1$s da Recenti</string>
 </resources>

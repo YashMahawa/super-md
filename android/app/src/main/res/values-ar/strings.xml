@@ -454,4 +454,11 @@
     <string name="viewer_reset">إعادة ضبط التكبير</string>
     <string name="viewer_open">فتح بملء الشاشة</string>
     <string name="viewer_diagram">مخطط</string>
+    <string name="collapse_all_folders">طي كل المجلدات</string>
+    <string name="folder_expanded">موسّع</string>
+    <string name="folder_collapsed">مطوي</string>
+    <string name="clear_recent">مسح</string>
+    <string name="clear_all_recent">مسح الكل بما فيه المثبّت</string>
+    <string name="remove_from_recent">إزالة من الأخيرة</string>
+    <string name="remove_from_recent_named">إزالة %1$s من الأخيرة</string>
 </resources>

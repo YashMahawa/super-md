@@ -448,4 +448,11 @@
     <string name="viewer_reset">Resetuj powiększenie</string>
     <string name="viewer_open">Otwórz na pełnym ekranie</string>
     <string name="viewer_diagram">Diagram</string>
+    <string name="collapse_all_folders">Zwiń wszystkie foldery</string>
+    <string name="folder_expanded">Rozwinięty</string>
+    <string name="folder_collapsed">Zwinięty</string>
+    <string name="clear_recent">Wyczyść</string>
+    <string name="clear_all_recent">Wyczyść wszystko, także przypięte</string>
+    <string name="remove_from_recent">Usuń z ostatnich</string>
+    <string name="remove_from_recent_named">Usuń %1$s z ostatnich</string>
 </resources>

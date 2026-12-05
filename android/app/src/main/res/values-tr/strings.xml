@@ -442,4 +442,11 @@
     <string name="viewer_reset">Yakınlaştırmayı sıfırla</string>
     <string name="viewer_open">Tam ekranda aç</string>
     <string name="viewer_diagram">Diyagram</string>
+    <string name="collapse_all_folders">Tüm klasörleri daralt</string>
+    <string name="folder_expanded">Genişletildi</string>
+    <string name="folder_collapsed">Daraltıldı</string>
+    <string name="clear_recent">Temizle</string>
+    <string name="clear_all_recent">Sabitlenenler dahil tümünü temizle</string>
+    <string name="remove_from_recent">Son kullanılanlardan kaldır</string>
+    <string name="remove_from_recent_named">%1$s öğesini son kullanılanlardan kaldır</string>
 </resources>

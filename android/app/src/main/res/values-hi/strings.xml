@@ -442,4 +442,11 @@
     <string name="viewer_reset">ज़ूम रीसेट करें</string>
     <string name="viewer_open">पूर्ण स्क्रीन में खोलें</string>
     <string name="viewer_diagram">आरेख</string>
+    <string name="collapse_all_folders">सभी फ़ोल्डर संक्षिप्त करें</string>
+    <string name="folder_expanded">विस्तृत</string>
+    <string name="folder_collapsed">संक्षिप्त</string>
+    <string name="clear_recent">साफ़ करें</string>
+    <string name="clear_all_recent">पिन किए गए सहित सब साफ़ करें</string>
+    <string name="remove_from_recent">हाल के से हटाएँ</string>
+    <string name="remove_from_recent_named">हाल के से %1$s हटाएँ</string>
 </resources>

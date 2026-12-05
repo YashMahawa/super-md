@@ -448,4 +448,11 @@
     <string name="viewer_reset">Скинути масштаб</string>
     <string name="viewer_open">Відкрити на весь екран</string>
     <string name="viewer_diagram">Діаграма</string>
+    <string name="collapse_all_folders">Згорнути всі теки</string>
+    <string name="folder_expanded">Розгорнуто</string>
+    <string name="folder_collapsed">Згорнуто</string>
+    <string name="clear_recent">Очистити</string>
+    <string name="clear_all_recent">Очистити все, разом із закріпленими</string>
+    <string name="remove_from_recent">Прибрати з нещодавніх</string>
+    <string name="remove_from_recent_named">Прибрати %1$s з нещодавніх</string>
 </resources>

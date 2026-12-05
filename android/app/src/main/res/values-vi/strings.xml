@@ -439,4 +439,11 @@
     <string name="viewer_reset">Đặt lại thu phóng</string>
     <string name="viewer_open">Mở toàn màn hình</string>
     <string name="viewer_diagram">Sơ đồ</string>
+    <string name="collapse_all_folders">Thu gọn tất cả thư mục</string>
+    <string name="folder_expanded">Đã mở rộng</string>
+    <string name="folder_collapsed">Đã thu gọn</string>
+    <string name="clear_recent">Xóa</string>
+    <string name="clear_all_recent">Xóa tất cả, kể cả mục đã ghim</string>
+    <string name="remove_from_recent">Xóa khỏi Gần đây</string>
+    <string name="remove_from_recent_named">Xóa %1$s khỏi Gần đây</string>
 </resources>

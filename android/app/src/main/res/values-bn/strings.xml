@@ -442,4 +442,11 @@
     <string name="viewer_reset">জুম রিসেট</string>
     <string name="viewer_open">পূর্ণ স্ক্রিনে খুলুন</string>
     <string name="viewer_diagram">চিত্র</string>
+    <string name="collapse_all_folders">সব ফোল্ডার সংকুচিত করুন</string>
+    <string name="folder_expanded">প্রসারিত</string>
+    <string name="folder_collapsed">সংকুচিত</string>
+    <string name="clear_recent">মুছুন</string>
+    <string name="clear_all_recent">পিন করা সহ সব মুছুন</string>
+    <string name="remove_from_recent">সাম্প্রতিক থেকে সরান</string>
+    <string name="remove_from_recent_named">সাম্প্রতিক থেকে %1$s সরান</string>
 </resources>

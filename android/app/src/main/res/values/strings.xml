@@ -489,4 +489,11 @@
     <string name="viewer_reset">Reset zoom</string>
     <string name="viewer_open">Open full screen</string>
     <string name="viewer_diagram">Diagram</string>
+    <string name="collapse_all_folders">Collapse all folders</string>
+    <string name="folder_expanded">Expanded</string>
+    <string name="folder_collapsed">Collapsed</string>
+    <string name="clear_recent">Clear</string>
+    <string name="clear_all_recent">Clear all, including pinned</string>
+    <string name="remove_from_recent">Remove from Recent</string>
+    <string name="remove_from_recent_named">Remove %1$s from Recent</string>
 </resources>

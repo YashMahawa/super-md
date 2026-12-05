@@ -439,4 +439,11 @@
     <string name="viewer_reset">重設縮放</string>
     <string name="viewer_open">全螢幕開啟</string>
     <string name="viewer_diagram">圖表</string>
+    <string name="collapse_all_folders">收合所有資料夾</string>
+    <string name="folder_expanded">已展開</string>
+    <string name="folder_collapsed">已收合</string>
+    <string name="clear_recent">清除</string>
+    <string name="clear_all_recent">全部清除（包括已釘選）</string>
+    <string name="remove_from_recent">從最近項目中移除</string>
+    <string name="remove_from_recent_named">從最近項目中移除 %1$s</string>
 </resources>

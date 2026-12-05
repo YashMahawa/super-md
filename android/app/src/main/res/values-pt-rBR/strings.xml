@@ -445,4 +445,11 @@
     <string name="viewer_reset">Redefinir zoom</string>
     <string name="viewer_open">Abrir em tela cheia</string>
     <string name="viewer_diagram">Diagrama</string>
+    <string name="collapse_all_folders">Recolher todas as pastas</string>
+    <string name="folder_expanded">Expandida</string>
+    <string name="folder_collapsed">Recolhida</string>
+    <string name="clear_recent">Limpar</string>
+    <string name="clear_all_recent">Limpar tudo, inclusive fixadas</string>
+    <string name="remove_from_recent">Remover de Recentes</string>
+    <string name="remove_from_recent_named">Remover %1$s de Recentes</string>
 </resources>

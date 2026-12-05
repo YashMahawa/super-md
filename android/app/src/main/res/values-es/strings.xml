@@ -445,4 +445,11 @@
     <string name="viewer_reset">Restablecer zoom</string>
     <string name="viewer_open">Abrir a pantalla completa</string>
     <string name="viewer_diagram">Diagrama</string>
+    <string name="collapse_all_folders">Contraer todas las carpetas</string>
+    <string name="folder_expanded">Expandida</string>
+    <string name="folder_collapsed">Contraída</string>
+    <string name="clear_recent">Borrar</string>
+    <string name="clear_all_recent">Borrar todo, incluso fijadas</string>
+    <string name="remove_from_recent">Quitar de Recientes</string>
+    <string name="remove_from_recent_named">Quitar %1$s de Recientes</string>
 </resources>

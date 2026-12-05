@@ -439,4 +439,11 @@
     <string name="viewer_reset">ズームをリセット</string>
     <string name="viewer_open">全画面で開く</string>
     <string name="viewer_diagram">図</string>
+    <string name="collapse_all_folders">すべてのフォルダを折りたたむ</string>
+    <string name="folder_expanded">展開</string>
+    <string name="folder_collapsed">折りたたみ</string>
+    <string name="clear_recent">消去</string>
+    <string name="clear_all_recent">固定を含めすべて消去</string>
+    <string name="remove_from_recent">最近から削除</string>
+    <string name="remove_from_recent_named">%1$s を最近から削除</string>
 </resources>

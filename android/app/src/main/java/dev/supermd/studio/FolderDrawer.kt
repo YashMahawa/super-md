@@ -20,6 +20,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +50,7 @@ internal fun FolderDrawerHeader(
     onNavigateRelative: (String) -> Unit,
     onRequestCreate: (CreateFolderRequest) -> Unit,
     onCloseFolder: () -> Unit,
+    onCollapseAll: (() -> Unit)? = null,
 ) {
     var createMenuOpen by remember { mutableStateOf(false) }
     val fallbackLabel = stringResource(R.string.open_folder)
@@ -95,6 +99,9 @@ internal fun FolderDrawerHeader(
                         )
                     }
                 }
+                if (onCollapseAll != null) IconButton(onClick = onCollapseAll, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.UnfoldLess, contentDescription = stringResource(R.string.collapse_all_folders))
+                }
                 IconButton(onClick = onCloseFolder, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.close_folder))
                 }
@@ -123,22 +130,28 @@ internal fun FolderDrawerHeader(
 }
 
 internal fun LazyListScope.folderFileItems(
-    files: List<FileEntry>,
+    rows: List<FolderRow>,
     activeUri: String?,
     onActivate: (FileEntry) -> Unit,
     onCreateInFolder: (CreateFolderRequest) -> Unit,
     onRename: (FileEntry) -> Unit,
+    onToggle: (FileEntry) -> Unit,
+    onOpenFolder: (FileEntry) -> Unit,
 ) {
-    items(files, key = { "file:${it.uri}:${it.relative}" }) { entry ->
+    items(rows, key = { "file:${it.entry.relative}:${it.entry.uri}" }) { row ->
+        val entry = row.entry
         var menuExpanded by remember { mutableStateOf(false) }
+        val turn by androidx.compose.animation.core.animateFloatAsState(if (row.expanded) 90f else 0f, label = "Folder chevron")
         val haptics = LocalHapticFeedback.current
-        val isActive = !entry.directory && activeUri != null && sameDocument(Uri.parse(activeUri), Uri.parse(entry.uri))
+        val isActive = !entry.directory && activeUri != null && entry.uri.isNotEmpty() && sameDocument(Uri.parse(activeUri), Uri.parse(entry.uri))
+        val expandedLabel = stringResource(R.string.folder_expanded)
+        val collapsedLabel = stringResource(R.string.folder_collapsed)
 
         Box(Modifier.fillMaxWidth()) {
             ListItem(
                 leadingContent = {
                     Icon(
-                        imageVector = if (entry.directory) Icons.Rounded.Folder else Icons.Rounded.Description,
+                        imageVector = if (entry.directory) (if (row.expanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder) else Icons.Rounded.Description,
                         contentDescription = null,
                         tint = if (isActive || entry.directory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -148,12 +161,16 @@ internal fun LazyListScope.folderFileItems(
                         IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.actions_for, entry.name), modifier = Modifier.size(18.dp))
                         }
-                        Icon(if (entry.directory) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                        if (entry.directory) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null,
+                            modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = turn })
+                        else Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                 },
                 colors = if (isActive) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)) else ListItemDefaults.colors(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).combinedClickable(
-                    onClick = { onActivate(entry) },
+                modifier = Modifier.fillMaxWidth().padding(start = (row.depth * 16).dp).heightIn(min = 48.dp)
+                    .semantics { if (entry.directory) stateDescription = if (row.expanded) expandedLabel else collapsedLabel }
+                    .combinedClickable(
+                    onClick = { if (entry.directory) onToggle(entry) else onActivate(entry) },
                     onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menuExpanded = true },
                 ),
             ) {
@@ -164,7 +181,7 @@ internal fun LazyListScope.folderFileItems(
                 DropdownMenuItem(
                     text = { Text(stringResource(if (entry.directory) R.string.open_folder else R.string.open_note)) },
                     leadingIcon = { Icon(if (entry.directory) Icons.Rounded.FolderOpen else Icons.AutoMirrored.Rounded.MenuBook, null) },
-                    onClick = { menuExpanded = false; onActivate(entry) },
+                    onClick = { menuExpanded = false; if (entry.directory) onOpenFolder(entry) else onActivate(entry) },
                 )
                 if (entry.directory) {
                     HorizontalDivider()
@@ -184,8 +201,10 @@ internal fun LazyListScope.folderFileItems(
                         onClick = { menuExpanded = false; onCreateInFolder(CreateFolderRequest(entry.relative, CreateFolderItemKind.SUBFOLDER)) },
                     )
                 }
-                HorizontalDivider()
-                DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuExpanded = false; onRename(entry) })
+                if (entry.uri.isNotEmpty()) {
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuExpanded = false; onRename(entry) })
+                }
             }
         }
     }

@@ -95,6 +95,7 @@ internal class SafWorkspaceCoordinator(
                         windowPrefs.edit().putBoolean("folderMigrated", true).putString("folderRelative", listing.effectiveRelative).apply()
                     }
                     writeState(readState().copy(folderRelative = listing.effectiveRelative, files = listing.entries))
+                    owner.folderListed(listing.entries)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

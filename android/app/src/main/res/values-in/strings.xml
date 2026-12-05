@@ -439,4 +439,11 @@
     <string name="viewer_reset">Setel ulang zoom</string>
     <string name="viewer_open">Buka layar penuh</string>
     <string name="viewer_diagram">Diagram</string>
+    <string name="collapse_all_folders">Ciutkan semua folder</string>
+    <string name="folder_expanded">Diperluas</string>
+    <string name="folder_collapsed">Diciutkan</string>
+    <string name="clear_recent">Hapus</string>
+    <string name="clear_all_recent">Hapus semua, termasuk yang disematkan</string>
+    <string name="remove_from_recent">Hapus dari Terbaru</string>
+    <string name="remove_from_recent_named">Hapus %1$s dari Terbaru</string>
 </resources>

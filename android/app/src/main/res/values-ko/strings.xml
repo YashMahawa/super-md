@@ -439,4 +439,11 @@
     <string name="viewer_reset">확대/축소 초기화</string>
     <string name="viewer_open">전체 화면으로 열기</string>
     <string name="viewer_diagram">다이어그램</string>
+    <string name="collapse_all_folders">모든 폴더 접기</string>
+    <string name="folder_expanded">펼침</string>
+    <string name="folder_collapsed">접힘</string>
+    <string name="clear_recent">지우기</string>
+    <string name="clear_all_recent">고정 항목 포함 모두 지우기</string>
+    <string name="remove_from_recent">최근 항목에서 제거</string>
+    <string name="remove_from_recent_named">최근 항목에서 %1$s 제거</string>
 </resources>
