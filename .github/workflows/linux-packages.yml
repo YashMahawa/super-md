@@ -204,7 +204,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed python gnupg desktop-file-utils shared-mime-info xdg-utils
+      - run: pacman -Syu --noconfirm --needed python gnupg diffutils desktop-file-utils shared-mime-info xdg-utils
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SOURCE_REF }}
