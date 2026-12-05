@@ -1174,3 +1174,23 @@ backdrop.modal-scrim { background: transparent; }
 popover.hover-tip > contents { padding: 0; background: transparent; border-radius: 10px; border: 1px solid alpha(@smd_line, .85); box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
 popover.hover-tip glass { padding: 5px 11px; }
 popover.hover-tip label { font-size: 14px; color: @smd_text; }
+
+/* Settings › AI agents. */
+.agent-setup .agent-tabs { background: transparent; }
+.agent-setup .agent-tabs > .settings-modes { margin: 0; }
+.agent-setup .agent-subhead { margin: 8px 4px 0 20px; }
+.agent-dot { color: alpha(@smd_text, .35); margin-left: 2px; }
+.agent-dot.on { color: #2f9e5f; }
+.agent-dot.busy { color: @smd_accent; }
+.agent-dot.error { color: #d4544c; }
+.supermd-window button.agent-action { padding: 6px 16px; min-height: 34px; font-size: 15px; background: alpha(@smd_text, .07); }
+.supermd-window button.agent-action:hover { background: alpha(@smd_text, .12); }
+.supermd-window button.agent-action.copied { background: @smd_accent; color: @smd_on_accent; }
+.agent-setup entry, .agent-setup passwordentry { min-height: 40px; border-radius: 12px; padding: 0 12px; background: alpha(@smd_text, .06); color: @smd_text; font-size: 15px; }
+.agent-setup entry.error { box-shadow: inset 0 0 0 2px #d4544c; }
+.agent-guide-body { padding: 14px 16px 16px; min-width: 420px; }
+.agent-guide-body label.agent-guide-title { font-size: 17px; font-weight: 700; color: @smd_text; }
+.agent-guide-body label { font-size: 15px; color: @smd_text; }
+.agent-guide-body label.agent-step-number { min-width: 26px; min-height: 26px; border-radius: 13px; background: @smd_accent; color: @smd_on_accent; font-weight: 700; font-size: 14px; }
+.agent-guide-body label.agent-command { font-family: "JetBrains Mono", monospace; font-size: 14px; padding: 6px 10px; border-radius: 9px; background: alpha(@smd_text, .07); color: @smd_text; }
+.agent-setup .settings-note.agent-intro { margin: 0 20px; }

@@ -7,7 +7,6 @@
 //! whole-source writes guarded by a SHA-256 revision; the MCP client pages,
 //! searches, outlines and patches with the shared pure source operations.
 use gtk::{glib, prelude::*};
-use crate::i18n::tr;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::{Read, Write};
@@ -407,31 +406,4 @@ fn replace_source(buffer: &gtk::TextBuffer, current: &str, next: &str) {
     buffer.delete(&mut start, &mut end);
     buffer.insert(&mut start, &middle);
     buffer.end_user_action();
-}
-
-/// The Settings page section.
-pub(super) fn settings_page(notify: std::rc::Rc<dyn Fn(&str)>) -> gtk::Widget {
-    let section = crate::settings::section();
-    section.append(&crate::settings::heading(tr("AI agents")));
-    section.append(&crate::settings::note(tr(
-        "Live Agent Access lets the Super MD MCP server read and edit the notes open in this window. It listens only on this computer, needs a private token, and stays off until you turn it on.",
-    )));
-    let card = crate::settings::card();
-    card.append(&crate::settings::switch_row(
-        tr("Live Agent Access"),
-        Some(tr("Share open tabs with MCP clients configured for Super MD")),
-        is_running(),
-        move |on| {
-            crate::fonts::update_settings(|file| file.set_boolean("Agent", "LiveAccess", on));
-            if let Err(error) = set_enabled(on) {
-                notify(&trf!("Live Agent Access could not start: {error}", error = error));
-            }
-        },
-    ));
-    section.append(&card);
-    section.append(&crate::settings::note(&trf!(
-        "MCP clients find this session in {folder}.",
-        folder = crate::glass::home_short(&sessions_dir().display().to_string())
-    )));
-    section.upcast()
 }

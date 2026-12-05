@@ -1,6 +1,10 @@
 #[macro_use]
 mod i18n;
 mod agent_bridge;
+mod agent_clients;
+mod agent_setup;
+mod cloud_mcp;
+mod updater;
 mod animation;
 mod app_pages;
 mod appearance;
@@ -2449,9 +2453,23 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     window.present();
 }
 
+/// Packaged installs (they carry an `install-kind` file beside the app)
+/// use the release ID their desktop entry names; development and preview
+/// builds keep their own, so both can run side by side.
+fn application_id() -> &'static str {
+    let packaged = std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| exe.with_file_name("install-kind").is_file());
+    if packaged {
+        "dev.supermd.SuperMD"
+    } else {
+        "dev.supermd.LinuxPreview"
+    }
+}
+
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder()
-        .application_id("dev.supermd.LinuxPreview")
+        .application_id(application_id())
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
@@ -2471,7 +2489,10 @@ fn main() -> glib::ExitCode {
             }
         }
     });
-    app.connect_shutdown(|_| agent_bridge::stop());
+    app.connect_shutdown(|_| {
+        cloud_mcp::stop();
+        agent_bridge::stop();
+    });
     app.connect_open(|app, files, _| {
         // A first launch with files still brings the previous tabs back.
         if app.active_window().is_none() {

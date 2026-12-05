@@ -490,7 +490,7 @@ impl ReadingFont {
                 ("python", n_("Python"), crate::python_cell::settings_page()),
                 ("updates", n_("Updates"), crate::app_pages::updates_page()),
                 ("storage", n_("Storage"), crate::app_pages::storage_page()),
-                ("agents", n_("AI agents"), crate::agent_bridge::settings_page(notify.clone())),
+                ("agents", n_("AI agents"), crate::agent_setup::settings_page(notify.clone())),
             ],
             "appearance",
             move || {

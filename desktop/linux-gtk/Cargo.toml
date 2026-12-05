@@ -20,6 +20,9 @@ svgtypes = "0.16"
 ttf-parser = "0.25"
 pulldown-cmark = { version = "0.13", default-features = false }
 tempfile = "3"
+libc = "0.2"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+sha2 = "0.10"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 
 [profile.dev]
