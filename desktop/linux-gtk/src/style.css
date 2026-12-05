@@ -1008,7 +1008,7 @@ popover.menu arrow { background: transparent; border: none; }
 .settings-card button.choice-field:hover, .settings-card button.font-field:hover { background: alpha(@smd_text, .09); }
 /* Connected button group: tinted segments, inner corners small, the chosen
  * one a filled full pill. */
-.settings-heading + .settings-note { margin: 0 20px; }
+.settings-heading + .settings-note, .settings-heading + .settings-note + .settings-note { margin: 0 20px; }
 .supermd-window .settings-card .settings-modes button, .supermd-window .settings-card .settings-modes button:not(:checked) {
   min-height: 44px;
   border-radius: 10px;

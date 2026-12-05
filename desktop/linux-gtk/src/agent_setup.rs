@@ -174,6 +174,9 @@ fn guide_button(title: &str, steps: Vec<(String, Vec<String>)>) -> gtk::Button {
                         .label(command.as_str())
                         .xalign(0.0)
                         .selectable(true)
+                        // Not a tab stop: opening the guide would focus the
+                        // first command and show a caret in it.
+                        .focusable(false)
                         .wrap(true)
                         .wrap_mode(gtk::pango::WrapMode::WordChar)
                         .max_width_chars(52)

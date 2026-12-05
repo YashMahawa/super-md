@@ -90,6 +90,24 @@ pub(crate) fn launcher() -> Option<PathBuf> {
     glib::find_program_in_path("super-md")
 }
 
+/// Keep the skill copies Super MD installed into agents (recorded in
+/// ~/.config/super-md/agent-integrations.json) in step with this version:
+/// runs `super-md agent integrations sync-skills` in the background, which
+/// only rewrites copies whose content changed.
+pub(crate) fn sync_installed_skills() {
+    if !glib::user_config_dir().join("super-md/agent-integrations.json").is_file() {
+        return;
+    }
+    let Some(launcher) = launcher() else { return };
+    let spawned = gtk::gio::SubprocessLauncher::new(
+        gtk::gio::SubprocessFlags::STDOUT_SILENCE | gtk::gio::SubprocessFlags::STDERR_SILENCE,
+    )
+    .spawn(&[launcher.as_os_str(), "agent".as_ref(), "integrations".as_ref(), "sync-skills".as_ref()]);
+    if let Ok(process) = spawned {
+        process.wait_async(gtk::gio::Cancellable::NONE, |_| {});
+    }
+}
+
 fn shell_quote(text: &str) -> String {
     if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+=:@,".contains(c)) {
         text.to_owned()

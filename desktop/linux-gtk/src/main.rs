@@ -2488,6 +2488,7 @@ fn main() -> glib::ExitCode {
                 eprintln!("Live Agent Access could not start: {error}");
             }
         }
+        agent_clients::sync_installed_skills();
     });
     app.connect_shutdown(|_| {
         cloud_mcp::stop();
