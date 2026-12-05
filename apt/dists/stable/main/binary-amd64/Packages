@@ -18,3 +18,24 @@ Filename: pool/main/s/super-md/super-md_0.7.0-beta.1_amd64.deb
 Size: 23384592
 MD5sum: f05300eb079142d693782c6a39c3d773
 SHA256: 984ae52d6556e08b94665e804bf0c43208ed4c722cc20d45b70a39cab6ede448
+
+Package: super-md
+Version: 0.7.0~beta.2
+Architecture: amd64
+Maintainer: Yash Mahawar <yashmahawar4338@gmail.com>
+Installed-Size: 74762
+Depends: libgtk-4-1 (>= 4.14), libpango-1.0-0 (>= 1.56), libglib2.0-0t64 | libglib2.0-0, libcairo2, libgdk-pixbuf-2.0-0, libgraphene-1.0-0, libenchant-2-2, libgcc-s1, libc6 (>= 2.39)
+Recommends: python3 (>= 3.10), python3-venv, curl
+Suggests: cloudflared
+Section: editors
+Priority: optional
+Homepage: https://github.com/YashMahawa/super-md
+Description: Markdown and portable .smd study-notes editor
+ Super MD writes, reads and typesets Markdown and portable .smd study
+ notes with maths, diagrams and slides. It includes an MCP server and
+ skill so AI agents (Claude, Codex, Gemini, Cursor…) can work with the
+ notes you have open.
+Filename: pool/main/s/super-md/super-md_0.7.0-beta.2_amd64.deb
+Size: 23385768
+MD5sum: 801d0e77a3f0a06d9631df1b67b817aa
+SHA256: 489e010327fc2c584d43001862ae4c9b5ade8e4ab5747dde309b45a18fdc38a2

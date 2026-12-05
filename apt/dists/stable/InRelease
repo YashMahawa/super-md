@@ -8,14 +8,14 @@ Codename: stable
 Architectures: amd64
 Components: main
 Description: Markdown and portable .smd study-notes editor
-Date: Sat, 05 Dec 2026 06:30:41 GMT
+Date: Sat, 05 Dec 2026 17:53:06 GMT
 SHA256:
- a61bd9fd6ec86772cfa4c8473dd29ecb20545601b4ab56064ebbf9f58b06448f        961 main/binary-amd64/Packages
- b7313027e713a87d49f98021f9cd6403b24caadbe11aecf88e6a14e9b863bb51        633 main/binary-amd64/Packages.gz
+ 4a3243a8e21776825ae84939585ec1b52906cb27bf333e33452591f53ab56a8e       1923 main/binary-amd64/Packages
+ 78b167cdf1032b183564511d644fcbeb7554a71e6337ee72978f7bc69108de01        736 main/binary-amd64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQR/L03gdJ/LbPJY9XHhA2MIbZNL9AUCaxOvkQAKCRDhA2MIbZNL
-9G02AQCh1xPm12+xSQzxNU+kNdQV/3TAlfUMAfu3h4MZqjWenAEA9HVtSOywcLgt
-e5m6rpcBYtoTC1Her1Y+PR/WpRYPRws=
-=xPRl
+iHUEARYKAB0WIQR/L03gdJ/LbPJY9XHhA2MIbZNL9AUCaxRPggAKCRDhA2MIbZNL
+9OIAAP99SDZbPdXVS9mZK6kqkK5FHQv/xBXcY2W1EpRbQ2IfxwEAhmtSh0enTDxc
+WB86skN2V9gb4gy7Bl8bk0aWET4bxgY=
+=hh7y
 -----END PGP SIGNATURE-----
