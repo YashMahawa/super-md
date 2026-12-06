@@ -14,6 +14,8 @@ mod media;
 mod picker;
 #[cfg(windows)]
 mod platform;
+#[cfg(windows)]
+mod presenter;
 #[cfg(any(windows, test))]
 mod projection;
 #[cfg(windows)]

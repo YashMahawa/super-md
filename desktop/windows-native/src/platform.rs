@@ -1,7 +1,7 @@
 use crate::{
     clipboard, editor,
     export::{self, Format},
-    media, picker,
+    media, picker, presenter,
     reader::{self, Reader},
     seed,
     session::{Mode, Session},
@@ -72,6 +72,7 @@ const REPAIR: usize = 123;
 const CLOSE_TAB: usize = 124;
 const NEXT_TAB: usize = 125;
 const COMMANDS: usize = 126;
+const PRESENT_STEPS: usize = 127;
 const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (OPEN, "Open note"),
     (WORKSPACE, "Open workspace"),
@@ -87,6 +88,7 @@ const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (DARK, "Dark theme"),
     (SEED, "Custom seed colour"),
     (WORDS, "Word count"),
+    (PRESENT_STEPS, "Present steps"),
     (REPAIR, "Repair LaTeX"),
     (PDF, "Export PDF"),
     (THEMED_PDF, "Export light Material PDF"),
@@ -183,6 +185,7 @@ impl Document {
 
 struct Window {
     source: Cell<HWND>,
+    source_loaded: Cell<bool>,
     worker: RefCell<Option<Reader>>,
     tabs: Cell<HWND>,
     tree: Cell<HWND>,
@@ -733,14 +736,10 @@ impl Window {
     }
 
     unsafe fn activate(&self, parent: HWND) {
-        let (text, mode) = {
-            let doc = self.document.borrow();
-            (wide(doc.text()), doc.mode)
-        };
-        self.populating.set(true);
-        SetWindowTextW(self.source.get(), text.as_ptr());
-        SendMessageW(self.source.get(), EM_EMPTYUNDOBUFFER, 0, 0);
-        self.populating.set(false);
+        let mode = self.document.borrow().mode;
+        if self.source_loaded.replace(false) {
+            self.set_editor_text(windows_sys::w!(""));
+        }
         SendMessageW(
             self.reader.get(),
             EM_LINESCROLL,
@@ -749,6 +748,21 @@ impl Window {
         );
         self.show_mode(parent, mode);
         self.refresh_tabs(parent);
+    }
+
+    unsafe fn set_editor_text(&self, text: *const u16) {
+        self.populating.set(true);
+        SetWindowTextW(self.source.get(), text);
+        SendMessageW(self.source.get(), EM_EMPTYUNDOBUFFER, 0, 0);
+        self.populating.set(false);
+    }
+
+    unsafe fn load_editor(&self) {
+        if !self.source_loaded.get() {
+            let text = wide(self.document.borrow().text());
+            self.set_editor_text(text.as_ptr());
+            self.source_loaded.set(true);
+        }
     }
 
     unsafe fn select(&self, parent: HWND, requested: usize) {
@@ -1011,6 +1025,7 @@ impl Window {
             AppendMenuW(menu, MF_STRING, SAVE_AS, wide("Save as…").as_ptr());
             for (id, title) in [
                 (WORDS, "Word count"),
+                (PRESENT_STEPS, "Present steps…"),
                 (REPAIR, "Repair LaTeX…"),
                 (PDF, "Export PDF…"),
                 (THEMED_PDF, "Export light Material PDF…"),
@@ -1035,6 +1050,14 @@ impl Window {
     }
 
     unsafe fn source_text(&self) -> String {
+        if !self.source_loaded.get() {
+            return self
+                .document
+                .borrow()
+                .text()
+                .replace("\r\n", "\n")
+                .replace('\r', "\n");
+        }
         let edit = self.source.get();
         let options = TextLength {
             flags: GTL_PRECISE | GTL_NUMBYTES,
@@ -1082,6 +1105,7 @@ impl Window {
     }
 
     unsafe fn apply_edit(&self, text: &str, edit: Edit) {
+        self.load_editor();
         let hwnd = self.source.get();
         let start = editor::char_to_utf16(text, edit.start);
         let end = editor::char_to_utf16(text, edit.end);
@@ -1450,6 +1474,9 @@ impl Window {
     }
 
     unsafe fn show_mode(&self, parent: HWND, mode: Mode) {
+        if mode != Mode::Read {
+            self.load_editor();
+        }
         self.mode.set(mode);
         if matches!(mode, Mode::Read | Mode::Split) {
             self.render();
@@ -1467,6 +1494,29 @@ impl Window {
         });
     }
 
+    fn media_origin(&self) -> Option<media::Source> {
+        self.document
+            .borrow()
+            .file
+            .as_ref()
+            .map(|file| media::Source {
+                path: file.path.clone(),
+                note: file.note.clone(),
+            })
+    }
+
+    fn media_palette(&self) -> smd_document::mermaid::Palette {
+        let colors = self.colors();
+        let css = |value| seed::hex(from_rgb(value));
+        smd_document::mermaid::Palette {
+            background: css(colors.canvas),
+            foreground: css(colors.text),
+            surface: css(colors.surface),
+            alternate: css(colors.surface),
+            accent: css(colors.accent),
+        }
+    }
+
     unsafe fn render(&self) {
         let markdown = if self.document.borrow().dirty {
             self.source_text()
@@ -1475,48 +1525,53 @@ impl Window {
         };
         let colors = self.colors();
         if let Some(worker) = self.worker.borrow().as_ref() {
-            let file = self.document.borrow();
-            let origin = file.file.as_ref().map(|file| media::Source {
-                path: file.path.clone(),
-                note: file.note.clone(),
-            });
-            let css = |value| seed::hex(from_rgb(value));
-            let palette = smd_document::mermaid::Palette {
-                background: css(colors.canvas),
-                foreground: css(colors.text),
-                surface: css(colors.surface),
-                alternate: css(colors.surface),
-                accent: css(colors.accent),
-            };
-            worker.request(markdown, colors.text, colors.accent, origin, palette);
+            worker.request(
+                markdown,
+                colors.text,
+                colors.accent,
+                self.media_origin(),
+                self.media_palette(),
+            );
         }
     }
 
     unsafe fn present(&self) {
-        let Some(formatted) = self.worker.borrow().as_ref().and_then(Reader::take) else {
+        if let Some(formatted) = self.worker.borrow().as_ref().and_then(Reader::take) {
+            paint_rtf(self.reader.get(), &formatted);
+        }
+    }
+
+    unsafe fn present_steps(&self, parent: HWND) {
+        let decks = crate::projection::decks(&self.source_text());
+        if decks.is_empty() {
+            message(parent, "This note has no step cards.", MB_OK);
             return;
+        }
+        let choices: Vec<_> = decks
+            .iter()
+            .map(|deck| {
+                if deck.title.is_empty() {
+                    deck.steps[0].label.as_str()
+                } else {
+                    deck.title.as_str()
+                }
+            })
+            .collect();
+        let selected = if decks.len() == 1 {
+            Some(0)
+        } else {
+            picker::choose(parent, "Choose step cards", "", &choices)
         };
-        let reader = self.reader.get();
-        let first_line = SendMessageW(reader, EM_GETFIRSTVISIBLELINE, 0, 0);
-        let mut rest = formatted.as_bytes();
-        let mut stream = EditStream {
-            cookie: &mut rest as *mut &[u8] as usize,
-            error: 0,
-            read: read_rtf,
-        };
-        SendMessageW(reader, WM_SETREDRAW, 0, 0);
-        SendMessageW(reader, EM_SETREADONLY, 0, 0);
-        SendMessageW(
-            reader,
-            EM_STREAMIN,
-            SF_RTF,
-            (&mut stream as *mut EditStream) as isize,
-        );
-        let current_line = SendMessageW(reader, EM_GETFIRSTVISIBLELINE, 0, 0);
-        SendMessageW(reader, EM_LINESCROLL, 0, first_line - current_line);
-        SendMessageW(reader, EM_SETREADONLY, 1, 0);
-        SendMessageW(reader, WM_SETREDRAW, 1, 0);
-        windows_sys::Win32::Graphics::Gdi::InvalidateRect(reader, null(), 1);
+        if let Some(deck) = selected.and_then(|index| decks.into_iter().nth(index)) {
+            let colors = self.colors();
+            presenter::open(
+                parent,
+                deck,
+                self.media_origin(),
+                self.media_palette(),
+                [colors.canvas, colors.text, colors.accent],
+            );
+        }
     }
 
     unsafe fn title(&self, parent: HWND) {
@@ -1651,7 +1706,9 @@ unsafe fn choose_workspace(parent: HWND) -> Option<PathBuf> {
         return None;
     }
     let end = path.iter().position(|unit| *unit == 0)?;
-    Some(PathBuf::from(OsString::from_wide(&path[..end])))
+    PathBuf::from(OsString::from_wide(&path[..end]))
+        .canonicalize()
+        .ok()
 }
 
 fn label(doc: &Document) -> String {
@@ -1708,6 +1765,29 @@ impl CharFormat {
             face: [0; 32],
         }
     }
+}
+
+pub(crate) unsafe fn paint_rtf(reader: HWND, formatted: &str) {
+    let first_line = SendMessageW(reader, EM_GETFIRSTVISIBLELINE, 0, 0);
+    let mut rest = formatted.as_bytes();
+    let mut stream = EditStream {
+        cookie: &mut rest as *mut &[u8] as usize,
+        error: 0,
+        read: read_rtf,
+    };
+    SendMessageW(reader, WM_SETREDRAW, 0, 0);
+    SendMessageW(reader, EM_SETREADONLY, 0, 0);
+    SendMessageW(
+        reader,
+        EM_STREAMIN,
+        SF_RTF,
+        (&mut stream as *mut EditStream) as isize,
+    );
+    let current_line = SendMessageW(reader, EM_GETFIRSTVISIBLELINE, 0, 0);
+    SendMessageW(reader, EM_LINESCROLL, 0, first_line - current_line);
+    SendMessageW(reader, EM_SETREADONLY, 1, 0);
+    SendMessageW(reader, WM_SETREDRAW, 1, 0);
+    InvalidateRect(reader, null(), 1);
 }
 
 // The RichEdit callback and all access to the byte slice are synchronous.
@@ -1949,6 +2029,7 @@ unsafe extern "system" fn window_proc(
                 );
             }
             (REPAIR, 0) => window.repair_math(hwnd),
+            (PRESENT_STEPS, 0) => window.present_steps(hwnd),
             (SAVE_AS, 0) => window.save(hwnd, true),
             (CLEAR_RECENT, 0) => window.session.borrow_mut().recent.clear(),
             (id @ RECENT_FIRST..=211, 0) => {
@@ -2065,6 +2146,7 @@ pub fn run() {
     };
     let window = Box::new(Window {
         source: Cell::new(null_mut()),
+        source_loaded: Cell::new(false),
         worker: RefCell::new(None),
         tabs: Cell::new(null_mut()),
         tree: Cell::new(null_mut()),

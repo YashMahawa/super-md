@@ -323,6 +323,26 @@ pub fn rich_presentation(source: &str) -> Vec<Block> {
     parse_presentation(source, true)
 }
 
+/// The leading YAML body, recognized with the same parser as the reader.
+pub fn yaml_metadata(source: &str) -> Option<&str> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    if !source.starts_with("---") {
+        return None;
+    }
+    let (event, range) = Parser::new_ext(source, markdown_options())
+        .into_offset_iter()
+        .next()?;
+    if !matches!(
+        event,
+        Event::Start(Tag::MetadataBlock(pulldown_cmark::MetadataBlockKind::YamlStyle))
+    ) {
+        return None;
+    }
+    let (_, body) = source[range].trim_end().split_once('\n')?;
+    let (body, _) = body.rsplit_once('\n').unwrap_or(("", body));
+    Some(body.trim_end_matches('\r'))
+}
+
 pub fn link_at(source: &str, character: i32) -> Option<String> {
     let (offset, _) = source
         .char_indices()

@@ -22,31 +22,50 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 pub unsafe fn choose(owner: HWND, title: &str, initial: &str, choices: &[&str]) -> Option<usize> {
+    let model = Model {
+        choices,
+        initial,
+        visible: RefCell::new(Vec::new()),
+    };
+    let result = dialog(
+        owner,
+        title,
+        (264, 192),
+        0,
+        Some(dialog_proc),
+        (&model as *const Model<'_>) as isize,
+    );
+    (result > 0).then(|| result as usize - 1)
+}
+
+pub unsafe fn dialog(
+    owner: HWND,
+    title: &str,
+    size: (u16, u16),
+    extra_style: u32,
+    procedure: DLGPROC,
+    state: LPARAM,
+) -> isize {
     // The template is a standard Win32 dialog with no resource-defined controls.
     // DWORD-aligned storage keeps the variable UTF-16 title correctly aligned.
     let caption = wide(title);
     let mut storage = vec![0u32; (11 + caption.len()).div_ceil(2)];
     let words =
         std::slice::from_raw_parts_mut(storage.as_mut_ptr().cast::<u16>(), storage.len() * 2);
-    let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME as u32 | DS_CENTER as u32;
+    let style =
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME as u32 | DS_CENTER as u32 | extra_style;
     words[0] = style as u16;
     words[1] = (style >> 16) as u16;
-    words[7] = 264; // Width and height are in dialog units.
-    words[8] = 192;
+    words[7] = size.0; // Width and height are in dialog units.
+    words[8] = size.1;
     words[11..11 + caption.len()].copy_from_slice(&caption);
-    let model = Model {
-        choices,
-        initial,
-        visible: RefCell::new(Vec::new()),
-    };
-    let result = DialogBoxIndirectParamW(
+    DialogBoxIndirectParamW(
         GetModuleHandleW(null()),
         storage.as_ptr().cast::<DLGTEMPLATE>(),
         owner,
-        Some(dialog_proc),
-        (&model as *const Model<'_>) as isize,
-    );
-    (result > 0).then(|| result as usize - 1)
+        procedure,
+        state,
+    )
 }
 
 unsafe fn update(dialog: HWND, model: &Model<'_>) {
@@ -211,7 +230,8 @@ unsafe extern "system" fn dialog_proc(
         SendMessageW(dialog, DM_SETDEFID, IDOK as usize, 0);
         update(dialog, model);
         SetFocus(query);
-        SendMessageW(query, 0x00b1, usize::MAX, 0); // EM_SETSEL: leave insertion point at end.
+        let end = model.initial.encode_utf16().count();
+        SendMessageW(query, 0x00b1, end, end as isize); // EM_SETSEL
         return 0;
     }
     let Some(model) = (GetWindowLongPtrW(dialog, GWLP_USERDATA) as *const Model<'_>).as_ref()

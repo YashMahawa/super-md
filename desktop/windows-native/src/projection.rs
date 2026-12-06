@@ -2,18 +2,50 @@ use smd_document::{Block, BlockKind, Run, RunKind};
 
 pub fn blocks(markdown: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
+    if let Some(metadata) = smd_document::yaml_metadata(markdown) {
+        let lines = metadata.lines().filter(|line| {
+            let line = line.trim_start();
+            !line.is_empty() && !line.starts_with('#')
+        });
+        let mut text = String::from("Properties");
+        for line in lines {
+            text.push('\n');
+            text.push_str(line);
+        }
+        if text.contains('\n') {
+            let mut block = label(text, 0);
+            block.kind = BlockKind::Paragraph;
+            block.callout_start = Some("properties".into());
+            block.callout_end = true;
+            blocks.push(block);
+        }
+    }
     append(markdown, &mut blocks, 0);
     blocks
 }
 
+#[cfg(windows)]
+pub fn decks(markdown: &str) -> Vec<smd_document::StepDeck> {
+    smd_document::rich_presentation(markdown)
+        .iter()
+        .filter_map(parse_deck)
+        .collect()
+}
+
+fn parse_deck(block: &Block) -> Option<smd_document::StepDeck> {
+    if block.kind != BlockKind::Code
+        || !matches!(block.language.as_str(), "smd-steps" | "smd-step-grid")
+    {
+        return None;
+    }
+    let body: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+    smd_document::parse_steps(&body)
+}
+
 fn append(markdown: &str, output: &mut Vec<Block>, depth: usize) {
     for block in smd_document::rich_presentation(markdown) {
-        if depth < 5
-            && block.kind == BlockKind::Code
-            && matches!(block.language.as_str(), "smd-steps" | "smd-step-grid")
-        {
-            let body: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-            if let Some(deck) = smd_document::parse_steps(&body) {
+        if depth < 5 {
+            if let Some(deck) = parse_deck(&block) {
                 if !deck.title.is_empty() {
                     output.push(label(deck.title, 3));
                 }
@@ -52,6 +84,16 @@ fn label(text: String, level: u8) -> Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn properties_preserve_order_and_multiline_values() {
+        let blocks = blocks("---\r\ntitle: Example\r\ntags:\r\n  - first\r\n---\r\n# Note");
+        assert_eq!(
+            blocks[0].runs[0].text,
+            "Properties\ntitle: Example\ntags:\n  - first"
+        );
+        assert_eq!(blocks[1].runs[0].text, "Note");
+    }
 
     #[test]
     fn step_projection_keeps_mathematics_in_the_note_flow() {
