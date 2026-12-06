@@ -79,6 +79,13 @@ impl Reader {
         signal.notify_one();
     }
 
+    pub fn cancel(&self) {
+        let mut state = self.shared.0.lock().unwrap();
+        state.revision += 1;
+        state.request = None;
+        state.result = None;
+    }
+
     pub fn take(&self) -> Option<String> {
         self.shared.0.lock().unwrap().result.take()
     }

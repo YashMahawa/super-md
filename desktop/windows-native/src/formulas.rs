@@ -37,11 +37,22 @@ pub fn render(
 ) -> Pictures {
     let mut result = Pictures::new();
     let deadline = Instant::now() + Duration::from_secs(30);
-    // Keep below the engine's 512 KiB JSON limit even for heavily escaped input.
-    for batch in input.chunks(10) {
-        if obsolete() || Instant::now() >= deadline {
+    let mut remaining = input;
+    while !remaining.is_empty() && !obsolete() && Instant::now() < deadline {
+        let mut bytes = 2;
+        let count = remaining
+            .iter()
+            .take(128)
+            .take_while(|snippet| {
+                bytes += serde_json::to_vec(snippet).map_or(512_288, |part| part.len() + 1);
+                bytes <= 500_000
+            })
+            .count();
+        if count == 0 {
             break;
         }
+        let (batch, rest) = remaining.split_at(count);
+        remaining = rest;
         if let Some(images) = run(engine, batch, &obsolete, deadline) {
             for (part, image) in batch.iter().zip(images) {
                 if let Some(picture) = image.and_then(|image| rasterize(image, color, part.display))
