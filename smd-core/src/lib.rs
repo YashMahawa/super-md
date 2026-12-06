@@ -8,6 +8,7 @@ pub mod frontmatter;
 pub mod reader_plan;
 pub mod agent_ops;
 pub mod android_native;
+pub mod chart;
 mod diagram;
 mod equations;
 mod math_compatibility;
@@ -1220,7 +1221,14 @@ impl<'a> Renderer<'a> {
                                 out.push_str(&format!("\n#smd-image(bytes({}), format: \"svg\")\n\n", string(&svg)));
                                 continue;
                             }
-                            if lang == "smd-chart" { bail!("Export preparation did not render a {lang} block"); }
+                            if lang == "smd-chart" {
+                                // A static snapshot at the sliders' values; an invalid
+                                // chart keeps its source instead of failing the PDF.
+                                if let Ok(svg) = chart::render_svg(&code).and_then(|svg| diagram::validate_svg(&svg)) {
+                                    out.push_str(&format!("\n#smd-image(bytes({}), format: \"svg\")\n\n", string(&svg)));
+                                    continue;
+                                }
+                            }
                             let raw_svg_fence = (lang.is_empty() || ["xml", "html", "svg+xml", "image/svg+xml"].contains(&lang.as_str()))
                                 && diagram::looks_like_svg(&code);
                             if ["svg", "smd-tree", "smd-diagram"].contains(&lang.as_str()) || raw_svg_fence {
