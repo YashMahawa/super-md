@@ -35,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.toUpperCase
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
@@ -139,7 +141,7 @@ private fun StepDeckContent(
                 Column(Modifier.fillMaxWidth().then(if (presenting) Modifier.fillMaxSize() else Modifier)
                     .verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                     // As on Linux: a small accent "STEP n" over the step's title.
-                    Text(stringResource(R.string.step_label, index + 1).uppercase(java.util.Locale.getDefault()),
+                    Text(stringResource(R.string.step_label, index + 1).toUpperCase(LocaleList.current),
                         style = MaterialTheme.typography.labelMedium, color = colors.primary,
                         letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp))
                     if (step.label.isNotBlank()) Text(step.label, Modifier.semantics { heading() }.padding(top = 2.dp, bottom = 8.dp),

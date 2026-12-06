@@ -19,9 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.toUpperCase
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
 
 /** One front-matter field: a scalar is a one-item list; lists show as chips. */
 internal data class NoteProperty(val key: String, val values: List<String>, val list: Boolean)
@@ -32,7 +33,7 @@ internal data class NoteProperty(val key: String, val values: List<String>, val 
  * Nested maps keep their text. Null when the note has no front matter.
  */
 internal fun noteProperties(markdown: String): List<NoteProperty>? {
-    val text = markdown.removePrefix("﻿")
+    val text = markdown.removePrefix(0xFEFF.toChar().toString())
     if (!text.startsWith("---\n") && !text.startsWith("---\r\n")) return null
     val lines = text.lines()
     val end = (1 until lines.size).firstOrNull { lines[it].trimEnd() == "---" || lines[it].trimEnd() == "..." } ?: return null
@@ -82,7 +83,7 @@ internal fun PropertiesCard(properties: List<NoteProperty>, size: Float) {
         }
         rows.forEach { property ->
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
-                Text(property.key.uppercase(Locale.getDefault()), Modifier.widthIn(min = 64.dp, max = 120.dp).padding(top = 3.dp, end = 12.dp),
+                Text(property.key.toUpperCase(LocaleList.current), Modifier.widthIn(min = 64.dp, max = 120.dp).padding(top = 3.dp, end = 12.dp),
                     style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceVariant)
                 if (property.list) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     property.values.forEach { value ->
