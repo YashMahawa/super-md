@@ -26,7 +26,6 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -198,7 +197,7 @@ internal fun ImmersiveViewer(request: ViewerRequest, motion: Boolean, onDismiss:
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val label = stringResource(R.string.viewer_label, request.title)
     val resetLabel = stringResource(R.string.viewer_reset)
-    BoxWithConstraints(
+    Box(
         Modifier.fillMaxSize().background(palette.surface).testTag("immersiveViewer")
             .onSizeChanged { box = it }
             .focusRequester(focus).focusable()

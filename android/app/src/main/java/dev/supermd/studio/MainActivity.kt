@@ -366,6 +366,17 @@ internal fun validateAgentSavePrecheck(
     val shapes=remember(custom){val radius=custom?.optJSONObject("metrics")?.optDouble("controlRadius",Double.NaN);if(radius!=null&&radius.isFinite())Shapes().copy(extraSmall=RoundedCornerShape(radius.toFloat().coerceIn(0f,16f).dp),small=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),medium=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),large=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp))else Shapes().copy(extraSmall=RoundedCornerShape(14.dp))}
     // The window behind Compose takes the theme's surface, so no light frame
     // flashes on a dark theme during launch, rotation, the keyboard or a mode switch.
+    // Tell the system the app's own light/dark choice, so the launch splash
+    // and window (values-night) match it instead of flashing the other one.
+    LaunchedEffect(state.theme) {
+        if (Build.VERSION.SDK_INT >= 31) runCatching {
+            activity.getSystemService(android.app.UiModeManager::class.java)?.setApplicationNightMode(when (state.theme) {
+                "system" -> android.app.UiModeManager.MODE_NIGHT_AUTO
+                "dark", "black" -> android.app.UiModeManager.MODE_NIGHT_YES
+                else -> android.app.UiModeManager.MODE_NIGHT_NO
+            })
+        }
+    }
     LaunchedEffect(colors.surface) { activity.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(colors.surface.toArgb())) }
     MaterialExpressiveTheme(colorScheme = shown, shapes=shapes, motionScheme = if (state.motion && systemMotion) MotionScheme.expressive() else NoMotionScheme) {
         Surface(Modifier.fillMaxSize(), color = shown.surface, contentColor = shown.onSurface) {
