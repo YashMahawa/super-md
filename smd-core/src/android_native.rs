@@ -85,6 +85,8 @@ pub fn live_json(source: &str) -> String {
             LiveStyle::CalloutTop | LiveStyle::CalloutBottom => ("calloutEdge", 0, 0),
             LiveStyle::ListItem(depth, marker) => ("list", depth, marker),
             LiveStyle::Blank => ("blank", 0, 0),
+            // Older Android builds ignore unknown names; this reads as code.
+            LiveStyle::Properties => ("code", 0, 0),
         };
         json!([start, end, name, a, b])
     }).collect();

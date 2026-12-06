@@ -35,6 +35,7 @@ pub(super) struct LiveEditor {
     link: gtk::TextTag,
     reveal: gtk::TextTag,
     blank: gtk::TextTag,
+    properties: gtk::TextTag,
     /// Callout title colours by callout kind, as Read draws them.
     title_kinds: RefCell<std::collections::HashMap<String, gtk::TextTag>>,
     /// Hanging list indents by (depth, visible marker width in pixels).
@@ -79,6 +80,7 @@ impl LiveEditor {
             // An empty line's newline sets its height: a short one gives the
             // reader's paragraph margin instead of a whole blank line.
             blank: gtk::TextTag::builder().scale(0.45).build(),
+            properties: gtk::TextTag::builder().scale(0.8).family("monospace").pixels_below_lines(2).build(),
             title_kinds: RefCell::new(std::collections::HashMap::new()),
             lists: RefCell::new(std::collections::HashMap::new()),
         });
@@ -255,6 +257,7 @@ impl LiveEditor {
             tag.set_foreground_rgba(Some(&decorations::callout_color(kind)));
         }
         self.marker.set_foreground_rgba(Some(&quiet));
+        self.properties.set_foreground_rgba(Some(&quiet));
         self.code.set_foreground_rgba((!live).then_some(&code));
         self.math.set_foreground_rgba(Some(&formula));
         self.math_command.set_foreground_rgba(Some(&if live { formula } else { command }));
@@ -288,6 +291,7 @@ impl LiveEditor {
             (LiveStyle::CalloutTop, &self.callout_top),
             (LiveStyle::CalloutBottom, &self.callout_bottom),
             (LiveStyle::Blank, &self.blank),
+            (LiveStyle::Properties, &self.properties),
         ]
         .into_iter()
         .chain(

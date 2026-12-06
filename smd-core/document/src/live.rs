@@ -23,6 +23,9 @@ pub enum LiveStyle {
     /// An empty line between blocks; drawn shorter so paragraph gaps
     /// match the reader's margins rather than a full blank line.
     Blank,
+    /// The YAML/TOML properties block at the top: compact and quiet, so
+    /// Live reads like Read's properties card instead of raw text.
+    Properties,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -225,6 +228,10 @@ pub fn live_layout(source: &str, rich: bool) -> (Vec<LiveSpan>, Vec<LiveDecorati
                     style: LiveStyle::Marker,
                 });
                 decorations.push(LiveDecoration::Rule(line_range));
+                None
+            }
+            Event::Start(Tag::MetadataBlock(_)) if rich => {
+                spans.push(LiveSpan { bytes: line_range.clone(), style: LiveStyle::Properties });
                 None
             }
             Event::Start(Tag::Strong) => Some((2, LiveStyle::Bold)),
