@@ -1,0 +1,90 @@
+name: Windows native
+
+on:
+  push:
+    branches: [main, experimental/native-replacement]
+    paths:
+      - desktop/windows-native/**
+      - desktop/linux-gtk/src/seed.rs
+      - docs/skills/super-md/**
+      - desktop/agent_cli.py
+      - desktop/cloudflared_setup.py
+      - desktop/mcp_server.py
+      - desktop/test_windows_cloudflared_setup.py
+      - desktop/test_mcp_server.py
+      - smd-core/**
+      - .github/workflows/windows-native.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}\target
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/windows-native -> ../../target
+            smd-core -> ../target
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the Windows MCP setup and authentication
+        env:
+          PYTHONPATH: desktop
+        run: python -m unittest desktop.test_windows_cloudflared_setup test_mcp_server.QuickTunnelTest test_mcp_server.BearerAuthTest
+      - name: Test the Windows app
+        run: cargo test --locked --manifest-path desktop/windows-native/Cargo.toml
+      - name: Build the native app and shared engine
+        run: |
+          cargo build --locked --release --manifest-path desktop/windows-native/Cargo.toml
+          cargo build --locked --release --manifest-path smd-core/Cargo.toml --bin smd-engine
+      - name: Typeset inline and display math with the packaged engine
+        shell: pwsh
+        run: |
+          '[{"tex":"x^2","display":false},{"tex":"\\frac{a}{b}","display":true}]' |
+            .\target\release\smd-engine.exe formula-images-partial-json > formula-test.json
+          if ($LASTEXITCODE -ne 0) { throw "Formula engine returned $LASTEXITCODE" }
+          $result = Get-Content -Raw formula-test.json | ConvertFrom-Json
+          if ($result.Count -ne 2 -or @($result | Where-Object {
+            $_.width -gt 0 -and $_.height -gt 0 -and $_.svg -like '*<path*'
+          }).Count -ne 2) { throw "Expected two typeset SVG formulas" }
+      - name: Smoke test themed PDF and Obsidian export
+        shell: pwsh
+        run: |
+          Set-Content -Encoding utf8 smoke.md @('# Windows native', '', 'Inline math $x^2$.')
+          .\target\release\smd-engine.exe export smoke.md smoke.pdf --theme-accent '#386aaf'
+          if ($LASTEXITCODE -ne 0) { throw "PDF export failed" }
+          .\target\release\smd-engine.exe obsidian smoke.zip smoke.md
+          if ($LASTEXITCODE -ne 0) { throw "Obsidian export failed" }
+          $pdf = [System.IO.File]::ReadAllBytes((Resolve-Path smoke.pdf))
+          if ([System.Text.Encoding]::ASCII.GetString($pdf, 0, 5) -ne '%PDF-') {
+            throw "Expected a PDF file"
+          }
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path smoke.zip))
+          try {
+            if (-not ($zip.Entries | Where-Object { $_.FullName -like '*.md' })) {
+              throw "Expected a Markdown note in the ZIP"
+            }
+          } finally { $zip.Dispose() }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-test-binaries
+          path: |
+            target/release/supermd-windows.exe
+            target/release/smd-engine.exe
+          if-no-files-found: error
