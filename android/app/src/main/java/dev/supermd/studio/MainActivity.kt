@@ -1249,6 +1249,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     onPasteImage = { uri, _ -> pasteImage.value(uri) }
                                     onTrigger = { kind, at -> editorTrigger.value(kind, at) }
                                     onPeekLink = { peekLink.value(it) }
+                                    onOpenPicture = { openViewer.value(it) }
                                     sourceEditor = this
                                 }
                             },

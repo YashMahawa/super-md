@@ -214,6 +214,26 @@ internal class NativeLiveEditor(
         if (fresh) { fresh = false; incoming = null; setQuietly(target) }
     }
 
+    /** A tapped picture or diagram (not on the caret's line), for the immersive viewer. */
+    var onOpenPicture: ((ViewerRequest) -> Unit)? = null
+
+    override fun tappedAt(x: Float, y: Float): Boolean {
+        val open = onOpenPicture ?: return false
+        val content = text ?: return false
+        val offset = offsetAt(x, y).takeIf { it >= 0 } ?: return false
+        if (content !is Spanned || content.getSpans(offset, offset, Picture::class.java).isEmpty()) return false
+        val element = parsed?.elements?.firstOrNull { offset >= it.start && offset <= it.end && (it.kind == "image" || it.kind == "diagram") } ?: return false
+        val source = element.data.getString(3)
+        val dark = look.dark
+        open(if (element.kind == "diagram") ViewerRequest(context.getString(R.string.viewer_diagram)) { maxSide ->
+            val mermaid = element.data.getBoolean(4)
+            Pictures.viewerVector(source, mermaid, dark, maxSide)?.let { ViewerContent.Still(it.bitmap) }
+        } else ViewerRequest(source.substringAfterLast('/')) { maxSide ->
+            openAsset(source)?.let { asset -> decodeViewerContent(asset.open, asset.mime, maxSide) }
+        })
+        return true
+    }
+
     private val pxPerPt get() = Pictures.mathScale(textSize)
     private val column get() = (width - paddingLeft - paddingRight).coerceAtLeast(1)
     private fun display(element: Element) = element.kind != "formula" || element.data.optBoolean(4)
