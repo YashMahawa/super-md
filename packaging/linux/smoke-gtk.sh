@@ -45,7 +45,7 @@ for mode in read live source split; do
     printf '{"version":1,"windows":[{"active":5,"tabs":[%s]}]}\n' "$tabs" > "$home/.config/super-md/native-gtk-session.json"
     log="$work/$mode.log"
     HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_CACHE_HOME="$home/.cache" \
-        SUPERMD_ENGINE_PATH="$engine" GDK_BACKEND=x11 GSK_RENDERER=cairo RUST_BACKTRACE=1 \
+        SUPERMD_ENGINE_PATH="$engine" GDK_BACKEND=x11 GSK_RENDERER=cairo RUST_BACKTRACE=1 SUPERMD_TRACE_GRAPHICS=1 \
         "$app" > "$log" 2>&1 &
     pid=$!
     sleep "$seconds"
@@ -59,6 +59,11 @@ for mode in read live source split; do
     fi
     if grep -qE "panicked at|SIGSEGV|SIGABRT|Aborted|core dumped" "$log"; then
         echo "smoke-gtk: $mode mode: crash in the log" >&2
+        status=1
+    fi
+    prepared=$(grep -c "^Prepared note" "$log" || true)
+    if [ "$prepared" -lt 6 ]; then
+        echo "smoke-gtk: $mode mode: only $prepared of 6 restored tabs were prepared" >&2
         status=1
     fi
     echo "--- $mode ($(wc -l < "$log") log lines)"

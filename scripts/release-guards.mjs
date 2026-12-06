@@ -13,7 +13,9 @@ const DEFAULT_ALLOWED_PINNED_RELEASE_URLS = new Set([
 ]);
 
 export function versionFromTag(tag) {
-  if (!/^v\d+\.\d+\.\d+$/.test(tag || "")) throw new Error("Use a stable vMAJOR.MINOR.PATCH tag");
+  if (!/^v\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/.test(tag || "")) {
+    throw new Error("Use a vMAJOR.MINOR.PATCH tag, or vMAJOR.MINOR.PATCH-(alpha|beta|rc).N for a pre-release");
+  }
   return tag.slice(1);
 }
 export function validateVersions(tag, versions) {
@@ -21,20 +23,32 @@ export function validateVersions(tag, versions) {
   for (const [platform, value] of Object.entries(versions)) if (value !== version) throw new Error(`${platform} version ${value} does not match ${tag}`);
   return version;
 }
-export function validateAssets(tag, assets) {
-  const version = versionFromTag(tag);
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The release assets a Linux (and optionally Android) release must carry. */
+export function expectedAssets(version, { android = false } = {}) {
+  // GitHub turns the rpm's "~" into "."; pacman drops the "-" (0.7.0beta.3).
+  const rpm = `(?:${escape(version.replace("-", "~"))}|${escape(version.replace("-", "."))})`;
+  const pacman = escape(version.replace("-", ""));
   const roles = {
-    "Android arm64 release": (name) => name === `Super-MD-${version}-arm64-release.apk`,
-    "Linux AppImage": (name) => /_(?:amd64|x86_64)\.AppImage$/.test(name),
-    "Linux Debian": (name) => /_amd64\.deb$/.test(name),
-    "Linux RPM": (name) => /\.x86_64\.rpm$/.test(name),
-    "Windows installer": (name) => /_x64-setup\.exe$/.test(name),
-    "macOS Apple Silicon": (name) => /_aarch64\.dmg$/.test(name),
-    "macOS Intel": (name) => /_x64\.dmg$/.test(name),
+    "Linux AppImage": new RegExp(`^Super-MD-${escape(version)}-x86_64\\.AppImage$`),
+    "Linux Debian package": new RegExp(`^super-md_${escape(version)}_amd64\\.deb$`),
+    "Linux RPM package": new RegExp(`^super-md-${rpm}-\\d+\\.[a-z0-9]+\\.x86_64\\.rpm$`),
+    "Linux pacman package": new RegExp(`^super-md-${pacman}-\\d+-x86_64\\.pkg\\.tar\\.zst$`),
+    "Linux tarball": new RegExp(`^super-md-${escape(version)}-x86_64\\.tar\\.gz$`),
+    "Linux checksums": /^SHA256SUMS-linux$/,
+    "Linux checksum signature": /^SHA256SUMS-linux\.sig$/,
   };
-  for (const [role, matches] of Object.entries(roles)) {
-    const found = assets.filter((asset) => asset.name.includes(version) && matches(asset.name));
-    if (found.length !== 1 || !Number.isSafeInteger(found[0].size) || found[0].size < 1000 || found[0].state !== "uploaded") throw new Error(`Missing, ambiguous or incomplete ${role} asset for ${tag}`);
+  if (android) roles["Android arm64 release APK"] = new RegExp(`^Super-MD-${escape(version)}-arm64-release\\.apk$`);
+  return roles;
+}
+export function validateAssets(tag, assets, options = {}) {
+  const version = versionFromTag(tag);
+  for (const [role, pattern] of Object.entries(expectedAssets(version, options))) {
+    const found = assets.filter((asset) => pattern.test(asset.name));
+    const minimum = role.startsWith("Linux check") ? 32 : 1000;
+    if (found.length !== 1 || !Number.isSafeInteger(found[0].size) || found[0].size < minimum || found[0].state !== "uploaded") {
+      throw new Error(`Missing, ambiguous or incomplete ${role} asset for ${tag}`);
+    }
   }
   return true;
 }
@@ -87,17 +101,21 @@ export function validateReadmeReleaseLinks(markdown, { allowedPinnedUrls = DEFAU
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [command, tag, input] = process.argv.slice(2);
   if (command === "versions") {
-    const android = readFileSync("android/app/build.gradle.kts", "utf8");
-    const smdCore = readFileSync("smd-core/Cargo.toml", "utf8");
+    const cargo = (file) => readFileSync(file, "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
     validateReadmeReleaseLinks(readFileSync("README.md", "utf8"));
     console.log(validateVersions(tag, {
+      // package.json still versions the Android build info and the skill bundle.
       package: JSON.parse(readFileSync("package.json", "utf8")).version,
-      "smd-core": smdCore.match(/^version\s*=\s*"([^"]+)"/m)?.[1],
-      android: android.match(/versionName\s*=\s*"([^"]+)"/)?.[1],
+      "smd-core": cargo("smd-core/Cargo.toml"),
+      "smd-document": cargo("smd-core/document/Cargo.toml"),
+      "smd-portable": cargo("smd-core/portable/Cargo.toml"),
+      linux: cargo("desktop/linux-gtk/Cargo.toml"),
+      android: readFileSync("android/app/build.gradle.kts", "utf8").match(/versionName\s*=\s*"([^"]+)"/)?.[1],
     }));
   } else if (command === "assets") {
-    validateAssets(tag, JSON.parse(readFileSync(input, "utf8"))); console.log("All seven release packages are uploaded");
+    validateAssets(tag, JSON.parse(readFileSync(input, "utf8")), { android: process.argv.includes("--android") });
+    console.log("Every Linux package" + (process.argv.includes("--android") ? " and the Android APK" : "") + " is uploaded");
   } else if (command === "readme") {
     validateReadmeReleaseLinks(readFileSync(tag || "README.md", "utf8")); console.log("README release links route through latest release");
-  } else throw new Error("Expected versions TAG, assets TAG ASSETS_JSON, or readme [README_MD]");
+  } else throw new Error("Expected versions TAG, assets TAG ASSETS_JSON [--android], or readme [README_MD]");
 }
