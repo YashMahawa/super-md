@@ -9,6 +9,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Summarize
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +64,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -243,6 +261,7 @@ internal fun NativeDocumentRead(
     val initialIndex = remember(note.id, items) {
         itemIndexForOffset(items, initialReadingOffset)
     }
+    val properties = remember(note.content) { noteProperties(note.content) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val trackReadingOffset by rememberUpdatedState(onReadingOffsetChanged)
     var linkedIndex by remember(list) { mutableStateOf<Int?>(null) }
@@ -304,10 +323,14 @@ internal fun NativeDocumentRead(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeHeight + 18.dp, bottom = 64.dp),
         ) {
             items(items.size, key = { "${readItemOffset(items[it])}:$it" }, contentType = { items[it]::class }) { index ->
-                when (val item = items[index]) {
-                    is ReadItem.Single -> ReadBlock(item.block, context)
-                    is ReadItem.Table -> ReadTable(item.rows, context)
-                    is ReadItem.Quote -> ReadQuote(item, context)
+                // Front matter shows as a properties card above the first block (indices stay jump targets).
+                Column {
+                    if (index == 0) properties?.let { PropertiesCard(it, context.size) }
+                    when (val item = items[index]) {
+                        is ReadItem.Single -> ReadBlock(item.block, context)
+                        is ReadItem.Table -> ReadTable(item.rows, context)
+                        is ReadItem.Quote -> ReadQuote(item, context)
+                    }
                 }
             }
         }
@@ -499,7 +522,8 @@ private fun DisplayMath(tex: String, context: ReadContext) {
     val pxPerPt = Pictures.mathScale(with(density) { context.size.sp.toPx() })
     val formulas = remember(tex) { listOf(tex to true) }
     val result = readFormulas(formulas, pxPerPt, context.ink.toArgb())
-    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+    val sideways = rememberScrollState()
+    Box(Modifier.fillMaxWidth().sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
         val picture = result?.firstOrNull()
         when {
             picture != null -> with(density) {
@@ -539,10 +563,13 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
         visible = bounds.width > 0f && bounds.height > 0f
     }) {
         val width = constraints.maxWidth
+        // Raster pictures are sized like CSS pixels (one per dp, as on Linux), up to the column.
+        var raster by remember(source, vector) { mutableStateOf(false) }
         val drawn by produceState<Drawn?>(null, source, vector, width, context.dark, mermaid != null) {
             value = runCatching {
                 if (vector != null) Pictures.vector(vector, mermaid != null, context.dark, width)
                 else context.openAsset(source)?.let { asset ->
+                    raster = !asset.mime.contains("svg")
                     Pictures.image(asset.fingerprint, width, asset.mime.contains("svg"), asset.open)
                 }
             }.getOrNull()
@@ -564,7 +591,7 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
         val title = alt.ifBlank { source.substringAfterLast('/') }
         val viewerTitle = if (vector != null) stringResource(R.string.viewer_diagram) else title
         drawn?.let { picture ->
-            val scale = minOf(1f, width.toFloat() / picture.bitmap.width)
+            val scale = minOf(width.toFloat() / picture.bitmap.width, if (raster) density.density else 1f)
             // A tap opens the picture or diagram in the immersive viewer, drawn
             // again at screen resolution so zooming stays sharp.
             val open = if (link != null) ({ context.openLink(link) }) else context.openViewer?.let { show -> {
@@ -619,7 +646,8 @@ private fun CodeContents(block: NativeReadBlock, context: ReadContext, language:
     val palette = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHigh).padding(14.dp)) {
         if (language.isNotEmpty()) Text(language, color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Text(block.plainText.trimEnd('\n'), Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+        val sideways = rememberScrollState()
+        Text(block.plainText.trimEnd('\n'), Modifier.sidewaysFade(sideways).horizontalScroll(sideways).padding(top = 4.dp),
             fontFamily = FontFamily.Monospace, fontSize = (context.size * 0.88f).sp, lineHeight = (context.size * 1.4f).sp, softWrap = false,
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
         context.runPython?.takeIf { language == "python" }?.let { PythonCell(block.plainText, context, it) }
@@ -645,18 +673,54 @@ internal fun ReadStepMarkdown(markdown: String, context: ReadContext) {
 @Composable
 private fun ReadQuote(item: ReadItem.Quote, context: ReadContext) {
     val palette = MaterialTheme.colorScheme
-    val tint = if (item.callout != null) palette.primaryContainer.copy(alpha = 0.55f) else palette.surfaceContainer
-    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(20.dp)).background(tint).padding(16.dp, 12.dp)) {
-        item.blocks.forEachIndexed { index, block ->
-            if (index == 0 && item.callout != null) {
-                val title = block.plainText.substringBefore('\n')
-                Text(title, fontWeight = FontWeight.Bold, color = palette.primary, fontSize = context.size.sp, modifier = Modifier.padding(bottom = 4.dp),
-                    style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
-                val rest = block.runs.dropTitle(title.length)
-                if (rest.isNotEmpty()) ReadBlock(block.copy(runs = rest), context)
-            } else ReadBlock(block, context)
+    val kind = item.callout?.lowercase(Locale.ROOT)
+    // As on Linux: the page surface with an 8% accent wash, a 36% hairline,
+    // a 4 px accent bar inset 12 px, and the kind's icon before the title.
+    val accent = if (kind == null) palette.outline else calloutColor(kind, context.dark, palette.primary)
+    val shape = RoundedCornerShape(14.dp)
+    Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(shape).background(palette.surface).background(accent.copy(alpha = if (kind == null) 0.05f else 0.08f))
+        .border(1.dp, accent.copy(alpha = if (kind == null) 0.3f else 0.36f), shape)) {
+        Box(Modifier.matchParentSize().padding(vertical = 12.dp).wrapContentWidth(Alignment.Start).width(4.dp)
+            .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(accent.copy(alpha = if (kind == null) 0.5f else 1f)))
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 2.dp)) {
+            item.blocks.forEachIndexed { index, block ->
+                if (index == 0 && kind != null) {
+                    val title = block.plainText.substringBefore('\n')
+                    Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(calloutIcon(kind), null, Modifier.size((context.size * 1.15f).dp), tint = accent)
+                        Text(title.ifBlank { kind.replaceFirstChar { it.titlecase(Locale.ROOT) } }, Modifier.padding(start = 8.dp),
+                            fontWeight = FontWeight.SemiBold, color = accent, fontSize = context.size.sp,
+                            style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
+                    }
+                    val rest = block.runs.dropTitle(title.length)
+                    if (rest.isNotEmpty()) ReadBlock(block.copy(runs = rest), context)
+                } else ReadBlock(block, context)
+            }
         }
     }
+}
+
+/** Callout accents shared with Linux (light pages get the deeper shade). */
+internal fun calloutColor(kind: String, dark: Boolean, primary: Color): Color = when (kind) {
+    "tip", "hint", "success", "check", "done" -> if (dark) Color(0xff39aa7a) else Color(0xff1b6948)
+    "warning", "caution", "attention" -> if (dark) Color(0xffd49a3d) else Color(0xff7d520d)
+    "error", "danger", "failure", "fail", "missing", "bug" -> if (dark) Color(0xffdf6f72) else Color(0xffa52b30)
+    "info", "question", "faq", "help" -> if (dark) Color(0xff65a7e6) else Color(0xff245d92)
+    "example", "abstract", "summary", "tldr" -> if (dark) Color(0xffad8be3) else Color(0xff6b3998)
+    else -> primary
+}
+
+private fun calloutIcon(kind: String): androidx.compose.ui.graphics.vector.ImageVector = when (kind) {
+    "tip", "hint" -> Icons.Outlined.Lightbulb
+    "warning", "caution", "attention" -> Icons.Outlined.WarningAmber
+    "error", "danger", "failure", "fail", "missing", "bug" -> Icons.Outlined.ErrorOutline
+    "success", "check", "done" -> Icons.Outlined.CheckCircle
+    "question", "faq", "help" -> Icons.AutoMirrored.Outlined.HelpOutline
+    "answer", "solution" -> Icons.Outlined.TaskAlt
+    "example" -> Icons.AutoMirrored.Outlined.ListAlt
+    "quote", "cite" -> Icons.Outlined.FormatQuote
+    "abstract", "summary", "tldr" -> Icons.Outlined.Summarize
+    else -> Icons.Outlined.Info
 }
 
 private fun List<NativeReadRun>.dropTitle(length: Int): List<NativeReadRun> {
@@ -676,8 +740,11 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
     val cells = remember(rows) { rows.map(::tableCells) }
     val columns = cells.maxOf { it.size }
     val cap = with(LocalDensity.current) { 300.dp.roundToPx() }
-    Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainer)
-        .horizontalScroll(rememberScrollState())) {
+    val floor = with(LocalDensity.current) { 64.dp.roundToPx() }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    val viewport = constraints.maxWidth
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainer)
+        .let { box -> val sideways = rememberScrollState(); box.sidewaysFade(sideways).horizontalScroll(sideways) }) {
         Layout(content = {
             cells.forEachIndexed { row, line ->
                 repeat(columns) { column ->
@@ -689,11 +756,16 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
                 }
             }
         }) { measurables, constraints ->
-            val widths = IntArray(columns) { column ->
+            val widest = IntArray(columns) { column ->
                 (column until measurables.size step columns).maxOf { measurables[it].maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(cap)
             }
-            // A narrow table still fills the card: the last column takes the rest.
-            widths[columns - 1] += maxOf(0, constraints.minWidth - widths.sum())
+            // Adaptive widths: a column may shrink until its longest word or a
+            // quarter of its one-line width (prose wraps to about four lines).
+            val narrowest = IntArray(columns) { column ->
+                val word = (column until measurables.size step columns).maxOf { measurables[it].minIntrinsicWidth(Constraints.Infinity) }
+                maxOf(word, minOf(widest[column], maxOf(floor, widest[column] / 4))).coerceAtMost(widest[column])
+            }
+            val widths = tableColumnWidths(widest, narrowest, viewport)
             val placeables = measurables.mapIndexed { index, m -> m.measure(Constraints.fixedWidth(widths[index % columns])) }
             val heights = placeables.chunked(columns).map { row -> row.maxOf { it.height } }
             layout(widths.sum(), heights.sum()) {
@@ -707,6 +779,25 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
             }
         }
     }
+    }
+}
+
+/**
+ * Column widths for a table [viewport] wide: one-line widths when they fit
+ * (the last column takes any rest); otherwise wide columns give up room in
+ * proportion to their slack down to [narrowest]; if even that is too wide,
+ * the narrowest widths, and the table scrolls sideways.
+ */
+internal fun tableColumnWidths(widest: IntArray, narrowest: IntArray, viewport: Int): IntArray {
+    val full = widest.sum()
+    if (full <= viewport || viewport <= 0) return widest.copyOf().also { if (viewport > 0) it[it.lastIndex] += viewport - full }
+    val least = narrowest.sum()
+    if (least >= viewport) return narrowest.copyOf()
+    val slack = (full - least).toDouble()
+    val give = full - viewport
+    val widths = IntArray(widest.size) { widest[it] - ((widest[it] - narrowest[it]) * give / slack).toInt() }
+    widths[widths.lastIndex] += viewport - widths.sum()
+    return widths
 }
 
 /** Runs a Python cell in the app's Python worker; shows text and SVG figures. */
@@ -794,3 +885,22 @@ private fun YouTubeCard(id: String, title: String, link: String, context: ReadCo
         }
     }
 }
+
+/**
+ * Fades the edge a sideways-scrolling equation, table or code block can
+ * still scroll toward, so wide content reads as swipeable, not clipped.
+ */
+internal fun Modifier.sidewaysFade(state: androidx.compose.foundation.ScrollState): Modifier =
+    graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val edge = minOf(28.dp.toPx(), size.width / 4)
+            val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+            val back = state.value > 0
+            val forward = state.value < state.maxValue
+            if (if (rtl) forward else back) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), 0f, edge),
+                size = androidx.compose.ui.geometry.Size(edge, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            if (if (rtl) back else forward) drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - edge, size.width),
+                topLeft = androidx.compose.ui.geometry.Offset(size.width - edge, 0f), size = androidx.compose.ui.geometry.Size(edge, size.height),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+        }
