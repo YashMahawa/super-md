@@ -108,8 +108,20 @@ impl PdfControls {
             "margin": self.margin.value(), "fontSize": self.text.value(),
             "lineHeight": self.line.value(), "paragraphSpacing": self.paragraph.value(),
             "pageNumbers": self.page_numbers.is_active(), "themed": self.themed.is_active(),
+            "themeAccent": pdf_accent(),
         })
     }
+}
+
+/// The app's accent for the light Material PDF theme. A dark theme's pale
+/// accent is deepened, so the paper reads as an accent-tinted light page.
+fn pdf_accent() -> String {
+    let primary = crate::appearance::Skin::role("primary");
+    let (r, g, b) = (primary.red(), primary.green(), primary.blue());
+    let lightness = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let scale = if lightness > 0.45 { 0.45 / lightness } else { 1.0 };
+    let byte = |value: f32| ((value * scale).clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
 }
 
 /// A titled group of export options (an M3 filled card).
