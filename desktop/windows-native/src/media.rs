@@ -31,17 +31,17 @@ pub fn render(
         if obsolete() || remaining == 0 {
             break;
         }
-        if block.kind == BlockKind::Code && block.language == "mermaid" {
+        if block.kind == BlockKind::Code && matches!(block.language.as_str(), "mermaid" | "svg") {
             let content: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-            if let Some(diagram) = (content.len() <= 64 * 1024)
-                .then(|| mermaid::render_with(&content, colors))
-                .flatten()
-                .and_then(|svg_text| svg_picture(svg_text.as_bytes(), svg))
-            {
-                if diagram.png.len() <= remaining {
-                    remaining -= diagram.png.len();
-                    rendered.diagrams.insert(index, diagram);
-                }
+            let diagram = match block.language.as_str() {
+                "mermaid" if content.len() <= 64 * 1024 => mermaid::render_with(&content, colors)
+                    .and_then(|output| svg_picture(output.as_bytes(), svg)),
+                "svg" if content.len() <= 1024 * 1024 => svg_picture(content.as_bytes(), svg),
+                _ => None,
+            };
+            if let Some(diagram) = diagram.filter(|picture| picture.png.len() <= remaining) {
+                remaining -= diagram.png.len();
+                rendered.diagrams.insert(index, diagram);
             }
         }
         for target in block

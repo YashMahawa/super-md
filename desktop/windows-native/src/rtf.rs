@@ -1,5 +1,5 @@
 use crate::formulas::{snippet, Picture, Pictures};
-use smd_document::{Block, BlockKind, RunKind, BOLD, ITALIC, STRIKE};
+use smd_document::{Block, BlockKind, Run, RunKind, BOLD, ITALIC, STRIKE};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -25,6 +25,10 @@ pub fn presentation(
     rtf.push('}');
     let mut callout = false;
     for (index, block) in blocks.iter().enumerate() {
+        if block.kind == BlockKind::TableRow {
+            write_table_row(&mut rtf, block, pictures, images);
+            continue;
+        }
         rtf.push_str(r"{\pard\cf1\f0\fs26\sa180 ");
         if block.callout_start.is_some() {
             callout = true;
@@ -52,43 +56,7 @@ pub fn presentation(
             write_text(&mut rtf, "────────");
         }
         for run in &block.runs {
-            if let Some(image) = run
-                .target
-                .as_ref()
-                .filter(|_| run.kind == RunKind::Image)
-                .and_then(|target| images.get(target))
-            {
-                write_picture(&mut rtf, image);
-                continue;
-            }
-            if let Some(picture) = snippet(run).and_then(|part| pictures.get(&part)) {
-                if run.kind == RunKind::DisplayMath {
-                    rtf.push_str(r"\line ");
-                }
-                write_picture(&mut rtf, picture);
-                continue;
-            }
-            rtf.push('{');
-            if run.marks & BOLD != 0 {
-                rtf.push_str(r"\b ");
-            }
-            if run.marks & ITALIC != 0 {
-                rtf.push_str(r"\i ");
-            }
-            if run.marks & STRIKE != 0 {
-                rtf.push_str(r"\strike ");
-            }
-            if matches!(
-                run.kind,
-                RunKind::Code | RunKind::Math | RunKind::DisplayMath
-            ) {
-                rtf.push_str(r"\f1 ");
-            }
-            if run.kind == RunKind::Text && run.target.is_some() {
-                rtf.push_str(r"\ul\cf2 ");
-            }
-            write_text(&mut rtf, &run.text);
-            rtf.push('}');
+            write_run(&mut rtf, run, &run.text, pictures, images);
         }
         rtf.push_str(r"\par}");
         if block.callout_end {
@@ -97,6 +65,97 @@ pub fn presentation(
     }
     rtf.push('}');
     rtf
+}
+
+fn write_table_row(
+    rtf: &mut String,
+    block: &Block,
+    pictures: &Pictures,
+    images: &HashMap<String, Picture>,
+) {
+    let mut cells = vec![Vec::new()];
+    for run in &block.runs {
+        if run.kind == RunKind::Text {
+            for (index, part) in run.text.split('\t').enumerate() {
+                if index > 0 {
+                    cells.push(Vec::new());
+                }
+                cells.last_mut().unwrap().push((run, part));
+            }
+        } else {
+            cells.last_mut().unwrap().push((run, run.text.as_str()));
+        }
+    }
+    let width = (8_100 / cells.len()).max(850);
+    rtf.push_str(r"{\trowd\trgaph110\trleft0");
+    if block.table_header {
+        rtf.push_str(r"\trhdr");
+    }
+    for column in 1..=cells.len() {
+        let _ = write!(
+            rtf,
+            r"\clbrdrb\brdrs\brdrw10\brdrcf2\cellx{}",
+            width * column
+        );
+    }
+    rtf.push(' ');
+    for cell in cells {
+        rtf.push_str(r"\pard\intbl\cf1\f0\fs24 ");
+        for (run, text) in cell {
+            write_run(rtf, run, text, pictures, images);
+        }
+        rtf.push_str(r"\cell ");
+    }
+    rtf.push_str(r"\row}");
+}
+
+fn write_run(
+    rtf: &mut String,
+    run: &Run,
+    text: &str,
+    pictures: &Pictures,
+    images: &HashMap<String, Picture>,
+) {
+    if let Some(image) = run
+        .target
+        .as_ref()
+        .filter(|_| run.kind == RunKind::Image)
+        .and_then(|target| images.get(target))
+    {
+        write_picture(rtf, image);
+        return;
+    }
+    if let Some(picture) = snippet(run).and_then(|part| pictures.get(&part)) {
+        if run.kind == RunKind::DisplayMath {
+            rtf.push_str(r"\line ");
+        }
+        write_picture(rtf, picture);
+        return;
+    }
+    if text.is_empty() {
+        return;
+    }
+    rtf.push('{');
+    if run.marks & BOLD != 0 {
+        rtf.push_str(r"\b ");
+    }
+    if run.marks & ITALIC != 0 {
+        rtf.push_str(r"\i ");
+    }
+    if run.marks & STRIKE != 0 {
+        rtf.push_str(r"\strike ");
+    }
+    if matches!(
+        run.kind,
+        RunKind::Code | RunKind::Math | RunKind::DisplayMath
+    ) {
+        rtf.push_str(r"\f1 ");
+    }
+    if run.kind == RunKind::Text && run.target.is_some() {
+        rtf.push_str(r"\ul\cf2 ");
+    }
+    write_text(rtf, text);
+    rtf.push('}');
 }
 
 fn write_picture(rtf: &mut String, picture: &Picture) {
@@ -133,6 +192,23 @@ fn write_text(rtf: &mut String, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_preserves_cell_boundaries_and_formula_content() {
+        let blocks =
+            smd_document::rich_presentation("| Name | Value |\n|---|---|\n| Equation | $x^2$ |");
+        let rtf = presentation(
+            &blocks,
+            0,
+            0,
+            &Pictures::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(rtf.matches(r"\trowd").count(), 2);
+        assert_eq!(rtf.matches(r"\cell ").count(), 4);
+        assert!(rtf.contains(r"{\f1 x^2}"));
+    }
 
     #[test]
     fn rtf_preserves_structure_and_cannot_interpret_source_as_control_words() {

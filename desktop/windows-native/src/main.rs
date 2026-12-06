@@ -11,7 +11,11 @@ mod formulas;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
+mod picker;
+#[cfg(windows)]
 mod platform;
+#[cfg(any(windows, test))]
+mod projection;
 #[cfg(windows)]
 mod reader;
 #[cfg(any(windows, test))]

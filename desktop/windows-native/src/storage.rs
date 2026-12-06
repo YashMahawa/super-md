@@ -36,6 +36,73 @@ impl OpenNote {
         }
     }
 
+    pub fn insert_asset(&mut self, bytes: &[u8], name_hint: &str) -> Result<String> {
+        if bytes.len() > smd_portable::MAX_IMAGE {
+            bail!("Image exceeds 25 MB.");
+        }
+        let extension = match smd_portable::sniff_image(bytes) {
+            Some("image/png") => "png",
+            Some("image/jpeg") => "jpg",
+            Some("image/gif") => "gif",
+            Some("image/webp") => "webp",
+            Some("image/avif") => "avif",
+            _ if smd_portable::asset_mime(name_hint) == Some("image/svg+xml")
+                && std::str::from_utf8(bytes).is_ok() =>
+            {
+                "svg"
+            }
+            _ => bail!("Choose a PNG, JPEG, GIF, WebP, AVIF, or SVG image."),
+        };
+        let hash = Sha256::digest(bytes);
+        let stamp: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+        let stem = Path::new(name_hint)
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("image");
+        let file = smd_document::editing::asset_file_name(stem, &stamp, extension);
+        let target = format!("assets/{file}");
+        match self.note.as_ref() {
+            Note::Portable {
+                document,
+                compressed,
+            } => {
+                let mut updated = clone_portable(document);
+                updated.markdown.clone_from(&document.markdown);
+                let data = smd_portable::asset_data(&target, bytes)?;
+                if document
+                    .assets
+                    .get(&target)
+                    .is_some_and(|previous| previous != &data)
+                {
+                    bail!("An image already uses this filename.");
+                }
+                updated.assets.insert(target.clone(), data);
+                self.note = Arc::new(Note::Portable {
+                    document: updated,
+                    compressed: *compressed,
+                });
+            }
+            Note::Markdown { .. } => {
+                let parent = self.path.parent().context("Missing note folder")?;
+                let folder = parent.join("assets");
+                fs::create_dir_all(&folder)?;
+                let folder = folder.canonicalize()?;
+                if !folder.starts_with(parent) {
+                    bail!("The asset folder points outside the note folder.");
+                }
+                let output = folder.join(file);
+                if output.exists() {
+                    if fingerprint(&output)? != <[u8; 32]>::from(hash) {
+                        bail!("An image already uses this filename.");
+                    }
+                } else {
+                    write_atomic(&output, bytes, None, false)?;
+                }
+            }
+        }
+        Ok(target)
+    }
+
     pub fn save(&mut self, markdown: String) -> Result<()> {
         if fingerprint(&self.path)? != self.loaded {
             bail!("The note changed on disk. Use Save As to save a separate copy.");
@@ -191,6 +258,32 @@ pub fn write_atomic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inserted_asset_survives_portable_save_and_markdown_uses_a_relative_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let bytes = b"<svg xmlns='http://www.w3.org/2000/svg'/>";
+        let bundle = temp.path().join("note.smd");
+        let mut note = create(&bundle, String::new(), None).unwrap();
+        let target = note.insert_asset(bytes, "My diagram.svg").unwrap();
+        note.save(format!("![Diagram]({target})")).unwrap();
+        let restored = OpenNote::open(&bundle).unwrap();
+        let Note::Portable { document, .. } = restored.note.as_ref() else {
+            panic!("Expected a bundle")
+        };
+        assert_eq!(
+            smd_portable::image_bytes(&document.assets[&target])
+                .unwrap()
+                .1,
+            bytes
+        );
+
+        let adjacent = temp.path().join("note.md");
+        let mut note = create(&adjacent, String::new(), None).unwrap();
+        let copied = note.insert_asset(bytes, "My diagram.svg").unwrap();
+        assert_eq!(copied, target);
+        assert_eq!(fs::read(temp.path().join(copied)).unwrap(), bytes);
+    }
 
     #[test]
     fn existing_markdown_keeps_bom_and_crlf_and_detects_external_edits() {

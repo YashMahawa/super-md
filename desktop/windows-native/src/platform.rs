@@ -1,7 +1,7 @@
 use crate::{
     clipboard, editor,
     export::{self, Format},
-    media,
+    media, picker,
     reader::{self, Reader},
     seed,
     session::{Mode, Session},
@@ -28,20 +28,21 @@ use windows_sys::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Controls::{
-    InitCommonControlsEx, DRAWITEMSTRUCT, EM_EMPTYUNDOBUFFER, EM_GETFIRSTVISIBLELINE, EM_GETSEL,
-    EM_LINESCROLL, EM_REPLACESEL, EM_SETMARGINS, EM_SETREADONLY, EM_SETSEL, HTREEITEM,
-    ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, NMHDR, NM_DBLCLK, ODS_FOCUS,
-    TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS, TCM_GETCURSEL, TCM_GETITEMW, TCM_INSERTITEMW,
-    TCM_SETCURSEL, TCN_SELCHANGE, TCS_OWNERDRAWFIXED, TVE_EXPAND, TVGN_CARET, TVIF_PARAM,
-    TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVI_LAST, TVI_ROOT, TVM_DELETEITEM,
-    TVM_EXPAND, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_INSERTITEMW, TVM_SETBKCOLOR, TVM_SETTEXTCOLOR,
-    TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT,
+    InitCommonControlsEx, DRAWITEMSTRUCT, EM_CHARFROMPOS, EM_EMPTYUNDOBUFFER,
+    EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_REPLACESEL, EM_SETMARGINS, EM_SETREADONLY,
+    EM_SETSEL, HTREEITEM, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, NMHDR,
+    NM_DBLCLK, ODS_FOCUS, TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS, TCM_GETCURSEL, TCM_GETITEMW,
+    TCM_INSERTITEMW, TCM_SETCURSEL, TCN_SELCHANGE, TCS_OWNERDRAWFIXED, TVE_EXPAND, TVGN_CARET,
+    TVIF_PARAM, TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVI_LAST, TVI_ROOT,
+    TVM_DELETEITEM, TVM_EXPAND, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_INSERTITEMW, TVM_SETBKCOLOR,
+    TVM_SETTEXTCOLOR, TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT,
 };
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL};
 use windows_sys::Win32::UI::Shell::{
-    DefSubclassProc, RemoveWindowSubclass, SHBrowseForFolderW, SHGetPathFromIDListEx,
-    SetWindowSubclass, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW,
+    DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint,
+    RemoveWindowSubclass, SHBrowseForFolderW, SHGetPathFromIDListEx, SetWindowSubclass,
+    BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, HDROP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -70,6 +71,38 @@ const WORDS: usize = 122;
 const REPAIR: usize = 123;
 const CLOSE_TAB: usize = 124;
 const NEXT_TAB: usize = 125;
+const COMMANDS: usize = 126;
+const PALETTE_COMMANDS: &[(usize, &str)] = &[
+    (OPEN, "Open note"),
+    (WORKSPACE, "Open workspace"),
+    (RECENT, "Recent notes"),
+    (SAVE, "Save note"),
+    (SAVE_AS, "Save note as"),
+    (CLOSE_TAB, "Close tab"),
+    (READ, "Read mode"),
+    (LIVE, "Live mode"),
+    (SOURCE, "Source mode"),
+    (SPLIT, "Split mode"),
+    (LIGHT, "Light theme"),
+    (DARK, "Dark theme"),
+    (SEED, "Custom seed colour"),
+    (WORDS, "Word count"),
+    (REPAIR, "Repair LaTeX"),
+    (PDF, "Export PDF"),
+    (THEMED_PDF, "Export light Material PDF"),
+    (OBSIDIAN, "Export Obsidian ZIP"),
+];
+const INSERTIONS: &[(&str, &str, Option<(usize, usize)>)] = &[
+    ("Heading", "## Heading", Some((3, 10))),
+    ("Task list", "- [ ] Task", Some((6, 10))),
+    ("Callout", "> [!note] Note\n> Details", Some((17, 24))),
+    ("Display equation", "$$\nx^2\n$$", Some((3, 6))),
+    ("Code block", "```\ncode\n```", Some((4, 8))),
+    ("Mermaid diagram", "```mermaid\nflowchart LR\n  A --> B\n```", None),
+    ("Table", "| A | B |\n|---|---|\n|   |   |", None),
+    ("Step cards", "```smd-steps\n# Steps\n## First step\nDescribe the first step.\n## Second step\nDescribe the second step.\n```", None),
+    ("Horizontal rule", "---", None),
+];
 const EXPORT_DONE: u32 = WM_APP + 3;
 const RECENT_FIRST: usize = 200;
 const EDIT: usize = 110;
@@ -273,6 +306,7 @@ impl Window {
             1,
             (self as *const Window) as usize,
         );
+        DragAcceptFiles(self.source.get(), 1);
         SendMessageW(self.source.get(), EM_SETTEXTMODE, TM_PLAINTEXT, 0);
         SendMessageW(self.source.get(), EM_SETEVENTMASK, 0, ENM_CHANGE);
         for edit in [self.source.get(), self.reader.get()] {
@@ -1064,10 +1098,95 @@ impl Window {
         );
     }
 
+    unsafe fn insert_image(&self, bytes: &[u8], name_hint: &str) {
+        let parent = GetParent(self.source.get());
+        let result = self
+            .document
+            .borrow_mut()
+            .file
+            .as_mut()
+            .map(|note| note.insert_asset(bytes, name_hint));
+        let Some(result) = result else {
+            message(parent, "Save this note before adding images.", MB_OK);
+            return;
+        };
+        match result {
+            Ok(target) => {
+                let text = self.source_text();
+                let (start, end) = self.selection(&text);
+                let replacement = format!("![Image]({target})");
+                let caret = start + replacement.chars().count();
+                self.apply_edit(
+                    &text,
+                    Edit {
+                        start,
+                        end,
+                        text: replacement,
+                        select: (caret, caret),
+                    },
+                );
+            }
+            Err(error) => {
+                message(parent, &format!("{error:#}"), MB_OK | MB_ICONERROR);
+            }
+        }
+    }
+
+    unsafe fn drop_image(&self, drop: HDROP) {
+        let mut point = POINT::default();
+        let client = DragQueryPoint(drop, &mut point) != 0;
+        let units = DragQueryFileW(drop, 0, null_mut(), 0);
+        let mut path = vec![0u16; units as usize + 1];
+        let read = DragQueryFileW(drop, 0, path.as_mut_ptr(), units + 1);
+        DragFinish(drop);
+        if read == 0 {
+            return;
+        }
+        let path = PathBuf::from(OsString::from_wide(&path[..read as usize]));
+        let read_image = || -> std::io::Result<Vec<u8>> {
+            use std::io::Read;
+            let file = std::fs::File::open(&path)?;
+            if !file.metadata()?.is_file() {
+                return Err(std::io::Error::other("Drop an image file."));
+            }
+            let mut bytes = Vec::new();
+            file.take((smd_portable::MAX_IMAGE + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            Ok(bytes)
+        };
+        let bytes = match read_image() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                message(
+                    GetParent(self.source.get()),
+                    &format!("Could not read image. {error}"),
+                    MB_OK | MB_ICONERROR,
+                );
+                return;
+            }
+        };
+        if client {
+            let editor = self.source.get();
+            let offset = SendMessageW(editor, EM_CHARFROMPOS, 0, (&point as *const POINT) as isize);
+            if offset >= 0 {
+                SendMessageW(editor, EM_SETSEL, offset as usize, offset);
+            }
+        }
+        self.insert_image(
+            &bytes,
+            path.file_name().and_then(OsStr::to_str).unwrap_or("image"),
+        );
+    }
+
     unsafe fn paste(&self) -> bool {
         let Some(contents) = clipboard::read(self.source.get()) else {
             return false;
         };
+        if let Some(bytes) = contents.png.as_deref() {
+            self.insert_image(bytes, "image.png");
+            return true;
+        }
+
         let text = self.source_text();
         let (start, end) = self.selection(&text);
         let selected: String = text.chars().skip(start).take(end - start).collect();
@@ -1101,13 +1220,164 @@ impl Window {
         true
     }
 
+    fn wiki_candidates(&self) -> Vec<(String, PathBuf)> {
+        let session = self.session.borrow();
+        let workspace = session.workspace.as_deref();
+        let doc = self.document.borrow();
+        let parent = doc.path().and_then(Path::parent);
+        let nearby = parent
+            .and_then(|path| std::fs::read_dir(path).ok())
+            .into_iter()
+            .flatten()
+            .take(500)
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let path = entry.path();
+                (entry.file_type().ok()?.is_file() && crate::workspace::note_path(&path))
+                    .then_some(path)
+            });
+        let tree = self.tree_paths.borrow();
+        let mut paths: Vec<_> = nearby
+            .chain(tree.iter().cloned())
+            .chain(session.recent.iter().cloned())
+            .collect();
+        paths.sort_unstable();
+        paths.dedup();
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                let relative = workspace
+                    .and_then(|root| path.strip_prefix(root).ok())
+                    .unwrap_or_else(|| Path::new(path.file_name().unwrap_or_default()));
+                let title = relative.with_extension("").to_str()?.replace('\\', "/");
+                if title.contains(['[', ']', '|', '#']) {
+                    return None;
+                }
+                Some((title, path))
+            })
+            .collect()
+    }
+
+    unsafe fn wikilink_command(&self, command: usize, text: &str, caret: usize) -> bool {
+        let Some(link) = editor::wiki_at(text, caret) else {
+            return false;
+        };
+        let parent = GetParent(self.source.get());
+        let candidates = self.wiki_candidates();
+        if command == 13 {
+            let want = editing::note_key(link.target);
+            let found = candidates
+                .iter()
+                .find(|(title, _)| title.eq_ignore_ascii_case(link.target))
+                .or_else(|| {
+                    (!link.target.contains('/'))
+                        .then(|| {
+                            candidates
+                                .iter()
+                                .find(|(title, _)| editing::note_key(title) == want)
+                        })
+                        .flatten()
+                });
+            if let Some((_, path)) = found {
+                if GetKeyState(16) < 0 {
+                    // Shift previews the word content in the selected note.
+                    match OpenNote::open(path) {
+                        Ok(note) => {
+                            let summary = note
+                                .markdown()
+                                .lines()
+                                .filter(|line| !line.trim().is_empty())
+                                .take(7)
+                                .collect::<Vec<_>>()
+                                .join("\r\n");
+                            let summary: String = summary.chars().take(720).collect();
+                            message(
+                                parent,
+                                &format!(
+                                    "{}\r\n\r\n{summary}",
+                                    path.file_name().unwrap_or_default().to_string_lossy()
+                                ),
+                                MB_OK,
+                            );
+                        }
+                        Err(error) => {
+                            message(parent, &format!("{error:#}"), MB_OK | MB_ICONERROR);
+                        }
+                    }
+                } else {
+                    self.open(parent, path.clone());
+                }
+            }
+            return true;
+        }
+
+        let title = link.target.trim();
+        let root = self
+            .document
+            .borrow()
+            .path()
+            .and_then(Path::parent)
+            .map(Path::to_owned)
+            .or_else(|| self.session.borrow().workspace.clone());
+        let create = if editor::valid_note_title(title) && root.is_some() {
+            Some(format!("Create note “{title}”"))
+        } else {
+            None
+        };
+        let mut labels: Vec<_> = candidates.iter().map(|(title, _)| title.as_str()).collect();
+        if let Some(label) = create.as_deref() {
+            labels.push(label);
+        }
+        let Some(selected) = picker::choose(parent, "Link to a note", title, &labels) else {
+            return true;
+        };
+        let selected_title = if let Some((title, _)) = candidates.get(selected) {
+            title
+        } else {
+            let Some(root) = root else {
+                return true;
+            };
+            let path = root.join(format!("{title}.md"));
+            match storage::create(&path, String::new(), None) {
+                Ok(_) => self.refresh_workspace(parent),
+                Err(error) => {
+                    message(
+                        parent,
+                        &format!("Could not create the note. {error:#}"),
+                        MB_OK | MB_ICONERROR,
+                    );
+                    return true;
+                }
+            }
+            title
+        };
+        let replacement = if link.closed {
+            selected_title.to_owned()
+        } else {
+            format!("{selected_title}]]")
+        };
+        let caret = link.range.start + replacement.chars().count();
+        self.apply_edit(
+            text,
+            Edit {
+                start: link.range.start,
+                end: link.range.end,
+                text: replacement,
+                select: (caret, caret),
+            },
+        );
+        true
+    }
+
     unsafe fn edit_key(&self, event: &MSG) -> bool {
         if event.hwnd != self.source.get() || self.mode.get() == Mode::Source {
             return false;
         }
         let action = match (event.message, event.wParam) {
-            (WM_KEYDOWN, 66 | 73 | 75 | 86) if GetKeyState(VK_CONTROL as i32) < 0 => event.wParam,
-            (WM_CHAR, 13) => 13,
+            (WM_KEYDOWN, 13 | 32 | 66 | 73 | 75 | 86) if GetKeyState(VK_CONTROL as i32) < 0 => {
+                event.wParam
+            }
+            (WM_CHAR, 13 | 47) => event.wParam,
             (WM_CHAR, key)
                 if char::from_u32(key as u32)
                     .is_some_and(|ch| editing::pair(ch).is_some() || ")]}".contains(ch)) =>
@@ -1121,6 +1391,47 @@ impl Window {
         }
         let text = self.source_text();
         let (start, end) = self.selection(&text);
+        if event.message == WM_KEYDOWN && matches!(action, 13 | 32) {
+            return start == end && self.wikilink_command(action, &text, start);
+        }
+        if event.message == WM_CHAR && action == 47 {
+            let before: String = text.chars().take(start).collect();
+            if start != end
+                || !before
+                    .rsplit('\n')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .is_empty()
+                || editing::in_code(&before)
+            {
+                return false;
+            }
+            let labels: Vec<_> = INSERTIONS.iter().map(|entry| entry.0).collect();
+            let Some(index) = picker::choose(
+                GetParent(self.source.get()),
+                "Insert into note",
+                "",
+                &labels,
+            ) else {
+                return true;
+            };
+            let (_, insert, selection) = INSERTIONS[index];
+            let (from, to) = selection.unwrap_or_else(|| {
+                let end = insert.chars().count();
+                (end, end)
+            });
+            self.apply_edit(
+                &text,
+                Edit {
+                    start,
+                    end,
+                    text: insert.to_owned(),
+                    select: (start + from, start + to),
+                },
+            );
+            return true;
+        }
         let edit = match (event.message, action) {
             (WM_KEYDOWN, 66) => Some(editing::toggle_inline(&text, start, end, "**")),
             (WM_KEYDOWN, 73) => Some(editing::toggle_inline(&text, start, end, "*")),
@@ -1504,6 +1815,10 @@ unsafe extern "system" fn edit_proc(
 ) -> LRESULT {
     if msg == WM_NCDESTROY {
         RemoveWindowSubclass(hwnd, Some(edit_proc), id);
+    } else if msg == WM_DROPFILES {
+        let window = &*(state as *const Window);
+        window.drop_image(wparam as HDROP);
+        return 0;
     } else if msg == WM_PASTE {
         let window = &*(state as *const Window);
         if window.mode.get() != Mode::Source && window.paste() {
@@ -1597,51 +1912,54 @@ unsafe extern "system" fn window_proc(
             }
             (RECENT | SETTINGS, 0) => {
                 let command = window.popup(hwnd, wparam & 0xffff);
-                match command {
-                    LIGHT | DARK => {
-                        window.session.borrow_mut().dark = command == DARK;
-                        window.apply_theme(hwnd);
-                        window.show_mode(hwnd, window.mode.get());
-                    }
-                    SEED => window.choose_seed(hwnd),
-                    RESET_SEED => {
-                        window.session.borrow_mut().seed = None;
-                        window.apply_theme(hwnd);
-                        window.show_mode(hwnd, window.mode.get());
-                    }
-                    PDF | THEMED_PDF | OBSIDIAN => window.begin_export(hwnd, command),
-                    WORDS => {
-                        let text = window.source_text();
-                        let words = text
-                            .split_whitespace()
-                            .filter(|word| word.chars().any(char::is_alphanumeric))
-                            .count();
-                        let characters =
-                            text.chars().filter(|ch| !matches!(ch, '\r' | '\n')).count();
-                        let minutes = words.div_ceil(200);
-                        message(
-                            hwnd,
-                            &format!(
-                                "{words} words · {characters} characters · {minutes} min read"
-                            ),
-                            MB_OK,
-                        );
-                    }
-                    REPAIR => window.repair_math(hwnd),
-                    SAVE_AS => window.save(hwnd, true),
-                    CLEAR_RECENT => window.session.borrow_mut().recent.clear(),
-                    RECENT_FIRST..=211 => {
-                        let path = window
-                            .session
-                            .borrow()
-                            .recent
-                            .get(command - RECENT_FIRST)
-                            .cloned();
-                        if let Some(path) = path {
-                            window.open(hwnd, path);
-                        }
-                    }
-                    _ => {}
+                if command != 0 {
+                    SendMessageW(hwnd, WM_COMMAND, command, 0);
+                }
+            }
+            (COMMANDS, 0) => {
+                let labels: Vec<_> = PALETTE_COMMANDS.iter().map(|entry| entry.1).collect();
+                if let Some(index) = picker::choose(hwnd, "Commands", "", &labels) {
+                    SendMessageW(hwnd, WM_COMMAND, PALETTE_COMMANDS[index].0, 0);
+                }
+            }
+            (LIGHT | DARK | RESET_SEED, 0) => {
+                let command = wparam & 0xffff;
+                if command == RESET_SEED {
+                    window.session.borrow_mut().seed = None;
+                } else {
+                    window.session.borrow_mut().dark = command == DARK;
+                }
+                window.apply_theme(hwnd);
+                window.show_mode(hwnd, window.mode.get());
+            }
+            (SEED, 0) => window.choose_seed(hwnd),
+            (PDF | THEMED_PDF | OBSIDIAN, 0) => window.begin_export(hwnd, wparam & 0xffff),
+            (WORDS, 0) => {
+                let text = window.source_text();
+                let words = text
+                    .split_whitespace()
+                    .filter(|word| word.chars().any(char::is_alphanumeric))
+                    .count();
+                let characters = text.chars().filter(|ch| !matches!(ch, '\r' | '\n')).count();
+                let minutes = words.div_ceil(200);
+                message(
+                    hwnd,
+                    &format!("{words} words · {characters} characters · {minutes} min read"),
+                    MB_OK,
+                );
+            }
+            (REPAIR, 0) => window.repair_math(hwnd),
+            (SAVE_AS, 0) => window.save(hwnd, true),
+            (CLEAR_RECENT, 0) => window.session.borrow_mut().recent.clear(),
+            (id @ RECENT_FIRST..=211, 0) => {
+                let path = window
+                    .session
+                    .borrow()
+                    .recent
+                    .get(id - RECENT_FIRST)
+                    .cloned();
+                if let Some(path) = path {
+                    window.open(hwnd, path);
                 }
             }
             (WORKSPACE, 0) => {
@@ -1840,7 +2158,7 @@ pub fn run() {
                 let command = match event.wParam {
                     9 => NEXT_TAB,
                     79 => OPEN,
-                    80 => SETTINGS,
+                    80 => COMMANDS,
                     83 => SAVE,
                     87 => CLOSE_TAB,
                     _ => 0,

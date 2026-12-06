@@ -8,6 +8,7 @@ use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 pub struct Clipboard {
     pub text: Option<String>,
     pub html: Option<String>,
+    pub png: Option<Vec<u8>>,
 }
 
 pub unsafe fn read(hwnd: HWND) -> Option<Clipboard> {
@@ -45,8 +46,16 @@ pub unsafe fn read(hwnd: HWND) -> Option<Clipboard> {
             header.get(start..end).map(str::to_owned)
         })
     };
+    let png_format = RegisterClipboardFormatW(windows_sys::w!("PNG"));
+    let png = if png_format == 0 {
+        None
+    } else {
+        read_bytes(png_format, |bytes| {
+            (smd_portable::sniff_image(bytes) == Some("image/png")).then(|| bytes.to_vec())
+        })
+    };
     CloseClipboard();
-    Some(Clipboard { text, html })
+    Some(Clipboard { text, html, png })
 }
 
 unsafe fn read_bytes<T>(format: u32, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {

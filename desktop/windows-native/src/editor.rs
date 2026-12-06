@@ -70,9 +70,79 @@ pub fn enter_edit(text: &str, start: usize, end: usize) -> Option<Edit> {
     })
 }
 
+pub struct WikiLink<'a> {
+    pub target: &'a str,
+    pub range: std::ops::Range<usize>,
+    pub closed: bool,
+}
+
+pub fn wiki_at(text: &str, caret: usize) -> Option<WikiLink<'_>> {
+    let byte = text
+        .char_indices()
+        .nth(caret)
+        .map_or(text.len(), |(offset, _)| offset);
+    let prefix = &text[..byte];
+    let line_start = prefix.rfind('\n').map_or(0, |i| i + 1);
+    let open = line_start + text[line_start..byte].rfind("[[")?;
+    if open > 0 && text.as_bytes()[open - 1] == b'\\' || editing::in_code(&text[..open]) {
+        return None;
+    }
+    let tail = text[open + 2..].split('\n').next()?;
+    let closing = tail.find("]]");
+    let content = closing.map_or(&text[open + 2..byte], |close| &tail[..close]);
+    if content.contains(['[', ']']) || byte > open + 2 + content.len() {
+        return None;
+    }
+    let target = content.split(['#', '|']).next()?;
+    let start = text[..open + 2].chars().count();
+    Some(WikiLink {
+        target,
+        range: start..start + target.chars().count(),
+        closed: closing.is_some(),
+    })
+}
+
+pub fn valid_note_title(title: &str) -> bool {
+    if title.is_empty()
+        || title.chars().count() > 140
+        || title.ends_with(['.', ' '])
+        || title
+            .chars()
+            .any(|ch| ch.is_control() || "<>:\"/\\|?*[]#".contains(ch))
+    {
+        return false;
+    }
+    let stem = title
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|rest| rest.chars().count() == 1 && "0123456789¹²³".contains(rest))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wiki_completion_preserves_aliases_and_uses_character_offsets() {
+        let link = wiki_at("🧪 [[Study note|alias]]", 8).unwrap();
+        assert_eq!(link.target, "Study note");
+        assert_eq!(link.range, 4..14);
+        assert!(link.closed);
+        assert!(wiki_at("line [[Closed]] space", 20).is_none());
+        assert!(wiki_at("    `[[code", 11).is_none());
+        assert!(!valid_note_title("COM1.chapter"));
+        assert!(!valid_note_title("../private"));
+        assert!(valid_note_title("Study note"));
+    }
 
     #[test]
     fn selection_coordinates_survive_surrogate_pairs() {

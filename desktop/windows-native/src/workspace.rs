@@ -6,7 +6,7 @@ pub struct Entry {
     pub children: Vec<Entry>,
 }
 
-fn note_path(path: &Path) -> bool {
+pub fn note_path(path: &Path) -> bool {
     path.extension().is_some_and(|ext| {
         ["md", "markdown", "fmd", "smd"]
             .iter()

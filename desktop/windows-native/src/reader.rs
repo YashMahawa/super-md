@@ -108,7 +108,7 @@ fn draw(
     request: Request,
     svg: &mut Option<resvg::usvg::Options<'static>>,
 ) {
-    let blocks = smd_document::rich_presentation(&request.source);
+    let blocks = crate::projection::blocks(&request.source);
     let send = |output| {
         let mut state = shared.0.lock().unwrap();
         if !state.closed && state.revision == request.revision {
