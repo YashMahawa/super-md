@@ -17,7 +17,7 @@ if [ "${actual_certificate,,}" != "${expected_certificate,,}" ]; then echo 'APK 
 apk_badging="$("$sdk_tools/aapt" dump badging "$apk_path")"
 if [[ "$apk_badging" == *application-debuggable* ]]; then echo 'Refusing a debuggable APK' >&2; exit 1; fi
 if [[ "$apk_badging" != *"name='dev.supermd.studio'"* || "$apk_badging" != *"versionName='$release_version'"* || "$apk_badging" != *"native-code: 'arm64-v8a'"* ]]; then echo 'APK identity/version/ABI mismatch' >&2; exit 1; fi
-apk_metadata="$(unzip -p "$apk_path" assets/web/build-info.json)"
+apk_metadata="$(unzip -p "$apk_path" assets/bundled/build-info.json)"
 node - "$apk_metadata" "$release_version" "$release_commit" <<'NODE'
 const [raw, version, commit] = process.argv.slice(2);
 const metadata = JSON.parse(raw);
