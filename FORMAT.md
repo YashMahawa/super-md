@@ -49,12 +49,66 @@ Expressions receive `x`, each slider name, and JavaScript's `Math` object. A ser
 
 ## Step-by-step cards
 
-Use a `smd-steps` fenced block when several diagrams show consecutive stages of
-one operation. Super MD shows **one stage at a time** with Previous/Next buttons,
-a draggable slider, and Left/Right keys while the card has focus. It is supported
-by the shared desktop and Android reader. PDF export expands every stage into a compact grid with at most three equal-width diagrams per row. Labels and descriptions stay with their diagrams; rows can continue on subsequent pages. The editable note retains its slider.
+Use a `smd-steps` fenced block for a walkthrough that is best read one stage at
+a time: an algorithm trace, a derivation, a lab procedure. Super MD shows each
+step as a slide-like card with a title, a progress counter, Previous/Next
+buttons and dots. Left/Right (or Page Up/Down, Space, Home and End) move between
+steps while the card is focused; Left/Right also work while the pointer rests on
+it, without taking the editor's cursor keys. A sideways swipe on a touchpad
+moves one step. The expand button (or F5 while the card is focused) presents
+the deck full screen; Esc closes it. Screen readers hear "Step 3 of 8" and the
+step's title.
 
-Offline CLI export supports image and text sequences. Open the note in Super MD to prepare sequences containing declarative diagrams or charts.
+The block holds ordinary Markdown. An optional `# Title` comes first, then each
+`## Heading` starts a step and names it. Anything between the title and the
+first step is an introduction shown above the steps. A step body is a full
+Markdown body: paragraphs, lists, tables, code, inline and display maths,
+callouts, images, animated GIFs, Mermaid and the Super MD diagram blocks.
+Headings inside fenced code never split steps, and `###` or deeper headings
+stay inside their step. Use a longer outer fence (four backticks) when a step
+contains a fenced block of its own.
+
+`````markdown
+````smd-steps
+# Heap insertion
+
+Watch 60 rise to the root.
+
+## Before
+
+![Valid heap](assets/heap-before.svg)
+
+Every parent is at least its children: $a_{\lfloor (i-1)/2 \rfloor} \ge a_i$.
+
+## Append at the next free leaf
+
+![Appended](assets/heap-append.gif)
+
+## Sift up
+
+```python
+while i > 0 and a[parent(i)] < a[i]:
+    a[parent(i)], a[i] = a[i], a[parent(i)]
+    i = parent(i)
+```
+
+Each swap costs $O(1)$, so insertion is $O(\log n)$.
+````
+`````
+
+A deck holds up to 60 steps. A `##` heading with no text gives "Step N".
+Animated GIFs play only while visible, and pause when the window loses focus or
+reduced motion is on. In Live mode the deck shows as cards while the caret is
+outside it; "Edit step Markdown" reveals the source. PDF export stacks every
+step, labelled "Step i of n", with its full Markdown body.
+
+### JSON step decks (older notes)
+
+Decks written as JSON keep working unchanged, and render through the same
+cards. Each step has a `label`, plus an `image`, a `diagram` (`smd-diagram` or
+`smd-tree` object), a `chart`, a plain `description` and/or a `markdown`
+string. A JSON deck needs a `title` and 2–40 steps. Prefer the Markdown form for
+new notes.
 
 ````markdown
 ```smd-steps
@@ -68,12 +122,6 @@ Offline CLI export supports image and text sequences. Open the note in Super MD 
 }
 ```
 ````
-
-Each step needs a short `label`, plus an `image`, a `diagram`, a `chart`, or a `description`.
-Only one visual (`image`, `diagram`, or `chart`) is allowed per step. `alt` can describe a diagram for screen readers. Images follow normal
-relative-asset handling, including embedded `.smd` assets and remote-image
-consent rules. A deck supports **2–40 steps**, with no executable HTML/JS.
-Existing Mermaid/SVG diagrams and Markdown remain unchanged.
 
 ## Inline SVG diagrams and binary trees
 
@@ -224,14 +272,22 @@ links, not archived web pages. Unrun Python source is included; transient cell
 outputs are not part of FMD v1. Run trusted cells again after reopening to
 include their figures in PDF export.
 
-### Rich explanations in step cards
+### Rich explanations in JSON step cards
 
-A step may include a `markdown` string (up to 12,000 characters within the deck size limit) for formatted text, tables and LaTeX beside its visual. It may also be text-only. Standard Markdown and math syntax are rendered through the ordinary safe reader; scripts and HTML are not executed. The existing `description` field remains a plain-language legacy explanation, available on demand.
+A JSON step's `markdown` string (up to 12,000 characters) is rendered as the
+step's Markdown body after its visual and description. New decks can use the
+Markdown form above instead.
 
-Wide cards place rich explanations to the right; narrow portrait layouts stack them below. Image-only cards use a compact control strip, without repeated title banners or visible “Choose step” text. Left/Right arrows navigate while hovering or focusing the card, without intercepting text-editor cursor keys.
+### Markdown ZIP (Obsidian)
 
-PDF exports retain Markdown/LaTeX and use full-width visual/text pairs for rich steps. Longer image sequences use two columns for readable diagrams, while short sequences can use up to three. Export defaults use 14 mm margins, 1.5 line height and 0.65 em paragraph spacing; saved user settings are preserved.
-
-### Markdown ZIP compatibility
-
-Markdown ZIP is a reader-friendly copy for Obsidian: step cards expand into consecutive labelled figures and Markdown/math, custom diagram/tree/chart blocks and SVG fences become ordinary linked SVG assets, and supported Mermaid, callouts and math remain native Markdown. Images use relative paths within the archive. Saved Python output may be included but code is never executed. The original note is unchanged. Standalone Markdown retains its source-oriented export behavior.
+Markdown ZIP (Export → ZIP, or `super-md agent export NOTE obsidian OUT.zip`)
+is a copy for Obsidian and other Markdown apps: one plain `.md` plus an
+`assets/` folder, with relative links. Images and GIFs stored inside an `.smd`
+are written out as files. Maths stays as `$…$`/`$$…$$`; Mermaid, callouts
+(`:::callout` becomes `> [!kind]`), wikilinks and YAML frontmatter stay as
+Obsidian reads them, and links to other `.smd` notes point at `.md`. Step
+cards become a run of collapsible callouts (`> [!example]- Step 1 of 3: …`)
+holding each step's Markdown. `smd-tree`, `smd-diagram`, `smd-chart` and SVG
+blocks become SVG images (a chart at its sliders' starting values), each
+followed by its source in an HTML comment so nothing is lost. Python code
+stays as code and is never run. The original note is unchanged.
