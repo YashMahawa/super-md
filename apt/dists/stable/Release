@@ -5,7 +5,7 @@ Codename: stable
 Architectures: amd64
 Components: main
 Description: Markdown and portable .smd study-notes editor
-Date: Sat, 05 Dec 2026 17:53:06 GMT
+Date: Sun, 06 Dec 2026 18:53:47 GMT
 SHA256:
- 4a3243a8e21776825ae84939585ec1b52906cb27bf333e33452591f53ab56a8e       1923 main/binary-amd64/Packages
- 78b167cdf1032b183564511d644fcbeb7554a71e6337ee72978f7bc69108de01        736 main/binary-amd64/Packages.gz
+ b5aeaaf2dad02572880b43e83f3825cd0962c8e326dbeaba29840932ffc90ad9       2885 main/binary-amd64/Packages
+ 9da86198a7a6571e5fc2334c330f182b3550af47ca8069f2298aa54d7d2aea5e        828 main/binary-amd64/Packages.gz
