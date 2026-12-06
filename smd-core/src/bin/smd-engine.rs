@@ -339,7 +339,7 @@ fn run() -> Result<()> {
         }
         return Ok(());
     }
-    if command == "help" || command == "--help" { println!("Super MD native engine\n\nread NOTE [--offset N] [--limit N]   Markdown only; default 16000 chars\ninspect NOTE                       Format, counts, asset names; no bytes\nassets NOTE                        Image names, MIME and decoded size\nextract NOTE ASSET OUTPUT           Write one asset to a file (no stdout bytes)\nunpack NOTE OUTPUT_DIR              Extract Markdown and assets into a folder\npack INPUT OUTPUT.smd              Offline portable note with local images\nexport INPUT OUTPUT.pdf             Native Typst PDF (no browser print)\nexport-json OUTPUT.pdf              Prepared content/assets/options from stdin\nobsidian OUTPUT.zip NOTE...         Obsidian-ready Markdown + assets ZIP\nobsidian-json OUTPUT.zip            Same, notes {{name, content, assets}} from stdin\nvalidate-theme                     Validate theme JSON from stdin\ndoctor                             Report engine capabilities\n\nNo command auto-runs Python or downloads URLs. Existing text .smd and .fmd are readable."); return Ok(()); }
+    if command == "help" || command == "--help" { println!("Super MD native engine\n\nread NOTE [--offset N] [--limit N]   Markdown only; default 16000 chars\ninspect NOTE                       Format, counts, asset names; no bytes\nassets NOTE                        Image names, MIME and decoded size\nextract NOTE ASSET OUTPUT           Write one asset to a file (no stdout bytes)\nunpack NOTE OUTPUT_DIR              Extract Markdown and assets into a folder\npack INPUT OUTPUT.smd              Offline portable note with local images\nexport INPUT OUTPUT.pdf [--theme-accent #rrggbb]  Native Typst PDF\nexport-json OUTPUT.pdf              Prepared content/assets/options from stdin\nobsidian OUTPUT.zip NOTE...         Obsidian-ready Markdown + assets ZIP\nobsidian-json OUTPUT.zip            Same, notes {{name, content, assets}} from stdin\nvalidate-theme                     Validate theme JSON from stdin\ndoctor                             Report engine capabilities\n\nNo command auto-runs Python or downloads URLs. Existing text .smd and .fmd are readable."); return Ok(()); }
     if command == "doctor" { println!("{{\"engine\":\"typst-mitex\",\"browserPrint\":false,\"portable\":\"supermd-smd\",\"legacyFmd\":true,\"automaticPythonExecution\":false}}"); return Ok(()); }
     if command == "obsidian" || command == "obsidian-json" {
         let output = PathBuf::from(args.get(1).context("Expected ZIP output path")?);
@@ -447,7 +447,12 @@ fn run() -> Result<()> {
                     std::fs::read(file)?
                 }; assets.insert(source,bytes);
             }
-            atomic_write(Path::new(output),&smd_core::export(&markdown,&PdfOptions::default(),&assets)?)?;
+            let mut options = PdfOptions::default();
+            if args.get(3).is_some_and(|option| option == "--theme-accent") {
+                options.themed = true;
+                options.theme_accent = args.get(4).context("Expected a #rrggbb theme accent")?.clone();
+            }
+            atomic_write(Path::new(output),&smd_core::export(&markdown,&options,&assets)?)?;
             println!("{}",serde_json::json!({"output":output}));
         }
         _ => bail!("Unknown command. Run smd-engine --help"),

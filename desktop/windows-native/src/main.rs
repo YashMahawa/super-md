@@ -1,9 +1,15 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod clipboard;
 #[cfg(any(windows, test))]
 mod editor;
+#[cfg(windows)]
+mod export;
 #[cfg(any(windows, test))]
 mod formulas;
+#[cfg(windows)]
+mod media;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
@@ -12,8 +18,27 @@ mod reader;
 mod rtf;
 #[cfg(windows)]
 mod session;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[rustfmt::skip]
+#[path = "../../linux-gtk/src/seed.rs"]
+mod seed;
 #[cfg(any(windows, test))]
 mod storage;
+#[cfg(any(windows, test))]
+mod workspace;
+
+#[cfg(windows)]
+fn engine_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("SUPERMD_ENGINE_PATH")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|path| path.with_file_name("smd-engine.exe"))
+        })
+        .filter(|path| path.is_file())
+}
 
 fn main() {
     #[cfg(windows)]

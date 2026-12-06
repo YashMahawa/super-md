@@ -1,8 +1,16 @@
 use crate::formulas::{snippet, Picture, Pictures};
 use smd_document::{Block, BlockKind, RunKind, BOLD, ITALIC, STRIKE};
+use std::collections::HashMap;
 use std::fmt::Write;
 
-pub fn presentation(blocks: &[Block], text: u32, accent: u32, pictures: &Pictures) -> String {
+pub fn presentation(
+    blocks: &[Block],
+    text: u32,
+    accent: u32,
+    pictures: &Pictures,
+    images: &HashMap<String, Picture>,
+    diagrams: &HashMap<usize, Picture>,
+) -> String {
     let mut rtf =
         String::from(r"{\rtf1\ansi\deff0\uc1{\fonttbl{\f0 Segoe UI;}{\f1 Consolas;}}{\colortbl;");
     for color in [text, accent] {
@@ -15,8 +23,23 @@ pub fn presentation(blocks: &[Block], text: u32, accent: u32, pictures: &Picture
         );
     }
     rtf.push('}');
-    for block in blocks {
+    let mut callout = false;
+    for (index, block) in blocks.iter().enumerate() {
         rtf.push_str(r"{\pard\cf1\f0\fs26\sa180 ");
+        if block.callout_start.is_some() {
+            callout = true;
+        }
+        if callout {
+            rtf.push_str(r"\brdrl\brdrs\brdrw24\brdrcf2\brsp150 ");
+        }
+        if block.kind == BlockKind::Code {
+            rtf.push_str(r"\f1\li160\ri160\sb80\sa80 ");
+        }
+        if let Some(diagram) = diagrams.get(&index) {
+            write_picture(&mut rtf, diagram);
+            rtf.push_str(r"\par}");
+            continue;
+        }
         if block.kind == BlockKind::Heading {
             let size = 44 - 3 * block.level.saturating_sub(1);
             let _ = write!(rtf, r"\b\fs{size}\sb150 ");
@@ -29,6 +52,15 @@ pub fn presentation(blocks: &[Block], text: u32, accent: u32, pictures: &Picture
             write_text(&mut rtf, "────────");
         }
         for run in &block.runs {
+            if let Some(image) = run
+                .target
+                .as_ref()
+                .filter(|_| run.kind == RunKind::Image)
+                .and_then(|target| images.get(target))
+            {
+                write_picture(&mut rtf, image);
+                continue;
+            }
             if let Some(picture) = snippet(run).and_then(|part| pictures.get(&part)) {
                 if run.kind == RunKind::DisplayMath {
                     rtf.push_str(r"\line ");
@@ -59,6 +91,9 @@ pub fn presentation(blocks: &[Block], text: u32, accent: u32, pictures: &Picture
             rtf.push('}');
         }
         rtf.push_str(r"\par}");
+        if block.callout_end {
+            callout = false;
+        }
     }
     rtf.push('}');
     rtf
@@ -103,7 +138,14 @@ mod tests {
     fn rtf_preserves_structure_and_cannot_interpret_source_as_control_words() {
         let blocks =
             smd_document::rich_presentation("# Title\n\n**bold** _italic_ 🧪 `{\\rtf1}`\n");
-        let rtf = presentation(&blocks, 0, 0, &Pictures::new());
+        let rtf = presentation(
+            &blocks,
+            0,
+            0,
+            &Pictures::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
         assert!(rtf.contains(r"\b\fs44\sb150 "));
         assert!(rtf.contains(r"{\b bold}"));
         assert!(rtf.contains(r"{\i italic}"));

@@ -1,4 +1,4 @@
-use crate::{formulas, rtf};
+use crate::{formulas, media, rtf};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -12,6 +12,8 @@ struct Request {
     source: String,
     text: u32,
     accent: u32,
+    origin: Option<media::Source>,
+    palette: smd_document::mermaid::Palette,
 }
 
 #[derive(Default)]
@@ -31,11 +33,10 @@ impl Reader {
     pub fn new(hwnd: usize) -> Self {
         let shared: Arc<(Mutex<State>, Condvar)> = Default::default();
         let worker = shared.clone();
-        let engine = std::env::current_exe()
-            .ok()
-            .map(|path| path.with_file_name("smd-engine.exe"));
+        let engine = crate::engine_path();
         let thread = thread::spawn(move || {
             let (lock, signal) = &*worker;
+            let mut svg = None;
             loop {
                 let state = lock.lock().unwrap();
                 let mut state = signal
@@ -46,7 +47,7 @@ impl Reader {
                 }
                 let request = state.request.take().unwrap();
                 drop(state);
-                draw(&worker, hwnd, engine.as_ref(), request);
+                draw(&worker, hwnd, engine.as_ref(), request, &mut svg);
             }
         });
         Self {
@@ -55,7 +56,14 @@ impl Reader {
         }
     }
 
-    pub fn request(&self, source: String, text: u32, accent: u32) {
+    pub fn request(
+        &self,
+        source: String,
+        text: u32,
+        accent: u32,
+        origin: Option<media::Source>,
+        palette: smd_document::mermaid::Palette,
+    ) {
         let (lock, signal) = &*self.shared;
         let mut state = lock.lock().unwrap();
         state.revision += 1;
@@ -65,6 +73,8 @@ impl Reader {
             source,
             text,
             accent,
+            origin,
+            palette,
         });
         signal.notify_one();
     }
@@ -84,7 +94,13 @@ impl Drop for Reader {
     }
 }
 
-fn draw(shared: &(Mutex<State>, Condvar), hwnd: usize, engine: Option<&PathBuf>, request: Request) {
+fn draw(
+    shared: &(Mutex<State>, Condvar),
+    hwnd: usize,
+    engine: Option<&PathBuf>,
+    request: Request,
+    svg: &mut Option<resvg::usvg::Options<'static>>,
+) {
     let blocks = smd_document::rich_presentation(&request.source);
     let send = |output| {
         let mut state = shared.0.lock().unwrap();
@@ -95,13 +111,32 @@ fn draw(shared: &(Mutex<State>, Condvar), hwnd: usize, engine: Option<&PathBuf>,
             }
         }
     };
-    let empty = formulas::Pictures::new();
-    send(rtf::presentation(
+    let no_formulas = formulas::Pictures::new();
+    let rtf = |pictures, images, diagrams| {
+        rtf::presentation(
+            &blocks,
+            request.text,
+            request.accent,
+            pictures,
+            images,
+            diagrams,
+        )
+    };
+    let obsolete = || {
+        let state = shared.0.lock().unwrap();
+        state.closed || state.revision != request.revision
+    };
+    let media = media::render(
+        request.origin.as_ref(),
         &blocks,
-        request.text,
-        request.accent,
-        &empty,
-    ));
+        &request.palette,
+        svg,
+        obsolete,
+    );
+    if obsolete() {
+        return;
+    }
+    send(rtf(&no_formulas, &media.images, &media.diagrams));
     let Some(engine) = engine.filter(|path| path.is_file()) else {
         return;
     };
@@ -113,16 +148,8 @@ fn draw(shared: &(Mutex<State>, Condvar), hwnd: usize, engine: Option<&PathBuf>,
         .filter(|part| part.tex.len() <= 8_192 && seen.insert(part.clone()))
         .take(400)
         .collect();
-    let pictures = formulas::render(engine, &snippets, request.text, || {
-        let state = shared.0.lock().unwrap();
-        state.closed || state.revision != request.revision
-    });
+    let pictures = formulas::render(engine, &snippets, request.text, obsolete);
     if !pictures.is_empty() {
-        send(rtf::presentation(
-            &blocks,
-            request.text,
-            request.accent,
-            &pictures,
-        ));
+        send(rtf(&pictures, &media.images, &media.diagrams));
     }
 }
