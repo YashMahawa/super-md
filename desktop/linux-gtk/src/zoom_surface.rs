@@ -453,6 +453,10 @@ impl Surface {
             if current == *self.upcast_ref::<gtk::Widget>() {
                 break;
             }
+            // A sideways swipe over a step card turns its steps.
+            if current.has_css_class("step-cards") {
+                return true;
+            }
             if let Some(scroller) = current.downcast_ref::<gtk::ScrolledWindow>() {
                 let adjustment = scroller.hadjustment();
                 let room = adjustment.upper() - adjustment.page_size();

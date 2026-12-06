@@ -84,6 +84,10 @@ pub struct GraphicsPreview {
     remaining_bytes: Cell<u32>,
     font_scale: f64,
     shown: Cell<bool>,
+    /// Tallest a picture may be drawn (step cards keep pictures shorter).
+    max_height: Cell<f64>,
+    /// Diagrams may grow this much past their own size (the presenter).
+    picture_scale: Cell<f64>,
 }
 
 impl GraphicsPreview {
@@ -141,6 +145,8 @@ impl GraphicsPreview {
             remaining_bytes: Cell::new(20 * 1024 * 1024),
             font_scale: font_size / crate::fonts::DEFAULT_SIZE,
             shown: Cell::new(true),
+            max_height: Cell::new(MAX_PICTURE_HEIGHT),
+            picture_scale: Cell::new(1.0),
         });
         let weak = Rc::downgrade(&preview);
         crate::formula_texture::on_density_change(move || {
@@ -156,6 +162,16 @@ impl GraphicsPreview {
     /// Hold the first screen back (briefly) until its formulas arrive, for
     /// a page being revealed; a re-render under the reader's eyes (Split
     /// while typing) keeps showing as it fills in.
+    /// Draw pictures no taller than `height` logical pixels.
+    pub(super) fn set_max_picture_height(&self, height: f64) {
+        self.max_height.set(height.clamp(120.0, MAX_PICTURE_HEIGHT));
+    }
+
+    /// Let diagrams grow `scale` times past their own size.
+    pub(super) fn set_picture_scale(&self, scale: f64) {
+        self.picture_scale.set(scale.clamp(1.0, 4.0));
+    }
+
     pub fn reveal_with_formulas(&self) {
         self.shown.set(false);
     }
@@ -425,7 +441,7 @@ impl GraphicsPreview {
         for picture in self.diagrams.borrow().values() {
             let width = f64::from(width).min(picture.cap);
             let height = (width / picture.aspect)
-                .min(MAX_PICTURE_HEIGHT)
+                .min(self.max_height.get())
                 .round()
                 .max(1.0);
             picture
@@ -492,7 +508,7 @@ impl GraphicsPreview {
                 title,
                 (
                     f64::from(width.clamp(100, MAX_PICTURE_WIDTH)) * density,
-                    MAX_PICTURE_HEIGHT * density,
+                    self.max_height.get() * density,
                 ),
             ));
         }
@@ -557,6 +573,7 @@ impl GraphicsPreview {
                                         if size.width() < size.height() {
                                             cap = cap.min(f64::from(size.width()).max(100.0));
                                         }
+                                        cap *= preview.picture_scale.get();
                                         FormulaTexture::vector(crate::formula_texture::VectorTexture::new(
                                             std::rc::Rc::new(tree),
                                             f64::from(size.width()),
@@ -570,7 +587,7 @@ impl GraphicsPreview {
                                 let logical_width = f64::from(width.clamp(100, MAX_PICTURE_WIDTH)).min(cap);
                                 let aspect = f64::from(visual.intrinsic_width())
                                     / f64::from(visual.intrinsic_height().max(1));
-                                let height = (logical_width / aspect).min(MAX_PICTURE_HEIGHT).round().max(1.0);
+                                let height = (logical_width / aspect).min(preview.max_height.get()).round().max(1.0);
                                 visual.resize_picture(((height * aspect).round() as i32).max(1), height as i32);
                                 if let Some(at) = preview.insert(&start, &end, &visual, true, 0, false) {
                                     if trace {

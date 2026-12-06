@@ -774,35 +774,92 @@ popover.smd-menu .menu-shortcut { color: @smd_secondary; font-size: 15px; }
 .supermd-window .find-bar button.find-option image { -gtk-icon-size: 20px; }
 .supermd-window .find-bar button.find-option:hover { background: mix(@smd_surface, @smd_text, .1); }
 .supermd-window .find-bar button.find-option:checked { background: @smd_accent; color: @smd_on_accent; }
-/* Step decks (src/styles.css `.step-cards`). */
+/* Step decks: slide-like cards, a step at a time. The card sits a tone
+   above the page (an elevated surface from the theme) and keeps the height
+   of its tallest step. */
 .step-cards {
-  padding: 14px 17px 12px;
-  border-radius: 18px;
-  border: 1px solid @smd_line;
-  background: @smd_background;
-  box-shadow: 0 5px 22px rgba(0, 0, 0, .28);
+  padding: 16px 26px 14px;
+  border-radius: 22px;
+  border: 1px solid alpha(@smd_line, .85);
+  background: mix(@smd_background, @smd_surface_high, .62);
+  box-shadow: 0 1px 2px alpha(black, .14), 0 10px 28px alpha(black, .14);
   font-family: "Manrope", "Noto Sans", sans-serif;
   color: @smd_text;
 }
 .step-cards:focus-visible { outline: 2px solid @smd_accent; outline-offset: 3px; }
-.step-cards-title { font-size: 1.06em; font-weight: 780; }
-.step-cards-progress { color: @smd_secondary; font-weight: 700; font-feature-settings: "tnum"; }
-.step-cards-step-title { color: @smd_accent; font-weight: 750; margin: 10px 0 9px; }
-.step-cards-stage { margin-bottom: 10px; }
-.step-cards-description { color: @smd_secondary; margin: 4px 0 8px; }
-.step-cards-controls { margin-top: 9px; padding-top: 10px; border-top: 1px solid @smd_line; }
+.step-cards textview.step-cards-body, .step-cards textview.step-cards-body text { background: transparent; }
+.step-cards-heading { min-height: 34px; }
+.step-cards-title { font-size: .86em; font-weight: 760; color: @smd_secondary; letter-spacing: .02em; }
+.step-cards-progress {
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: alpha(@smd_accent, .14);
+  color: @smd_accent;
+  font-size: .78em;
+  font-weight: 800;
+  font-feature-settings: "tnum";
+}
+.supermd-window button.step-cards-present {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: @smd_secondary;
+}
+.supermd-window button.step-cards-present image { -gtk-icon-size: 18px; }
+.supermd-window button.step-cards-present:hover { background: alpha(@smd_text, .08); color: @smd_text; }
+textview.step-cards-intro { margin: 2px 0 4px; color: @smd_secondary; }
+.step-cards-page { padding-top: 10px; }
+.step-cards-kicker { color: @smd_accent; font-size: .7em; font-weight: 800; letter-spacing: .14em; }
+.step-cards-step-title { font-size: 1.42em; font-weight: 760; margin: 2px 0 12px; }
+.step-cards-stage { margin-bottom: 4px; }
+.step-cards-controls { margin-top: 12px; padding-top: 12px; border-top: 1px solid alpha(@smd_line, .7); }
 .supermd-window button.step-cards-arrow {
   min-height: 38px;
-  padding: 0 14px;
+  padding: 0 16px;
   border-radius: 999px;
-  border: 1px solid @smd_line;
+  border: 1px solid alpha(@smd_line, .9);
   background: @smd_surface_high;
+  box-shadow: none;
   font-weight: 700;
-  font-size: 16px;
+  font-size: 15px;
 }
-.supermd-window button.step-cards-arrow:hover { background: mix(@smd_surface_high, @smd_accent, .13); }
+.supermd-window button.step-cards-arrow:hover { background: mix(@smd_surface_high, @smd_accent, .14); }
+.supermd-window button.step-cards-arrow.step-cards-next { background: @smd_accent; color: @smd_on_accent; border-color: transparent; }
+.supermd-window button.step-cards-arrow.step-cards-next:hover { background: mix(@smd_accent, @smd_text, .12); }
 .supermd-window button.step-cards-arrow:disabled { opacity: .38; }
 .step-cards-glyph { font-size: 1.5em; font-weight: 400; margin-top: -3px; }
+.supermd-window button.step-cards-dot {
+  min-width: 18px;
+  min-height: 26px;
+  padding: 0 1px;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+.step-cards-dot-mark {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 999px;
+  background: alpha(@smd_secondary, .32);
+  transition: min-width 200ms ease-out, background-color 200ms ease-out;
+}
+.supermd-window button.step-cards-dot:hover .step-cards-dot-mark { background: alpha(@smd_accent, .6); }
+.supermd-window button.step-cards-dot.done .step-cards-dot-mark { background: alpha(@smd_accent, .45); }
+.supermd-window button.step-cards-dot.current .step-cards-dot-mark { min-width: 24px; background: @smd_accent; }
+.supermd-window button.step-cards-dot:focus-visible .step-cards-dot-mark { outline: 2px solid @smd_accent; outline-offset: 3px; }
+/* Presenter: the deck alone, full screen, at a larger size. */
+window.step-present { background: @smd_background; }
+.step-present-frame { padding: 28px 0; }
+.step-cards.step-cards-presenting { padding: 26px 44px 22px; border-radius: 28px; font-size: 1.45em; }
+.supermd-window .step-cards-presenting button.step-cards-arrow { font-size: 21px; min-height: 50px; padding: 0 22px; }
+.supermd-window .step-cards-presenting button.step-cards-present image { -gtk-icon-size: 24px; }
+.step-cards-presenting .step-cards-title { font-size: 1.05em; }
+.step-cards-presenting .step-cards-progress { font-size: .95em; }
+.step-cards-presenting .step-cards-kicker { font-size: .9em; }
+.step-cards-presenting .step-cards-step-title { font-size: 2.1em; margin-bottom: 18px; }
 /* Text context menus (cut/copy/paste, spelling) as the app's menus. */
 popover.menu { background: transparent; box-shadow: none; }
 popover.menu > contents {

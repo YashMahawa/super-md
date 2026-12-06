@@ -211,7 +211,7 @@ mod imp {
         pub(super) projection: RefCell<std::rc::Weak<crate::live_projection::Projection>>,
         pub(super) properties: RefCell<Option<gtk::Widget>>,
         pub(super) code: RefCell<Vec<gtk::Widget>>,
-        pub(super) steps: RefCell<Vec<gtk::Widget>>,
+        pub(super) steps: RefCell<Vec<std::rc::Rc<crate::step_cards::Deck>>>,
         /// Display formulas, each in its own horizontal scroller.
         pub(super) display_math: RefCell<Vec<gtk::ScrolledWindow>>,
         pub(super) column_width: std::cell::Cell<i32>,
@@ -854,17 +854,23 @@ impl ReaderView {
         self.imp().properties.replace(Some(card));
     }
 
-    /// Mount each `smd-steps` deck at its U+FFFC placeholder.
-    pub(super) fn mount_steps(&self, decks: Vec<CodeHeader>, resolve: &dyn Fn(&str) -> Option<crate::assets::Image>) {
+    /// Mount each `smd-steps` deck at its U+FFFC placeholder; the decks
+    /// mounted (also kept by the view, for resizing).
+    pub(super) fn mount_steps(
+        &self,
+        decks: Vec<CodeHeader>,
+        context: &crate::step_cards::Context,
+    ) -> Vec<std::rc::Rc<crate::step_cards::Deck>> {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let buffer = self.buffer();
         let width = (self.width() - self.left_margin() - self.right_margin()).max(1);
+        let mut mounted = Vec::new();
         for deck in decks {
             let mut start = buffer.iter_at_offset(deck.offset);
             if start.char() != '\u{fffc}' || start.child_anchor().is_some() {
                 continue;
             }
-            let Some(widget) = crate::step_cards::widget(&deck.source, resolve) else { continue };
+            let Some(widget) = crate::step_cards::Deck::new(&deck.source, context) else { continue };
             let tags = start.tags();
             let mut end = start;
             end.forward_char();
@@ -874,10 +880,12 @@ impl ReaderView {
             for tag in &tags {
                 buffer.apply_tag(tag, &placed, &start);
             }
-            crate::step_cards::resize(&widget, width);
-            self.add_child_at_anchor(&widget, &anchor);
-            self.imp().steps.borrow_mut().push(widget);
+            widget.resize(width);
+            self.add_child_at_anchor(&widget.widget(), &anchor);
+            self.imp().steps.borrow_mut().push(widget.clone());
+            mounted.push(widget);
         }
+        mounted
     }
 
     /// Mount each code block's disclosure summary and copy button
@@ -1015,7 +1023,7 @@ impl ReaderView {
             header.set_size_request((width - 16).max(1), -1);
         }
         for deck in self.imp().steps.borrow().iter() {
-            crate::step_cards::resize(deck, width);
+            deck.resize(width);
         }
         self.imp().column_width.set(width);
         for scroller in self.imp().display_math.borrow().iter() {

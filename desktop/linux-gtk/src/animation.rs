@@ -53,6 +53,11 @@ impl Gif {
         if self.still.get() {
             return None;
         }
+        // Reduced motion (animations off in the desktop settings): the GIF
+        // stays on its first frame.
+        if !motion_allowed() {
+            return self.frame.borrow().clone();
+        }
         self.drawn.set(true);
         if let Some(release) = self.release.take() {
             release.remove();
@@ -122,6 +127,15 @@ impl Gif {
     }
 
     fn tick(self: &Rc<Self>) {
+        // Reduced motion stops it on the current frame.
+        if !motion_allowed() || self.target.upgrade().is_none() {
+            return;
+        }
+        // Held (not advanced) while no Super MD window has the focus.
+        if !focused() {
+            self.schedule(Duration::from_millis(400));
+            return;
+        }
         if !self.drawn.replace(false) || self.target.upgrade().is_none() {
             // Not drawn since the last frame: off screen. Pause, and free
             // the frames if it stays away.
@@ -158,6 +172,17 @@ impl Gif {
             target.invalidate_contents();
         }
     }
+}
+
+fn motion_allowed() -> bool {
+    gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations())
+}
+
+fn focused() -> bool {
+    gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+        .any(|window| window.is_active())
 }
 
 impl Drop for Gif {

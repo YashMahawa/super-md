@@ -48,6 +48,7 @@ struct Placement {
     end: gtk::TextMark,
     element: LiveElement,
     table: Option<crate::table::Table>,
+    deck: Option<Rc<crate::step_cards::Deck>>,
 }
 
 pub(super) struct Projection {
@@ -595,6 +596,11 @@ impl Projection {
             if occupied.contains(&range.start) {
                 continue;
             }
+            if let LiveElement::Steps(source) = element {
+                self.project_steps(&view, range, element, source);
+                changed = true;
+                continue;
+            }
             if let LiveElement::Table(rows) = element {
                 self.project_table(
                     &view,
@@ -782,7 +788,7 @@ impl Projection {
                             )
                         })
                     }
-                    LiveElement::Formula(_) | LiveElement::Table(_) => None,
+                    LiveElement::Formula(_) | LiveElement::Table(_) | LiveElement::Steps(_) => None,
                 };
                 (element, source)
             })
@@ -988,7 +994,68 @@ impl Projection {
             if let Some(table) = &placement.table {
                 table.resize(width);
             }
+            if let Some(deck) = &placement.deck {
+                deck.resize(width);
+            }
         }
+    }
+
+    /// A step deck in Live: the slide card while the caret is elsewhere,
+    /// with a button that puts the caret into its source.
+    fn project_steps(self: &Rc<Self>, view: &gtk::TextView, source: &Range<i32>, element: &LiveElement, text: &str) {
+        let context = crate::step_cards::Context {
+            file: self.file.clone(),
+            format: self.format.clone(),
+            size: self.size.get(),
+        };
+        let Some(deck) = crate::step_cards::Deck::new(text, &context) else { return };
+        deck.resize(view.width() - view.left_margin() - view.right_margin());
+        let widget = gtk::Overlay::new();
+        widget.add_css_class("live-table");
+        widget.add_css_class("live-steps");
+        widget.set_child(Some(&deck.widget()));
+        let edit = crate::chrome::action_button("smd-code-symbolic", tr("Edit step Markdown"));
+        edit.add_css_class("icon-button");
+        edit.add_css_class("table-edit");
+        edit.set_halign(gtk::Align::End);
+        edit.set_valign(gtk::Align::Start);
+        edit.set_margin_top(6);
+        edit.set_margin_end(56);
+        widget.add_overlay(&edit);
+        let mark = self.replace_range(source, element, |start| {
+            let anchor = self.buffer.create_child_anchor(start);
+            view.add_child_at_anchor(&widget, &anchor);
+            None
+        });
+        if let Some(entry) = self
+            .placements
+            .borrow_mut()
+            .iter_mut()
+            .find(|entry| entry.start == mark)
+        {
+            entry.deck = Some(deck);
+        }
+        let weak = Rc::downgrade(self);
+        let mark = mark.downgrade();
+        let content = view.downgrade();
+        edit.connect_clicked(move |_| {
+            if let (Some(editor), Some(view), Some(mark)) = (weak.upgrade(), content.upgrade(), mark.upgrade()) {
+                if mark.is_deleted() {
+                    return;
+                }
+                // Reveal the source, then put the caret on its first line
+                // inside the fence.
+                let offset = editor.source.iter_at_mark(&mark).offset();
+                editor.buffer.place_cursor(&editor.buffer.iter_at_offset(editor.to_view(offset)));
+                editor.refresh();
+                let mut inside = editor.source.iter_at_offset(offset);
+                inside.forward_line();
+                let mut iter = editor.buffer.iter_at_offset(editor.to_view(inside.offset()));
+                editor.buffer.place_cursor(&iter);
+                view.grab_focus();
+                view.scroll_to_iter(&mut iter, 0.12, false, 0.0, 0.0);
+            }
+        });
     }
 
     fn replace_range(
@@ -1013,6 +1080,7 @@ impl Projection {
                 .create_mark(None, &self.source.iter_at_offset(source.end), true),
             element: element.clone(),
             table,
+            deck: None,
         };
         let source_mark = entry.start.clone();
         let mut installed = self.placements.borrow_mut();

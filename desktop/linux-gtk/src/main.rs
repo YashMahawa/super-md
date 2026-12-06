@@ -760,6 +760,7 @@ impl DocumentWindow {
         });
         document.preview.add_controller(diagram_click);
         links::connect_reader(&document.preview);
+        step_cards::hover_keys(&document.preview);
         let follow_link = gio::SimpleAction::new("follow-link", Some(glib::VariantTy::STRING));
         let target = Rc::downgrade(&document);
         follow_link.connect_activate(move |_, parameter| {
@@ -1128,8 +1129,10 @@ glib::ControlFlow::Break
         let (steps, code): (Vec<_>, Vec<_>) =
             code.into_iter().partition(|header| header.language == "smd-steps");
         reader.mount_code(code, self.file.parent().and_then(|folder| folder.path()));
-        let (file, format) = (self.file.clone(), self.format.clone());
-        reader.mount_steps(steps, &move |target| assets::Image::resolve(&file, &format, target));
+        reader.mount_steps(
+            steps,
+            &step_cards::Context { file: self.file.clone(), format: self.format.clone(), size },
+        );
         self.outline.install(&text, Some(&buffer), headings);
         let marks = char_anchors(&text, anchors)
             .into_iter()
