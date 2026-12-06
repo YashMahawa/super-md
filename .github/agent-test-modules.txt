@@ -1,0 +1,30 @@
+# Agent, MCP and quick-tunnel test modules that run in the runtime the Linux
+# packages ship (packaging/linux/agent-requirements.lock: no Qt, no certifi).
+test_agent_cli_workflows
+test_agent_cloud
+test_agent_documents
+test_agent_exports
+test_agent_integrations
+test_agent_live
+test_agent_preview
+test_agent_stdio
+test_app_integration
+test_atomic_io
+test_closed_notes
+test_documents
+test_export_jobs
+test_file_events
+test_frontmatter_conformance
+test_frontmatter_corpus
+test_heading_slug_conformance
+test_install_skill
+test_latest_writes
+test_markdown_export
+test_mcp_server
+test_network_tls
+test_pending_python
+test_portable_search
+test_python_outputs
+test_python_runtime
+tests.test_mcp_disk_search
+tests.test_subpackage_paths

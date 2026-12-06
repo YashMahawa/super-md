@@ -30,6 +30,20 @@ on:
         description: Upload to the GitHub release and update the apt, pacman and dnf repositories
         type: boolean
         default: false
+  # release.yml calls this with publish=true for every version tag.
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      publish:
+        type: boolean
+        default: false
+  push:
+    branches: [main, experimental/native-replacement]
+    paths:
+      - packaging/**
+      - .github/workflows/linux-packages.yml
   pull_request:
     paths:
       - packaging/**

@@ -17,12 +17,9 @@ test('discovers every standalone scripts/*.test.mjs suite including report-web-a
     'benchmark-document-analysis.test.mjs',
     'benchmark-installed-reader.test.mjs',
     'measure-command.test.mjs',
-    'native-frontend-artifact.test.mjs',
     'release-guards.test.mjs',
     'report-web-assets.test.mjs',
     'run-node-tests.test.mjs',
-    'verify-phosphor-icons.test.mjs',
-    'wait-native-frontend-artifacts.test.mjs',
   ];
   for (const suite of expected) {
     assert.ok(discovered.includes(suite), `Expected ${suite} to be discovered, got ${discovered.join(', ')}`);
@@ -76,28 +73,7 @@ test('walks nested directories, skips node_modules and hidden directories, and f
   }
 });
 
-function assertCiWorkflowGates(rawCi) {
-  const ci = rawCi.replace(/\r\n/g, '\n');
-  assert.match(ci, /run:\s*npm run test:scripts/);
-  assert.match(ci, /run:\s*npm test\b/);
-  // Exact-source artifact, release, and presented-pixel gates remain intact.
-  assert.match(ci, /\n  test:\n    needs: native_frontend\n/);
-  assert.match(ci, /native-frontend-artifact\.mjs create dist/);
-  assert.match(ci, /native-frontend-artifact\.mjs verify dist/);
-  assert.match(ci, /report-web-assets\.mjs dist --verify-native --public-root public/);
-  assert.match(ci, /check_packaged\.py "\$binary" "\$version" --graphics software/);
-  assert.match(ci, /:app:connectedDebugAndroidTest/);
-  assert.match(ci, /name:\s*All release tests passed/);
-}
-
-test('package.json default test targets shipping smd-core manifest and CI preserves artifact, release, and pixel gates', async () => {
+test('package.json keeps the standalone Node suites runnable', async () => {
   const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
-  assert.match(pkg.scripts.test, /\bvitest run\b/);
-  assert.match(pkg.scripts.test, /cargo test --manifest-path smd-core\/Cargo\.toml/);
-  assert.doesNotMatch(pkg.scripts.test, /src-tauri/);
   assert.equal(pkg.scripts['test:scripts'], 'node scripts/run-node-tests.mjs');
-
-  const ci = await readFile(path.join(repoRoot, '.github', 'workflows', 'ci.yml'), 'utf8');
-  assertCiWorkflowGates(ci);
-  assertCiWorkflowGates(ci.replace(/\r?\n/g, '\r\n'));
 });

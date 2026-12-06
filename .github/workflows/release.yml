@@ -1,20 +1,20 @@
 name: Publish releases
 
+# Pushing a vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N tag publishes a release with
+# the native Linux packages (AppImage, deb, rpm, pacman, tarball, plus the
+# signed apt, pacman and dnf repositories) and, when its build and checks
+# pass, the signed Android APK. A pre-release tag publishes a pre-release
+# that never becomes Latest. Windows and macOS are not built here until their
+# native rewrites land (v0.6.x builds them from its own tags).
+
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing stable version tag to publish
+        description: Existing version tag to publish
         required: true
-        type: string
-      publish_only:
-        description: Recover publication using a completed, tag-matched build
-        type: boolean
-        default: false
-      build_run_id:
-        description: Successful platform-build run for publish-only recovery
         type: string
 
 permissions:
@@ -32,12 +32,10 @@ env:
 
 jobs:
   prepare:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 50
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
-      release_id: ${{ steps.draft.outputs.release_id }}
       version: ${{ steps.version.outputs.version }}
-      reuse_packages: ${{ steps.reuse.outputs.reuse_packages }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,288 +43,33 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Validate tag and all application versions
+      - run: node --test scripts/release-guards.test.mjs
+      - name: Validate the tag against every shipped version
         id: version
         run: echo "version=$(node scripts/release-guards.mjs versions "$RELEASE_TAG")" >> "$GITHUB_OUTPUT"
-      - run: node --test scripts/release-guards.test.mjs
-      - name: Require proven platform builds for publication recovery
-        if: inputs.publish_only
-        id: reuse
-        env:
-          BUILD_RUN_ID: ${{ inputs.build_run_id }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { execFileSync } from 'node:child_process';
-          import { appendFileSync } from 'node:fs';
-          const id = process.env.BUILD_RUN_ID;
-          if (!/^[1-9][0-9]*$/.test(id || '')) throw Error('Recovery requires a platform-build run ID');
-          const api = path => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8' }));
-          const base = `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${id}`;
-          const run = api(base);
-          const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-          if (run.head_sha !== sha || run.head_branch !== process.env.RELEASE_TAG || run.event !== 'push' || run.path !== '.github/workflows/release.yml' || run.status !== 'completed') throw Error('Build run must match this exact tagged source and release workflow');
-          const response = api(`${base}/jobs?per_page=100`);
-          if (response.total_count !== response.jobs.length) throw Error('Incomplete build evidence');
-          const required = [
-            // Android is always re-verified below, including recovery runs.
-            // Only reuse desktop installers; never reuse an APK verification.
-            'desktop (ubuntu-22.04, linux)',
-            'desktop (windows-latest, windows)',
-            'desktop (macos-15, macos-arm64)',
-            'desktop (macos-15-intel, macos-x64)',
-          ];
-          for (const name of required) {
-            const jobs = response.jobs.filter(job => job.name === name);
-            if (jobs.length !== 1 || jobs[0].status !== 'completed' || jobs[0].conclusion !== 'success') throw Error(`Missing successful build: ${name}`);
-          }
-          appendFileSync(process.env.GITHUB_OUTPUT, 'reuse_packages=true\n');
-          console.log(`Verified all four platform build jobs on tagged source ${sha}`);
-          NODE
-      - name: Create or reuse a protected draft
-        id: draft
+      - name: Create or reuse a draft (a pre-release for pre-release tags)
         run: |
           if gh release view "$RELEASE_TAG" --json isDraft > "$RUNNER_TEMP/release.json"; then
             node -e 'if (!JSON.parse(require("fs").readFileSync(process.argv[1])).isDraft) throw Error("Refusing to alter an already published release")' "$RUNNER_TEMP/release.json"
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --title "Super MD $RELEASE_TAG" --notes-file RELEASE_NOTES.md
+            case "${{ steps.version.outputs.version }}" in
+              *-*) prerelease=--prerelease ;;
+              *) prerelease= ;;
+            esac
+            gh release create "$RELEASE_TAG" --verify-tag --draft $prerelease --title "Super MD $RELEASE_TAG" --notes-file RELEASE_NOTES.md
           fi
-          release_id="$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)"
-          if [[ ! "$release_id" =~ ^[1-9][0-9]*$ ]]; then
-            echo 'Draft release lookup did not return a valid identifier' >&2
-            exit 1
-          fi
-          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
 
-  native_frontend:
-    name: native_frontend
+  linux:
     needs: prepare
-    if: needs.prepare.outputs.reuse_packages != 'true'
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_TAG }}
-      - name: Record exact tag checkout SHA
-        id: source
-        shell: bash
-        run: |
-          sha="$(git rev-parse HEAD)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "NATIVE_FRONTEND_SOURCE_SHA=$sha" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build:native
-      - name: Inventory required native reader resources
-        run: node scripts/report-web-assets.mjs dist --verify-native --public-root public
-      - name: Create exact-tag native frontend manifest
-        run: node scripts/native-frontend-artifact.mjs create dist "$RUNNER_TEMP/native-frontend-manifest.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-frontend-dist-${{ steps.source.outputs.sha }}
-          path: dist/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-frontend-manifest-${{ steps.source.outputs.sha }}
-          path: ${{ runner.temp }}/native-frontend-manifest.json
-          if-no-files-found: error
-
-  desktop:
-    needs: [prepare, native_frontend]
-    if: needs.prepare.outputs.reuse_packages != 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ubuntu-22.04
-            package: linux
-          - platform: windows-latest
-            package: windows
-          - platform: macos-15
-            package: macos-arm64
-          - platform: macos-15-intel
-            package: macos-x64
-    runs-on: ${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_TAG }}
-      - name: Record exact tag checkout SHA
-        id: source
-        shell: bash
-        run: |
-          sha="$(git rev-parse HEAD)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "NATIVE_FRONTEND_SOURCE_SHA=$sha" >> "$GITHUB_ENV"
-      - name: Install Linux build dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libnss3 libasound2 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-randr0 libxcb-xfixes0 libxcb-xkb1 libxcb-util1 libwayland-client0 libwayland-cursor0 libwayland-server0 libxkbcommon-x11-0 libegl1 libgl1 libfuse2 squashfs-tools rpm ruby-dev build-essential
-          sudo gem install fpm --no-document
-          curl -fL https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
-          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/appimagetool"
-          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Compute Python wheel cache identity
-        id: python-wheel-identity
-        shell: bash
-        run: |
-          digest="$(python scripts/python_wheel_identity.py desktop/requirements.txt desktop/requirements-build.txt desktop/requirements-agent.txt)"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: python-wheels
-        with:
-          path: ${{ runner.temp }}/supermd-python-wheels
-          key: python-wheelhouse-v3-${{ steps.python-wheel-identity.outputs.digest }}
-      - name: Validate or rebuild the platform-specific Python wheelhouse
-        shell: bash
-        env:
-          WHEELHOUSE: ${{ runner.temp }}/supermd-python-wheels
-        run: |
-          python scripts/prepare_python_wheelhouse.py "$WHEELHOUSE" desktop/requirements-build.txt desktop/requirements.txt desktop/requirements-build.txt desktop/requirements-agent.txt
-          echo "wheel_cache_hit=${{ steps.python-wheels.outputs.cache-hit }}"
-      # Preserve the validated wheelhouse even if a later UI/package check fails.
-      - uses: actions/cache/save@v4
-        if: steps.python-wheels.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/supermd-python-wheels
-          key: python-wheelhouse-v3-${{ steps.python-wheel-identity.outputs.digest }}
-      - run: python -m unittest scripts.test_prepare_python_wheelhouse
-      - name: Install Windows installer compiler
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
-            choco install nsis --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
-          }
-          'C:\Program Files (x86)\NSIS' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ./smd-core -> target
-          shared-key: native-desktop-${{ runner.os }}-${{ runner.arch }}
-          # Preserve compiled engine dependencies when installer testing catches
-          # a packaging bug. Tests/publication still have to pass on every run.
-          cache-on-failure: true
-      - run: npm ci
-      - run: npx tsc -b --pretty false
-      - name: Build the relay for cross-platform Qt/MCP integration tests
-        run: npm ci --prefix agent-relay && npm run build --prefix agent-relay
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-frontend-dist-${{ steps.source.outputs.sha }}
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-frontend-manifest-${{ steps.source.outputs.sha }}
-          path: ${{ runner.temp }}
-      - name: Verify exact-source frontend artifact
-        shell: bash
-        run: node scripts/native-frontend-artifact.mjs verify dist "$RUNNER_TEMP/native-frontend-manifest.json"
-      - name: Inventory native reader bundle reachability and fonts
-        run: node scripts/report-web-assets.mjs dist --verify-native --public-root public
-      - run: npx vitest run
-      - run: cargo test --locked --manifest-path smd-core/Cargo.toml
-      - run: cargo build --locked --release --manifest-path smd-core/Cargo.toml --bin smd-engine
-      - run: python desktop/run_tests.py
-        timeout-minutes: 15
-        env:
-          QT_QPA_PLATFORM: offscreen
-          QT_QUICK_BACKEND: software
-      - run: python desktop/package.py
-      - name: Verify packaged MCP stdio with the official client
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            binary=desktop/dist/super-md/super-md-cli.exe
-          elif [ "$RUNNER_OS" = macOS ]; then
-            binary="desktop/dist/Super MD.app/Contents/MacOS/super-md"
-          else
-            binary=desktop/dist/super-md/super-md
-          fi
-          python desktop/check_packaged_mcp.py "$binary"
-      - name: Verify real AppImage updater handoff without touching the runner installation
-        if: runner.os == 'Linux'
-        run: python desktop/check_update_install.py "desktop/dist/packages/Super-MD_${{ needs.prepare.outputs.version }}_amd64.AppImage" "${{ needs.prepare.outputs.version }}"
-      - name: Verify packaged runtime before uploading
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            binary=desktop/dist/super-md/super-md.exe
-          elif [ "$RUNNER_OS" = macOS ]; then
-            binary="desktop/dist/Super MD.app/Contents/MacOS/super-md"
-          else
-            binary=desktop/dist/super-md/super-md
-          fi
-          "$binary" --version
-          if [ "$RUNNER_OS" != Linux ]; then python desktop/check_bundled_python.py "$binary"; fi
-          "$binary" doctor
-      - name: Recover the packaged reader after an isolated renderer failure
-        if: runner.os == 'Linux'
-        timeout-minutes: 4
-        run: node desktop/test_reader_crash_recovery_integration.mjs --binary desktop/dist/super-md/super-md
-      - name: Install the Windows EXE in an isolated per-user destination
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $installer = (Get-ChildItem desktop/dist/packages/*-setup.exe | Select-Object -First 1).FullName
-          $destination = Join-Path $env:RUNNER_TEMP 'SuperMDInstalled'
-          $process = Start-Process -FilePath $installer -ArgumentList '/S',"/D=$destination" -Wait -PassThru
-          if ($process.ExitCode -ne 0 -or -not (Test-Path "$destination/super-md.exe")) { throw 'Windows installer failed' }
-          "SUPERMD_INSTALLED_BINARY=$destination/super-md.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Launch the installed Windows EXE and mounted macOS DMG
-        if: runner.os != 'Linux'
-        shell: bash
-        run: |
-          version=${{ needs.prepare.outputs.version }}
-          if [ "$RUNNER_OS" = Windows ]; then
-            binary="$SUPERMD_INSTALLED_BINARY"
-          else
-            mount="$RUNNER_TEMP/supermd-dmg-check"
-            mkdir -p "$mount"
-            if [ '${{ matrix.package }}' = macos-arm64 ]; then arch=aarch64; else arch=x64; fi
-            hdiutil attach "desktop/dist/packages/Super-MD_${version}_${arch}.dmg" -nobrowse -readonly -mountpoint "$mount"
-            trap 'hdiutil detach "$mount"' EXIT
-            binary="$mount/Super MD.app/Contents/MacOS/super-md"
-          fi
-          python desktop/check_packaged.py "$binary" "$version" --graphics auto
-          python desktop/check_packaged.py "$binary" "$version" --graphics software
-          python desktop/check_bundled_python.py "$binary"
-      - name: Test installers in clean Linux distributions with no host GPU or venv
-        if: runner.os == 'Linux'
-        shell: bash
-        timeout-minutes: 20
-        run: |
-          for distro in ubuntu:22.04 ubuntu:24.04 debian:12 fedora:43; do
-            # Permit Chromium to create its OWN namespaces inside disposable
-            # containers, and avoid Docker's tiny /dev/shm. Never disable the
-            # application sandbox or expose host devices, data or credentials.
-            docker run --rm --cap-add=SYS_ADMIN --shm-size=1g \
-              -v "$PWD/desktop/dist/packages:/packages:ro" \
-              -v "$PWD/desktop/check_packaged.py:/checks/check_packaged.py:ro" \
-              -v "$PWD/scripts/check-linux-container.sh:/checks/check-linux-container.sh:ro" \
-              "$distro" bash /checks/check-linux-container.sh '${{ needs.prepare.outputs.version }}'
-          done
-      - name: Upload only tested installers
-        shell: bash
-        run: |
-          gh release upload "$RELEASE_TAG" desktop/dist/packages/* --clobber
+    uses: ./.github/workflows/linux-packages.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      publish: true
+    secrets: inherit
 
   android:
     needs: prepare
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
@@ -342,84 +85,50 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - uses: android-actions/setup-android@v4
         with:
           log-accepted-android-sdk-licenses: false
-      - run: sdkmanager "build-tools;36.0.0"
-      - uses: actions/cache@v4
-        id: gradle-cache
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/transforms-4
-            ~/.gradle/caches/build-cache-1
-            ~/.gradle/wrapper/dists
-          key: gradle-linux-jdk17-${{ hashFiles('android/**/*.gradle', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle/dependency-locks/**') }}
-      - name: Install APK verifier dependency (including existing stable tags)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ripgrep
-      - name: Select safe signing route
-        id: signing
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/supermd-distribution.jks"
-            echo "SUPERMD_KEYSTORE=$RUNNER_TEMP/supermd-distribution.jks" >> "$GITHUB_ENV"
-            echo 'build=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'build=false' >> "$GITHUB_OUTPUT"
-            echo 'No CI signing secret: requiring the locally signed release APK in this draft.'
-          fi
-      - uses: actions/setup-python@v5
-        if: steps.signing.outputs.build == 'true'
-        with:
-          python-version: '3.13'
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.1.12297006"
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.signing.outputs.build == 'true'
         with:
           targets: aarch64-linux-android
       - uses: swatinem/rust-cache@v2
-        if: steps.signing.outputs.build == 'true'
         with:
           workspaces: ./smd-core -> target
-      - name: Build signed release variant
-        if: steps.signing.outputs.build == 'true'
+          shared-key: android
+      - name: Install the APK verifier's dependency
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - name: Decode the signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo 'No Android signing keystore: the release ships without an APK.' >&2; exit 1; fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/supermd-distribution.jks"
+          echo "SUPERMD_KEYSTORE=$RUNNER_TEMP/supermd-distribution.jks" >> "$GITHUB_ENV"
+      - name: Unit tests, lint and the signed release build
         env:
           SUPERMD_GRADLE_BUILD_CACHE: 'false'
           SUPERMD_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           SUPERMD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SUPERMD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          sdkmanager "platforms;android-37.0" "ndk;27.1.12297006"
           export SUPERMD_BUILD_PYTHON="$(command -v python)"
           npm ci
           npm run android:release
           cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Super-MD-${{ needs.prepare.outputs.version }}-arm64-release.apk"
-      - name: Report Gradle dependency cache restoration
-        if: steps.signing.outputs.build == 'true'
-        run: echo "gradle_dependency_cache_hit=${{ steps.gradle-cache.outputs.cache-hit }}; task_output_cache=disabled_for_signed_release"
-      - name: Require locally signed APK when CI signing is not configured
-        if: steps.signing.outputs.build != 'true'
-        run: |
-          apk_name="Super-MD-${{ needs.prepare.outputs.version }}-arm64-release.apk"
-          found=false
-          for attempt in $(seq 1 40); do
-            if gh release download "$RELEASE_TAG" --pattern "$apk_name" --dir "$RUNNER_TEMP" --clobber; then found=true; break; fi
-            sleep 15
-          done
-          if [ "$found" != true ]; then echo 'Missing signed release APK. Draft stays unpublished.' >&2; exit 1; fi
       - name: Verify signing, variant, alignment and tagged source identity
         run: bash scripts/verify-release-apk.sh "$RUNNER_TEMP/Super-MD-${{ needs.prepare.outputs.version }}-arm64-release.apk" "${{ needs.prepare.outputs.version }}" "$(git rev-parse HEAD)"
-      - name: Attach verified APK to draft
-        if: steps.signing.outputs.build == 'true'
+      - name: Attach the verified APK to the draft
         run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/Super-MD-${{ needs.prepare.outputs.version }}-arm64-release.apk" --clobber
 
   publish:
-    needs: [prepare, native_frontend, desktop, android]
-    if: ${{ always() && needs.prepare.result == 'success' && needs.android.result == 'success' && ((needs.native_frontend.result == 'success' && needs.desktop.result == 'success') || (needs.native_frontend.result == 'skipped' && needs.desktop.result == 'skipped' && needs.prepare.outputs.reuse_packages == 'true')) }}
-    runs-on: ubuntu-22.04
+    needs: [prepare, linux, android]
+    # Linux is required; Android ships only when its job passed.
+    if: ${{ always() && needs.prepare.result == 'success' && needs.linux.result == 'success' }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -435,24 +144,32 @@ jobs:
           for (let attempt = 0; attempt < 120; attempt++) {
             const runs = JSON.parse(execFileSync('gh', ['run','list','--repo',process.env.GITHUB_REPOSITORY,'--workflow','ci.yml','--commit',sha,'--json','status,conclusion'],{encoding:'utf8'}));
             if (runs.some(run => run.status === 'completed' && run.conclusion === 'success')) process.exit(0);
-            if (runs.some(run => run.status === 'completed' && run.conclusion !== 'success')) throw Error('CI failed on the release commit');
+            if (runs.length && runs.every(run => run.status === 'completed')) throw Error('CI failed on the release commit');
             await new Promise(resolve => setTimeout(resolve, 20000));
           }
           throw Error('No successful CI run found for the release commit');
           NODE
-      - name: Require complete installers and create package checksums
+      - name: Without a verified APK, drop any stale one
+        if: needs.android.result != 'success'
+        run: |
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep '\.apk$' | while read -r apk; do gh release delete-asset "$RELEASE_TAG" "$apk" --yes; done
+          echo "::warning::The Android job did not pass; publishing the Linux packages only."
+      - name: Require every package and write the combined checksums
         run: |
           gh release view "$RELEASE_TAG" --json assets --jq .assets > "$RUNNER_TEMP/assets.json"
-          node scripts/release-guards.mjs assets "$RELEASE_TAG" "$RUNNER_TEMP/assets.json"
+          node scripts/release-guards.mjs assets "$RELEASE_TAG" "$RUNNER_TEMP/assets.json" ${{ needs.android.result == 'success' && '--android' || '' }}
           mkdir "$RUNNER_TEMP/packages"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/packages"
           cd "$RUNNER_TEMP/packages"
           for package in *; do
-            if [ "$package" != SHA256SUMS ]; then sha256sum "$package"; fi
+            case "$package" in SHA256SUMS|SHA256SUMS-linux|SHA256SUMS-linux.sig) ;; *) sha256sum "$package" ;; esac
           done > "$RUNNER_TEMP/SHA256SUMS"
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/SHA256SUMS" --clobber
-      - name: Publish only after all verified builds succeed
+      - name: Publish (a pre-release never becomes Latest)
         run: |
-          gh release edit "$RELEASE_TAG" --draft=false --latest --notes-file RELEASE_NOTES.md
-          gh release view "$RELEASE_TAG" --json isDraft,url,assets > "$RUNNER_TEMP/public.json"
-          node -e 'const release=JSON.parse(require("fs").readFileSync(process.argv[1])); if(release.isDraft || !release.assets.some(a=>a.name==="SHA256SUMS")) throw Error("Publication verification failed"); console.log(release.url)' "$RUNNER_TEMP/public.json"
+          case "${{ needs.prepare.outputs.version }}" in
+            *-*) gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false ;;
+            *) gh release edit "$RELEASE_TAG" --draft=false --latest ;;
+          esac
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,url,assets > "$RUNNER_TEMP/public.json"
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if (r.isDraft || !r.assets.some(a => a.name === "SHA256SUMS")) throw Error("Publication verification failed"); console.log(r.url, r.isPrerelease ? "(pre-release)" : "")' "$RUNNER_TEMP/public.json"

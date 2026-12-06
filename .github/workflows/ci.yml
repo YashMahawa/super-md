@@ -1,9 +1,17 @@
 name: CI
 
+# Tests what this branch ships: the shared Rust core (smd-core, smd-document),
+# the native GTK Linux app, the agent CLI and MCP server, the Android app and
+# the agent relay. Each family runs only when its sources change (every
+# family runs when this file changes), and the gate treats a family skipped
+# by its path filter as passing. The legacy Qt/web desktop (v0.6.x) is not
+# tested on this branch; its CI lives on at the v0.6.34 tag.
+
 on:
   push:
     branches: [main, experimental/native-replacement]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -11,12 +19,182 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
 
 jobs:
-  agent_relay:
-    name: agent_relay
-    runs-on: ubuntu-22.04
+  changes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      gtk: ${{ steps.filter.outputs.gtk }}
+      agent: ${{ steps.filter.outputs.agent }}
+      android: ${{ steps.filter.outputs.android }}
+      relay: ${{ steps.filter.outputs.relay }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            ci: &ci
+              - .github/workflows/ci.yml
+            core:
+              - *ci
+              - smd-core/**
+            gtk:
+              - *ci
+              - smd-core/**
+              - desktop/linux-gtk/**
+              - packaging/linux/smoke-gtk.sh
+            agent:
+              - *ci
+              - desktop/*.py
+              - desktop/agent/**
+              - desktop/core/**
+              - desktop/tests/**
+              - packaging/linux/agent-requirements.lock
+              - smd-core/src/**
+              - docs/skills/**
+            android:
+              - *ci
+              - android/**
+              - smd-core/**
+              - docs/skills/**
+              - public/themes/**
+              - public/licenses/**
+              - scripts/build-android.sh
+              - scripts/stage-android-assets.mjs
+              - scripts/package-skill.mjs
+              - scripts/bundled-skill.mjs
+              - package.json
+              - package-lock.json
+            relay:
+              - *ci
+              - agent-relay/**
+
+  guards:
+    name: Release guards and script tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Every shipped version agrees (package.json, smd-core, smd-document, smd-portable, Linux, Android)
+        run: node scripts/release-guards.mjs versions "v$(node -p 'require("./package.json").version')"
+      - name: Script tests (release guards, asset staging)
+        run: node scripts/run-node-tests.mjs
+
+  core:
+    name: smd-core and smd-document
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            smd-core -> target
+            smd-core/document -> target
+      - name: Clippy
+        run: |
+          (cd smd-core && cargo clippy --locked --all-targets)
+          (cd smd-core/document && cargo clippy --locked --all-targets)
+      - name: Tests (PDF golden notes, maths, layout, CLI)
+        run: cargo test --locked --manifest-path smd-core/Cargo.toml
+      - name: Tests (document model, LaTeX repair idempotency)
+        run: cargo test --locked --manifest-path smd-core/document/Cargo.toml
+
+  gtk:
+    name: GTK app (headless)
+    needs: changes
+    if: needs.changes.outputs.gtk == 'true'
+    runs-on: ubuntu-24.04
+    # GTK 4.14+ and Pango 1.56+, as the Linux packages are built.
+    container: debian:trixie
+    timeout-minutes: 60
+    steps:
+      - name: Install build dependencies and a virtual display
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
+            libgtk-4-dev libenchant-2-dev xvfb xauth dbus-x11 fonts-dejavu-core adwaita-icon-theme
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/linux-gtk -> ../../target
+            smd-core -> ../target
+          shared-key: gtk-ci
+      - name: Clippy
+        run: CARGO_TARGET_DIR="$PWD/target" cargo clippy --locked --all-targets --manifest-path desktop/linux-gtk/Cargo.toml
+      - name: Unit tests on a virtual display
+        run: CARGO_TARGET_DIR="$PWD/target" xvfb-run -a cargo test --locked --manifest-path desktop/linux-gtk/Cargo.toml
+      - name: Build the app and the engine
+        run: |
+          export CARGO_TARGET_DIR="$PWD/target"
+          cargo build --locked --manifest-path desktop/linux-gtk/Cargo.toml
+          cargo build --locked --manifest-path smd-core/Cargo.toml --bin smd-engine
+      - name: Smoke test, six restored maths-heavy tabs in each mode
+        run: xvfb-run -a dbus-run-session -- sh packaging/linux/smoke-gtk.sh target/debug/supermd-linux target/debug/smd-engine
+
+  agent:
+    name: Agent CLI and MCP server
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: smd-core -> target
+          shared-key: agent-engine
+      - name: Build the export engine
+        run: cargo build --locked --manifest-path smd-core/Cargo.toml --bin smd-engine
+      - name: Install the runtime the Linux packages ship (no Qt, no certifi)
+        run: |
+          python -m venv "$RUNNER_TEMP/agent"
+          "$RUNNER_TEMP/agent/bin/python" -m pip install --quiet --require-hashes -r packaging/linux/agent-requirements.lock
+      - name: Agent, MCP and quick-tunnel tests
+        working-directory: desktop
+        env:
+          SUPERMD_ENGINE: ${{ github.workspace }}/smd-core/target/debug/smd-engine
+        run: |
+          "$RUNNER_TEMP/agent/bin/python" -m unittest $(grep -v '^#' ../.github/agent-test-modules.txt)
+      - name: MCP initialize and tools/list against a local server
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\n[ "$1" = agent ] && shift\nexec "%s" -s "%s/desktop/agent_cli.py" "$@"\n' \
+            "$RUNNER_TEMP/agent/bin/python" "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/bin/super-md"
+          chmod 755 "$RUNNER_TEMP/bin/super-md"
+          "$RUNNER_TEMP/agent/bin/python" desktop/check_packaged_mcp.py "$RUNNER_TEMP/bin/super-md"
+
+  relay:
+    name: Agent relay
+    needs: changes
+    if: needs.changes.outputs.relay == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,229 +207,12 @@ jobs:
       - run: npm test
         working-directory: agent-relay
 
-  native_frontend:
-    name: native_frontend
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Record exact checked-out source SHA
-        id: source
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Reject deprecated Phosphor icon references
-        run: |
-          node --test scripts/verify-phosphor-icons.test.mjs
-          node scripts/verify-phosphor-icons.mjs
-      - run: npm run build:native
-      - name: Inventory required native reader resources
-        run: node scripts/report-web-assets.mjs dist --verify-native --public-root public --output "$RUNNER_TEMP/reader-assets-report.json"
-      - name: Test and create exact-source native frontend manifest
-        run: |
-          node --test scripts/native-frontend-artifact.test.mjs
-          node --test scripts/wait-native-frontend-artifacts.test.mjs
-          node scripts/native-frontend-artifact.mjs create dist "$RUNNER_TEMP/native-frontend-manifest.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-frontend-dist-${{ steps.source.outputs.sha }}
-          path: dist/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-frontend-manifest-${{ steps.source.outputs.sha }}
-          path: ${{ runner.temp }}/native-frontend-manifest.json
-          if-no-files-found: error
-
-  test:
-    needs: native_frontend
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-22.04, macos-latest, windows-latest]
-    runs-on: ${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Record exact checked-out source SHA
-        id: source
-        shell: bash
-        run: |
-          sha="$(git rev-parse HEAD)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "NATIVE_FRONTEND_SOURCE_SHA=$sha" >> "$GITHUB_ENV"
-      - name: Install Linux build dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libnss3 libasound2 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-randr0 libxcb-xfixes0 libxcb-xkb1 libxcb-util1 libwayland-client0 libwayland-cursor0 libwayland-server0 libxkbcommon-x11-0 libegl1 libgl1 xdg-utils poppler-utils
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Compute Python wheel cache identity
-        id: python-wheel-identity
-        shell: bash
-        run: |
-          digest="$(python scripts/python_wheel_identity.py desktop/requirements.txt desktop/requirements-build.txt desktop/requirements-agent.txt)"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: python-wheels
-        with:
-          path: ${{ runner.temp }}/supermd-python-wheels
-          key: python-wheelhouse-v3-${{ steps.python-wheel-identity.outputs.digest }}
-      - name: Validate or rebuild the platform-specific Python wheelhouse
-        shell: bash
-        env:
-          WHEELHOUSE: ${{ runner.temp }}/supermd-python-wheels
-          PYTHON_WHEEL_CACHE_HIT: ${{ steps.python-wheels.outputs.cache-hit }}
-        run: |
-          python scripts/prepare_python_wheelhouse.py "$WHEELHOUSE" desktop/requirements-build.txt desktop/requirements.txt desktop/requirements-build.txt desktop/requirements-agent.txt
-          python - <<'PY'
-          import json, os, platform, sys
-          from pathlib import Path
-
-          wheels = sorted(Path(os.environ["WHEELHOUSE"]).glob("*.whl"))
-          report = {
-              "cacheHit": os.environ["PYTHON_WHEEL_CACHE_HIT"],
-              "python": sys.version,
-              "platform": sys.platform,
-              "architecture": platform.machine(),
-              "wheelCount": len(wheels),
-              "wheels": [{"name": wheel.name, "bytes": wheel.stat().st_size} for wheel in wheels],
-          }
-          output = Path(os.environ["RUNNER_TEMP"]) / "python-wheel-inventory.json"
-          output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-          print(f"wheel_cache_hit={report['cacheHit']} wheel_count={report['wheelCount']}")
-          PY
-      # Preserve the validated wheelhouse even if a later UI/package check fails.
-      - uses: actions/cache/save@v4
-        if: steps.python-wheels.outputs.cache-hit != 'true'
-        with:
-          path: ${{ runner.temp }}/supermd-python-wheels
-          key: python-wheelhouse-v3-${{ steps.python-wheel-identity.outputs.digest }}
-      - run: python -m unittest scripts.test_prepare_python_wheelhouse
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ./smd-core -> target
-          shared-key: native-desktop-${{ runner.os }}-${{ runner.arch }}
-          cache-on-failure: true
-      - run: npm ci
-      - run: npx tsc -b --pretty false
-      - run: node scripts/verify-phosphor-icons.mjs
-      - name: Build the relay for cross-platform Qt/MCP integration tests
-        run: npm ci --prefix agent-relay && npm run build --prefix agent-relay
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-frontend-dist-${{ steps.source.outputs.sha }}
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-frontend-manifest-${{ steps.source.outputs.sha }}
-          path: ${{ runner.temp }}
-      - name: Verify exact-source frontend artifact
-        shell: bash
-        run: node scripts/native-frontend-artifact.mjs verify dist "$RUNNER_TEMP/native-frontend-manifest.json"
-      - name: Inventory native reader bundle reachability and fonts
-        shell: bash
-        run: node scripts/report-web-assets.mjs dist --verify-native --public-root public --output "$RUNNER_TEMP/reader-assets-report.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: build-inventory-${{ runner.os }}-${{ runner.arch }}
-          path: |
-            ${{ runner.temp }}/reader-assets-report.json
-            ${{ runner.temp }}/python-wheel-inventory.json
-      - name: Run standalone Node script test suites
-        run: npm run test:scripts
-      - run: npm test
-      - run: cargo build --locked --release --manifest-path smd-core/Cargo.toml --bin smd-engine
-      - name: Test native state, file safety, themes and actual Qt menu geometry
-        timeout-minutes: 8
-        run: python desktop/run_tests.py
-        env:
-          QT_QPA_PLATFORM: offscreen
-          QT_QUICK_BACKEND: software
-      - run: python desktop/package.py --bundle-only
-      - name: Verify the packaged MCP stdio entry point with the official client
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            binary=desktop/dist/super-md/super-md-cli.exe
-          elif [ "$RUNNER_OS" = macOS ]; then
-            binary="desktop/dist/Super MD.app/Contents/MacOS/super-md"
-          else
-            binary=desktop/dist/super-md/super-md
-          fi
-          python desktop/check_packaged_mcp.py "$binary"
-      - name: Check packaged runtime identity and native PDF engine
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            binary=desktop/dist/super-md/super-md.exe
-          elif [ "$RUNNER_OS" = macOS ]; then
-            binary="desktop/dist/Super MD.app/Contents/MacOS/super-md"
-          else
-            binary=desktop/dist/super-md/super-md
-          fi
-          "$binary" --version
-          if [ "$RUNNER_OS" != Linux ]; then python desktop/check_bundled_python.py "$binary"; fi
-          "$binary" doctor
-      - name: Recover the packaged reader after an isolated renderer failure
-        if: runner.os == 'Linux'
-        timeout-minutes: 4
-        run: node desktop/test_reader_crash_recovery_integration.mjs --binary desktop/dist/super-md/super-md
-      - name: Launch packaged editor and verify real reader pixels and math PDF
-        shell: bash
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          version=$(node -p 'require("./package.json").version')
-          if [ "$RUNNER_OS" = Windows ]; then
-            binary=desktop/dist/super-md/super-md.exe
-          elif [ "$RUNNER_OS" = macOS ]; then
-            binary="desktop/dist/Super MD.app/Contents/MacOS/super-md"
-          else
-            binary=desktop/dist/super-md/super-md
-          fi
-          python desktop/check_packaged.py "$binary" "$version" --graphics software
-
-  browser:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:coverage
-      - run: npm run build
-      # Keep the constrained local default at one worker (playwright.config.ts);
-      # CI uses two based on same-source 68-test measurements.
-      - run: npm run test:browser -- --workers=2
-        env:
-          SUPERMD_PREBUILT_DIST: "1"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: frontend-coverage
-          path: coverage/
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: browser-test-report
-          path: |
-            playwright-report/
-            test-results/
-
-  android-release:
-    runs-on: ubuntu-22.04
+  android:
+    name: Android unit tests, lint and release build
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -270,7 +231,6 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.1.12297006"
       - uses: actions/cache@v4
-        id: gradle-cache
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -284,8 +244,9 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ./smd-core -> target
+          shared-key: android
       - run: npm ci
-      - name: Configure optional distribution signing
+      - name: Configure distribution signing when the keystore is available
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -293,24 +254,16 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/supermd-distribution.jks"
             echo "SUPERMD_KEYSTORE=$RUNNER_TEMP/supermd-distribution.jks" >> "$GITHUB_ENV"
           fi
-          echo "SUPERMD_BUILD_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
-          echo "SUPERMD_BUILD_CPUS=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status)" >> "$GITHUB_ENV"
-      - name: Build and validate release variant (never debug distribution)
-        run: npm run android:release
+      - name: Unit tests, lint and the release variant
         env:
           SUPERMD_GRADLE_BUILD_CACHE: 'false'
           SUPERMD_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           SUPERMD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SUPERMD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - name: Report Gradle dependency cache restoration
-        run: echo "gradle_dependency_cache_hit=${{ steps.gradle-cache.outputs.cache-hit }}; task_output_cache=disabled_for_signed_release"
-      - name: Lint debug and instrumentation sources without suppressing render assertions
-        working-directory: android
-        run: ./gradlew --no-daemon --build-cache --max-workers=2 :app:lintDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: super-md-android-arm64-release
-          path: android/app/build/outputs/apk/release/*.apk
+        run: |
+          export SUPERMD_BUILD_PYTHON="$(command -v python)"
+          export SUPERMD_BUILD_CPUS="$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status)"
+          npm run android:release
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -318,129 +271,15 @@ jobs:
           path: |
             android/app/build/reports/tests/
             android/app/build/reports/lint-results-release.html
-            android/app/build/reports/lint-results-debug.html
 
-  compiler-canary:
-    name: tsc-ts canary (${{ matrix.platform }})
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-22.04, macos-latest, windows-latest]
-    runs-on: ${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - name: Install pinned experimental compiler in an isolated prefix
-        shell: bash
-        run: npm install --prefix "$RUNNER_TEMP/tsc-ts" --no-save --ignore-scripts --package-lock=false --no-audit --no-fund tsc-ts@0.0.5
-      - name: Compare project build and negative diagnostics with the TypeScript 5.9 baseline
-        shell: bash
-        run: node scripts/verify-tsc-ts-canary.mjs "$RUNNER_TEMP/tsc-ts/node_modules/tsc-ts/bin/tsc-ts.js"
-
-  android-device-tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        api-level: [35, 36]
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      CARGO_BUILD_JOBS: 2
-      SUPERMD_ABIS: x86_64
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - uses: android-actions/setup-android@v4
-        with:
-          log-accepted-android-sdk-licenses: false
-      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.1.12297006"
-      - uses: actions/cache@v4
-        id: gradle-cache
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/transforms-4
-            ~/.gradle/caches/build-cache-1
-            ~/.gradle/wrapper/dists
-          key: gradle-linux-jdk17-${{ hashFiles('android/**/*.gradle', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle/dependency-locks/**') }}
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-linux-android
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ./smd-core -> target
-          shared-key: android-emulator-${{ runner.os }}
-          # Preserve compiled dependencies even when a UI assertion fails.
-          # Every emulator assertion still runs before the release can pass.
-          cache-on-failure: true
-      # The app is fully native: it needs no web build, only the staged
-      # static files (themes, guide, skill package, licenses).
-      - run: npm ci
-      - name: Build the real JNI engine and stage the bundled files for instrumentation
-        run: |
-          export NDK_BIN="$ANDROID_HOME/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android26-clang"
-          export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
-          export AR_x86_64_linux_android="$NDK_BIN/llvm-ar"
-          cargo rustc --locked --release --target x86_64-linux-android --manifest-path smd-core/Cargo.toml --lib -- -C link-arg=-Wl,-z,max-page-size=16384
-          mkdir -p android/app/src/main/jniLibs/x86_64
-          cp smd-core/target/x86_64-linux-android/release/libsmd_core.so android/app/src/main/jniLibs/x86_64/
-          node scripts/stage-android-assets.mjs
-          echo "SUPERMD_BUILD_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
-      - name: Enable emulator acceleration
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api-level }}
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          emulator-options: -no-window -gpu swangle -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -memory 2048 -cores 2
-          # An OS-owned first-use immersive education window intercepts native
-          # pointer injections even though DOM hit testing sees the document.
-          # Acknowledge it ONLY on this disposable emulator, before launching
-          # the app. This leaves every native tap, pinch and paint assertion on.
-          script: |
-            adb shell settings put secure immersive_mode_confirmations confirmed
-            android/gradlew -p android --no-daemon --build-cache --max-workers=2 :app:connectedDebugAndroidTest
-      - name: Report Gradle dependency cache restoration
-        run: echo "gradle_cache_hit=${{ steps.gradle-cache.outputs.cache-hit }}; task output reuse is reported by Gradle FROM-CACHE task lines"
-      # Debug is an internal test harness only, never a distributed APK.
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: android-instrumentation-results-api-${{ matrix.api-level }}
-          path: |
-            android/app/build/reports/androidTests/
-            android/app/build/outputs/androidTest-results/
-
-  release-gate:
-    name: All release tests passed
+  gate:
+    name: All tests passed
     if: always()
-    needs: [native_frontend, test, browser, android-release, android-device-tests]
-    runs-on: ubuntu-latest
+    needs: [changes, guards, core, gtk, agent, relay, android]
+    runs-on: ubuntu-24.04
     steps:
-      - name: Reject failures, cancellations and skipped test families
+      - name: Reject failures and cancellations (a path-filtered skip passes)
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
-          node -e 'const results=JSON.parse(process.env.RESULTS); for(const [name,job] of Object.entries(results)) { if(job.result!=="success") throw Error(`${name}: ${job.result}`); } console.log("All platform, browser, PDF and Android emulator tests passed");'
+          node -e 'const r=JSON.parse(process.env.RESULTS); let bad=false; for (const [name, job] of Object.entries(r)) { console.log(name, job.result); if (!["success","skipped"].includes(job.result) || (["changes","guards"].includes(name) && job.result!=="success")) bad=true; } if (bad) process.exit(1);'
