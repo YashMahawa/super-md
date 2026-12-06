@@ -483,11 +483,43 @@ impl Drop for EvictAfterPdf {
     }
 }
 
+/// The first errors in words, each with the generated source it came from
+/// (the error itself or the `#eval` of the formula that raised it), so the
+/// app can show a reason instead of a debug dump.
+fn describe_errors(world: &ExportWorld, errors: &[typst::diag::SourceDiagnostic]) -> String {
+    use typst::syntax::{DiagSpan, DiagSpanKind};
+    let main = SHARED.main_id;
+    let text = world.main_source.text();
+    let mut described = Vec::new();
+    for error in errors.iter().filter(|error| error.severity == typst::diag::Severity::Error).take(3) {
+        let mut line = error.message.to_string();
+        for hint in &error.hints {
+            line.push_str(&format!(" (hint: {})", hint.v));
+        }
+        let spans = std::iter::once(error.span).chain(error.trace.iter().rev().map(|point| DiagSpan::from_span(point.span, None)));
+        let snippet = spans.into_iter().find_map(|span| match span.get() {
+            DiagSpanKind::Number { id, num, sub_range } if id == main => world.main_source.range(num, sub_range),
+            _ => None,
+        });
+        if let Some(range) = snippet.filter(|range| range.end <= text.len()) {
+            let near: String = text[range].split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = near.chars().take(160).collect();
+            let ellipsis = if near.chars().count() > 160 { "…" } else { "" };
+            line.push_str(&format!(" — near: {short}{ellipsis}"));
+        }
+        described.push(line);
+    }
+    if described.is_empty() {
+        return format!("{errors:?}");
+    }
+    described.join("; ")
+}
+
 fn compile_and_encode(world: ExportWorld) -> Result<Vec<u8>> {
     let _evict = EvictAfterPdf;
     let document = typst::compile(&world)
         .output
-        .map_err(|errors| anyhow!("PDF typesetting failed: {errors:?}"))?;
+        .map_err(|errors| anyhow!("PDF typesetting failed: {}", describe_errors(&world, &errors)))?;
     let pdf = typst_pdf::pdf(&document, &Default::default())
         .map_err(|errors| anyhow!("PDF encoding failed: {errors:?}"))?;
     drop(document);
