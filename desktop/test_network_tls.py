@@ -1,6 +1,7 @@
 """TLS trust-store regression coverage for packaged Python builds."""
 import os
 import ssl
+import importlib.util
 import unittest
 import json
 import subprocess
@@ -9,11 +10,17 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-import certifi
+from types import SimpleNamespace
 import network_tls
 
 
+# The frozen Qt app bundles certifi and cannot rely on system CA paths; the
+# Linux packages' agent runtime has no certifi and uses the system roots.
+BUNDLED_ROOTS = unittest.skipUnless(importlib.util.find_spec("certifi"), "certifi is not installed")
+
+
 class NetworkTlsTests(unittest.TestCase):
+    @BUNDLED_ROOTS
     def test_cli_probe_does_not_initialize_qt_or_python_plotting(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
@@ -28,6 +35,7 @@ class NetworkTlsTests(unittest.TestCase):
             self.assertTrue(evidence['checkHostname'])
             self.assertTrue(evidence['verifyRequired'])
 
+    @BUNDLED_ROOTS
     def test_bundled_roots_work_without_compiled_system_ca_paths(self):
         with patch.dict(os.environ, {
             "SSL_CERT_FILE": os.path.join(os.path.abspath(os.sep), "no-system-ca-file"),
@@ -51,11 +59,14 @@ class NetworkTlsTests(unittest.TestCase):
                 self.loaded.append(kwargs)
 
         existing = ExistingTrustContext()
-        with patch("network_tls.ssl.create_default_context", return_value=existing) as create:
+        # certifi's bundle is added when installed (stubbed: the packaged runtime has none).
+        bundle = SimpleNamespace(where=lambda: "/certifi/cacert.pem")
+        with patch("network_tls.ssl.create_default_context", return_value=existing) as create, \
+                patch("network_tls.certifi", bundle):
             context = network_tls.client_context()
         create.assert_called_once_with(purpose=ssl.Purpose.SERVER_AUTH)
         self.assertIs(context, existing)
-        self.assertEqual(existing.loaded, [{"cafile": certifi.where()}])
+        self.assertEqual(existing.loaded, [{"cafile": "/certifi/cacert.pem"}])
         self.assertTrue(context.check_hostname)
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
 

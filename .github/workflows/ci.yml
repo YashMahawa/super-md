@@ -108,6 +108,8 @@ jobs:
           workspaces: |
             smd-core -> target
             smd-core/document -> target
+      - name: Poppler for the PDF layout tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Clippy
         run: |
           (cd smd-core && cargo clippy --locked --all-targets)
