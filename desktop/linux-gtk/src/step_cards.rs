@@ -16,8 +16,13 @@ const MAX_DOTS: usize = 15;
 /// Pictures inside a card stop at this height, so a step reads as a slide.
 const PICTURE_HEIGHT: f64 = 360.0;
 /// Horizontal padding of the card (CSS `.step-cards` padding, both sides).
-const PADDING: i32 = 2 * 26;
-const PRESENTER_PADDING: i32 = 2 * 44;
+/// The card's horizontal padding and its 1 px border, each side. The
+/// steps get the card's width less this, so the card never asks for more
+/// than its column: 2 px more fed back through the reader's width into
+/// the Split pane and grew it a step at a time, freezing the window
+/// ("layout continuously requested").
+const PADDING: i32 = 2 * (26 + 1);
+const PRESENTER_PADDING: i32 = 2 * (44 + 1);
 
 /// What a deck needs to draw its steps: the note (for its pictures) and
 /// the reading size.
@@ -141,6 +146,13 @@ impl Body {
         }
     }
 
+    fn set_picture_height(&self, height: f64, width: i32) {
+        if let Some(graphics) = &self.graphics {
+            graphics.set_max_picture_height(height);
+            graphics.resize_pictures(width);
+        }
+    }
+
     fn schedule(&self) {
         if let Some(graphics) = &self.graphics {
             graphics.schedule();
@@ -183,6 +195,9 @@ pub(super) struct Deck {
     scroll_watch: RefCell<Option<(glib::WeakRef<gtk::Adjustment>, glib::SignalHandlerId)>>,
     swiped: Cell<bool>,
     swipe: Cell<f64>,
+    /// In the presenter: the heading, the step's own scroller and the
+    /// controls, so the card fits the screen with the controls in view.
+    fitting: Option<(gtk::Box, gtk::ScrolledWindow, gtk::Box)>,
 }
 
 thread_local! {
@@ -292,7 +307,23 @@ impl Deck {
             stage.add_named(&page, Some(&index.to_string()));
             bodies.push(body);
         }
-        root.append(&stage);
+        // The presenter never runs off the screen: a step taller than the
+        // room left under the heading and above the controls scrolls in
+        // place (see `fit_presenter`), so Previous/Next stay visible.
+        let step_scroller = presenting.then(|| {
+            let scroller = gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vscrollbar_policy(gtk::PolicyType::Automatic)
+                .propagate_natural_height(true)
+                .child(&stage)
+                .css_classes(["step-cards-scroller"])
+                .build();
+            root.append(&scroller);
+            scroller
+        });
+        if step_scroller.is_none() {
+            root.append(&stage);
+        }
 
         let controls = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         controls.add_css_class("step-cards-controls");
@@ -380,6 +411,7 @@ impl Deck {
             scroll_watch: RefCell::new(None),
             swiped: Cell::new(false),
             swipe: Cell::new(0.0),
+            fitting: step_scroller.map(|scroller| (heading, scroller, controls)),
         });
         deck.show(start.min(count - 1), false);
         deck.connect(&present);
@@ -705,6 +737,19 @@ impl Deck {
             .child(&frame)
             .build();
         window.set_child(Some(&scroller));
+        // Fit again whenever the window's size settles (fullscreen, a
+        // monitor change): cheap, and only on a size change.
+        let last = Cell::new((0, 0));
+        let target = Rc::downgrade(&copy);
+        window.add_tick_callback(move |window, _| {
+            let size = (window.width(), window.height());
+            if size.0 > 0 && last.replace(size) != size {
+                if let Some(copy) = target.upgrade() {
+                    copy.fit_presenter(size.0, size.1);
+                }
+            }
+            glib::ControlFlow::Continue
+        });
         // The steps' text grows with the presenter (their size is CSS).
         let provider = gtk::CssProvider::new();
         let px = self.context.size * crate::settings::system_text_scale() * 1.45;
@@ -716,9 +761,7 @@ impl Deck {
             let copy = Rc::downgrade(&copy);
             move |window: &gtk::Window| {
                 if let Some(copy) = copy.upgrade() {
-                    let width = (window.width() as f64 * 0.86).min(1500.0) as i32;
-                    copy.root.set_size_request(width, -1);
-                    copy.resize(width);
+                    copy.fit_presenter(window.width(), window.height());
                 }
             }
         };
@@ -743,6 +786,31 @@ impl Deck {
         window.fullscreen();
         window.present();
         copy.root.grab_focus();
+    }
+
+    /// Size the presenter's card to a `width` x `height` window: as wide as
+    /// reads well, and never taller than the window. Pictures take the room
+    /// the heading, step title and controls leave; a longer step scrolls
+    /// inside the card.
+    fn fit_presenter(&self, width: i32, height: i32) {
+        let Some((heading, scroller, controls)) = &self.fitting else { return };
+        let card = (f64::from(width) * 0.88).min(1600.0) as i32;
+        self.root.set_size_request(card, -1);
+        self.resize(card);
+        let inner = (card - PRESENTER_PADDING).max(1);
+        let natural = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Vertical, inner).1;
+        let intro = self.intro.as_ref().map_or(0, |intro| natural(intro.view.upcast_ref()));
+        // Frame padding (2 x 28), card padding (26 + 22), the controls' rule
+        // and gaps (~40), and a little air.
+        let chrome = 56 + 48 + 40 + 24 + natural(heading.upcast_ref()) + natural(controls.upcast_ref()) + intro;
+        let room = (height - chrome).max(160);
+        scroller.set_max_content_height(room);
+        // The step's kicker and title (~ 2 lines) and a few lines of text
+        // share the room with its picture.
+        let picture = (f64::from(room) * 0.62 - 90.0).max(140.0);
+        for body in &self.bodies {
+            body.set_picture_height(picture, inner);
+        }
     }
 
     fn close_presenter(&self) {
@@ -784,4 +852,37 @@ pub(super) fn hover_keys(view: &gtk::TextView) {
         }
     });
     view.add_controller(keys);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Context, Deck};
+    use gtk::{gio, prelude::*};
+
+    /// A card resized to a column never asks for more width than it: any
+    /// excess fed back through the reader into the Split pane, which grew
+    /// a step at a time and froze the window.
+    #[gtk::test]
+    fn a_resized_card_never_asks_for_more_than_its_column() {
+        let source = "{\"title\": \"Deck\", \"steps\": [{\"label\": \"One\", \"description\": \"Some prose for the first step.\"}, {\"label\": \"Two\", \"description\": \"More prose.\"}]}";
+        let context = Context {
+            file: gio::File::for_path("/nonexistent/note.md"),
+            format: crate::note::Format::Markdown { utf8_bom: false },
+            size: 18.0,
+        };
+        // The app's stylesheet: the card's padding and border.
+        let provider = gtk::CssProvider::new();
+        provider.load_from_string(include_str!("style.css"));
+        gtk::style_context_add_provider_for_display(
+            &gtk::gdk::Display::default().unwrap(),
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        let deck = Deck::new(source, &context).expect("a deck");
+        for width in [360, 517, 712, 1100] {
+            deck.resize(width);
+            let (minimum, _, _, _) = deck.widget().measure(gtk::Orientation::Horizontal, -1);
+            assert!(minimum <= width, "a {width} px column: the card asks for {minimum} px");
+        }
+    }
 }
