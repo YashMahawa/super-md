@@ -35,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -108,35 +110,41 @@ private fun StepDeckContent(
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val modifier = if (presenting) Modifier.fillMaxSize().safeDrawingPadding() else Modifier.fillMaxWidth().padding(bottom = 12.dp)
-    Surface(modifier, shape = if (presenting) MaterialTheme.shapes.extraSmall else MaterialTheme.shapes.extraLarge,
-        color = if (presenting) colors.surface else colors.surfaceContainerLow) {
+    Surface(modifier, shape = if (presenting) MaterialTheme.shapes.extraSmall else androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        color = if (presenting) colors.surface else colors.surfaceContainerLow,
+        border = if (presenting) null else androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant)) {
         Column(Modifier.padding(if (presenting) 16.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (deck.title.isNotEmpty()) Text(deck.title, Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge)
+                Text(deck.title, Modifier.weight(1f).semantics { heading() },
+                    style = if (presenting) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Text(stringResource(R.string.step_counter, pager.currentPage + 1, deck.steps.size),
+                    Modifier.clip(CircleShape).background(colors.primaryContainer).padding(horizontal = 10.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
                 if (onClose != null) FilledTonalIconButton(onClick = onClose) {
                     Icon(Icons.Filled.Close, stringResource(R.string.close))
                 } else context.presentSteps?.let { present ->
-                    TextButton(onClick = { present(StepPresentation(deck, pager.currentPage, context)) }) {
-                        Text(stringResource(R.string.present_steps))
+                    androidx.compose.material3.IconButton(onClick = { present(StepPresentation(deck, pager.currentPage, context)) }) {
+                        Icon(Icons.Filled.Fullscreen, stringResource(R.string.present_steps))
                     }
                 }
             }
             if (!presenting && deck.intro.isNotEmpty()) ReadStepMarkdown(deck.intro, context)
             HorizontalPager(
                 state = pager,
-                modifier = if (presenting) Modifier.weight(1f) else Modifier.heightIn(max = 360.dp),
+                modifier = if (presenting) Modifier.weight(1f) else Modifier.heightIn(max = 560.dp),
                 verticalAlignment = Alignment.Top,
             ) { index ->
                 val step = deck.steps[index]
-                Surface(Modifier.fillMaxWidth().then(if (presenting) Modifier.fillMaxSize() else Modifier),
-                    shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                        Text(step.label.ifBlank { stringResource(R.string.step_label, index + 1) },
-                            Modifier.semantics { heading() }.padding(bottom = 10.dp),
-                            style = MaterialTheme.typography.headlineSmall, color = colors.primary)
-                        ReadStepMarkdown(step.body, context)
-                    }
+                Column(Modifier.fillMaxWidth().then(if (presenting) Modifier.fillMaxSize() else Modifier)
+                    .verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                    // As on Linux: a small accent "STEP n" over the step's title.
+                    Text(stringResource(R.string.step_label, index + 1).uppercase(java.util.Locale.getDefault()),
+                        style = MaterialTheme.typography.labelMedium, color = colors.primary,
+                        letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp))
+                    if (step.label.isNotBlank()) Text(step.label, Modifier.semantics { heading() }.padding(top = 2.dp, bottom = 8.dp),
+                        style = MaterialTheme.typography.headlineSmall, color = colors.onSurface)
+                    ReadStepMarkdown(step.body, context)
                 }
             }
             fun navigate(page: Int) {
@@ -147,7 +155,6 @@ private fun StepDeckContent(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.previous_step))
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(stringResource(R.string.step_counter, pager.currentPage + 1, deck.steps.size), style = MaterialTheme.typography.labelLarge)
                     if (deck.steps.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         val firstDot = (pager.currentPage - 4).coerceIn(0, (deck.steps.size - 9).coerceAtLeast(0))
                         repeat(minOf(9, deck.steps.size)) { dot ->
