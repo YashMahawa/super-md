@@ -2416,8 +2416,8 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                             if (entries.has(source) || !isEmbeddableImageSource(source)) continue
                             val asset = runCatching { resolveReaderAsset(note.id, source).second }.getOrNull() ?: continue
                             val bytes = asset.open().use { readLimited(it, MAX_READER_ASSET_BYTES.toInt()) }
-                            media.requirePortableImage(asset.mime, bytes)
                             if (asset.mime == "image/svg+xml") requireSafeSvg(bytes)
+                            else media.requirePortableImage(asset.mime, bytes)
                             total += bytes.size
                             require(total <= 100L * 1024 * 1024) { "Obsidian export assets exceed 100 MiB" }
                             val file = File(stage, index.toString()).apply { writeBytes(bytes) }

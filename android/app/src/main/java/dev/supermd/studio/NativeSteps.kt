@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +74,7 @@ internal fun ReadStepFence(source: String, context: ReadContext, fallback: @Comp
     val result = deck.value
     if (result != null) {
         val parsed = result.getOrNull()
-        if (parsed == null) fallback() else StepDeckContent(parsed, context)
+        if (parsed == null) fallback() else StepDeckContent(parsed, context, motion = context.motion)
     }
 }
 
@@ -88,8 +89,9 @@ internal fun StepPresenter(request: StepPresentation, motion: Boolean, onClose: 
         onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
     }
     BackHandler(onBack = onClose)
+    val context = remember(request.context, motion) { request.context.copy(motion = request.context.motion && motion) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        StepDeckContent(request.deck, request.context, request.page, onClose, motion)
+        StepDeckContent(request.deck, context, request.page, onClose, motion)
     }
 }
 

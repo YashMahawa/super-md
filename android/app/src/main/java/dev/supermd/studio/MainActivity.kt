@@ -1048,6 +1048,12 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         val displayIsLarge = if (Build.VERSION.SDK_INT >= 30) activity.windowManager.maximumWindowMetrics.bounds.let { minOf(it.width(), it.height()) / density.density >= 600f } else activity.resources.configuration.smallestScreenWidthDp >= 600
         val wide = displayIsLarge && maxWidth >= 720.dp && maxHeight >= 400.dp
         val actualMode = if (!wide && state.mode == "split") "live" else state.mode
+        val split = nativeLive && actualMode == "split"
+        var readerFollowOffset by remember(state.active.id, split) { mutableIntStateOf(-1) }
+        var editorFollowOffset by remember(state.active.id, split) { mutableIntStateOf(-1) }
+        LaunchedEffect(split, sourceEditor, editorFollowOffset) {
+            if (split && editorFollowOffset >= 0) sourceEditor?.followReadingOffset(editorFollowOffset)
+        }
         val imeVisible = WindowInsets.ime.getBottom(density) > 0
         val modalOpen = settings || exporting || renaming || contentsShown || folderSearch.visible || drawer.isOpen || (!accessPickerShowing && accessRequest != null) || state.pendingCloseNote != null || state.pendingSaveConflictNote != null || state.error != null || !state.welcomed
         val showFormattingBar = shouldShowKeyboardFormattingBar(actualMode, imeVisible, state.editorFocused, nativeSurface, state.readerOverlay, modalOpen)
@@ -1254,12 +1260,16 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                 Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f).onGloballyPositioned { pane ->
                     pane.boundsInWindow().let { agentPane.set(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
                 }) {
-                    if (nativeLive) key(state.active.id) {
+                    val livePane: @Composable () -> Unit = { key(state.active.id) {
                         val id = state.active.id
                         val gutter = with(density) { 20.dp.roundToPx() }
                         val liveSize = with(density) { (maxOf(16f, state.size) * state.zoom / 100f).sp.toPx() }
                         val look = LiveLook(palette.onSurface.toArgb(), palette.onSurfaceVariant.toArgb(), palette.primary.toArgb(),
                             palette.surfaceContainerHigh.toArgb(), palette.primaryContainer.copy(alpha = .45f).toArgb(), dark)
+                        val onOffset = rememberUpdatedState<(Int) -> Unit> { offset ->
+                            readingOffsets.putInt(id, offset)
+                            if (split) readerFollowOffset = offset
+                        }
                         val openSteps = rememberUpdatedState<(StepDeck) -> Unit> { deck ->
                             stepPresentation = StepPresentation(deck, 0, ReadContext(
                                 maxOf(16f, state.size) * state.zoom / 100f, state.lineHeight, dark, palette.onSurface, palette.primary,
@@ -1282,7 +1292,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     onOpenPicture = { openViewer.value(it) }
                                     onOpenSteps = { openSteps.value(it) }
                                     this.initialReadingOffset = if (state.restorePosition) readingOffsets.getInt(id).coerceAtMost(state.active.content.length) else null
-                                    onReadingOffsetChanged = { offset -> readingOffsets.putInt(id, offset) }
+                                    onReadingOffsetChanged = { offset -> onOffset.value(offset) }
                                     sourceEditor = this
                                 }
                             },
@@ -1302,7 +1312,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 }
                             },
                         )
-                    } else if (nativeSource) key(state.active.id) {
+                    } }
+                    val sourcePane: @Composable () -> Unit = { key(state.active.id) {
                         val id = state.active.id
                         val gutter = with(density) { 20.dp.roundToPx() }
                         val sourceSize = with(density) { (maxOf(16f, state.size) * state.zoom / 100f).sp.toPx() }
@@ -1336,7 +1347,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 }
                             },
                         )
-                    } else if (nativeRead) key(state.active.id) {
+                    } }
+                    val readPane: @Composable () -> Unit = { key(state.active.id) {
                         NativeDocumentRead(
                             note = state.active,
                             chromeHeight = (chromeHeight / density.density).dp,
@@ -1352,7 +1364,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 nativeAnchor = null
                                 state.pendingHeading?.let { model.consumePendingHeading(it.token) }
                             },
-                            onOutline = { model.outline(state.active.id, it) },
+                            onOutline = { if (!split) model.outline(state.active.id, it) },
                             dark = dark,
                             openAsset = { source -> runCatching { model.resolveReaderAsset(state.active.id, source).second }.getOrNull() },
                             runPython = { code -> PythonCellRunner.run(activity.application, scope, code) },
@@ -1361,11 +1373,25 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onLink = { followLink.value(it) },
                             peekLink = { peekLink.value(it) },
                             presentSteps = { stepPresentation = it },
-                            motion = motion,
+                            motion = motion && viewer == null && stepPresentation == null && !modalOpen && !commandPalette,
                             initialReadingOffset = initialReadingOffset,
-                            onReadingOffsetChanged = { offset -> readingOffsets.putInt(state.active.id, offset) },
+                            linkedReadingOffset = readerFollowOffset.takeIf { split && it >= 0 },
+                            onReadingOffsetChanged = { offset ->
+                                readingOffsets.putInt(state.active.id, offset)
+                                if (split) editorFollowOffset = offset
+                            },
                         )
-                    } else EmptyWorkspace(chromeHeight = (chromeHeight / density.density).dp, motion = motion,
+                    } }
+                    if (split) {
+                        Row(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f).fillMaxHeight()) { livePane() }
+                            VerticalDivider(Modifier.fillMaxHeight(), color = palette.outlineVariant)
+                            Box(Modifier.weight(1f).fillMaxHeight()) { readPane() }
+                        }
+                    } else if (nativeLive) livePane()
+                    else if (nativeSource) sourcePane()
+                    else if (nativeRead) readPane()
+                    else EmptyWorkspace(chromeHeight = (chromeHeight / density.density).dp, motion = motion,
                         onNew = { placeholder?.let { revealedBlank = it.id } ?: model.newNote() }, onOpen = { open.launch(noteOpenMimeTypes()) },
                         onFolder = { scope.launch { drawer.open() } })
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
@@ -1456,7 +1482,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if ((tabIds - now).isNotEmpty()) Pictures.evictAll()
         tabIds = now
     }
-    stepPresentation?.let { request -> StepPresenter(request, motion) { stepPresentation = null } }
+    stepPresentation?.let { request -> StepPresenter(request, motion && viewer == null) { stepPresentation = null } }
     // The viewer fades in over the note; its last picture stays while it fades out.
     var shownViewer by remember { mutableStateOf<ViewerRequest?>(null) }
     if (viewer != null) shownViewer = viewer
@@ -1586,14 +1612,14 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             val recentNotes = recent.distinctBy { it.uri }.take(30)
             recentNotes.forEach { note ->
                 if (openUris.add(note.uri)) {
-                    add(PaletteEntry("note:${note.uri}", note.name, note.relative) {
+                    add(PaletteEntry("note:${note.uri}", note.name, note.relative?.substringBeforeLast('/', "")?.takeIf(String::isNotBlank)) {
                         activity.requestOpen(android.net.Uri.parse(note.uri), note.relative)
                     })
                 }
             }
             folderTree?.notes.orEmpty().forEach { note ->
                 if (!note.directory && openUris.add(note.uri)) {
-                    add(PaletteEntry("note:${note.uri}", note.name, note.relative) {
+                    add(PaletteEntry("note:${note.uri}", note.name, note.relative.substringBeforeLast('/', "").takeIf(String::isNotBlank)) {
                         activity.requestOpen(android.net.Uri.parse(note.uri), note.relative)
                     })
                 }

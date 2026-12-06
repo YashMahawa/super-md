@@ -179,7 +179,7 @@ private fun nativeHeadingSlug(title: String): String =
 internal fun canOpenNativeAndroidRead(note: Note): Boolean = note.id.isNotEmpty() && note.content.length <= 4_000_000
 
 /** Reading settings and services every block needs. */
-internal class ReadContext(
+internal data class ReadContext(
     val size: Float,
     val lineHeight: Float,
     val dark: Boolean,
@@ -217,6 +217,7 @@ internal fun NativeDocumentRead(
     presentSteps: ((StepPresentation) -> Unit)? = null,
     motion: Boolean = true,
     initialReadingOffset: Int = 0,
+    linkedReadingOffset: Int? = null,
     onReadingOffsetChanged: (Int) -> Unit = {},
 ) {
     val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
@@ -240,13 +241,24 @@ internal fun NativeDocumentRead(
         return
     }
     val initialIndex = remember(note.id, items) {
-        items.indexOfLast { readItemOffset(it) in 0..initialReadingOffset }.coerceAtLeast(0)
+        itemIndexForOffset(items, initialReadingOffset)
     }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val trackReadingOffset by rememberUpdatedState(onReadingOffsetChanged)
+    var linkedIndex by remember(list) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(linkedReadingOffset, items) {
+        val offset = linkedReadingOffset ?: return@LaunchedEffect
+        val index = itemIndexForOffset(items, offset)
+        if (index != list.firstVisibleItemIndex && index in items.indices) {
+            linkedIndex = index
+            list.scrollToItem(index)
+        }
+    }
     LaunchedEffect(list, items) {
         snapshotFlow { list.firstVisibleItemIndex }.collect { index ->
-            items.getOrNull(index)?.let(::readItemOffset)?.takeIf { it >= 0 }?.let(trackReadingOffset)
+            val fromLinkedPane = linkedIndex == index
+            linkedIndex = null
+            if (!fromLinkedPane) items.getOrNull(index)?.let(::readItemOffset)?.takeIf { it >= 0 }?.let(trackReadingOffset)
         }
     }
     // The visible rows as fractions of the note, for agents asking what is on screen.
@@ -327,6 +339,9 @@ internal fun ReadExcerpt(markdown: String, modifier: Modifier = Modifier) {
         }
     }
 }
+
+internal fun itemIndexForOffset(items: List<ReadItem>, offset: Int): Int =
+    items.indexOfLast { readItemOffset(it) in 0..offset }.coerceAtLeast(0)
 
 internal fun readItemOffset(item: ReadItem): Int = when (item) {
     is ReadItem.Single -> item.block.source

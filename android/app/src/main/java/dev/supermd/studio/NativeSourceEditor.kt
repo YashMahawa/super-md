@@ -298,6 +298,7 @@ internal open class NativeSourceEditor(
 
     var onReadingOffsetChanged: ((Int) -> Unit)? = null
     var initialReadingOffset: Int? = null
+    private var followingReader = false
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val anchor = initialReadingOffset ?: visibleRange()?.first?.takeIf { changed }
@@ -311,7 +312,20 @@ internal open class NativeSourceEditor(
 
     override fun onScrollChanged(horizontal: Int, vertical: Int, oldHorizontal: Int, oldVertical: Int) {
         super.onScrollChanged(horizontal, vertical, oldHorizontal, oldVertical)
-        if (initialReadingOffset == null) visibleRange()?.first?.let { onReadingOffsetChanged?.invoke(it) }
+        if (initialReadingOffset == null && !followingReader) visibleRange()?.first?.let { onReadingOffsetChanged?.invoke(it) }
+    }
+
+    fun followReadingOffset(offset: Int) {
+        if (layout == null || offset > (text?.length ?: 0)) {
+            initialReadingOffset = offset
+            return
+        }
+        followingReader = true
+        try {
+            scrollToSource(offset.coerceAtLeast(0), paddingTop)
+        } finally {
+            followingReader = false
+        }
     }
 
     /** Puts the caret at [offset] and scrolls its line to the top, below [top] pixels of chrome. */

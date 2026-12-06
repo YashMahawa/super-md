@@ -37,4 +37,18 @@ class AndroidParityTest {
         assertEquals(StepDeck("Deck", "Intro", listOf(DeckStep("A", "![GIF](a.gif)"))), decodeStepDeck(json))
         assertNull(decodeStepDeck(JSONObject("""{"title":"","intro":"","steps":[]}""")))
     }
+
+    @Test fun splitReaderFollowsTheBlockContainingTheSourceOffset() {
+        val items = listOf(0, 18, 46).map { offset ->
+            ReadItem.Single(NativeReadBlock("paragraph", 0, 0, 0, emptyList(), source = offset))
+        }
+        assertEquals(0, itemIndexForOffset(items, 17))
+        assertEquals(1, itemIndexForOffset(items, 18))
+        assertEquals(1, itemIndexForOffset(items, 45))
+        assertEquals(2, itemIndexForOffset(items, 71))
+    }
+
+    @Test fun obsidianAcceptsAWellFormedNamespacedSvg() {
+        requireSafeSvg("""<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:rect width="4" height="4"/></svg:svg>""".toByteArray())
+    }
 }
