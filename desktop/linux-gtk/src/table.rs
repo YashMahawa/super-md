@@ -178,6 +178,7 @@ impl Model {
             .propagate_natural_height(true)
             .build();
         slide.add_css_class("native-table-scroll");
+        crate::wide::make(&slide);
         slide.set_margin_top(font_size.round() as i32);
         slide.set_margin_bottom((font_size * 0.43).round() as i32);
         let layout = Rc::new(Layout {
@@ -230,9 +231,10 @@ impl Layout {
         let desired: i32 = columns.iter().map(|column| column.desired).sum();
         let minimum: i32 = columns.iter().map(|column| column.minimum).sum();
         let spacing = columns.len() as i32 + 1;
-        // Never squeeze below the widest unbreakable content: the table
-        // then scrolls sideways instead of clipping a formula.
-        let width = available.max(180).min(desired + spacing).max(minimum + spacing);
+        // Never squeezed: every column keeps the width its content asks
+        // for, and a table wider than the column scrolls sideways on its
+        // own (`wide::make`) instead of wrapping cells or clipping maths.
+        let width = (desired + spacing).max(minimum + spacing);
         if self.width.replace(width) == width && !force {
             return;
         }
@@ -484,8 +486,9 @@ impl Formulas {
                     let Some(widest) = widths.iter().max() else {
                         continue;
                     };
-                    let minimum = (cell.word_width.max(*widest) + 32).clamp(76, 640);
-                    let natural = (cell.prose_width + widths.iter().sum::<i32>() + 32).clamp(minimum, 900);
+                    // No cap: a formula is never clipped or broken.
+                    let minimum = (cell.word_width.max(*widest) + 32).max(76);
+                    let natural = (cell.prose_width + widths.iter().sum::<i32>() + 32).max(minimum);
                     let entry = measured[cell.column].get_or_insert((0, 0));
                     *entry = (entry.0.max(minimum), entry.1.max(natural));
                 }
@@ -504,5 +507,34 @@ impl Formulas {
             }
             layout.apply(layout.available.get(), true);
         });
+    }
+}
+
+#[cfg(test)]
+mod wide_tests {
+    use super::{Column, Layout};
+    use gtk::prelude::*;
+    use std::cell::{Cell, RefCell};
+
+    #[gtk::test]
+    fn a_table_wider_than_the_column_keeps_every_column_whole() {
+        let cells: Vec<gtk::Box> = (0..3).map(|_| gtk::Box::new(gtk::Orientation::Vertical, 0)).collect();
+        let columns = [(300, 120), (500, 200), (260, 90)]
+            .into_iter()
+            .zip(&cells)
+            .map(|((desired, minimum), cell)| Column { desired, minimum, cells: vec![cell.clone()], ..Column::default() })
+            .collect();
+        let layout = Layout { grid: gtk::Grid::new(), columns: RefCell::new(columns), width: Cell::new(0), available: Cell::new(0) };
+        // A 400 px column: no column is squeezed or wrapped; the table
+        // scrolls sideways (with a gutter for its scrollbar).
+        layout.apply(400, true);
+        let widths: Vec<i32> = cells.iter().map(|cell| cell.width_request()).collect();
+        assert_eq!(widths, vec![300, 500, 260]);
+        assert_eq!(layout.width.get(), layout.natural_width());
+        assert_eq!(layout.grid.margin_bottom(), 14);
+        // Room to spare: the same widths, no gutter.
+        layout.apply(2000, true);
+        assert_eq!(cells.iter().map(|cell| cell.width_request()).collect::<Vec<_>>(), vec![300, 500, 260]);
+        assert_eq!(layout.grid.margin_bottom(), 0);
     }
 }
