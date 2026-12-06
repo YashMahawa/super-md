@@ -214,6 +214,9 @@ mod imp {
         pub(super) steps: RefCell<Vec<std::rc::Rc<crate::step_cards::Deck>>>,
         /// Display formulas, each in its own horizontal scroller.
         pub(super) display_math: RefCell<Vec<gtk::ScrolledWindow>>,
+        /// Each code block's natural text width and its switch between the
+        /// page's text and its own sideways scroller (when wider).
+        pub(super) code_width: RefCell<Vec<(i32, Rc<dyn Fn(bool)>)>>,
         pub(super) column_width: std::cell::Cell<i32>,
     }
 
@@ -659,6 +662,7 @@ impl ReaderView {
         self.imp().tables.borrow_mut().clear();
         self.imp().properties.replace(None);
         self.imp().code.borrow_mut().clear();
+        self.imp().code_width.borrow_mut().clear();
         self.imp().steps.borrow_mut().clear();
         self.imp().display_math.borrow_mut().clear();
         self.imp().copied_math.borrow_mut().clear();
@@ -888,6 +892,19 @@ impl ReaderView {
         mounted
     }
 
+    /// The width of a code block's longest line, in the reader's code font.
+    fn code_text_width(&self, source: &str) -> i32 {
+        let longest = source.split('\n').max_by_key(|line| line.chars().count()).unwrap_or("");
+        let layout = self.create_pango_layout(Some(&longest.replace('\t', "    ")));
+        let size = crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size())
+            * crate::settings::system_text_scale()
+            * 0.88;
+        let mut font = gtk::pango::FontDescription::from_string(crate::reader_layout::MONO);
+        font.set_absolute_size(size * f64::from(gtk::pango::SCALE));
+        layout.set_font_description(Some(&font));
+        layout.pixel_size().0
+    }
+
     /// Mount each code block's disclosure summary and copy button
     /// (`MarkdownPreview.tsx` `code-container`); long blocks start folded.
     pub(super) fn mount_code(&self, headers: Vec<CodeHeader>, folder: Option<std::path::PathBuf>) {
@@ -964,12 +981,35 @@ impl ReaderView {
                 self.imp().code.borrow_mut().push(area.clone().upcast());
                 Some((area, folder.clone()))
             });
+            // The code's own lines: a Python cell's output line after them
+            // stays in the page.
+            let code_end = buffer.create_mark(
+                None,
+                &header.output.map_or_else(|| buffer.iter_at_offset(header.end), |at| {
+                    let mut line = buffer.iter_at_offset(at);
+                    line.set_line_offset(0);
+                    line
+                }),
+                false,
+            );
+            let has_output = header.output.is_some();
             let widget = code_header(&header.language, lines, &header.source, cell);
             let chevron = widget.first_child().and_then(|summary| summary.first_child()).and_then(|row| row.first_child());
+            // The header, and below it (while the code is wider than the
+            // column) the code in its own sideways scroller.
+            let block = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            block.add_css_class("code-block-widget");
+            block.append(&widget);
+            let wide = Rc::new(std::cell::Cell::new(false));
+            let open = Rc::new(std::cell::Cell::new(lines <= 12));
+            let scroller: Rc<RefCell<Option<gtk::ScrolledWindow>>> = Rc::default();
             let set_open = {
                 let buffer = buffer.clone();
                 let collapsed = collapsed.clone();
                 let summary = widget.first_child();
+                let wide = wide.clone();
+                let scroller = scroller.clone();
+                let code_end = code_end.clone();
                 move |open: bool| {
                     let start = buffer.iter_at_mark(&body_start);
                     let end = buffer.iter_at_mark(&body_end);
@@ -977,12 +1017,17 @@ impl ReaderView {
                     header_start.set_line_offset(0);
                     let mut header_end = header_start;
                     header_end.forward_line();
-                    if open {
-                        buffer.remove_tag(&collapsed, &start, &end);
-                        buffer.remove_tag(&folded_below, &header_start, &header_end);
-                    } else {
+                    // A wide block shows its code in the scroller instead.
+                    if let Some(scroller) = scroller.borrow().as_ref() {
+                        scroller.set_visible(open && wide.get());
+                    }
+                    buffer.remove_tag(&collapsed, &start, &end);
+                    buffer.remove_tag(&folded_below, &header_start, &header_end);
+                    if !open || (wide.get() && !has_output) {
                         buffer.apply_tag(&collapsed, &start, &end);
                         buffer.apply_tag(&folded_below, &header_start, &header_end);
+                    } else if wide.get() {
+                        buffer.apply_tag(&collapsed, &start, &buffer.iter_at_mark(&code_end));
                     }
                     if let Some(summary) = &summary {
                         summary.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
@@ -996,10 +1041,12 @@ impl ReaderView {
                     let _ = &chevron;
                 }
             };
-            let open = std::rc::Rc::new(std::cell::Cell::new(lines <= 12));
+            let set_open = Rc::new(set_open);
             set_open(open.get());
             if let Some(summary) = widget.first_child().and_downcast::<gtk::Button>() {
                 let view = self.downgrade();
+                let open = open.clone();
+                let set_open = set_open.clone();
                 summary.connect_clicked(move |_| {
                     open.set(!open.get());
                     set_open(open.get());
@@ -1008,9 +1055,34 @@ impl ReaderView {
                     }
                 });
             }
-            widget.set_size_request(width, -1);
-            self.add_child_at_anchor(&widget, &anchor);
-            self.imp().code.borrow_mut().push(widget);
+            {
+                let natural = self.code_text_width(&header.source);
+                let view = self.downgrade();
+                let block_widget = block.downgrade();
+                let body = (
+                    buffer.create_mark(None, &buffer.iter_at_offset(header.offset + 2), true),
+                    code_end,
+                );
+                let set_wide = move |next: bool| {
+                    if wide.get() == next {
+                        return;
+                    }
+                    let (Some(view), Some(block)) = (view.upgrade(), block_widget.upgrade()) else { return };
+                    wide.set(next);
+                    if next && scroller.borrow().is_none() {
+                        let code = code_scroller(&view.buffer(), &body.0, &body.1);
+                        block.append(&code);
+                        scroller.replace(Some(code));
+                    }
+                    set_open(open.get());
+                    view.queue_draw();
+                };
+                set_wide(natural > code_room(width + 16));
+                self.imp().code_width.borrow_mut().push((natural, Rc::new(set_wide)));
+            }
+            block.set_size_request(width, -1);
+            self.add_child_at_anchor(&block, &anchor);
+            self.imp().code.borrow_mut().push(block.upcast());
         }
     }
 
@@ -1021,6 +1093,9 @@ impl ReaderView {
         }
         for header in self.imp().code.borrow().iter() {
             header.set_size_request((width - 16).max(1), -1);
+        }
+        for (natural, set_wide) in self.imp().code_width.borrow().iter() {
+            set_wide(*natural > code_room(width));
         }
         for deck in self.imp().steps.borrow().iter() {
             deck.resize(width);
@@ -1161,12 +1236,19 @@ impl ReaderView {
             .overlay_scrolling(true)
             .css_classes(["display-math-scroll"])
             .build();
+        crate::wide::make(&scroller);
         // A text-view child gets its minimum width, which for a scroller is
         // ~0: size it to the formula, capped at the reading column.
         fit_display_formula(&scroller, self.imp().column_width.get());
         self.add_child_at_anchor(&scroller, &anchor);
         self.imp().display_math.borrow_mut().push(scroller);
         buffer.iter_at_child_anchor(&anchor)
+    }
+
+    #[cfg(test)]
+    pub(super) fn imp_display_math(&self) -> Vec<gtk::ScrolledWindow> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().display_math.borrow().clone()
     }
 
     pub(super) fn retain_formula_source(&self, position: gtk::TextIter, source: String) {
@@ -1176,9 +1258,50 @@ impl ReaderView {
     }
 }
 
+/// Room for a code block's text in a column `column` wide: the box less
+/// its 18 px insets.
+fn code_room(column: i32) -> i32 {
+    column - 36
+}
+
+/// A wide code block's text in its own sideways scroller: a copy of the
+/// page's text for it (same tags: syntax colours, font), never wrapped.
+fn code_scroller(buffer: &gtk::TextBuffer, start: &gtk::TextMark, end: &gtk::TextMark) -> gtk::ScrolledWindow {
+    let copy = gtk::TextBuffer::new(Some(&buffer.tag_table()));
+    let mut at = copy.end_iter();
+    copy.insert_range(&mut at, &buffer.iter_at_mark(start), &buffer.iter_at_mark(end));
+    let (from, to) = copy.bounds();
+    for name in ["code-collapsed"] {
+        if let Some(tag) = buffer.tag_table().lookup(name) {
+            copy.remove_tag(&tag, &from, &to);
+        }
+    }
+    // The page's box keeps its padding below the header; drop the copy's
+    // trailing newline so the box doesn't grow by a line.
+    let mut last = copy.end_iter();
+    if last.backward_char() && last.char() == '\n' {
+        let mut end = copy.end_iter();
+        copy.delete(&mut last, &mut end);
+    }
+    let text = gtk::TextView::builder()
+        .buffer(&copy)
+        .editable(false)
+        .cursor_visible(false)
+        .wrap_mode(gtk::WrapMode::None)
+        .css_classes(["code-scroll-text"])
+        .build();
+    let scroller = gtk::ScrolledWindow::builder()
+        .child(&text)
+        .propagate_natural_height(true)
+        .css_classes(["code-scroll"])
+        .build();
+    crate::wide::make(&scroller);
+    scroller
+}
+
 /// Width of a display-formula scroller: the formula's own width, or the
 /// reading column when the formula is wider (it then scrolls sideways).
-fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
+pub(super) fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
     let picture = scroller
         .child()
         // The scroller wraps a non-scrollable child in a viewport.
@@ -1215,5 +1338,44 @@ mod direction_tests {
         assert!(!rtl("हिन्दी"));
         assert!(!rtl("日本語"));
         assert!(!rtl("123 ..."));
+    }
+}
+
+#[cfg(test)]
+mod wide_block_tests {
+    use super::ReaderView;
+    use gtk::{gdk, glib, prelude::*};
+
+    fn settle(until: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !until() && std::time::Instant::now() < deadline {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[gtk::test]
+    fn a_display_formula_wider_than_the_column_scrolls_instead_of_clipping() {
+        let view = ReaderView::new().downcast::<ReaderView>().unwrap();
+        view.buffer().set_text("Before\n\nAfter\n");
+        let window = gtk::Window::builder().default_width(420).default_height(300).build();
+        window.set_child(Some(&gtk::ScrolledWindow::builder().child(&view).build()));
+        window.present();
+        view.resize_tables(320);
+        // A 1200 px formula: never shrunk below its own width.
+        let bytes = glib::Bytes::from_owned(vec![0u8; 1200 * 40 * 4]);
+        let texture = gdk::MemoryTexture::new(1200, 40, gdk::MemoryFormat::R8g8b8a8, &bytes, 1200 * 4);
+        let mut at = view.buffer().iter_at_line(1).unwrap();
+        view.mount_display_formula(&mut at, texture.upcast_ref());
+        let scroller = view.imp_display_math().pop().expect("a scroller");
+        settle(|| scroller.hadjustment().upper() >= 1200.0);
+        assert!(scroller.width() <= 320, "capped at the column: {}", scroller.width());
+        assert!(scroller.hadjustment().upper() >= 1200.0, "full width: {}", scroller.hadjustment().upper());
+        assert!(scroller.has_css_class("wide-block"));
+        // Its own End key reaches the formula's right edge.
+        assert!(crate::wide::pan(&scroller, gdk::Key::End, gdk::ModifierType::empty()));
+        let adjustment = scroller.hadjustment();
+        assert_eq!(adjustment.value(), adjustment.upper() - adjustment.page_size());
+        window.destroy();
     }
 }

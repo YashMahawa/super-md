@@ -300,7 +300,7 @@ impl ReadingFont {
                 format!("font-family: \"{DEFAULT_FAMILY}\", \"Noto Sans\", sans-serif;")
             });
         self.provider.load_from_data(&format!(
-            "textview.document-read, textview.document-live, .table-cell {{ {family} font-size: {}px; }}\
+            "textview.document-read, textview.document-live, .table-cell, textview.code-scroll-text {{ {family} font-size: {}px; }}\
              textview.document-source.source-code {{ font-family: \"JetBrains Mono\", \"JetBrainsMono Nerd Font Mono\", \"Noto Sans Mono\", monospace; font-size: {:.1}px; }}",
             font.size * crate::settings::system_text_scale(),
             font.size * crate::settings::system_text_scale() * SOURCE_SCALE,

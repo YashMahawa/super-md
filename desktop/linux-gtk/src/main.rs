@@ -57,6 +57,7 @@ mod split_sync;
 mod shortcuts;
 mod tab_placement;
 mod table;
+mod wide;
 mod tabs;
 mod workspace;
 mod workspace_search;
@@ -168,6 +169,7 @@ impl DocumentWindow {
         let live = live::LiveEditor::attach(source.clone(), &editor);
         let projection = Rc::new(OnceCell::<Rc<live_projection::Projection>>::new());
         let preview = text_view(false);
+        wide::keys_pan_hovered(&preview);
         let zoom = zoom::Zoom::new();
         let source_pane = document_pane(&editor);
         let read_pane = document_pane(&preview);

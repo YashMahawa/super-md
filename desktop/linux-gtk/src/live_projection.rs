@@ -49,6 +49,8 @@ struct Placement {
     element: LiveElement,
     table: Option<crate::table::Table>,
     deck: Option<Rc<crate::step_cards::Deck>>,
+    /// A display formula's sideways scroller.
+    math: Option<gtk::ScrolledWindow>,
 }
 
 pub(super) struct Projection {
@@ -923,9 +925,24 @@ impl Projection {
         let base = self.view.upgrade().map_or(gdk::RGBA::BLACK, |view| view.color());
         let ink = crate::formula_texture::ink_at(&self.buffer.iter_at_offset(self.to_view(source.start)), base);
         let tinted = (!element.display()).then(|| visual.glyph.tinted(&ink, &base)).flatten();
-        self.replace_range(source, element, |start| {
+        // A display formula sits in its own sideways scroller, so one
+        // wider than the column is never clipped (as in Read).
+        let view = self.view.upgrade();
+        let slot: Rc<RefCell<Option<gtk::TextChildAnchor>>> = Rc::default();
+        let scroller = view
+            .as_ref()
+            .filter(|_| element.display() && matches!(element, LiveElement::Formula(_)))
+            .map(|view| display_scroller(view, &self.buffer, &visual.glyph, &slot));
+        let mark = self.replace_range(source, element, |start| {
             let position = start.offset();
-            self.buffer.insert_paintable(start, tinted.as_ref().unwrap_or(&visual.glyph));
+            match (&scroller, &view) {
+                (Some(scroller), Some(view)) => {
+                    let anchor = self.buffer.create_child_anchor(start);
+                    view.add_child_at_anchor(scroller, &anchor);
+                    slot.replace(Some(anchor));
+                }
+                _ => self.buffer.insert_paintable(start, tinted.as_ref().unwrap_or(&visual.glyph)),
+            }
             let left = self.buffer.iter_at_offset(position);
             if element.display() {
                 self.buffer.apply_tag(&self.display, &left, start);
@@ -940,6 +957,11 @@ impl Projection {
             }
             None
         });
+        if scroller.is_some() {
+            if let Some(entry) = self.placements.borrow_mut().iter_mut().find(|entry| entry.start == mark) {
+                entry.math = scroller;
+            }
+        }
     }
 
     fn project_table(
@@ -996,6 +1018,9 @@ impl Projection {
             }
             if let Some(deck) = &placement.deck {
                 deck.resize(width);
+            }
+            if let Some(math) = &placement.math {
+                crate::decorations::fit_display_formula(math, width);
             }
         }
     }
@@ -1081,6 +1106,7 @@ impl Projection {
             element: element.clone(),
             table,
             deck: None,
+            math: None,
         };
         let source_mark = entry.start.clone();
         let mut installed = self.placements.borrow_mut();
@@ -1134,6 +1160,45 @@ impl Drop for Projection {
             worker.cancel();
         }
     }
+}
+
+/// A Live display formula in its own sideways scroller; a click puts the
+/// caret on it (revealing its source), as clicking the formula text did.
+fn display_scroller(
+    view: &gtk::TextView,
+    buffer: &gtk::TextBuffer,
+    glyph: &impl IsA<gdk::Paintable>,
+    anchor: &Rc<RefCell<Option<gtk::TextChildAnchor>>>,
+) -> gtk::ScrolledWindow {
+    let picture = gtk::Picture::builder()
+        .paintable(glyph)
+        .can_shrink(false)
+        .content_fit(gtk::ContentFit::Fill)
+        .halign(gtk::Align::Center)
+        .build();
+    let scroller = gtk::ScrolledWindow::builder()
+        .child(&picture)
+        .propagate_natural_width(true)
+        .propagate_natural_height(true)
+        .css_classes(["display-math-scroll"])
+        .build();
+    crate::wide::make(&scroller);
+    // Live's arrows move the caret: the block pans only while focused.
+    scroller.set_focusable(false);
+    crate::decorations::fit_display_formula(&scroller, view.width() - view.left_margin() - view.right_margin());
+    let click = gtk::GestureClick::new();
+    let buffer = buffer.downgrade();
+    let target = view.downgrade();
+    let slot = anchor.clone();
+    click.connect_released(move |_, _, _, _| {
+        let (Some(buffer), Some(view)) = (buffer.upgrade(), target.upgrade()) else { return };
+        if let Some(anchor) = slot.borrow().as_ref().filter(|anchor| !anchor.is_deleted()) {
+            buffer.place_cursor(&buffer.iter_at_child_anchor(anchor));
+            view.grab_focus();
+        }
+    });
+    scroller.add_controller(click);
+    scroller
 }
 
 #[cfg(test)]

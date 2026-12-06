@@ -1310,3 +1310,12 @@ popover scrolledwindow > scrollbar:hover slider { background-color: alpha(@smd_a
 }
 .supermd-window button.recent-clear:hover { background: @smd_surface_high; color: @smd_text; }
 .supermd-window button.recent-clear:disabled { opacity: 0; }
+
+/* Wide blocks (`wide.rs`): display maths, tables and code wider than the
+   column scroll sideways on their own. A soft shade at an edge shows there
+   is more that way; the thin overlay scrollbar appears on hover. */
+.wide-block undershoot.left { background-image: linear-gradient(to right, alpha(@smd_text, .16), alpha(@smd_text, 0) 28px); }
+.wide-block undershoot.right { background-image: linear-gradient(to left, alpha(@smd_text, .16), alpha(@smd_text, 0) 28px); }
+.wide-block:focus-visible { outline: 2px solid alpha(@smd_accent, .7); outline-offset: 2px; }
+.wide-block scrollbar.horizontal slider { min-height: 4px; }
+.code-scroll-text, .code-scroll-text text { background: transparent; color: @smd_text; }
