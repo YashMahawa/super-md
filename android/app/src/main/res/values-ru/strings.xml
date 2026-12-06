@@ -477,4 +477,8 @@
     <string name="fmt_highlight">Выделение</string>
     <string name="fmt_task">Задача</string>
     <string name="fmt_wikilink">Ссылка на заметку</string>
+    <string name="link_preview">Предпросмотр ссылки</string>
+    <string name="link_preview_open">Открыть заметку</string>
+    <string name="link_preview_open_browser">Открыть в браузере</string>
+    <string name="link_preview_missing">Этой заметки нет в открытой папке.</string>
 </resources>

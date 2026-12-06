@@ -471,4 +471,8 @@
     <string name="fmt_highlight">হাইলাইট</string>
     <string name="fmt_task">কাজ</string>
     <string name="fmt_wikilink">নোটের লিঙ্ক</string>
+    <string name="link_preview">লিঙ্কের প্রিভিউ</string>
+    <string name="link_preview_open">নোট খুলুন</string>
+    <string name="link_preview_open_browser">ব্রাউজারে খুলুন</string>
+    <string name="link_preview_missing">এই নোটটি খোলা ফোল্ডারে নেই।</string>
 </resources>

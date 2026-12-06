@@ -31,6 +31,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -179,6 +184,7 @@ internal class ReadContext(
     val openAsset: (String) -> ReaderAssetSource?,
     val runPython: (suspend (String) -> JSONObject)?,
     val openViewer: ((ViewerRequest) -> Unit)? = null,
+    val peekLink: ((String) -> Unit)? = null,
 )
 
 @Composable
@@ -200,6 +206,7 @@ internal fun NativeDocumentRead(
     runPython: (suspend (String) -> JSONObject)? = null,
     span: FloatArray? = null,
     openViewer: ((ViewerRequest) -> Unit)? = null,
+    peekLink: ((String) -> Unit)? = null,
 ) {
     val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
         value = withContext(Dispatchers.Default) {
@@ -255,7 +262,7 @@ internal fun NativeDocumentRead(
     val palette = MaterialTheme.colorScheme
     val openLink by rememberUpdatedState(onLink)
     val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython) {
-        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer)
+        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink)
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer {
@@ -273,6 +280,32 @@ internal fun NativeDocumentRead(
             }
         }
     } }
+}
+
+/** A short note excerpt drawn like Read (maths, lists, quotes), for the link preview card. */
+@Composable
+internal fun ReadExcerpt(markdown: String, modifier: Modifier = Modifier) {
+    val items by produceState<List<ReadItem>?>(null, markdown) {
+        value = withContext(Dispatchers.Default) {
+            runCatching { readItems(decodeNativeDocument(NativeRender.document(markdown))) }.getOrNull()
+        }
+    }
+    val palette = MaterialTheme.colorScheme
+    val dark = palette.surface.luminance() < 0.5f
+    val context = remember(palette.onSurfaceVariant, palette.primary, dark) {
+        ReadContext(15f, 1.5f, dark, palette.onSurfaceVariant, palette.primary, {}, { null }, null)
+    }
+    val shown = items
+    if (shown == null) Text(markdown, modifier, color = palette.onSurfaceVariant)
+    else Column(modifier) {
+        shown.forEach { item ->
+            when (item) {
+                is ReadItem.Single -> ReadBlock(item.block, context)
+                is ReadItem.Table -> ReadTable(item.rows, context)
+                is ReadItem.Quote -> ReadQuote(item, context)
+            }
+        }
+    }
 }
 
 private fun itemText(item: ReadItem): String = when (item) {
@@ -363,8 +396,35 @@ private fun Paragraph(
             }
         }
     }
+    // A long press on a link shows its preview card instead of selecting text.
+    var laidOut by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val peek = context.peekLink?.takeIf { runs.any { it.target != null } }?.let { show ->
+        Modifier.pointerInput(text) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val offset = laidOut?.getOffsetForPosition(down.position) ?: return@awaitEachGesture
+                val target = text.getLinkAnnotations(offset, offset).firstNotNullOfOrNull { (it.item as? LinkAnnotation.Clickable)?.tag }
+                    ?: return@awaitEachGesture
+                val released = withTimeoutOrNull((viewConfiguration.longPressTimeoutMillis * 0.8f).toLong()) {
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                    }
+                    true
+                }
+                if (released != null) return@awaitEachGesture
+                show(target)
+                // The rest of this press belongs to the card, not to selection or the link.
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) break
+                }
+            }
+        }
+    } ?: Modifier
     // Minimum, not fixed, line height: a line holding a tall formula grows.
-    Text(text, modifier.fillMaxWidth(), inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
+    Text(text, modifier.fillMaxWidth().then(peek), onTextLayout = { laidOut = it }, inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
         style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES, textDirection = TextDirection.Content, lineBreak = NOTE_LINE_BREAK, hyphens = Hyphens.None))
 }
 

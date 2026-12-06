@@ -471,4 +471,8 @@
     <string name="fmt_highlight">Markeren</string>
     <string name="fmt_task">Taak</string>
     <string name="fmt_wikilink">Link naar notitie</string>
+    <string name="link_preview">Linkvoorbeeld</string>
+    <string name="link_preview_open">Notitie openen</string>
+    <string name="link_preview_open_browser">Openen in browser</string>
+    <string name="link_preview_missing">Deze notitie staat niet in de geopende map.</string>
 </resources>

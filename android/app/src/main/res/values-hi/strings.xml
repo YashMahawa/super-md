@@ -471,4 +471,8 @@
     <string name="fmt_highlight">हाइलाइट</string>
     <string name="fmt_task">कार्य</string>
     <string name="fmt_wikilink">नोट का लिंक</string>
+    <string name="link_preview">लिंक पूर्वावलोकन</string>
+    <string name="link_preview_open">नोट खोलें</string>
+    <string name="link_preview_open_browser">ब्राउज़र में खोलें</string>
+    <string name="link_preview_missing">यह नोट खुले फ़ोल्डर में नहीं है।</string>
 </resources>

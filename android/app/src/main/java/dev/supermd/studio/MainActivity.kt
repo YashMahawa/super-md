@@ -879,6 +879,57 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var editorCaretTick by remember { mutableIntStateOf(0) }
     val editorTrigger = rememberUpdatedState<(String, Int) -> Unit> { kind, at -> editorMenu = EditorMenuRequest(kind, at); editorCaretTick++ }
     LaunchedEffect(state.active.id, state.mode) { editorMenu = null }
+    // Following a link from Read, a preview card or an editor.
+    val followLink = rememberUpdatedState<(String) -> Unit> { target ->
+        val uri = android.net.Uri.parse(target)
+        when {
+            target.startsWith("#") -> nativeAnchor = target.drop(1)
+            target.length > 4096 -> Unit
+            classifyReaderNavigationUrl(uri, isForMainFrame = true) == ReaderUrlDecision.OPEN_EXTERNAL ->
+                launchExternalReaderUri(activity, uri)
+            uri.scheme == null -> scope.launch {
+                try {
+                    // [[Note]] and [[Note#Heading]] name a note without its extension.
+                    val path = target.substringBefore('#')
+                    val wikilink = path.isNotEmpty() && !path.substringAfterLast('/').contains('.')
+                    model.openWorkspaceLink(state.active.uri ?: state.active.id,
+                        path, target.substringAfter('#', ""), wikilink = wikilink)
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    model.fail(activity.getString(R.string.could_not_open_note_link, error.message.orEmpty()))
+                }
+            }
+        }
+    }
+    // A long-pressed link's preview card: the linked note's opening or section.
+    var linkPeek by remember { mutableStateOf<LinkPeek?>(null) }
+    val peekLink = rememberUpdatedState<(String) -> Unit> { target ->
+        val uri = android.net.Uri.parse(target)
+        val fragment = target.substringAfter('#', "")
+        val path = target.substringBefore('#')
+        when {
+            target.length > 4096 -> Unit
+            target.startsWith("#") -> linkPeek = LinkPeek(target, fragment.removePrefix("^"),
+                linkPeekExcerpt(model.state.value.active.content, fragment))
+            uri.scheme != null -> linkPeek = LinkPeek(target, uri.host ?: target, "", external = true)
+            else -> {
+                val title = android.net.Uri.decode(path.substringAfterLast('/')).substringBeforeLast('.').ifEmpty { path } +
+                    (if (fragment.isNotEmpty()) " › ${fragment.removePrefix("^")}" else "")
+                val request = LinkPeek(target, title, null)
+                linkPeek = request
+                scope.launch {
+                    val wikilink = path.isNotEmpty() && !path.substringAfterLast('/').contains('.')
+                    val active = model.state.value.active
+                    val found = runCatching { model.openWorkspaceLink(active.uri ?: active.id, path, fragment, wikilink = wikilink, peek = true) }
+                        .getOrNull()?.takeIf { it.optBoolean("peek") }
+                    if (linkPeek === request) linkPeek = if (found == null) request.copy(excerpt = "", missing = true)
+                        else request.copy(excerpt = linkPeekExcerpt(found.optString("text"), fragment))
+                }
+            }
+        }
+    }
+    val openViewer = rememberUpdatedState<(ViewerRequest) -> Unit> { viewer = it }
     // A picture pasted into an editor is stored with the note, like a shared one.
     val pasteImage = rememberUpdatedState<(android.net.Uri) -> Unit> { uri ->
         imageNote = model.state.value.active.id
@@ -1197,6 +1248,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     setOnFocusChangeListener { view, focused -> model.editorFocus(focused); if (!focused) hideKeyboard(view) }
                                     onPasteImage = { uri, _ -> pasteImage.value(uri) }
                                     onTrigger = { kind, at -> editorTrigger.value(kind, at) }
+                                    onPeekLink = { peekLink.value(it) }
                                     sourceEditor = this
                                 }
                             },
@@ -1228,6 +1280,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     setOnFocusChangeListener { view, focused -> model.editorFocus(focused); if (!focused) hideKeyboard(view) }
                                     onPasteImage = { uri, _ -> pasteImage.value(uri) }
                                     onTrigger = { kind, at -> editorTrigger.value(kind, at) }
+                                    onPeekLink = { peekLink.value(it) }
                                     sourceEditor = this
                                 }
                             },
@@ -1269,28 +1322,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             runPython = { code -> PythonCellRunner.run(activity.application, scope, code) },
                             span = readSpan,
                             openViewer = { viewer = it },
-                            onLink = { target ->
-                                val uri = android.net.Uri.parse(target)
-                                when {
-                                    target.startsWith("#") -> nativeAnchor = target.drop(1)
-                                    target.length > 4096 -> Unit
-                                    classifyReaderNavigationUrl(uri, isForMainFrame = true) == ReaderUrlDecision.OPEN_EXTERNAL ->
-                                        launchExternalReaderUri(activity, uri)
-                                    uri.scheme == null -> scope.launch {
-                                        try {
-                                            // [[Note]] and [[Note#Heading]] name a note without its extension.
-                                            val path = target.substringBefore('#')
-                                            val wikilink = path.isNotEmpty() && !path.substringAfterLast('/').contains('.')
-                                            model.openWorkspaceLink(state.active.uri ?: state.active.id,
-                                                path, target.substringAfter('#', ""), wikilink = wikilink)
-                                        } catch (error: kotlinx.coroutines.CancellationException) {
-                                            throw error
-                                        } catch (error: Exception) {
-                                            model.fail(activity.getString(R.string.could_not_open_note_link, error.message.orEmpty()))
-                                        }
-                                    }
-                                }
-                            },
+                            onLink = { followLink.value(it) },
+                            peekLink = { peekLink.value(it) },
                         )
                     } else EmptyWorkspace(chromeHeight = (chromeHeight / density.density).dp, motion = motion,
                         onNew = { placeholder?.let { revealedBlank = it.id } ?: model.newNote() }, onOpen = { open.launch(noteOpenMimeTypes()) },
@@ -1391,6 +1424,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         shownViewer?.let { request -> ImmersiveViewer(request, motion) { viewer = null } }
     }
     LaunchedEffect(viewer) { if (viewer == null) { kotlinx.coroutines.delay(400); if (viewer == null) shownViewer = null } }
+    linkPeek?.let { peek ->
+        LinkPeekCard(peek, onOpen = { linkPeek = null; followLink.value(peek.target) }, onDismiss = { linkPeek = null })
+    }
     if (settings) {
         BackHandler { if (settingsSection != null) settingsSection = null else { settings = false; settingsSection = null } }
         Surface(Modifier.fillMaxSize(), color = palette.surface) { Column(Modifier.fillMaxSize().safeDrawingPadding()) {

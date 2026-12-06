@@ -474,4 +474,8 @@
     <string name="fmt_highlight">Destacar</string>
     <string name="fmt_task">Tarefa</string>
     <string name="fmt_wikilink">Link para uma nota</string>
+    <string name="link_preview">Prévia do link</string>
+    <string name="link_preview_open">Abrir nota</string>
+    <string name="link_preview_open_browser">Abrir no navegador</string>
+    <string name="link_preview_missing">Esta nota não está na pasta aberta.</string>
 </resources>

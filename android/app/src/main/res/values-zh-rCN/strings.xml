@@ -468,4 +468,8 @@
     <string name="fmt_highlight">高亮</string>
     <string name="fmt_task">任务</string>
     <string name="fmt_wikilink">链接到笔记</string>
+    <string name="link_preview">链接预览</string>
+    <string name="link_preview_open">打开笔记</string>
+    <string name="link_preview_open_browser">在浏览器中打开</string>
+    <string name="link_preview_missing">打开的文件夹中没有这条笔记。</string>
 </resources>

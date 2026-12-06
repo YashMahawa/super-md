@@ -471,4 +471,8 @@
     <string name="fmt_highlight">Vurgula</string>
     <string name="fmt_task">Görev</string>
     <string name="fmt_wikilink">Nota bağlantı</string>
+    <string name="link_preview">Bağlantı önizlemesi</string>
+    <string name="link_preview_open">Notu aç</string>
+    <string name="link_preview_open_browser">Tarayıcıda aç</string>
+    <string name="link_preview_missing">Bu not açık klasörde değil.</string>
 </resources>

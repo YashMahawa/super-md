@@ -477,4 +477,8 @@
     <string name="fmt_highlight">Wyróżnienie</string>
     <string name="fmt_task">Zadanie</string>
     <string name="fmt_wikilink">Link do notatki</string>
+    <string name="link_preview">Podgląd linku</string>
+    <string name="link_preview_open">Otwórz notatkę</string>
+    <string name="link_preview_open_browser">Otwórz w przeglądarce</string>
+    <string name="link_preview_missing">Tej notatki nie ma w otwartym folderze.</string>
 </resources>

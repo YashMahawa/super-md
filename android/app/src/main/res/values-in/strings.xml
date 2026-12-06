@@ -468,4 +468,8 @@
     <string name="fmt_highlight">Sorot</string>
     <string name="fmt_task">Tugas</string>
     <string name="fmt_wikilink">Tautan ke catatan</string>
+    <string name="link_preview">Pratinjau tautan</string>
+    <string name="link_preview_open">Buka catatan</string>
+    <string name="link_preview_open_browser">Buka di browser</string>
+    <string name="link_preview_missing">Catatan ini tidak ada di folder yang terbuka.</string>
 </resources>

@@ -471,4 +471,8 @@
     <string name="fmt_highlight">Hervorheben</string>
     <string name="fmt_task">Aufgabe</string>
     <string name="fmt_wikilink">Link zu einer Notiz</string>
+    <string name="link_preview">Linkvorschau</string>
+    <string name="link_preview_open">Notiz öffnen</string>
+    <string name="link_preview_open_browser">Im Browser öffnen</string>
+    <string name="link_preview_missing">Diese Notiz ist nicht im geöffneten Ordner.</string>
 </resources>

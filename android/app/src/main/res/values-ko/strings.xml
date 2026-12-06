@@ -468,4 +468,8 @@
     <string name="fmt_highlight">강조 표시</string>
     <string name="fmt_task">할 일</string>
     <string name="fmt_wikilink">노트 링크</string>
+    <string name="link_preview">링크 미리보기</string>
+    <string name="link_preview_open">노트 열기</string>
+    <string name="link_preview_open_browser">브라우저에서 열기</string>
+    <string name="link_preview_missing">이 노트는 열린 폴더에 없습니다.</string>
 </resources>
