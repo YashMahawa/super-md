@@ -13,6 +13,8 @@ pub use live::{
 pub mod mermaid;
 pub mod repair;
 pub mod editing;
+pub mod steps;
+pub use steps::{parse_steps, step_images, Step, StepDeck, StepImage};
 
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;

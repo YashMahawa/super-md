@@ -621,12 +621,9 @@ pub fn image_sources(markdown: &str) -> Vec<String> {
                     if event == Event::End(TagEnd::CodeBlock) { break; }
                     if let Event::Text(value) = event { code.push_str(&value); }
                 }
-                if let Ok(deck) = serde_json::from_str::<serde_json::Value>(&code) {
-                    if let Some(steps) = deck.get("steps").and_then(|v| v.as_array()) {
-                        sources.extend(steps.iter().filter_map(|step| step.get("image").and_then(|v| v.as_str()).map(str::to_owned)));
-                        for step in steps { if let Some(body) = step.get("markdown").and_then(|v| v.as_str()) { sources.extend(image_sources(body)); } }
-
-                    }
+                if let Some(deck) = smd_document::parse_steps(&code) {
+                    if !deck.intro.is_empty() { sources.extend(image_sources(&deck.intro)); }
+                    for step in &deck.steps { sources.extend(image_sources(&step.body)); }
                 }
             },
             _ => {},

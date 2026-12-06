@@ -98,14 +98,16 @@ pub fn live_json(source: &str) -> String {
         }
     }).collect();
     let chars = |index: i32| by_char[(index.max(0) as usize).min(by_char.len() - 1)];
-    let elements: Vec<_> = live_elements(source).into_iter().map(|(range, element)| {
+    let elements: Vec<_> = live_elements(source).into_iter().filter_map(|(range, element)| {
         let (start, end) = (chars(range.start), chars(range.end));
-        match element {
+        Some(match element {
             LiveElement::Formula(math) => json!([start, end, "formula", math.tex, math.display]),
             LiveElement::Image { target, title, display } => json!([start, end, "image", &*target, &*title, display]),
             LiveElement::Diagram { source, mermaid } => json!([start, end, "diagram", &*source, mermaid]),
             LiveElement::Table(_) => json!([start, end, "table"]),
-        }
+            // Not drawn by Android's Live editor yet: left as source.
+            LiveElement::Steps(_) => return None,
+        })
     }).collect();
     json!({ "spans": spans, "decorations": decorations, "elements": elements }).to_string()
 }

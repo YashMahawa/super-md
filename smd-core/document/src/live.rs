@@ -61,13 +61,15 @@ pub enum LiveElement {
         title: Arc<str>,
         display: bool,
     },
+    /// A valid `smd-steps` deck: the block's body.
+    Steps(Arc<str>),
 }
 
 impl LiveElement {
     pub fn display(&self) -> bool {
         match self {
             Self::Formula(formula) => formula.display,
-            Self::Diagram { .. } | Self::Table(_) => true,
+            Self::Diagram { .. } | Self::Table(_) | Self::Steps(_) => true,
             Self::Image { display, .. } => *display,
         }
     }
@@ -112,6 +114,13 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
                 let language = info.split_whitespace().next().unwrap_or_default();
+                if language.eq_ignore_ascii_case("smd-steps") {
+                    let body = element_text(&mut events, TagEnd::CodeBlock);
+                    if range.len() > 480_000 || crate::parse_steps(&body).is_none() {
+                        continue;
+                    }
+                    LiveElement::Steps(body.into())
+                } else {
                 let mermaid = language.eq_ignore_ascii_case("mermaid");
                 if (!mermaid && !language.eq_ignore_ascii_case("svg")) || range.len() > 1_000_000 {
                     continue;
@@ -120,6 +129,7 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
                 LiveElement::Diagram {
                     source: body.into(),
                     mermaid,
+                }
                 }
             }
             Event::Start(Tag::Image {
