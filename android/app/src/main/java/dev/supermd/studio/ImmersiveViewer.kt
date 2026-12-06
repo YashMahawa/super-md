@@ -221,7 +221,7 @@ internal fun ImmersiveViewer(request: ViewerRequest, motion: Boolean, onDismiss:
         } else {
             val fit = ViewerMath.fit(imageSize, box)
             // An animated drawable asks for each next frame; only then does Compose redraw.
-            val frame = if (shown is ViewerContent.Moving) rememberFrameTicks(shown.drawable) else 0
+            val frame = if (shown is ViewerContent.Moving) rememberFrameTicks(shown.drawable, always = true) else 0
             Canvas(
                 Modifier.fillMaxSize().semantics { contentDescription = label }
                     .pointerInputGestures(
@@ -398,10 +398,14 @@ internal fun gifDecodeSize(width: Int, height: Int, maxSide: Int, frameBudget: L
 
 /**
  * Redraw ticks for an animated drawable: it invalidates itself when its next
- * frame is due (and only while it is drawn), so nothing spins between frames.
+ * frame is due, so nothing spins between frames. Same pause rules as Linux:
+ * it runs only while composed (a GIF scrolled out of the lazy reader or in a
+ * hidden tab is disposed and stops) and while the app is visible (stopped
+ * in the background, resumed on return). With system animations off it
+ * stays on its first frame unless [always] (the viewer, opened on purpose).
  */
 @Composable
-internal fun rememberFrameTicks(drawable: Drawable): Int {
+internal fun rememberFrameTicks(drawable: Drawable, always: Boolean = false): Int {
     var ticks by remember(drawable) { mutableIntStateOf(0) }
     val callback = remember(drawable) {
         object : Drawable.Callback {
@@ -414,11 +418,22 @@ internal fun rememberFrameTicks(drawable: Drawable): Int {
             }
         }
     }
-    DisposableEffect(drawable) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val animate = always || isSystemMotionEnabled(LocalContext.current)
+    DisposableEffect(drawable, lifecycle, animate) {
         // Drawables hold their callback weakly: this composition keeps it alive.
         drawable.callback = callback
-        (drawable as? AnimatedDrawable)?.start()
-        onDispose { (drawable as? AnimatedDrawable)?.stop(); drawable.callback = null }
+        val animated = drawable as? AnimatedDrawable
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> if (animate) animated?.start()
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> animated?.stop()
+                else -> Unit
+            }
+        }
+        if (animate && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) animated?.start()
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); animated?.stop(); drawable.callback = null }
     }
     return ticks
 }
