@@ -13,6 +13,12 @@
 - **Step decks in Markdown.** An `smd-steps` block can now hold plain Markdown: an optional `# Title`, an introduction, then one `## heading` per step whose body can include maths, pictures, GIFs, code, tables and diagrams. Steps show as slide-like cards with Previous/Next, swipe and keyboard navigation, and the expand button or F5 presents them full screen. PDF export prints every step in order. JSON decks still work.
 - **Export to Obsidian** as a Markdown ZIP: one `.md` file per note plus an `assets/` folder. Step cards become collapsible callouts, and diagrams and charts become images.
 - **Your reading place stays put** when you go full screen, resize the window, or switch theme or mode. In beta 2 it could jump to another section.
+- **Your theme is no longer reset at startup.** Importing settings from the older Qt app could overwrite the theme you chose in the GTK app; a saved theme is now always kept.
+- The custom colour picker follows your drag smoothly.
+- **Commands in the quick switcher:** type `>` in Ctrl+P to list commands (export PDF, share, LaTeX repairs, light/dark theme, move to a new window, insert media) and every keyboard shortcut. The note menu shows the word and character counts and the reading time.
+- YAML frontmatter shows as a small, quiet Properties block in Live, as it already did in Read.
+- The themed PDF option uses your theme's accent colour.
+- Settings › Custom theme has **Export template…** and **Authoring guide** again.
 - **Folders** are a tree that folds and unfolds and remembers its state; folders without any note inside are hidden and reappear as soon as a note is added.
 - **Recent notes** can be removed, pinned or cleared.
 - **Image and diagram viewer**: edge-to-edge, with floating controls that fade away; zoom, Fit and 1:1. GIFs animate in the viewer too, a link to a picture opens it in the viewer, and a link to a missing picture or document no longer creates "name.gif.md".
