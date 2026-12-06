@@ -477,6 +477,10 @@ struct State {
     hex_note: gtk::Label,
     syncing: Cell<bool>,
     apply: Rc<dyn Fn(Rgb)>,
+    /// A slider moved since the last frame: redraw once, on the next frame.
+    frame_pending: Cell<bool>,
+    /// A typed hex colour is applied once typing pauses.
+    hex_settle: RefCell<Option<glib::SourceId>>,
 }
 
 impl State {
@@ -532,6 +536,30 @@ impl State {
             self.hex.remove_css_class("error");
             self.hex_note.set_visible(false);
         }
+    }
+
+    /// A slider moved: redraw on the next frame, however many pointer
+    /// events arrive before it. Only the preview, sliders and hex field
+    /// follow the drag; the app's colours change once it is let go.
+    fn follow(self: &Rc<Self>) {
+        if self.frame_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        self.preview.add_tick_callback(move |_, _| {
+            if let Some(state) = weak.upgrade() {
+                state.frame_pending.set(false);
+                state.refresh(false);
+                state.show_hex(state.shown());
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn show_hex(&self, rgb: Rgb) {
+        self.syncing.set(true);
+        self.hex.set_text(&seed::hex(rgb));
+        self.syncing.set(false);
     }
 
     fn commit(&self) {
@@ -669,6 +697,8 @@ pub(super) fn picker(seed_value: Rgb, apply: Rc<dyn Fn(Rgb)>, reset: Rc<dyn Fn()
         hex_note,
         syncing: Cell::new(false),
         apply,
+        frame_pending: Cell::new(false),
+        hex_settle: RefCell::new(None),
     });
     for (slider, part) in [(&hue, 0), (&chroma, 1), (&tone, 2)] {
         let weak = Rc::downgrade(&state);
@@ -681,7 +711,7 @@ pub(super) fn picker(seed_value: Rgb, apply: Rc<dyn Fn(Rgb)>, reset: Rc<dyn Fn()
                 _ => hct.tone = value,
             }
             state.hct.set(hct);
-            state.refresh(false);
+            state.follow();
         });
         let weak = Rc::downgrade(&state);
         slider.connect_committed(move || {
@@ -711,8 +741,22 @@ pub(super) fn picker(seed_value: Rgb, apply: Rc<dyn Fn(Rgb)>, reset: Rc<dyn Fn()
                 entry.remove_css_class("error");
                 state.hex_note.set_visible(false);
                 entry.update_state(&[gtk::accessible::State::Invalid(gtk::AccessibleInvalidState::False)]);
+                if let Some(source) = state.hex_settle.take() {
+                    source.remove();
+                }
                 if rgb != state.seed.get() {
-                    state.adopt(rgb, false);
+                    // Preview at once; recolour the app when typing pauses
+                    // (or on Enter), not on every keystroke.
+                    state.hct.set(Hct::of(rgb));
+                    state.refresh(false);
+                    let weak = Rc::downgrade(&state);
+                    let source = glib::timeout_add_local_once(std::time::Duration::from_millis(600), move || {
+                        if let Some(state) = weak.upgrade() {
+                            state.hex_settle.take();
+                            state.adopt(rgb, false);
+                        }
+                    });
+                    state.hex_settle.replace(Some(source));
                 }
             }
             None => {
@@ -729,9 +773,15 @@ pub(super) fn picker(seed_value: Rgb, apply: Rc<dyn Fn(Rgb)>, reset: Rc<dyn Fn()
         }
     });
     let weak = Rc::downgrade(&state);
-    hex_entry.connect_activate(move |_| {
+    hex_entry.connect_activate(move |entry| {
         if let Some(state) = weak.upgrade() {
-            state.refresh(true);
+            if let Some(source) = state.hex_settle.take() {
+                source.remove();
+            }
+            match parse(&entry.text()) {
+                Some(rgb) => state.adopt(rgb, true),
+                None => state.refresh(true),
+            }
         }
     });
     reset_button.connect_clicked(move |_| reset());
@@ -739,7 +789,15 @@ pub(super) fn picker(seed_value: Rgb, apply: Rc<dyn Fn(Rgb)>, reset: Rc<dyn Fn()
     // The state lives as long as the picker.
     let keep = RefCell::new(Some(state));
     column.connect_destroy(move |_| {
-        keep.take();
+        if let Some(state) = keep.take() {
+            // A colour still being typed is kept, as if Enter was pressed.
+            if let Some(source) = state.hex_settle.take() {
+                source.remove();
+                if let Some(rgb) = parse(&state.hex.text()) {
+                    state.adopt(rgb, false);
+                }
+            }
+        }
     });
     column
 }
