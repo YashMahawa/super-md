@@ -189,7 +189,10 @@ jobs:
         run: |
           export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          # An earlier AppImage install and a foreign super-md link must not shadow the package.
+          sh packaging/linux/check-user-migration.sh plant
           sh packaging/linux/install.sh --yes --no-agents
+          sh packaging/linux/check-user-migration.sh verify
           test "$(cat "$HOME/.local/share/super-md/installer/method")" = apt
           dpkg -s super-md >/dev/null
           sh packaging/linux/check-desktop.sh system
@@ -248,7 +251,10 @@ jobs:
         run: |
           export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          # An earlier AppImage install and a foreign super-md link must not shadow the package.
+          sh packaging/linux/check-user-migration.sh plant
           sh packaging/linux/install.sh --yes --no-agents
+          sh packaging/linux/check-user-migration.sh verify
           test "$(cat "$HOME/.local/share/super-md/installer/method")" = pacman
           grep -A2 -x '\[super-md\]' /etc/pacman.conf
           grep -A2 -x '\[super-md\]' /etc/pacman.conf | grep -qx 'SigLevel = Required'
@@ -310,7 +316,10 @@ jobs:
         run: |
           export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          # An earlier AppImage install and a foreign super-md link must not shadow the package.
+          sh packaging/linux/check-user-migration.sh plant
           sh packaging/linux/install.sh --yes --no-agents
+          sh packaging/linux/check-user-migration.sh verify
           test "$(cat "$HOME/.local/share/super-md/installer/method")" = dnf
           grep -qx 'gpgcheck=1' /etc/yum.repos.d/super-md.repo
           grep -qx 'repo_gpgcheck=1' /etc/yum.repos.d/super-md.repo
