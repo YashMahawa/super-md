@@ -317,6 +317,10 @@ impl GraphicsPreview {
             }
             return;
         };
+        if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
+            // A kept reading position holds until these formulas land.
+            reader.extend_jump(Duration::from_millis(1500));
+        }
         // The first screen waits (briefly) for its formulas rather than
         // flashing their TeX source.
         if !self.shown.replace(true) {

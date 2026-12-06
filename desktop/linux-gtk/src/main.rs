@@ -73,7 +73,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
     Read,
     Live,
@@ -98,9 +98,15 @@ struct DocumentWindow {
     outline_revision: Cell<Option<u64>>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
     font_refresh: RefCell<Option<glib::SourceId>>,
-    /// The reading position across a re-render: the line at the top and how
-    /// many pixels the viewport's top is below that line's top.
-    font_anchor: Cell<Option<(i32, i32)>>,
+    /// The reading position across a re-render.
+    font_anchor: RefCell<Option<session::Anchor>>,
+    /// A hidden view's content is released after a while; the reading
+    /// position is kept for when it is shown again.
+    release_timer: RefCell<Option<glib::SourceId>>,
+    /// The place last read, once scrolling settled, in which view and at
+    /// what scroll value (see `session::reading_place`).
+    settled_anchor: RefCell<Option<(session::Anchor, gtk::TextView, f64)>>,
+    released_anchor: RefCell<Option<session::Anchor>>,
     zoom: zoom::Zoom,
     editor: gtk::TextView,
     source: gtk::TextBuffer,
@@ -556,7 +562,10 @@ impl DocumentWindow {
             outline_revision: Cell::new(None),
             preview_refresh: RefCell::new(None),
             font_refresh: RefCell::new(None),
-            font_anchor: Cell::new(None),
+            release_timer: RefCell::new(None),
+            settled_anchor: RefCell::new(None),
+            released_anchor: RefCell::new(None),
+            font_anchor: RefCell::new(None),
             zoom,
             editor,
             source,
@@ -690,9 +699,20 @@ impl DocumentWindow {
                 }
             }
         });
+        for view in [&document.preview, &document.editor] {
+            let weak = Rc::downgrade(&document);
+            view.connect_unmap(move |_| {
+                if let Some(document) = weak.upgrade() {
+                    document.schedule_release();
+                }
+            });
+        }
         let weak = Rc::downgrade(&document);
         document.preview.connect_left_margin_notify(move |view| {
             if let Some(document) = weak.upgrade() {
+                // Margins follow the window's width: text reflows under the
+                // unmoved scrollbar, so put the reading place back.
+                session::keep_place_on_resize(&document, view);
                 if let Some(graphics) = document.graphics.borrow().as_ref() {
                     graphics
                         .resize_pictures(view.width() - view.left_margin() - view.right_margin());
@@ -901,14 +921,11 @@ impl DocumentWindow {
 
     fn update_reading_appearance(self: &Rc<Self>, font: &fonts::ReadingFont, resize_math: bool) {
         let rerender = resize_math && self.preview.is_mapped();
-        if rerender && self.font_anchor.get().is_none() {
-            // The line at the top and how far into it the viewport starts,
-            // so a tall table or figure at the top keeps its place. Lines,
-            // unlike character offsets, survive tables and maths being
-            // mounted in place of their source.
-            let top = self.preview.visible_rect().y().max(0);
-            let (visible, line_top) = self.preview.line_at_y(top);
-            self.font_anchor.set(Some((visible.line(), top - line_top)));
+        if rerender && self.font_anchor.borrow().is_none() && self.preview.visible_rect().y() > 0 {
+            // The prose at the top and how far into its line the viewport
+            // starts: text, unlike line numbers or offsets, survives tables
+            // and maths being mounted in place of their source.
+            self.font_anchor.replace(session::reading_place(self, &self.preview));
         }
         if resize_math {
             if let Some(editor) = self.projection.get() {
@@ -934,17 +951,13 @@ impl DocumentWindow {
                 move || {
                     if let Some(document) = weak.upgrade() {
                         document.font_refresh.take();
-                        let (line, below) = document.font_anchor.take().unwrap_or_default();
+                        let anchor = document.font_anchor.take();
                         if document.preview.is_mapped()
                             && document.rendered_revision.get() != Some(document.revision.get())
                         {
                             document.render();
-                            if let Some(iter) = document.preview.buffer().iter_at_line(line) {
-                                document
-                                    .preview
-                                    .downcast_ref::<decorations::ReaderView>()
-                                    .unwrap()
-                                    .jump_keeping(&iter, below);
+                            if let Some(anchor) = anchor {
+                                anchor.restore(&document.preview, true);
                             }
                         }
                     }
@@ -1095,6 +1108,8 @@ glib::ControlFlow::Break
     }
 
     fn render(&self) {
+        let started = std::time::Instant::now();
+        let released = self.released_anchor.take();
         self.graphics.take();
         let text = self.text();
         let blocks = smd_document::rich_presentation(&text);
@@ -1139,6 +1154,64 @@ glib::ControlFlow::Break
         self.load_visible_graphics();
         if self.mode.get() == Mode::Split {
             split_sync::align(self);
+        }
+        if let Some(anchor) = released {
+            // Back to a page released while hidden: where it was read.
+            anchor.restore(&self.preview, true);
+        }
+        if memory::debugging() {
+            eprintln!("memory: Read page built in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    /// Release what a hidden mode or tab holds once it has stayed hidden a
+    /// while: the Read page (buffer, mounted tables, code, pictures and
+    /// formulas) is rebuilt on return, Live's rendered formulas and media
+    /// are typeset again. The source text and undo history stay.
+    fn schedule_release(self: &Rc<Self>) {
+        if let Some(timer) = self.release_timer.take() {
+            timer.remove();
+        }
+        let after = std::env::var("SUPERMD_RELEASE_AFTER")
+            .ok()
+            .and_then(|seconds| seconds.parse().ok())
+            .unwrap_or(90);
+        let weak = Rc::downgrade(self);
+        self.release_timer.replace(Some(glib::timeout_add_seconds_local_once(after, move || {
+            if let Some(document) = weak.upgrade() {
+                document.release_timer.take();
+                document.release_hidden();
+            }
+        })));
+    }
+
+    fn release_hidden(&self) {
+        let mut released = false;
+        if !self.preview.is_mapped() && self.rendered_revision.get().is_some() {
+            if self.preview.vadjustment().is_some_and(|scroll| scroll.value() > 24.0) {
+                self.released_anchor.replace(session::reading_anchor(&self.preview));
+            }
+            if let Some(timer) = self.font_refresh.take() {
+                timer.remove();
+            }
+            self.graphics.take();
+            self.anchors.borrow_mut().clear();
+            let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
+            reader.install(&gtk::TextBuffer::new(None), Vec::new());
+            self.rendered_revision.set(None);
+            self.outline_revision.set(None);
+            released = true;
+        }
+        if !self.editor.is_mapped() {
+            if let Some(projection) = self.projection.get() {
+                released |= projection.release();
+            }
+        }
+        if released {
+            if memory::debugging() {
+                eprintln!("memory: released hidden views of {}", self.file.parse_name());
+            }
+            memory::trim_soon();
         }
     }
 
@@ -2528,6 +2601,7 @@ fn main() -> glib::ExitCode {
             }
         }
         agent_clients::sync_installed_skills();
+        session::debug_positions();
     });
     app.connect_shutdown(|_| {
         cloud_mcp::stop();

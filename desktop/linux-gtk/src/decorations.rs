@@ -182,6 +182,11 @@ pub(super) struct SearchablePicture {
     visual: RefCell<Option<crate::formula_texture::FormulaTexture>>,
 }
 
+/// A jump holds its place this long while the page lays out…
+const JUMP_HOLD: Duration = Duration::from_millis(800);
+/// …and at most this long while formulas above it are typeset.
+const JUMP_HOLD_LIMIT: Duration = Duration::from_millis(2500);
+
 mod imp {
     use super::*;
     use gtk::subclass::prelude::*;
@@ -199,6 +204,9 @@ mod imp {
         /// Pixels the viewport's top sits below the jump target, when the
         /// jump keeps a reading position rather than aligning a line.
         pub(super) jump_offset: std::cell::Cell<Option<i32>>,
+        /// How long the jump holds, and whether a frame callback re-applies it.
+        pub(super) jump_hold: std::cell::Cell<Duration>,
+        pub(super) jump_ticking: std::cell::Cell<bool>,
         pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
         pub(super) projection: RefCell<std::rc::Weak<crate::live_projection::Projection>>,
         pub(super) properties: RefCell<Option<gtk::Widget>>,
@@ -1030,9 +1038,52 @@ impl ReaderView {
             buffer.create_mark(Some("reader-jump"), target, true);
         }
         self.imp().jump_started.set(Some(Instant::now()));
+        self.imp().jump_hold.set(JUMP_HOLD);
         self.imp().jump_alignment.set(alignment);
         self.imp().jump_offset.set(None);
         self.keep_jump_visible();
+        // Re-apply every frame while the new layout settles (lines are
+        // measured lazily, and a re-render starts with an empty scroll
+        // range), so no frame shows another place.
+        if !self.imp().jump_ticking.replace(true) {
+            self.add_tick_callback(|view, _| {
+                let view = view.downcast_ref::<ReaderView>().unwrap();
+                if view.jump_active() {
+                    view.keep_jump_visible();
+                    glib::ControlFlow::Continue
+                } else {
+                    view.imp().jump_ticking.set(false);
+                    glib::ControlFlow::Break
+                }
+            });
+        }
+    }
+
+    /// A jump is holding a place on screen.
+    pub(super) fn jump_held(&self) -> bool {
+        self.jump_active()
+    }
+
+    /// The reader scrolled (or a new page was installed) since the last jump.
+    pub(super) fn jump_cancelled(&self) -> bool {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().jump_started.get().is_none()
+    }
+
+    fn jump_active(&self) -> bool {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let hold = self.imp().jump_hold.get();
+        self.imp().jump_started.get().is_some_and(|start| start.elapsed() < hold)
+    }
+
+    /// Hold an active jump while content above it is still arriving
+    /// (formulas being typeset), so the place does not drift.
+    pub(super) fn extend_jump(&self, by: Duration) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        if let Some(start) = self.imp().jump_started.get().filter(|_| self.jump_active()) {
+            let until = (start.elapsed() + by).min(JUMP_HOLD_LIMIT);
+            self.imp().jump_hold.set(self.imp().jump_hold.get().max(until));
+        }
     }
 
     /// Scroll so the viewport's top is `offset` pixels below `target`'s
@@ -1046,12 +1097,7 @@ impl ReaderView {
 
     pub(super) fn keep_jump_visible(&self) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        if self
-            .imp()
-            .jump_started
-            .get()
-            .is_some_and(|start| start.elapsed() < Duration::from_millis(800))
-        {
+        if self.jump_active() {
             if let Some(anchor) = self.buffer().mark("reader-jump") {
                 let alignment = self.imp().jump_alignment.get();
                 let offset = self.imp().jump_offset.get();

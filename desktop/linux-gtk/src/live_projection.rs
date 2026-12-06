@@ -340,6 +340,16 @@ impl Projection {
         }
     }
 
+    /// Drop rendered formulas and media while Live is hidden; they are
+    /// typeset again when it is shown. True if anything was held.
+    pub(super) fn release(&self) -> bool {
+        if self.active.get() || self.cached.borrow().is_empty() {
+            return false;
+        }
+        self.cached.borrow_mut().clear();
+        true
+    }
+
     pub(super) fn appearance(self: &Rc<Self>, size: f64) {
         self.size.set(size);
         self.cached.borrow_mut().clear();

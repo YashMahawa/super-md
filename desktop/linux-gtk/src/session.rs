@@ -345,46 +345,134 @@ fn visible_view(document: &DocumentWindow) -> &gtk::TextView {
     }
 }
 
-/// A short run of prose at the top of `view`, and how many times the same run
-/// occurs before it. Text anchors survive formulas and pictures replacing
-/// their source text after the note is rendered, unlike character offsets.
-fn anchor_at_top(view: &gtk::TextView) -> Option<(String, u32)> {
+/// Where a reader is: a short run of prose at the top of the view, which
+/// occurrence of it that is, how many there are, how far through the text
+/// it sits and how far the viewport's top is below its line. Text survives
+/// formulas, tables and pictures replacing their source, a re-render and a
+/// change of mode, unlike character offsets or line numbers.
+#[derive(Clone, Debug)]
+pub(super) struct Anchor {
+    snippet: String,
+    ordinal: u32,
+    total: u32,
+    fraction: f64,
+    below: i32,
+}
+
+/// The longest stretch of plain words in `text`, without the characters
+/// that differ between a note's source and its rendered page (Markdown
+/// markers, bullets, TeX, formula and picture placeholders). Its outer
+/// words are dropped when cut by markup (`at $f = …$` reads `at f`).
+fn plain_words(text: &str, whole: bool) -> Option<String> {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | ',' | '.' | ';' | '\'' | '?' | '!');
+    let mut best: Option<(usize, String)> = None;
+    let mut part = String::new();
+    let mut start_cut = false;
+    let mut chars = text.chars().peekable();
+    loop {
+        let next = chars.next();
+        if let Some(c) = next.filter(|c| plain(*c)) {
+            part.push(c);
+            continue;
+        }
+        // A word touching the markup may read differently in the source.
+        let end_cut = (next.is_some() || !whole) && !part.ends_with(char::is_whitespace);
+        let cut_first = start_cut && !part.starts_with(char::is_whitespace);
+        let mut words: Vec<&str> = part.split_whitespace().collect();
+        if words.len() >= 3 {
+            if end_cut {
+                words.pop();
+            }
+            if cut_first {
+                words.remove(0);
+            }
+        }
+        // A lone letter at either end is often a maths variable shown as
+        // its source (`at f = …`) before the formula is typeset.
+        while words.len() > 2 && words.last().is_some_and(|word| word.chars().count() == 1) {
+            words.pop();
+        }
+        while words.len() > 2 && words.first().is_some_and(|word| word.chars().count() == 1) {
+            words.remove(0);
+        }
+        let candidate = words.join(" ");
+        let score = candidate.chars().filter(|c| c.is_alphanumeric()).count();
+        if score > best.as_ref().map_or(0, |(best, _)| *best) {
+            best = Some((score, candidate));
+        }
+        part.clear();
+        start_cut = next.is_some_and(|c| !c.is_whitespace());
+        if next.is_none() {
+            break;
+        }
+    }
+    let (score, snippet) = best?;
+    // Snippets never span words that wrap differently: cut at a word.
+    let mut cut = String::new();
+    for word in snippet.split(' ') {
+        if cut.chars().count() + word.chars().count() > 48 && !cut.is_empty() {
+            break;
+        }
+        if !cut.is_empty() {
+            cut.push(' ');
+        }
+        cut.push_str(word);
+    }
+    (score >= 8 && cut.chars().filter(|c| c.is_alphanumeric()).count() >= 8).then_some(cut)
+}
+
+/// Runs of consecutive words of `snippet`, longest first, that are still
+/// distinctive (eight letters or digits or more).
+fn sub_phrases(snippet: &str) -> impl Iterator<Item = String> {
+    let words: Vec<String> = snippet.split(' ').map(str::to_owned).collect();
+    let count = words.len();
+    let letters = |phrase: &str| phrase.chars().filter(|c| c.is_alphanumeric()).count();
+    (1..count).rev().flat_map(move |size| {
+        // Among runs of a length, the most distinctive (longest) first.
+        let mut runs: Vec<String> = (0..=count - size)
+            .map(|start| words[start..start + size].join(" "))
+            .filter(|phrase| letters(phrase) >= 10)
+            .collect();
+        runs.sort_by_key(|phrase| std::cmp::Reverse(letters(phrase)));
+        runs
+    })
+}
+
+fn matches(buffer: &gtk::TextBuffer, snippet: &str) -> Vec<gtk::TextIter> {
+    let mut found = Vec::new();
+    let mut from = buffer.start_iter();
+    while let Some((start, after)) = from.forward_search(snippet, gtk::TextSearchFlags::TEXT_ONLY, None) {
+        found.push(start);
+        from = after;
+        if found.len() >= 512 {
+            break;
+        }
+    }
+    found
+}
+
+pub(super) fn reading_anchor(view: &gtk::TextView) -> Option<Anchor> {
     let buffer = view.buffer();
     let top = view.visible_rect().y();
-    let (mut line, _) = view.line_at_y(top);
+    let (mut line, _) = view.line_at_y(top.max(0));
+    let length = f64::from(buffer.char_count().max(1));
     for _ in 0..24 {
         let mut end = line;
         if !end.ends_line() {
             end.forward_to_line_end();
         }
-        // Formulas and pictures are single characters here but still raw
-        // source text in a freshly opened note: anchor on the longest
-        // stretch between them.
         let text = buffer.slice(&line, &end, false);
-        let snippet: String = text
-            .split('\u{FFFC}')
-            .max_by_key(|part| part.chars().filter(|c| c.is_alphanumeric()).count())
-            .unwrap_or_default()
-            .trim()
-            // Markdown markers differ between source and the rendered page.
-            .trim_start_matches(['#', '>', '-', '*', '+', ' ', '\t'])
-            .chars()
-            .take(48)
-            .collect::<String>()
-            .trim_end()
-            .to_owned();
-        if snippet.chars().filter(|c| c.is_alphanumeric()).count() >= 8 {
-            let mut ordinal = 0;
-            let mut from = buffer.start_iter();
-            let flags = gtk::TextSearchFlags::TEXT_ONLY;
-            while let Some((start, after)) = from.forward_search(&snippet, flags, Some(&line)) {
-                if start.offset() >= line.offset() {
-                    break;
-                }
-                ordinal += 1;
-                from = after;
-            }
-            return Some((snippet, ordinal));
+        if let Some(snippet) = plain_words(&text, true) {
+            let found = matches(&buffer, &snippet);
+            let ordinal = found.iter().take_while(|start| start.offset() < line.offset()).count() as u32;
+            let at = found.get(ordinal as usize).copied().unwrap_or(line);
+            return Some(Anchor {
+                snippet,
+                ordinal,
+                total: found.len() as u32,
+                fraction: f64::from(at.offset()) / length,
+                below: top - view.iter_location(&at).y(),
+            });
         }
         if !line.forward_line() {
             break;
@@ -393,25 +481,113 @@ fn anchor_at_top(view: &gtk::TextView) -> Option<(String, u32)> {
     None
 }
 
-fn record_position(document: &DocumentWindow) {
-    if document.untitled.get() || !restores_positions() {
-        return;
+impl Anchor {
+    /// The anchor's place in `buffer`: the same occurrence when the text
+    /// has as many, otherwise the one nearest the same share of the text.
+    pub(super) fn find(&self, buffer: &gtk::TextBuffer) -> Option<gtk::TextIter> {
+        let found = matches(buffer, &self.snippet);
+        if found.len() as u32 == self.total {
+            return found.get(self.ordinal as usize).copied();
+        }
+        let length = f64::from(buffer.char_count().max(1));
+        let nearest = |found: Vec<gtk::TextIter>| {
+            found.into_iter().min_by(|a, b| {
+                let distance = |iter: &gtk::TextIter| (f64::from(iter.offset()) / length - self.fraction).abs();
+                distance(a).total_cmp(&distance(b))
+            })
+        };
+        if !found.is_empty() {
+            return nearest(found);
+        }
+        // Markup splits the phrase in the other view (`the **modulation
+        // index**`): the longest run of its words that is there, near the
+        // same share of the text.
+        sub_phrases(&self.snippet).find_map(|phrase| {
+            let found = matches(buffer, &phrase);
+            (!found.is_empty()).then(|| nearest(found)).flatten()
+        })
     }
+
+    /// Show the anchor at the top of `view` again: at the same depth into its
+    /// line when `keep_offset` (the same page re-laid out), else its line at
+    /// the top (another mode, other line heights).
+    pub(super) fn restore(&self, view: &gtk::TextView, keep_offset: bool) -> bool {
+        let Some(at) = self.find(&view.buffer()) else {
+            return false;
+        };
+        let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() else {
+            return false;
+        };
+        reader.jump_keeping(&at, if keep_offset { self.below } else { 0 });
+        true
+    }
+
+    /// Whether the anchor's text is on screen in `view`.
+    fn shown_in(&self, view: &gtk::TextView) -> bool {
+        let Some(at) = self.find(&view.buffer()) else { return false };
+        let line = view.iter_location(&at);
+        let visible = view.visible_rect();
+        line.y() + line.height() > visible.y() && line.y() < visible.y() + visible.height()
+    }
+
+    pub(super) fn describe(&self) -> String {
+        format!("{:?}#{}/{}", self.snippet, self.ordinal, self.total)
+    }
+}
+
+
+fn record_position(document: &DocumentWindow) {
     let view = visible_view(document);
     if !view.is_mapped() || view.buffer().char_count() == 0 {
         return;
     }
+    let anchor = reading_anchor(view).filter(|_| view.visible_rect().y() > 24);
+    if let Some(scroll) = view.vadjustment() {
+        // The settled place, for a resize or re-render that moves the text
+        // under an unmoved scrollbar.
+        document.settled_anchor.replace(anchor.clone().map(|anchor| (anchor, view.clone(), scroll.value())));
+    }
+    if document.untitled.get() || !restores_positions() {
+        return;
+    }
     let uri = document.file.uri().to_string();
-    let anchor = anchor_at_top(view);
     let mut entries = positions();
     entries.retain(|(known, _, _)| *known != uri);
     // The very top needs no anchor.
-    if let Some((snippet, ordinal)) = anchor.filter(|_| view.visible_rect().y() > 24) {
-        entries.push((uri, snippet, ordinal));
+    if let Some(anchor) = anchor {
+        entries.push((uri, anchor.snippet, anchor.ordinal));
     }
     let excess = entries.len().saturating_sub(POSITION_LIMIT);
     entries.drain(..excess);
     POSITIONS.with(|slot| *slot.borrow_mut() = Some(entries));
+}
+
+/// Where `view` is read: the place recorded when its scrolling settled, if
+/// it has not scrolled since (its text may have moved under it: a resize,
+/// a new theme), else the prose at its top now.
+pub(super) fn reading_place(document: &DocumentWindow, view: &gtk::TextView) -> Option<Anchor> {
+    let settled = document.settled_anchor.borrow().clone();
+    if let (Some((anchor, at, value)), Some(scroll)) = (settled, view.vadjustment()) {
+        if at == *view && (scroll.value() - value).abs() < 1.0 {
+            return Some(anchor);
+        }
+    }
+    reading_anchor(view).filter(|_| view.visible_rect().y() > 24)
+}
+
+/// The reading view was resized: keep the place it was read at, unless
+/// a jump is already holding one or the reader has scrolled since.
+pub(super) fn keep_place_on_resize(document: &DocumentWindow, view: &gtk::TextView) {
+    let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() else { return };
+    if reader.jump_held() {
+        return;
+    }
+    let settled = document.settled_anchor.borrow().clone();
+    if let (Some((anchor, at, value)), Some(scroll)) = (settled, view.vadjustment()) {
+        if at == *view && (scroll.value() - value).abs() < 1.0 {
+            anchor.restore(view, true);
+        }
+    }
 }
 
 /// Remember where `document` is read whenever it scrolls.
@@ -452,7 +628,7 @@ pub(super) fn track_position(document: &Rc<DocumentWindow>) {
 pub(super) fn carry_position(document: &Rc<DocumentWindow>, change: impl FnOnce()) {
     let left = visible_view(document);
     let scrolled = left.visible_rect().y() > 24;
-    let anchor = scrolled.then(|| anchor_at_top(left)).flatten();
+    let anchor = scrolled.then(|| reading_place(document, left)).flatten();
     let fraction = left.vadjustment().map(|a| {
         let range = (a.upper() - a.page_size()).max(1.0);
         (a.value() / range).clamp(0.0, 1.0)
@@ -463,36 +639,49 @@ pub(super) fn carry_position(document: &Rc<DocumentWindow>, change: impl FnOnce(
     }
     let target = Rc::downgrade(document);
     let frames = Cell::new(0);
+    let placed = Cell::new(None::<u32>);
     document.toolbar.add_tick_callback(move |_, _| {
         let Some(document) = target.upgrade() else {
             return glib::ControlFlow::Break;
         };
         let view = visible_view(&document);
         frames.set(frames.get() + 1);
-        // Wait two frames for the new view's layout (and Read's render).
-        if !view.is_mapped() || view.buffer().char_count() == 0 || frames.get() < 3 {
+        // Live and Read hold their page back (transparent) until the first
+        // projection or formulas land: anchor in that settled text.
+        if !view.is_mapped() || view.buffer().char_count() == 0 || (view.opacity() < 1.0 && frames.get() < 60) {
             return if frames.get() < 240 { glib::ControlFlow::Continue } else { glib::ControlFlow::Break };
         }
-        let buffer = view.buffer();
-        let mut found = None;
-        if let Some((snippet, ordinal)) = &anchor {
-            let mut from = buffer.start_iter();
-            for _ in 0..=*ordinal {
-                match from.forward_search(snippet, gtk::TextSearchFlags::TEXT_ONLY, None) {
-                    Some((start, after)) => {
-                        found = Some(start);
-                        from = after;
+        let Some(anchor) = anchor.as_ref() else {
+            if let (Some(fraction), Some(scroll)) = (fraction, view.vadjustment()) {
+                scroll.set_value(fraction * (scroll.upper() - scroll.page_size()).max(0.0));
+            }
+            return glib::ControlFlow::Break;
+        };
+        let reader = view.downcast_ref::<crate::decorations::ReaderView>();
+        match placed.get() {
+            None => {
+                if !anchor.restore(view, false) {
+                    if let (Some(fraction), Some(scroll)) = (fraction, view.vadjustment()) {
+                        scroll.set_value(fraction * (scroll.upper() - scroll.page_size()).max(0.0));
                     }
-                    None => break,
+                    return glib::ControlFlow::Break;
+                }
+                placed.set(Some(frames.get()));
+            }
+            // Live rebuilds its text after it is shown, and a caret scroll
+            // can follow: put the place back while it settles, unless the
+            // reader has scrolled away themselves.
+            Some(first) if frames.get() < first + 90 => {
+                if reader.is_some_and(|reader| reader.jump_cancelled()) {
+                    return glib::ControlFlow::Break;
+                }
+                if frames.get() % 6 == 0 && !anchor.shown_in(view) {
+                    anchor.restore(view, false);
                 }
             }
+            Some(_) => return glib::ControlFlow::Break,
         }
-        if let (Some(at), Some(reader)) = (found, view.downcast_ref::<crate::decorations::ReaderView>()) {
-            reader.jump(&at, 0.0);
-        } else if let (Some(fraction), Some(scroll)) = (fraction, view.vadjustment()) {
-            scroll.set_value(fraction * (scroll.upper() - scroll.page_size()).max(0.0));
-        }
-        glib::ControlFlow::Break
+        glib::ControlFlow::Continue
     });
 }
 
@@ -538,4 +727,68 @@ pub(super) fn restore_position(document: &Rc<DocumentWindow>) {
         }
         glib::ControlFlow::Break
     });
+}
+
+/// `SUPERMD_DEBUG_SCROLL=1`: log the reading position (the prose at the
+/// top of the active note and how far into its line the viewport starts)
+/// whenever it changes, to catch jumps on resize, fullscreen, theme and
+/// mode changes. Polls four times a second only in that mode.
+pub(super) fn debug_positions() {
+    if !std::env::var_os("SUPERMD_DEBUG_SCROLL").is_some_and(|value| value != "0") {
+        return;
+    }
+    let last = RefCell::new(String::new());
+    let started = std::time::Instant::now();
+    glib::timeout_add_local(Duration::from_millis(250), move || {
+        let Some(tab) = crate::tabs::agent_tabs().into_iter().find(|tab| tab.active) else {
+            return glib::ControlFlow::Continue;
+        };
+        let document = &tab.document;
+        let view = visible_view(document);
+        if !view.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        let top = view.visible_rect().y();
+        let (line, line_top) = view.line_at_y(top);
+        let anchor = reading_anchor(view).map(|anchor| anchor.describe()).unwrap_or_default();
+        let entry = format!("{:?} line {} +{}px {}", document.mode.get(), line.line(), top - line_top, anchor);
+        if *last.borrow() != entry {
+            eprintln!("position {:>7.2}s {} y={}", started.elapsed().as_secs_f64(), entry, top);
+            last.replace(entry);
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_words;
+
+    #[test]
+    fn anchors_use_words_that_read_the_same_in_source_and_page() {
+        // A bullet and a formula placeholder around prose.
+        assert_eq!(
+            plain_words("◦\u{2002}Unmodulated audio at f = 10\\text{ kHz}: \\lambda", true).as_deref(),
+            Some("Unmodulated audio at")
+        );
+        // Markup after a colon and space does not cut the next word.
+        assert_eq!(plain_words("Unit I: Signals and Systems", true).as_deref(), Some("Signals and Systems"));
+        // **bold** inside a sentence: the longest plain stretch wins.
+        assert_eq!(
+            plain_words("A **signal** is any physical quantity that varies", true).as_deref(),
+            Some("is any physical quantity that varies")
+        );
+        assert_eq!(plain_words("x = 1", true), None);
+    }
+
+    #[test]
+    fn a_phrase_split_by_markup_falls_back_to_its_longest_word_runs() {
+        let runs: Vec<_> = super::sub_phrases("where the modulation index").collect();
+        // The longest runs first: three of the four words.
+        assert!(runs.iter().take(2).all(|run| run.split(' ').count() == 3 && run.contains("modulation")));
+        // Two-word runs: the distinctive one before the common one.
+        let pairs: Vec<_> = runs.iter().filter(|run| run.split(' ').count() == 2).collect();
+        assert_eq!(pairs.first().map(|run| run.as_str()), Some("modulation index"));
+        assert!(!runs.contains(&"where the".to_owned()));
+    }
 }
