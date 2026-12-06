@@ -97,7 +97,7 @@ class AgentExportsTest(unittest.TestCase):
         self.assertEqual(result["result"]["format"], "pdf")
         self.assertTrue((self.root / "cli.pdf").read_bytes().startswith(b"%PDF-"))
 
-    def test_pdf_export_keeps_exact_svg_bytes_and_refuses_unsupported_diagrams_or_overwrite(self):
+    def test_pdf_export_keeps_exact_svg_bytes_renders_diagrams_and_refuses_overwrite(self):
         svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20'/></svg>"
         (self.root / "asset.svg").write_bytes(svg)
         source = self.root / "asset.md"
@@ -114,11 +114,13 @@ class AgentExportsTest(unittest.TestCase):
             "```{.mermaid}\ngraph TD; A-->B\n```\n",
             "```{mermaid, fig-width=6}\ngraph TD; A-->B\n```\n",
             "~~~{.mermaid echo=false}\ngraph TD; A-->B",
+            '```smd-chart\n{"series":[{"expression":"a*x"}],"sliders":[{"name":"a","min":0,"max":2,"value":1}]}\n```\n',
         ):
+            # The engine draws diagrams and charts as static snapshots.
             chart.write_text(body, encoding="utf-8")
-            with self.assertRaisesRegex(AgentDocumentError, "does not render Mermaid"):
-                export_pdf(self.store, "chart.md", "chart.pdf", engine=self.engine)
-            self.assertFalse((self.root / "chart.pdf").exists())
+            export_pdf(self.store, "chart.md", "chart.pdf", engine=self.engine)
+            self.assertTrue((self.root / "chart.pdf").read_bytes().startswith(b"%PDF-"))
+            (self.root / "chart.pdf").unlink()
         chart.write_text("```{mermaid\nplain code with unclosed brace\n```\n", encoding="utf-8")
         export_pdf(self.store, "chart.md", "unclosed-brace.pdf", engine=self.engine)
         self.assertTrue((self.root / "unclosed-brace.pdf").read_bytes().startswith(b"%PDF-"))

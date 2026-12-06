@@ -119,10 +119,12 @@ The `export` command writes a new file inside an allowed root and never replaces
 an existing output. PDF export uses the native `smd-engine` and accepts the
 desktop page controls: `pageSize`, `margin`, `fontSize`, `lineHeight`,
 `paragraphSpacing`, `fontFamily`, `pageNumbers`, `themed`, and `themeAccent`.
-Pass `--engine` to select a native engine and `--font-dir` to provide bounded
-TTF/OTF font assets. Local images are loaded only from inside the note's
-folder. The headless renderer reports Mermaid and `smd-chart` blocks as
-unsupported; use the live desktop export action for those renderers.
+The engine is found automatically beside the installed launchers (the install
+folder, `/usr/lib/super-md`, the AppImage's `$APPDIR`), from `SUPERMD_ENGINE` or
+on `PATH`; `--engine` overrides it. Its fonts are built in; `--font-dir` (or a
+`fonts` folder beside the engine) adds bounded TTF/OTF assets. Local images are
+loaded only from inside the note's folder. Mermaid diagrams and `smd-chart`
+blocks are drawn as static snapshots (sliders at their saved values).
 
 ## MCP server
 

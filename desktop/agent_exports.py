@@ -7,6 +7,7 @@ import html
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -167,12 +168,26 @@ def find_engine(explicit: str | os.PathLike[str] | None = None) -> Path:
         raise AgentDocumentError("Native export engine is not a file")
     executable = "smd-engine.exe" if os.name == "nt" else "smd-engine"
     packaged = (resource_root() / "desktop" / executable,) if getattr(sys, "frozen", False) else ()
-    candidates = (*packaged, DESKTOP_DIR / executable, SOURCE_ROOT / "smd-core" / "target" / "release" / executable,
-                  SOURCE_ROOT / "smd-core" / "target" / "debug" / executable)
+    # Installed layouts keep the engine beside the launchers, one level above
+    # the agent sources: ~/.local/opt/super-md-*/, /usr/lib/super-md/ and the
+    # AppImage's $APPDIR/usr/lib/super-md/.
+    environment = tuple(Path(value) for value in (os.environ.get("SUPERMD_ENGINE"),) if value)
+    appdir = tuple(Path(value) / "usr" / "lib" / "super-md" / executable for value in (os.environ.get("APPDIR"),) if value)
+    on_path = tuple(Path(found) for found in (shutil.which(executable),) if found)
+    candidates = (*packaged, *environment, SOURCE_ROOT.parent / executable, *appdir, DESKTOP_DIR / executable,
+                  SOURCE_ROOT / "smd-core" / "target" / "release" / executable,
+                  SOURCE_ROOT / "smd-core" / "target" / "debug" / executable,
+                  Path("/usr/lib/super-md") / executable, Path("/opt/super-md") / executable, *on_path)
     for candidate in candidates:
         if candidate.is_file():
             return candidate.resolve()
     raise AgentDocumentError("Native PDF/SMD export engine is unavailable; provide --engine or build smd-core's smd-engine")
+
+
+def default_font_dir(engine: Path) -> Path | None:
+    """Extra fonts shipped beside the engine; its own fonts are built in."""
+    directory = engine.parent / "fonts"
+    return directory if directory.is_dir() and not directory.is_symlink() else None
 
 
 def _clean_markdown_images(markdown: str) -> str:
@@ -394,10 +409,10 @@ def export_pdf(store: DocumentStore, source_value: str, output_value: str, *, op
         raise RevisionConflict("Export never overwrites an existing file")
     normalized = validate_pdf_options(options)
     markdown, embedded, _, _raw = store._load(source)
-    if _contains_unsupported_diagrams(markdown):
-        raise AgentDocumentError("The native offline PDF engine does not render Mermaid or smd-chart blocks; export this open note from the desktop app")
+    # The engine draws Mermaid and smd-chart blocks itself (static snapshots).
     assets = _resolve_image_assets(store, source, markdown, embedded)
-    assets.update(_read_font_assets(font_dir))
+    executable = find_engine(engine)
+    assets.update(_read_font_assets(font_dir if font_dir else default_font_dir(executable)))
     request = {"content": markdown, "assets": assets, "options": normalized}
     try:
         encoded = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -405,7 +420,6 @@ def export_pdf(store: DocumentStore, source_value: str, output_value: str, *, op
         raise AgentDocumentError("PDF request must be valid JSON text") from exc
     if len(encoded) > MAX_EXPORT_REQUEST:
         raise AgentDocumentError("PDF request exceeds the 120 MB native engine input limit")
-    executable = find_engine(engine)
     fd, stage_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".stage.pdf", dir=target.parent)
     os.close(fd)
     Path(stage_name).unlink(missing_ok=True)
