@@ -218,6 +218,8 @@ mod imp {
         /// page's text and its own sideways scroller (when wider).
         pub(super) code_width: RefCell<Vec<(i32, Rc<dyn Fn(bool)>)>>,
         pub(super) column_width: std::cell::Cell<i32>,
+        /// Called with the new reading-column width when it changes.
+        pub(super) column_watchers: RefCell<Vec<Box<dyn Fn(i32)>>>,
     }
 
     #[glib::object_subclass]
@@ -1086,6 +1088,19 @@ impl ReaderView {
         }
     }
 
+    /// The reading column's width, once known (0 before).
+    pub(super) fn column_width(&self) -> i32 {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().column_width.get()
+    }
+
+    /// Run `watcher` with the reading column's width whenever it changes
+    /// (the window, the Split pane, the zoom or the reading width).
+    pub(super) fn connect_column_changed(&self, watcher: impl Fn(i32) + 'static) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().column_watchers.borrow_mut().push(Box::new(watcher));
+    }
+
     pub(super) fn resize_tables(&self, width: i32) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         if let Some(card) = self.imp().properties.borrow().as_ref() {
@@ -1100,7 +1115,12 @@ impl ReaderView {
         for deck in self.imp().steps.borrow().iter() {
             deck.resize(width);
         }
-        self.imp().column_width.set(width);
+        let changed = self.imp().column_width.replace(width) != width;
+        if changed {
+            for watcher in self.imp().column_watchers.borrow().iter() {
+                watcher(width);
+            }
+        }
         for scroller in self.imp().display_math.borrow().iter() {
             fit_display_formula(scroller, width);
         }
@@ -1377,5 +1397,20 @@ mod wide_block_tests {
         let adjustment = scroller.hadjustment();
         assert_eq!(adjustment.value(), adjustment.upper() - adjustment.page_size());
         window.destroy();
+    }
+
+    /// Pictures follow the reading column (Split pane, window, zoom) from
+    /// the column's own width, reported once per change.
+    #[gtk::test]
+    fn column_watchers_hear_each_new_column_width_once() {
+        let view = ReaderView::new().downcast::<ReaderView>().unwrap();
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = heard.clone();
+        view.connect_column_changed(move |width| log.borrow_mut().push(width));
+        for width in [900, 900, 640, 640, 1200] {
+            view.resize_tables(width);
+        }
+        assert_eq!(*heard.borrow(), vec![900, 640, 1200]);
+        assert_eq!(view.column_width(), 1200);
     }
 }

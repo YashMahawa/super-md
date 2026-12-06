@@ -457,7 +457,11 @@ impl GraphicsPreview {
         view: &gtk::TextView,
         trace: bool,
     ) {
-        let width = view.width() - view.left_margin() - view.right_margin();
+        let width = view
+            .downcast_ref::<crate::decorations::ReaderView>()
+            .map(|reader| reader.column_width())
+            .filter(|width| *width > 0)
+            .unwrap_or_else(|| view.width() - view.left_margin() - view.right_margin());
         let queued = Instant::now();
         let mut placements = Vec::with_capacity(items.len() + reload.len());
         let mut pictures = Vec::with_capacity(placements.capacity());

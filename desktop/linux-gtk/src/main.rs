@@ -733,12 +733,21 @@ impl DocumentWindow {
                 // Margins follow the window's width: text reflows under the
                 // unmoved scrollbar, so put the reading place back.
                 session::keep_place_on_resize(&document, view);
-                if let Some(graphics) = document.graphics.borrow().as_ref() {
-                    graphics
-                        .resize_pictures(view.width() - view.left_margin() - view.right_margin());
-                }
             }
         });
+        // Pictures fit the reading column: measured from the column itself
+        // (the view's own width still lags while the Split pane or the
+        // window resizes, which left diagrams cropped on both sides).
+        if let Some(reader) = document.preview.downcast_ref::<decorations::ReaderView>() {
+            let weak = Rc::downgrade(&document);
+            reader.connect_column_changed(move |width| {
+                if let Some(document) = weak.upgrade() {
+                    if let Some(graphics) = document.graphics.borrow().as_ref() {
+                        graphics.resize_pictures(width);
+                    }
+                }
+            });
+        }
         let weak = Rc::downgrade(&document);
         document
             .read_pane
