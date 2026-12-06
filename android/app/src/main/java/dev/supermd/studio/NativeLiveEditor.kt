@@ -42,6 +42,7 @@ internal class NativeLiveEditor(
     context: Context,
     private val onEdit: (String) -> Unit,
     private val openAsset: (String) -> ReaderAssetSource?,
+    private val assetScope: String = "",
 ) : NativeSourceEditor(context, onEdit) {
     var look = LiveLook(0xff202020.toInt(), 0x80202020.toInt(), 0xff3366cc.toInt(), 0x10202020, 0x203366cc, false)
         set(value) { if (field != value) { field = value; schedule(0) } }
@@ -52,7 +53,9 @@ internal class NativeLiveEditor(
     private var window = 0 until 0
 
     private class Item(val start: Int, val end: Int, val kind: String, val a: Int, val b: Int)
-    private class Element(val start: Int, val end: Int, val kind: String, val data: JSONArray)
+    private class Element(val start: Int, val end: Int, val kind: String, val data: JSONArray) {
+        val steps = data.optJSONObject(3)?.takeIf { kind == "steps" }?.let(::decodeStepDeck)
+    }
     private class Parsed(val styles: List<Item>, val markers: List<Item>, val elements: List<Element>)
 
     // EditText reports a selection from its own constructor, before ours runs.
@@ -114,6 +117,12 @@ internal class NativeLiveEditor(
         return Parsed(styles, markers, elements)
     }
 
+    override fun onDetachedFromWindow() {
+        layoutJob?.cancel()
+        picturesJob?.cancel()
+        super.onDetachedFromWindow()
+    }
+
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         if (ready) restyle()
@@ -168,6 +177,20 @@ internal class NativeLiveEditor(
                 "blank" -> want(Blank(), item.start, item.end)
                 "rule" -> if (!onCaretLine(item.start, item.end)) { want(Rule(look), item.start, item.end); drawnRanges += item.start until item.end }
                 "callout" -> want(Tint(look.tint), item.start, item.end)
+                "properties" -> {
+                    if (onCaretLine(item.start, item.end)) want(Style("code", 1, look), item.start, item.end)
+                    else {
+                        val headerEnd = editable.indexOf('\n', item.start).coerceIn(item.start, item.end)
+                        val footerStart = editable.lastIndexOf('\n', item.end - 1) + 1
+                        if (headerEnd > item.start && footerStart > headerEnd) {
+                            want(PropertiesTitle(context.getString(R.string.note_properties), look), item.start, headerEnd)
+                            want(Style("properties", 0, look), headerEnd, footerStart)
+                            want(Hidden(fold = true), footerStart, item.end)
+                            want(Tint(look.surface), item.start, item.end)
+                            drawnRanges += item.start until item.end
+                        }
+                    }
+                }
                 else -> want(Style(item.kind, item.a, look), item.start, item.end)
             }
         }
@@ -175,9 +198,16 @@ internal class NativeLiveEditor(
             // Tables stay editable source, set in monospace so columns line up.
             if (element.kind == "table" && valid(element.start, element.end)) want(Style("code", 1, look), element.start, element.end)
             if (!near(element.start, element.end) || onCaretLine(element.start, element.end)) return@forEach
-            val drawn = Pictures.cached(pictureKey(element)) ?: return@forEach
             val firstBreak = editable.indexOf('\n', element.start).let { if (it < 0 || it > element.end) element.end else it }
-            want(Picture(drawn, display(element), column), element.start, firstBreak)
+            val stepDeck = element.steps
+            if (stepDeck != null) {
+                val title = stepDeck.title.ifBlank { context.getString(R.string.steps_title) }
+                want(StepPreview(title, context.getString(R.string.step_counter, 1, stepDeck.steps.size), column, look), element.start, firstBreak)
+            } else {
+                if (element.kind == "steps") return@forEach
+                val drawn = Pictures.cached(pictureKey(element)) ?: return@forEach
+                want(Picture(drawn, display(element), column), element.start, firstBreak)
+            }
             drawnRanges += element.start until element.end
             // Later lines of a multi-line element fold away under the picture.
             var cursor = firstBreak + 1
@@ -215,13 +245,21 @@ internal class NativeLiveEditor(
     }
 
     /** A tapped picture or diagram (not on the caret's line), for the immersive viewer. */
+    var onOpenSteps: ((StepDeck) -> Unit)? = null
     var onOpenPicture: ((ViewerRequest) -> Unit)? = null
 
     override fun tappedAt(x: Float, y: Float): Boolean {
-        val open = onOpenPicture ?: return false
         val content = text ?: return false
         val offset = offsetAt(x, y).takeIf { it >= 0 } ?: return false
-        if (content !is Spanned || content.getSpans(offset, offset, Picture::class.java).isEmpty()) return false
+        if (content.getSpans(offset, offset, StepPreview::class.java).isNotEmpty()) {
+            val deck = parsed?.elements?.firstOrNull { offset in it.start..it.end && it.steps != null }?.steps
+            if (deck != null && onOpenSteps != null) {
+                onOpenSteps?.invoke(deck)
+                return true
+            }
+        }
+        val open = onOpenPicture ?: return false
+        if (content.getSpans(offset, offset, Picture::class.java).isEmpty()) return false
         val element = parsed?.elements?.firstOrNull { offset >= it.start && offset <= it.end && (it.kind == "image" || it.kind == "diagram") } ?: return false
         val source = element.data.getString(3)
         val dark = look.dark
@@ -242,7 +280,7 @@ internal class NativeLiveEditor(
         "formula" -> Pictures.mathKey(element.data.getString(3), element.data.getBoolean(4), pxPerPt, look.ink)
         "diagram" -> "live|d|${look.dark}|$column|${element.data.getString(3).hashCode()}"
         "table" -> "live|t|${look.hashCode()}|$column|$textSize|${tableSource(element).hashCode()}"
-        else -> "live|i|$column|${element.data.getString(3)}"
+        else -> "live|i|$assetScope|$column|${element.data.getString(3)}"
     }
 
     private fun tableSource(element: Element) = text?.let { it.subSequence(element.start.coerceAtMost(it.length), element.end.coerceAtMost(it.length)).toString() }.orEmpty()
@@ -250,11 +288,12 @@ internal class NativeLiveEditor(
     /** Draws the window's pictures that are not cached yet, formulas in batches. */
     private suspend fun loadPictures() {
         val layout = parsed ?: return
+        val visible = visibleRange() ?: window
         val pending = layout.elements.filter {
-            it.end > window.first && it.start < window.last && Pictures.cached(pictureKey(it)) == null
+            it.kind != "steps" && it.end > window.first && it.start < window.last && Pictures.cached(pictureKey(it)) == null
         }
         if (pending.isEmpty()) return
-        pending.filter { it.kind == "formula" }.chunked(64).forEach { batch ->
+        pending.sortedBy { it.end <= visible.first || it.start >= visible.last }.filter { it.kind == "formula" }.chunked(16).forEach { batch ->
             Pictures.formulas(batch.map { it.data.getString(3) to it.data.getBoolean(4) }, pxPerPt, look.ink)
             restyle(force = true)
         }
@@ -274,6 +313,47 @@ internal class NativeLiveEditor(
         }
     }
 
+    private class PropertiesTitle(val label: String, val look: LiveLook) : ReplacementSpan(), LiveMark {
+        override val key = "properties:$label:$look"
+
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int =
+            TextPaint(paint).apply { typeface = Typeface.DEFAULT_BOLD }.measureText(label).toInt() + 1
+
+        override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float,
+            top: Int, y: Int, bottom: Int, paint: Paint) {
+            canvas.drawText(label, x, y.toFloat(), TextPaint(paint).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                color = look.ink
+            })
+        }
+    }
+
+    private class StepPreview(val title: String, val counter: String, val width: Int, val look: LiveLook) :
+        ReplacementSpan(), LiveMark {
+        override val key = "step:$title:$counter:$width:$look"
+
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            val height = (paint.textSize * 2.8f).toInt()
+            fm?.apply { ascent = -height; top = ascent; descent = 0; bottom = 0 }
+            return width
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float,
+            top: Int, y: Int, bottom: Int, paint: Paint) {
+            val drawing = TextPaint(paint)
+            val inset = drawing.textSize * 0.65f
+            drawing.color = look.surface
+            canvas.drawRoundRect(x, top.toFloat(), x + width, bottom.toFloat(), inset, inset, drawing)
+            drawing.color = look.ink
+            val fitted = android.text.TextUtils.ellipsize(title, drawing, (width - 2 * inset).coerceAtLeast(0f),
+                android.text.TextUtils.TruncateAt.END)
+            canvas.drawText(fitted.toString(), x + inset, top + drawing.textSize * 1.15f, drawing)
+            drawing.color = look.accent
+            drawing.textSize *= 0.82f
+            canvas.drawText(counter, x + inset, top + paint.textSize * 2.15f, drawing)
+        }
+    }
+
     /** One class for character styles keeps the span count low. */
     private class Style(val kind: String, val level: Int, val look: LiveLook) : MetricAffectingSpan(), LiveMark {
         override val key = "s$kind$level${look.hashCode()}"
@@ -284,6 +364,7 @@ internal class NativeLiveEditor(
                 "link" -> { paint.color = look.accent; paint.isUnderlineText = true }
                 "math", "calloutTitle" -> paint.color = look.accent
                 "code" -> if (level == 0) paint.bgColor = look.surface
+                "properties" -> paint.color = look.faint
             }
         }
         private fun style(paint: TextPaint) {
@@ -295,6 +376,7 @@ internal class NativeLiveEditor(
                 "bold", "calloutTitle" -> paint.typeface = if (paint.typeface?.isItalic == true) BOLD_ITALIC else BOLD
                 "italic" -> paint.typeface = if (paint.typeface?.isBold == true) BOLD_ITALIC else ITALIC
                 "strike" -> paint.isStrikeThruText = true
+                "properties" -> paint.textSize *= 0.88f
                 "code", "math" -> paint.typeface = Typeface.MONOSPACE
             }
         }

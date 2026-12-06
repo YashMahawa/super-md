@@ -472,4 +472,22 @@
     <string name="link_preview_open">ノートを開く</string>
     <string name="link_preview_open_browser">ブラウザで開く</string>
     <string name="link_preview_missing">このノートは開いているフォルダにありません。</string>
+    <string name="present_steps">プレゼンテーション</string>
+    <string name="step_label">ステップ %1$d</string>
+    <string name="step_counter">%1$d / %2$d</string>
+    <string name="previous_step">前のステップ</string>
+    <string name="next_step">次のステップ</string>
+    <string name="steps_title">ステップカード</string>
+    <string name="note_statistics">単語数と読了時間</string>
+    <string name="note_statistics_counts">単語数 %1$d\n文字数 %2$d\n読了時間 %3$d 分</string>
+    <string name="repair_review_title">数式の修正を確認</string>
+    <string name="repair_apply_selected">選択した修正を適用</string>
+    <string name="repair_more_available">ほかの修正もあります。適用後にもう一度確認してください。</string>
+    <string name="repair_note_changed">ノートが変更されました。数式をもう一度確認してください。</string>
+    <string name="format_obsidian_zip">Obsidian 用 ZIP</string>
+    <string name="export_obsidian_description">Obsidian で使えるノートとローカルの添付ファイルを書き出します。ステップカードは折りたたみ可能なコールアウトになります。</string>
+    <string name="command_palette">コマンドパレット</string>
+    <string name="command_palette_search">コマンドとノートを検索</string>
+    <string name="command_palette_empty">一致するコマンドやノートがありません</string>
+    <string name="note_properties">プロパティ</string>
 </resources>

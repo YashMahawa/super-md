@@ -487,4 +487,22 @@
     <string name="link_preview_open">فتح الملاحظة</string>
     <string name="link_preview_open_browser">فتح في المتصفح</string>
     <string name="link_preview_missing">هذه الملاحظة غير موجودة في المجلد المفتوح.</string>
+    <string name="present_steps">عرض الشرائح</string>
+    <string name="step_label">الخطوة %1$d</string>
+    <string name="step_counter">%1$d من %2$d</string>
+    <string name="previous_step">الخطوة السابقة</string>
+    <string name="next_step">الخطوة التالية</string>
+    <string name="steps_title">بطاقات الخطوات</string>
+    <string name="note_statistics">عدد الكلمات ووقت القراءة</string>
+    <string name="note_statistics_counts">الكلمات %1$d\nالأحرف %2$d\nوقت القراءة %3$d دقيقة</string>
+    <string name="repair_review_title">مراجعة إصلاحات الصيغ</string>
+    <string name="repair_apply_selected">تطبيق المحدد</string>
+    <string name="repair_more_available">تتوفر إصلاحات أخرى. راجع الصيغ مجددًا بعد تطبيق هذه الإصلاحات.</string>
+    <string name="repair_note_changed">تغيرت الملاحظة. راجع صيغها مرة أخرى.</string>
+    <string name="format_obsidian_zip">ملف ZIP لـ Obsidian</string>
+    <string name="export_obsidian_description">صدّر ملاحظة متوافقة مع Obsidian ومرفقاتها المحلية. تتحول بطاقات الخطوات إلى مربعات قابلة للطي.</string>
+    <string name="command_palette">لوحة الأوامر</string>
+    <string name="command_palette_search">البحث في الأوامر والملاحظات</string>
+    <string name="command_palette_empty">لا توجد أوامر أو ملاحظات مطابقة</string>
+    <string name="note_properties">الخصائص</string>
 </resources>

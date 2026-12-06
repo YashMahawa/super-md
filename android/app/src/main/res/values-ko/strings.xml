@@ -472,4 +472,22 @@
     <string name="link_preview_open">노트 열기</string>
     <string name="link_preview_open_browser">브라우저에서 열기</string>
     <string name="link_preview_missing">이 노트는 열린 폴더에 없습니다.</string>
+    <string name="present_steps">프레젠테이션</string>
+    <string name="step_label">%1$d단계</string>
+    <string name="step_counter">%2$d개 중 %1$d번째</string>
+    <string name="previous_step">이전 단계</string>
+    <string name="next_step">다음 단계</string>
+    <string name="steps_title">단계 카드</string>
+    <string name="note_statistics">단어 수 및 읽기 시간</string>
+    <string name="note_statistics_counts">단어 %1$d개\n문자 %2$d개\n읽기 시간 %3$d분</string>
+    <string name="repair_review_title">수식 수정 검토</string>
+    <string name="repair_apply_selected">선택 항목 적용</string>
+    <string name="repair_more_available">추가 수정 사항이 있습니다. 적용한 후 다시 검토하세요.</string>
+    <string name="repair_note_changed">노트가 변경되었습니다. 수식을 다시 검토하세요.</string>
+    <string name="format_obsidian_zip">Obsidian용 ZIP</string>
+    <string name="export_obsidian_description">Obsidian에서 사용할 수 있는 노트와 로컬 첨부 파일을 내보냅니다. 단계 카드는 접을 수 있는 콜아웃으로 변환됩니다.</string>
+    <string name="command_palette">명령 팔레트</string>
+    <string name="command_palette_search">명령 및 노트 검색</string>
+    <string name="command_palette_empty">일치하는 명령 또는 노트가 없습니다</string>
+    <string name="note_properties">속성</string>
 </resources>

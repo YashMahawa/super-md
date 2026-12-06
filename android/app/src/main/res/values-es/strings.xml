@@ -478,4 +478,22 @@
     <string name="link_preview_open">Abrir nota</string>
     <string name="link_preview_open_browser">Abrir en el navegador</string>
     <string name="link_preview_missing">Esta nota no está en la carpeta abierta.</string>
+    <string name="present_steps">Presentar</string>
+    <string name="step_label">Paso %1$d</string>
+    <string name="step_counter">%1$d de %2$d</string>
+    <string name="previous_step">Paso anterior</string>
+    <string name="next_step">Paso siguiente</string>
+    <string name="steps_title">Tarjetas de pasos</string>
+    <string name="note_statistics">Recuento de palabras y tiempo de lectura</string>
+    <string name="note_statistics_counts">Palabras %1$d\nCaracteres %2$d\nTiempo de lectura %3$d min</string>
+    <string name="repair_review_title">Revisar las correcciones de fórmulas</string>
+    <string name="repair_apply_selected">Aplicar selección</string>
+    <string name="repair_more_available">Hay más correcciones disponibles. Vuelve a revisar las fórmulas después de aplicarlas.</string>
+    <string name="repair_note_changed">La nota ha cambiado. Vuelve a revisar sus fórmulas.</string>
+    <string name="format_obsidian_zip">ZIP para Obsidian</string>
+    <string name="export_obsidian_description">Exporta una nota compatible con Obsidian con sus archivos locales. Las tarjetas se convierten en bloques plegables.</string>
+    <string name="command_palette">Paleta de comandos</string>
+    <string name="command_palette_search">Buscar comandos y notas</string>
+    <string name="command_palette_empty">No hay comandos ni notas que coincidan</string>
+    <string name="note_properties">Propiedades</string>
 </resources>

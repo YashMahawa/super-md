@@ -522,4 +522,22 @@
     <string name="link_preview_open">Open note</string>
     <string name="link_preview_open_browser">Open in browser</string>
     <string name="link_preview_missing">This note isn’t in the open folder.</string>
+    <string name="present_steps">Present</string>
+    <string name="step_label">Step %1$d</string>
+    <string name="step_counter">%1$d of %2$d</string>
+    <string name="previous_step">Previous step</string>
+    <string name="next_step">Next step</string>
+    <string name="steps_title">Step cards</string>
+    <string name="note_statistics">Word count and reading time</string>
+    <string name="note_statistics_counts">%1$d words\n%2$d characters\n%3$d min reading time</string>
+    <string name="repair_review_title">Review formula repairs</string>
+    <string name="repair_apply_selected">Apply selected</string>
+    <string name="repair_more_available">More repairs are available. Review again after applying these.</string>
+    <string name="repair_note_changed">The note changed. Review its formulas again.</string>
+    <string name="format_obsidian_zip">Obsidian ZIP</string>
+    <string name="export_obsidian_description">Export an Obsidian-ready note and its local assets. Step cards become collapsible callouts.</string>
+    <string name="command_palette">Command palette</string>
+    <string name="command_palette_search">Search commands and notes</string>
+    <string name="command_palette_empty">No matching commands or notes</string>
+    <string name="note_properties">Properties</string>
 </resources>

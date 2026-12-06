@@ -475,4 +475,22 @@
     <string name="link_preview_open">Notitie openen</string>
     <string name="link_preview_open_browser">Openen in browser</string>
     <string name="link_preview_missing">Deze notitie staat niet in de geopende map.</string>
+    <string name="present_steps">Presenteren</string>
+    <string name="step_label">Stap %1$d</string>
+    <string name="step_counter">%1$d van %2$d</string>
+    <string name="previous_step">Vorige stap</string>
+    <string name="next_step">Volgende stap</string>
+    <string name="steps_title">Stappenkaarten</string>
+    <string name="note_statistics">Aantal woorden en leestijd</string>
+    <string name="note_statistics_counts">Woorden %1$d\nTekens %2$d\nLeestijd %3$d min</string>
+    <string name="repair_review_title">Formulecorrecties bekijken</string>
+    <string name="repair_apply_selected">Selectie toepassen</string>
+    <string name="repair_more_available">Er zijn meer correcties beschikbaar. Bekijk de formules opnieuw na het toepassen.</string>
+    <string name="repair_note_changed">De notitie is gewijzigd. Bekijk de formules opnieuw.</string>
+    <string name="format_obsidian_zip">ZIP voor Obsidian</string>
+    <string name="export_obsidian_description">Exporteert een Obsidian-compatibele notitie met lokale bestanden. Stappenkaarten worden inklapbare blokken.</string>
+    <string name="command_palette">Opdrachtenpalet</string>
+    <string name="command_palette_search">Opdrachten en notities zoeken</string>
+    <string name="command_palette_empty">Geen overeenkomende opdrachten of notities</string>
+    <string name="note_properties">Eigenschappen</string>
 </resources>

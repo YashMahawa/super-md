@@ -1629,6 +1629,35 @@ pub extern "system" fn Java_dev_supermd_studio_NativeRender_picture(
 
 #[cfg(target_os = "android")]
 #[no_mangle]
+pub extern "system" fn Java_dev_supermd_studio_NativeRender_exportObsidian(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, markdown: jni::objects::JString,
+    name: jni::objects::JString, paths: jni::objects::JString, output: jni::objects::JString,
+) -> jni::sys::jstring {
+    let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+        let markdown: String = env.get_string(&markdown)?.into();
+        let name: String = env.get_string(&name)?.into();
+        let paths: String = env.get_string(&paths)?.into();
+        let output: String = env.get_string(&output)?.into();
+        let assets: std::collections::HashMap<String, (String, std::path::PathBuf)> =
+            serde_json::from_str(&paths)?;
+        let mut vault = obsidian::Vault::default();
+        vault.add_note(&name, &markdown, &|target| {
+            let (mime, path) = assets.get(target)?;
+            Some((mime.clone(), std::fs::read(path).ok()?))
+        })?;
+        std::fs::write(output, vault.zip()?)?;
+        Ok(())
+    }));
+    let error = match response {
+        Ok(Ok(())) => String::new(),
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "Obsidian export failed".into(),
+    };
+    env.new_string(error).map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
 pub extern "system" fn Java_dev_supermd_studio_PdfEngine_export(
     mut env: jni::JNIEnv, _class: jni::objects::JClass, markdown: jni::objects::JString,
     options: jni::objects::JString, asset_dir: jni::objects::JString, output: jni::objects::JString,

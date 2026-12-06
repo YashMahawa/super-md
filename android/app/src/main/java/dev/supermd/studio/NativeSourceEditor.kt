@@ -296,13 +296,35 @@ internal open class NativeSourceEditor(
         return layout.getLineStart(layout.getLineForVertical(scrollY)) until layout.getLineEnd(layout.getLineForVertical(scrollY + height))
     }
 
+    var onReadingOffsetChanged: ((Int) -> Unit)? = null
+    var initialReadingOffset: Int? = null
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val anchor = initialReadingOffset ?: visibleRange()?.first?.takeIf { changed }
+        super.onLayout(changed, left, top, right, bottom)
+        if (anchor != null && anchor <= (text?.length ?: 0)) {
+            initialReadingOffset = null
+            scrollToSource(anchor, paddingTop)
+            onReadingOffsetChanged?.invoke(anchor)
+        }
+    }
+
+    override fun onScrollChanged(horizontal: Int, vertical: Int, oldHorizontal: Int, oldVertical: Int) {
+        super.onScrollChanged(horizontal, vertical, oldHorizontal, oldVertical)
+        if (initialReadingOffset == null) visibleRange()?.first?.let { onReadingOffsetChanged?.invoke(it) }
+    }
+
     /** Puts the caret at [offset] and scrolls its line to the top, below [top] pixels of chrome. */
     fun jumpTo(offset: Int, top: Int = paddingTop) {
         val editable = text ?: return
         val at = offset.coerceIn(0, editable.length)
         setSelection(at)
+        scrollToSource(at, top)
+    }
+
+    private fun scrollToSource(offset: Int, top: Int) {
         val layout = layout ?: return
-        val line = layout.getLineForOffset(at)
+        val line = layout.getLineForOffset(offset)
         val bottom = maxOf(0, layout.height + paddingTop + paddingBottom - height)
         scrollTo(0, (layout.getLineTop(line) + paddingTop - top).coerceIn(0, bottom))
     }

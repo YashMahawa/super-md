@@ -481,4 +481,22 @@
     <string name="link_preview_open">Открыть заметку</string>
     <string name="link_preview_open_browser">Открыть в браузере</string>
     <string name="link_preview_missing">Этой заметки нет в открытой папке.</string>
+    <string name="present_steps">Показать слайды</string>
+    <string name="step_label">Шаг %1$d</string>
+    <string name="step_counter">%1$d из %2$d</string>
+    <string name="previous_step">Предыдущий шаг</string>
+    <string name="next_step">Следующий шаг</string>
+    <string name="steps_title">Карточки шагов</string>
+    <string name="note_statistics">Число слов и время чтения</string>
+    <string name="note_statistics_counts">Слова %1$d\nСимволы %2$d\nВремя чтения %3$d мин</string>
+    <string name="repair_review_title">Проверить исправления формул</string>
+    <string name="repair_apply_selected">Применить выбранное</string>
+    <string name="repair_more_available">Есть и другие исправления. После применения этих исправлений проверьте формулы снова.</string>
+    <string name="repair_note_changed">Заметка изменилась. Проверьте её формулы снова.</string>
+    <string name="format_obsidian_zip">ZIP для Obsidian</string>
+    <string name="export_obsidian_description">Экспортирует заметку для Obsidian и её локальные файлы. Карточки шагов превращаются в сворачиваемые блоки.</string>
+    <string name="command_palette">Палитра команд</string>
+    <string name="command_palette_search">Поиск команд и заметок</string>
+    <string name="command_palette_empty">Подходящие команды и заметки не найдены</string>
+    <string name="note_properties">Свойства</string>
 </resources>

@@ -63,12 +63,14 @@ internal class NoteDestination(private val mime: String, private val preferred: 
 internal fun exportPrimaryActionLabel(format: String, sharing: Boolean): Int = when {
     sharing -> R.string.prepare_share
     format == "md" -> R.string.export_markdown
-    format == "mdzip" -> R.string.export_zip
+    format == "mdzip" || format == "obsidian" -> R.string.export_zip
     else -> R.string.choose_destination_export
 }
 
 @Composable internal fun ExportSettings(raw: String, onChange: (String) -> Unit, sharing: Boolean = false, fonts:List<String> = emptyList(), noteLocation: String = "", export: (String) -> Unit) {
     var format by rememberSaveable { mutableStateOf("pdf") }
+    var forObsidian by rememberSaveable { mutableStateOf(false) }
+    val outputFormat = if (format == "mdzip" && forObsidian) "obsidian" else format
     var options by remember(raw) { mutableStateOf(JSONObject(raw)) }
     fun update(key: String, value: Any) { options = JSONObject(options.toString()).put(key, value); onChange(options.toString()) }
     val directSaveCopy = stringResource(if (noteLocation.isBlank()) R.string.saves_to_downloads else R.string.saves_to_folder)
@@ -90,8 +92,9 @@ internal fun exportPrimaryActionLabel(format: String, sharing: Boolean): Int = w
                     Text(stringResource(R.string.export_pdf_description), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 12.dp))
                     PdfOptions(options, fonts, ::update)
                 } else if (format == "mdzip") {
-                    Text(stringResource(R.string.export_zip_description), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(if (forObsidian) R.string.export_obsidian_description else R.string.export_zip_description), style = MaterialTheme.typography.bodyMedium)
                     if (!sharing) Text(directSaveCopy, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                    SwitchRow(stringResource(R.string.format_obsidian_zip), forObsidian) { forObsidian = it }
                 } else if (format == "md") {
                     Text(stringResource(R.string.export_md_description), style = MaterialTheme.typography.bodyMedium)
                     if (!sharing) Text(directSaveCopy, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
@@ -100,9 +103,9 @@ internal fun exportPrimaryActionLabel(format: String, sharing: Boolean): Int = w
                     Text(stringResource(R.string.export_smd_description), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
                 }
             }
-            Button(onClick = { export(format) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 48.dp)) {
+            Button(onClick = { export(outputFormat) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 48.dp)) {
                 Icon(painterResource(if (sharing) R.drawable.symbol_share else R.drawable.symbol_export), null)
-                Text(stringResource(exportPrimaryActionLabel(format, sharing)), Modifier.padding(start = 8.dp))
+                Text(stringResource(exportPrimaryActionLabel(outputFormat, sharing)), Modifier.padding(start = 8.dp))
             }
         }
     }

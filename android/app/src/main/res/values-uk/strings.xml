@@ -481,4 +481,22 @@
     <string name="link_preview_open">Відкрити нотатку</string>
     <string name="link_preview_open_browser">Відкрити в браузері</string>
     <string name="link_preview_missing">Цієї нотатки немає у відкритій теці.</string>
+    <string name="present_steps">Презентувати</string>
+    <string name="step_label">Крок %1$d</string>
+    <string name="step_counter">%1$d з %2$d</string>
+    <string name="previous_step">Попередній крок</string>
+    <string name="next_step">Наступний крок</string>
+    <string name="steps_title">Картки кроків</string>
+    <string name="note_statistics">Кількість слів і час читання</string>
+    <string name="note_statistics_counts">Слова %1$d\nСимволи %2$d\nЧас читання %3$d хв</string>
+    <string name="repair_review_title">Переглянути виправлення формул</string>
+    <string name="repair_apply_selected">Застосувати вибране</string>
+    <string name="repair_more_available">Є ще виправлення. Після застосування цих виправлень перегляньте формули знову.</string>
+    <string name="repair_note_changed">Нотатка змінилася. Перегляньте її формули знову.</string>
+    <string name="format_obsidian_zip">ZIP для Obsidian</string>
+    <string name="export_obsidian_description">Експортує нотатку для Obsidian та її локальні файли. Картки кроків стають згортними блоками.</string>
+    <string name="command_palette">Палітра команд</string>
+    <string name="command_palette_search">Шукати команди та нотатки</string>
+    <string name="command_palette_empty">Немає відповідних команд чи нотаток</string>
+    <string name="note_properties">Властивості</string>
 </resources>

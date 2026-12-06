@@ -475,4 +475,22 @@
     <string name="link_preview_open">Notiz öffnen</string>
     <string name="link_preview_open_browser">Im Browser öffnen</string>
     <string name="link_preview_missing">Diese Notiz ist nicht im geöffneten Ordner.</string>
+    <string name="present_steps">Präsentieren</string>
+    <string name="step_label">Schritt %1$d</string>
+    <string name="step_counter">%1$d von %2$d</string>
+    <string name="previous_step">Vorheriger Schritt</string>
+    <string name="next_step">Nächster Schritt</string>
+    <string name="steps_title">Schrittkarten</string>
+    <string name="note_statistics">Wortzahl und Lesezeit</string>
+    <string name="note_statistics_counts">Wörter %1$d\nZeichen %2$d\nLesezeit %3$d Min.</string>
+    <string name="repair_review_title">Formelkorrekturen prüfen</string>
+    <string name="repair_apply_selected">Auswahl anwenden</string>
+    <string name="repair_more_available">Weitere Korrekturen sind verfügbar. Prüfe die Formeln nach dem Anwenden erneut.</string>
+    <string name="repair_note_changed">Die Notiz wurde geändert. Prüfe ihre Formeln erneut.</string>
+    <string name="format_obsidian_zip">Obsidian-ZIP</string>
+    <string name="export_obsidian_description">Exportiert eine Obsidian-kompatible Notiz mit ihren lokalen Anhängen. Schrittkarten werden zu einklappbaren Hinweisblöcken.</string>
+    <string name="command_palette">Befehlspalette</string>
+    <string name="command_palette_search">Befehle und Notizen suchen</string>
+    <string name="command_palette_empty">Keine passenden Befehle oder Notizen</string>
+    <string name="note_properties">Eigenschaften</string>
 </resources>

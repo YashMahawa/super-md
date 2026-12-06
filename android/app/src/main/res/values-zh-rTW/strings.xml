@@ -472,4 +472,22 @@
     <string name="link_preview_open">開啟筆記</string>
     <string name="link_preview_open_browser">在瀏覽器中開啟</string>
     <string name="link_preview_missing">開啟的資料夾中沒有這則筆記。</string>
+    <string name="present_steps">簡報</string>
+    <string name="step_label">步驟 %1$d</string>
+    <string name="step_counter">%1$d / %2$d</string>
+    <string name="previous_step">上一步</string>
+    <string name="next_step">下一步</string>
+    <string name="steps_title">步驟卡片</string>
+    <string name="note_statistics">字數與閱讀時間</string>
+    <string name="note_statistics_counts">詞數 %1$d\n字元數 %2$d\n閱讀時間 %3$d 分鐘</string>
+    <string name="repair_review_title">檢查公式修正</string>
+    <string name="repair_apply_selected">套用選取的修正</string>
+    <string name="repair_more_available">還有其他可修正的問題。套用後請再次檢查公式。</string>
+    <string name="repair_note_changed">筆記已變更，請重新檢查公式。</string>
+    <string name="format_obsidian_zip">Obsidian ZIP</string>
+    <string name="export_obsidian_description">匯出可在 Obsidian 使用的筆記和本機附件。步驟卡片會轉為可摺疊的提示區塊。</string>
+    <string name="command_palette">命令面板</string>
+    <string name="command_palette_search">搜尋命令和筆記</string>
+    <string name="command_palette_empty">沒有符合的命令或筆記</string>
+    <string name="note_properties">屬性</string>
 </resources>

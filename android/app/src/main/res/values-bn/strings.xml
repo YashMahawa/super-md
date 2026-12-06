@@ -475,4 +475,22 @@
     <string name="link_preview_open">নোট খুলুন</string>
     <string name="link_preview_open_browser">ব্রাউজারে খুলুন</string>
     <string name="link_preview_missing">এই নোটটি খোলা ফোল্ডারে নেই।</string>
+    <string name="present_steps">উপস্থাপন করুন</string>
+    <string name="step_label">ধাপ %1$d</string>
+    <string name="step_counter">%2$d-এর মধ্যে %1$d</string>
+    <string name="previous_step">আগের ধাপ</string>
+    <string name="next_step">পরের ধাপ</string>
+    <string name="steps_title">ধাপের কার্ড</string>
+    <string name="note_statistics">শব্দসংখ্যা ও পড়ার সময়</string>
+    <string name="note_statistics_counts">শব্দ %1$d\nঅক্ষর %2$d\nপড়ার সময় %3$d মিনিট</string>
+    <string name="repair_review_title">সূত্রের সংশোধন পর্যালোচনা</string>
+    <string name="repair_apply_selected">নির্বাচিত সংশোধন প্রয়োগ করুন</string>
+    <string name="repair_more_available">আরও সংশোধন আছে। এগুলি প্রয়োগ করে আবার পর্যালোচনা করুন।</string>
+    <string name="repair_note_changed">নোটটি বদলেছে। সূত্রগুলি আবার পর্যালোচনা করুন।</string>
+    <string name="format_obsidian_zip">Obsidian ZIP</string>
+    <string name="export_obsidian_description">Obsidian-এ ব্যবহারযোগ্য নোট ও স্থানীয় সংযুক্তি রপ্তানি করুন। ধাপের কার্ডগুলি ভাঁজ করা যায় এমন বক্সে বদলে যায়।</string>
+    <string name="command_palette">কমান্ড প্যালেট</string>
+    <string name="command_palette_search">কমান্ড ও নোট খুঁজুন</string>
+    <string name="command_palette_empty">মিলে যাওয়া কমান্ড বা নোট নেই</string>
+    <string name="note_properties">বৈশিষ্ট্য</string>
 </resources>

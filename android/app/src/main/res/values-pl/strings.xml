@@ -481,4 +481,22 @@
     <string name="link_preview_open">Otwórz notatkę</string>
     <string name="link_preview_open_browser">Otwórz w przeglądarce</string>
     <string name="link_preview_missing">Tej notatki nie ma w otwartym folderze.</string>
+    <string name="present_steps">Prezentuj</string>
+    <string name="step_label">Krok %1$d</string>
+    <string name="step_counter">%1$d z %2$d</string>
+    <string name="previous_step">Poprzedni krok</string>
+    <string name="next_step">Następny krok</string>
+    <string name="steps_title">Karty kroków</string>
+    <string name="note_statistics">Liczba słów i czas czytania</string>
+    <string name="note_statistics_counts">Słowa %1$d\nZnaki %2$d\nCzas czytania %3$d min</string>
+    <string name="repair_review_title">Przejrzyj poprawki wzorów</string>
+    <string name="repair_apply_selected">Zastosuj wybrane</string>
+    <string name="repair_more_available">Są dostępne kolejne poprawki. Po zastosowaniu tych poprawek ponownie przejrzyj wzory.</string>
+    <string name="repair_note_changed">Notatka została zmieniona. Ponownie przejrzyj jej wzory.</string>
+    <string name="format_obsidian_zip">ZIP dla Obsidiana</string>
+    <string name="export_obsidian_description">Eksportuje notatkę zgodną z Obsidianem wraz z lokalnymi plikami. Karty kroków zmieniają się w zwijane bloki.</string>
+    <string name="command_palette">Paleta poleceń</string>
+    <string name="command_palette_search">Szukaj poleceń i notatek</string>
+    <string name="command_palette_empty">Brak pasujących poleceń lub notatek</string>
+    <string name="note_properties">Właściwości</string>
 </resources>

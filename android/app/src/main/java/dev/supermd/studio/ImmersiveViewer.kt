@@ -221,7 +221,7 @@ internal fun ImmersiveViewer(request: ViewerRequest, motion: Boolean, onDismiss:
         } else {
             val fit = ViewerMath.fit(imageSize, box)
             // An animated drawable asks for each next frame; only then does Compose redraw.
-            val frame = if (shown is ViewerContent.Moving) rememberFrameTicks(shown.drawable, always = true) else 0
+            val frame = if (shown is ViewerContent.Moving) rememberFrameTicks(shown.drawable, motion) else 0
             Canvas(
                 Modifier.fillMaxSize().semantics { contentDescription = label }
                     .pointerInputGestures(
@@ -399,13 +399,10 @@ internal fun gifDecodeSize(width: Int, height: Int, maxSide: Int, frameBudget: L
 /**
  * Redraw ticks for an animated drawable: it invalidates itself when its next
  * frame is due, so nothing spins between frames. Same pause rules as Linux:
- * it runs only while composed (a GIF scrolled out of the lazy reader or in a
- * hidden tab is disposed and stops) and while the app is visible (stopped
- * in the background, resumed on return). With system animations off it
- * stays on its first frame unless [always] (the viewer, opened on purpose).
+ * it runs while visible and motion is enabled, and stops on backgrounding or disposal.
  */
 @Composable
-internal fun rememberFrameTicks(drawable: Drawable, always: Boolean = false): Int {
+internal fun rememberFrameTicks(drawable: Drawable, enabled: Boolean = true): Int {
     var ticks by remember(drawable) { mutableIntStateOf(0) }
     val callback = remember(drawable) {
         object : Drawable.Callback {
@@ -419,7 +416,7 @@ internal fun rememberFrameTicks(drawable: Drawable, always: Boolean = false): In
         }
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val animate = always || isSystemMotionEnabled(LocalContext.current)
+    val animate = enabled && isSystemMotionEnabled(LocalContext.current)
     DisposableEffect(drawable, lifecycle, animate) {
         // Drawables hold their callback weakly: this composition keeps it alive.
         drawable.callback = callback

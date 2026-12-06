@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,6 +18,7 @@ import java.nio.ByteBuffer
 internal object NativeRender {
     init { System.loadLibrary("smd_core") }
     @JvmStatic external fun document(markdown: String): String
+    @JvmStatic external fun exportObsidian(markdown: String, name: String, paths: String, output: String): String
     @JvmStatic external fun live(markdown: String): String
     @JvmStatic external fun formulas(snippets: String, pxPerPt: Float, ink: String): ByteArray
     @JvmStatic external fun picture(source: String, mermaid: Boolean, dark: Boolean, width: Float, density: Float): ByteArray
@@ -43,6 +47,8 @@ internal object Pictures {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val worker = Dispatchers.Default.limitedParallelism(2)
 
+    private val typeset = Semaphore(1)
+
     fun cached(key: String): Drawn? = cache.get(key)
 
     fun store(key: String, drawn: Drawn) { cache.put(key, drawn) }
@@ -64,13 +70,30 @@ internal object Pictures {
     /** Typesets the uncached formulas of one block in a single engine run. */
     suspend fun formulas(items: List<Pair<String, Boolean>>, pxPerPt: Float, ink: Int): List<Drawn?> {
         val keys = items.map { (tex, display) -> mathKey(tex, display, pxPerPt, ink) }
-        val missing = items.indices.filter { cache.get(keys[it]) == null }
-        if (missing.isNotEmpty()) withContext(worker) {
-            val snippets = JSONArray(missing.map { JSONObject().put("tex", items[it].first).put("display", items[it].second) })
-            val drawn = unpack(NativeRender.formulas(snippets.toString(), pxPerPt, "#%06x".format(ink and 0xffffff)))
-            missing.forEachIndexed { slot, index -> drawn.getOrNull(slot)?.let { cache.put(keys[index], it) } }
+        val pictures = arrayOfNulls<Drawn>(items.size)
+        val color = "#%06x".format(ink and 0xffffff)
+        for (positions in items.indices.chunked(16)) {
+            withContext(worker) {
+                typeset.withPermit {
+                    val missing = positions.filter { cache.get(keys[it]) == null }.distinctBy { keys[it] }
+                    if (missing.isNotEmpty()) {
+                        fun draw(indices: List<Int>): List<Drawn?> {
+                            val snippets = JSONArray(indices.map { JSONObject().put("tex", items[it].first).put("display", items[it].second) })
+                            return unpack(NativeRender.formulas(snippets.toString(), pxPerPt, color))
+                        }
+                        val batch = draw(missing)
+                        ensureActive()
+                        missing.forEachIndexed { slot, position ->
+                            val picture = batch.getOrNull(slot) ?: if (missing.size > 1) draw(listOf(position)).firstOrNull() else null
+                            ensureActive()
+                            if (picture != null) cache.put(keys[position], picture)
+                        }
+                    }
+                    positions.forEach { pictures[it] = cache.get(keys[it]) }
+                }
+            }
         }
-        return keys.map { cache.get(it) }
+        return pictures.asList()
     }
 
     /** A Mermaid diagram or SVG source, fitted to [width] pixels. */

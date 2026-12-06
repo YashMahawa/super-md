@@ -85,8 +85,7 @@ pub fn live_json(source: &str) -> String {
             LiveStyle::CalloutTop | LiveStyle::CalloutBottom => ("calloutEdge", 0, 0),
             LiveStyle::ListItem(depth, marker) => ("list", depth, marker),
             LiveStyle::Blank => ("blank", 0, 0),
-            // Older Android builds ignore unknown names; this reads as code.
-            LiveStyle::Properties => ("code", 0, 0),
+            LiveStyle::Properties => ("properties", 0, 0),
         };
         json!([start, end, name, a, b])
     }).collect();
@@ -107,11 +106,20 @@ pub fn live_json(source: &str) -> String {
             LiveElement::Image { target, title, display } => json!([start, end, "image", &*target, &*title, display]),
             LiveElement::Diagram { source, mermaid } => json!([start, end, "diagram", &*source, mermaid]),
             LiveElement::Table(_) => json!([start, end, "table"]),
-            // Not drawn by Android's Live editor yet: left as source.
-            LiveElement::Steps(_) => return None,
+            LiveElement::Steps(source) => json!([start, end, "steps", steps_json(&source)]),
         })
     }).collect();
     json!({ "spans": spans, "decorations": decorations, "elements": elements }).to_string()
+}
+
+fn steps_json(source: &str) -> serde_json::Value {
+    use serde_json::{json, Value};
+    let Some(deck) = smd_document::parse_steps(source) else { return Value::Null };
+    let steps: Vec<_> = deck.steps.into_iter().map(|step| json!({
+        "label": step.label,
+        "body": step.body,
+    })).collect();
+    json!({ "title": deck.title, "intro": deck.intro, "steps": steps })
 }
 
 /// UTF-16 offset (Java) → character offset, clamped.
@@ -220,6 +228,15 @@ pub fn edit_json(request: &str) -> String {
         }
         "assetName" => json!(edit::asset_file_name(&text("stem"), &text("stamp"), &text("extension"))),
         "repairPaste" => json!(smd_document::repair::repair_pasted(&text("text"), &text("before"))),
+        "steps" => steps_json(&text("text")),
+        "diagramSvg" => {
+            let kind = text("kind");
+            if matches!(kind.as_str(), "svg" | "smd-tree" | "smd-diagram") {
+                json!(crate::diagram::render_vector_block(&kind, &text("text")).ok())
+            } else {
+                Value::Null
+            }
+        }
         _ => Value::Null,
     };
     result.to_string()
@@ -347,6 +364,32 @@ mod tests {
         assert_eq!(bold[0], 5);
         let formula = &json["elements"][0];
         assert_eq!((formula[0].as_u64(), formula[1].as_u64()), (Some(9), Some(12)));
+    }
+
+    #[test]
+    fn live_properties_keep_the_yaml_source_range() {
+        let source = "---\ntitle: Revision\ntags: [math]\n---\n\n# Body";
+        let json: serde_json::Value = serde_json::from_str(&live_json(source)).unwrap();
+        let properties = json["spans"].as_array().unwrap().iter().find(|span| span[2] == "properties").unwrap();
+        let start = properties[0].as_u64().unwrap() as usize;
+        let end = properties[1].as_u64().unwrap() as usize;
+        assert_eq!(&source[start..end], "---\ntitle: Revision\ntags: [math]\n---");
+    }
+
+    #[test]
+    fn step_decks_reach_android_read_and_live_with_shared_markdown() {
+        let body = "# Deck\n\nIntro\n\n## First\n$z$ ![a](assets/a.gif)\n\n## Last\n```mermaid\ngraph TD\n```";
+        let source = format!("😀\n\n\x60\x60\x60\x60smd-steps\n{body}\n\x60\x60\x60\x60\n");
+        let live: serde_json::Value = serde_json::from_str(&live_json(&source)).unwrap();
+        let deck = live["elements"].as_array().unwrap().iter().find(|item| item[2] == "steps").unwrap();
+        assert_eq!(deck[0], 4);
+        assert_eq!(deck[3], steps_json(body));
+        assert_eq!(deck[3]["steps"][0]["body"], "$z$ ![a](assets/a.gif)");
+        let legacy = r#"{"title":"Old","steps":[{"label":"A","image":"assets/a.png"},{"label":"B","description":"$x$"}]}"#;
+        let edit: serde_json::Value = serde_json::from_str(&edit_json(&serde_json::json!({"op":"steps", "text":legacy}).to_string())).unwrap();
+        assert_eq!(edit["steps"][0]["body"], "![A](<assets/a.png>)");
+        assert_eq!(edit["steps"][1]["body"], "$x$");
+        assert!(steps_json("missing step headings").is_null());
     }
 
     #[test]

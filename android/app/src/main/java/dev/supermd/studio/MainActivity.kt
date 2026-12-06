@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
+import org.json.JSONArray
 import org.json.JSONObject
 
 
@@ -108,6 +109,7 @@ internal fun isSystemMotionEnabled(context: android.content.Context): Boolean =
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
+    var openCommandPalette: (() -> Unit)? = null
     var openReaderFind: ((Boolean) -> Unit)? = null
     var stepReaderFind: ((Int) -> Unit)? = null
     var formatDocument: ((String) -> Unit)? = null
@@ -263,6 +265,10 @@ class MainActivity : ComponentActivity() {
             }
             val primaryMod = event.isCtrlPressed || event.isMetaPressed
             if (primaryMod && !event.isAltPressed) {
+                if (event.keyCode == android.view.KeyEvent.KEYCODE_P && !event.isShiftPressed) {
+                    openCommandPalette?.invoke()
+                    return true
+                }
                 if (event.keyCode == android.view.KeyEvent.KEYCODE_F) {
                     if (event.isShiftPressed) model.openFolderSearch() else openReaderFind?.invoke(false)
                     return true
@@ -504,12 +510,18 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var exporting by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var commandPalette by remember { mutableStateOf(false) }
+    DisposableEffect(activity) {
+        activity.openCommandPalette = { menu = false; commandPalette = true }
+        onDispose { activity.openCommandPalette = null }
+    }
     var renaming by rememberSaveable {mutableStateOf(false)}
     var pendingRenameKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingRenameInput by rememberSaveable { mutableStateOf<String?>(null) }
     var contentsShown by remember {mutableStateOf(false)}
     // The immersive picture/diagram viewer, over everything else.
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
+    var stepPresentation by remember { mutableStateOf<StepPresentation?>(null) }
     var readingChromeVisible by remember {mutableStateOf(true)}
     LaunchedEffect(state.active.id, state.mode, settings) { if (!state.fullscreen) readingChromeVisible = true }
     LaunchedEffect(state.fullscreen) { if (state.fullscreen) readingChromeVisible = false }
@@ -527,6 +539,12 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     val nativeEditor = nativeSource || nativeLive
     val nativeSurface = nativeRead || nativeEditor
     var sourceEditor by remember { mutableStateOf<NativeSourceEditor?>(null) }
+    val readingOffsets = rememberSaveable { android.os.Bundle() }
+    val initialReadingOffset = if (state.restorePosition) readingOffsets.getInt(state.active.id) else 0
+    LaunchedEffect(state.tabs) {
+        val openIds = state.tabs.mapTo(HashSet()) { it.id }
+        readingOffsets.keySet().toList().filter { it !in openIds }.forEach(readingOffsets::remove)
+    }
     // Undo history per open note, shared by Live and Source.
     val histories = remember { HashMap<String, EditHistory>() }
     LaunchedEffect(state.tabs) { histories.keys.retainAll(state.tabs.mapTo(HashSet()) { it.id }) }
@@ -839,6 +857,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var createFolderRequest by remember { mutableStateOf<CreateFolderRequest?>(null) }
     var renameFolderTarget by remember { mutableStateOf<FileEntry?>(null) }
     val recent by model.recent.collectAsStateWithLifecycle()
+    val folderTree by model.folderTree.collectAsStateWithLifecycle()
     val folderSearch by model.folderSearch.collectAsStateWithLifecycle()
     val seededFind by model.seededFind.collectAsStateWithLifecycle()
     val accessRequest by model.documentAccessRequests.collectAsStateWithLifecycle()
@@ -849,17 +868,15 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if (uri != null && request != null) model.restoreDocumentAccess(request, uri) else model.dismissDocumentAccess()
     }
     var imageNote by remember { mutableStateOf("") }
+    var statistics by remember { mutableStateOf<NoteStatistics?>(null) }
+    var repairReview by remember { mutableStateOf<Pair<Note, JSONObject>?>(null) }
     // Formula repairs come from the shared Rust core, applied as one undoable edit.
     val fixLatex: (Note) -> Unit = { note ->
         scope.launch {
             try {
                 val review = activity.nativeAgent(JSONObject().put("action", "latex_review"), note.content)
-                val count = minOf(review.getInt("total"), 40)
-                if (count == 0) { model.notify(activity.getString(R.string.no_formula_problems)); return@launch }
-                val fixed = activity.nativeAgent(JSONObject().put("action", "latex_apply").put("repairIndices", org.json.JSONArray(List(count) { it })), note.content)
-                if (model.state.value.tabs.firstOrNull { it.id == note.id }?.content != note.content) return@launch
-                edit(note.id, fixed.getString("patchedContent"))
-                model.notify(activity.resources.getQuantityString(R.plurals.fixed_formulas, count, count))
+                if (review.getInt("total") == 0) model.notify(activity.getString(R.string.no_formula_problems))
+                else repairReview = note to review
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -957,10 +974,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if (uri != null) model.grantWorkspaceFolderForLink(uri)
         else model.dismissWorkspaceFolderPrompt()
     }
+    val pdfPrimary = MaterialTheme.colorScheme.primary.toArgb()
     fun renderNativePdf(note: Note, options: String) {
         scope.launch {
             try {
-                model.export(note.content, options, model.nativeExportAssets(note, pdf = true))
+                model.export(note.content, themedPdfOptions(options, pdfPrimary), model.nativeExportAssets(note, pdf = true))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -978,7 +996,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     val portable = rememberLauncherForActivityResult(NoteDestination("application/vnd.supermd.smd", model::noteLocation)) { uri ->
         if (uri != null) { model.setPortableDestination(uri); model.busy(true); model.exportPortable() }
     }
-    BindAgentExportHandler(activity = activity, model = model, activeNoteName = state.active.name, pdfOptionsJson = state.pdf)
+    BindAgentExportHandler(activity = activity, model = model, activeNoteName = state.active.name, pdfOptionsJson = themedPdfOptions(state.pdf, pdfPrimary))
     DisposableEffect(activity, open, save, model) {
         activity.setAgentUiHandler { request, reply ->
             if (request.optString("action") != "document_action") false
@@ -1005,8 +1023,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     val saveAction: () -> Unit = { model.saveManual() }
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); model.dismissMessage() } }
     val immersive = (state.fullscreen || !readingChromeVisible || state.readerOverlay) && !settings
-    LaunchedEffect(immersive, dark, viewer == null) {
-        if (viewer != null) return@LaunchedEffect
+    LaunchedEffect(immersive, dark, viewer == null, stepPresentation == null) {
+        if (viewer != null || stepPresentation != null) return@LaunchedEffect
         WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark; systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; if (immersive) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars()) }
     }
     BackHandler(contentsShown || state.fullscreen || drawer.isOpen || state.readerOverlay) {
@@ -1100,7 +1118,6 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         // Closed-drawer drag recognition steals diagonal scrolls and pinch
         // gestures from the editors. Opening is deliberate (menu button); dragging
         // still dismisses an already-open drawer.
-        val folderTree by model.folderTree.collectAsStateWithLifecycle()
         val expandedFolders by model.expandedFolders.collectAsStateWithLifecycle()
         LaunchedEffect(state.folder) { model.syncExpandedFolders(state.folder) }
         // Opening the drawer refreshes a stale folder walk (empty folders hide).
@@ -1169,6 +1186,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 }
                             },
                             onFolderSearch = { model.openFolderSearch() },
+                            onCommandPalette = { commandPalette = true },
                             onFind = { activity.openReaderFind?.invoke(false) },
                             onSave = saveAction,
                             onExport = { sharing = false; exporting = true },
@@ -1181,6 +1199,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onShare = { sharing = true; exporting = true },
                             onInsertMedia = { imageNote = state.active.id; imagePicker.launch(arrayOf("image/*")) },
                             onFixLatex = { fixLatex(state.active) },
+                            onNoteStatistics = {
+                                val content = state.active.content
+                                scope.launch { statistics = withContext(Dispatchers.Default) { noteStatistics(content) } }
+                            },
                             onRename = { renaming = true },
                             onSettings = { settingsSection = null; settings = true },
                         )
@@ -1238,11 +1260,19 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         val liveSize = with(density) { (maxOf(16f, state.size) * state.zoom / 100f).sp.toPx() }
                         val look = LiveLook(palette.onSurface.toArgb(), palette.onSurfaceVariant.toArgb(), palette.primary.toArgb(),
                             palette.surfaceContainerHigh.toArgb(), palette.primaryContainer.copy(alpha = .45f).toArgb(), dark)
+                        val openSteps = rememberUpdatedState<(StepDeck) -> Unit> { deck ->
+                            stepPresentation = StepPresentation(deck, 0, ReadContext(
+                                maxOf(16f, state.size) * state.zoom / 100f, state.lineHeight, dark, palette.onSurface, palette.primary,
+                                { followLink.value(it) }, { asset -> runCatching { model.resolveReaderAsset(id, asset).second }.getOrNull() },
+                                { code -> PythonCellRunner.run(activity.application, scope, code) }, { viewer = it }, { peekLink.value(it) },
+                                motion = motion,
+                            ))
+                        }
                         AndroidView(
                             factory = { context ->
                                 NativeLiveEditor(context, { edit(id, it) }, { source ->
                                     runCatching { model.resolveReaderAsset(id, source).second }.getOrNull()
-                                }).apply {
+                                }, assetScope = id).apply {
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
                                     setOnDragListener(ExternalDropDragController { handleExternalDrop.value(it) })
                                     setOnFocusChangeListener { view, focused -> model.editorFocus(focused); if (!focused) hideKeyboard(view) }
@@ -1250,6 +1280,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     onTrigger = { kind, at -> editorTrigger.value(kind, at) }
                                     onPeekLink = { peekLink.value(it) }
                                     onOpenPicture = { openViewer.value(it) }
+                                    onOpenSteps = { openSteps.value(it) }
+                                    this.initialReadingOffset = if (state.restorePosition) readingOffsets.getInt(id).coerceAtMost(state.active.content.length) else null
+                                    onReadingOffsetChanged = { offset -> readingOffsets.putInt(id, offset) }
                                     sourceEditor = this
                                 }
                             },
@@ -1282,6 +1315,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                     onPasteImage = { uri, _ -> pasteImage.value(uri) }
                                     onTrigger = { kind, at -> editorTrigger.value(kind, at) }
                                     onPeekLink = { peekLink.value(it) }
+                                    this.initialReadingOffset = if (state.restorePosition) readingOffsets.getInt(id).coerceAtMost(state.active.content.length) else null
+                                    onReadingOffsetChanged = { offset -> readingOffsets.putInt(id, offset) }
                                     sourceEditor = this
                                 }
                             },
@@ -1325,6 +1360,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             openViewer = { viewer = it },
                             onLink = { followLink.value(it) },
                             peekLink = { peekLink.value(it) },
+                            presentSteps = { stepPresentation = it },
+                            motion = motion,
+                            initialReadingOffset = initialReadingOffset,
+                            onReadingOffsetChanged = { offset -> readingOffsets.putInt(state.active.id, offset) },
                         )
                     } else EmptyWorkspace(chromeHeight = (chromeHeight / density.density).dp, motion = motion,
                         onNew = { placeholder?.let { revealedBlank = it.id } ?: model.newNote() }, onOpen = { open.launch(noteOpenMimeTypes()) },
@@ -1417,6 +1456,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if ((tabIds - now).isNotEmpty()) Pictures.evictAll()
         tabIds = now
     }
+    stepPresentation?.let { request -> StepPresenter(request, motion) { stepPresentation = null } }
     // The viewer fades in over the note; its last picture stays while it fades out.
     var shownViewer by remember { mutableStateOf<ViewerRequest?>(null) }
     if (viewer != null) shownViewer = viewer
@@ -1525,9 +1565,74 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             },
         )
     }
+    if (commandPalette) {
+        val entries = buildList {
+            fun command(id: String, label: Int, run: () -> Unit) {
+                add(PaletteEntry(id, activity.getString(label), run = run))
+            }
+            command("new", R.string.new_tab) { model.newNote() }
+            command("open", R.string.open_note) { open.launch(noteOpenMimeTypes()) }
+            command("search", R.string.search_across_notes) { model.openFolderSearch() }
+            if (nativeSurface) {
+                command("find", R.string.find_in_note) { activity.openReaderFind?.invoke(false) }
+                command("save", R.string.save_note, saveAction)
+                command("export", R.string.export) { sharing = false; exporting = true }
+                command("repair", R.string.fix_latex) { fixLatex(state.active) }
+                command("contents", R.string.show_contents) { contentsShown = true }
+            }
+            command("settings", R.string.settings) { settingsSection = null; settings = true }
+            state.tabs.forEach { note -> add(PaletteEntry("tab:${note.id}", note.name) { model.select(note.id) }) }
+            val openUris = state.tabs.mapNotNullTo(HashSet()) { it.uri }
+            val recentNotes = recent.distinctBy { it.uri }.take(30)
+            recentNotes.forEach { note ->
+                if (openUris.add(note.uri)) {
+                    add(PaletteEntry("note:${note.uri}", note.name, note.relative) {
+                        activity.requestOpen(android.net.Uri.parse(note.uri), note.relative)
+                    })
+                }
+            }
+            folderTree?.notes.orEmpty().forEach { note ->
+                if (!note.directory && openUris.add(note.uri)) {
+                    add(PaletteEntry("note:${note.uri}", note.name, note.relative) {
+                        activity.requestOpen(android.net.Uri.parse(note.uri), note.relative)
+                    })
+                }
+            }
+        }
+        CommandPalette(entries) { commandPalette = false }
+    }
+    statistics?.let { counts ->
+        AlertDialog(onDismissRequest = { statistics = null }, title = { Text(stringResource(R.string.note_statistics)) },
+            text = { Text(stringResource(R.string.note_statistics_counts, counts.words, counts.characters, counts.minutes)) },
+            confirmButton = { TextButton(onClick = { statistics = null }) { Text(stringResource(R.string.close)) } })
+    }
+    repairReview?.let { (note, review) ->
+        FormulaRepairReview(review, onDismiss = { repairReview = null }) { indices ->
+            repairReview = null
+            scope.launch {
+                try {
+                    val request = JSONObject().put("action", "latex_apply").put("repairIndices", JSONArray(indices))
+                    val fixed = activity.nativeAgent(request, note.content)
+                    if (model.state.value.tabs.firstOrNull { it.id == note.id }?.content != note.content) {
+                        model.notify(activity.getString(R.string.repair_note_changed))
+                        return@launch
+                    }
+                    edit(note.id, fixed.getString("patchedContent"))
+                    val count = indices.size
+                    model.notify(activity.resources.getQuantityString(R.plurals.fixed_formulas, count, count))
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    model.fail(activity.getString(R.string.could_not_fix_formulas, error.message.orEmpty()))
+                }
+            }
+        }
+    }
     if (exporting) ModalBottomSheet(onDismissRequest = { exporting = false }, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))) { ExportSettings(state.pdf, model::pdf, sharing = sharing, fonts = state.customFonts, noteLocation = noteLocation) { format ->
         exporting = false
-        if (format in listOf("md", "mdzip")) {
+        if (format == "obsidian") {
+            model.exportObsidian(state.active, sharing)
+        } else if (format in listOf("md", "mdzip")) {
             val archive = format == "mdzip"
             if (model.prepareMarkdownExport(sharing, archive)) model.exportMarkdown(state.active, archive)
         } else if (sharing) {
@@ -1943,9 +2048,11 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     onShare: () -> Unit,
     onInsertMedia: () -> Unit,
     onFixLatex: () -> Unit,
+    onNoteStatistics: () -> Unit = {},
     onRename: () -> Unit,
     onSettings: () -> Unit,
     onFolderSearch: () -> Unit = {},
+    onCommandPalette: () -> Unit = {},
     onRestoreAccess: (() -> Unit)? = null,
     exportReady: Boolean = readerReady,
     rendererActions: Boolean = true,
@@ -1986,6 +2093,9 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
             Box {
                 IconButton(onClick = { onMenuExpandedChange(true) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_actions)) }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { onMenuExpandedChange(false) }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.command_palette)) },
+                        onClick = { onMenuExpandedChange(false); onCommandPalette() },
+                        leadingIcon = { Icon(painterResource(R.drawable.symbol_search), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.reopen_closed_tab)) }, enabled = canReopenClosedTab, onClick = { onMenuExpandedChange(false); onReopenClosedTab() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_undo), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.save_as)) }, enabled = !busy, onClick = { onMenuExpandedChange(false); onSaveAs() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_save), null) })
                     HorizontalDivider()
@@ -1995,6 +2105,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                         DropdownMenuItem(text = { Text(stringResource(R.string.insert_image_or_link)) }, onClick = { onMenuExpandedChange(false); onInsertMedia() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_image), null) })
                         DropdownMenuItem(text = { Text(stringResource(R.string.fix_latex)) }, onClick = { onMenuExpandedChange(false); onFixLatex() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_bug), null) })
                     }
+                    DropdownMenuItem(text = { Text(stringResource(R.string.note_statistics)) }, enabled = readerReady,
+                        onClick = { onMenuExpandedChange(false); onNoteStatistics() })
                     DropdownMenuItem(text = { Text(stringResource(R.string.rename_note)) }, onClick = { onMenuExpandedChange(false); onRename() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_rename), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.settings)) }, onClick = { onMenuExpandedChange(false); onSettings() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_settings), null) })
                 }

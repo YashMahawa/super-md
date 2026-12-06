@@ -472,4 +472,22 @@
     <string name="link_preview_open">打开笔记</string>
     <string name="link_preview_open_browser">在浏览器中打开</string>
     <string name="link_preview_missing">打开的文件夹中没有这条笔记。</string>
+    <string name="present_steps">演示</string>
+    <string name="step_label">第 %1$d 步</string>
+    <string name="step_counter">%1$d / %2$d</string>
+    <string name="previous_step">上一步</string>
+    <string name="next_step">下一步</string>
+    <string name="steps_title">步骤卡片</string>
+    <string name="note_statistics">字数和阅读时间</string>
+    <string name="note_statistics_counts">词数 %1$d\n字符数 %2$d\n阅读时间 %3$d 分钟</string>
+    <string name="repair_review_title">核对公式修复</string>
+    <string name="repair_apply_selected">应用选中的修复</string>
+    <string name="repair_more_available">还有其他可修复的问题。应用这些修复后请再次核对。</string>
+    <string name="repair_note_changed">笔记已更改，请重新核对公式。</string>
+    <string name="format_obsidian_zip">Obsidian ZIP</string>
+    <string name="export_obsidian_description">导出可在 Obsidian 中使用的笔记及本地附件。步骤卡片将转为可折叠提示块。</string>
+    <string name="command_palette">命令面板</string>
+    <string name="command_palette_search">搜索命令和笔记</string>
+    <string name="command_palette_empty">没有匹配的命令或笔记</string>
+    <string name="note_properties">属性</string>
 </resources>

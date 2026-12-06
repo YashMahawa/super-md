@@ -478,4 +478,22 @@
     <string name="link_preview_open">Ouvrir la note</string>
     <string name="link_preview_open_browser">Ouvrir dans le navigateur</string>
     <string name="link_preview_missing">Cette note n’est pas dans le dossier ouvert.</string>
+    <string name="present_steps">Présenter</string>
+    <string name="step_label">Étape %1$d</string>
+    <string name="step_counter">%1$d sur %2$d</string>
+    <string name="previous_step">Étape précédente</string>
+    <string name="next_step">Étape suivante</string>
+    <string name="steps_title">Cartes d’étapes</string>
+    <string name="note_statistics">Nombre de mots et temps de lecture</string>
+    <string name="note_statistics_counts">Mots %1$d\nCaractères %2$d\nTemps de lecture %3$d min</string>
+    <string name="repair_review_title">Vérifier les corrections de formules</string>
+    <string name="repair_apply_selected">Appliquer la sélection</string>
+    <string name="repair_more_available">D’autres corrections sont disponibles. Vérifiez à nouveau les formules après avoir appliqué celles-ci.</string>
+    <string name="repair_note_changed">La note a changé. Vérifiez à nouveau ses formules.</string>
+    <string name="format_obsidian_zip">ZIP pour Obsidian</string>
+    <string name="export_obsidian_description">Exporte une note compatible avec Obsidian et ses fichiers locaux. Les cartes deviennent des encadrés repliables.</string>
+    <string name="command_palette">Palette de commandes</string>
+    <string name="command_palette_search">Rechercher des commandes et des notes</string>
+    <string name="command_palette_empty">Aucune commande ou note correspondante</string>
+    <string name="note_properties">Propriétés</string>
 </resources>

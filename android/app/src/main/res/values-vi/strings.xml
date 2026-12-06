@@ -472,4 +472,22 @@
     <string name="link_preview_open">Mở ghi chú</string>
     <string name="link_preview_open_browser">Mở trong trình duyệt</string>
     <string name="link_preview_missing">Ghi chú này không có trong thư mục đang mở.</string>
+    <string name="present_steps">Trình chiếu</string>
+    <string name="step_label">Bước %1$d</string>
+    <string name="step_counter">%1$d trên %2$d</string>
+    <string name="previous_step">Bước trước</string>
+    <string name="next_step">Bước tiếp theo</string>
+    <string name="steps_title">Thẻ từng bước</string>
+    <string name="note_statistics">Số từ và thời gian đọc</string>
+    <string name="note_statistics_counts">Số từ %1$d\nKý tự %2$d\nThời gian đọc %3$d phút</string>
+    <string name="repair_review_title">Xem lại các sửa đổi công thức</string>
+    <string name="repair_apply_selected">Áp dụng mục đã chọn</string>
+    <string name="repair_more_available">Còn các sửa đổi khác. Hãy xem lại công thức sau khi áp dụng các sửa đổi này.</string>
+    <string name="repair_note_changed">Ghi chú đã thay đổi. Hãy xem lại các công thức.</string>
+    <string name="format_obsidian_zip">ZIP cho Obsidian</string>
+    <string name="export_obsidian_description">Xuất ghi chú tương thích với Obsidian cùng các tệp cục bộ. Các thẻ bước trở thành khối có thể thu gọn.</string>
+    <string name="command_palette">Bảng lệnh</string>
+    <string name="command_palette_search">Tìm lệnh và ghi chú</string>
+    <string name="command_palette_empty">Không tìm thấy lệnh hay ghi chú phù hợp</string>
+    <string name="note_properties">Thuộc tính</string>
 </resources>

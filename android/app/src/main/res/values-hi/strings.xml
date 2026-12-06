@@ -475,4 +475,22 @@
     <string name="link_preview_open">नोट खोलें</string>
     <string name="link_preview_open_browser">ब्राउज़र में खोलें</string>
     <string name="link_preview_missing">यह नोट खुले फ़ोल्डर में नहीं है।</string>
+    <string name="present_steps">प्रस्तुत करें</string>
+    <string name="step_label">चरण %1$d</string>
+    <string name="step_counter">%2$d में से %1$d</string>
+    <string name="previous_step">पिछला चरण</string>
+    <string name="next_step">अगला चरण</string>
+    <string name="steps_title">चरण कार्ड</string>
+    <string name="note_statistics">शब्द संख्या और पढ़ने का समय</string>
+    <string name="note_statistics_counts">शब्द %1$d\nवर्ण %2$d\nपढ़ने का समय %3$d मिनट</string>
+    <string name="repair_review_title">सूत्र सुधारों की समीक्षा करें</string>
+    <string name="repair_apply_selected">चुने गए सुधार लागू करें</string>
+    <string name="repair_more_available">और सुधार उपलब्ध हैं। इन्हें लागू करने के बाद फिर से समीक्षा करें।</string>
+    <string name="repair_note_changed">नोट बदल गया है। उसके सूत्रों की दोबारा समीक्षा करें।</string>
+    <string name="format_obsidian_zip">Obsidian ZIP</string>
+    <string name="export_obsidian_description">Obsidian के अनुकूल नोट और उसकी स्थानीय फ़ाइलें निर्यात करें। चरण कार्ड समेटे जा सकने वाले बॉक्स बन जाते हैं।</string>
+    <string name="command_palette">कमांड पैलेट</string>
+    <string name="command_palette_search">कमांड और नोट खोजें</string>
+    <string name="command_palette_empty">कोई मेल खाता कमांड या नोट नहीं</string>
+    <string name="note_properties">गुण</string>
 </resources>

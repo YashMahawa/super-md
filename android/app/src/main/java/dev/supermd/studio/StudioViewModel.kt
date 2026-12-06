@@ -9,6 +9,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -2295,7 +2296,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 NativeExportFormat.PDF -> {
                     val provided = JSONObject(rawPdfOptions)
                     val safe = JSONObject()
-                    listOf("pageSize", "margin", "fontSize", "lineHeight", "paragraphSpacing", "fontFamily", "pageNumbers", "themed")
+                    listOf("pageSize", "margin", "fontSize", "lineHeight", "paragraphSpacing", "fontFamily", "pageNumbers", "themed", "themeAccent")
                         .forEach { key -> if (provided.has(key)) safe.put(key, provided.get(key)) }
                     export(content, safe.toString(), assets, destination = Uri.fromFile(staged))
                 }
@@ -2394,6 +2395,59 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             fail(t(R.string.could_not_export_markdown, error.message.orEmpty()))
         }
     }
+    fun exportObsidian(note: Note, sharing: Boolean) {
+        if (!prepareMarkdownExport(sharing, archive = true)) return
+        val shared = shareFile
+        val location = noteLocation()
+        viewModelScope.launch {
+            try {
+                val filename = ExportFilename.suggestedName(note.name, NativeExportFormat.MARKDOWN).removeSuffix(".md") + ".zip"
+                val app = getApplication<Application>()
+                val output = withContext(Dispatchers.IO) {
+                    val stage = File(app.cacheDir, "obsidian-export/${UUID.randomUUID()}")
+                    check(stage.mkdirs())
+                    try {
+                        val references = JSONArray(markdownImageSourcesJson(note.content))
+                        val entries = JSONObject()
+                        var total = 0L
+                        for (index in 0 until references.length()) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            val source = references.getString(index)
+                            if (entries.has(source) || !isEmbeddableImageSource(source)) continue
+                            val asset = runCatching { resolveReaderAsset(note.id, source).second }.getOrNull() ?: continue
+                            val bytes = asset.open().use { readLimited(it, MAX_READER_ASSET_BYTES.toInt()) }
+                            media.requirePortableImage(asset.mime, bytes)
+                            if (asset.mime == "image/svg+xml") requireSafeSvg(bytes)
+                            total += bytes.size
+                            require(total <= 100L * 1024 * 1024) { "Obsidian export assets exceed 100 MiB" }
+                            val file = File(stage, index.toString()).apply { writeBytes(bytes) }
+                            entries.put(source, JSONArray().put(asset.mime).put(file.absolutePath))
+                        }
+                        val zip = File(stage, "vault.zip")
+                        val error = NativeRender.exportObsidian(note.content, filename.removeSuffix(".zip"), entries.toString(), zip.absolutePath)
+                        check(error.isEmpty()) { error }
+                        if (shared != null) {
+                            zip.copyTo(shared, overwrite = false)
+                            Uri.fromFile(shared) to shared.name
+                        } else media.writeAgentDocument(filename, "application/zip", location) { _, out ->
+                            zip.inputStream().use { it.copyTo(out) }
+                        }
+                    } finally {
+                        stage.deleteRecursively()
+                    }
+                }
+                if (shared != null) finishShare(output.first)
+                else mutable.value = mutable.value.copy(busy = false, message = t(
+                    if (location.isBlank()) R.string.exported_to_downloads else R.string.exported_to_folder, output.second))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (shareFile == shared) shareFile = null
+                fail(t(R.string.could_not_export_markdown, error.message.orEmpty()))
+            }
+        }
+    }
+
     fun cancelSaveAs() {
         clearPendingPortableWriteState()
     }

@@ -472,4 +472,22 @@
     <string name="link_preview_open">Buka catatan</string>
     <string name="link_preview_open_browser">Buka di browser</string>
     <string name="link_preview_missing">Catatan ini tidak ada di folder yang terbuka.</string>
+    <string name="present_steps">Presentasikan</string>
+    <string name="step_label">Langkah %1$d</string>
+    <string name="step_counter">%1$d dari %2$d</string>
+    <string name="previous_step">Langkah sebelumnya</string>
+    <string name="next_step">Langkah berikutnya</string>
+    <string name="steps_title">Kartu langkah</string>
+    <string name="note_statistics">Jumlah kata dan waktu baca</string>
+    <string name="note_statistics_counts">Kata %1$d\nKarakter %2$d\nWaktu baca %3$d menit</string>
+    <string name="repair_review_title">Tinjau perbaikan rumus</string>
+    <string name="repair_apply_selected">Terapkan pilihan</string>
+    <string name="repair_more_available">Masih ada perbaikan lain. Tinjau kembali setelah menerapkan perbaikan ini.</string>
+    <string name="repair_note_changed">Catatan berubah. Tinjau kembali rumusnya.</string>
+    <string name="format_obsidian_zip">ZIP untuk Obsidian</string>
+    <string name="export_obsidian_description">Ekspor catatan yang kompatibel dengan Obsidian beserta berkas lokalnya. Kartu langkah menjadi kotak yang dapat dilipat.</string>
+    <string name="command_palette">Palet perintah</string>
+    <string name="command_palette_search">Cari perintah dan catatan</string>
+    <string name="command_palette_empty">Tidak ada perintah atau catatan yang cocok</string>
+    <string name="note_properties">Properti</string>
 </resources>

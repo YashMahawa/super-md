@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -87,6 +88,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextDirection
@@ -135,17 +138,19 @@ internal fun readItems(blocks: List<NativeReadBlock>): List<ReadItem> {
     var index = 0
     while (index < blocks.size) {
         val block = blocks[index]
-        val run = when {
-            block.kind == "tableRow" -> blocks.drop(index).takeWhile { it.kind == "tableRow" }
-            block.quoteDepth > 0 -> blocks.drop(index).takeWhile { it.quoteDepth > 0 }
-            else -> listOf(block)
-        }
+        var end = index + 1
         items += when {
-            block.kind == "tableRow" -> ReadItem.Table(run)
-            block.quoteDepth > 0 -> ReadItem.Quote(run, block.callout)
+            block.kind == "tableRow" -> {
+                while (end < blocks.size && blocks[end].kind == "tableRow") end++
+                ReadItem.Table(blocks.subList(index, end))
+            }
+            block.quoteDepth > 0 -> {
+                while (end < blocks.size && blocks[end].quoteDepth > 0) end++
+                ReadItem.Quote(blocks.subList(index, end), block.callout)
+            }
             else -> ReadItem.Single(block)
         }
-        index += run.size
+        index = end
     }
     return items
 }
@@ -185,6 +190,8 @@ internal class ReadContext(
     val runPython: (suspend (String) -> JSONObject)?,
     val openViewer: ((ViewerRequest) -> Unit)? = null,
     val peekLink: ((String) -> Unit)? = null,
+    val presentSteps: ((StepPresentation) -> Unit)? = null,
+    val motion: Boolean = true,
 )
 
 @Composable
@@ -207,6 +214,10 @@ internal fun NativeDocumentRead(
     span: FloatArray? = null,
     openViewer: ((ViewerRequest) -> Unit)? = null,
     peekLink: ((String) -> Unit)? = null,
+    presentSteps: ((StepPresentation) -> Unit)? = null,
+    motion: Boolean = true,
+    initialReadingOffset: Int = 0,
+    onReadingOffsetChanged: (Int) -> Unit = {},
 ) {
     val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
         value = withContext(Dispatchers.Default) {
@@ -228,7 +239,16 @@ internal fun NativeDocumentRead(
         }
         return
     }
-    val list = rememberLazyListState()
+    val initialIndex = remember(note.id, items) {
+        items.indexOfLast { readItemOffset(it) in 0..initialReadingOffset }.coerceAtLeast(0)
+    }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val trackReadingOffset by rememberUpdatedState(onReadingOffsetChanged)
+    LaunchedEffect(list, items) {
+        snapshotFlow { list.firstVisibleItemIndex }.collect { index ->
+            items.getOrNull(index)?.let(::readItemOffset)?.takeIf { it >= 0 }?.let(trackReadingOffset)
+        }
+    }
     // The visible rows as fractions of the note, for agents asking what is on screen.
     if (span != null) LaunchedEffect(list, items) {
         snapshotFlow { list.firstVisibleItemIndex to (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) }.collect { (first, last) ->
@@ -261,8 +281,8 @@ internal fun NativeDocumentRead(
     }
     val palette = MaterialTheme.colorScheme
     val openLink by rememberUpdatedState(onLink)
-    val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython) {
-        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink)
+    val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython, openAsset, openViewer, peekLink, presentSteps, motion) {
+        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink, presentSteps, motion)
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer {
@@ -271,7 +291,7 @@ internal fun NativeDocumentRead(
             modifier = Modifier.fillMaxSize().background(palette.surface),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeHeight + 18.dp, bottom = 64.dp),
         ) {
-            items(items.size, contentType = { items[it]::class }) { index ->
+            items(items.size, key = { "${readItemOffset(items[it])}:$it" }, contentType = { items[it]::class }) { index ->
                 when (val item = items[index]) {
                     is ReadItem.Single -> ReadBlock(item.block, context)
                     is ReadItem.Table -> ReadTable(item.rows, context)
@@ -306,6 +326,12 @@ internal fun ReadExcerpt(markdown: String, modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+internal fun readItemOffset(item: ReadItem): Int = when (item) {
+    is ReadItem.Single -> item.block.source
+    is ReadItem.Table -> item.rows.first().source
+    is ReadItem.Quote -> item.blocks.first().source
 }
 
 private fun itemText(item: ReadItem): String = when (item) {
@@ -366,9 +392,7 @@ private fun Paragraph(
     val density = LocalDensity.current
     val pxPerPt = Pictures.mathScale(with(density) { size.sp.toPx() })
     val maths = remember(runs) { runs.filter { it.kind == "math" }.map { it.text to false } }
-    val drawn by produceState(maths.map { Pictures.cached(Pictures.mathKey(it.first, false, pxPerPt, context.ink.toArgb())) }, maths, pxPerPt, context.ink) {
-        if (maths.isNotEmpty() && value.any { it == null }) value = Pictures.formulas(maths, pxPerPt, context.ink.toArgb())
-    }
+    val drawn = readFormulas(maths, pxPerPt, context.ink.toArgb())
     val inline = HashMap<String, InlineTextContent>()
     val text = buildAnnotatedString {
         var math = 0
@@ -380,11 +404,18 @@ private fun Paragraph(
                 fontFamily = FontFamily.Monospace.takeIf { run.kind == "code" },
                 background = if (run.kind == "code") context.ink.copy(alpha = 0.08f) else Color.Unspecified,
             )
-            val picture = if (run.kind == "math") drawn.getOrNull(math++) else null
+            val mathIndex = if (run.kind == "math") math++ else -1
+            val picture = drawn?.getOrNull(mathIndex)
             when {
                 picture != null -> {
-                    val id = "m$math"
+                    val id = "m$mathIndex"
                     inline[id] = mathContent(picture, density, with(density) { size.sp.toPx() })
+                    appendInlineContent(id, run.text)
+                }
+                mathIndex >= 0 && drawn == null -> {
+                    val id = "m$mathIndex"
+                    val width = size * (run.text.length * .36f).coerceIn(1f, 8f)
+                    inline[id] = InlineTextContent(Placeholder(width.sp, size.sp, PlaceholderVerticalAlign.TextCenter)) {}
                     appendInlineContent(id, run.text)
                 }
                 run.target != null && run.kind != "math" -> {
@@ -451,36 +482,62 @@ private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Densit
 private fun DisplayMath(tex: String, context: ReadContext) {
     val density = LocalDensity.current
     val pxPerPt = Pictures.mathScale(with(density) { context.size.sp.toPx() })
-    val drawn by produceState(Pictures.cached(Pictures.mathKey(tex, true, pxPerPt, context.ink.toArgb())), tex, pxPerPt, context.ink) {
-        if (value == null) value = Pictures.formulas(listOf(tex to true), pxPerPt, context.ink.toArgb()).firstOrNull()
-    }
+    val formulas = remember(tex) { listOf(tex to true) }
+    val result = readFormulas(formulas, pxPerPt, context.ink.toArgb())
     Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-        drawn?.let { picture ->
-            with(density) { Image(picture.bitmap.asImageBitmap(), stringResource(R.string.formula_description, tex), Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp())) }
-        } ?: Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f), style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr))
+        val picture = result?.firstOrNull()
+        when {
+            picture != null -> with(density) {
+                Image(picture.bitmap.asImageBitmap(), stringResource(R.string.formula_description, tex),
+                    Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
+            }
+            result == null -> Box(Modifier.size(context.size.dp).semantics { contentDescription = tex })
+            else -> Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f),
+                style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr))
+        }
     }
 }
 
+/**
+ * Pending formulas reserve their place. Keep raw source available only if
+ * the typesetter still fails, and reload when size or theme ink changes.
+ */
+@Composable
+private fun readFormulas(formulas: List<Pair<String, Boolean>>, scale: Float, ink: Int): List<Drawn?>? =
+    key(formulas, scale, ink) {
+        val cached = remember { formulas.map { Pictures.cached(Pictures.mathKey(it.first, it.second, scale, ink)) } }
+        produceState(cached.takeIf { it.none { draw -> draw == null } }) {
+            if (value == null) value = Pictures.formulas(formulas, scale, ink)
+        }.value
+    }
+
 /** A note picture (local, portable or SVG) or a Mermaid diagram, fitted to the column. */
 @Composable
-private fun ReadPicture(source: String, alt: String, context: ReadContext, mermaid: String? = null, link: String? = null) {
+private fun ReadPicture(source: String, alt: String, context: ReadContext, mermaid: String? = null, link: String? = null, svg: String? = null) {
     // A YouTube thumbnail inside a link is a video card (when the setting is on).
+    val vector = mermaid ?: svg
     val video = remember(source, link) { link?.let { MarkdownEditing.youtubeThumbnailId(source) } }
     if (video != null && link != null) return YouTubeCard(video, alt, link, context)
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    var visible by remember(source, vector) { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 4.dp).onGloballyPositioned {
+        val bounds = it.boundsInWindow()
+        visible = bounds.width > 0f && bounds.height > 0f
+    }) {
         val width = constraints.maxWidth
-        val drawn by produceState<Drawn?>(null, source, mermaid, width, context.dark) {
+        val drawn by produceState<Drawn?>(null, source, vector, width, context.dark, mermaid != null) {
             value = runCatching {
-                if (mermaid != null) Pictures.vector(mermaid, true, context.dark, width)
+                if (vector != null) Pictures.vector(vector, mermaid != null, context.dark, width)
                 else context.openAsset(source)?.let { asset ->
                     Pictures.image(asset.fingerprint, width, asset.mime.contains("svg"), asset.open)
                 }
             }.getOrNull()
         }
-        // Animated GIF/WebP play while on screen (the list disposes rows that
-        // scroll away, which stops and frees them), decoded within a frame budget.
-        val moving by produceState<ViewerContent.Moving?>(null, source, width) {
-            if (mermaid != null || android.os.Build.VERSION.SDK_INT < 28) return@produceState
+        // Decode animated frames only when this row intersects the viewport.
+        val moving by produceState<ViewerContent.Moving?>(null, source, width, visible, context.motion) {
+            if (!visible || !context.motion || vector != null || android.os.Build.VERSION.SDK_INT < 28) {
+                value = null
+                return@produceState
+            }
             value = withContext(Dispatchers.IO) {
                 runCatching {
                     context.openAsset(source)?.takeIf { it.mime == "image/gif" || it.mime == "image/webp" }
@@ -490,14 +547,14 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
         }
         val density = LocalDensity.current
         val title = alt.ifBlank { source.substringAfterLast('/') }
-        val viewerTitle = if (mermaid != null) stringResource(R.string.viewer_diagram) else title
+        val viewerTitle = if (vector != null) stringResource(R.string.viewer_diagram) else title
         drawn?.let { picture ->
             val scale = minOf(1f, width.toFloat() / picture.bitmap.width)
             // A tap opens the picture or diagram in the immersive viewer, drawn
             // again at screen resolution so zooming stays sharp.
             val open = if (link != null) ({ context.openLink(link) }) else context.openViewer?.let { show -> {
                 show(ViewerRequest(viewerTitle) { maxSide ->
-                    if (mermaid != null) Pictures.viewerVector(mermaid, true, context.dark, maxSide)?.let { ViewerContent.Still(it.bitmap) }
+                    if (vector != null) Pictures.viewerVector(vector, mermaid != null, context.dark, maxSide)?.let { ViewerContent.Still(it.bitmap) }
                     else context.openAsset(source)?.let { asset -> decodeViewerContent(asset.open, asset.mime, maxSide) }
                 })
             } }
@@ -507,7 +564,7 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
                     .width((picture.bitmap.width * scale).toDp()).height((picture.bitmap.height * scale).toDp())
                 val animation = moving
                 if (animation != null) {
-                    val ticks = rememberFrameTicks(animation.drawable)
+                    val ticks = rememberFrameTicks(animation.drawable, visible && context.motion)
                     androidx.compose.foundation.Canvas(frame.semantics { contentDescription = title }) {
                         @Suppress("UNUSED_EXPRESSION") ticks
                         drawIntoCanvas { canvas ->
@@ -524,8 +581,26 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
 @Composable
 private fun ReadCode(block: NativeReadBlock, context: ReadContext) {
     val language = block.language.lowercase(Locale.ROOT)
+    if (language == "smd-steps") {
+        ReadStepFence(block.plainText, context) { CodeContents(block, context, language) }
+        return
+    }
     if (language == "mermaid") return ReadPicture("", stringResource(R.string.diagram_description, block.plainText.trim()), context, mermaid = block.plainText)
+    if (language == "svg" || language == "smd-tree" || language == "smd-diagram") {
+        val svg = produceState<String?>(null, language, block.plainText) {
+            value = withContext(Dispatchers.Default) {
+                val request = JSONObject().put("op", "diagramSvg").put("kind", language).put("text", block.plainText)
+                org.json.JSONTokener(NativeRender.edit(request.toString())).nextValue() as? String
+            }
+        }.value
+        if (svg != null) return ReadPicture("", stringResource(R.string.viewer_diagram), context, svg = svg)
+    }
     if (language == "smd-chart" && ReadChart(block.plainText, context.size)) return
+    CodeContents(block, context, language)
+}
+
+@Composable
+private fun CodeContents(block: NativeReadBlock, context: ReadContext, language: String) {
     val palette = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHigh).padding(14.dp)) {
         if (language.isNotEmpty()) Text(language, color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -533,6 +608,22 @@ private fun ReadCode(block: NativeReadBlock, context: ReadContext) {
             fontFamily = FontFamily.Monospace, fontSize = (context.size * 0.88f).sp, lineHeight = (context.size * 1.4f).sp, softWrap = false,
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
         context.runPython?.takeIf { language == "python" }?.let { PythonCell(block.plainText, context, it) }
+    }
+}
+
+@Composable
+internal fun ReadStepMarkdown(markdown: String, context: ReadContext) {
+    val items by produceState<List<ReadItem>>(emptyList(), markdown) {
+        value = withContext(Dispatchers.Default) {
+            readItems(decodeNativeDocument(NativeRender.document(markdown)))
+        }
+    }
+    items.forEach { item ->
+        when (item) {
+            is ReadItem.Single -> ReadBlock(item.block, context)
+            is ReadItem.Table -> ReadTable(item.rows, context)
+            is ReadItem.Quote -> ReadQuote(item, context)
+        }
     }
 }
 
