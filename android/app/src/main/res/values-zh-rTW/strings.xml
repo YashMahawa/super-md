@@ -468,4 +468,8 @@
     <string name="fmt_highlight">醒目提示</string>
     <string name="fmt_task">工作</string>
     <string name="fmt_wikilink">連結到筆記</string>
+    <string name="link_preview">連結預覽</string>
+    <string name="link_preview_open">開啟筆記</string>
+    <string name="link_preview_open_browser">在瀏覽器中開啟</string>
+    <string name="link_preview_missing">開啟的資料夾中沒有這則筆記。</string>
 </resources>

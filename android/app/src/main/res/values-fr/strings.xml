@@ -474,4 +474,8 @@
     <string name="fmt_highlight">Surligner</string>
     <string name="fmt_task">Tâche</string>
     <string name="fmt_wikilink">Lien vers une note</string>
+    <string name="link_preview">Aperçu du lien</string>
+    <string name="link_preview_open">Ouvrir la note</string>
+    <string name="link_preview_open_browser">Ouvrir dans le navigateur</string>
+    <string name="link_preview_missing">Cette note n’est pas dans le dossier ouvert.</string>
 </resources>

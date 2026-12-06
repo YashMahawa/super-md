@@ -474,4 +474,8 @@
     <string name="fmt_highlight">Resaltar</string>
     <string name="fmt_task">Tarea</string>
     <string name="fmt_wikilink">Enlace a una nota</string>
+    <string name="link_preview">Vista previa del enlace</string>
+    <string name="link_preview_open">Abrir nota</string>
+    <string name="link_preview_open_browser">Abrir en el navegador</string>
+    <string name="link_preview_missing">Esta nota no está en la carpeta abierta.</string>
 </resources>

@@ -468,4 +468,8 @@
     <string name="fmt_highlight">Tô sáng</string>
     <string name="fmt_task">Việc cần làm</string>
     <string name="fmt_wikilink">Liên kết tới ghi chú</string>
+    <string name="link_preview">Xem trước liên kết</string>
+    <string name="link_preview_open">Mở ghi chú</string>
+    <string name="link_preview_open_browser">Mở trong trình duyệt</string>
+    <string name="link_preview_missing">Ghi chú này không có trong thư mục đang mở.</string>
 </resources>

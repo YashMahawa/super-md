@@ -468,4 +468,8 @@
     <string name="fmt_highlight">ハイライト</string>
     <string name="fmt_task">タスク</string>
     <string name="fmt_wikilink">ノートへのリンク</string>
+    <string name="link_preview">リンクのプレビュー</string>
+    <string name="link_preview_open">ノートを開く</string>
+    <string name="link_preview_open_browser">ブラウザで開く</string>
+    <string name="link_preview_missing">このノートは開いているフォルダにありません。</string>
 </resources>

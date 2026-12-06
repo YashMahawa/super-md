@@ -3095,6 +3095,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         fragment: String,
         wikilink: Boolean,
         allowFolderPrompt: Boolean = true,
+        peek: Boolean = false,
     ): JSONObject {
         val trimmedTarget = target.trim()
         val trimmedFragment = fragment.trim()
@@ -3103,6 +3104,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         val sourceNote = if (documentPath.isNotBlank()) {
             openNoteForDocument(documentPath) ?: run {
                 val notice = "The note for this link is no longer open."
+                if (peek) return JSONObject().put("opened", false)
                 mutable.value = mutable.value.copy(busy = false, message = notice)
                 return JSONObject().put("opened", false).put("message", notice)
             }
@@ -3117,6 +3119,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         if (rawNoteUri.isNullOrBlank()) {
             if (explicitRelative || openFolder == null) {
                 val notice = "Save this note before opening linked notes."
+                if (peek) return JSONObject().put("opened", false)
                 mutable.value = mutable.value.copy(busy = false, message = notice)
                 return JSONObject().put("opened", false).put("message", notice)
             }
@@ -3287,20 +3290,39 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (prompt: PromptWorkspaceNoteAccessException) {
+            // A peek never prompts for access or posts a message.
+            if (peek) return JSONObject().put("opened", false)
             val targetStr = prompt.targetUri.toString()
             if (trimmedFragment.isNotEmpty()) pendingAccessHeadings[targetStr] = trimmedFragment
             val notice = requestDocumentAccess(targetStr, openNoteForDocument(targetStr), writing = false, explicit = true)
             return JSONObject().put("opened", false).put("message", notice)
         } catch (security: SecurityException) {
             val msg = security.message ?: DOCUMENT_ACCESS_MESSAGE
+            if (peek) return JSONObject().put("opened", false)
             mutable.value = mutable.value.copy(busy = false, message = msg)
             return JSONObject().put("opened", false).put("message", msg)
         } catch (error: WorkspaceLinkException) {
             val msg = error.message ?: "Invalid relative note path."
+            if (peek) return JSONObject().put("opened", false)
             mutable.value = mutable.value.copy(busy = false, message = msg)
             return JSONObject().put("opened", false).put("message", msg)
         }
 
+        if (peek) {
+            resolved ?: return JSONObject().put("opened", false)
+            // Up to 64 KB of the linked note, for the long-press preview card.
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    resolver.openInputStream(resolved.uri)?.use { stream ->
+                        val bytes = ByteArray(64 * 1024)
+                        var read = 0
+                        while (read < bytes.size) { val n = stream.read(bytes, read, bytes.size - read); if (n < 0) break; read += n }
+                        String(bytes, 0, read, Charsets.UTF_8)
+                    }
+                }.getOrNull()
+            } ?: return JSONObject().put("opened", false)
+            return JSONObject().put("opened", false).put("peek", true).put("name", resolved.name).put("text", text)
+        }
         if (resolved == null) {
             val notice = if (allowFolderPrompt) {
                 "Folder permission is needed to follow links from ${sourceNote.name}. Choose its containing folder."

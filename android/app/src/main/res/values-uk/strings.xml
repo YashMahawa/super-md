@@ -477,4 +477,8 @@
     <string name="fmt_highlight">Виділення</string>
     <string name="fmt_task">Завдання</string>
     <string name="fmt_wikilink">Посилання на нотатку</string>
+    <string name="link_preview">Попередній перегляд посилання</string>
+    <string name="link_preview_open">Відкрити нотатку</string>
+    <string name="link_preview_open_browser">Відкрити в браузері</string>
+    <string name="link_preview_missing">Цієї нотатки немає у відкритій теці.</string>
 </resources>

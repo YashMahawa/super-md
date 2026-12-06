@@ -518,4 +518,8 @@
     <string name="fmt_highlight">Highlight</string>
     <string name="fmt_task">Task</string>
     <string name="fmt_wikilink">Link to a note</string>
+    <string name="link_preview">Link preview</string>
+    <string name="link_preview_open">Open note</string>
+    <string name="link_preview_open_browser">Open in browser</string>
+    <string name="link_preview_missing">This note isn’t in the open folder.</string>
 </resources>

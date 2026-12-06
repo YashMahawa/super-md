@@ -62,6 +62,79 @@ internal open class NativeSourceEditor(
     var onPasteImage: ((android.net.Uri, String) -> Unit)? = null
     /** Typed `/` at a line start or `[[`: the caret offset, for the command and link menus. */
     var onTrigger: ((kind: String, at: Int) -> Unit)? = null
+    /** A long-pressed link's target (wikilink, relative note or URL), for the preview card. */
+    var onPeekLink: ((String) -> Unit)? = null
+
+    private var touchX = 0f
+    private var touchY = 0f
+    private var touchTime = 0L
+    private var touchMoved = false
+    private var peekTarget: String? = null
+    private var peeked = false
+    private val peek = Runnable {
+        val target = peekTarget ?: return@Runnable
+        peeked = true
+        // Stop the editor's own long press (word selection) under the card.
+        val cancel = android.view.MotionEvent.obtain(touchTime, android.os.SystemClock.uptimeMillis(), android.view.MotionEvent.ACTION_CANCEL, touchX, touchY, 0)
+        super.onTouchEvent(cancel)
+        cancel.recycle()
+        cancelLongPress()
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        onPeekLink?.invoke(target)
+    }
+
+    /** The text offset under a touch, or -1 off the text (past a line's end, below the last line). */
+    protected fun offsetAt(x: Float, y: Float): Int {
+        val layout = layout ?: return -1
+        val localY = y - totalPaddingTop + scrollY
+        if (localY < 0 || localY > layout.height) return -1
+        val line = layout.getLineForVertical(localY.toInt())
+        val localX = x - totalPaddingLeft + scrollX
+        if (localX < layout.getLineLeft(line) - 8 || localX > layout.getLineRight(line) + 8) return -1
+        return layout.getOffsetForHorizontal(line, localX)
+    }
+
+    private fun linkUnder(x: Float, y: Float): String? {
+        val content = text ?: return null
+        val offset = offsetAt(x, y).takeIf { it >= 0 } ?: return null
+        val start = content.lastIndexOf('\n', (offset - 1).coerceAtLeast(0)).let { if (offset == 0 || it < 0) 0 else it + 1 }
+        val end = content.indexOf('\n', offset).let { if (it < 0) content.length else it }
+        if (end - start > 4000) return null
+        return linkTargetAt(content.subSequence(start, end).toString(), offset - start)
+    }
+
+    /** A tap (not a drag or long press) at a point: true when handled, so the caret stays put. */
+    protected open fun tappedAt(x: Float, y: Float): Boolean = false
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                touchX = event.x; touchY = event.y; touchTime = event.downTime; touchMoved = false; peeked = false
+                removeCallbacks(peek)
+                peekTarget = if (onPeekLink != null) linkUnder(event.x, event.y) else null
+                if (peekTarget != null) postDelayed(peek, (android.view.ViewConfiguration.getLongPressTimeout() * 0.8f).toLong())
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                if (!touchMoved && kotlin.math.hypot(event.x - touchX, event.y - touchY) > slop) { touchMoved = true; removeCallbacks(peek) }
+            }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> { touchMoved = true; removeCallbacks(peek) }
+            android.view.MotionEvent.ACTION_UP -> {
+                removeCallbacks(peek)
+                if (peeked) { peeked = false; return true }
+                val tap = !touchMoved && event.eventTime - touchTime < android.view.ViewConfiguration.getLongPressTimeout()
+                if (tap && tappedAt(event.x, event.y)) {
+                    val cancel = android.view.MotionEvent.obtain(event).apply { action = android.view.MotionEvent.ACTION_CANCEL }
+                    super.onTouchEvent(cancel)
+                    cancel.recycle()
+                    return true
+                }
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> { removeCallbacks(peek); peeked = false }
+        }
+        if (peeked) return true
+        return super.onTouchEvent(event)
+    }
 
     private var smartBusy = false
     private val smartTyping = object : android.text.TextWatcher {

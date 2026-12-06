@@ -474,4 +474,8 @@
     <string name="fmt_highlight">Evidenzia</string>
     <string name="fmt_task">Attività</string>
     <string name="fmt_wikilink">Link a una nota</string>
+    <string name="link_preview">Anteprima del link</string>
+    <string name="link_preview_open">Apri nota</string>
+    <string name="link_preview_open_browser">Apri nel browser</string>
+    <string name="link_preview_missing">Questa nota non è nella cartella aperta.</string>
 </resources>

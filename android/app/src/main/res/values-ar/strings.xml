@@ -483,4 +483,8 @@
     <string name="fmt_highlight">تمييز</string>
     <string name="fmt_task">مهمة</string>
     <string name="fmt_wikilink">رابط إلى ملاحظة</string>
+    <string name="link_preview">معاينة الرابط</string>
+    <string name="link_preview_open">فتح الملاحظة</string>
+    <string name="link_preview_open_browser">فتح في المتصفح</string>
+    <string name="link_preview_missing">هذه الملاحظة غير موجودة في المجلد المفتوح.</string>
 </resources>
