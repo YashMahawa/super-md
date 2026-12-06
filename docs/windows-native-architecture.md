@@ -39,9 +39,15 @@ note and installed size before drawing performance conclusions.
 - Invoke the packaged `smd-engine.exe` as a sibling executable. GTK sends math
   batches to `formula-images-partial-json` and uses `smd-engine` for Typst PDF.
   Use the same protocol on Windows. Run typesetting on demand, use a bounded
-  queue, and discard stale results after an edit or tab switch.
+  queue, and discard stale results after an edit or tab switch. The engine
+  also renders chart, tree and diagram blocks through the shared visual
+  parsers. Windows loads its native editor on demand in editing modes.
 - Reuse the desktop agent CLI and MCP implementation. Build Windows-specific
   setup and process hosting around the existing command and auth contracts.
+  Package the shared agent CLI and its Python support files beside the shell.
+  The cloud command reserves an authenticated loopback listener before
+  starting the tunnel. The app attaches the CLI to a Windows Job Object
+  before sending its startup signal so closing the app stops the tunnel.
 
 ## Build and verification
 
@@ -86,4 +92,6 @@ separately. The workflow for this worktree is build-and-test only.
 
 - [DWM system backdrops](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type)
 - [Windows App SDK deployment](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/deploy-overview)
+- [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+- [Cloudflare Tunnel downloads](https://developers.cloudflare.com/tunnel/downloads/)
 - [cargo-xwin usage](https://github.com/rust-cross/cargo-xwin)
