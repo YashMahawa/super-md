@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super MD: native Markdown study notes with LaTeX, light on memory</title>
+<meta name="description" content="Super MD is a free, open-source Markdown note-taking app with LaTeX, diagrams, step cards and offline PDF export. Its interface is native on each OS (GTK4 on Linux, Jetpack Compose on Android) in Material 3 Expressive, so it opens fast and stays light. A lightweight Obsidian alternative.">
+<link rel="canonical" href="https://supermd.vercel.app/">
+<meta name="theme-color" content="#1c1a18" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f3f1" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/assets/brand-mark.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Super MD">
+<meta property="og:url" content="https://supermd.vercel.app/">
+<meta property="og:title" content="Super MD: native Markdown study notes, light on memory">
+<meta property="og:description" content="LaTeX, diagrams, step cards and offline PDF in a Markdown app with a native interface per OS. Material 3 Expressive. Free and open source.">
+<meta property="og:image" content="https://supermd.vercel.app/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Super MD showing a Fourier series note with typeset equations">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Super MD: native Markdown study notes, light on memory">
+<meta name="twitter:description" content="LaTeX, diagrams, step cards and offline PDF in a Markdown app with a native interface per OS.">
+<meta name="twitter:image" content="https://supermd.vercel.app/assets/og.png">
+<link rel="preload" href="/assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" as="image" href="/assets/media/read-light-1440.webp" imagesrcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w" imagesizes="(min-width: 1100px) 62vw, 100vw" fetchpriority="high">
+<link rel="stylesheet" href="/styles.css">
+<script>
+  (function () {
+    document.documentElement.classList.add('js');
+    var t = localStorage.getItem('smd-theme');
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  })();
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Super MD",
+  "url": "https://supermd.vercel.app/",
+  "applicationCategory": "ProductivityApplication",
+  "applicationSubCategory": "Markdown editor and note-taking app",
+  "operatingSystem": "Linux, Android, macOS, Windows",
+  "description": "A Markdown note-taking app for study notes with LaTeX, diagrams, step cards and offline PDF export, with a native interface on each operating system.",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "downloadUrl": "https://github.com/YashMahawa/super-md/releases",
+  "softwareVersion": "0.7.0-beta",
+  "screenshot": "https://supermd.vercel.app/assets/media/read-light-1440.webp",
+  "author": { "@type": "Person", "name": "Yash Mahawa", "url": "https://github.com/YashMahawa" },
+  "codeRepository": "https://github.com/YashMahawa/super-md"
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <a class="wordmark" href="/" aria-label="Super MD home"><img src="/assets/brand-mark.svg" width="28" height="28" alt=""> Super MD</a>
+  <nav aria-label="Sections">
+    <a href="#speed">Speed</a>
+    <a href="#agents">Agents</a>
+    <a href="#steps">Step cards</a>
+    <a href="#platforms">Platforms</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+  <button class="theme-toggle" type="button" aria-label="Switch to dark theme" data-theme-toggle>
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path class="sun" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10 2.1 2.1m0-14.2-2.1 2.1m-10 10-2.1 2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="moon" d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" fill="currentColor"/></svg>
+  </button>
+  <a class="btn btn-small" href="#install">Install</a>
+</header>
+
+<main id="main">
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="hero-copy">
+    <h1 id="hero-title">Light, native study notes</h1>
+    <p class="lead">Super MD is a Markdown note-taking app for LaTeX, diagrams and step-by-step explanations. Its interface is written natively for each system, GTK4 on Linux and Jetpack Compose on Android, in Material 3 Expressive.</p>
+    <p class="hero-figure"><span class="figure-num" data-b="memory.supermd">65</span><span class="figure-unit"> MB</span> <span class="figure-vs">with a 241 KB note open. Obsidian: <span data-b="memory.obsidian">700</span> MB. <a href="#speed">How we measured</a></span></p>
+    <div class="actions">
+      <a class="btn" href="#install" data-install-cta>Install for Linux</a>
+      <a class="link" href="https://github.com/YashMahawa/super-md">Source on GitHub <span aria-hidden="true">→</span></a>
+    </div>
+  </div>
+
+  <figure class="hero-stage" data-ui aria-label="Super MD showing a Fourier series note">
+    <div class="mode-bar" role="tablist" aria-label="Editing mode">
+      <span class="mode-pill" aria-hidden="true"></span>
+      <button role="tab" type="button" data-mode="live" aria-selected="false">Live</button>
+      <button role="tab" type="button" data-mode="source" aria-selected="false">Source</button>
+      <button role="tab" type="button" data-mode="read" aria-selected="true">Read</button>
+      <button role="tab" type="button" data-mode="dark" aria-selected="false">Read, dark</button>
+    </div>
+    <div class="shots">
+      <img class="shot is-on" data-shot="read" src="/assets/media/read-light-1440.webp" srcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" alt="Super MD in Read mode: a Fourier series note with a callout, typeset equations and a contents outline">
+      <img class="shot" data-shot="live" src="/assets/media/live-light-1440.webp" srcset="/assets/media/live-light-960.webp 960w, /assets/media/live-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Live mode: the equation under the caret shows its LaTeX source while the rest stays typeset">
+      <img class="shot" data-shot="source" src="/assets/media/source-light-1440.webp" srcset="/assets/media/source-light-960.webp 960w, /assets/media/source-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Source mode: the Markdown with syntax-highlighted LaTeX and line numbers">
+      <img class="shot" data-shot="dark" src="/assets/media/read-dark-1440.webp" srcset="/assets/media/read-dark-960.webp 960w, /assets/media/read-dark-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="The same note in the dark theme">
+    </div>
+    <figcaption>Real captures of Super MD for Linux (GTK4 preview build). Choose a mode above.</figcaption>
+  </figure>
+</section>
+
+<section class="speed" id="speed" aria-labelledby="speed-title">
+  <p class="placeholder-note" data-placeholder-note hidden>Placeholder numbers. The final benchmark is being run on the optimised build.</p>
+  <h2 id="speed-title" data-bench-question>How much memory does it take?</h2>
+  <div class="metric-switch" role="radiogroup" aria-label="Measurement" data-ui>
+    <button type="button" role="radio" aria-checked="true" data-metric="memory">Memory</button>
+    <button type="button" role="radio" aria-checked="false" data-metric="startup">Open a large note</button>
+    <button type="button" role="radio" aria-checked="false" data-metric="scroll">CPU while scrolling</button>
+    <button type="button" role="radio" aria-checked="false" data-metric="idle">Idle wakeups</button>
+  </div>
+  <div class="bench-figure">
+    <p class="bench-num" aria-live="polite"><span data-bench-value>65</span><span class="bench-unit" data-bench-unit>MB</span></p>
+    <div class="bench-bars" aria-hidden="true">
+      <div class="bench-row is-us"><span class="bench-name">Super MD</span><span class="bench-track"><span class="bench-bar" data-bench-bar="supermd"></span></span><span class="bench-val" data-bench-val="supermd"></span></div>
+      <div class="bench-row"><span class="bench-name">Obsidian</span><span class="bench-track"><span class="bench-bar" data-bench-bar="obsidian"></span></span><span class="bench-val" data-bench-val="obsidian"></span></div>
+    </div>
+    <p class="bench-explain" data-bench-explain>Proportional set size summed over every process of the app, Electron helpers included, with the large note open and idle.</p>
+  </div>
+  <table class="bench-table">
+    <caption>Median of <span data-b="runs">5</span> runs on the same <span data-b="note">241 KB public test note</span>. <span data-b="hardware">Intel Core i3-1315U, 16 GB RAM</span>.</caption>
+    <thead><tr><th scope="col">Measurement</th><th scope="col">Super MD</th><th scope="col">Obsidian</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Memory (PSS)</th><td><span data-b="memory.supermd">65</span> MB</td><td><span data-b="memory.obsidian">700</span> MB</td></tr>
+      <tr><th scope="row">Open a large note</th><td><span data-b="startup.supermd">1.1</span> s</td><td><span data-b="startup.obsidian">3.1</span> s</td></tr>
+      <tr><th scope="row">CPU while scrolling</th><td><span data-b="scroll.supermd">13</span> %</td><td><span data-b="scroll.obsidian">80</span> %</td></tr>
+      <tr><th scope="row">Idle wakeups</th><td><span data-b="idle.supermd">1</span> /s</td><td><span data-b="idle.obsidian">90</span> /s</td></tr>
+    </tbody>
+  </table>
+  <p class="bench-foot">Both apps get an isolated profile on a private Wayland desktop; Obsidian opens the same note in Reading view. The script, the generated notes and the raw results are in the repository: <a href="https://github.com/YashMahawa/super-md/tree/main/benchmarks">read the method and run it yourself</a>.</p>
+</section>
+
+<section class="agents" id="agents" aria-labelledby="agents-title">
+  <div class="agents-head">
+    <h2 id="agents-title">Ask about the line you are on</h2>
+    <p class="statement">Connect Claude, ChatGPT or any MCP agent. It works with the note you have open, so a doubt takes one question, not a copy-paste and a paragraph of context.</p>
+  </div>
+  <div class="agents-scroller" data-agents>
+    <div class="agents-stage" data-ui data-step="note" aria-hidden="true">
+      <div class="agent-note">
+        <img class="note-before" src="/assets/media/agent-before-1050.webp" srcset="/assets/media/agent-before-700.webp 700w, /assets/media/agent-before-1050.webp 1050w" sizes="(min-width: 1100px) 46vw, 92vw" width="1050" height="700" loading="lazy" decoding="async" alt="">
+        <img class="note-after" src="/assets/media/agent-after-1050.webp" srcset="/assets/media/agent-after-700.webp 700w, /assets/media/agent-after-1050.webp 1050w" sizes="(min-width: 1100px) 46vw, 92vw" width="1050" height="700" loading="lazy" decoding="async" alt="">
+        <span class="edit-mark"></span>
+        <span class="row-mark"></span>
+      </div>
+      <div class="agent-panel">
+        <div class="voice">
+          <span class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="said">“Why is every <em>a</em><sub>k</sub> zero for the square wave?”</span>
+        </div>
+        <div class="ctx-chip"><b>fourier-series.md</b><span>Open tab · unsaved edits included</span></div>
+        <div class="answer"><p>Your table’s square-wave row has <em>a</em><sub>k</sub> = 0. The wave is odd and cos <em>kω</em><sub>0</sub><em>t</em> is even, so the product is odd and integrates to zero over a period. I’ve added that under the table.</p></div>
+        <div class="edit-cue">Edited by your agent · one undo step</div>
+      </div>
+    </div>
+    <ol class="agents-beats">
+      <li data-beat="note"><h3>You are revising</h3><p>The Fourier coefficients table is open in Super MD. Nothing is selected or copied.</p></li>
+      <li data-beat="voice"><h3>You ask out loud</h3><p>Talk to your assistant the way you would ask a friend sitting next to you.</p></li>
+      <li data-beat="context"><h3>It already has the note</h3><p>Over MCP the agent reads the open tab, including edits you have not saved. On Android and the desktop app 0.6 it also gets the section on screen and your selection.</p></li>
+      <li data-beat="answer"><h3>The answer fits your page</h3><p>It explains the exact row you were looking at, in your notation.</p></li>
+      <li data-beat="edit"><h3>And writes it in</h3><p>The agent’s edit lands in the open note while you watch: no reload, no paste. A revision check stops it from overwriting your typing, and Ctrl+Z takes it back.</p></li>
+    </ol>
+  </div>
+  <div class="agents-foot">
+    <figure class="cloud-shot" data-ui>
+      <img src="/assets/media/cloud-758.webp" width="758" height="718" loading="lazy" decoding="async" alt="Settings, AI agents, Cloud MCP: a Get a link button opens a free Cloudflare quick tunnel; agents include Claude Code, Claude Desktop and claude.ai">
+    </figure>
+    <div class="cloud-copy">
+      <h3>Local, or from the web in one click</h3>
+      <p>Desktop agents such as Claude Code, Codex, Cursor and Gemini CLI connect over local MCP; Settings adds Super MD to each of them. For claude.ai or ChatGPT on the web, <b>Get a link</b> opens a free Cloudflare quick tunnel from your computer, protected by a private token. Agent access is off until you turn it on.</p>
+      <p class="fine">The conversation above is an illustration; the before and after notes are real captures of an agent edit sent through Super MD’s MCP server. Voice depends on your assistant app.</p>
+    </div>
+  </div>
+</section>
+
+<section class="steps" id="steps" aria-labelledby="steps-title">
+  <div class="steps-copy">
+    <h2 id="steps-title">One idea per step</h2>
+    <p class="statement">A step card turns a long derivation into slides you move through with the arrow keys. Each step can hold maths, a picture or GIF, code, a table or a tree diagram.</p>
+    <ol class="step-list" data-step-list>
+      <li><button type="button" data-goto="0" aria-current="step">One term</button></li>
+      <li><button type="button" data-goto="1">Three terms</button></li>
+      <li><button type="button" data-goto="2">Watch it converge</button></li>
+      <li><button type="button" data-goto="3">Twenty-five terms</button></li>
+      <li><button type="button" data-goto="4">Where it leads</button></li>
+    </ol>
+    <pre class="step-src"><code>````smd-steps
+# Partial sums of a square wave
+
+## One term
+![First harmonic](assets/partial-1.svg)
+$$x_1(t) = \frac{4}{\pi}\sin t$$
+
+## Watch it converge
+![Partial sums](assets/partial-sums.gif)
+````</code></pre>
+  </div>
+  <figure class="deck" data-ui data-deck aria-roledescription="carousel" aria-label="A step card in Super MD">
+    <div class="deck-frames" aria-live="polite">
+      <img class="deck-frame is-on" src="/assets/media/step1-1050.webp" srcset="/assets/media/step1-700.webp 700w, /assets/media/step1-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="Step 1 of 5, One term: a single sine wave and its equation">
+      <img class="deck-frame" src="/assets/media/step2-1050.webp" srcset="/assets/media/step2-700.webp 700w, /assets/media/step2-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="Step 2 of 5, Three terms: the first and third harmonics with the formula">
+      <img class="deck-frame" src="/assets/media/step3-1050.webp" srcset="/assets/media/step3-700.webp 700w, /assets/media/step3-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="Step 3 of 5, Watch it converge: an animated GIF of the partial sums">
+      <img class="deck-frame" src="/assets/media/step4-1050.webp" srcset="/assets/media/step4-700.webp 700w, /assets/media/step4-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="Step 4 of 5, Twenty-five terms: the Gibbs overshoot at the jumps">
+      <img class="deck-frame" src="/assets/media/step5-1050.webp" srcset="/assets/media/step5-700.webp 700w, /assets/media/step5-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="Step 5 of 5, Where it leads: a tree diagram from Fourier series to the FFT">
+    </div>
+    <div class="deck-controls">
+      <button type="button" class="btn btn-quiet" data-deck-prev>Previous</button>
+      <span class="deck-pos"><span class="deck-count" data-deck-count>1 / 5</span><span class="deck-dots" aria-hidden="true"><i class="is-on"></i><i></i><i></i><i></i><i></i></span></span>
+      <button type="button" class="btn" data-deck-next>Next</button>
+    </div>
+    <figcaption>Real captures of the step card in Super MD for Linux.</figcaption>
+  </figure>
+</section>
+
+<section class="features" aria-labelledby="features-title">
+  <h2 id="features-title" class="visually-hidden">What else is in the box</h2>
+  <div class="band is-on" data-band>
+    <div class="band-text">
+      <p class="band-line">Maths stays typeset while you edit.</p>
+      <p class="band-more">Live, Source, Read and Split modes. Native LaTeX rendering; only the line under the caret shows its source.</p>
+    </div>
+    <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Show maths while editing" data-ui><span></span></button>
+    <div class="band-media"><video src="/assets/media/modes.mp4" width="1200" height="750" muted loop playsinline preload="none" poster="/assets/media/live-light-960.webp" aria-label="Recording: switching between Live, Source and Read"></video></div>
+  </div>
+  <div class="band is-on" data-band>
+    <div class="band-text">
+      <p class="band-line">PDFs typeset like a book, offline.</p>
+      <p class="band-more">A Typst engine is built in: vector maths, tables that break across pages, paper and font controls. No browser print dialog.</p>
+    </div>
+    <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Show PDF export" data-ui><span></span></button>
+    <div class="band-media band-pair">
+      <img src="/assets/media/export-640.webp" width="640" height="818" loading="lazy" decoding="async" alt="The Export dialog: PDF, Portable, Markdown and ZIP, with page size, margins, font and spacing">
+      <img src="/assets/media/pdf-page-827.webp" srcset="/assets/media/pdf-page-560.webp 560w, /assets/media/pdf-page-827.webp 827w" sizes="(min-width: 1100px) 30vw, 46vw" width="827" height="1170" loading="lazy" decoding="async" alt="The exported PDF page of the Fourier series note">
+    </div>
+  </div>
+  <div class="band" data-band>
+    <div class="band-text">
+      <p class="band-line">Diagrams are text you can diff.</p>
+      <p class="band-more">Mermaid flowcharts and SVG render natively and export as vector graphics.</p>
+    </div>
+    <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Show diagrams" data-ui><span></span></button>
+    <div class="band-media"><img src="/assets/media/tree-dark-1050.webp" srcset="/assets/media/tree-dark-700.webp 700w, /assets/media/tree-dark-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="A Mermaid flowchart from Fourier series to the Fourier transform, the discrete transform, the Laplace transform and the FFT, in the dark theme"></div>
+  </div>
+  <div class="band" data-band>
+    <div class="band-text">
+      <p class="band-line">One file carries the note and its pictures.</p>
+      <p class="band-more">Plain .md stays plain. A portable .smd packs Markdown and images into one compressed file, and Obsidian export writes ordinary Markdown with the images beside it.</p>
+    </div>
+    <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Show file formats" data-ui><span></span></button>
+    <div class="band-media"><img src="/assets/media/table-dark-1176.webp" srcset="/assets/media/table-dark-700.webp 700w, /assets/media/table-dark-1176.webp 1176w" sizes="(min-width: 1100px) 50vw, 100vw" width="1176" height="715" loading="lazy" decoding="async" alt="A table with typeset maths, a tip callout and Parseval's theorem in the dark theme"></div>
+  </div>
+</section>
+
+<section class="how" aria-labelledby="how-title">
+  <h2 id="how-title">From install to PDF</h2>
+  <div class="exchange">
+    <p class="call-line">First, install it.</p>
+    <div class="call"><pre><code data-cmd-linux>curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh</code></pre><button class="copy" type="button" data-copy="curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh">Copy</button></div>
+    <p class="response">It adds the signed apt, dnf or pacman repository on Debian, Ubuntu, Fedora and Arch, or an AppImage elsewhere, and offers to set up your AI agents.</p>
+  </div>
+  <div class="exchange">
+    <p class="call-line">Then export a note.</p>
+    <div class="call"><pre><code>super-md engine export fourier-series.smd fourier-series.pdf</code></pre><button class="copy" type="button" data-copy="super-md engine export fourier-series.smd fourier-series.pdf">Copy</button></div>
+    <p class="response">A vector PDF, typeset offline by the built-in Typst engine. The Export dialog does the same with page size, margins and fonts.</p>
+  </div>
+  <div class="exchange">
+    <p class="call-line">Finally, let an agent in.</p>
+    <div class="call"><pre><code>super-md agent mcp --quick-tunnel</code></pre><button class="copy" type="button" data-copy="super-md agent mcp --quick-tunnel">Copy</button></div>
+    <p class="response">Prints a private MCP link for claude.ai or ChatGPT. Or press Get a link in Settings.</p>
+  </div>
+</section>
+
+<section class="platforms" id="platforms" aria-labelledby="platforms-title">
+  <div class="platforms-head">
+    <h2 id="platforms-title">One native app per system</h2>
+    <a class="btn" href="https://github.com/YashMahawa/super-md/releases">All releases</a>
+  </div>
+  <div class="tabs" data-tabs>
+    <div class="tab-list" role="tablist" aria-label="Platform">
+      <button role="tab" type="button" id="tab-linux" aria-controls="panel-linux" aria-selected="true">Linux<small>GTK4 · beta</small></button>
+      <button role="tab" type="button" id="tab-android" aria-controls="panel-android" aria-selected="false" tabindex="-1">Android<small>Compose</small></button>
+      <button role="tab" type="button" id="tab-mac" aria-controls="panel-mac" aria-selected="false" tabindex="-1">macOS<small>rewrite under way</small></button>
+      <button role="tab" type="button" id="tab-win" aria-controls="panel-win" aria-selected="false" tabindex="-1">Windows<small>rewrite under way</small></button>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux">
+      <div class="row"><b>Interface</b><span>GTK4 in Rust, Material 3 Expressive. No web engine.</span></div>
+      <div class="row"><b>Version</b><span>0.7.0 beta, x86-64. Needs GTK 4.14 and Pango 1.56: Debian 13, Ubuntu 25.04, Fedora 41, Arch or newer.</span></div>
+      <div class="row"><b>Install</b><span>One line, or the signed apt, dnf and pacman repositories. AppImage and tarball too.</span></div>
+      <div class="row"><b>Status</b><span>Public beta. Back up notes you care about and report problems on GitHub.</span></div>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="panel-android" aria-labelledby="tab-android" hidden>
+      <div class="row"><b>Interface</b><span>Kotlin and Jetpack Compose, Material 3 Expressive. The released note view uses the system WebView; a native renderer is in progress.</span></div>
+      <div class="row"><b>Version</b><span>0.6.34, Android 8 or newer, ARM64.</span></div>
+      <div class="row"><b>Install</b><span>Signed APK from the GitHub release.</span></div>
+      <div class="row"><b>Status</b><span>Stable.</span></div>
+      <div class="android-shots">
+        <img src="/assets/media/android-reading-540.webp" srcset="/assets/media/android-reading-360.webp 360w, /assets/media/android-reading-540.webp 540w" sizes="(min-width: 800px) 180px, 30vw" width="540" height="1200" loading="lazy" decoding="async" alt="Android reading view with a callout, equations and a table">
+        <img src="/assets/media/android-outline-540.webp" srcset="/assets/media/android-outline-360.webp 360w, /assets/media/android-outline-540.webp 540w" sizes="(min-width: 800px) 180px, 30vw" width="540" height="1200" loading="lazy" decoding="async" alt="Android contents drawer with the heading outline">
+        <img src="/assets/media/android-note-tools-540.webp" srcset="/assets/media/android-note-tools-360.webp 360w, /assets/media/android-note-tools-540.webp 540w" sizes="(min-width: 800px) 180px, 30vw" width="540" height="1160" loading="lazy" decoding="async" alt="Android note menu with LaTeX repair, search and sharing">
+      </div>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="panel-mac" aria-labelledby="tab-mac" hidden>
+      <div class="row"><b>Today</b><span>Super MD 0.6.34: Qt Quick interface with a web-based note view. DMG for Apple silicon and Intel.</span></div>
+      <div class="row"><b>Next</b><span>A native macOS interface is being written. It will use the same Rust core as Linux.</span></div>
+      <div class="row"><b>Signing</b><span>Ad-hoc signed, not notarized: allow it once in System Settings.</span></div>
+    </div>
+    <div class="tab-panel" role="tabpanel" id="panel-win" aria-labelledby="tab-win" hidden>
+      <div class="row"><b>Today</b><span>Super MD 0.6.34: Qt Quick interface with a web-based note view. x64 installer.</span></div>
+      <div class="row"><b>Next</b><span>A native Windows interface is being written on the same Rust core.</span></div>
+      <div class="row"><b>Signing</b><span>The installer is not code-signed yet; SmartScreen may ask once.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="install" id="install" aria-labelledby="install-title">
+  <h2 id="install-title" class="install-line">Install Super MD on
+    <label class="visually-hidden" for="os-pick">Operating system</label>
+    <select id="os-pick" data-os-pick>
+      <option value="linux">Linux</option>
+      <option value="arch">Arch</option>
+      <option value="debian">Debian · Ubuntu</option>
+      <option value="fedora">Fedora</option>
+      <option value="android">Android</option>
+      <option value="mac">macOS</option>
+      <option value="windows">Windows</option>
+    </select>
+  </h2>
+  <div class="install-body" data-install-body>
+    <div class="install-panel" data-os="linux">
+      <div class="call"><pre><code>curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh</code></pre><button class="copy" type="button" data-copy="curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh">Copy</button></div>
+      <p>Uses your package manager where Super MD has a signed repository, otherwise an AppImage in <span class="path">~/.local</span>. Remove it with <span class="path">… | sh -s -- --uninstall</span>.</p>
+    </div>
+    <div class="install-panel" data-os="arch" hidden>
+      <div class="call"><pre><code>curl -fsSLo super-md.asc https://yashmahawa.github.io/super-md/super-md.asc
+sudo pacman-key --add super-md.asc
+sudo pacman-key --lsign-key 7F2F4DE0749FCB6CF258F571E10363086D934BF4
+printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/super-md/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
+      <p>The repository and packages are signed with key 7F2F 4DE0 749F CB6C F258 F571 E103 6308 6D93 4BF4.</p>
+    </div>
+    <div class="install-panel" data-os="debian" hidden>
+      <div class="call"><pre><code>sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/super-md/apt/super-md-archive-keyring.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/super-md/apt/super-md.sources
+sudo apt update && sudo apt install super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
+      <p>Debian 13, Ubuntu 25.04 and newer. Older releases lack GTK 4.14.</p>
+    </div>
+    <div class="install-panel" data-os="fedora" hidden>
+      <div class="call"><pre><code>sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/super-md/rpm/super-md.repo
+sudo dnf install super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
+      <p>Fedora 41 and newer. dnf asks once to import the signing key.</p>
+    </div>
+    <div class="install-panel" data-os="android" hidden>
+      <p><a class="btn" href="https://github.com/YashMahawa/super-md/releases/download/v0.6.34/Super-MD-0.6.34-arm64-release.apk">Download the APK</a></p>
+      <p>Version 0.6.34 for Android 8 and newer on ARM64. Android asks you to allow the install once.</p>
+    </div>
+    <div class="install-panel" data-os="mac" hidden>
+      <p><a class="btn" href="https://github.com/YashMahawa/super-md/releases/download/v0.6.34/Super-MD_0.6.34_aarch64.dmg">Apple silicon DMG</a> <a class="link" href="https://github.com/YashMahawa/super-md/releases/download/v0.6.34/Super-MD_0.6.34_x64.dmg">Intel DMG <span aria-hidden="true">→</span></a></p>
+      <p>Version 0.6.34 (Qt). The native macOS app is in progress.</p>
+    </div>
+    <div class="install-panel" data-os="windows" hidden>
+      <p><a class="btn" href="https://github.com/YashMahawa/super-md/releases/download/v0.6.34/Super-MD_0.6.34_x64-setup.exe">Download the installer</a></p>
+      <p>Version 0.6.34 (Qt) for 64-bit Windows. The native Windows app is in progress.</p>
+    </div>
+  </div>
+</section>
+
+<section class="faq" id="faq" aria-labelledby="faq-title">
+  <h2 id="faq-title">Questions</h2>
+  <div class="faq-list">
+    <details name="faq" open>
+      <summary>Is it free?</summary>
+      <p>Yes. Super MD is open source under the MIT licence, with no account or subscription. Update checks can be turned off.</p>
+    </details>
+    <details name="faq">
+      <summary>Can it replace Obsidian for me?</summary>
+      <p>If you write study notes with maths, probably. It opens ordinary folders of Markdown, understands wikilinks and callouts, and exports Obsidian-compatible Markdown. It has no plugin system or sync service of its own; use any folder sync you like.</p>
+    </details>
+    <details name="faq">
+      <summary>Why is it so much lighter?</summary>
+      <p>The Linux app draws its interface with GTK4 and its notes with native text, maths and vector rendering in Rust. There is no bundled browser engine to start, so there are no renderer, GPU and utility processes to keep in memory.</p>
+    </details>
+    <details name="faq">
+      <summary>How were the numbers measured?</summary>
+      <p>A script in the repository starts each app with an isolated profile on a private headless Wayland desktop, opens the same generated note and reads memory and CPU from /proc for every process of the app. It reports the median of five runs, and you can run it yourself.</p>
+    </details>
+    <details name="faq">
+      <summary>What about macOS and Windows?</summary>
+      <p>Today they run Super MD 0.6.34, which has a Qt interface and a web-based note view. Native interfaces for both are being written on the same Rust core as the Linux app.</p>
+    </details>
+    <details name="faq">
+      <summary>Do my notes leave my computer?</summary>
+      <p>No. Notes are files on your disk. AI agent access is off by default; when you turn it on, local agents connect over loopback, and a cloud link exists only while you keep it open and requires a private token.</p>
+    </details>
+    <details name="faq">
+      <summary>Which Linux distributions work?</summary>
+      <p>Any x86-64 distribution with GTK 4.14 and Pango 1.56 or newer: Debian 13, Ubuntu 25.04, Fedora 41, Arch and their successors. Ubuntu 24.04 and Debian 12 are too old for the native app; use the 0.6.34 AppImage there.</p>
+    </details>
+    <details name="faq">
+      <summary>What is a .smd file?</summary>
+      <p>A portable note: the Markdown and its images in one compressed file, so a note with figures travels as a single attachment. The format is documented in the repository and the command line can unpack it.</p>
+    </details>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="tile t-statement"><p>Native study notes, written for each system and kept small on purpose.</p><small>MIT licence · Manrope under the SIL Open Font License</small></div>
+  <nav class="tile t-nav" aria-label="Footer"><a href="https://github.com/YashMahawa/super-md">GitHub</a><a href="https://github.com/YashMahawa/super-md/releases">Releases</a><a href="https://github.com/YashMahawa/super-md/blob/main/docs/AUTHORING.md">Authoring guide</a><a href="https://github.com/YashMahawa/super-md/issues">Report a problem</a></nav>
+  <div class="tile t-version"><p>Linux 0.7.0 beta<br>Android, macOS, Windows 0.6.34</p></div>
+  <div class="tile t-word" aria-hidden="true">Super MD</div>
+  <a class="tile t-cta" href="#install"><span>Install it</span><svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true"><path d="M12 44 44 12M20 12h24v24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+</footer>
+
+<script src="/app.js" defer></script>
+</body>
+</html>

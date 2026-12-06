@@ -1,0 +1,55 @@
+{
+  "placeholder": true,
+  "placeholderNote": "Placeholder numbers. The final benchmark runs on the optimised build and replaces this file.",
+  "date": "pending",
+  "method": "https://github.com/YashMahawa/super-md/tree/main/benchmarks",
+  "note": "241 KB public test note: 120 display equations, 20 SVG diagrams, tables, code and a Mermaid diagram",
+  "hardware": "Intel Core i3-1315U, 16 GB RAM, Intel UHD graphics, Arch Linux, Wayland (headless Sway)",
+  "versions": {
+    "supermd": "Super MD (GTK4) — pending",
+    "obsidian": "Obsidian 1.15.1 (Electron 43)"
+  },
+  "runs": 5,
+  "metrics": [
+    {
+      "id": "memory",
+      "label": "Memory",
+      "question": "How much memory does it take?",
+      "unit": "MB",
+      "lowerIsBetter": true,
+      "supermd": 65,
+      "obsidian": 700,
+      "explain": "Proportional set size (PSS) summed over every process of the app, Electron helpers included, with the large note open and idle."
+    },
+    {
+      "id": "startup",
+      "label": "Open a large note",
+      "question": "How long until the note is readable?",
+      "unit": "s",
+      "lowerIsBetter": true,
+      "supermd": 1.1,
+      "obsidian": 3.1,
+      "explain": "From launching the app with the note to the last frame that still changed on screen."
+    },
+    {
+      "id": "scroll",
+      "label": "CPU while scrolling",
+      "question": "How hard does it work when you scroll?",
+      "unit": "%",
+      "lowerIsBetter": true,
+      "supermd": 13,
+      "obsidian": 80,
+      "explain": "CPU time of all app processes while the mouse wheel scrolls the note ten notches a second, as a percentage of one core."
+    },
+    {
+      "id": "idle",
+      "label": "Idle wakeups",
+      "question": "How quiet is it when you just read?",
+      "unit": "/s",
+      "lowerIsBetter": true,
+      "supermd": 1,
+      "obsidian": 90,
+      "explain": "Context switches per second of all app threads over 30 seconds with the note open and nothing happening."
+    }
+  ]
+}
