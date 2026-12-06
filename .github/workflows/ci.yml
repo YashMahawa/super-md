@@ -130,7 +130,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
-            libgtk-4-dev libenchant-2-dev xvfb xauth dbus-x11 fonts-dejavu-core adwaita-icon-theme
+            libgtk-4-dev libenchant-2-dev librsvg2-bin xvfb xauth dbus-x11 fonts-dejavu-core adwaita-icon-theme
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:

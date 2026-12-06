@@ -14,9 +14,6 @@ test('discovers every standalone scripts/*.test.mjs suite including report-web-a
     path.relative(scriptsDir, file).split(path.sep).join('/'),
   );
   const expected = [
-    'benchmark-document-analysis.test.mjs',
-    'benchmark-installed-reader.test.mjs',
-    'measure-command.test.mjs',
     'release-guards.test.mjs',
     'report-web-assets.test.mjs',
     'run-node-tests.test.mjs',

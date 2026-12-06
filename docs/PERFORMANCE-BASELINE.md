@@ -1,7 +1,7 @@
 # Installed-reader baseline
 
 Measured on the published 0.6.4 Linux installation, 20 October 2026, using
-`scripts/benchmark-installed-reader.mjs`. Three fresh processes per synthetic
+`scripts/benchmark-installed-reader.mjs` (kept at the v0.6.34 tag). Three fresh processes per synthetic
 fixture, two warm revisits and theme cycles each. The environment used Qt's
 offscreen software path on an eight-logical-core system with 16 GB RAM.
 

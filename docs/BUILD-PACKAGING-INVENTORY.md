@@ -79,7 +79,8 @@ installer in 1 MiB blocks to avoid allocating the complete installer in RAM.
 
 ## Optional document-analysis worker experiment
 
-Run `node scripts/benchmark-document-analysis.mjs --output PATH` to compare the
+(The harness, `scripts/benchmark-document-analysis.mjs`, is at the v0.6.34 tag; the
+0.7 branch no longer carries it.) Run it with `--output PATH` to compare the
 existing synchronous document analyzer with an isolated worker running the same
 implementation. The harness is served only by a temporary Vite development
 server and is not a build entry or packaged asset. It uses generated Markdown
