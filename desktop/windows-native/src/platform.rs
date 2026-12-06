@@ -75,6 +75,11 @@ const RECENT_FIRST: usize = 200;
 const EDIT: usize = 110;
 const RENDERED: usize = 111;
 const EM_SETBKGNDCOLOR: u32 = WM_USER + 67;
+const EM_GETTEXTEX: u32 = WM_USER + 94;
+const EM_GETTEXTLENGTHEX: u32 = WM_USER + 95;
+const GTL_PRECISE: u32 = 2;
+const GTL_NUMBYTES: u32 = 16;
+const UTF16_CODE_PAGE: u32 = 1200;
 const EM_SETEVENTMASK: u32 = WM_USER + 69;
 const EM_STREAMIN: u32 = WM_USER + 73;
 const EM_EXLIMITTEXT: u32 = WM_USER + 53;
@@ -997,10 +1002,32 @@ impl Window {
 
     unsafe fn source_text(&self) -> String {
         let edit = self.source.get();
-        let length = GetWindowTextLengthW(edit);
-        let mut buffer = vec![0; length as usize + 1];
-        let read = GetWindowTextW(edit, buffer.as_mut_ptr(), length + 1);
-        String::from_utf16_lossy(&buffer[..read as usize])
+        let options = TextLength {
+            flags: GTL_PRECISE | GTL_NUMBYTES,
+            code_page: UTF16_CODE_PAGE,
+        };
+        let size = SendMessageW(
+            edit,
+            EM_GETTEXTLENGTHEX,
+            (&options as *const TextLength) as usize,
+            0,
+        );
+        let mut buffer = vec![0u16; size.max(0) as usize / 2 + 1];
+        let request = GetText {
+            capacity_bytes: (buffer.len() * 2) as u32,
+            flags: 0,
+            code_page: UTF16_CODE_PAGE,
+            default_char: null(),
+            used_default_char: null_mut(),
+        };
+        let read = SendMessageW(
+            edit,
+            EM_GETTEXTEX,
+            (&request as *const GetText) as usize,
+            buffer.as_mut_ptr() as isize,
+        );
+        let read = (read.max(0) as usize).min(buffer.len().saturating_sub(1));
+        String::from_utf16_lossy(&buffer[..read])
             .replace("\r\n", "\n")
             .replace('\r', "\n")
     }
@@ -1115,8 +1142,13 @@ impl Window {
         self.mode.set(mode);
         if matches!(mode, Mode::Read | Mode::Split) {
             self.render();
+        } else if let Some(worker) = self.worker.borrow().as_ref() {
+            worker.cancel();
         }
         self.layout(parent);
+        for &button in self.buttons.borrow().iter() {
+            InvalidateRect(button, null(), 1);
+        }
         SetFocus(if mode == Mode::Read {
             self.reader.get()
         } else {
@@ -1321,6 +1353,21 @@ fn label(doc: &Document) -> String {
         name.to_string_lossy(),
         if doc.dirty { " •" } else { "" }
     )
+}
+
+#[repr(C)]
+struct TextLength {
+    flags: u32,
+    code_page: u32,
+}
+
+#[repr(C)]
+struct GetText {
+    capacity_bytes: u32,
+    flags: u32,
+    code_page: u32,
+    default_char: *const u8,
+    used_default_char: *mut i32,
 }
 
 #[repr(C)]
