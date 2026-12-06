@@ -207,6 +207,25 @@ fn section_icon(key: &str) -> &'static str {
 }
 
 /// Sections a caller adds wrap their rows in this column layout.
+/// Closes the settings sheet holding `widget`, e.g. after it opened a note
+/// that would otherwise appear behind the sheet.
+pub(super) fn close_from(widget: &impl IsA<gtk::Widget>) {
+    let mut node = widget.as_ref().parent();
+    while let Some(current) = node {
+        let mut child = current.first_child();
+        while let Some(candidate) = child {
+            if candidate.has_css_class("settings-close") {
+                if let Ok(button) = candidate.downcast::<gtk::Button>() {
+                    button.emit_clicked();
+                }
+                return;
+            }
+            child = candidate.next_sibling();
+        }
+        node = current.parent();
+    }
+}
+
 pub(super) fn section() -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, 12)
 }

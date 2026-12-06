@@ -24,6 +24,10 @@ pub(super) struct Candidate {
     pub active: bool,
     pub recent: Option<usize>,
     pub depth: usize,
+    /// A command row (type `>`): the detailed action it activates.
+    pub action: Option<String>,
+    /// The command's shortcut, shown where a note shows its folder.
+    pub hint: String,
 }
 
 impl Candidate {
@@ -41,7 +45,22 @@ impl Candidate {
                 (shown.trim_end_matches('/').to_owned(), 64)
             }
         };
-        Self { path, name, parent, open: false, active: false, recent: None, depth }
+        Self { path, name, parent, open: false, active: false, recent: None, depth, action: None, hint: String::new() }
+    }
+
+    /// A command for the `>` list: an existing action under its menu label.
+    pub(super) fn command(label: &str, action: &str, hint: String) -> Self {
+        Self {
+            path: PathBuf::new(),
+            name: label.to_owned(),
+            parent: String::new(),
+            open: false,
+            active: false,
+            recent: None,
+            depth: 0,
+            action: Some(action.to_owned()),
+            hint,
+        }
     }
 
     fn stem(&self) -> &str {
@@ -147,10 +166,26 @@ fn score_token(token: &str, item: &Candidate) -> Option<(i64, Vec<usize>)> {
 
 /// Ranked candidate indices with the matched letters of each name.
 pub(super) fn rank(items: &[Candidate], query: &str) -> Vec<(usize, Vec<usize>)> {
+    // `>` lists commands, as in other editors' palettes; otherwise notes.
+    let (commands, query) = match query.trim_start().strip_prefix('>') {
+        Some(rest) => (true, rest),
+        None => (false, query),
+    };
     let cleaned = query.replace('\\', "/");
     let cleaned = cleaned.trim();
+    if commands {
+        let listed = (0..items.len()).filter(|&i| items[i].action.is_some());
+        if cleaned.is_empty() {
+            return listed.map(|i| (i, Vec::new())).collect();
+        }
+        let mut scored: Vec<_> = listed
+            .filter_map(|i| match_name(&items[i].name, cleaned).map(|(score, letters)| (-score, i, letters)))
+            .collect();
+        scored.sort_by_key(|(score, i, _)| (*score, *i));
+        return scored.into_iter().take(MAX_RESULTS).map(|(_, i, letters)| (i, letters)).collect();
+    }
     if cleaned.is_empty() {
-        let mut order: Vec<usize> = (0..items.len()).collect();
+        let mut order: Vec<usize> = (0..items.len()).filter(|&i| items[i].action.is_none()).collect();
         order.sort_by_key(|&i| {
             let item = &items[i];
             (
@@ -166,6 +201,9 @@ pub(super) fn rank(items: &[Candidate], query: &str) -> Vec<(usize, Vec<usize>)>
     let whole = cleaned.to_lowercase();
     let mut scored = Vec::new();
     'items: for (index, item) in items.iter().enumerate() {
+        if item.action.is_some() {
+            continue;
+        }
         let mut total = 0;
         let mut letters = Vec::new();
         for token in &tokens {
@@ -271,6 +309,7 @@ pub(super) fn present(
     root: &gtk::Overlay,
     workspace: Option<PathBuf>,
     mut known: Vec<Candidate>,
+    commands: Vec<Candidate>,
     open: impl Fn(gio::File) + 'static,
 ) {
     if chrome::modal_open(root) {
@@ -280,7 +319,7 @@ pub(super) fn present(
     panel.add_css_class("workspace-search");
     panel.add_css_class("quick-switcher");
     let entry = gtk::SearchEntry::builder()
-        .placeholder_text(tr("Go to note…"))
+        .placeholder_text(tr("Go to note… (> for commands)"))
         .hexpand(true)
         .build();
     entry.update_property(&[gtk::accessible::Property::Label(tr("Note name"))]);
@@ -332,6 +371,15 @@ pub(super) fn present(
         let folder = name.next_sibling().and_downcast::<gtk::Label>().unwrap();
         let badge = row.last_child().and_downcast::<gtk::Label>().unwrap();
         name.set_markup(&row_markup(&candidate, &letters));
+        icon.set_icon_name(Some(if candidate.action.is_some() { "smd-keyboard-symbolic" } else { "smd-file-symbolic" }));
+        if candidate.action.is_some() {
+            folder.set_text(&candidate.hint);
+            folder.set_visible(!candidate.hint.is_empty());
+            badge.set_visible(false);
+            crate::glass::tip(&row, &candidate.name);
+            return;
+        }
+        folder.set_visible(true);
         folder.set_text(if candidate.parent.is_empty() { tr("Workspace folder") } else { &candidate.parent });
         badge.set_text(if candidate.active {
             tr("Current")
@@ -379,7 +427,14 @@ pub(super) fn present(
             if !rows.is_empty() {
                 selection.set_selected(0);
             }
-            let total = items.borrow().len();
+            let total = items.borrow().iter().filter(|item| item.action.is_none()).count();
+            if query.trim_start().starts_with('>') {
+                status.set_text(&match rows.len() {
+                    0 => tr("No command matches.").to_owned(),
+                    count => trf!("{count} commands", count = count),
+                });
+                return;
+            }
             status.set_text(&match (query.trim().is_empty(), rows.len()) {
                 (true, _) => trf!("{total} notes · open and recent first", total = total),
                 (false, 0) => tr("No note name matches. Ctrl+Shift+F searches inside notes.").to_owned(),
@@ -402,6 +457,7 @@ pub(super) fn present(
             None => unique.push(item),
         }
     }
+    unique.extend(commands);
     items.replace(unique);
     refresh("");
     if let Some(folder) = workspace {
@@ -416,7 +472,7 @@ pub(super) fn present(
             {
                 let mut items = items.borrow_mut();
                 for path in walked {
-                    if !items.iter().any(|item| item.path == path) {
+                    if !items.iter().any(|item| item.action.is_none() && item.path == path) {
                         items.push(Candidate::new(path, Some(&folder)));
                     }
                 }
@@ -429,16 +485,24 @@ pub(super) fn present(
     let activate = {
         let (items, shown, close) = (items.clone(), shown.clone(), close.clone());
         let open = Rc::new(open);
+        let anchor = root.downgrade();
         move |position: u32| {
-            let Some(path) = shown
-                .borrow()
-                .get(position as usize)
-                .and_then(|&index| items.borrow().get(index).map(|item| item.path.clone()))
-            else {
+            let Some(item) = shown.borrow().get(position as usize).and_then(|&index| items.borrow().get(index).cloned()) else {
                 return;
             };
             close();
-            open(gio::File::for_path(path));
+            if let Some(action) = item.action {
+                // After the switcher has closed, so the action sees no modal.
+                let anchor = anchor.clone();
+                glib::idle_add_local_once(move || {
+                    let Some(root) = anchor.upgrade() else { return };
+                    if let Ok((name, target)) = gio::Action::parse_detailed_name(&action) {
+                        let _ = root.activate_action(&name, target.as_ref());
+                    }
+                });
+                return;
+            }
+            open(gio::File::for_path(item.path));
         }
     };
     let chosen = activate.clone();
@@ -503,6 +567,19 @@ mod tests {
         assert!(names("zzz").is_empty());
         let (_, letters) = &rank(&items, "dc")[0];
         assert_eq!(letters, &vec![0, 1]);
+    }
+
+    #[test]
+    fn a_leading_angle_bracket_lists_commands_only() {
+        let mut items = vec![item("/w/Export notes.md")];
+        items.push(Candidate::command("Export PDF…", "note.export-pdf", String::new()));
+        items.push(Candidate::command("Review LaTeX repairs", "note.latex-repair", String::new()));
+        let names = |query: &str| rank(&items, query).into_iter().map(|(i, _)| items[i].name.clone()).collect::<Vec<_>>();
+        assert_eq!(names("export"), vec!["Export notes.md"]);
+        assert_eq!(names(">"), vec!["Export PDF…", "Review LaTeX repairs"]);
+        assert_eq!(names("> latex"), vec!["Review LaTeX repairs"]);
+        assert_eq!(names(">pdf"), vec!["Export PDF…"]);
+        assert_eq!(names(""), vec!["Export notes.md"]);
     }
 
     #[test]

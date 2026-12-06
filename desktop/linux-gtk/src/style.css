@@ -586,6 +586,7 @@ tooltip {
 }
 tooltip label { font-size: 15px; }
 popover.smd-menu .menu-shortcut { color: @smd_secondary; font-size: 15px; }
+popover.smd-menu .menu-stats { color: @smd_secondary; font-size: 14px; padding: 10px 12px 4px; margin-top: 4px; border-top: 1px solid @smd_line; }
 
 /* Review LaTeX repairs (Qt `.math-repair-panel`). */
 .repair-panel { padding: 4px 22px 20px; }

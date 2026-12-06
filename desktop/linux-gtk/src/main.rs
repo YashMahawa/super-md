@@ -249,6 +249,7 @@ impl DocumentWindow {
         let compact = Rc::new(Cell::new(false));
         let narrow = compact.clone();
         let menu_actions = note_actions.clone();
+        let counted = source.downgrade();
         more.connect_clicked(move |button| {
             // Greyed out with nothing to reopen, as in Qt.
             let reopen_action = menu_actions.lookup_action("reopen-tab").and_downcast::<gio::SimpleAction>();
@@ -269,7 +270,24 @@ impl DocumentWindow {
                     ("smd-share-symbolic", tr("Share note"), "", "note.share"),
                 ]);
             }
-            let menu = chrome::action_menu(button, &items);
+            // Counts live here, not on the page: Read and fullscreen stay clean.
+            let stats = counted.upgrade().map(|buffer| {
+                let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+                let (words, characters, minutes) = note_counts(&text);
+                gtk::Label::builder()
+                    .label(trf!(
+                        "{words} words · {characters} characters · {minutes} min read",
+                        words = words,
+                        characters = characters,
+                        minutes = minutes
+                    ))
+                    .xalign(0.0)
+                    .wrap(true)
+                    .css_classes(["menu-stats"])
+                    .build()
+                    .upcast::<gtk::Widget>()
+            });
+            let menu = chrome::action_menu(button, &items, stats.as_ref());
             // The shortcut stays live; only the menu row is greyed.
             if let Some(action) = reopen_action {
                 menu.connect_closed(move |_| action.set_enabled(true));
@@ -446,7 +464,7 @@ impl DocumentWindow {
             }
             let target = Rc::downgrade(&host);
             let location = switch_location.clone();
-            quick_switcher::present(&host.root, root, known, move |file| {
+            quick_switcher::present(&host.root, root, known, palette_commands(), move |file| {
                 if let Some(host) = target.upgrade() {
                     host.add(&file, workspace::location_for(&location.borrow(), &file));
                 }
@@ -870,8 +888,10 @@ impl DocumentWindow {
             }
         });
         note_actions.add_action(&save_action);
-        let actions: [(&str, fn(&Rc<DocumentWindow>)); 7] = [
+        let actions: [(&str, fn(&Rc<DocumentWindow>)); 9] = [
             ("insert-media", DocumentWindow::insert_media),
+            ("export-pdf", DocumentWindow::choose_export),
+            ("toggle-theme", |document| appearance::Skin::toggle_dark(&|text: &str| document.notify(text))),
             ("paste-plain", |document| editing::paste(document, true)),
             ("latex-repair", DocumentWindow::review_latex),
             ("share", DocumentWindow::share),
@@ -1819,6 +1839,35 @@ fn text_view(editable: bool) -> gtk::TextView {
         "document-read"
     });
     view
+}
+
+/// The Ctrl+P `>` commands: existing actions under their menu labels.
+fn palette_commands() -> Vec<quick_switcher::Candidate> {
+    use quick_switcher::Candidate;
+    let mut commands = vec![
+        Candidate::command(tr("Export PDF…"), "note.export-pdf", String::new()),
+        Candidate::command(tr("Share note"), "note.share", String::new()),
+        Candidate::command(tr("Review LaTeX repairs"), "note.latex-repair", String::new()),
+        Candidate::command(tr("Toggle light and dark theme"), "note.toggle-theme", String::new()),
+        Candidate::command(tr("Move to new window"), "win.detach-tab", String::new()),
+        Candidate::command(tr("Insert image or file…"), "note.insert-media", String::new()),
+    ];
+    for shortcut in shortcuts::SHORTCUTS {
+        if matches!(shortcut.id, "quick_switcher" | "find_next" | "find_previous" | "redo") || shortcut.id.starts_with("tab_") {
+            continue;
+        }
+        commands.push(Candidate::command(tr(shortcut.label), shortcut.action, shortcuts::hint(shortcut.id)));
+    }
+    commands
+}
+
+/// Words, characters (without line breaks) and reading minutes at 200
+/// words a minute, for the note menu.
+fn note_counts(text: &str) -> (usize, usize, usize) {
+    let words = text.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).count();
+    let characters = text.chars().filter(|c| *c != '\n' && *c != '\r').count();
+    let minutes = if words == 0 { 0 } else { words.div_ceil(200) };
+    (words, characters, minutes)
 }
 
 fn engine_path() -> Option<PathBuf> {

@@ -335,7 +335,7 @@ impl Window {
         });
         host.window.add_action(&study);
         // Tab shortcuts (Settings → Keyboard shortcuts binds their keys).
-        let simple: [(&str, fn(&Rc<Window>)); 6] = [
+        let simple: [(&str, fn(&Rc<Window>)); 7] = [
             ("close-tab", |host| {
                 if let Some(id) = host.active.get() {
                     host.close_tab(id);
@@ -346,6 +346,11 @@ impl Window {
             ("previous-tab", |host| host.cycle(true)),
             ("move-tab-left", |host| host.shift_active(-1)),
             ("move-tab-right", |host| host.shift_active(1)),
+            ("detach-tab", |host| {
+                if let Some(id) = host.active.get() {
+                    host.detach_tab(id);
+                }
+            }),
         ];
         for (name, run) in simple {
             let action = gio::SimpleAction::new(name, None);

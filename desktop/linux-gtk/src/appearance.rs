@@ -38,6 +38,9 @@ fn black_role(role: &str) -> Option<&'static str> {
 
 const LIMIT: usize = 2 * 1024 * 1024;
 const SCHEMES: [&str; 3] = ["dark", "light", "black"];
+/// Qt's starter theme (`desktop/custom_theme.py` TEMPLATE).
+const THEME_TEMPLATE: &str = r##"{"format":"supermd-theme","version":1,"name":"My theme","accent":"violet","variants":{"light":{"colors":{},"background":{"pattern":"dots","color":"#7255a5","opacity":0.05,"spacing":24,"angle":0}},"dark":{"colors":{},"background":{"pattern":"dots","color":"#d4bbfc","opacity":0.04,"spacing":24,"angle":0}}},"metrics":{"controlRadius":22,"contentRadius":16,"paragraphSpacing":1.2,"codePadding":18,"headingWeight":700,"headingTracking":-0.02,"textTracking":0,"tableBorderWidth":1}}"##;
+const THEME_GUIDE: &str = include_str!("../../../docs/THEMING.md");
 /// Qt's theme choices, in its order; "system" follows the desktop.
 const CHOICES: [(&str, &str); 4] = [("system", n_("System")), ("light", n_("Light")), ("dark", n_("Dark")), ("black", n_("Pure black"))];
 const ACCENTS: [(&str, &str); 6] = [
@@ -269,6 +272,19 @@ impl Skin {
                 ink: media_ink(paper, accent),
             }
         })
+    }
+
+    /// Ctrl+P "Toggle light and dark theme": the workspace theme becomes
+    /// Light when it shows dark (or black), otherwise Dark.
+    pub(super) fn toggle_dark(notify: &dyn Fn(&str)) {
+        let Some(skin) = SKIN.with(|slot| slot.get().cloned()) else { return };
+        let mut workspace = skin.value.borrow().clone();
+        // The workspace theme as shown outside fullscreen.
+        if FULLSCREEN.with(|cell| cell.get()) {
+            workspace["fullscreen"] = workspace["scheme"].clone();
+        }
+        let next = if Self::scheme(&workspace) == "light" { "dark" } else { "light" };
+        skin.update("scheme", json!(next), notify);
     }
 
     /// Study fullscreen switches to the fullscreen theme, when one is set.
@@ -644,10 +660,19 @@ impl Skin {
         });
         let file = gtk::Button::with_label(tr("Import theme…"));
         file.add_css_class("pill");
-        file.set_halign(gtk::Align::Start);
+        // As Qt: a starter file (or the active theme) and the reference.
+        let export = gtk::Button::with_label(tr("Export template…"));
+        export.add_css_class("pill");
+        let guide = gtk::Button::with_label(tr("Authoring guide"));
+        guide.add_css_class("pill");
+        let theme_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        theme_actions.set_halign(gtk::Align::Start);
+        theme_actions.append(&file);
+        theme_actions.append(&export);
+        theme_actions.append(&guide);
         row(&custom, tr("Active theme"), &current);
         section.append(&custom);
-        section.append(&file);
+        section.append(&theme_actions);
         section.append(&crate::settings::heading(tr("Images & diagrams")));
         section.append(&crate::settings::note(tr(
             "Auto adapts neutral ink and paper, preserving readable colours. Theme monochrome recolours the whole image. Separation keeps original colours and adds a readable backing. Original files and PDF exports are unchanged.",
@@ -678,6 +703,40 @@ impl Skin {
             .root()
             .and_downcast::<gtk::Window>()
             .map(|window| window.downgrade());
+        {
+            let (owner, reference, report) = (parent.clone(), skin.clone(), notify.clone());
+            export.connect_clicked(move |_| {
+                let Some(parent) = owner.as_ref().and_then(glib::WeakRef::upgrade) else { return };
+                let active = reference.value.borrow()["theme"].clone();
+                let theme = if active.is_object() { active } else { serde_json::from_str(THEME_TEMPLATE).unwrap_or_default() };
+                let name = format!("{}.json", theme["name"].as_str().unwrap_or("My theme").replace(['/', '\\'], "-"));
+                let dialog = gtk::FileDialog::builder().title(tr("Export template…")).modal(true).initial_name(name).build();
+                let report = report.clone();
+                dialog.save(Some(&parent), gio::Cancellable::NONE, move |result| {
+                    let Ok(file) = result else { return };
+                    let text = serde_json::to_string_pretty(&theme).unwrap_or_default() + "\n";
+                    match file.replace_contents(text.as_bytes(), None, false, gio::FileCreateFlags::NONE, gio::Cancellable::NONE) {
+                        Ok(_) => report(&trf!("Exported {name}", name = file.basename().unwrap_or_default().display())),
+                        Err(error) => report(&trf!("Could not export the note. {error}", error = error)),
+                    }
+                });
+            });
+            let (owner, report) = (parent.clone(), notify.clone());
+            guide.connect_clicked(move |button| {
+                // The reference ships inside the app and opens as a note tab.
+                let path = glib::user_cache_dir().join("super-md/Theme authoring guide.md");
+                let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, THEME_GUIDE));
+                let app = owner.as_ref().and_then(glib::WeakRef::upgrade).and_then(|window| window.application());
+                match (written, app) {
+                    (Ok(()), Some(app)) => {
+                        crate::settings::close_from(button);
+                        app.open(&[gio::File::for_path(&path)], "");
+                    }
+                    (Err(error), _) => report(&trf!("Could not open link. {error}", error = error)),
+                    _ => {}
+                }
+            });
+        }
         let title = current.downgrade();
         file.connect_clicked(move |_| {
             let Some(parent) = parent.as_ref().and_then(glib::WeakRef::upgrade) else {

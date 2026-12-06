@@ -482,7 +482,12 @@ pub(super) fn toast(
 
 /// A Material menu of note actions under `anchor`, as the Qt
 /// `NoteContextMenu`: icon, label and shortcut per row.
-pub(super) fn action_menu(anchor: &gtk::Button, items: &[(&str, &str, &str, &str)]) -> gtk::Popover {
+/// `footer`, when given, closes the list (e.g. the note's counts).
+pub(super) fn action_menu(
+    anchor: &gtk::Button,
+    items: &[(&str, &str, &str, &str)],
+    footer: Option<&gtk::Widget>,
+) -> gtk::Popover {
     let popover = gtk::Popover::builder()
         .has_arrow(false)
         .autohide(true)
@@ -526,6 +531,9 @@ pub(super) fn action_menu(anchor: &gtk::Button, items: &[(&str, &str, &str, &str
             }
         });
         list.append(&button);
+    }
+    if let Some(footer) = footer {
+        list.append(footer);
     }
     popover.set_child(Some(&list));
     crate::glass::frost(&popover, 23.0, "surface-low");
