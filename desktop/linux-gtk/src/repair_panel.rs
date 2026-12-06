@@ -9,7 +9,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The engine's repair reasons, translated where they are listed.
-const _: [&str; 13] = [
+const _: [&str; 14] = [
+    n_("Collapse repeated math dollar delimiters"),
     n_("Remove stray dollars around LaTeX delimiters"),
     n_("Normalize LaTeX delimiters"),
     n_("Match LaTeX opening and closing delimiters"),

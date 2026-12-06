@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare がこのネットワークからの新しいクイックトンネルを制限しています。数分待ってからもう一度お試しください。",
  "Code block": "コードブロック",
  "Collapse all folders": "すべてのフォルダを折りたたむ",
+ "Collapse repeated math dollar delimiters": "重複した数式の $ 記号をまとめる",
  "Complete an unfinished math dollar delimiter": "閉じていない数式のドル記号を補完",
  "Confirm clear": "消去の確認",
  "Connect an agent": "エージェントを接続",

@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare đang giới hạn đường hầm nhanh mới từ mạng này. Hãy đợi vài phút rồi thử lại.",
  "Code block": "Khối mã",
  "Collapse all folders": "Thu gọn tất cả thư mục",
+ "Collapse repeated math dollar delimiters": "Gộp các dấu đô la công thức bị lặp",
  "Complete an unfinished math dollar delimiter": "Hoàn tất dấu phân cách đô-la toán học còn dở",
  "Confirm clear": "Xác nhận xóa",
  "Connect an agent": "Kết nối tác tử",

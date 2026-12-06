@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare इस नेटवर्क से नए क्विक टनल सीमित कर रहा है। कुछ मिनट रुककर फिर से कोशिश करें।",
  "Code block": "कोड ब्लॉक",
  "Collapse all folders": "सभी फ़ोल्डर समेटें",
+ "Collapse repeated math dollar delimiters": "दोहराए गए गणित डॉलर चिह्न मिलाएँ",
  "Complete an unfinished math dollar delimiter": "अधूरे गणित डॉलर सीमांकक को पूरा करें",
  "Confirm clear": "साफ़ करने की पुष्टि करें",
  "Connect an agent": "एजेंट जोड़ें",

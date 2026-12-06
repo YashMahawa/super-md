@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare beperkt nieuwe snelle tunnels vanaf dit netwerk. Wacht een paar minuten en probeer het opnieuw.",
  "Code block": "Codeblok",
  "Collapse all folders": "Alle mappen inklappen",
+ "Collapse repeated math dollar delimiters": "Herhaalde dollartekens van formules samenvoegen",
  "Complete an unfinished math dollar delimiter": "Onvoltooid wiskundig dollarteken aanvullen",
  "Confirm clear": "Wissen bevestigen",
  "Connect an agent": "Een agent verbinden",

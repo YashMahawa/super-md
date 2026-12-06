@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare 正在限制来自此网络的新快速隧道。请等待几分钟后重试。",
  "Code block": "代码块",
  "Collapse all folders": "折叠所有文件夹",
+ "Collapse repeated math dollar delimiters": "合并重复的公式美元符号",
  "Complete an unfinished math dollar delimiter": "补全未闭合的数学美元定界符",
  "Confirm clear": "确认清除",
  "Connect an agent": "连接智能体",

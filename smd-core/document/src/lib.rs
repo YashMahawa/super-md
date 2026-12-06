@@ -346,11 +346,14 @@ pub struct Prepared<'a> {
 
 impl<'a> Prepared<'a> {
     pub fn new(source: &'a str) -> Self {
-        let mut inserts = table_math_pipes(source);
-        inserts.extend(nested_bracket_pairs(source));
+        // Same length: offsets into the masked text are source offsets.
+        let masked = repair::mask_dollar_runs(source);
+        let mut inserts = table_math_pipes(&masked);
+        inserts.extend(nested_bracket_pairs(&masked));
         if inserts.is_empty() {
-            return Self { text: source.into(), inserted: Vec::new() };
+            return Self { text: masked, inserted: Vec::new() };
         }
+        let source = masked.as_ref();
         inserts.sort_unstable();
         let mut text = String::with_capacity(source.len() + inserts.len());
         let mut inserted = Vec::with_capacity(inserts.len());

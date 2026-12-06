@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare membatasi tunnel cepat baru dari jaringan ini. Tunggu beberapa menit lalu coba lagi.",
  "Code block": "Blok kode",
  "Collapse all folders": "Ciutkan semua folder",
+ "Collapse repeated math dollar delimiters": "Gabungkan tanda dolar rumus yang berulang",
  "Complete an unfinished math dollar delimiter": "Lengkapi pembatas dolar matematika yang belum selesai",
  "Confirm clear": "Konfirmasi pembersihan",
  "Connect an agent": "Hubungkan agen",

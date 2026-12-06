@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare обмежує нові швидкі тунелі з цієї мережі. Зачекайте кілька хвилин і спробуйте знову.",
  "Code block": "Блок коду",
  "Collapse all folders": "Згорнути всі теки",
+ "Collapse repeated math dollar delimiters": "Об’єднати повторювані знаки долара у формулах",
  "Complete an unfinished math dollar delimiter": "Доповнити незакритий математичний знак долара",
  "Confirm clear": "Підтвердити очищення",
  "Connect an agent": "Під’єднати агента",

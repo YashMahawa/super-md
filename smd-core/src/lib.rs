@@ -1399,7 +1399,7 @@ impl<'a> Renderer<'a> {
 pub(crate) fn render_fragment(markdown: &str, assets: &HashMap<String, Vec<u8>>) -> Result<String> {
     let body = frontmatter::strip_frontmatter(markdown);
     let stripped = strip_percent_comments(body);
-    let normalized = normalize_table_math(&normalize_callouts_body(&stripped));
+    let normalized = normalize_table_math(&normalize_callouts_body(&smd_document::repair::mask_dollar_runs(&stripped)));
     let events = study::enrich_events(&normalized, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SUBSCRIPT | Options::ENABLE_SUPERSCRIPT | Options::ENABLE_MATH);
     let mut equations = HashMap::new();
     for event in &events {
@@ -1417,7 +1417,7 @@ pub fn source(markdown: &str, options: &PdfOptions, assets: &HashMap<String, Vec
         None => (String::new(), markdown.strip_prefix('\u{feff}').unwrap_or(markdown)),
     };
     let stripped = strip_percent_comments(raw_body);
-    let normalized = normalize_table_math(&normalize_callouts_body(&stripped));
+    let normalized = normalize_table_math(&normalize_callouts_body(&smd_document::repair::mask_dollar_runs(&stripped)));
     let events = study::enrich_events(&normalized, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SUBSCRIPT | Options::ENABLE_SUPERSCRIPT | Options::ENABLE_TASKLISTS | Options::ENABLE_MATH | Options::ENABLE_FOOTNOTES);
     let footnote_defs = collect_footnote_definitions(&events);
     let mut headings = HashMap::new();

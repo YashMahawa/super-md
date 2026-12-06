@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare এই নেটওয়ার্ক থেকে নতুন কুইক টানেল সীমিত করছে। কয়েক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
  "Code block": "কোড ব্লক",
  "Collapse all folders": "সব ফোল্ডার গুটিয়ে নিন",
+ "Collapse repeated math dollar delimiters": "পুনরাবৃত্ত গণিত ডলার চিহ্ন একত্র করুন",
  "Complete an unfinished math dollar delimiter": "অসম্পূর্ণ গণিত ডলার সীমানা সম্পূর্ণ করুন",
  "Confirm clear": "মোছা নিশ্চিত করুন",
  "Connect an agent": "এজেন্ট সংযুক্ত করুন",

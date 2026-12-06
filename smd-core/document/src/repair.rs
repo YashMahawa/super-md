@@ -388,6 +388,8 @@ fn scan(markdown: &str) -> Context<'_> {
 /// Validated repairs for `markdown`, ordered by position.
 pub fn suggest_repairs(markdown: &str) -> Vec<Repair> {
     let mut context = scan(markdown);
+    // First, so no later pass wraps part of a corrupted span again.
+    dollar_runs(&mut context);
     dollar_wrapped_delimiters(&mut context);
     escaped_delimiters(&mut context);
     existing_math(&mut context);
@@ -509,6 +511,153 @@ fn existing_math(context: &mut Context) {
     }
 }
 
+/// Unescaped `$` on the line (or table cell) before `at`. An odd count
+/// means `at` is already inside an opened formula, however malformed.
+fn open_dollars_before(context: &Context, at: usize) -> usize {
+    let markdown = context.markdown;
+    let line = markdown[..at].rfind('\n').map_or(0, |line| line + 1);
+    let mut start = line;
+    if context.in_table(at) {
+        // The cell starts after the last unescaped pipe outside a formula.
+        let mut dollars = 0;
+        let mut previous = '\0';
+        for (offset, ch) in markdown[line..at].char_indices() {
+            if ch == '$' && previous != '\\' {
+                dollars += 1;
+            } else if ch == '|' && previous != '\\' && dollars % 2 == 0 {
+                start = line + offset + 1;
+            }
+            previous = ch;
+        }
+    }
+    let mut count = 0;
+    let mut previous = '\0';
+    for ch in markdown[start..at].chars() {
+        if ch == '$' && previous != '\\' {
+            count += 1;
+        }
+        previous = if previous == '\\' && ch == '\\' { '\0' } else { ch };
+    }
+    count
+}
+
+/// Corrupted delimiters left by earlier repair runs or by pasting, all on
+/// one line: a run of dollars before a formula closed by a single `$`
+/// (`$$$$$$$\dfrac{2a}{b}$`, `$$\dfrac{1}{\|a\|}$`), a stray character
+/// between them (`($.$$\frac{a}{b}$)`) and a bare `$\displaystyle$` split
+/// from the formula it styles. Each becomes one inline formula, so a
+/// second application finds nothing to change.
+fn dollar_runs(context: &mut Context) {
+    static RUN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\$(\\(?:displaystyle|textstyle)[ \t]*)?(?:[. \t]*\$)+").unwrap()
+    });
+    let markdown = context.markdown;
+    let bytes = markdown.as_bytes();
+    for found in RUN.find_iter(markdown) {
+        let (from, open_end) = (found.start(), found.end());
+        let style = RUN.captures(found.as_str()).and_then(|c| c.get(1)).map_or("", |m| m.as_str().trim());
+        // A boundary before the run: not the closing `$` of another formula.
+        let lead = markdown[..from].chars().next_back();
+        if lead.is_some_and(|c| !(c.is_whitespace() || matches!(c, '|' | '(' | '[' | ':' | ','))) {
+            continue;
+        }
+        if !markdown[open_end..].starts_with('\\') || !bytes.get(open_end + 1).is_some_and(u8::is_ascii_alphabetic) {
+            continue;
+        }
+        // The formula runs to the next unescaped `$` on the line; inside a
+        // table an unescaped pipe would end the cell first.
+        let table = context.in_table(from);
+        let mut end = None;
+        let mut index = open_end;
+        while index < markdown.len() {
+            match bytes[index] {
+                b'\n' => break,
+                b'\\' => {
+                    index += 1 + markdown[index + 1..].chars().next().map_or(0, char::len_utf8);
+                    continue;
+                }
+                b'|' if table => break,
+                b'$' => {
+                    end = Some(index);
+                    break;
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        let Some(close) = end else { continue };
+        // `$$…$$` is a real display formula; leave it alone.
+        if bytes.get(close + 1) == Some(&b'$') {
+            continue;
+        }
+        let body = &markdown[open_end..close];
+        if !strong(body) || !valid_formula(body) {
+            continue;
+        }
+        let after = format!("${style}{body}$");
+        let to = close + 1;
+        if context.changes.len() >= LIMIT
+            || overlaps(&context.protected, from, to)
+            || context.changes.iter().any(|change| from < change.to && to > change.from)
+            || markdown[from..to] == after
+        {
+            continue;
+        }
+        context.changes.push(Repair {
+            from,
+            to,
+            before: markdown[from..to].to_owned(),
+            after,
+            reason: "Collapse repeated math dollar delimiters",
+        });
+        // Later passes must not wrap the inside of this span.
+        context.math.push((from, to));
+    }
+}
+
+/// The note as readers should parse it: each corrupted dollar run that
+/// "Collapse repeated math dollar delimiters" would fix is neutralised with
+/// the same byte length, so source offsets stay valid. `$$$\frac{a}{b}$`
+/// reads as `${} \frac{a}{b}$`, and `$\displaystyle$$\frac…$` keeps its
+/// style instead of printing `\displaystyle` as text.
+pub fn mask_dollar_runs(markdown: &str) -> std::borrow::Cow<'_, str> {
+    static CANDIDATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$[. \t]*\$\\[A-Za-z]").unwrap());
+    if !CANDIDATE.is_match(markdown) {
+        return markdown.into();
+    }
+    let mut context = scan(markdown);
+    dollar_runs(&mut context);
+    if context.changes.is_empty() {
+        return markdown.into();
+    }
+    let mut text = markdown.to_owned();
+    for change in context.changes.iter().rev() {
+        let Some(body_and_close) = change.after.strip_prefix('$') else { continue };
+        let removed = change.before.len() - change.after.len();
+        let style_len = body_and_close.find(|c: char| c != '\\' && !c.is_ascii_alphabetic()).filter(|_| body_and_close.starts_with("\\displaystyle") || body_and_close.starts_with("\\textstyle")).map_or(0, |_| {
+            if body_and_close.starts_with("\\displaystyle") { "\\displaystyle".len() } else { "\\textstyle".len() }
+        });
+        let (style, rest) = body_and_close.split_at(style_len);
+        // Padding that is valid inside TeX and never starts the formula
+        // with a blank (`$ x$` is not math): empty groups, then one space.
+        let padding = if removed == 1 && style.is_empty() {
+            None
+        } else {
+            Some(format!("{}{}", "{}".repeat(removed / 2), if removed % 2 == 1 { " " } else { "" }))
+        };
+        let replacement = match padding {
+            Some(padding) => format!("${style}{padding}{rest}"),
+            // One extra dollar: the blank goes after the closing one.
+            None => format!("{} ", change.after),
+        };
+        debug_assert_eq!(replacement.len(), change.before.len());
+        if replacement.len() == change.before.len() {
+            text.replace_range(change.from..change.to, &replacement);
+        }
+    }
+    text.into()
+}
+
 /// `\$x^2\$`: copied math whose dollars were escaped.
 fn copied_dollars(context: &mut Context) {
     static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\\$([^\n$]+)\\\$").unwrap());
@@ -602,6 +751,11 @@ fn inline_commands(context: &mut Context) {
     for found in START.find_iter(markdown) {
         let from = found.start();
         if overlaps(&context.protected, from, found.end()) || overlaps(&context.math, from, found.end()) {
+            continue;
+        }
+        // Already after an opening `$` (however malformed the formula is):
+        // wrapping it again added one more `$` on every application.
+        if open_dollars_before(context, from) % 2 == 1 {
             continue;
         }
         let limit = markdown.len().min(from + 2000);
@@ -830,5 +984,97 @@ mod tests {
     fn paste_inside_math_is_untouched() {
         assert_eq!(repair_pasted("\\\\(x\\\\)", "Value $a + "), "\\\\(x\\\\)");
         assert_eq!(repair_pasted("\\\\(x_1\\\\)", "Value "), "$x_1$");
+    }
+}
+
+#[cfg(test)]
+mod idempotence {
+    use super::*;
+
+    const TABLE: &str = "| A | B |\n| --- | --- |\n";
+
+    fn once(markdown: &str) -> String {
+        apply_repairs(markdown, &suggest_repairs(markdown))
+    }
+
+    /// Applying the repairs N times equals applying them once.
+    fn assert_idempotent(markdown: &str) -> String {
+        let first = once(markdown);
+        let mut text = first.clone();
+        for round in 2..=6 {
+            text = once(&text);
+            assert_eq!(text, first, "round {round} changed the note again:\n{markdown}");
+        }
+        first
+    }
+
+    #[test]
+    fn the_corrupted_ece_rows_collapse_to_one_formula() {
+        for (row, expected) in [
+            (
+                r"| $e^{-a|t|}$ ($a > 0$) | $$$$$$$\dfrac{2a}{a^2 + \omega^2}$ |",
+                r"| $e^{-a|t|}$ ($a > 0$) | $\dfrac{2a}{a^2 + \omega^2}$ |",
+            ),
+            (
+                r"| $x(at)$ ($a \ne 0$) | $$\dfrac{1}{\|a\|} X\!\left(j\dfrac{\omega}{a}\right)$ |",
+                r"| $x(at)$ ($a \ne 0$) | $\dfrac{1}{\|a\|} X\!\left(j\dfrac{\omega}{a}\right)$ |",
+            ),
+            (
+                r"| $\displaystyle\int_{-\infty}^{\infty} |x(t)|^2\,dt$ | $\displaystyle$$$$$$\frac{1}{2\pi}\int_{-\infty}^{\infty} \|X(j\omega)\|^2\,d\omega$ |",
+                r"| $\displaystyle\int_{-\infty}^{\infty} |x(t)|^2\,dt$ | $\displaystyle\frac{1}{2\pi}\int_{-\infty}^{\infty} \|X(j\omega)\|^2\,d\omega$ |",
+            ),
+            (
+                r"| $\infty$ | Fastest rate ($.$$\frac{dv_o}{dt}\|_{\max}$) |",
+                r"| $\infty$ | Fastest rate ($\frac{dv_o}{dt}\|_{\max}$) |",
+            ),
+        ] {
+            let note = format!("{TABLE}{row}\n");
+            assert_eq!(assert_idempotent(&note), format!("{TABLE}{expected}\n"));
+        }
+    }
+
+    #[test]
+    fn repairs_are_idempotent_on_mixed_notes() {
+        let cases = [
+            "Inline \\frac{a}{b} in prose and $x$ here.\n",
+            "Chat \\\\( x^2 \\\\) and \\\\[ \\frac{1}{2} \\\\] done.\n",
+            "| T | M |\n| --- | --- |\n| \\\\(|X(f)|\\\\) | Mag |\n| $\\dfrac{1}{2}$ | $$\\frac{a}{b}$$ |\n",
+            "$$\n\\frac{a}{b}\n$$\n\n\\begin{aligned}\nx &= 1\n\\end{aligned}\n",
+            "Two $a$ $\\frac{b}{c}$ and $x$$\\frac{1}{2}$ adjacent.\n",
+            "\\$x^2\\$ copied and \\sqrt{2 broken.\n",
+            "Unclosed $\\frac{1}{2} then \\frac{3}{4} on one line.\n",
+            "$$$\\frac{1}{2}$ and ($.$$\\sqrt{x}$)\n",
+        ];
+        for case in cases {
+            assert_idempotent(case);
+        }
+    }
+
+    #[test]
+    fn readers_parse_corrupted_runs_as_one_formula_with_the_same_length() {
+        for (row, expected) in [
+            ("| x | $$$$$$$\\dfrac{2a}{b}$ |", "| x | ${}{}{}\\dfrac{2a}{b}$ |"),
+            ("| x | $$\\dfrac{1}{\\|a\\|}$ |", "| x | $\\dfrac{1}{\\|a\\|}$  |"),
+            ("| x | $\\displaystyle$$$$$$\\frac{1}{2}$ |", "| x | $\\displaystyle{}{}{}\\frac{1}{2}$ |"),
+            ("| x | ($.$$\\frac{a}{b}$) |", "| x | (${} \\frac{a}{b}$) |"),
+        ] {
+            let note = format!("{TABLE}{row}\n");
+            let masked = mask_dollar_runs(&note);
+            assert_eq!(masked.len(), note.len());
+            assert_eq!(masked, format!("{TABLE}{expected}\n"));
+        }
+        let clean = "Plain $\\frac{a}{b}$ and $$x$$.\n";
+        assert!(matches!(mask_dollar_runs(clean), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn balanced_formulas_are_never_given_more_dollars() {
+        for note in [
+            "Two $a$ $\\frac{b}{c}$ formulas.\n",
+            "Display $$\\frac{a}{b}$$ inline.\n",
+            "| A | B |\n| --- | --- |\n| $\\frac{a}{b}$ | $|x|$ |\n",
+        ] {
+            assert_eq!(once(note), note, "{note}");
+        }
     }
 }

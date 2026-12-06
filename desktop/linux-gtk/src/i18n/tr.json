@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare bu ağdan yeni hızlı tünelleri sınırlıyor. Birkaç dakika bekleyip yeniden deneyin.",
  "Code block": "Kod bloğu",
  "Collapse all folders": "Tüm klasörleri daralt",
+ "Collapse repeated math dollar delimiters": "Yinelenen formül dolar işaretlerini birleştir",
  "Complete an unfinished math dollar delimiter": "Tamamlanmamış bir matematik dolar sınırlayıcısını tamamla",
  "Confirm clear": "Temizlemeyi onayla",
  "Connect an agent": "Bir ajan bağla",

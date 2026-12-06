@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare está limitando nuevos túneles rápidos desde esta red. Espera unos minutos e inténtalo de nuevo.",
  "Code block": "Bloque de código",
  "Collapse all folders": "Contraer todas las carpetas",
+ "Collapse repeated math dollar delimiters": "Unificar signos de dólar de fórmula repetidos",
  "Complete an unfinished math dollar delimiter": "Completar un delimitador de dólar matemático sin terminar",
  "Confirm clear": "Confirmar vaciado",
  "Connect an agent": "Conectar un agente",

@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "تحدّ Cloudflare من الأنفاق السريعة الجديدة من هذه الشبكة. انتظر بضع دقائق ثم أعد المحاولة.",
  "Code block": "كتلة شيفرة",
  "Collapse all folders": "طي كل المجلدات",
+ "Collapse repeated math dollar delimiters": "دمج علامات الدولار المكررة للصيغ",
  "Complete an unfinished math dollar delimiter": "إكمال محدِّد دولار رياضي غير مكتمل",
  "Confirm clear": "تأكيد المسح",
  "Connect an agent": "ربط وكيل",

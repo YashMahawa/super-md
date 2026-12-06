@@ -87,6 +87,7 @@
  "Cloudflare is limiting new quick tunnels from this network. Wait a few minutes and try again.": "Cloudflare가 이 네트워크의 새 빠른 터널을 제한하고 있습니다. 몇 분 후 다시 시도하세요.",
  "Code block": "코드 블록",
  "Collapse all folders": "모든 폴더 접기",
+ "Collapse repeated math dollar delimiters": "반복된 수식 달러 기호 합치기",
  "Complete an unfinished math dollar delimiter": "끝나지 않은 수식 달러 구분자 완성",
  "Confirm clear": "지우기 확인",
  "Connect an agent": "에이전트 연결",
