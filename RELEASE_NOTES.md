@@ -10,6 +10,9 @@
 - **LaTeX repair no longer corrupts formulas.** In beta 2, applying "Enclose an inline formula missing dollar signs" to a formula in a table cell added one more `$` each time (`$$\dfrac{2a}{b}$`). Repairs are now safe to apply repeatedly, and a new repair, "Collapse repeated math dollar delimiters", fixes notes that were already damaged. Until you repair them, the reader and PDF export show those formulas properly instead of raw LaTeX or a stray `$`.
 
 ### App
+- **Step decks in Markdown.** An `smd-steps` block can now hold plain Markdown: an optional `# Title`, an introduction, then one `## heading` per step whose body can include maths, pictures, GIFs, code, tables and diagrams. Steps show as slide-like cards with Previous/Next, swipe and keyboard navigation, and the expand button or F5 presents them full screen. PDF export prints every step in order. JSON decks still work.
+- **Export to Obsidian** as a Markdown ZIP: one `.md` file per note plus an `assets/` folder. Step cards become collapsible callouts, and diagrams and charts become images.
+- **Your reading place stays put** when you go full screen, resize the window, or switch theme or mode. In beta 2 it could jump to another section.
 - **Folders** are a tree that folds and unfolds and remembers its state; folders without any note inside are hidden and reappear as soon as a note is added.
 - **Recent notes** can be removed, pinned or cleared.
 - **Image and diagram viewer**: edge-to-edge, with floating controls that fade away; zoom, Fit and 1:1. GIFs animate in the viewer too, a link to a picture opens it in the viewer, and a link to a missing picture or document no longer creates "name.gif.md".
@@ -25,7 +28,7 @@ The Android app (0.7.0-beta.3) catches up with the Linux app:
 - **Obsidian-style editing** in Live and Source: lists, tasks and quotes continue on Enter, brackets and maths pair up, a `/` command menu and `[[` note-link suggestions, and pasted links, YouTube cards, rich text and pictures handled the same way as on Linux.
 - **Folders and Recent** work as on Linux: a folding folder tree that hides folders without notes, and Recent notes you can remove, pin or clear.
 - **Immersive picture and diagram viewer** with pinch zoom, double-tap zoom and animated GIFs.
-- The splash screen follows the app's theme.
+- The splash screen follows the app's theme, and GIFs pause when they are off screen or when system animations are turned off.
 
 Install `Super-MD-0.7.0-beta.3-arm64-release.apk` below over 0.6.34 (it is signed with the same key, so your notes and settings stay). Its in-app updater follows stable releases only.
 
