@@ -134,29 +134,68 @@ fn import_writing(qt: Option<Value>) {
 fn import_appearance(qt: Option<Value>) {
     if let Some(qt) = qt {
         let path = glib::user_config_dir().join("super-md/native-gtk-theme.json");
-        let mut value = std::fs::read(&path)
+        let saved = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({}));
-        let schemes = ["system", "light", "dark", "black"];
-        for (from, to) in [("theme", "scheme"), ("fullTheme", "fullscreen")] {
-            if let Some(scheme) = qt[from].as_str().filter(|name| schemes.contains(name)) {
-                value[to] = Value::from(scheme);
-            }
-        }
-        if let Some(accent) = qt["accent"].as_str().filter(|name| {
-            ["system", "blue", "violet", "rose", "amber", "green"].contains(name)
-        }) {
-            value["accent"] = Value::from(accent);
-        }
-        if let Some(motion) = qt["motion"].as_bool() {
-            value["motion"] = Value::from(motion);
-        }
+            .filter(Value::is_object);
+        let value = merged_appearance(saved, &qt);
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = std::fs::write(&path, value.to_string());
     }
     crate::fonts::update_settings(|file| file.set_boolean("Import", "QtAppearance", true));
+}
+
+/// Qt's appearance choices added to the GTK appearance file: only where the
+/// file has no choice of its own, so a theme, colour or motion already
+/// chosen in GTK is never replaced (a missing import mark, as after copying
+/// a config, must not flip a saved Light to Qt's Dark).
+fn merged_appearance(saved: Option<Value>, qt: &Value) -> Value {
+    let mut value = saved.unwrap_or_else(|| json!({}));
+    let mut fill = |key: &str, next: &str| {
+        if value.get(key).is_none_or(Value::is_null) {
+            value[key] = Value::from(next);
+        }
+    };
+    let schemes = ["system", "light", "dark", "black"];
+    for (from, to) in [("theme", "scheme"), ("fullTheme", "fullscreen")] {
+        if let Some(scheme) = qt[from].as_str().filter(|name| schemes.contains(name)) {
+            fill(to, scheme);
+        }
+    }
+    if let Some(accent) =
+        qt["accent"].as_str().filter(|name| ["system", "blue", "violet", "rose", "amber", "green"].contains(name))
+    {
+        fill("accent", accent);
+    }
+    if let Some(motion) = qt["motion"].as_bool() {
+        if value.get("motion").is_none_or(Value::is_null) {
+            value["motion"] = Value::from(motion);
+        }
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merged_appearance;
+    use serde_json::json;
+
+    #[test]
+    fn importing_qt_never_replaces_a_saved_gtk_appearance() {
+        let qt = json!({ "theme": "dark", "fullTheme": "black", "accent": "system", "motion": false });
+        let saved = json!({ "accent": "amber", "fullscreen": "system", "motion": true, "scheme": "light" });
+        assert_eq!(merged_appearance(Some(saved.clone()), &qt), saved);
+        // Without a GTK file, Qt's choices are taken.
+        let fresh = merged_appearance(None, &qt);
+        assert_eq!(fresh["scheme"], "dark");
+        assert_eq!(fresh["fullscreen"], "black");
+        assert_eq!(fresh["accent"], "system");
+        assert_eq!(fresh["motion"], false);
+        // Missing keys are filled, chosen ones kept.
+        let partial = merged_appearance(Some(json!({ "scheme": "light" })), &qt);
+        assert_eq!(partial["scheme"], "light");
+        assert_eq!(partial["fullscreen"], "black");
+    }
 }
