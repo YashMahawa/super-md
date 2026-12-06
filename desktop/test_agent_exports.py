@@ -14,7 +14,7 @@ import agent_exports
 import documents
 from agent_documents import AgentDocumentError, DocumentStore, RevisionConflict
 from agent_cli import main as agent_cli_main
-from agent_exports import DEFAULT_PDF_OPTIONS, export_pdf, export_smd, find_engine, validate_pdf_options
+from agent_exports import DEFAULT_PDF_OPTIONS, export_obsidian, export_pdf, export_smd, find_engine, validate_pdf_options
 from documents import open_note
 
 
@@ -45,6 +45,7 @@ class AgentExportsTest(unittest.TestCase):
         markdown = "```smd-steps\n" + deck + "\n```\n\n![Normal](three.svg)"
         self.assertEqual(_image_destinations(markdown), ["three.svg", "assets/one.svg", "assets/two.svg"])
         self.assertEqual(_image_destinations("````text\n" + markdown + "\n````"), [])
+        self.assertEqual(_image_destinations("````smd-steps\n## One\n\n![a](a.gif)\n````\n"), ["a.gif"])
 
     def test_pdf_options_cover_all_desktop_controls_and_reject_invalid_values(self):
         options = validate_pdf_options({"pageSize": "letter", "margin": 22, "fontSize": 12,
@@ -69,6 +70,31 @@ class AgentExportsTest(unittest.TestCase):
         self.assertEqual(base64.b64decode(assets["assets/image-1.svg"].split(",", 1)[1]), svg)
         self.assertGreater(result["bytes"], 0)
         self.assertEqual(result["format"], "supermd-smd")
+
+    def test_obsidian_zip_has_plain_markdown_steps_callouts_and_resolving_assets(self):
+        import zipfile
+        gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"
+        (self.root / "anim.gif").write_bytes(gif)
+        (self.root / "source.md").write_text(
+            "---\ntags: [dsa]\n---\n# Heaps\n\nSee [[Other.smd]] and [x](Other.smd).\n\n"
+            "````smd-steps\n# Insert\n\n## Append\n\n![leaf](anim.gif)\n\n$$i = n$$\n\n"
+            "## Sift up\n\n```smd-tree\n{\"values\":[\"9\",\"4\"]}\n```\n````\n", encoding="utf-8")
+        export_smd(self.store, "source.md", "packed.smd", engine=self.engine)
+        result = export_obsidian(self.store, "packed.smd", "vault.zip", engine=self.engine)
+        self.assertEqual(result["format"], "obsidian-zip")
+        with zipfile.ZipFile(self.root / "vault.zip") as archive:
+            names = set(archive.namelist())
+            markdown = archive.read("packed.md").decode("utf-8")
+            self.assertEqual(archive.read("assets/image-1.gif"), gif)
+        self.assertTrue(markdown.startswith("---\ntags: [dsa]\n---\n"))
+        self.assertIn("> [!example]- Step 1 of 2: Append\n> ![leaf](assets/image-1.gif)", markdown)
+        self.assertIn("[[Other]]", markdown)
+        self.assertIn("](Other.md)", markdown)
+        self.assertNotIn("```smd-", markdown)
+        for target in __import__("re").findall(r"!\[[^\]]*\]\(([^)]+)\)", markdown):
+            self.assertIn(target, names)
+        with self.assertRaises(RevisionConflict):
+            export_obsidian(self.store, "packed.smd", "vault.zip", engine=self.engine)
 
     def test_native_pdf_export_passes_options_and_does_not_execute_python(self):
         source = self.root / "report.md"

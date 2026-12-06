@@ -92,7 +92,8 @@ def _parser() -> argparse.ArgumentParser:
             p.add_argument("output_path")
             p.add_argument("--revision", required=True)
         elif command == "export":
-            p.add_argument("format", choices=("smd", "pdf"))
+            p.add_argument("format", choices=("smd", "pdf", "obsidian"),
+                           help="smd, pdf, or obsidian (a .zip of plain Markdown and assets for Obsidian)")
             p.add_argument("output_path", help="New output file path inside an allowed root")
             p.add_argument("--engine", help="Path to the native smd-engine executable")
             p.add_argument("--font-dir", help="Optional directory of TTF/OTF assets for PDF export")
@@ -244,10 +245,12 @@ def main(argv: list[str] | None = None) -> int:
                 if not isinstance(options, dict):
                     raise AgentDocumentError("PDF options must be a JSON object")
             try:
-                from .agent_exports import export_pdf, export_smd
+                from .agent_exports import export_obsidian, export_pdf, export_smd
             except ImportError:
-                from agent_exports import export_pdf, export_smd
-            if args.format == "pdf":
+                from agent_exports import export_obsidian, export_pdf, export_smd
+            if args.format == "obsidian":
+                result = export_obsidian(store, args.path, args.output_path, engine=args.engine)
+            elif args.format == "pdf":
                 result = export_pdf(store, args.path, args.output_path, options=options,
                                     engine=args.engine, font_dir=args.font_dir)
             else:

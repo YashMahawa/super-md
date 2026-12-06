@@ -40,6 +40,7 @@ super-md agent --root /path/to/notes assets chapter.smd
 super-md agent --root /path/to/notes replace-asset chapter.smd ASSET_ID 'replacement image.svg' --revision SHA256
 super-md agent --root /path/to/notes export chapter.md smd portable.smd
 super-md agent --root /path/to/notes export chapter.md pdf print.pdf --options-json '{"pageSize":"letter","margin":18}'
+super-md agent --root /path/to/notes export chapter.smd obsidian chapter-obsidian.zip
 ```
 
 `inspect` includes the first bounded outline page. `read --heading` accepts its
@@ -116,7 +117,11 @@ Source image paths may include Unicode and spaces; generated internal names
 remain compatible with the portable SMD format.
 
 The `export` command writes a new file inside an allowed root and never replaces
-an existing output. PDF export uses the native `smd-engine` and accepts the
+an existing output. `obsidian` writes a ZIP of one plain `.md` and an `assets/`
+folder: step cards become collapsible `[!example]-` callouts, Super MD diagram,
+tree and chart blocks become SVG images (their source kept in an HTML comment),
+and maths, Mermaid, callouts, wikilinks and frontmatter stay as Obsidian reads
+them. Links to other `.smd` notes point at `.md`. PDF export uses the native `smd-engine` and accepts the
 desktop page controls: `pageSize`, `margin`, `fontSize`, `lineHeight`,
 `paragraphSpacing`, `fontFamily`, `pageNumbers`, `themed`, and `themeAccent`.
 The engine is found automatically beside the installed launchers (the install

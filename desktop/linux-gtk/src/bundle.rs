@@ -1,7 +1,7 @@
 use crate::{assets, note::Format};
 use crate::i18n::tr;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
+use pulldown_cmark::{Event, Tag, TagEnd};
 use smd_portable::{asset_mime, image_bytes, PortableDocument};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -43,7 +43,7 @@ pub(super) fn write(
     if markdown.len() > 20_000_000 {
         return Err(tr("The export supports up to 20 MB of note text.").into());
     }
-    let portable = prepare(markdown, source, original, matches!(kind, Export::Archive))?;
+    let portable = prepare(markdown, source, original)?;
     match kind {
         Export::Portable => {
             let document = PortableDocument::new(
@@ -60,26 +60,33 @@ pub(super) fn write(
             publish(&output, |file| file.write_all(&bytes))
         }
         Export::Markdown => write_markdown(&output, portable),
-        Export::Archive => publish(&output, |file| {
-            let mut archive = zip::ZipWriter::new(file);
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated)
-                .compression_level(Some(4));
-            let name = output
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .replace(['\\', ':', '<', '>', '"', '|', '?', '*'], "_");
-            archive.start_file(format!("{name}.md"), options)?;
-            archive.write_all(portable.markdown.as_bytes())?;
-            for (name, data) in portable.assets {
-                let (_, bytes) = image_bytes(&data).map_err(io::Error::other)?;
-                archive.start_file(name, options)?;
-                archive.write_all(&bytes)?;
+        Export::Archive => {
+            // Obsidian-ready: the engine turns step cards, diagrams and charts
+            // into plain Markdown and SVG, keeping maths, Mermaid and links.
+            let engine = crate::engine_path().ok_or(tr("The native engine is unavailable."))?;
+            let name = output.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let request = serde_json::json!({ "notes": [{
+                "name": name,
+                "content": portable.markdown,
+                "assets": portable.assets.iter().map(|(key, data)| (key.clone(), data.to_string())).collect::<BTreeMap<_, _>>(),
+            }] })
+            .to_string();
+            let mut child = std::process::Command::new(engine)
+                .arg("obsidian-json")
+                .arg(&output)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|error| error.to_string())?;
+            child.stdin.take().ok_or("No engine input")?.write_all(request.as_bytes()).map_err(|error| error.to_string())?;
+            let result = child.wait_with_output().map_err(|error| error.to_string())?;
+            if result.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&result.stderr).lines().next().unwrap_or_default().to_string())
             }
-            archive.finish()?;
-            Ok(())
-        }),
+        }
     }
 }
 
@@ -92,7 +99,6 @@ fn prepare(
     markdown: String,
     source: &Path,
     original: Format,
-    diagrams: bool,
 ) -> Result<Bundle, String> {
     let mut assets = match &original {
         Format::Portable { .. } => original.assets(),
@@ -149,41 +155,39 @@ fn prepare(
                 };
                 replacements.push((range, format!("![{alt}]({name}{title})")));
             }
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) if diagrams => {
-                let lang = info.split_whitespace().next().unwrap_or_default();
-                if !matches!(lang.to_ascii_lowercase().as_str(), "mermaid" | "svg") {
-                    continue;
-                }
-                let mut body = String::new();
-                for (event, _) in events.by_ref() {
-                    match event {
-                        Event::End(TagEnd::CodeBlock) => break,
-                        Event::Text(text) => body.push_str(&text),
-                        _ => {}
-                    }
-                }
-                let svg = if lang.eq_ignore_ascii_case("mermaid") {
-                    smd_document::mermaid::render(&body, false)
-                } else {
-                    Some(body)
-                };
-                if let Some(svg) = svg {
-                    let mime = "image/svg+xml";
-                    let data = data_url(mime, svg.as_bytes());
-                    let name = insert(&mut assets, &mut ids, &mut bytes, mime, data)?;
-                    let next = if markdown[range.clone()].ends_with('\n') {
-                        "\n"
-                    } else {
-                        ""
-                    };
-                    replacements.push((range, format!("![Diagram]({name}){next}")));
-                }
-            }
             _ => {}
         }
     }
     drop(events);
     drop(prepared);
+    // Images written inside Markdown step decks travel with the note too.
+    for image in smd_document::step_images(&markdown) {
+        let target = image.target.as_str();
+        if assets.contains_key(target) {
+            continue;
+        }
+        let name = if let Some(name) = mapped.get(target) {
+            name.clone()
+        } else {
+            let Some(resolved) = assets::Image::resolve(&file, &original, target) else {
+                continue;
+            };
+            let Some((mime, data)) = image_data(resolved) else {
+                return Err(trf!("Could not bundle the image {target}.", target = target));
+            };
+            let name = insert(&mut assets, &mut ids, &mut bytes, mime, data)?;
+            mapped.insert(target.into(), name.clone());
+            name
+        };
+        let alt = image.alt.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
+        let title = if image.title.is_empty() {
+            String::new()
+        } else {
+            format!(" \"{}\"", image.title.replace('\\', "\\\\").replace('"', "\\\""))
+        };
+        replacements.push((image.range, format!("![{alt}]({name}{title})")));
+    }
+    replacements.sort_by_key(|(range, _)| range.start);
     let mut markdown = markdown;
     for (range, text) in replacements.into_iter().rev() {
         markdown.replace_range(range, &text);
@@ -327,7 +331,7 @@ mod tests {
         let source_dir = tempfile::tempdir().unwrap();
         let export_dir = tempfile::tempdir().unwrap();
         let source = source_dir.path().join("original.md");
-        let text = format!("# Export\n\n![local](input.svg)\n\n![same][image]\n\n[image]: input.svg\n\n```svg\n{SVG}\n```\n\n```mermaid\nflowchart TD\nA --> B\n```\n");
+        let text = format!("# Export\n\n![local](input.svg)\n\n![same][image]\n\n[image]: input.svg\n\n```svg\n{SVG}\n```\n\n```mermaid\nflowchart TD\nA --> B\n```\n\n````smd-steps\n## One\n\n![step](input.svg)\n````\n");
         fs::write(source_dir.path().join("input.svg"), SVG).unwrap();
         fs::write(&source, &text).unwrap();
         let format = Format::Markdown { utf8_bom: false };
@@ -344,6 +348,7 @@ mod tests {
         let packed = PortableDocument::decode_bytes(&fs::read(portable).unwrap()).unwrap();
         assert!(packed.markdown.contains("![local](assets/linked-1.svg)"));
         assert!(packed.markdown.contains("![same](assets/linked-1.svg)"));
+        assert!(packed.markdown.contains("![step](assets/linked-1.svg)"));
         assert_eq!(packed.assets.len(), 1);
         assert_eq!(
             image_bytes(&packed.assets["assets/linked-1.svg"])
@@ -367,25 +372,19 @@ mod tests {
             SVG.as_bytes()
         );
 
-        let archive_path = export_dir.path().join("bundle.zip");
-        write(
-            &archive_path,
-            &source,
-            text.clone(),
-            format.clone(),
-            Export::Archive,
-        )
-        .unwrap();
-        let mut archive = zip::ZipArchive::new(fs::File::open(archive_path).unwrap()).unwrap();
-        assert_eq!(archive.len(), 4);
-        let mut markdown = String::new();
-        archive
-            .by_name("bundle.md")
-            .unwrap()
-            .read_to_string(&mut markdown)
-            .unwrap();
-        assert!(markdown.contains("![Diagram](assets/linked-2.svg)"));
-        assert!(markdown.contains("![Diagram](assets/linked-3.svg)"));
+        // The ZIP is the engine's Obsidian export; run it when one is built.
+        if crate::engine_path().is_some() {
+            let archive_path = export_dir.path().join("bundle.zip");
+            write(&archive_path, &source, text.clone(), format.clone(), Export::Archive).unwrap();
+            let mut archive = zip::ZipArchive::new(fs::File::open(archive_path).unwrap()).unwrap();
+            let mut markdown = String::new();
+            archive.by_name("bundle.md").unwrap().read_to_string(&mut markdown).unwrap();
+            assert!(markdown.contains("![local](assets/linked-1.svg)"), "{markdown}");
+            assert!(markdown.contains("> [!example]- Step 1 of 1: One\n> ![step](assets/linked-1.svg)"), "{markdown}");
+            assert!(markdown.contains("```mermaid\nflowchart TD"), "{markdown}");
+            assert!(markdown.contains("![Diagram](assets/bundle-svg-1.svg)"), "{markdown}");
+            assert!(archive.by_name("assets/linked-1.svg").is_ok());
+        }
         assert_eq!(fs::read_to_string(&source).unwrap(), text);
 
         let existing_asset = export_dir.path().join("assets/linked-1.svg");

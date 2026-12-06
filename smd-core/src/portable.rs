@@ -13,22 +13,32 @@ pub fn pack(markdown: &str, mut load: impl FnMut(&str) -> Result<String>) -> Res
     let options = Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_MATH;
     let mut events = Parser::new_ext(body, options).into_offset_iter();
     let mut assets = BTreeMap::new(); let mut shared = BTreeMap::<String, String>::new(); let mut edits = Vec::new();
+    let mut place = |source: String, alt: &str, title: &str, range: std::ops::Range<usize>| -> Result<()> {
+        let name = if let Some(name) = shared.get(&source) { name.clone() } else {
+            let data = if source.starts_with("data:") { source.clone() } else { load(&source)? };
+            let (mime, _) = image_bytes(&data)?; let extension = match mime { "image/svg+xml" => "svg", "image/jpeg" => "jpg", _ => mime.trim_start_matches("image/") };
+            let name = format!("assets/image-{}.{}", assets.len() + 1, extension);
+            if !new_asset_name(&name) { bail!("Unsafe FMD asset name: {name}"); }
+            assets.insert(name.clone(), data); shared.insert(source, name.clone()); name
+        };
+        let label = alt.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
+        let title = if title.is_empty() { String::new() } else { format!(" \"{}\"", title.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")) };
+        edits.push(((range.start + fm_end)..(range.end + fm_end), format!("![{label}](<{name}>{title})")));
+        Ok(())
+    };
     while let Some((event, range)) = events.next() {
         if let Event::Start(Tag::Image { dest_url, title, .. }) = event {
             let source = dest_url.to_string(); let mut alt = String::new();
             for (event, _) in events.by_ref() { match event { Event::End(TagEnd::Image) => break, Event::Text(text) | Event::Code(text) => alt.push_str(&text), Event::SoftBreak | Event::HardBreak => alt.push(' '), _ => {} } }
-            let name = if let Some(name) = shared.get(&source) { name.clone() } else {
-                let data = if source.starts_with("data:") { source.clone() } else { load(&source)? };
-                let (mime, _) = image_bytes(&data)?; let extension = match mime { "image/svg+xml" => "svg", "image/jpeg" => "jpg", _ => mime.trim_start_matches("image/") };
-                let name = format!("assets/image-{}.{}", assets.len() + 1, extension);
-                if !new_asset_name(&name) { bail!("Unsafe FMD asset name: {name}"); }
-                assets.insert(name.clone(), data); shared.insert(source, name.clone()); name
-            };
-            let label = alt.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
-            let title = if title.is_empty() { String::new() } else { format!(" \"{}\"", title.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")) };
-            edits.push(((range.start + fm_end)..(range.end + fm_end), format!("![{label}](<{name}>{title})")));
+            place(source, &alt, &title, range)?;
         }
     }
+    // Images written inside Markdown step decks travel with the note too.
+    for image in smd_document::step_images(body) {
+        place(image.target, &image.alt, &image.title, image.range)?;
+    }
+    drop(place);
+    edits.sort_by_key(|(range, _): &(std::ops::Range<usize>, String)| range.start);
     let mut content = markdown.to_string();
     for (range, image) in edits.into_iter().rev() { content.replace_range(range, &image); }
     let bundle = PortableDocument::new(content, assets); bundle.validate()?; Ok(bundle)
@@ -36,6 +46,12 @@ pub fn pack(markdown: &str, mut load: impl FnMut(&str) -> Result<String>) -> Res
 #[cfg(test)] mod tests {
     use super::*;
     use base64::{engine::general_purpose::STANDARD, Engine};
+    #[test] fn packs_images_written_inside_markdown_step_decks() {
+        let svg = format!("data:image/svg+xml;base64,{}", STANDARD.encode(b"<svg xmlns='http://www.w3.org/2000/svg'/>"));
+        let doc = pack("![a](a.svg)\n\n````smd-steps\n## One\n\n![b](b.svg)\n````\n", |_| Ok(svg.clone())).unwrap();
+        assert_eq!(doc.markdown, "![a](<assets/image-1.svg>)\n\n````smd-steps\n## One\n\n![b](<assets/image-2.svg>)\n````\n");
+        assert_eq!(doc.assets.len(), 2);
+    }
     #[test] fn round_trips_markdown_without_putting_bytes_in_the_editor() {
         let doc = PortableDocument::new("![Proof](assets/proof.svg)\n\n```mermaid\nA --> B\n```".into(), BTreeMap::from([("assets/proof.svg".into(), format!("data:image/svg+xml;base64,{}", STANDARD.encode(b"<svg xmlns='http://www.w3.org/2000/svg'/>")))]));
         let reopened = PortableDocument::decode(&doc.encode().unwrap()).unwrap();

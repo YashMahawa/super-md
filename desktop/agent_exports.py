@@ -239,7 +239,10 @@ def _image_destinations(markdown: str) -> list[str]:
                 language = line[fence.end():].strip()
                 body = []
         elif fence and fence.group(1)[0] == marker[0] and len(fence.group(1)) >= len(marker) and not line[fence.end():].strip():
-            if language in ("smd-steps", "smd-step-grid"):
+            if language in ("smd-steps", "smd-step-grid") and not "\n".join(body).lstrip().startswith("{"):
+                # A Markdown deck: its steps are ordinary Markdown.
+                sources.extend(_image_destinations("\n".join(body)))
+            elif language in ("smd-steps", "smd-step-grid"):
                 try:
                     deck = json.loads("\n".join(body))
                     steps = deck.get("steps", []) if isinstance(deck, dict) else []
@@ -393,6 +396,39 @@ def export_smd(store: DocumentStore, source_value: str, output_value: str, *, en
         return {**result, "source": store.display_path(source), "format": "supermd-smd"}
     except subprocess.TimeoutExpired as exc:
         raise AgentDocumentError("SMD export timed out after 120 seconds") from exc
+    finally:
+        stage.unlink(missing_ok=True)
+
+
+def export_obsidian(store: DocumentStore, source_value: str, output_value: str, *, engine=None) -> dict:
+    """An Obsidian-ready ZIP: one plain .md plus assets/, made by the native engine."""
+    source = store.resolve(source_value)
+    target = store.resolve(output_value, must_exist=False)
+    if target.suffix.lower() != ".zip":
+        raise AgentDocumentError("Obsidian export output must use the .zip extension")
+    if target.exists():
+        raise RevisionConflict("Export never overwrites an existing file")
+    executable = find_engine(engine)
+    fd, stage_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".stage.zip", dir=target.parent)
+    os.close(fd)
+    stage = Path(stage_name)
+    stage.unlink(missing_ok=True)
+    try:
+        completed = subprocess.run([str(executable), "obsidian", str(stage), str(source)],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   timeout=120, check=False, shell=False)
+        if completed.returncode:
+            message = completed.stderr.decode("utf-8", errors="replace")[:1000].strip()
+            raise AgentDocumentError(message or "Obsidian export failed")
+        try:
+            report = json.loads(completed.stdout.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            report = {}
+        result = _publish_create_only(stage, target, max_size=documents.MAX_FILE)
+        return {**result, "source": store.display_path(source), "format": "obsidian-zip",
+                "assets": report.get("assets", 0)}
+    except subprocess.TimeoutExpired as exc:
+        raise AgentDocumentError("Obsidian export timed out after 120 seconds") from exc
     finally:
         stage.unlink(missing_ok=True)
 

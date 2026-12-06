@@ -9,6 +9,7 @@ pub mod reader_plan;
 pub mod agent_ops;
 pub mod android_native;
 pub mod chart;
+pub mod obsidian;
 mod diagram;
 mod equations;
 mod math_compatibility;

@@ -8,6 +8,10 @@ use std::{collections::HashMap, io::{self, Read, Write}, path::{Path, PathBuf}};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExportRequest { content: String, #[serde(default)] assets: HashMap<String, String>, #[serde(default)] options: PdfOptions }
+#[derive(Deserialize)]
+struct ObsidianRequest { notes: Vec<ObsidianNote> }
+#[derive(Deserialize)]
+struct ObsidianNote { name: String, content: String, #[serde(default)] assets: HashMap<String, String> }
 fn read_note(path: &Path) -> Result<(String, Option<PortableDocument>)> {
     if std::fs::metadata(path)?.len() > portable::MAX_FILE as u64 { bail!("Note exceeds 120 MB"); }
     let mut raw = Vec::new();
@@ -335,8 +339,46 @@ fn run() -> Result<()> {
         }
         return Ok(());
     }
-    if command == "help" || command == "--help" { println!("Super MD native engine\n\nread NOTE [--offset N] [--limit N]   Markdown only; default 16000 chars\ninspect NOTE                       Format, counts, asset names; no bytes\nassets NOTE                        Image names, MIME and decoded size\nextract NOTE ASSET OUTPUT           Write one asset to a file (no stdout bytes)\nunpack NOTE OUTPUT_DIR              Extract Markdown and assets into a folder\npack INPUT OUTPUT.smd              Offline portable note with local images\nexport INPUT OUTPUT.pdf             Native Typst PDF (no browser print)\nexport-json OUTPUT.pdf              Prepared content/assets/options from stdin\nvalidate-theme                     Validate theme JSON from stdin\ndoctor                             Report engine capabilities\n\nNo command auto-runs Python or downloads URLs. Existing text .smd and .fmd are readable."); return Ok(()); }
+    if command == "help" || command == "--help" { println!("Super MD native engine\n\nread NOTE [--offset N] [--limit N]   Markdown only; default 16000 chars\ninspect NOTE                       Format, counts, asset names; no bytes\nassets NOTE                        Image names, MIME and decoded size\nextract NOTE ASSET OUTPUT           Write one asset to a file (no stdout bytes)\nunpack NOTE OUTPUT_DIR              Extract Markdown and assets into a folder\npack INPUT OUTPUT.smd              Offline portable note with local images\nexport INPUT OUTPUT.pdf             Native Typst PDF (no browser print)\nexport-json OUTPUT.pdf              Prepared content/assets/options from stdin\nobsidian OUTPUT.zip NOTE...         Obsidian-ready Markdown + assets ZIP\nobsidian-json OUTPUT.zip            Same, notes {{name, content, assets}} from stdin\nvalidate-theme                     Validate theme JSON from stdin\ndoctor                             Report engine capabilities\n\nNo command auto-runs Python or downloads URLs. Existing text .smd and .fmd are readable."); return Ok(()); }
     if command == "doctor" { println!("{{\"engine\":\"typst-mitex\",\"browserPrint\":false,\"portable\":\"supermd-smd\",\"legacyFmd\":true,\"automaticPythonExecution\":false}}"); return Ok(()); }
+    if command == "obsidian" || command == "obsidian-json" {
+        let output = PathBuf::from(args.get(1).context("Expected ZIP output path")?);
+        let mut vault = smd_core::obsidian::Vault::default();
+        let mut notes = Vec::new();
+        if command == "obsidian-json" {
+            let mut input = String::new(); io::stdin().take(portable::MAX_FILE as u64 + 1).read_to_string(&mut input)?;
+            if input.len() > portable::MAX_FILE { bail!("Export request exceeds 120 MB"); }
+            let request: ObsidianRequest = serde_json::from_str(&input)?;
+            for note in request.notes {
+                let resolve = |target: &str| note.assets.get(target).and_then(|data| portable::image_bytes(data).ok()).map(|(mime, bytes)| (mime.to_string(), bytes));
+                notes.push(vault.add_note(&note.name, &note.content, &resolve)?);
+            }
+        } else {
+            if args.len() < 3 { bail!("Expected usage: smd-engine obsidian OUTPUT.zip NOTE..."); }
+            for input in &args[2..] {
+                let path = PathBuf::from(input);
+                let (markdown, note) = read_note(&path)?;
+                let root = path.canonicalize()?.parent().context("No containing folder")?.to_path_buf();
+                let resolve = |target: &str| -> Option<(String, Vec<u8>)> {
+                    if let Some(data) = note.as_ref().and_then(|n| n.assets.get(target)) { return portable::image_bytes(data).ok().map(|(m, b)| (m.to_string(), b)); }
+                    if target.starts_with("data:") { return portable::image_bytes(target).ok().map(|(m, b)| (m.to_string(), b)); }
+                    if target.contains("://") || target.starts_with("//") { return None; }
+                    let local = target.split(['#', '?']).next().unwrap_or(target);
+                    let decoded = percent_encoding::percent_decode_str(local).decode_utf8().ok()?;
+                    // Wikilink embeds name a file anywhere near the note; try beside it first.
+                    let file = root.join(decoded.as_ref()).canonicalize().ok()?;
+                    if !file.starts_with(&root) || std::fs::metadata(&file).ok()?.len() > portable::MAX_IMAGE as u64 { return None; }
+                    let mime = portable::asset_mime(file.to_str()?)?;
+                    Some((mime.to_string(), std::fs::read(file).ok()?))
+                };
+                notes.push(vault.add_note(&portable_markdown_stem(&path), &markdown, &resolve)?);
+            }
+        }
+        atomic_write(&output, &vault.zip()?)?;
+        let assets = vault.files.keys().filter(|name| name.starts_with("assets/")).count();
+        println!("{}", serde_json::json!({"output": output, "notes": notes, "assets": assets}));
+        return Ok(());
+    }
     if command == "export-json" {
         let output = args.get(1).context("Expected PDF output path")?;
         let mut input = String::new(); io::stdin().take(portable::MAX_FILE as u64 + 1).read_to_string(&mut input)?;
