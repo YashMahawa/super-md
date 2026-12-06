@@ -1,7 +1,10 @@
 """TLS client context with both platform trust and bundled public roots."""
 import ssl
 
-import certifi
+try:
+    import certifi
+except ImportError:  # Linux packages run the agent on the system's Python and roots
+    certifi = None
 
 
 def client_context() -> ssl.SSLContext:
@@ -11,9 +14,12 @@ def client_context() -> ssl.SSLContext:
     configured CA file/directory. Adding certifi's bundle is additive, so
     packaged Python still has public roots when its compiled default paths are
     absent without overriding an administrator's configured trust roots.
+    Without certifi (the Linux packages' agent runtime), the platform's roots
+    alone are used; verification stays on either way.
     """
     context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
-    context.load_verify_locations(cafile=certifi.where())
+    if certifi is not None:
+        context.load_verify_locations(cafile=certifi.where())
     # State the security invariants explicitly: adding roots must never turn
     # hostname checks or peer-certificate verification off.
     context.check_hostname = True

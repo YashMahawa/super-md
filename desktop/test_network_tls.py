@@ -59,6 +59,13 @@ class NetworkTlsTests(unittest.TestCase):
         self.assertTrue(context.check_hostname)
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
 
+    def test_without_certifi_the_platform_roots_still_verify(self):
+        # The Linux packages' agent runtime has no certifi (agent-requirements.lock).
+        with patch("network_tls.certifi", None):
+            context = network_tls.client_context()
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+
 
 if __name__ == "__main__":
     unittest.main()
