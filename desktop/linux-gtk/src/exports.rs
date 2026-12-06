@@ -352,10 +352,73 @@ impl DocumentWindow {
                     if let Err(error) = save_options(&options) {
                         document.notify(&trf!("Could not save PDF settings. {error}", error = error));
                     }
+                    document.review_before_pdf(options);
+                    return;
                 }
                 document.pick_export_destination(output, options);
             }
         });
+    }
+
+    /// The LaTeX review's safe repairs, offered before a PDF is typeset:
+    /// broken delimiters otherwise print as raw TeX or fail the export.
+    fn review_before_pdf(self: &Rc<Self>, options: serde_json::Value) {
+        let Some(host) = self.host() else { return };
+        let text = self.source_text();
+        let repairs = smd_document::repair::suggest_repairs(&text);
+        if repairs.is_empty() {
+            self.pick_export_destination(Output::Pdf, options);
+            return;
+        }
+        let count = repairs.len();
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 20);
+        body.add_css_class("prompt-content");
+        body.append(
+            &gtk::Label::builder()
+                .label(tr("Some formulas may print as raw TeX. Repair them before exporting, or export the note as it is."))
+                .xalign(0.0)
+                .wrap(true)
+                .max_width_chars(44)
+                .build(),
+        );
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        actions.set_halign(gtk::Align::End);
+        let cancel = gtk::Button::with_label(tr("Cancel"));
+        cancel.add_css_class("settings-text-button");
+        let anyway = gtk::Button::with_label(tr("Export anyway"));
+        anyway.add_css_class("pill");
+        let repair = gtk::Button::with_label(tr("Repair & Export"));
+        repair.add_css_class("pill");
+        repair.add_css_class("suggested-action");
+        actions.append(&cancel);
+        actions.append(&anyway);
+        actions.append(&repair);
+        body.append(&actions);
+        let title = if count == 1 { tr("1 LaTeX issue found").to_owned() } else { trf!("{count} LaTeX issues found", count = count) };
+        let close = chrome::dialog(&host.root, &title, &body, chrome::DialogSize::Centered(490), || {});
+        let dismiss = close.clone();
+        cancel.connect_clicked(move |_| dismiss());
+        let options = Rc::new(std::cell::RefCell::new(Some(options)));
+        let (weak, dismiss, chosen) = (Rc::downgrade(self), close.clone(), options.clone());
+        anyway.connect_clicked(move |_| {
+            dismiss();
+            if let (Some(document), Some(options)) = (weak.upgrade(), chosen.borrow_mut().take()) {
+                document.pick_export_destination(Output::Pdf, options);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        repair.connect_clicked(move |_| {
+            close();
+            let (Some(document), Some(options)) = (weak.upgrade(), options.borrow_mut().take()) else { return };
+            // The dialog is modal, so the note cannot have changed since.
+            if document.source_text() == text {
+                let all: Vec<&smd_document::repair::Repair> = repairs.iter().collect();
+                crate::repair_panel::apply(&document.source_buffer(), &text, &all);
+                document.refresh_reader();
+            }
+            document.pick_export_destination(Output::Pdf, options);
+        });
+        anyway.grab_focus();
     }
 
     fn pick_export_destination(self: &Rc<Self>, kind: Output, options: serde_json::Value) {
@@ -475,7 +538,7 @@ impl DocumentWindow {
             ],
             gio::SubprocessFlags::STDIN_PIPE
                 | gio::SubprocessFlags::STDOUT_SILENCE
-                | gio::SubprocessFlags::STDERR_SILENCE,
+                | gio::SubprocessFlags::STDERR_PIPE,
         ) else {
             self.notify(tr("Could not start the PDF export."));
             return;
@@ -499,14 +562,71 @@ impl DocumentWindow {
             dismiss();
             if let Some(document) = weak.upgrade() {
                 document.exporting.set(false);
-                if result.is_ok() && finished.is_successful() {
+                let ok = result.as_ref().is_ok() && finished.is_successful();
+                if ok {
                     document.notify(&success);
                 } else if cancelled.get() {
                     document.notify(tr("PDF export canceled."));
                 } else {
-                    document.notify(tr("Could not export the PDF."));
+                    let stderr = match &result {
+                        Ok((_, Some(stderr))) => stderr.to_string(),
+                        Ok(_) => String::new(),
+                        Err(error) => error.to_string(),
+                    };
+                    document.export_failed(&failure_reason(&stderr));
                 }
             }
         });
     }
+
+    /// "Could not export the PDF." with the engine's first real diagnostic
+    /// one click away.
+    fn export_failed(self: &Rc<Self>, reason: &str) {
+        let Some(host) = self.host() else { return };
+        if reason.is_empty() {
+            self.notify(tr("Could not export the PDF."));
+            return;
+        }
+        let root = host.root.clone();
+        let reason = reason.to_owned();
+        let close = Rc::new(std::cell::RefCell::new(None::<chrome::Close>));
+        let hide = close.clone();
+        let dismiss = chrome::toast(
+            &host.root,
+            tr("Could not export the PDF."),
+            Some((tr("Show details"), move || {
+                if let Some(close) = hide.borrow_mut().take() {
+                    close();
+                }
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 16);
+                body.add_css_class("prompt-content");
+                body.append(
+                    &gtk::Label::builder()
+                        .label(&reason)
+                        .xalign(0.0)
+                        .wrap(true)
+                        .wrap_mode(gtk::pango::WrapMode::WordChar)
+                        .selectable(true)
+                        .css_classes(["repair-code"])
+                        .build(),
+                );
+                let done = gtk::Button::with_label(tr("Close"));
+                done.add_css_class("pill");
+                done.set_halign(gtk::Align::End);
+                body.append(&done);
+                let shut = chrome::dialog(&root, tr("PDF export failed"), &body, chrome::DialogSize::Centered(560), || {});
+                done.connect_clicked(move |_| shut());
+            })),
+        );
+        *close.borrow_mut() = Some(dismiss.clone());
+        // Toasts with an action stay until used; this one still times out.
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(12), move || dismiss());
+    }
+}
+
+/// The first diagnostic line the engine printed, without debug noise.
+fn failure_reason(stderr: &str) -> String {
+    let line = stderr.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+    let line = line.strip_prefix("Error: ").unwrap_or(line);
+    line.chars().take(1200).collect()
 }
