@@ -1244,10 +1244,10 @@ def quick_tunnel_url(line: str) -> str | None:
     return f"https://{match.group(1)}.trycloudflare.com"
 
 
-def quick_tunnel_command(cloudflared: str, port: int) -> list[str]:
+def quick_tunnel_command(cloudflared: str, port: int, host: str = "127.0.0.1") -> list[str]:
     """cloudflared argv for a quick tunnel to this loopback port; an existing
     ~/.cloudflared/config.yml must not redirect it."""
-    origin = f"127.0.0.1:{port}"
+    origin = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     return [cloudflared, "tunnel", "--no-autoupdate", "--config", os.devnull,
             "--url", f"http://{origin}", "--http-host-header", origin]
 
@@ -1267,7 +1267,7 @@ def _die_with_parent() -> None:  # runs in the child between fork and exec
 QUICK_TUNNEL_DNS_DELAY = 2.5
 
 
-def start_quick_tunnel(port: int, token: str, *, out=None, progress=None):
+def start_quick_tunnel(port: int, token: str, *, host="127.0.0.1", out=None, progress=None):
     """Find or install cloudflared, start a quick tunnel to ``port`` and print
     the links once Cloudflare assigns an address. Returns the child process."""
     import subprocess
@@ -1289,7 +1289,7 @@ def start_quick_tunnel(port: int, token: str, *, out=None, progress=None):
         process_options = {"start_new_session": True, "preexec_fn": _die_with_parent}
     elif os.name == "nt":
         process_options = {"creationflags": subprocess.CREATE_NO_WINDOW}
-    child = subprocess.Popen(quick_tunnel_command(str(path), port), stdin=subprocess.DEVNULL,
+    child = subprocess.Popen(quick_tunnel_command(str(path), port, host), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              **process_options)
 
@@ -1318,6 +1318,21 @@ def start_quick_tunnel(port: int, token: str, *, out=None, progress=None):
             os.kill(os.getpid(), signal.SIGTERM)
     threading.Thread(target=read, daemon=True).start()
     return child
+
+
+def quick_tunnel_listener(host: str, port: int):
+    """Hold the loopback endpoint from before tunnel startup through ASGI shutdown."""
+    import socket
+    listener = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == "nt":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind((host, port))
+        listener.listen()
+    except OSError:
+        listener.close()
+        raise
+    return listener
 
 
 def _token(args) -> str:
@@ -1368,6 +1383,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.quick_tunnel:
         if args.host not in ("127.0.0.1", "localhost", "::1"):
             parser.error("--quick-tunnel serves on loopback only")
+        if args.host == "localhost":
+            args.host = "127.0.0.1"
         args.transport, args.tunnel, args.path_token = "streamable-http", True, True
     try:
         live_client = None
@@ -1385,7 +1402,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         is_loopback = args.host in ("127.0.0.1", "localhost", "::1")
-        if not 1 <= args.port <= 65535:
+        if not (0 if args.quick_tunnel else 1) <= args.port <= 65535:
             raise ValueError("port must be between 1 and 65535")
         token = _token(args)
         import uvicorn
@@ -1412,13 +1429,23 @@ def main(argv: list[str] | None = None) -> int:
                 allowed_origins=args.allow_origin or [],
             )
         app = BearerAuth(server.streamable_http_app(**kwargs), token, path_token=args.path_token)
-        tunnel = start_quick_tunnel(args.port, token) if args.quick_tunnel else None
+        tunnel = None
+        listener = None
         try:
             # Single worker only: agent edits use process-local operations plus
             # stable filesystem locks, and no public/multi-user deployment is implied.
-            uvicorn.run(app, host=args.host, port=args.port, access_log=False,
-                        timeout_keep_alive=10, timeout_graceful_shutdown=3, limit_concurrency=64,
-                        log_level="warning")
+            options = dict(host=args.host, port=args.port, access_log=False,
+                           timeout_keep_alive=10, timeout_graceful_shutdown=3,
+                           limit_concurrency=64, log_level="warning")
+            if args.quick_tunnel:
+                listener = quick_tunnel_listener(args.host, args.port)
+                options["port"] = listener.getsockname()[1]
+                # Reserve the socket before launching cloudflared, so its
+                # public URL can never forward to a different local listener.
+                tunnel = start_quick_tunnel(options["port"], token, host=args.host)
+                uvicorn.Server(uvicorn.Config(app, **options)).run(sockets=[listener])
+            else:
+                uvicorn.run(app, **options)
         finally:
             if tunnel is not None:
                 tunnel.supermd_stopping = True
@@ -1427,6 +1454,8 @@ def main(argv: list[str] | None = None) -> int:
                     tunnel.wait(timeout=5)
                 except Exception:
                     tunnel.kill()
+            if listener is not None:
+                listener.close()
         return 0
     except (ValueError, OSError, ImportError, RuntimeError) as exc:
         print(f"Super MD MCP server: {exc}", file=sys.stderr)

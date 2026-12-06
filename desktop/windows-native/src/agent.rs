@@ -1,5 +1,4 @@
 use std::io::{self, BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -26,7 +25,6 @@ pub struct Cloud {
 
 impl Cloud {
     pub fn start(runtime: &Path, root: &Path) -> io::Result<Self> {
-        let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
         let job = unsafe {
             let job = CreateJobObjectW(null(), null());
             if job.is_null() {
@@ -54,7 +52,7 @@ impl Cloud {
                 "--host",
                 "127.0.0.1",
                 "--port",
-                &port.to_string(),
+                "0",
                 "--root",
             ])
             .arg(root)

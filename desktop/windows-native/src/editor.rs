@@ -72,6 +72,7 @@ pub fn enter_edit(text: &str, start: usize, end: usize) -> Option<Edit> {
 
 pub struct WikiLink<'a> {
     pub target: &'a str,
+    pub suffix: &'a str,
     pub range: std::ops::Range<usize>,
     pub closed: bool,
 }
@@ -97,6 +98,7 @@ pub fn wiki_at(text: &str, caret: usize) -> Option<WikiLink<'_>> {
     let start = text[..open + 2].chars().count();
     Some(WikiLink {
         target,
+        suffix: &content[target.len()..],
         range: start..start + target.chars().count(),
         closed: closing.is_some(),
     })
@@ -135,6 +137,7 @@ mod tests {
     fn wiki_completion_preserves_aliases_and_uses_character_offsets() {
         let link = wiki_at("🧪 [[Study note|alias]]", 8).unwrap();
         assert_eq!(link.target, "Study note");
+        assert_eq!(link.suffix, "|alias");
         assert_eq!(link.range, 4..14);
         assert!(link.closed);
         assert!(wiki_at("line [[Closed]] space", 20).is_none());

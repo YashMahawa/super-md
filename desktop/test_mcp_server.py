@@ -89,7 +89,7 @@ class QuickTunnelTest(unittest.TestCase):
     def test_quick_tunnel_command_ignores_user_config_and_pins_host_header(self):
         from mcp_server import quick_tunnel_command
         argv = quick_tunnel_command("/bin/cloudflared", 8123)
-        self.assertEqual(argv[:5], ["/bin/cloudflared", "tunnel", "--no-autoupdate", "--config", "/dev/null"])
+        self.assertEqual(argv[:5], ["/bin/cloudflared", "tunnel", "--no-autoupdate", "--config", os.devnull])
         self.assertIn("http://127.0.0.1:8123", argv)
         self.assertEqual(argv[-2:], ["--http-host-header", "127.0.0.1:8123"])
 

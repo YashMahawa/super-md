@@ -1,10 +1,12 @@
 """The shared cloudflared installer uses a private Windows executable."""
 import os
 from pathlib import Path
+import socket
 import unittest
 from unittest.mock import patch
 
 from desktop import cloudflared_setup as setup
+from desktop.mcp_server import quick_tunnel_listener
 
 
 class WindowsCloudflaredSetupTest(unittest.TestCase):
@@ -24,6 +26,14 @@ class WindowsCloudflaredSetupTest(unittest.TestCase):
                 root / "cloudflared.exe",
                 root / "Super MD/bin/cloudflared.exe",
             ])
+
+    def test_quick_tunnel_reserves_the_port_before_external_connection(self):
+        with quick_tunnel_listener("127.0.0.1", 0) as listener:
+            host, port = listener.getsockname()
+            self.assertGreater(port, 0)
+            with socket.socket() as second:
+                with self.assertRaises(OSError):
+                    second.bind((host, port))
 
 
 if __name__ == "__main__":

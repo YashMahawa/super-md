@@ -1514,17 +1514,20 @@ impl Window {
             }
             title
         };
-        let replacement = if link.closed {
-            selected_title.to_owned()
+        let (replacement, end) = if link.closed {
+            (selected_title.to_owned(), link.range.end)
         } else {
-            format!("{selected_title}]]")
+            (
+                format!("{selected_title}{}]]", link.suffix),
+                link.range.end + link.suffix.chars().count(),
+            )
         };
         let caret = link.range.start + replacement.chars().count();
         self.apply_edit(
             text,
             Edit {
                 start: link.range.start,
-                end: link.range.end,
+                end,
                 text: replacement,
                 select: (caret, caret),
             },
