@@ -74,6 +74,7 @@ const NEXT_TAB: usize = 125;
 const COMMANDS: usize = 126;
 const PRESENT_STEPS: usize = 127;
 const AGENTS: usize = 128;
+const VIEW_MEDIA: usize = 129;
 const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (OPEN, "Open note"),
     (WORKSPACE, "Open workspace"),
@@ -90,6 +91,7 @@ const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (SEED, "Custom seed colour"),
     (WORDS, "Word count"),
     (PRESENT_STEPS, "Present steps"),
+    (VIEW_MEDIA, "View note media"),
     (AGENTS, "AI agents"),
     (REPAIR, "Repair LaTeX"),
     (PDF, "Export PDF"),
@@ -2167,6 +2169,21 @@ unsafe extern "system" fn window_proc(
             }
             (REPAIR, 0) => window.repair_math(hwnd),
             (PRESENT_STEPS, 0) => window.present_steps(hwnd),
+            (VIEW_MEDIA, 0) => {
+                if let Some(deck) = crate::projection::media_deck(&window.source_text()) {
+                    let colors = window.colors();
+                    presenter::open(
+                        hwnd,
+                        deck,
+                        window.media_origin(),
+                        window.media_palette(),
+                        [colors.canvas, colors.text, colors.accent],
+                    );
+                } else {
+                    message(hwnd, "This note has no images or diagrams.", MB_OK);
+                }
+            }
+
             (AGENTS, 0) => window.agents(hwnd),
             (SAVE_AS, 0) => window.save(hwnd, true),
             (CLEAR_RECENT, 0) => window.session.borrow_mut().recent.clear(),

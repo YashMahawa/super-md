@@ -16,6 +16,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const CONTENT: i32 = 2010;
 const PREVIOUS: i32 = 2011;
 const NEXT: i32 = 2012;
+const ZOOM_OUT: i32 = 2013;
+const ZOOM_IN: i32 = 2014;
+const EM_SETZOOM: u32 = WM_USER + 225;
 
 struct Presentation {
     deck: StepDeck,
@@ -23,6 +26,7 @@ struct Presentation {
     palette: Palette,
     colors: [u32; 3],
     current: Cell<usize>,
+    zoom: Cell<usize>,
     worker: RefCell<Option<Reader>>,
 }
 
@@ -39,11 +43,16 @@ pub unsafe fn open(
         palette,
         colors,
         current: Cell::new(0),
+        zoom: Cell::new(100),
         worker: RefCell::new(None),
     };
     picker::dialog(
         parent,
-        "Present steps",
+        if presentation.deck.title.is_empty() {
+            "Present steps"
+        } else {
+            &presentation.deck.title
+        },
         (440, 280),
         WS_THICKFRAME | WS_MAXIMIZEBOX,
         Some(window_proc),
@@ -101,7 +110,10 @@ unsafe fn layout(hwnd: HWND) {
     GetClientRect(hwnd, &mut rect);
     let y = (rect.bottom - 38).max(0);
     MoveWindow(GetDlgItem(hwnd, CONTENT), 0, 0, rect.right, y, 1);
-    for (index, id) in [PREVIOUS, NEXT, IDCANCEL].into_iter().enumerate() {
+    for (index, id) in [PREVIOUS, NEXT, ZOOM_OUT, ZOOM_IN, IDCANCEL]
+        .into_iter()
+        .enumerate()
+    {
         MoveWindow(
             GetDlgItem(hwnd, id),
             12 + index as i32 * 100,
@@ -132,6 +144,8 @@ unsafe extern "system" fn window_proc(
             ),
             (PREVIOUS, "BUTTON", "Previous", 0),
             (NEXT, "BUTTON", "Next", BS_DEFPUSHBUTTON as u32),
+            (ZOOM_OUT, "BUTTON", "Zoom out", 0),
+            (ZOOM_IN, "BUTTON", "Zoom in", 0),
             (IDCANCEL, "BUTTON", "Close", 0),
         ] {
             let control = CreateWindowExW(
@@ -193,6 +207,16 @@ unsafe extern "system" fn window_proc(
                 state.current.set(next);
                 state.display(hwnd);
             }
+        }
+        (WM_COMMAND, ZOOM_IN | ZOOM_OUT) => {
+            let zoom = state.zoom.get();
+            let zoom = if action == ZOOM_IN {
+                (zoom + 25).min(400)
+            } else {
+                (zoom - 25).max(50)
+            };
+            state.zoom.set(zoom);
+            SendMessageW(GetDlgItem(hwnd, CONTENT), EM_SETZOOM, zoom, 100);
         }
         (reader::READY, _) => {
             if let Some(formatted) = state.worker.borrow().as_ref().and_then(Reader::take) {

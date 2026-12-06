@@ -32,6 +32,57 @@ pub fn decks(markdown: &str) -> Vec<smd_document::StepDeck> {
         .collect()
 }
 
+#[cfg(windows)]
+pub fn media_deck(markdown: &str) -> Option<smd_document::StepDeck> {
+    let mut steps = Vec::new();
+    for block in blocks(markdown) {
+        if block.kind == BlockKind::Code
+            && matches!(
+                block.language.as_str(),
+                "mermaid" | "svg" | "smd-chart" | "smd-tree" | "smd-diagram"
+            )
+        {
+            let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            let longest = source
+                .split(|ch| ch != '\x60')
+                .map(str::len)
+                .max()
+                .unwrap_or(0);
+            let fence = "\x60".repeat(3.max(longest + 1));
+            steps.push(smd_document::Step {
+                label: format!("{} diagram", block.language),
+                body: format!("{fence}{}\n{source}\n{fence}", block.language),
+            });
+        }
+        for run in block.runs {
+            if run.kind != RunKind::Image {
+                continue;
+            }
+            if let Some(target) = run.target {
+                let label = if run.text.is_empty() {
+                    "Image".into()
+                } else {
+                    run.text
+                };
+                steps.push(smd_document::Step {
+                    label,
+                    body: format!("![Image](<{}>)", target.replace('>', "%3E")),
+                });
+            }
+        }
+        if steps.len() >= smd_document::steps::MAX_STEPS {
+            steps.truncate(smd_document::steps::MAX_STEPS);
+            break;
+        }
+    }
+    (!steps.is_empty()).then(|| smd_document::StepDeck {
+        title: "Note media".into(),
+        intro: String::new(),
+        steps,
+        json: false,
+    })
+}
+
 fn parse_deck(block: &Block) -> Option<smd_document::StepDeck> {
     if block.kind != BlockKind::Code
         || !matches!(block.language.as_str(), "smd-steps" | "smd-step-grid")

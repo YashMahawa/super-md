@@ -327,6 +327,25 @@ fn run() -> Result<()> {
         serde_json::to_writer(io::stdout().lock(), &smd_core::reader_plan::reader_formulas(&input)?)?;
         return Ok(());
     }
+    if command == "visual-blocks-json" {
+        let mut input = String::new();
+        io::stdin().take(524_289).read_to_string(&mut input)?;
+        if input.len() > 524_288 {
+            bail!("Visual block batch exceeds 512 KiB");
+        }
+        let blocks: Vec<(String, String)> = serde_json::from_str(&input)?;
+        if blocks.len() > 48 {
+            bail!("Visual block batch contains more than 48 blocks");
+        }
+        let mut remaining = 8_000_000usize;
+        let images: Vec<_> = blocks.iter().map(|(kind, source)| {
+            let svg = smd_core::render_visual_block(kind, source).ok()?;
+            remaining = remaining.checked_sub(svg.len())?;
+            Some(svg)
+        }).collect();
+        serde_json::to_writer(io::stdout().lock(), &images)?;
+        return Ok(());
+    }
     if matches!(command, "formula-images-json" | "formula-images-partial-json") {
         let mut input = String::new();
         io::stdin().take(524_289).read_to_string(&mut input)?;

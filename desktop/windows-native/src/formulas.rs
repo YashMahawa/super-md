@@ -53,7 +53,13 @@ pub fn render(
         }
         let (batch, rest) = remaining.split_at(count);
         remaining = rest;
-        if let Some(images) = run(engine, batch, &obsolete, deadline) {
+        if let Some(images) = run::<_, Vec<Option<FormulaImage>>>(
+            engine,
+            "formula-images-partial-json",
+            batch,
+            &obsolete,
+            deadline,
+        ) {
             for (part, image) in batch.iter().zip(images) {
                 if let Some(picture) = image.and_then(|image| rasterize(image, color, part.display))
                 {
@@ -66,16 +72,15 @@ pub fn render(
 }
 
 #[cfg(windows)]
-fn run(
+pub fn run<Input: serde::Serialize + ?Sized, Output: serde::de::DeserializeOwned>(
     engine: &Path,
-    snippets: &[MathSnippet],
+    subcommand: &str,
+    input: &Input,
     obsolete: impl Fn() -> bool,
     deadline: Instant,
-) -> Option<Vec<Option<FormulaImage>>> {
+) -> Option<Output> {
     let mut request = tempfile::tempfile().ok()?;
-    request
-        .write_all(&serde_json::to_vec(snippets).ok()?)
-        .ok()?;
+    request.write_all(&serde_json::to_vec(input).ok()?).ok()?;
     request.rewind().ok()?;
     let mut output = tempfile::tempfile().ok()?;
     let mut command = Command::new(engine);
@@ -85,7 +90,7 @@ fn run(
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let mut child = command
-        .arg("formula-images-partial-json")
+        .arg(subcommand)
         .stdin(request)
         .stdout(output.try_clone().ok()?)
         .stderr(Stdio::null())

@@ -133,7 +133,7 @@ fn draw(
         let state = shared.0.lock().unwrap();
         state.closed || state.revision != request.revision
     };
-    let media = media::render(
+    let mut media = media::render(
         request.origin.as_ref(),
         &blocks,
         &request.palette,
@@ -156,7 +156,10 @@ fn draw(
         .take(400)
         .collect();
     let pictures = formulas::render(engine, &snippets, request.text, obsolete);
-    if !pictures.is_empty() {
+    let visuals = media::render_engine_visuals(engine, &blocks, svg, obsolete);
+    let updated = !pictures.is_empty() || !visuals.is_empty();
+    media.diagrams.extend(visuals);
+    if updated {
         send(rtf(&pictures, &media.images, &media.diagrams));
     }
 }

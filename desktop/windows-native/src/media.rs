@@ -73,6 +73,51 @@ pub fn render(
     rendered
 }
 
+pub fn render_engine_visuals(
+    engine: &Path,
+    blocks: &[Block],
+    svg: &mut Option<usvg::Options<'static>>,
+    obsolete: impl Fn() -> bool,
+) -> HashMap<usize, Picture> {
+    use std::time::{Duration, Instant};
+    let mut entries = Vec::new();
+    let mut positions = Vec::new();
+    let mut input = 2;
+    for (index, block) in blocks.iter().enumerate() {
+        if entries.len() == 48 || obsolete() {
+            break;
+        }
+        if block.kind != BlockKind::Code
+            || !matches!(
+                block.language.as_str(),
+                "smd-chart" | "smd-diagram" | "smd-tree"
+            )
+        {
+            continue;
+        }
+        let body: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+        let entry = (block.language.as_str(), body);
+        let size = serde_json::to_vec(&entry).map_or(500_000, |text| text.len() + 1);
+        if input + size <= 500_000 {
+            input += size;
+            entries.push(entry);
+            positions.push(index);
+        }
+    }
+    if entries.is_empty() {
+        return HashMap::new();
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let images: Option<Vec<Option<String>>> =
+        crate::formulas::run(engine, "visual-blocks-json", &entries, &obsolete, deadline);
+    positions
+        .into_iter()
+        .zip(images.unwrap_or_default())
+        .take_while(|_| !obsolete())
+        .filter_map(|(index, image)| Some((index, svg_picture(image?.as_bytes(), svg)?)))
+        .collect()
+}
+
 fn asset(source: Option<&Source>, target: &str) -> Option<(String, Vec<u8>)> {
     if target.starts_with("data:") {
         return smd_portable::image_bytes(target)
