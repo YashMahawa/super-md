@@ -229,6 +229,13 @@ impl Canvas {
 /// Wheel, pinch and Ctrl+scroll zoom at the pointer; dragging and
 /// two-finger scrolling pan. Double-click zooms in at the pointer, or back
 /// to fit. Keys: Esc closes, + and − zoom, 0 fits, 1 shows actual size,
+/// A diagram recoloured onto the reading page's paper (Read's own SVG
+/// theming): the viewer shows it on that same paper.
+fn sits_on_page(source: &crate::assets::Image, look: crate::assets::Look) -> bool {
+    use crate::assets::MediaMode;
+    source.is_vector() && matches!(look.mode, MediaMode::Auto | MediaMode::Monochrome)
+}
+
 /// arrows pan (Shift for larger steps).
 pub(super) fn present(
     root: &gtk::Overlay,
@@ -264,6 +271,12 @@ pub(super) fn present(
         });
     }
     canvas.add_css_class("diagram-canvas");
+    if sits_on_page(&source, look) {
+        // Recoloured for the page, as in Read: its panels take the page's
+        // paper, so they vanish into it here too instead of showing as
+        // boxes on the viewer's lighter backdrop.
+        canvas.add_css_class("on-page");
+    }
     canvas.set_cursor_from_name(Some("grab"));
     let initial = source.clone();
     canvas.add_tick_callback(move |canvas, _| {
@@ -806,6 +819,27 @@ mod tests {
             child = widget.next_sibling();
         }
         None
+    }
+
+    #[gtk::test]
+    fn a_themed_diagram_sits_on_the_reading_paper_like_read() {
+        let source = crate::assets::Image::Svg(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ffffff"/></svg>"##.into(),
+        );
+        let bytes = glib::Bytes::from_static(&[255, 255, 255, 255]);
+        let image = gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::R8g8b8a8, &bytes, 4);
+        for (mode, on_page) in [
+            (crate::assets::MediaMode::Auto, true),
+            (crate::assets::MediaMode::Monochrome, true),
+            (crate::assets::MediaMode::Original, false),
+        ] {
+            let mut look = crate::appearance::Skin::media_look(true);
+            look.mode = mode;
+            let root = gtk::Overlay::new();
+            present(&root, image.clone().upcast(), source.clone(), look, "Test", None);
+            let canvas = canvas_in(root.upcast_ref()).unwrap();
+            assert_eq!(canvas.has_css_class("on-page"), on_page);
+        }
     }
 
     #[gtk::test]

@@ -282,6 +282,8 @@ text selection, label selection, .document-read text selection, .document-source
 /* Immersive image/diagram viewer: an edge-to-edge canvas with floating
    frosted controls (glass.rs LiveGlass) that fade when idle, as Android. */
 .diagram-canvas { background: mix(@smd_background, @smd_text, .045); }
+/* A diagram themed onto the page (Read's SVG recolouring) keeps the page's paper. */
+.diagram-canvas.on-page { background: @smd_background; }
 .diagram-viewer { background: transparent; }
 .viewer-float-row { margin: 16px 16px 0; opacity: 1; transition: opacity 220ms ease-out; }
 .viewer-float-row.idle { opacity: 0; }
