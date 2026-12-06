@@ -239,7 +239,8 @@ jobs:
             ~/.gradle/caches/transforms-4
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper/dists
-          key: gradle-linux-jdk17-${{ hashFiles('android/**/*.gradle', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle/dependency-locks/**') }}
+            ~/.m2/repository/org/robolectric
+          key: gradle-robolectric-linux-jdk17-${{ hashFiles('android/**/*.gradle', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle/dependency-locks/**') }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
