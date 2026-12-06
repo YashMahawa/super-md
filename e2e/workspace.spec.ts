@@ -562,7 +562,9 @@ test("plot pinch and trackpad zoom are independent of document text and export t
   await expect.poll(()=>plots.first().locator("svg").evaluate(svg=>{
     const box=(svg as SVGSVGElement).viewBox.baseVal,rect=svg.getBoundingClientRect();return rect.width/box.width;
   })).toBeGreaterThan(.9);
-  expect(await plots.first().locator("svg").evaluate(svg=>{
+  // The viewBox follows the width through a ResizeObserver, so read the
+  // label size once that layout has settled rather than mid-resize.
+  await expect.poll(()=>plots.first().locator("svg").evaluate(svg=>{
     const label=svg.querySelector("text")!,rect=svg.getBoundingClientRect();return Number.parseFloat(getComputedStyle(label).fontSize)*rect.width/(svg as SVGSVGElement).viewBox.baseVal.width;
   })).toBeGreaterThan(11);
   await page.setViewportSize({width:1280,height:900});

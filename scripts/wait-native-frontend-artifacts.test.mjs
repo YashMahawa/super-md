@@ -301,9 +301,13 @@ it('backs off on rate-limited HTTP 403/429 responses and distinguishes non-rate-
 function assertNativeFrontendWorkflowWiring(rawCiWorkflow, rawReleaseWorkflow) {
   const ciWorkflow = rawCiWorkflow.replace(/\r\n/g, '\n');
   assert.match(ciWorkflow, /\n  test:\n    needs: native_frontend\n/);
-  assert.match(ciWorkflow, /\n  android-device-tests:\n    needs: native_frontend\n/);
+  // The Android app is fully native: its device tests use no web build, so
+  // they neither wait for nor download the native_frontend artifact.
+  const androidDeviceTests = ciWorkflow.match(/\n  android-device-tests:\n[\s\S]*?(?=\n  [a-z_-]+:\n)/)?.[0] ?? '';
+  assert.notEqual(androidDeviceTests, '');
+  assert.doesNotMatch(androidDeviceTests, /needs:.*native_frontend|native-frontend-dist-|native-frontend-artifact/);
   assert.match(ciWorkflow, /\n  release-gate:\n    name: All release tests passed\n    if: always\(\)\n    needs: \[native_frontend, test, browser, android-release, android-device-tests\]\n/);
-  assert.equal((ciWorkflow.match(/native-frontend-artifact\.mjs verify dist/g) || []).length, 2);
+  assert.equal((ciWorkflow.match(/native-frontend-artifact\.mjs verify dist/g) || []).length, 1);
   assert.equal(ciWorkflow.includes('node scripts/wait-native-frontend-artifacts.mjs'), false);
 
   const releaseWorkflow = rawReleaseWorkflow.replace(/\r\n/g, '\n');

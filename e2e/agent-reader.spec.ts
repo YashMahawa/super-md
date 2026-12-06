@@ -294,8 +294,10 @@ test('long-held outside release keeps later mouse selections active at fractiona
     await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString()??'')).toContain(first);
     const outsidePoints=await pointsFor(second);
     // A click outside the old selection makes this a fresh text drag rather
-    // than the platform's native selected-text move gesture.
-    await page.mouse.click(outsidePoints.start.x,outsidePoints.start.y);await page.evaluate(()=>window.getSelection()?.removeAllRanges());
+    // than the platform's native selected-text move gesture. It lands in the
+    // blank end of the row: a click on Live prose opens it for editing at the
+    // caret, which would turn the drag into a textarea selection.
+    await page.mouse.click(outsidePoints.end.x+160,outsidePoints.end.y);await page.evaluate(()=>window.getSelection()?.removeAllRanges());
     await slowDrag(outsidePoints,0,true);await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString()??'')).toContain(second);
     // The final target is before the range extended by the outside release.
     await slowDrag(await pointsFor(third));await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString()??'')).toContain(third);
