@@ -1,0 +1,128 @@
+use crate::{formulas, rtf};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+pub const READY: u32 = WM_APP + 1;
+
+struct Request {
+    revision: u64,
+    source: String,
+    text: u32,
+    accent: u32,
+}
+
+#[derive(Default)]
+struct State {
+    closed: bool,
+    revision: u64,
+    request: Option<Request>,
+    result: Option<String>,
+}
+
+pub struct Reader {
+    shared: Arc<(Mutex<State>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Reader {
+    pub fn new(hwnd: usize) -> Self {
+        let shared: Arc<(Mutex<State>, Condvar)> = Default::default();
+        let worker = shared.clone();
+        let engine = std::env::current_exe()
+            .ok()
+            .map(|path| path.with_file_name("smd-engine.exe"));
+        let thread = thread::spawn(move || {
+            let (lock, signal) = &*worker;
+            loop {
+                let state = lock.lock().unwrap();
+                let mut state = signal
+                    .wait_while(state, |state| state.request.is_none() && !state.closed)
+                    .unwrap();
+                if state.closed {
+                    return;
+                }
+                let request = state.request.take().unwrap();
+                drop(state);
+                draw(&worker, hwnd, engine.as_ref(), request);
+            }
+        });
+        Self {
+            shared,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn request(&self, source: String, text: u32, accent: u32) {
+        let (lock, signal) = &*self.shared;
+        let mut state = lock.lock().unwrap();
+        state.revision += 1;
+        state.result = None;
+        state.request = Some(Request {
+            revision: state.revision,
+            source,
+            text,
+            accent,
+        });
+        signal.notify_one();
+    }
+
+    pub fn take(&self) -> Option<String> {
+        self.shared.0.lock().unwrap().result.take()
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.shared.0.lock().unwrap().closed = true;
+        self.shared.1.notify_one();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn draw(shared: &(Mutex<State>, Condvar), hwnd: usize, engine: Option<&PathBuf>, request: Request) {
+    let blocks = smd_document::rich_presentation(&request.source);
+    let send = |output| {
+        let mut state = shared.0.lock().unwrap();
+        if !state.closed && state.revision == request.revision {
+            state.result = Some(output);
+            unsafe {
+                PostMessageW(hwnd as _, READY, 0, 0);
+            }
+        }
+    };
+    let empty = formulas::Pictures::new();
+    send(rtf::presentation(
+        &blocks,
+        request.text,
+        request.accent,
+        &empty,
+    ));
+    let Some(engine) = engine.filter(|path| path.is_file()) else {
+        return;
+    };
+    let mut seen = HashSet::new();
+    let snippets: Vec<_> = blocks
+        .iter()
+        .flat_map(|block| &block.runs)
+        .filter_map(formulas::snippet)
+        .filter(|part| part.tex.len() <= 8_192 && seen.insert(part.clone()))
+        .take(400)
+        .collect();
+    let pictures = formulas::render(engine, &snippets, request.text, || {
+        let state = shared.0.lock().unwrap();
+        state.closed || state.revision != request.revision
+    });
+    if !pictures.is_empty() {
+        send(rtf::presentation(
+            &blocks,
+            request.text,
+            request.accent,
+            &pictures,
+        ));
+    }
+}
