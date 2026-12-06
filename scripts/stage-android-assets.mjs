@@ -13,7 +13,11 @@ cpSync(new URL("../public/licenses/", import.meta.url), new URL("licenses/", out
 copyFileSync(new URL("../LICENSE", import.meta.url), new URL("LICENSE.txt", out));
 copyFileSync(new URL("../docs/THEMING.md", import.meta.url), new URL("THEMING.md", out));
 copyFileSync(new URL("../dist/super-md-skill.zip", import.meta.url), new URL("super-md-skill.zip", out));
-writeFileSync(new URL("super-md-agent-SKILL.md", out), bundledSkill());
+// The same bundled skill in dist/, where the Android unit tests check the
+// setup guide against it (the native app no longer runs the web build).
+const skill = bundledSkill();
+writeFileSync(new URL("super-md-agent-SKILL.md", out), skill);
+writeFileSync(new URL("../dist/super-md-agent-SKILL.md", import.meta.url), skill);
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 writeFileSync(new URL("build-info.json", out), JSON.stringify({
   version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).version,
