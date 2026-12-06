@@ -10,6 +10,9 @@ struct Step { label: String, image: Option<String>, description: Option<String>,
 
 pub fn render(source: &str, assets: &HashMap<String, Vec<u8>>) -> Result<String> {
     if source.len() > 480_000 { bail!("Step cards exceed the export size limit"); }
+    if !source.trim_start().starts_with('{') {
+        return render_markdown(source, assets);
+    }
     let deck: Deck = serde_json::from_str(source)?;
     if deck.title.trim().is_empty() || deck.title.len() > 480 || !(2..=40).contains(&deck.steps.len()) { bail!("Invalid step cards title or number of steps"); }
     let wide = deck.steps.iter().filter_map(|s| s.image.as_ref()).filter_map(|name| assets.get(name)).any(|bytes| {
@@ -28,8 +31,7 @@ pub fn render(source: &str, assets: &HashMap<String, Vec<u8>>) -> Result<String>
         out.push_str(&format!("#block(width: 100%, breakable: false, above: 3pt, below: 7pt)[#grid(columns: ({columns}), column-gutter: 6pt, align: top,\n"));
         for step in row {
             if step.label.trim().is_empty() || step.label.len() > 400 || step.description.as_ref().is_some_and(|s| s.len() > 6000) { bail!("Invalid step card label or description"); }
-            if step.diagram.is_some() || step.chart.is_some() { bail!("Open this note in Super MD to prepare its interactive step diagrams for PDF export"); }
-            if step.image.is_none() && step.description.is_none() && step.markdown.is_none() { bail!("Step card has no image or description"); }
+            if step.image.is_none() && step.description.is_none() && step.markdown.is_none() && step.diagram.is_none() && step.chart.is_none() { bail!("Step card has no image or description"); }
             out.push_str(&format!("[#set text(size: .94em)\n#set par(spacing: 3pt, leading: .28em)\n#block(below: 3pt)[#strong[{}]]\n", text(&step.label)));
             if step.markdown.is_some() && step.image.is_some() { out.push_str("#grid(columns: (1fr, 1fr), gutter: 10pt, ["); }
             if let Some(image) = &step.image {
@@ -37,16 +39,51 @@ pub fn render(source: &str, assets: &HashMap<String, Vec<u8>>) -> Result<String>
                 if crate::is_font_asset(image) || !assets.contains_key(image) { bail!("Image unavailable for PDF step: {image}"); }
                 out.push_str(&format!("#smd-step-image({})\n", string(image)));
             }
+            if let Some(chart) = &step.chart {
+                // A static snapshot, sliders at their starting values.
+                let svg = crate::diagram::validate_svg(&crate::chart::render_svg(&chart.to_string())?)?;
+                out.push_str(&format!("#smd-image(bytes({}), format: \"svg\")\n", string(&svg)));
+            }
+            if let Some(diagram) = &step.diagram {
+                let kind = if diagram.get("values").is_some() { "smd-tree" } else { "smd-diagram" };
+                let svg = crate::diagram::render_vector_block(kind, &diagram.to_string())?;
+                out.push_str(&format!("#smd-image(bytes({}), format: \"svg\")\n", string(&svg)));
+            }
             if let Some(markdown) = &step.markdown {
                 if markdown.len() > 100_000 { bail!("Step Markdown exceeds the export size limit"); }
                 if step.image.is_some() { out.push_str("], ["); }
                 out.push_str(&crate::render_fragment(markdown, assets)?);
                 if step.image.is_some() { out.push_str("])"); }
             }
-            if let Some(description) = &step.description { out.push_str(&format!("\n{}\n", text(description))); }
+            // Descriptions are Markdown too ($maths$, **emphasis**), as on screen.
+            if let Some(description) = &step.description { out.push_str(&format!("\n{}\n", crate::render_fragment(description, assets)?)); }
             out.push_str("],\n");
         }
         out.push_str(")]\n");
+    }
+    out.push('\n');
+    Ok(out)
+}
+
+/// A Markdown deck: every step in turn, full width, each labelled with its
+/// number, so nothing that slides on screen is lost on paper.
+fn render_markdown(source: &str, assets: &HashMap<String, Vec<u8>>) -> Result<String> {
+    let Some(deck) = smd_document::parse_steps(source) else { bail!("Invalid step cards: start each step with a \"## Label\" line") };
+    let count = deck.steps.len();
+    let mut out = String::from("\n");
+    if !deck.title.is_empty() {
+        out.push_str(&format!("#block(above: .8em, below: 5pt, sticky: true)[#strong[{}]]\n", text(&deck.title)));
+    }
+    if !deck.intro.is_empty() {
+        out.push_str(&format!("#block(below: 6pt)[{}]\n", crate::render_fragment(&deck.intro, assets)?));
+    }
+    for (index, step) in deck.steps.iter().enumerate() {
+        if step.body.len() > 100_000 { bail!("Step Markdown exceeds the export size limit"); }
+        let label = text(&format!("Step {} of {count} · {}", index + 1, deck.label(index)));
+        out.push_str(&format!(
+            "#block(width: 100%, breakable: true, above: 6pt, below: 8pt, inset: (left: 10pt, y: 2pt), stroke: (left: 1.5pt + luma(190)))[#block(below: 5pt, sticky: true)[#text(size: .92em)[#strong[{label}]]]\n{}\n]\n",
+            crate::render_fragment(&step.body, assets)?
+        ));
     }
     out.push('\n');
     Ok(out)
@@ -110,9 +147,26 @@ mod tests {
         assert!(export(&md,&PdfOptions::default(),&assets).unwrap().starts_with(b"%PDF-"));
     }
     #[test]
+    fn markdown_decks_stack_every_labelled_step() {
+        let (_, assets) = fixture(2);
+        let md = "Before\n\n````smd-steps\n# Sorting\n\nIntro text.\n\n## Pick pivot\n\n![p](frame.svg)\n\nPivot $p = 3$.\n\n## Partition\n\n```python\nx = 1\n```\n\n## Done\n\n- sorted\n````\n\nEND";
+        let generated = source(md, &PdfOptions::default(), &assets).unwrap();
+        for label in ["Step 1 of 3 · Pick pivot", "Step 2 of 3 · Partition", "Step 3 of 3 · Done"] {
+            assert!(generated.contains(label), "{label}");
+        }
+        assert!(generated.contains("Sorting"));
+        assert!(generated.contains("Intro text."));
+        assert_eq!(image_sources(md), vec!["frame.svg"]);
+        let bytes = export(md, &PdfOptions::default(), &assets).unwrap();
+        assert!(bytes.starts_with(b"%PDF-"));
+    }
+    #[test]
     fn missing_frames_or_unprepared_diagrams_fail_visibly() {
         let (md, _) = fixture(3);
         assert!(source(&md,&PdfOptions::default(),&HashMap::new()).unwrap_err().to_string().contains("Image unavailable"));
         assert!(render(r#"{"title":"X","steps":[{"label":"A","diagram":{}},{"label":"B","description":"Text"}]}"#,&HashMap::new()).is_err());
+        assert!(render(r#"{"title":"X","steps":[{"label":"A","chart":{}},{"label":"B","description":"Text"}]}"#,&HashMap::new()).is_err());
+        let charted = render(r#"{"title":"X","steps":[{"label":"A","chart":{"series":[{"expression":"x^2"}]}},{"label":"B","description":"Text"}]}"#,&HashMap::new()).unwrap();
+        assert!(charted.contains("format: \"svg\""));
     }
 }
