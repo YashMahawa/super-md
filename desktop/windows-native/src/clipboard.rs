@@ -1,8 +1,12 @@
+use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
 };
-use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 
 pub struct Clipboard {
@@ -56,6 +60,29 @@ pub unsafe fn read(hwnd: HWND) -> Option<Clipboard> {
     };
     CloseClipboard();
     Some(Clipboard { text, html, png })
+}
+
+pub unsafe fn write_text(hwnd: HWND, text: &str) -> bool {
+    if OpenClipboard(hwnd) == 0 {
+        return false;
+    }
+    let units: Vec<_> = text.encode_utf16().chain([0]).collect();
+    let handle = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
+    let mut copied = false;
+    if !handle.is_null() {
+        let locked = GlobalLock(handle).cast::<u16>();
+        if !locked.is_null() {
+            std::ptr::copy_nonoverlapping(units.as_ptr(), locked, units.len());
+            GlobalUnlock(handle);
+            copied =
+                EmptyClipboard() != 0 && !SetClipboardData(CF_UNICODETEXT as u32, handle).is_null();
+        }
+        if !copied {
+            GlobalFree(handle);
+        }
+    }
+    CloseClipboard();
+    copied
 }
 
 unsafe fn read_bytes<T>(format: u32, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {

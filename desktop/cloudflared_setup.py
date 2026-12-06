@@ -49,7 +49,14 @@ class SetupError(RuntimeError):
         self.kind = kind
 
 
+def binary_name() -> str:
+    return "cloudflared.exe" if sys.platform == "win32" else "cloudflared"
+
+
 def data_bin_dir() -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
+        return base / "Super MD" / "bin"
     base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local/share")
     return Path(base) / "super-md" / "bin"
 
@@ -59,6 +66,11 @@ def asset_name(machine: str | None = None) -> str:
     arch = _ARCHES.get(machine)
     if arch is None:
         raise SetupError(f"Cloudflare does not publish cloudflared for this processor ({machine}).")
+    if sys.platform == "win32":
+        arch = {"amd64": "amd64", "386": "386", "arm64": "amd64"}.get(arch)
+        if arch is None:
+            raise SetupError(f"Cloudflare does not publish cloudflared for this processor ({machine}).")
+        return f"cloudflared-windows-{arch}.exe"
     return f"cloudflared-linux-{arch}"
 
 
@@ -69,8 +81,11 @@ def _executable(path: Path) -> bool:
 def candidates() -> list[Path]:
     search = os.environ.get("SUPERMD_CLOUDFLARED_SEARCH_PATH")
     dirs = (search if search is not None else os.environ.get("PATH", "")).split(os.pathsep)
-    found = [Path(d) / "cloudflared" for d in dirs if d]
-    found += [Path.home() / ".local/bin/cloudflared", data_bin_dir() / "cloudflared"]
+    name = binary_name()
+    found = [Path(d) / name for d in dirs if d and (sys.platform != "win32" or Path(d).is_absolute())]
+    if sys.platform != "win32":
+        found.append(Path.home() / ".local/bin" / name)
+    found.append(data_bin_dir() / name)
     return found
 
 
@@ -159,8 +174,9 @@ def install(progress: Callable[[int, int], None] | None = None, machine: str | N
     tag, expected = release_info(asset, fetch)
     target_dir = data_bin_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / "cloudflared"
-    partial = target_dir / f".cloudflared.{os.getpid()}.partial"
+    target = target_dir / binary_name()
+    suffix = ".exe" if sys.platform == "win32" else ""
+    partial = target_dir / f".cloudflared.{os.getpid()}.partial{suffix}"
     digest = hashlib.sha256()
     try:
         with (opener or _open)(DOWNLOAD.format(tag=tag, asset=asset), 60) as response, \

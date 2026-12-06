@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod agent;
+#[cfg(windows)]
 mod clipboard;
 #[cfg(any(windows, test))]
 mod editor;

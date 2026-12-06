@@ -1,5 +1,5 @@
 use crate::{
-    clipboard, editor,
+    agent, clipboard, editor,
     export::{self, Format},
     media, picker, presenter,
     reader::{self, Reader},
@@ -73,6 +73,7 @@ const CLOSE_TAB: usize = 124;
 const NEXT_TAB: usize = 125;
 const COMMANDS: usize = 126;
 const PRESENT_STEPS: usize = 127;
+const AGENTS: usize = 128;
 const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (OPEN, "Open note"),
     (WORKSPACE, "Open workspace"),
@@ -89,6 +90,7 @@ const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (SEED, "Custom seed colour"),
     (WORDS, "Word count"),
     (PRESENT_STEPS, "Present steps"),
+    (AGENTS, "AI agents"),
     (REPAIR, "Repair LaTeX"),
     (PDF, "Export PDF"),
     (THEMED_PDF, "Export light Material PDF"),
@@ -202,6 +204,7 @@ struct Window {
     document: RefCell<Document>,
     palette: Cell<Palette>,
     exporting: Cell<bool>,
+    cloud: RefCell<Option<agent::Cloud>>,
     export_result: Arc<Mutex<Option<anyhow::Result<()>>>>,
     custom_colors: RefCell<[u32; 16]>,
     populating: Cell<bool>,
@@ -880,6 +883,139 @@ impl Window {
         }
     }
 
+    unsafe fn agents(&self, parent: HWND) {
+        let running = self
+            .cloud
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(agent::Cloud::running);
+        if !running {
+            self.cloud.replace(None);
+        }
+        let menu = [
+            "Copy local MCP configuration",
+            "Export agent skill ZIP",
+            if running {
+                "Copy cloud connector URL"
+            } else {
+                "Start cloud MCP"
+            },
+            "Stop cloud MCP",
+        ];
+        let choices = if running { &menu[..] } else { &menu[..3] };
+        let Some(action) = picker::choose(parent, "AI agents", "", choices) else {
+            return;
+        };
+        if action == 3 {
+            self.cloud.replace(None);
+            return;
+        }
+        if action == 2 && running {
+            let url = self
+                .cloud
+                .borrow()
+                .as_ref()
+                .and_then(agent::Cloud::connector_url);
+            match url {
+                Some(url) if clipboard::write_text(parent, &url) => {
+                    message(
+                        parent,
+                        "Connector URL copied. It includes your access token.",
+                        MB_OK,
+                    );
+                }
+                Some(_) => {
+                    message(
+                        parent,
+                        "Could not open the clipboard.",
+                        MB_OK | MB_ICONERROR,
+                    );
+                }
+                None => {
+                    message(
+                        parent,
+                        "The tunnel is starting. Open AI agents again to copy its URL.",
+                        MB_OK,
+                    );
+                }
+            }
+            return;
+        }
+        if action == 1 {
+            let Some(path) = file_dialog(parent, true, "Super MD skill ZIP\0*.zip\0\0", "zip")
+            else {
+                return;
+            };
+            let contents = include_bytes!(concat!(env!("OUT_DIR"), "/super-md-skill.zip"));
+            match storage::write_atomic(&path, contents, None, false) {
+                Ok(()) => {
+                    message(parent, "Agent skill ZIP saved.", MB_OK);
+                }
+                Err(error) => {
+                    message(
+                        parent,
+                        &format!("Could not export the skill. {error:#}"),
+                        MB_OK | MB_ICONERROR,
+                    );
+                }
+            }
+            return;
+        }
+        let Some(root) = self.session.borrow().workspace.clone() else {
+            message(
+                parent,
+                "Choose the workspace folder the MCP client should be allowed to use.",
+                MB_OK,
+            );
+            return;
+        };
+        let Some(runtime) = agent::runtime() else {
+            message(
+                parent,
+                "The shared Super MD agent CLI is missing beside this app.",
+                MB_OK | MB_ICONERROR,
+            );
+            return;
+        };
+        if action == 2 {
+            let text = format!("Start a temporary Cloudflare tunnel for {}? Anyone with the connector URL can access notes in this workspace.", root.display());
+            if message(parent, &text, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES {
+                return;
+            }
+            match agent::Cloud::start(&runtime, &root) {
+                Ok(cloud) => {
+                    self.cloud.replace(Some(cloud));
+                    message(
+                        parent,
+                        "Cloud MCP is starting. Reopen AI agents to copy its connector URL.",
+                        MB_OK,
+                    );
+                }
+                Err(error) => {
+                    message(
+                        parent,
+                        &format!("Could not start cloud MCP. {error}"),
+                        MB_OK | MB_ICONERROR,
+                    );
+                }
+            }
+            return;
+        }
+        let config = serde_json::json!({ "mcpServers": { "super-md": {
+            "command": runtime, "args": ["mcp", "--root", root.to_string_lossy().as_ref()]
+        }}});
+        let config = serde_json::to_string_pretty(&config).expect("a JSON object is serializable");
+        if clipboard::write_text(parent, &config) {
+            message(parent, "Local MCP configuration copied.", MB_OK);
+        } else {
+            message(
+                parent,
+                "Could not open the clipboard.",
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+
     unsafe fn begin_export(&self, hwnd: HWND, command: usize) {
         if self.exporting.get() {
             message(hwnd, "An export is already in progress.", MB_OK);
@@ -1026,6 +1162,7 @@ impl Window {
             for (id, title) in [
                 (WORDS, "Word count"),
                 (PRESENT_STEPS, "Present steps…"),
+                (AGENTS, "AI agents…"),
                 (REPAIR, "Repair LaTeX…"),
                 (PDF, "Export PDF…"),
                 (THEMED_PDF, "Export light Material PDF…"),
@@ -2030,6 +2167,7 @@ unsafe extern "system" fn window_proc(
             }
             (REPAIR, 0) => window.repair_math(hwnd),
             (PRESENT_STEPS, 0) => window.present_steps(hwnd),
+            (AGENTS, 0) => window.agents(hwnd),
             (SAVE_AS, 0) => window.save(hwnd, true),
             (CLEAR_RECENT, 0) => window.session.borrow_mut().recent.clear(),
             (id @ RECENT_FIRST..=211, 0) => {
@@ -2099,6 +2237,7 @@ unsafe extern "system" fn window_proc(
         WM_DESTROY => {
             window.scan_revision.fetch_add(1, Ordering::AcqRel);
             window.worker.replace(None);
+            window.cloud.replace(None);
             PostQuitMessage(0);
         }
         _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -2165,6 +2304,7 @@ pub fn run() {
         font,
         palette: Cell::new(palette(false)),
         exporting: Cell::new(false),
+        cloud: RefCell::new(None),
         export_result: Arc::new(Mutex::new(None)),
         custom_colors: RefCell::new([0x00ff_ffff; 16]),
     });

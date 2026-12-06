@@ -1248,7 +1248,7 @@ def quick_tunnel_command(cloudflared: str, port: int) -> list[str]:
     """cloudflared argv for a quick tunnel to this loopback port; an existing
     ~/.cloudflared/config.yml must not redirect it."""
     origin = f"127.0.0.1:{port}"
-    return [cloudflared, "tunnel", "--no-autoupdate", "--config", "/dev/null",
+    return [cloudflared, "tunnel", "--no-autoupdate", "--config", os.devnull,
             "--url", f"http://{origin}", "--http-host-header", origin]
 
 
@@ -1284,9 +1284,14 @@ def start_quick_tunnel(port: int, token: str, *, out=None, progress=None):
               file=sys.stderr, flush=True)
         path = cloudflared_setup.install(progress)
         print(f"Super MD MCP server: installed {cloudflared_setup.version(path)} at {path}", file=sys.stderr, flush=True)
+    process_options = {}
+    if os.name == "posix":
+        process_options = {"start_new_session": True, "preexec_fn": _die_with_parent}
+    elif os.name == "nt":
+        process_options = {"creationflags": subprocess.CREATE_NO_WINDOW}
     child = subprocess.Popen(quick_tunnel_command(str(path), port), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                             start_new_session=True, preexec_fn=_die_with_parent)
+                             **process_options)
 
     def read():
         shown, last_error, url = False, "", None
@@ -1353,7 +1358,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="Publish this server on a free Cloudflare quick tunnel (no account; installs cloudflared "
                              "into ~/.local/share/super-md/bin if missing) and print the links. Implies "
                              "--transport streamable-http --tunnel --path-token; makes a token if none is given.")
+    parser.add_argument("--wait-for-parent", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.wait_for_parent:
+        # The native Windows host attaches the subprocess to its job before
+        # allowing it to start serving or launch the tunnel child.
+        if not args.quick_tunnel or sys.stdin is None or sys.stdin.readline(7) != "start\n":
+            return 2
     if args.quick_tunnel:
         if args.host not in ("127.0.0.1", "localhost", "::1"):
             parser.error("--quick-tunnel serves on loopback only")
