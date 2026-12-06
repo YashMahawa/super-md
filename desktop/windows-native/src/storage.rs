@@ -1,21 +1,28 @@
 use anyhow::{bail, Context, Result};
+use sha2::{Digest, Sha256};
 use smd_portable::{Note, PortableDocument, MAX_FILE};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub struct OpenNote {
     pub path: PathBuf,
-    note: Note,
-    loaded: Vec<u8>,
+    pub note: Arc<Note>,
+    loaded: [u8; 32],
 }
 
 impl OpenNote {
     pub fn open(path: &Path) -> Result<Self> {
         let path = fs::canonicalize(path)?;
-        let loaded = read_bounded(&path)?;
-        let note = Note::decode(loaded.clone(), extension(&path))?;
-        let opened = Self { path, note, loaded };
+        let content = read_bounded(&path)?;
+        let loaded = Sha256::digest(&content).into();
+        let note = Note::decode(content, extension(&path))?;
+        let opened = Self {
+            path,
+            note: Arc::new(note),
+            loaded,
+        };
         if opened.markdown().contains('\0') {
             bail!("The note contains a NUL character.");
         }
@@ -23,17 +30,17 @@ impl OpenNote {
     }
 
     pub fn markdown(&self) -> &str {
-        match &self.note {
+        match self.note.as_ref() {
             Note::Markdown { text, .. } => text,
             Note::Portable { document, .. } => &document.markdown,
         }
     }
 
     pub fn save(&mut self, markdown: String) -> Result<()> {
-        if read_bounded(&self.path)? != self.loaded {
+        if fingerprint(&self.path)? != self.loaded {
             bail!("The note changed on disk. Use Save As to save a separate copy.");
         }
-        let note = match &self.note {
+        let note = match self.note.as_ref() {
             Note::Markdown { text, utf8_bom } => Note::Markdown {
                 text: if text.contains("\r\n") && !text.replace("\r\n", "").contains('\n') {
                     markdown.replace('\n', "\r\n")
@@ -56,8 +63,8 @@ impl OpenNote {
         let bytes = encode(&note)?;
         let permissions = fs::metadata(&self.path)?.permissions();
         write_atomic(&self.path, &bytes, Some(permissions), true)?;
-        self.loaded = bytes;
-        self.note = note;
+        self.loaded = Sha256::digest(&bytes).into();
+        self.note = Arc::new(note);
         Ok(())
     }
 }
@@ -72,7 +79,7 @@ pub fn create(path: &Path, markdown: String, original: Option<&OpenNote>) -> Res
         extension(&path).to_ascii_lowercase().as_str(),
         "smd" | "fmd"
     ) {
-        let assets = match original.map(|original| &original.note) {
+        let assets = match original.map(|original| original.note.as_ref()) {
             Some(Note::Portable { document, .. }) => document.assets.clone(),
             _ => Default::default(),
         };
@@ -82,7 +89,7 @@ pub fn create(path: &Path, markdown: String, original: Option<&OpenNote>) -> Res
             compressed: extension(&path).eq_ignore_ascii_case("smd"),
         }
     } else {
-        if matches!(original.map(|original| &original.note), Some(Note::Portable { document, .. }) if !document.assets.is_empty())
+        if matches!(original.map(|original| original.note.as_ref()), Some(Note::Portable { document, .. }) if !document.assets.is_empty())
         {
             bail!("Choose .smd or .fmd to keep the embedded assets.");
         }
@@ -91,9 +98,14 @@ pub fn create(path: &Path, markdown: String, original: Option<&OpenNote>) -> Res
             utf8_bom: false,
         }
     };
-    let loaded = encode(&note)?;
-    write_atomic(&path, &loaded, None, false)?;
-    Ok(OpenNote { path, note, loaded })
+    let bytes = encode(&note)?;
+    let loaded = Sha256::digest(&bytes).into();
+    write_atomic(&path, &bytes, None, false)?;
+    Ok(OpenNote {
+        path,
+        note: Arc::new(note),
+        loaded,
+    })
 }
 
 fn clone_portable(document: &PortableDocument) -> PortableDocument {
@@ -109,6 +121,15 @@ fn extension(path: &Path) -> &str {
     path.extension()
         .and_then(|suffix| suffix.to_str())
         .unwrap_or("")
+}
+
+fn fingerprint(path: &Path) -> Result<[u8; 32]> {
+    let mut file = File::open(path)?.take((MAX_FILE + 1) as u64);
+    let mut digest = Sha256::new();
+    if std::io::copy(&mut file, &mut digest)? > MAX_FILE as u64 {
+        bail!("Note exceeds 120 MB.");
+    }
+    Ok(digest.finalize().into())
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>> {
@@ -202,7 +223,8 @@ mod tests {
         let mut note = OpenNote::open(&path).unwrap();
         note.save("Edited".into()).unwrap();
         assert!(fs::read(&path).unwrap().starts_with(&[0x1f, 0x8b]));
-        let Note::Portable { document, .. } = OpenNote::open(&path).unwrap().note else {
+        let reopened = OpenNote::open(&path).unwrap();
+        let Note::Portable { document, .. } = reopened.note.as_ref() else {
             panic!("Expected a portable note");
         };
         assert_eq!(document.markdown, "Edited");

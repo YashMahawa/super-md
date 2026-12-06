@@ -1,13 +1,27 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Read,
+    Live,
+    Source,
+    Split,
+}
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Session {
     pub paths: Vec<PathBuf>,
+    pub modes: BTreeMap<PathBuf, Mode>,
     pub active: Option<PathBuf>,
+    pub workspace: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub dark: bool,
+    pub seed: Option<u32>,
 }
 
 impl Session {

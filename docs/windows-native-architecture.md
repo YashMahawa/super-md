@@ -59,14 +59,28 @@ results separately, including Wine service processes and peak worker memory.
 
 ## Packaging direction
 
-Use a signed per-user installer with a Windows desktop executable, the matching
-engine, and the shared agent runtime. Register note associations as available
-choices and preserve the user's defaults. Keep notes, recovery data and user
-preferences outside the installation directory. Stage upgrades alongside the
-installed version, verify publisher signature and release integrity before
-installing, then switch after the old instance exits. Retain the previous
-working version for rollback. Pilot installation, repair and rollback separately
-from the legacy installation before offering migration.
+Use the repository's existing NSIS delivery route for a signed per-user
+installer. A Windows App SDK runtime and MSIX package identity are unnecessary
+for this Win32 shell. MSIX remains an option for managed deployments. The
+installer stages the native executable, matching engine, bundled fonts and the
+shared agent runtime as one version. Register supported extensions with
+Windows Default Apps and preserve the current association choices. Leave the
+legacy executable available during the pilot.
+
+Store installed versions under `%LOCALAPPDATA%\Programs\Super MD` and
+recovery, preferences and agent state separately. Keep the existing paths
+readable during migration and make recovery data interoperable before the
+first upgrade. Sign the installer and executable with the release publisher
+identity. Verify the publisher and signed release checksums before launching
+an installer selected by the updater. Move shortcuts and registration to the
+new version only after staging succeeds and existing windows exit. Keep one
+verified previous installation for rollback, and change neither user notes nor
+their open-with defaults during rollback.
+
+CI should verify folder and shortcut registrations, launch and rollback inside
+a disposable Windows user profile, exercise the matching engine and local
+agent CLI, then verify unsigned-development and signed-release upgrade paths
+separately. The workflow for this worktree is build-and-test only.
 
 ## References
 
