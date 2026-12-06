@@ -14,6 +14,10 @@ from unittest.mock import Mock, patch
 from mcp_server import BearerAuth
 from agent_live_client import MultiSessionLiveClient
 
+# These drive the Qt desktop's studio bridge. The Linux packages ship the
+# agent without Qt, so they run only where PySide6 is installed.
+QT_STUDIO = unittest.skipUnless(importlib.util.find_spec("PySide6"), "needs the Qt desktop (PySide6)")
+
 
 class BearerAuthTest(unittest.IsolatedAsyncioTestCase):
     async def test_http_requires_constant_time_bearer_before_dispatch(self):
@@ -814,6 +818,7 @@ class OfficialMCPClientTest(unittest.IsolatedAsyncioTestCase):
                     })
                     self.assertTrue(res.is_error, f"Expected error for {bad_asset}")
 
+    @QT_STUDIO
     async def test_disabled_live_access_reports_available_false_and_reason_in_sessions_and_devices(self):
         import asyncio
         from mcp import Client
@@ -907,6 +912,7 @@ class OfficialMCPClientTest(unittest.IsolatedAsyncioTestCase):
             app.processEvents()
             shutil.rmtree(session.data, ignore_errors=True)
 
+    @QT_STUDIO
     async def test_empty_mcp_roots_delegate_live_smd_asset_bounds_to_studio_and_reject_outside_paths(self):
         import asyncio
         import base64
@@ -1050,6 +1056,7 @@ class OfficialMCPClientTest(unittest.IsolatedAsyncioTestCase):
                 shutil.rmtree(session.data, ignore_errors=True)
 
     @unittest.skipUnless(os.name == "posix", "POSIX symlinks required for system alias simulation")
+    @QT_STUDIO
     def test_validate_local_tab_asset_path_handles_system_temp_aliases_and_rejects_symlinks(self):
         from studio import _validate_local_tab_asset_path
 
