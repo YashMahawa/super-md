@@ -1,0 +1,75 @@
+# Native Windows architecture
+
+## Decision
+
+Use Rust and Win32 with the Windows Rust bindings. Keep the system caption buttons,
+Snap, keyboard navigation, native controls, file dialogs and Rich Edit for text
+entry, IME, selection and clipboard support. Use DWM's main-window backdrop
+(Mica), with a solid system-colour fallback. Use Material 3 Expressive for the
+app's accent, grouping and shape, and preserve Windows contrast settings.
+
+Use DirectWrite for reader text and Direct2D for rendered blocks as the reader
+grows beyond the initial Rich Edit projection. The custom reader needs UI
+Automation text ranges, named links and controls, navigation, selection and
+Narrator testing before replacing the projection. Keep interactive controls as
+native windows where practical. Implement high-DPI layout and cache rendered
+content by scale and theme.
+
+## Alternatives
+
+| Stack | Windows experience | Cost and maintainability |
+| --- | --- | --- |
+| WinUI 3 with C# or C++/WinRT | Windows 11 controls, built-in accessibility peers and Mica. A custom rich reader would still need accessibility work and a DirectWrite integration. | Uses Windows App SDK tooling and deployment. C# adds the managed runtime. Both languages need a stable C ABI, bindings, and ownership and error rules for core objects. Hosted Windows is the practical build and test environment. |
+| Rust, Win32, DirectWrite and Direct2D | Native editor and dialogs, OS composition and typography, direct control over reader rendering. A custom reader owns UIA, DPI, layout and interaction. | Can link the lightweight shared Rust crates directly and keep Typst in the existing worker. Windows system DLLs supply the UI stack. Clang/LLVM cross-builds and Wine are useful for development. Native Windows remains necessary to verify shell integration and Narrator. |
+| egui, Iced or Slint | Custom chrome and rendering. Windows controls, text interaction and assistive-technology coverage need toolkit-specific integration and verification. | Rust-native and easy core integration, with an additional UI renderer and different text and layout abstractions from GTK. |
+
+Win32 gives this worktree a route to a locally testable vertical slice and
+preserves the existing Rust interface. A smaller shell dependency set is a design
+choice. Compare private working set, idle CPU, first show, first fully rendered
+note and installed size before drawing performance conclusions.
+
+## Shared and platform code
+
+- Reuse `smd-portable` for note decoding, encoding and embedded assets, including
+  existing plain Markdown and FMD variants.
+- Reuse `smd-document` for presentation runs, source offsets, edit plans,
+  Mermaid, steps and LaTeX repair. GTK widget placement, Pango/Cairo drawing and
+  event dispatch stay platform-specific. Extract new platform-independent
+  logic only where both consumers agree on the behaviour.
+- Invoke the packaged `smd-engine.exe` as a sibling executable. GTK sends math
+  batches to `formula-images-partial-json` and uses `smd-engine` for Typst PDF.
+  Use the same protocol on Windows. Run typesetting on demand, use a bounded
+  queue, and discard stale results after an edit or tab switch.
+- Reuse the desktop agent CLI and MCP implementation. Build Windows-specific
+  setup and process hosting around the existing command and auth contracts.
+
+## Build and verification
+
+Use MSVC on `windows-latest`, with path filters for the Windows app and its
+shared dependencies. On Arch, prefer an installed LLVM-MinGW sysroot with the
+Rust GNU/LLVM target or user-level cargo-xwin with Clang and LLD. Check linker
+availability independently of the Rust target. A system package requiring sudo
+needs operator approval. Wine on the private desktop can exercise note IO and
+painting. Verify DWM, Windows UIA, reduced motion, high contrast and DPI changes
+on Windows 11.
+
+Benchmark the same copied notes in the legacy build and native build. Separate
+cold launch, first rendered note and settled idle. Report Wine and Windows
+results separately, including Wine service processes and peak worker memory.
+
+## Packaging direction
+
+Use a signed per-user installer with a Windows desktop executable, the matching
+engine, and the shared agent runtime. Register note associations as available
+choices and preserve the user's defaults. Keep notes, recovery data and user
+preferences outside the installation directory. Stage upgrades alongside the
+installed version, verify publisher signature and release integrity before
+installing, then switch after the old instance exits. Retain the previous
+working version for rollback. Pilot installation, repair and rollback separately
+from the legacy installation before offering migration.
+
+## References
+
+- [DWM system backdrops](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type)
+- [Windows App SDK deployment](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/deploy-overview)
+- [cargo-xwin usage](https://github.com/rust-cross/cargo-xwin)
