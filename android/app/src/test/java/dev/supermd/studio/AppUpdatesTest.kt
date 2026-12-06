@@ -7,6 +7,12 @@ class AppUpdatesTest {
         assertFalse(newerVersion("0.4.9","0.4.9"))
         assertFalse(newerVersion("0.4.8","0.4.9"))
         for(value in listOf("1.2","1.2.3-beta","https://evil.test"))assertThrows(IllegalArgumentException::class.java){stableVersion(value)}
+        // A pre-release install is older than its stable release, newer than the last one.
+        assertTrue(newerVersion("0.7.0","0.7.0-beta.3"))
+        assertTrue(newerVersion("0.7.1","0.7.0-rc.1"))
+        assertFalse(newerVersion("0.6.34","0.7.0-beta.3"))
+        for(value in listOf("0.7.0-beta","0.7.0-dev.1"))assertThrows(IllegalArgumentException::class.java){newerVersion("0.7.0",value)}
+        assertThrows(IllegalArgumentException::class.java){newerVersion("0.7.0-beta.4","0.7.0-beta.3")}
     }
     @Test fun checksumRequiresExactFilename() {
         val hash="a".repeat(64)
@@ -44,7 +50,7 @@ class AppUpdateVerificationTest {
         PackageQueryRecorder.reset()
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         java.io.File(app.filesDir, "updates").deleteRecursively()
-        installCurrentPackage(versionName = "0.6.34", versionCode = 1059L, certs = listOf(signerOne))
+        installCurrentPackage(versionName = "0.7.0-beta.3", versionCode = 1060L, certs = listOf(signerOne))
     }
 
     @org.junit.After fun tearDown() {
@@ -55,7 +61,7 @@ class AppUpdateVerificationTest {
 
     @Test fun acceptsValidUpgradeAndUsesExpectedOsPackageQueries() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
-        val expectedCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) (1L shl 33) + 42L else 1060L
+        val expectedCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) (1L shl 33) + 42L else 1061L
         val apkFile = stageFakeArchive(
             buildPackageInfo(
                 packageName = app.packageName,
@@ -97,7 +103,7 @@ class AppUpdateVerificationTest {
             buildPackageInfo(
                 packageName = "com.example.tampered",
                 versionName = "0.6.35",
-                versionCode = 1060L,
+                versionCode = 1061L,
                 debuggable = false,
                 certs = listOf(signerOne),
             ),
@@ -112,7 +118,7 @@ class AppUpdateVerificationTest {
             buildPackageInfo(
                 packageName = app.packageName,
                 versionName = "0.6.36",
-                versionCode = 1060L,
+                versionCode = 1061L,
                 debuggable = false,
                 certs = listOf(signerOne),
             ),
@@ -130,7 +136,7 @@ class AppUpdateVerificationTest {
             buildPackageInfo(
                 packageName = app.packageName,
                 versionName = "0.6.35",
-                versionCode = 1060L,
+                versionCode = 1061L,
                 debuggable = true,
                 certs = listOf(signerOne),
             )
@@ -143,7 +149,7 @@ class AppUpdateVerificationTest {
 
     @Test fun rejectsSameOrDowngradedVersionCode() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
-        for (nonUpgradeCode in listOf(1059L, 1058L)) {
+        for (nonUpgradeCode in listOf(1060L, 1059L)) {
             val apk = stageFakeArchive(
                 buildPackageInfo(
                     packageName = app.packageName,
@@ -172,7 +178,7 @@ class AppUpdateVerificationTest {
                 buildPackageInfo(
                     packageName = app.packageName,
                     versionName = "0.6.35",
-                    versionCode = 1060L,
+                    versionCode = 1061L,
                     debuggable = false,
                     certs = certs,
                 ),

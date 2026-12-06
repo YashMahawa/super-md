@@ -45,9 +45,12 @@ internal fun stableVersion(value:String):List<Int> {
     return value.removePrefix("v").split('.').map(String::toInt)
 }
 internal fun newerVersion(candidate:String,current:String):Boolean {
-    val a=stableVersion(candidate);val b=stableVersion(current)
+    // Offered updates are stable releases; the installed app may be a
+    // pre-release (0.7.0-beta.3), which is older than its own stable release.
+    val pre=Regex("v?(\\d+\\.\\d+\\.\\d+)-(?:alpha|beta|rc)\\.\\d+").matchEntire(current)
+    val a=stableVersion(candidate);val b=stableVersion(pre?.groupValues?.get(1) ?: current)
     for(i in a.indices)if(a[i]!=b[i])return a[i]>b[i]
-    return false
+    return pre!=null
 }
 internal fun officialAsset(raw:String):String {
     val url=Uri.parse(raw)

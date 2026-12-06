@@ -1249,7 +1249,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smd-document"
-version = "0.6.34"
+version = "0.7.0-beta.3"
 dependencies = [
  "compiler",
  "pulldown-cmark",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "smd-portable"
-version = "0.6.34"
+version = "0.7.0-beta.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -1296,7 +1296,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "supermd-linux"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "base64",
  "ed25519-dalek",

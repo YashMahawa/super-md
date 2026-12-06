@@ -1,6 +1,6 @@
 [package]
 name = "smd-portable"
-version = "0.6.34"
+version = "0.7.0-beta.3"
 edition = "2021"
 license = "MIT"
 

@@ -127,7 +127,7 @@ dependencies = [
 
 [[package]]
 name = "smd-document"
-version = "0.6.34"
+version = "0.7.0-beta.3"
 dependencies = [
  "compiler",
  "pulldown-cmark",
