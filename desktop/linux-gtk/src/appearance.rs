@@ -199,6 +199,15 @@ pub(super) struct Skin {
 }
 
 impl Skin {
+    /// The selection band (`@smd_selection`).
+    pub(super) fn selection() -> gdk::RGBA {
+        let hex = |rgba: gdk::RGBA| {
+            format!("#{:02x}{:02x}{:02x}", (rgba.red() * 255.0).round() as u8, (rgba.green() * 255.0).round() as u8, (rgba.blue() * 255.0).round() as u8)
+        };
+        let band = selection(&hex(Self::role("surface")), &hex(Self::role("primary")), &hex(Self::role("text")));
+        gdk::RGBA::parse(band.as_str()).unwrap_or(gdk::RGBA::new(0.5, 0.5, 0.5, 0.3))
+    }
+
     /// A palette role (`surface`, `outline`, …) as GTK paints it.
     pub(super) fn role(role: &str) -> gdk::RGBA {
         SKIN.with(|slot| {

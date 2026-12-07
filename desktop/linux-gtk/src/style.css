@@ -254,6 +254,8 @@ text selection, label selection, .document-read text selection, .document-source
   color: @smd_text;
   background: @smd_selection;
 }
+/* Painted by the reader itself, hugging each line box. */
+textview.reader-selection > text > selection, .reader-selection text selection { background: transparent; }
 .supermd-window paned > separator { background: @smd_line; }
 
 .modal-scrim { background: rgba(9, 6, 4, 0.58); }

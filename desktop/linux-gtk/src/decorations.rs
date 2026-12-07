@@ -231,7 +231,21 @@ mod imp {
         type ParentType = gtk::TextView;
     }
 
-    impl ObjectImpl for ReaderView {}
+    impl ObjectImpl for ReaderView {
+        fn constructed(&self) {
+            self.parent_constructed();
+            // GTK paints the selection over each line's paragraph spacing
+            // too; `draw_selection` paints it hugging the line box instead.
+            self.obj().add_css_class("reader-selection");
+            let view = self.obj().downgrade();
+            self.obj().connect_buffer_notify(move |_| {
+                if let Some(view) = view.upgrade() {
+                    view.watch_selection();
+                }
+            });
+            self.obj().watch_selection();
+        }
+    }
     impl WidgetImpl for ReaderView {}
     impl TextViewImpl for ReaderView {
         fn copy_clipboard(&self) {
@@ -316,9 +330,17 @@ mod imp {
                 return;
             }
             self.draw_active_block(&snapshot);
+            self.draw_decorations(&snapshot);
+            // Over the callout and code wells, under the text.
+            self.draw_selection(&snapshot);
+        }
+    }
+
+    impl ReaderView {
+        fn draw_decorations(&self, snapshot: &gtk::Snapshot) {
             let bands = self.bands.borrow();
             if bands.iter().all(Vec::is_empty) {
-                self.draw_code_pills(&snapshot);
+                self.draw_code_pills(snapshot);
                 return;
             }
             let view = self.obj();
@@ -345,7 +367,7 @@ mod imp {
                             if source_line.as_ref().is_some_and(|tag| from.has_tag(tag)) {
                                 continue;
                             }
-                            draw_bullet(view.upcast_ref(), &snapshot, &from, depth);
+                            draw_bullet(view.upcast_ref(), snapshot, &from, depth);
                         }
                         Kind::Rule | Kind::HeadingRule(_) => {
                             if matches!(band.kind, Kind::Rule)
@@ -454,11 +476,83 @@ mod imp {
                     }
                 }
             }
-            self.draw_code_pills(&snapshot);
+            self.draw_code_pills(snapshot);
         }
-    }
 
-    impl ReaderView {
+        /// The selection, one rounded band per display line, as tall as the
+        /// line's text (inline maths included) and not its spacing.
+        pub(super) fn selection_bands(&self) -> Vec<graphene::Rect> {
+            let mut bands = Vec::new();
+            let view = self.obj();
+            let buffer = view.buffer();
+            let Some((start, end)) = buffer.selection_bounds() else { return bands };
+            let viewport = view.visible_rect();
+            let (top, _) = view.line_at_y(viewport.y());
+            let (bottom, _) = view.line_at_y(viewport.y() + viewport.height());
+            let mut at = if start.offset() > top.offset() { start } else { top };
+            let mut last = bottom;
+            last.forward_to_line_end();
+            let end = if end.offset() < last.offset() { end } else { last };
+            let mut guard = 0;
+            while at.offset() < end.offset() && guard < 4000 {
+                guard += 1;
+                let mut line_end = at;
+                if !view.forward_display_line_end(&mut line_end) || line_end.offset() <= at.offset() {
+                    line_end = buffer.end_iter();
+                }
+                let stop = if line_end.offset() < end.offset() { line_end } else { end };
+                let first = view.iter_location(&at);
+                let x0 = first.x();
+                let continues = stop.offset() < end.offset();
+                let x1 = if continues || stop == line_end && !stop.ends_line() {
+                    // To the end of the line's last character (plus a
+                    // space's width where the selection runs on).
+                    let mut back = stop;
+                    back.backward_char();
+                    let rect = view.iter_location(&back);
+                    rect.x() + rect.width() + if continues { 4 } else { 0 }
+                } else {
+                    view.iter_location(&stop).x()
+                };
+                // The line box: the tallest character's rectangle on it.
+                let (mut y0, mut y1) = (first.y(), first.y() + first.height());
+                let mut probe = at;
+                let mut steps = 0;
+                while probe.offset() < stop.offset() && steps < 400 {
+                    let rect = view.iter_location(&probe);
+                    y0 = y0.min(rect.y());
+                    y1 = y1.max(rect.y() + rect.height());
+                    probe.forward_char();
+                    steps += 1;
+                }
+                if x1 > x0 && y1 > y0 {
+                    bands.push(graphene::Rect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32));
+                }
+                at = line_end;
+                if at.offset() < end.offset() && !view.starts_display_line(&at) {
+                    // A hard line end: step over the newline.
+                    at.forward_char();
+                }
+                if stop.offset() >= end.offset() {
+                    break;
+                }
+            }
+            bands
+        }
+
+        fn draw_selection(&self, snapshot: &gtk::Snapshot) {
+            let bands = self.selection_bands();
+            if bands.is_empty() {
+                return;
+            }
+            let color = crate::appearance::Skin::selection();
+            for rect in bands {
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(rect, 4.0));
+                snapshot.append_color(&color, &rect);
+                snapshot.pop();
+            }
+        }
+
         /// Split's active block (Obsidian-like): a soft accent wash behind
         /// the block the source caret is in, with a slim bar at its left.
         fn draw_active_block(&self, snapshot: &gtk::Snapshot) {
@@ -1130,6 +1224,18 @@ impl ReaderView {
         }
     }
 
+    /// Repaint the selection bands whenever the selection moves.
+    fn watch_selection(&self) {
+        let view = self.downgrade();
+        self.buffer().connect_mark_set(move |_, _, mark| {
+            if matches!(mark.name().as_deref(), Some("insert" | "selection_bound")) {
+                if let Some(view) = view.upgrade() {
+                    view.queue_draw();
+                }
+            }
+        });
+    }
+
     /// Mark `start..end` (reader offsets) as the block being edited in
     /// Split's source, or clear the mark.
     pub(super) fn set_active_block(&self, range: Option<(i32, i32)>) {
@@ -1507,5 +1613,35 @@ mod wide_block_tests {
         assert_eq!(range(&view), None);
         view.set_active_block(Some((0, 0)));
         assert_eq!(range(&view), Some((0, 0)));
+    }
+
+    /// The selection hugs each line box: none of the paragraph spacing
+    /// above or below the line, one band per display line.
+    #[gtk::test]
+    fn the_selection_band_hugs_the_line_box() {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let view = ReaderView::new().downcast::<ReaderView>().unwrap();
+        view.set_pixels_above_lines(30);
+        view.set_pixels_below_lines(30);
+        view.set_wrap_mode(gtk::WrapMode::Word);
+        view.buffer().set_text("First paragraph of text\nSecond paragraph of text");
+        let window = gtk::Window::builder().default_width(600).default_height(400).child(&view).build();
+        window.present();
+        let context = glib::MainContext::default();
+        for _ in 0..50 {
+            while context.iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let buffer = view.buffer();
+        buffer.select_range(&buffer.iter_at_offset(6), &buffer.iter_at_offset(40));
+        let bands = view.imp().selection_bands();
+        assert_eq!(bands.len(), 2, "{bands:?}");
+        for (band, line) in bands.iter().zip([0, 1]) {
+            let (top, height) = view.line_yrange(&buffer.iter_at_line(line).unwrap());
+            // The line's range holds 30 px above and below the text.
+            assert!(band.y() as i32 >= top + 30 && (band.y() + band.height()) as i32 <= top + height - 30, "{band:?} in {top}+{height}");
+            assert!(band.height() > 10.0);
+        }
+        window.destroy();
     }
 }
