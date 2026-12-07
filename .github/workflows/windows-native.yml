@@ -2,9 +2,10 @@ name: Windows native
 
 on:
   push:
-    branches: [main, experimental/native-replacement]
+    branches: [windows-native]
     paths:
       - desktop/windows-native/**
+      - desktop/icons/**
       - desktop/linux-gtk/src/seed.rs
       - docs/skills/super-md/**
       - desktop/agent_cli.py

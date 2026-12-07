@@ -22,6 +22,7 @@ pub struct Session {
     pub recent: Vec<PathBuf>,
     pub dark: bool,
     pub seed: Option<u32>,
+    pub zoom: Option<usize>,
 }
 
 impl Session {

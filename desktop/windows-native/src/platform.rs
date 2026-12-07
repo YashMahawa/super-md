@@ -1,6 +1,7 @@
 use crate::{
     agent, clipboard, editor,
     export::{self, Format},
+    icons::{Icon, Icons},
     media, picker, presenter,
     reader::{self, Reader},
     seed,
@@ -9,7 +10,7 @@ use crate::{
     workspace::Entry,
 };
 use smd_document::editing::{self, Edit};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -29,7 +30,7 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Controls::{
     InitCommonControlsEx, DRAWITEMSTRUCT, EM_CHARFROMPOS, EM_EMPTYUNDOBUFFER,
-    EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_REPLACESEL, EM_SETMARGINS, EM_SETREADONLY,
+    EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINEINDEX, EM_LINESCROLL, EM_REPLACESEL, EM_SETREADONLY, EM_SETRECTNP,
     EM_SETSEL, HTREEITEM, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, NMHDR,
     NM_DBLCLK, ODS_FOCUS, TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS, TCM_GETCURSEL, TCM_GETITEMW,
     TCM_INSERTITEMW, TCM_SETCURSEL, TCN_SELCHANGE, TCS_OWNERDRAWFIXED, TVE_EXPAND, TVGN_CARET,
@@ -38,7 +39,7 @@ use windows_sys::Win32::UI::Controls::{
     TVM_SETTEXTCOLOR, TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT,
 };
 use windows_sys::Win32::UI::HiDpi::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint,
     RemoveWindowSubclass, SHBrowseForFolderW, SHGetPathFromIDListEx, SetWindowSubclass,
@@ -75,6 +76,28 @@ const COMMANDS: usize = 126;
 const PRESENT_STEPS: usize = 127;
 const AGENTS: usize = 128;
 const VIEW_MEDIA: usize = 129;
+const ZOOM_IN: usize = 130;
+const ZOOM_OUT: usize = 131;
+const ZOOM_RESET: usize = 132;
+const FULLSCREEN: usize = 133;
+const EXPORT_MENU: usize = 134;
+
+const TOOLBAR: &[(usize, &str)] = &[
+    (WORKSPACE, "Open folder"),
+    (OPEN, "Open note"),
+    (SAVE, "Save note"),
+    (RECENT, "Recent"),
+    (EXPORT_MENU, "Export"),
+    (SETTINGS, "Settings"),
+    (LIVE, "Live"),
+    (SOURCE, "Source"),
+    (READ, "Read"),
+    (SPLIT, "Split"),
+    (ZOOM_OUT, "Zoom out"),
+    (ZOOM_RESET, "Reset zoom"),
+    (ZOOM_IN, "Zoom in"),
+    (FULLSCREEN, "Study fullscreen"),
+];
 const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (OPEN, "Open note"),
     (WORKSPACE, "Open workspace"),
@@ -92,6 +115,10 @@ const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (WORDS, "Word count"),
     (PRESENT_STEPS, "Present steps"),
     (VIEW_MEDIA, "View note media"),
+    (ZOOM_IN, "Zoom in"),
+    (ZOOM_OUT, "Zoom out"),
+    (ZOOM_RESET, "Reset zoom"),
+    (FULLSCREEN, "Toggle study fullscreen"),
     (AGENTS, "AI agents"),
     (REPAIR, "Repair LaTeX"),
     (PDF, "Export PDF"),
@@ -126,6 +153,10 @@ const EM_SETCHARFORMAT: u32 = WM_USER + 68;
 const EM_SETTEXTMODE: u32 = WM_USER + 89;
 const TM_PLAINTEXT: usize = 1;
 const SCF_ALL: usize = 4;
+const EM_EXLINEFROMCHAR: u32 = WM_USER + 54;
+const EM_SETZOOM: u32 = WM_USER + 225;
+const CFM_FACE: u32 = 0x2000_0000;
+const CFM_SIZE: u32 = 0x8000_0000;
 const CFM_COLOR: u32 = 0x4000_0000;
 const ENM_CHANGE: isize = 1;
 const SF_RTF: usize = 2;
@@ -172,6 +203,8 @@ struct Document {
     draft: Option<String>,
     dirty: bool,
     mode: Mode,
+    reader_anchor: isize,
+    source_anchor: isize,
 }
 
 impl Document {
@@ -201,7 +234,11 @@ struct Window {
     session: RefCell<Session>,
     session_path: Option<PathBuf>,
     reader: Cell<HWND>,
+    reader_ready: Cell<bool>,
+    zoom: Cell<usize>,
+    fullscreen: Cell<Option<WINDOWPLACEMENT>>,
     buttons: RefCell<Vec<HWND>>,
+    icons: OnceCell<Option<RefCell<Icons>>>,
     mode: Cell<Mode>,
     document: RefCell<Document>,
     palette: Cell<Palette>,
@@ -215,17 +252,7 @@ struct Window {
 
 impl Window {
     unsafe fn add_controls(&self, parent: HWND, instance: HINSTANCE) -> bool {
-        for (id, name) in [
-            (OPEN, "Open…"),
-            (RECENT, "Recent"),
-            (WORKSPACE, "Workspace…"),
-            (READ, "Read"),
-            (LIVE, "Live"),
-            (SOURCE, "Source"),
-            (SPLIT, "Split"),
-            (SAVE, "Save"),
-            (SETTINGS, "Settings"),
-        ] {
+        for &(id, name) in TOOLBAR {
             let button = CreateWindowExW(
                 0,
                 wide("BUTTON").as_ptr(),
@@ -320,6 +347,7 @@ impl Window {
         for edit in [self.source.get(), self.reader.get()] {
             SendMessageW(edit, EM_EXLIMITTEXT, 0, i32::MAX as isize);
         }
+        self.apply_zoom();
         self.worker.replace(Some(Reader::new(parent as usize)));
         self.apply_theme(parent);
         true
@@ -329,43 +357,46 @@ impl Window {
         let mut client = RECT::default();
         GetClientRect(parent, &mut client);
         let width = client.right.max(0);
-        let top = self.scale(parent, 100);
+        let fullscreen = self.fullscreen.get().is_some();
+        let top = if fullscreen { 0 } else { self.scale(parent, 160) };
         let height = (client.bottom - top).max(0);
-        let buttons = self.buttons.borrow().clone();
-        MoveWindow(self.tabs.get(), 0, 0, width, self.scale(parent, 34), 1);
-        let gap = self.scale(parent, 5);
-        let normal = self.scale(parent, 88);
-        let workspace = self.scale(parent, 108);
-        let margin = self.scale(parent, 12);
-        let mode_width = normal * 4 + gap * 3;
-        let leading_end = margin + normal * 2 + workspace + gap * 2;
-        let trailing_start = width - margin - normal * 2 - gap;
-        let mode_start = ((width - mode_width) / 2)
-            .max(leading_end + gap * 2)
-            .min(trailing_start - mode_width - gap * 2);
-        let left = [
-            margin,
-            margin + normal + gap,
-            margin + (normal + gap) * 2,
-            mode_start,
-            mode_start + (normal + gap),
-            mode_start + (normal + gap) * 2,
-            mode_start + (normal + gap) * 3,
-            trailing_start,
-            trailing_start + normal + gap,
-        ];
-        for (index, button) in buttons.into_iter().enumerate() {
+        let chrome_visibility = if fullscreen { SW_HIDE } else { SW_SHOWNA };
+        MoveWindow(
+            self.tabs.get(), self.scale(parent, 16), self.scale(parent, 46),
+            (width - self.scale(parent, 32)).max(0), self.scale(parent, 46), 1,
+        );
+        ShowWindow(self.tabs.get(), chrome_visibility);
+        for (&(id, _), &button) in TOOLBAR.iter().zip(self.buttons.borrow().iter()) {
+            let (left, y, w, from_right) = match id {
+                WORKSPACE => (16, 3, 100, false),
+                OPEN => (122, 3, 94, false),
+                SAVE => (222, 3, 96, false),
+                RECENT => (324, 3, 78, false),
+                EXPORT_MENU => (182, 3, 86, true),
+                SETTINGS => (90, 3, 74, true),
+                LIVE => (15, 108, 65, false),
+                SOURCE => (80, 108, 82, false),
+                READ => (162, 108, 66, false),
+                SPLIT => (228, 108, 66, false),
+                ZOOM_OUT => (267, 108, 38, true),
+                ZOOM_RESET => (224, 108, 68, true),
+                ZOOM_IN => (151, 108, 38, true),
+                FULLSCREEN => (108, 108, 92, true),
+                _ => continue,
+            };
+            let x = self.scale(parent, left);
             MoveWindow(
-                button,
-                left[index],
-                self.scale(parent, 47),
-                if index == 2 { workspace } else { normal },
-                self.scale(parent, 39),
-                1,
+                button, if from_right { width - x } else { x }, self.scale(parent, y),
+                self.scale(parent, w), self.scale(parent, 38), 1,
             );
+            ShowWindow(button, chrome_visibility);
         }
+        let anchors = [
+            (self.source.get(), visible_character(self.source.get())),
+            (self.reader.get(), visible_character(self.reader.get())),
+        ];
         let mode = self.mode.get();
-        let show_tree = self.session.borrow().workspace.is_some();
+        let show_tree = !fullscreen && self.session.borrow().workspace.is_some();
         let margin = self.scale(parent, 12);
         let sidebar = if show_tree {
             self.scale(parent, 213)
@@ -384,27 +415,33 @@ impl Window {
         let section = (width - sidebar).max(0);
         let gutter = self.scale(parent, 16);
         let divider = (section / 2 - gutter).max(0);
-        let read_width = section.min(self.scale(parent, 840));
         let (rx, rw) = if mode == Mode::Split {
             (sidebar + divider + gutter * 2, divider)
         } else {
-            (sidebar + (section - read_width) / 2, read_width)
+            (sidebar, section)
         };
-        MoveWindow(
-            self.source.get(),
-            sidebar,
-            top,
-            if mode == Mode::Split {
-                divider
-            } else {
-                section
-            },
-            height,
-            1,
-        );
+        let source_width = if mode == Mode::Split { divider } else { section };
+        MoveWindow(self.source.get(), sidebar, top, source_width, height, 1);
         MoveWindow(self.reader.get(), rx, top, rw, height, 1);
-        for edit in [self.source.get(), self.reader.get()] {
-            SendMessageW(edit, EM_SETMARGINS, 3, ((margin << 16) | margin) as isize);
+        for (edit, code) in [
+            (self.source.get(), mode != Mode::Live),
+            (self.reader.get(), false),
+        ] {
+            let mut rect = RECT::default();
+            GetClientRect(edit, &mut rect);
+            let width = rect.right;
+            let side = if code {
+                self.scale(parent, 24)
+            } else {
+                // GTK uses 90% of the pane after reserving a 48 px gutter.
+                let column = ((width - self.scale(parent, 48)) * 9 + 5) / 10;
+                ((width - column.max(self.scale(parent, 240))) / 2).max(self.scale(parent, 8))
+            }
+            .min((width - 1).max(0) / 2);
+            rect.left = side;
+            rect.right -= side;
+            rect.top = self.scale(parent, if code { 24 } else { 22 }).min(rect.bottom);
+            SendMessageW(edit, EM_SETRECTNP, 0, (&rect as *const RECT) as isize);
         }
         ShowWindow(
             self.source.get(),
@@ -412,12 +449,17 @@ impl Window {
         );
         ShowWindow(
             self.reader.get(),
-            if matches!(mode, Mode::Live | Mode::Source) {
+            if !self.reader_ready.get() || matches!(mode, Mode::Live | Mode::Source) {
                 SW_HIDE
             } else {
                 SW_SHOW
             },
         );
+        for (edit, anchor) in anchors {
+            if visible_character(edit) != anchor {
+                restore_character(edit, anchor);
+            }
+        }
     }
 
     unsafe fn draw_tab(&self, item: &DRAWITEMSTRUCT) {
@@ -463,30 +505,40 @@ impl Window {
     }
 
     unsafe fn draw_button(&self, item: &DRAWITEMSTRUCT) {
-        let label = match item.CtlID as usize {
-            OPEN => "Open…",
-            RECENT => "Recent",
-            WORKSPACE => "Workspace…",
-            READ => "Read",
-            LIVE => "Live",
-            SOURCE => "Source",
-            SPLIT => "Split",
-            SAVE => "Save",
-            SETTINGS => "Settings",
-            _ => return,
+        let id = item.CtlID as usize;
+        let zoom;
+        let label = match id {
+            ZOOM_OUT => "−",
+            ZOOM_IN => "+",
+            ZOOM_RESET => {
+                zoom = format!("{}%", self.zoom.get());
+                &zoom
+            }
+            FULLSCREEN => "Fullscreen",
+            _ => {
+                let Some(&(_, name)) = TOOLBAR.iter().find(|&&(command, _)| command == id) else {
+                    return;
+                };
+                name
+            }
         };
         let active = matches!(
-            (item.CtlID as usize, self.mode.get()),
+            (id, self.mode.get()),
             (READ, Mode::Read) | (LIVE, Mode::Live) | (SOURCE, Mode::Source) | (SPLIT, Mode::Split)
         );
         let colors = self.colors();
         let background = CreateSolidBrush(colors.canvas);
         FillRect(item.hDC, &item.rcItem, background);
         DeleteObject(background);
-        let color = if active {
+        let prominent = active || id == EXPORT_MENU;
+        let color = if prominent {
             colors.accent
-        } else {
+        } else if matches!(id, ZOOM_IN | ZOOM_OUT | ZOOM_RESET | FULLSCREEN)
+            || item.itemState & ODS_FOCUS != 0
+        {
             colors.surface
+        } else {
+            colors.canvas
         };
         let brush = CreateSolidBrush(color);
         let old_brush = SelectObject(item.hDC, brush);
@@ -503,22 +555,52 @@ impl Window {
             32,
         );
         SetBkMode(item.hDC, TRANSPARENT as i32);
-        SetTextColor(
-            item.hDC,
-            if active {
-                colors.on_accent
+        let ink = if prominent { colors.on_accent } else { colors.text };
+        SetTextColor(item.hDC, ink);
+        let icon = match id {
+            WORKSPACE => Some(Icon::OpenFolder),
+            OPEN => Some(Icon::OpenNote),
+            SAVE => Some(Icon::Save),
+            SETTINGS => Some(Icon::Settings),
+            EXPORT_MENU => Some(Icon::Export),
+            FULLSCREEN => Some(Icon::Fullscreen),
+            _ => None,
+        };
+        let label_with_icon = matches!(id, OPEN | EXPORT_MENU);
+        let wide_label = wide(label);
+        let painted_icon = icon.is_some_and(|icon| {
+            let size = self.scale(item.hwndItem, 22);
+            let gap = self.scale(item.hwndItem, 6);
+            let left = if label_with_icon {
+                let mut text_size = SIZE::default();
+                GetTextExtentPoint32W(
+                    item.hDC, wide_label.as_ptr(), wide_label.len() as i32 - 1, &mut text_size,
+                );
+                (rect.left + rect.right - size - gap - text_size.cx) / 2
             } else {
-                colors.text
-            },
-        );
-        DrawTextW(
-            item.hDC,
-            wide(label).as_ptr(),
-            -1,
-            &mut rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
+                (rect.left + rect.right - size) / 2
+            };
+            let top = (rect.top + rect.bottom - size) / 2;
+            let icons = self.icons.get_or_init(|| Icons::new().map(RefCell::new));
+            let Some(icons) = icons else { return false };
+            if icons.borrow_mut().draw(icon, item.hDC, left, top, size, ink, color).is_none() {
+                return false;
+            }
+            rect.left = left + size + gap;
+            true
+        });
+        if !painted_icon || label_with_icon {
+            let alignment = if painted_icon { DT_LEFT } else { DT_CENTER };
+            DrawTextW(
+                item.hDC,
+                wide_label.as_ptr(),
+                -1,
+                &mut rect,
+                alignment | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
         if item.itemState & ODS_FOCUS != 0 {
+            rect = item.rcItem;
             rect.left += 12;
             rect.right -= 12;
             rect.top += 6;
@@ -541,7 +623,8 @@ impl Window {
 
     unsafe fn apply_theme(&self, hwnd: HWND) {
         let session = self.session.borrow();
-        let dark = i32::from(session.dark);
+        let fullscreen = self.fullscreen.get().is_some();
+        let dark = i32::from(fullscreen || session.dark);
         let mut contrast = HIGHCONTRASTW {
             cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
             ..Default::default()
@@ -553,8 +636,15 @@ impl Window {
             0,
         ) != 0
             && contrast.dwFlags & HCF_HIGHCONTRASTON != 0;
-        let scheme = match session.seed {
-            Some(seed_rgb) => {
+        let scheme = match (fullscreen, session.seed) {
+            (true, _) => Palette {
+                canvas: from_rgb(0x080808),
+                surface: from_rgb(0x1c1c1c),
+                text: from_rgb(0xe5e5e5),
+                accent: from_rgb(0xd4d4d4),
+                on_accent: from_rgb(0x151515),
+            },
+            (false, Some(seed_rgb)) => {
                 let scheme = seed::colors(seed_rgb, session.dark);
                 Palette {
                     canvas: from_rgb(scheme.surface),
@@ -564,7 +654,7 @@ impl Window {
                     on_accent: from_rgb(scheme.on_primary),
                 }
             }
-            None => palette(session.dark),
+            (false, None) => palette(session.dark),
         };
         self.palette.set(if high_contrast {
             Palette {
@@ -578,7 +668,7 @@ impl Window {
             scheme
         });
         drop(session);
-        let mica = if high_contrast {
+        let mica = if high_contrast || fullscreen {
             DWMSBT_NONE
         } else {
             DWMSBT_MAINWINDOW
@@ -601,13 +691,7 @@ impl Window {
         for edit in [self.source.get(), self.reader.get()] {
             SendMessageW(edit, EM_SETBKGNDCOLOR, 0, colors.canvas as isize);
         }
-        let format = CharFormat::color(colors.text);
-        SendMessageW(
-            self.source.get(),
-            EM_SETCHARFORMAT,
-            SCF_ALL,
-            (&format as *const CharFormat) as isize,
-        );
+        self.style_editor(self.mode.get());
         InvalidateRect(hwnd, null(), 1);
         InvalidateRect(self.tabs.get(), null(), 1);
         for &button in self.buttons.borrow().iter() {
@@ -687,6 +771,39 @@ impl Window {
             .collect()
     }
 
+    unsafe fn quick_switcher(&self, parent: HWND) {
+        let session = self.session.borrow();
+        let mut seen = std::collections::HashSet::new();
+        let notes: Vec<_> = self
+            .document_paths()
+            .into_iter()
+            .chain(session.recent.iter().cloned())
+            .chain(self.tree_paths.borrow().iter().cloned())
+            .filter(|path| seen.insert(path.clone()))
+            .collect();
+        let names: Vec<_> = notes.iter().map(|path| {
+            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+            let folder = path.parent().unwrap_or(Path::new(""));
+            let folder = session.workspace.as_deref()
+                .and_then(|root| folder.strip_prefix(root).ok()).unwrap_or(folder);
+            if folder.as_os_str().is_empty() {
+                name.into_owned()
+            } else {
+                format!("{name}   {}", folder.display())
+            }
+        }).collect();
+        drop(session);
+        let labels: Vec<_> = names.iter().map(String::as_str)
+            .chain(PALETTE_COMMANDS.iter().map(|entry| entry.1)).collect();
+        if let Some(selected) = picker::quick_switcher(parent, &labels, notes.len()) {
+            if let Some(path) = notes.get(selected) {
+                self.open(parent, path.clone());
+            } else if let Some(&(command, _)) = PALETTE_COMMANDS.get(selected - notes.len()) {
+                SendMessageW(parent, WM_COMMAND, command, 0);
+            }
+        }
+    }
+
     fn persist(&self) -> anyhow::Result<()> {
         let Some(path) = self.session_path.as_deref() else {
             return Ok(());
@@ -733,11 +850,18 @@ impl Window {
     }
 
     unsafe fn stash(&self) {
-        if self.document.borrow().dirty {
-            let draft = self.source_text();
-            self.document.borrow_mut().draft = Some(draft);
+        let draft = self.document.borrow().dirty.then(|| self.source_text());
+        let mut document = self.document.borrow_mut();
+        if let Some(draft) = draft {
+            document.draft = Some(draft);
         }
-        self.document.borrow_mut().mode = self.mode.get();
+        if self.reader_ready.get() {
+            document.reader_anchor = visible_character(self.reader.get());
+        }
+        if self.source_loaded.get() {
+            document.source_anchor = visible_character(self.source.get());
+        }
+        document.mode = self.mode.get();
     }
 
     unsafe fn activate(&self, parent: HWND) {
@@ -745,12 +869,9 @@ impl Window {
         if self.source_loaded.replace(false) {
             self.set_editor_text(windows_sys::w!(""));
         }
-        SendMessageW(
-            self.reader.get(),
-            EM_LINESCROLL,
-            0,
-            -SendMessageW(self.reader.get(), EM_GETFIRSTVISIBLELINE, 0, 0),
-        );
+        self.reader_ready.set(false);
+        ShowWindow(self.reader.get(), SW_HIDE);
+        SetWindowTextW(self.reader.get(), windows_sys::w!(""));
         self.show_mode(parent, mode);
         self.refresh_tabs(parent);
     }
@@ -767,6 +888,7 @@ impl Window {
             let text = wide(self.document.borrow().text());
             self.set_editor_text(text.as_ptr());
             self.source_loaded.set(true);
+            restore_character(self.source.get(), self.document.borrow().source_anchor);
         }
     }
 
@@ -1138,6 +1260,14 @@ impl Window {
                 CLEAR_RECENT,
                 wide("Clear recent notes").as_ptr(),
             );
+        } else if anchor == EXPORT_MENU {
+            for (id, title) in [
+                (PDF, "Export PDF…"),
+                (THEMED_PDF, "Export light Material PDF…"),
+                (OBSIDIAN, "Export Obsidian ZIP…"),
+            ] {
+                AppendMenuW(menu, MF_STRING, id, wide(title).as_ptr());
+            }
         } else {
             let dark = self.session.borrow().dark;
             AppendMenuW(
@@ -1166,9 +1296,6 @@ impl Window {
                 (PRESENT_STEPS, "Present steps…"),
                 (AGENTS, "AI agents…"),
                 (REPAIR, "Repair LaTeX…"),
-                (PDF, "Export PDF…"),
-                (THEMED_PDF, "Export light Material PDF…"),
-                (OBSIDIAN, "Export Obsidian ZIP…"),
             ] {
                 AppendMenuW(menu, MF_STRING, id, wide(title).as_ptr());
             }
@@ -1615,11 +1742,28 @@ impl Window {
         false
     }
 
+    unsafe fn style_editor(&self, mode: Mode) {
+        let source = self.source.get();
+        let anchor = visible_character(source);
+        let format = CharFormat::source(self.colors().text, mode);
+        let populating = self.populating.replace(true);
+        SendMessageW(
+            source,
+            EM_SETCHARFORMAT,
+            SCF_ALL,
+            (&format as *const CharFormat) as isize,
+        );
+        self.populating.set(populating);
+        restore_character(source, anchor);
+    }
+
     unsafe fn show_mode(&self, parent: HWND, mode: Mode) {
         if mode != Mode::Read {
             self.load_editor();
         }
-        self.mode.set(mode);
+        if self.mode.replace(mode) != mode {
+            self.style_editor(mode);
+        }
         if matches!(mode, Mode::Read | Mode::Split) {
             self.render();
         } else if let Some(worker) = self.worker.borrow().as_ref() {
@@ -1667,19 +1811,91 @@ impl Window {
         };
         let colors = self.colors();
         if let Some(worker) = self.worker.borrow().as_ref() {
-            worker.request(
-                markdown,
-                colors.text,
-                colors.accent,
-                self.media_origin(),
-                self.media_palette(),
-            );
+            worker.request(reader::Preview {
+                source: markdown,
+                text: colors.text,
+                accent: colors.accent,
+                origin: self.media_origin(),
+                palette: self.media_palette(),
+                initial: !self.reader_ready.get(),
+            });
         }
     }
 
     unsafe fn present(&self) {
         if let Some(formatted) = self.worker.borrow().as_ref().and_then(Reader::take) {
-            paint_rtf(self.reader.get(), &formatted);
+            let reader = self.reader.get();
+            let first = !self.reader_ready.replace(true);
+            paint_rtf(reader, &formatted);
+            if first {
+                ShowWindow(reader, SW_SHOWNA);
+                restore_character(reader, self.document.borrow().reader_anchor);
+                if self.mode.get() == Mode::Read {
+                    let parent = GetParent(reader);
+                    if GetFocus() == parent || GetFocus().is_null() && GetForegroundWindow() == parent {
+                        SetFocus(reader);
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe fn toggle_fullscreen(&self, hwnd: HWND) {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        if let Some(placement) = self.fullscreen.take() {
+            SetWindowLongW(hwnd, GWL_STYLE, (style | WS_OVERLAPPEDWINDOW) as i32);
+            SetWindowPlacement(hwnd, &placement);
+            SetWindowPos(
+                hwnd, null_mut(), 0, 0, 0, 0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        } else {
+            let mut placement = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let mut monitor = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(hwnd, &mut placement) == 0
+                || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor) == 0
+            {
+                return;
+            }
+            self.fullscreen.set(Some(placement));
+            SetWindowLongW(hwnd, GWL_STYLE, (style & !WS_OVERLAPPEDWINDOW) as i32);
+            let rect = monitor.rcMonitor;
+            SetWindowPos(
+                hwnd, null_mut(), rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        self.apply_theme(hwnd);
+        self.show_mode(hwnd, self.mode.get());
+    }
+
+    unsafe fn change_zoom(&self, command: usize) {
+        let current = self.zoom.get() as f64;
+        let next = match command {
+            ZOOM_IN => (current * 1.1).round() as usize,
+            ZOOM_OUT => (current / 1.1).round() as usize,
+            _ => 100,
+        };
+        let next = next.clamp(40, 300);
+        if self.zoom.replace(next) != next {
+            self.session.borrow_mut().zoom = Some(next);
+            self.apply_zoom();
+            let button = GetDlgItem(GetParent(self.reader.get()), ZOOM_RESET as i32);
+            InvalidateRect(button, null(), 0);
+        }
+    }
+
+    unsafe fn apply_zoom(&self) {
+        for edit in [self.source.get(), self.reader.get()] {
+            let anchor = visible_character(edit);
+            SendMessageW(edit, EM_SETZOOM, self.zoom.get(), 100);
+            restore_character(edit, anchor);
         }
     }
 
@@ -1894,23 +2110,44 @@ struct CharFormat {
 }
 
 impl CharFormat {
-    fn color(color: u32) -> Self {
+    fn source(color: u32, mode: Mode) -> Self {
+        let family = if mode == Mode::Live { "Manrope" } else { "JetBrains Mono" };
+        let mut face = [0; 32];
+        for (slot, unit) in face.iter_mut().zip(family.encode_utf16()) {
+            *slot = unit;
+        }
         Self {
             size: std::mem::size_of::<Self>() as u32,
-            mask: CFM_COLOR,
+            mask: CFM_COLOR | CFM_FACE | CFM_SIZE,
             effects: 0,
-            height: 0,
+            height: if mode == Mode::Live { 270 } else { 216 },
             offset: 0,
             color,
-            charset: 0,
+            charset: 1,
             pitch: 0,
-            face: [0; 32],
+            face,
         }
     }
 }
 
+unsafe fn visible_character(edit: HWND) -> isize {
+    let line = SendMessageW(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    SendMessageW(edit, EM_LINEINDEX, line as usize, 0).max(0)
+}
+
+unsafe fn restore_character(edit: HWND, character: isize) {
+    let line = SendMessageW(edit, EM_EXLINEFROMCHAR, 0, character);
+    let current = SendMessageW(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    if line >= 0 && line != current {
+        SendMessageW(edit, EM_LINESCROLL, 0, line - current);
+    }
+}
+
 pub(crate) unsafe fn paint_rtf(reader: HWND, formatted: &str) {
-    let first_line = SendMessageW(reader, EM_GETFIRSTVISIBLELINE, 0, 0);
+    let anchor = visible_character(reader);
+    let mut start = 0u32;
+    let mut end = 0u32;
+    SendMessageW(reader, EM_GETSEL, (&mut start as *mut u32) as usize, (&mut end as *mut u32) as isize);
     let mut rest = formatted.as_bytes();
     let mut stream = EditStream {
         cookie: &mut rest as *mut &[u8] as usize,
@@ -1925,8 +2162,10 @@ pub(crate) unsafe fn paint_rtf(reader: HWND, formatted: &str) {
         SF_RTF,
         (&mut stream as *mut EditStream) as isize,
     );
-    let current_line = SendMessageW(reader, EM_GETFIRSTVISIBLELINE, 0, 0);
-    SendMessageW(reader, EM_LINESCROLL, 0, first_line - current_line);
+    if start != end {
+        SendMessageW(reader, EM_SETSEL, start as usize, end as isize);
+    }
+    restore_character(reader, anchor);
     SendMessageW(reader, EM_SETREADONLY, 1, 0);
     SendMessageW(reader, WM_SETREDRAW, 1, 0);
     InvalidateRect(reader, null(), 1);
@@ -2132,18 +2371,13 @@ unsafe extern "system" fn window_proc(
                     window.open(hwnd, path);
                 }
             }
-            (RECENT | SETTINGS, 0) => {
+            (RECENT | SETTINGS | EXPORT_MENU, 0) => {
                 let command = window.popup(hwnd, wparam & 0xffff);
                 if command != 0 {
                     SendMessageW(hwnd, WM_COMMAND, command, 0);
                 }
             }
-            (COMMANDS, 0) => {
-                let labels: Vec<_> = PALETTE_COMMANDS.iter().map(|entry| entry.1).collect();
-                if let Some(index) = picker::choose(hwnd, "Commands", "", &labels) {
-                    SendMessageW(hwnd, WM_COMMAND, PALETTE_COMMANDS[index].0, 0);
-                }
-            }
+            (COMMANDS, 0) => window.quick_switcher(hwnd),
             (LIGHT | DARK | RESET_SEED, 0) => {
                 let command = wparam & 0xffff;
                 if command == RESET_SEED {
@@ -2208,6 +2442,8 @@ unsafe extern "system" fn window_proc(
                     window.refresh_workspace(hwnd);
                 }
             }
+            (id @ (ZOOM_IN | ZOOM_OUT | ZOOM_RESET), 0) => window.change_zoom(id),
+            (FULLSCREEN, 0) => window.toggle_fullscreen(hwnd),
             (LIVE, 0) => window.show_mode(hwnd, Mode::Live),
             (READ, 0) => window.show_mode(hwnd, Mode::Read),
             (SOURCE, 0) => window.show_mode(hwnd, Mode::Source),
@@ -2285,6 +2521,8 @@ pub fn run() {
     let session = Session::read(session_path.as_deref());
     let restored = session.paths.clone();
     let active = session.active.clone();
+    let zoom = session.zoom.unwrap_or(100).clamp(40, 300);
+    let _fonts = crate::fonts::Bundled::register();
     let font = unsafe {
         CreateFontW(
             -17,
@@ -2300,7 +2538,7 @@ pub fn run() {
             0,
             0,
             0,
-            wide("Segoe UI").as_ptr(),
+            wide("Manrope").as_ptr(),
         )
     };
     let window = Box::new(Window {
@@ -2317,7 +2555,11 @@ pub fn run() {
         session: RefCell::new(session),
         session_path,
         reader: Cell::new(null_mut()),
+        reader_ready: Cell::new(false),
+        zoom: Cell::new(zoom),
+        fullscreen: Cell::new(None),
         buttons: RefCell::new(Vec::new()),
+        icons: OnceCell::new(),
         mode: Cell::new(Mode::Read),
         document: RefCell::new(Document::default()),
         populating: Cell::new(false),
@@ -2391,6 +2633,14 @@ pub fn run() {
         window.refresh_workspace(hwnd);
         let mut event = MSG::default();
         while GetMessageW(&mut event, null_mut(), 0, 0) > 0 {
+            if event.message == WM_KEYDOWN
+                && (event.wParam == 0x7a || event.wParam == 27 && window.fullscreen.get().is_some())
+            {
+                if event.lParam & (1 << 30) == 0 {
+                    window.toggle_fullscreen(hwnd);
+                }
+                continue;
+            }
             if event.hwnd == window.tree.get() && event.message == WM_KEYDOWN && event.wParam == 13
             {
                 window.open_tree_note(hwnd);
@@ -2403,6 +2653,9 @@ pub fn run() {
                     80 => COMMANDS,
                     83 => SAVE,
                     87 => CLOSE_TAB,
+                    0xbb | 0x6b => ZOOM_IN,
+                    0xbd | 0x6d => ZOOM_OUT,
+                    0x30 | 0x60 => ZOOM_RESET,
                     _ => 0,
                 };
                 if command != 0 {

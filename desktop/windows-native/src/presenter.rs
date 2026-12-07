@@ -85,13 +85,14 @@ impl Presentation {
                 step.label.replace('\n', " "),
                 step.body
             );
-            worker.request(
-                markdown,
-                self.colors[1],
-                self.colors[2],
-                self.origin.clone(),
-                self.palette.clone(),
-            );
+            worker.request(reader::Preview {
+                source: markdown,
+                text: self.colors[1],
+                accent: self.colors[2],
+                origin: self.origin.clone(),
+                palette: self.palette.clone(),
+                initial: true,
+            });
         }
         EnableWindow(GetDlgItem(hwnd, PREVIOUS), (current > 0) as i32);
         EnableWindow(
