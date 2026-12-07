@@ -106,9 +106,11 @@ impl Model {
                 if !has_math {
                     columns[column].base_minimum = columns[column].base_minimum.max(minimum);
                     columns[column].base_desired = columns[column].base_desired.max(desired);
+                    columns[column].base_full = columns[column].base_full.max(natural_width);
                 }
                 columns[column].minimum = columns[column].minimum.max(minimum);
                 columns[column].desired = columns[column].desired.max(desired);
+                columns[column].full = columns[column].full.max(natural_width);
                 let has_links = runs
                     .iter()
                     .any(|run| run.kind != RunKind::Image && run.target.is_some());
@@ -204,9 +206,12 @@ impl Model {
 struct Column {
     desired: i32,
     minimum: i32,
+    /// The longest cell on one line, uncapped.
+    full: i32,
     /// The widths prose cells alone ask for.
     base_desired: i32,
     base_minimum: i32,
+    base_full: i32,
     cells: Vec<gtk::Box>,
 }
 
@@ -225,50 +230,86 @@ impl Layout {
         columns.iter().map(|column| column.desired).sum::<i32>() + columns.len() as i32 + 1
     }
 
+    /// Content-aware widths, as a browser's auto table layout: a column
+    /// asks for its longest cell on one line (`desired`), may wrap down to
+    /// about four lines (`floor`) but never below its longest word or
+    /// widest formula (`minimum`: maths is never squeezed). The column's
+    /// room goes to the floors first, then to each column in proportion to
+    /// what it still wants; only floors that do not fit scroll sideways.
     fn apply(&self, available: i32, force: bool) {
         self.available.set(available);
         let columns = self.columns.borrow();
-        let desired: i32 = columns.iter().map(|column| column.desired).sum();
-        let minimum: i32 = columns.iter().map(|column| column.minimum).sum();
         let spacing = columns.len() as i32 + 1;
-        // Never squeezed: every column keeps the width its content asks
-        // for, and a table wider than the column scrolls sideways on its
-        // own (`wide::make`) instead of wrapping cells or clipping maths.
-        let width = (desired + spacing).max(minimum + spacing);
+        let widths = balance(&columns, if available > 0 { available - spacing } else { i32::MAX / 4 });
+        let width = widths.iter().sum::<i32>() + spacing;
         if self.width.replace(width) == width && !force {
             return;
         }
         // A gutter for the scrollbar of a table wider than the column, as
         // in the Qt reader, so the thumb never covers the last row.
-        self.grid.set_margin_bottom(if width > available.max(180) { 14 } else { 0 });
-        let extra = (width - spacing - minimum).max(0);
-        let ratio = f64::from(extra) / f64::from((desired - minimum).max(1));
-        let mut widths: Vec<i32> = columns
-            .iter()
-            .map(|column| {
-                column.minimum + (f64::from(column.desired - column.minimum) * ratio.min(1.0)).floor() as i32
-            })
-            .collect();
-        // Hand the pixels lost to rounding to the widest columns, so the
-        // grid fills its scroller exactly (no strip, no 1 px overflow).
-        let mut short = width - spacing - widths.iter().sum::<i32>();
-        let mut order: Vec<usize> = (0..widths.len()).collect();
-        order.sort_by_key(|&index| std::cmp::Reverse(widths[index]));
-        while short > 0 && !order.is_empty() {
-            for &index in &order {
-                if short == 0 {
-                    break;
-                }
-                widths[index] += 1;
-                short -= 1;
-            }
-        }
+        self.grid.set_margin_bottom(if available > 0 && width > available.max(180) { 14 } else { 0 });
         for (column, width) in columns.iter().zip(widths) {
             for cell in &column.cells {
                 cell.set_width_request(width);
             }
         }
+        // A text view reports the height of its last width; once the cells
+        // have their new widths it is asked again, so wrapped lines are
+        // never cut off at the bottom of a row.
+        let cells: Vec<gtk::Widget> = columns
+            .iter()
+            .flat_map(|column| column.cells.iter())
+            .filter_map(|cell| cell.first_child().filter(|child| child.is::<gtk::TextView>()))
+            .collect();
+        if !cells.is_empty() {
+            self.grid.add_tick_callback(move |_, _| {
+                for cell in &cells {
+                    cell.queue_resize();
+                }
+                glib::ControlFlow::Break
+            });
+        }
     }
+}
+
+/// The narrowest a column wraps to before the table scrolls: its longest
+/// cell in about four lines, within `minimum..=desired`.
+fn floor(column: &Column) -> i32 {
+    (column.full / 4 + 32).clamp(column.minimum, column.desired.max(column.minimum))
+}
+
+/// Column widths for `room` pixels of cells (see `Layout::apply`).
+fn balance(columns: &[Column], room: i32) -> Vec<i32> {
+    let desired: Vec<i32> = columns.iter().map(|column| column.desired.max(column.minimum)).collect();
+    let floors: Vec<i32> = columns.iter().map(floor).collect();
+    let (want, least) = (desired.iter().sum::<i32>(), floors.iter().sum::<i32>());
+    if want <= room {
+        return desired;
+    }
+    if least >= room {
+        return floors;
+    }
+    let ratio = f64::from(room - least) / f64::from((want - least).max(1));
+    let mut widths: Vec<i32> = floors
+        .iter()
+        .zip(&desired)
+        .map(|(floor, desired)| floor + (f64::from(desired - floor) * ratio).floor() as i32)
+        .collect();
+    // Hand the pixels lost to rounding to the widest columns, so the grid
+    // fills its scroller exactly (no strip, no 1 px overflow).
+    let mut short = room - widths.iter().sum::<i32>();
+    let mut order: Vec<usize> = (0..widths.len()).collect();
+    order.sort_by_key(|&index| std::cmp::Reverse(widths[index]));
+    while short > 0 && !order.is_empty() {
+        for &index in &order {
+            if short == 0 {
+                break;
+            }
+            widths[index] += 1;
+            short -= 1;
+        }
+    }
+    widths
 }
 
 pub(super) struct Table {
@@ -495,7 +536,8 @@ impl Formulas {
                 for (column, measured) in columns.iter_mut().zip(measured) {
                     if let Some((minimum, natural)) = measured {
                         column.minimum = column.base_minimum.max(minimum);
-                        column.desired = column.base_desired.max(natural).max(column.minimum);
+                        column.full = column.base_full.max(natural);
+                        column.desired = column.base_desired.max(natural.min(680)).max(column.minimum);
                     }
                 }
             }
@@ -516,25 +558,47 @@ mod wide_tests {
     use gtk::prelude::*;
     use std::cell::{Cell, RefCell};
 
-    #[gtk::test]
-    fn a_table_wider_than_the_column_keeps_every_column_whole() {
-        let cells: Vec<gtk::Box> = (0..3).map(|_| gtk::Box::new(gtk::Orientation::Vertical, 0)).collect();
-        let columns = [(300, 120), (500, 200), (260, 90)]
-            .into_iter()
+    fn layout(columns: &[(i32, i32, i32)]) -> (Layout, Vec<gtk::Box>) {
+        let cells: Vec<gtk::Box> = columns.iter().map(|_| gtk::Box::new(gtk::Orientation::Vertical, 0)).collect();
+        let columns = columns
+            .iter()
             .zip(&cells)
-            .map(|((desired, minimum), cell)| Column { desired, minimum, cells: vec![cell.clone()], ..Column::default() })
+            .map(|(&(full, desired, minimum), cell)| Column { full, desired, minimum, cells: vec![cell.clone()], ..Column::default() })
             .collect();
-        let layout = Layout { grid: gtk::Grid::new(), columns: RefCell::new(columns), width: Cell::new(0), available: Cell::new(0) };
-        // A 400 px column: no column is squeezed or wrapped; the table
-        // scrolls sideways (with a gutter for its scrollbar).
-        layout.apply(400, true);
-        let widths: Vec<i32> = cells.iter().map(|cell| cell.width_request()).collect();
-        assert_eq!(widths, vec![300, 500, 260]);
-        assert_eq!(layout.width.get(), layout.natural_width());
-        assert_eq!(layout.grid.margin_bottom(), 14);
-        // Room to spare: the same widths, no gutter.
-        layout.apply(2000, true);
-        assert_eq!(cells.iter().map(|cell| cell.width_request()).collect::<Vec<_>>(), vec![300, 500, 260]);
+        (Layout { grid: gtk::Grid::new(), columns: RefCell::new(columns), width: Cell::new(0), available: Cell::new(0) }, cells)
+    }
+
+    fn widths(cells: &[gtk::Box]) -> Vec<i32> {
+        cells.iter().map(|cell| cell.width_request()).collect()
+    }
+
+    /// The Quantum Physics note's comparison table: three prose columns
+    /// wrap to a few lines inside the column instead of scrolling.
+    #[gtk::test]
+    fn prose_columns_wrap_a_few_lines_before_the_table_scrolls() {
+        // (one line, capped wish, longest word)
+        let (layout, cells) = layout(&[(520, 520, 120), (1240, 680, 140), (1180, 680, 130)]);
+        layout.apply(1100, true);
+        let fitted = widths(&cells);
+        assert_eq!(fitted.iter().sum::<i32>() + 4, 1100, "{fitted:?}");
         assert_eq!(layout.grid.margin_bottom(), 0);
+        // Each column at or above its floor (about four lines).
+        for (width, full) in fitted.iter().zip([520, 1240, 1180]) {
+            assert!(*width >= full / 4 + 32, "{fitted:?}");
+        }
+        // Room to spare: every column on its wish, no gutter.
+        layout.apply(2400, true);
+        assert_eq!(widths(&cells), vec![520, 680, 680]);
+    }
+
+    /// Only when the floors do not fit does the table scroll sideways, and
+    /// a formula column never goes below its widest formula.
+    #[gtk::test]
+    fn a_table_whose_floors_do_not_fit_scrolls_and_keeps_formulas_whole() {
+        let (layout, cells) = layout(&[(300, 300, 120), (900, 680, 560), (260, 260, 90)]);
+        layout.apply(400, true);
+        assert_eq!(widths(&cells), vec![120, 560, 97]);
+        assert_eq!(layout.grid.margin_bottom(), 14);
+        assert!(layout.width.get() > 400);
     }
 }
