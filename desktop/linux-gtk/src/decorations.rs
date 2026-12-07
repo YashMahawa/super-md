@@ -248,6 +248,19 @@ mod imp {
     }
     impl WidgetImpl for ReaderView {}
     impl TextViewImpl for ReaderView {
+        /// Page Up/Down are done here: GTK's own page step maps the caret
+        /// through a line's cached layout after moving it, and the reader
+        /// changes that line as the caret lands (Live reveals its source;
+        /// pictures and formulas load), so GTK aborted with "Byte index …
+        /// is off the end of the line".
+        fn move_cursor(&self, step: gtk::MovementStep, count: i32, extend: bool) {
+            if step != gtk::MovementStep::Pages || count == 0 {
+                self.parent_move_cursor(step, count, extend);
+                return;
+            }
+            self.obj().page(count, extend);
+        }
+
         fn copy_clipboard(&self) {
             let view = self.obj();
             let buffer = view.buffer();
@@ -1224,6 +1237,49 @@ impl ReaderView {
         }
     }
 
+    /// Scroll `count` pages (a page less a line of overlap) and keep the
+    /// caret at the same height in the pane, all from fresh positions.
+    pub(super) fn page(&self, count: i32, extend: bool) {
+        let buffer = self.buffer();
+        let Some(scroll) = self.vadjustment() else { return };
+        let viewport = self.visible_rect();
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        let place = self.iter_location(&caret);
+        // Where the caret sits in the pane (its top if it is off screen).
+        let offset = if place.y() >= viewport.y() && place.y() < viewport.y() + viewport.height() {
+            place.y() - viewport.y()
+        } else {
+            0
+        };
+        let step = (scroll.page_size() * 0.9).max(1.0);
+        let bottom = (scroll.upper() - scroll.page_size()).max(scroll.lower());
+        let value = (scroll.value() + step * f64::from(count)).clamp(scroll.lower(), bottom);
+        let moved = (value - scroll.value()).abs() > 0.5;
+        let y = if moved {
+            value as i32 + offset
+        } else if count > 0 {
+            scroll.upper() as i32
+        } else {
+            0
+        };
+        // The start of the display line there: `line_at_y` only walks line
+        // heights, where `iter_at_location` maps through the line's cached
+        // Pango layout, which GTK can hold stale for a Live line whose
+        // source was just revealed or hidden (the same abort).
+        let (mut target, _) = self.line_at_y(y);
+        if !moved {
+            target = if count > 0 { buffer.end_iter() } else { buffer.start_iter() };
+        }
+        if self.is_cursor_visible() || extend {
+            if extend {
+                buffer.move_mark(&buffer.get_insert(), &target);
+            } else {
+                buffer.place_cursor(&target);
+            }
+        }
+        scroll.set_value(value);
+    }
+
     /// Repaint the selection bands whenever the selection moves.
     fn watch_selection(&self) {
         let view = self.downgrade();
@@ -1642,6 +1698,92 @@ mod wide_block_tests {
             assert!(band.y() as i32 >= top + 30 && (band.y() + band.height()) as i32 <= top + height - 30, "{band:?} in {top}+{height}");
             assert!(band.height() > 10.0);
         }
+        window.destroy();
+    }
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::ReaderView;
+    use gtk::{gdk, glib, prelude::*};
+
+    fn settle() {
+        let context = glib::MainContext::default();
+        for _ in 0..20 {
+            while context.iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+    }
+
+    /// Page Down through a long note, as Live sees it: hidden markers, inline
+    /// pictures, and a caret line whose markers show as the caret lands
+    /// (GTK aborted here with "Byte index … is off the end of the line").
+    #[gtk::test]
+    fn paging_through_a_long_live_note_reaches_both_ends() {
+        let view = ReaderView::new().downcast::<ReaderView>().unwrap();
+        view.set_editable(true);
+        view.set_cursor_visible(true);
+        view.set_wrap_mode(gtk::WrapMode::WordChar);
+        let buffer = view.buffer();
+        let hidden = buffer.create_tag(Some("hidden"), &[("invisible", &true)]).unwrap();
+        let picture = gdk::MemoryTexture::new(
+            40,
+            18,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(vec![90u8; 40 * 18 * 4]),
+            40 * 4,
+        );
+        for line in 0..600 {
+            let mut end = buffer.end_iter();
+            let start = end.offset();
+            buffer.insert(&mut end, &format!("- **Point {line}:** the effective load is "));
+            buffer.insert_paintable(&mut end, &picture);
+            buffer.insert(&mut end, " or just ");
+            buffer.insert_paintable(&mut end, &picture);
+            buffer.insert(&mut end, " when it is unloaded, which wraps onto a second display line here.\n");
+            buffer.apply_tag(&hidden, &buffer.iter_at_offset(start), &buffer.iter_at_offset(start + 4));
+        }
+        // Live shows the caret line's markers with a higher-priority tag
+        // that overrides their invisibility (as `live::LiveEditor`).
+        let reveal = buffer.create_tag(Some("reveal"), &[("invisible", &false)]).unwrap();
+        reveal.set_priority(buffer.tag_table().size() - 1);
+        buffer.connect_mark_set(move |buffer, at, mark| {
+            if *mark != buffer.get_insert() {
+                return;
+            }
+            buffer.remove_tag(&reveal, &buffer.start_iter(), &buffer.end_iter());
+            let mut start = *at;
+            start.set_line_offset(0);
+            let mut end = start;
+            end.forward_line();
+            buffer.apply_tag(&reveal, &start, &end);
+        });
+        let pane = gtk::ScrolledWindow::builder().child(&view).build();
+        let window = gtk::Window::builder().default_width(700).default_height(500).child(&pane).build();
+        window.present();
+        settle();
+        let scroll = view.vadjustment().unwrap();
+        for _ in 0..2000 {
+            let before = (buffer.iter_at_mark(&buffer.get_insert()).offset(), scroll.value());
+            view.emit_move_cursor(gtk::MovementStep::Pages, 1, false);
+            settle();
+            if (buffer.iter_at_mark(&buffer.get_insert()).offset(), scroll.value()) == before {
+                break;
+            }
+        }
+        assert_eq!(buffer.iter_at_mark(&buffer.get_insert()).offset(), buffer.end_iter().offset());
+        assert!(scroll.value() + scroll.page_size() >= scroll.upper() - 1.0);
+        for _ in 0..2000 {
+            let before = (buffer.iter_at_mark(&buffer.get_insert()).offset(), scroll.value());
+            view.emit_move_cursor(gtk::MovementStep::Pages, -1, true);
+            settle();
+            if (buffer.iter_at_mark(&buffer.get_insert()).offset(), scroll.value()) == before {
+                break;
+            }
+        }
+        assert_eq!(buffer.iter_at_mark(&buffer.get_insert()).offset(), 0);
+        // Shift+Page Up kept the selection's other end.
+        assert_eq!(buffer.selection_bounds().map(|(_, end)| end.offset()), Some(buffer.end_iter().offset()));
         window.destroy();
     }
 }
