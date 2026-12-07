@@ -196,6 +196,9 @@ struct Slide {
     size: Cell<f64>,
     /// The media's height and width (shrunk while the step overflows).
     media_size: Cell<(f64, i32)>,
+    /// The smallest size that ran past its region since the last fit: the
+    /// text never grows back to it, so growing and shrinking settle.
+    ceiling: Cell<f64>,
 }
 
 pub(super) struct Deck {
@@ -451,7 +454,7 @@ impl Deck {
             }
             stage.add_named(&page, Some(&index.to_string()));
             bodies.push(RefCell::new(body));
-            slides.push(Slide { shape, text, header, text_scroller, media, size: Cell::new(size), media_size: Cell::new((0.0, 0)) });
+            slides.push(Slide { shape, text, header, text_scroller, media, size: Cell::new(size), media_size: Cell::new((0.0, 0)), ceiling: Cell::new(f64::INFINITY) });
         }
         // The presenter never runs off the screen: a step taller than the
         // room left under the heading and above the controls scrolls in
@@ -1065,6 +1068,7 @@ impl Deck {
                 (measure, height, fit(f64::from(measure) * f64::from(height), 0.8, 1.8))
             }
         };
+        slide.ceiling.set(f64::INFINITY);
         slide.text_scroller.set_max_content_height(text_height.max(80));
         slide.text_scroller.set_size_request(text_width, -1);
         slide.header.set_size_request(text_width, -1);
@@ -1085,7 +1089,8 @@ impl Deck {
             if sizes.insert(px) {
                 let css: String = sizes
                     .iter()
-                    .map(|px| format!(".step-cards-presenting textview.document-read.step-size-{px} {{ font-size: {px}px; }}\n"))
+                    // Table cells keep the reader's size unless told.
+                    .map(|px| format!(".step-cards-presenting textview.document-read.step-size-{px}, .step-cards-presenting textview.document-read.step-size-{px} .table-cell {{ font-size: {px}px; }}\n"))
                     .collect();
                 provider.load_from_string(&css);
             }
@@ -1130,7 +1135,7 @@ impl Deck {
             let end = bottom(slide.text_scroller.upcast_ref()).max(bottom(media.view.upcast_ref()));
             let over = end - stage.height().max(self.room.get());
             let (height, width) = slide.media_size.get();
-            let least = f64::from(self.room.get()) * 0.35;
+            let least = self.least_media(slide);
             if over > 2 && height > least {
                 let height = (height - f64::from(over) - 6.0).max(least);
                 slide.media_size.set((height, width));
@@ -1140,18 +1145,33 @@ impl Deck {
                 }
                 return;
             }
+            // The picture gave all it can: the text gets smaller.
+            if over > 2 && slide.size.get() > self.context.size * 1.45 * 0.72 {
+                slide.ceiling.set(slide.ceiling.get().min(slide.size.get()));
+                self.set_text_size(index, (slide.size.get() * 0.92).max(self.context.size * 1.45 * 0.7));
+                return;
+            }
         }
         let tall = child.measure(gtk::Orientation::Vertical, width).1;
         let limit = slide.text_scroller.max_content_height();
         let base = self.context.size * 1.45;
+        // A display formula, table or code block that grew wider than the
+        // column scrolls sideways: the text grew too far.
+        let base_size = self.context.size * 1.45;
+        if slide.size.get() > base_size * 1.01 && runs_wide(&child) {
+            slide.ceiling.set(slide.ceiling.get().min(slide.size.get()));
+            self.set_text_size(index, (slide.size.get() * 0.94).max(base_size));
+            return;
+        }
         let over = tall > limit + 2;
         // Under a picture, the caption first takes room from the picture
         // (down to 35% of the room), then gets smaller.
         if over && slide.shape == crate::step_layout::Shape::Stacked {
             if let Some(media) = &slide.media {
                 let (height, width) = slide.media_size.get();
-                let least = f64::from(self.room.get()) * 0.35;
+                let least = self.least_media(slide);
                 if height > least + 1.0 {
+                    slide.ceiling.set(slide.ceiling.get().min(slide.size.get() * 1.001));
                     let give = f64::from(tall - limit).min(height - least).ceil();
                     slide.media_size.set((height - give, width));
                     media.set_picture_height(height - give, width);
@@ -1161,8 +1181,9 @@ impl Deck {
             }
         }
         if over && slide.size.get() > base * 0.72 {
+            slide.ceiling.set(slide.ceiling.get().min(slide.size.get()));
             self.set_text_size(index, (slide.size.get() * 0.92).max(base * 0.7));
-        } else {
+        } else if over || !self.grow(index, tall) {
             let policy = if over { gtk::PolicyType::Automatic } else { gtk::PolicyType::Never };
             if slide.text_scroller.vscrollbar_policy() != policy {
                 slide.text_scroller.set_vscrollbar_policy(policy);
@@ -1170,11 +1191,82 @@ impl Deck {
         }
     }
 
+    /// How far a step's picture shrinks so its text fits: to 35% of the
+    /// room, but only to half once the text has grown past the presenter's
+    /// size (the text then gives way instead).
+    fn least_media(&self, slide: &Slide) -> f64 {
+        let grown = slide.size.get() > self.context.size * 1.45 * 1.01;
+        f64::from(self.room.get()) * if grown { 0.5 } else { 0.35 }
+    }
+
+    /// Grow step `index`'s text (measured `tall` at its region's width)
+    /// toward the largest size that fits the free height: up to 1.8x the
+    /// presenter's size alone on a slide and 1.45x beside or under a
+    /// picture (which may give up to half the room to its caption).
+    /// Returns whether it changed the size.
+    fn grow(&self, index: usize, tall: i32) -> bool {
+        use crate::step_layout::Shape;
+        let Some(slide) = self.slides.get(index) else { return false };
+        if slide.text.trim().is_empty() || tall <= 0 {
+            return false;
+        }
+        let room = self.room.get();
+        let header = slide.header.measure(gtk::Orientation::Vertical, -1).1;
+        let base = self.context.size * 1.45;
+        let (free, cap) = match slide.shape {
+            Shape::TextOnly => (room - header - 8, 1.8),
+            Shape::MediaLeft | Shape::MediaRight => (room - header - 8, 1.45),
+            Shape::Stacked => {
+                let shown = slide.media.as_ref().map_or(0, |media| media.view.measure(gtk::Orientation::Vertical, slide.text_scroller.width().max(1)).1);
+                let spare = (shown - room / 2).max(0);
+                (room - header - 16 - shown + spare, 1.45)
+            }
+        };
+        let size = slide.size.get();
+        let most = (base * cap).min(slide.ceiling.get() * 0.97);
+        if free <= 0 || size >= most * 0.99 || f64::from(tall) > f64::from(free) * 0.8 {
+            return false;
+        }
+        // Wrapped text grows about with the square of its size, a short
+        // line only linearly: the square root under-shoots, then repeats.
+        let factor = (f64::from(free) * 0.85 / f64::from(tall)).sqrt().clamp(1.04, 1.3);
+        let next = (size * factor).min(most);
+        if next <= size * 1.01 {
+            return false;
+        }
+        slide.text_scroller.set_max_content_height(slide.text_scroller.max_content_height().max(free - 12));
+        self.set_text_size(index, next);
+        true
+    }
+
     fn close_presenter(&self) {
         if let Some(window) = self.root.root().and_downcast::<gtk::Window>() {
             window.close();
         }
     }
+}
+
+/// Whether a block under `widget` is wider than its column (it scrolls
+/// sideways).
+fn runs_wide(widget: &gtk::Widget) -> bool {
+    if let Some(scroller) = widget.downcast_ref::<gtk::ScrolledWindow>() {
+        let adjustment = scroller.hadjustment();
+        if scroller.hscrollbar_policy() != gtk::PolicyType::Never
+            && scroller.is_visible()
+            && adjustment.page_size() > 0.0
+            && adjustment.upper() > adjustment.page_size() + 2.0
+        {
+            return true;
+        }
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        if runs_wide(&next) {
+            return true;
+        }
+        child = next.next_sibling();
+    }
+    false
 }
 
 /// Arrow keys over a hovered (unfocused) card in the reader turn its
