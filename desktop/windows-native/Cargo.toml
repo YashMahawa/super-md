@@ -18,6 +18,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 percent-encoding = "2"
 
 [build-dependencies]
+# Enable a backend for zip in the independent build-dependency graph.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(windows)'.dependencies]
