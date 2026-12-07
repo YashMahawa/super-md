@@ -168,3 +168,25 @@ pub(super) fn probe(widget: &impl IsA<glib::Object>) -> Box<dyn Fn() -> bool> {
     let weak = widget.downgrade();
     Box::new(move || weak.upgrade().is_some())
 }
+
+/// `SUPERMD_DEBUG_FRAMES=1`: log each frame of `widget`'s window slower
+/// than 16 ms (it keeps the frame clock running, so debugging only).
+pub(super) fn watch_frames(widget: &gtk::Widget) {
+    if std::env::var_os("SUPERMD_DEBUG_FRAMES").is_none() {
+        return;
+    }
+    let last = std::cell::Cell::new(0i64);
+    let frames = std::cell::Cell::new(0u64);
+    widget.add_tick_callback(move |_, clock| {
+        let now = clock.frame_time();
+        let gap = now - last.replace(now);
+        frames.set(frames.get() + 1);
+        if frames.get() > 1 && gap > 16_700 && gap < 1_000_000 {
+            eprintln!("frame: slow frame {:.1} ms", gap as f64 / 1000.0);
+        }
+        if frames.get() % 600 == 0 {
+            eprintln!("frame: {} frames", frames.get());
+        }
+        glib::ControlFlow::Continue
+    });
+}

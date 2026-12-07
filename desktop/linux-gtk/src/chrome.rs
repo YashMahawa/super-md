@@ -17,6 +17,7 @@ pub(super) fn window(
         .default_width(width)
         .default_height(height)
         .build();
+    crate::memory::watch_frames(window.upcast_ref());
     window.add_css_class("supermd-window");
     window
 }

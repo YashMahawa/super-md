@@ -41,6 +41,45 @@ struct Band {
     kind: Kind,
 }
 
+/// A display formula in Read. One that fits the column is a bare picture;
+/// only one wider than the column gets a sideways scroller (a scroller,
+/// its scrollbars and key handling cost ~100 KB each).
+struct DisplayFormula {
+    holder: gtk::Box,
+    paintable: gdk::Paintable,
+    scroller: Option<gtk::ScrolledWindow>,
+}
+
+impl DisplayFormula {
+    /// Fit the formula to a column `column` wide (0: not known yet).
+    fn fit(&mut self, view: &ReaderView, column: i32) {
+        let wide = column > 0 && self.paintable.intrinsic_width() > column;
+        if wide != self.scroller.is_some() || self.holder.first_child().is_none() {
+            while let Some(child) = self.holder.first_child() {
+                self.holder.remove(&child);
+            }
+            let picture = display_picture(&self.paintable);
+            self.scroller = wide.then(|| view.display_scroller(&picture));
+            match &self.scroller {
+                Some(scroller) => self.holder.append(scroller),
+                None => self.holder.append(&picture),
+            }
+        }
+        if let Some(scroller) = &self.scroller {
+            fit_display_formula(scroller, column);
+        }
+    }
+}
+
+fn display_picture(paintable: &gdk::Paintable) -> gtk::Picture {
+    gtk::Picture::builder()
+        .paintable(paintable)
+        .can_shrink(false)
+        .content_fit(gtk::ContentFit::Fill)
+        .halign(gtk::Align::Center)
+        .build()
+}
+
 struct MountedTable {
     anchor: gtk::TextChildAnchor,
     text: Rc<str>,
@@ -213,7 +252,7 @@ mod imp {
         pub(super) code: RefCell<Vec<gtk::Widget>>,
         pub(super) steps: RefCell<Vec<std::rc::Rc<crate::step_cards::Deck>>>,
         /// Display formulas, each in its own horizontal scroller.
-        pub(super) display_math: RefCell<Vec<gtk::ScrolledWindow>>,
+        pub(super) display_math: RefCell<Vec<super::DisplayFormula>>,
         /// Each code block's natural text width and its switch between the
         /// page's text and its own sideways scroller (when wider).
         pub(super) code_width: RefCell<Vec<(i32, Rc<dyn Fn(bool)>)>>,
@@ -1348,8 +1387,8 @@ impl ReaderView {
                 watcher(width);
             }
         }
-        for scroller in self.imp().display_math.borrow().iter() {
-            fit_display_formula(scroller, width);
+        for formula in self.imp().display_math.borrow_mut().iter_mut() {
+            formula.fit(self, width);
         }
         for table in self.imp().tables.borrow().iter() {
             table.table.resize(width);
@@ -1468,14 +1507,20 @@ impl ReaderView {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let buffer = self.buffer();
         let anchor = buffer.create_child_anchor(position);
-        let picture = gtk::Picture::builder()
-            .paintable(paintable)
-            .can_shrink(false)
-            .content_fit(gtk::ContentFit::Fill)
-            .halign(gtk::Align::Center)
-            .build();
+        let mut formula = DisplayFormula {
+            holder: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            paintable: paintable.clone(),
+            scroller: None,
+        };
+        formula.fit(self, self.imp().column_width.get());
+        self.add_child_at_anchor(&formula.holder, &anchor);
+        self.imp().display_math.borrow_mut().push(formula);
+        buffer.iter_at_child_anchor(&anchor)
+    }
+
+    fn display_scroller(&self, picture: &gtk::Picture) -> gtk::ScrolledWindow {
         let scroller = gtk::ScrolledWindow::builder()
-            .child(&picture)
+            .child(picture)
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_width(true)
@@ -1485,17 +1530,15 @@ impl ReaderView {
             .build();
         crate::wide::make(&scroller);
         // A text-view child gets its minimum width, which for a scroller is
-        // ~0: size it to the formula, capped at the reading column.
-        fit_display_formula(&scroller, self.imp().column_width.get());
-        self.add_child_at_anchor(&scroller, &anchor);
-        self.imp().display_math.borrow_mut().push(scroller);
-        buffer.iter_at_child_anchor(&anchor)
+        // ~0: `fit_display_formula` sizes it to the formula, capped at the
+        // reading column.
+        scroller
     }
 
     #[cfg(test)]
     pub(super) fn imp_display_math(&self) -> Vec<gtk::ScrolledWindow> {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        self.imp().display_math.borrow().clone()
+        self.imp().display_math.borrow().iter().filter_map(|formula| formula.scroller.clone()).collect()
     }
 
     pub(super) fn retain_formula_source(&self, position: gtk::TextIter, source: String) {
