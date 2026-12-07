@@ -194,12 +194,18 @@ pub(super) fn tags(iter: &gtk::TextIter) -> impl Iterator<Item = gtk::TextTag> {
 }
 
 pub(super) fn iter_at(view: &gtk::TextView, x: f64, y: f64) -> Option<gtk::TextIter> {
-    if !view.is_mapped() || !(0.0..f64::from(view.width())).contains(&x)
+    if !view.is_mapped()
+        || view.width() <= 0
+        || view.height() <= 0
+        || !(0.0..f64::from(view.width())).contains(&x)
         || !(0.0..f64::from(view.height())).contains(&y)
     {
         return None;
     }
     let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+    if x < 0 || y < 0 {
+        return None;
+    }
     let (line, _) = view.line_at_y(y);
     let (top, height) = view.line_yrange(&line);
     if line.is_end() || !(top..top.saturating_add(height)).contains(&y) {

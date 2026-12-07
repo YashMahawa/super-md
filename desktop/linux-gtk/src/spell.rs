@@ -487,9 +487,8 @@ impl Checker {
         click.connect_pressed(move |_, _, x, y| {
             let Some(checker) = weak.upgrade() else { return };
             let Some(view) = checker.view.upgrade() else { return };
-            let (bx, by) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
             let menu = gio::Menu::new();
-            if let Some(iter) = view.iter_at_location(bx, by) {
+            if let Some(iter) = crate::links::iter_at(&view, x, y) {
                 if iter.has_tag(&checker.spelling) {
                     let mut start = iter;
                     if !start.starts_word() {

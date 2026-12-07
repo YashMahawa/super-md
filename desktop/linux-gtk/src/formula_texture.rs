@@ -459,10 +459,15 @@ pub(super) fn draw_texture(snapshot: &gtk::Snapshot, texture: &gdk::Texture, wid
     } else {
         (gtk::gsk::ScalingFilter::Linear, device_w, device_h)
     };
-    snapshot.save();
-    snapshot.scale((1.0 / scale) as f32, (1.0 / scale) as f32);
-    snapshot.append_scaled_texture(texture, filter, &gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32));
-    snapshot.restore();
+    let rect = gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    if (scale - 1.0).abs() <= 1e-4 {
+        snapshot.append_scaled_texture(texture, filter, &rect);
+    } else {
+        snapshot.save();
+        snapshot.scale((1.0 / scale) as f32, (1.0 / scale) as f32);
+        snapshot.append_scaled_texture(texture, filter, &rect);
+        snapshot.restore();
+    }
 }
 
 /// Device pixels a vector may cover and still be rasterised while drawing;
