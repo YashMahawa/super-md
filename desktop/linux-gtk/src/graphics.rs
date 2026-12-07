@@ -893,9 +893,9 @@ pub(super) fn formula_paintables(
             let tree = usvg::Tree::from_str(&svg, &local_svg_options()).ok()?;
             let fit = (width / f64::from(tree.size().width())).min(height / f64::from(tree.size().height()));
             let (width, height) = (f64::from(tree.size().width()) * fit, f64::from(tree.size().height()) * fit);
-            let paintable = crate::formula_texture::FormulaTexture::vector(
-                crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height),
-            );
+            let vector = crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height);
+            vector.keep_source(svg.into());
+            let paintable = crate::formula_texture::FormulaTexture::vector(vector);
             // Only black ink: a formula with `\color` keeps its own colours.
             static HEX: std::sync::LazyLock<regex::Regex> =
                 std::sync::LazyLock::new(|| regex::Regex::new(r"#[0-9a-fA-F]{6}\b").unwrap());

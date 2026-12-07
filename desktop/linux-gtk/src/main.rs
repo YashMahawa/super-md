@@ -2769,11 +2769,13 @@ fn application_id() -> &'static str {
 
 fn main() -> glib::ExitCode {
     memory::tune_allocator();
+    memory::skip_software_vulkan();
     let app = gtk::Application::builder()
         .application_id(application_id())
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_startup(|app| {
+        memory::start_reports();
         i18n::init();
         shortcuts::apply(app);
         if let Some(display) = gdk::Display::default() {

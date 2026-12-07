@@ -277,15 +277,148 @@ thread_local! {
     static CACHE: std::cell::RefCell<VectorCache> = std::cell::RefCell::new(VectorCache::default());
 }
 
-/// Cap on rasterised vector bitmaps; least recently drawn ones go first and
-/// are rasterised again the next time they are drawn.
-const VECTOR_CACHE_BYTES: usize = 160 * 1024 * 1024;
+/// Rasters of vectors that are no longer on screen are kept, most recently
+/// drawn first, up to this many bytes, so scrolling back is instant; older
+/// ones are rasterised again when next drawn. Rasters on screen (held by
+/// the last frame) never count against it: they are needed to draw.
+const OFF_SCREEN_BYTES: usize = 32 * 1024 * 1024;
+/// Once nothing has been drawn for `IDLE`, off-screen rasters are trimmed
+/// to this, enough for the screens either side of where the reader is.
+const IDLE_BYTES: usize = 12 * 1024 * 1024;
+const IDLE: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// `SUPERMD_DEBUG_RASTER_MB` replaces both budgets, to compare them.
+fn debug_budget() -> Option<usize> {
+    static BUDGET: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        std::env::var("SUPERMD_DEBUG_RASTER_MB").ok().and_then(|mb| mb.parse::<usize>().ok()).map(|mb| mb << 20)
+    })
+}
+
+fn off_screen_budget() -> usize {
+    debug_budget().unwrap_or(OFF_SCREEN_BYTES)
+}
+
+fn idle_budget() -> usize {
+    debug_budget().unwrap_or(IDLE_BYTES)
+}
+
+struct Entry {
+    texture: glib::WeakRef<VectorTexture>,
+    /// When it was last drawn (glib monotonic µs).
+    used: i64,
+    bytes: usize,
+}
 
 #[derive(Default)]
 struct VectorCache {
+    /// Bytes of all rasters, on screen or not.
     bytes: usize,
-    clock: u64,
-    entries: Vec<(glib::WeakRef<VectorTexture>, u64, usize)>,
+    /// Keyed by the texture's address; an entry leaves when it is disposed.
+    entries: std::collections::HashMap<usize, Entry>,
+    /// `bytes` after the last eviction, so a screen full of formulas larger
+    /// than the budget does not sort the cache on every draw.
+    settled_bytes: usize,
+    last_draw: i64,
+    /// `last_draw` when the idle trim last ran: once per quiet period.
+    swept: i64,
+    sweep: Option<glib::SourceId>,
+}
+
+/// The raster is part of what is on screen: a render node of the last
+/// frame holds it besides the cache. Dropping it would free nothing.
+fn on_screen(texture: &VectorTexture) -> bool {
+    use gtk::subclass::prelude::ObjectSubclassIsExt;
+    texture.imp().image.borrow().as_ref().is_some_and(|(raster, _)| raster.ref_count() > 1)
+}
+
+/// Drop off-screen rasters, least recently drawn first, until those left
+/// take at most `limit` bytes. Returns the bytes freed.
+fn evict_off_screen(limit: usize) -> usize {
+    use gtk::subclass::prelude::ObjectSubclassIsExt;
+    let mut order: Vec<(i64, usize, VectorTexture)> = CACHE.with(|cache| {
+        cache
+            .borrow()
+            .entries
+            .values()
+            .filter(|entry| entry.bytes > 0)
+            .filter_map(|entry| Some((entry.used, entry.bytes, entry.texture.upgrade()?)))
+            .collect()
+    });
+    order.retain(|(_, _, texture)| !on_screen(texture));
+    order.sort_unstable_by_key(|(used, _, _)| std::cmp::Reverse(*used));
+    let mut kept = 0;
+    let mut freed = 0;
+    for (_, bytes, texture) in order {
+        if kept + bytes <= limit {
+            kept += bytes;
+            continue;
+        }
+        if let Some((raster, _)) = texture.imp().image.take() {
+            let size = raster_bytes(&raster);
+            release(size);
+            freed += size;
+        }
+        if texture.imp().source.borrow().is_some() {
+            texture.imp().tree.take();
+        }
+        CACHE.with(|cache| {
+            if let Some(entry) = cache.borrow_mut().entries.get_mut(&key(&texture)) {
+                entry.bytes = 0;
+            }
+        });
+    }
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.settled_bytes = cache.bytes;
+    });
+    freed
+}
+
+fn key(texture: &VectorTexture) -> usize {
+    texture.as_ptr() as usize
+}
+
+fn raster_bytes(texture: &gdk::Texture) -> usize {
+    let pixel = if texture.format() == gdk::MemoryFormat::A8 { 1 } else { 4 };
+    texture.width() as usize * texture.height() as usize * pixel
+}
+
+/// While rasters exist, check every few seconds whether drawing has been
+/// idle for `IDLE`; then trim the off-screen rasters to `IDLE_BYTES` and
+/// hand freed memory back to the system.
+fn schedule_sweep(cache: &mut VectorCache) {
+    if cache.sweep.is_some() {
+        return;
+    }
+    cache.sweep = Some(glib::timeout_add_local_full(IDLE / 2, glib::Priority::LOW, || {
+        let (idle, settled, empty, over) = CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let idle = glib::monotonic_time() - cache.last_draw >= IDLE.as_micros() as i64;
+            let settled = idle && cache.swept != cache.last_draw;
+            if settled {
+                cache.swept = cache.last_draw;
+            }
+            (idle, settled, cache.bytes == 0, cache.bytes > idle_budget())
+        });
+        if empty {
+            CACHE.with(|cache| cache.borrow_mut().sweep = None);
+            return glib::ControlFlow::Break;
+        }
+        // Checked on every quiet tick, not once: GTK keeps the render nodes
+        // of recently shown lines for a while, and their rasters can only
+        // go once it lets them go.
+        let freed = if idle && over { evict_off_screen(idle_budget()) } else { 0 };
+        if freed > 0 && crate::memory::debugging() {
+            eprintln!("memory: dropped {} MB of off-screen vector rasters", freed / (1024 * 1024));
+        }
+        // Scrolling through a long note frees many small blocks (old
+        // rasters, layouts); return those pages once it has settled.
+        if settled || freed > 0 {
+            crate::memory::trim_soon();
+        }
+        glib::ControlFlow::Continue
+    }));
 }
 
 /// Snap raster density to half-octave steps (rounded up) so zoom glides
@@ -401,7 +534,7 @@ fn settle() {
     }
     // Only drawn paintables re-rasterise; the rest stay cheap.
     let live: Vec<_> = CACHE.with(|cache| {
-        cache.borrow().entries.iter().filter_map(|(weak, _, _)| weak.upgrade()).collect()
+        cache.borrow().entries.values().filter_map(|entry| entry.texture.upgrade()).collect()
     });
     for texture in live {
         texture.invalidate_contents();
@@ -419,6 +552,12 @@ mod vector_imp {
         pub(super) image: RefCell<Option<(gdk::Texture, f64)>>,
         /// Density a worker is rasterising at; 0 when idle.
         pub(super) pending: Cell<f64>,
+        /// A formula's SVG: while it is far off screen its parsed tree is
+        /// dropped with its raster and parsed again when next drawn.
+        pub(super) source: RefCell<Option<std::rc::Rc<str>>>,
+        /// The raster is an alpha mask of a one-colour drawing (most
+        /// formulas): a quarter of the memory, filled with this colour.
+        pub(super) ink: Cell<Option<gdk::RGBA>>,
     }
 
     #[glib::object_subclass]
@@ -431,14 +570,12 @@ mod vector_imp {
     impl ObjectImpl for VectorTexture {
         fn dispose(&self) {
             if let Some((texture, _)) = self.image.take() {
-                super::release(texture_bytes(&texture));
+                super::release(super::raster_bytes(&texture));
             }
+            super::forget(&self.obj());
         }
     }
 
-    fn texture_bytes(texture: &gdk::Texture) -> usize {
-        texture.width() as usize * texture.height() as usize * 4
-    }
 
     impl PaintableImpl for VectorTexture {
         fn flags(&self) -> gdk::PaintableFlags {
@@ -464,7 +601,17 @@ mod vector_imp {
             // left hairline seams in formulas at some zoom levels.
             if let Some(texture) = self.obj().texture_for(width, height) {
                 let snapshot = snapshot.downcast_ref::<gtk::Snapshot>().unwrap();
-                super::draw_texture(snapshot, &texture, width, height);
+                match self.ink.get().filter(|_| texture.format() == gdk::MemoryFormat::A8) {
+                    Some(ink) => {
+                        snapshot.push_mask(gtk::gsk::MaskMode::Alpha);
+                        super::draw_texture(snapshot, &texture, width, height);
+                        snapshot.pop();
+                        let bounds = gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+                        snapshot.append_color(&ink, &bounds);
+                        snapshot.pop();
+                    }
+                    None => super::draw_texture(snapshot, &texture, width, height),
+                }
             }
         }
     }
@@ -476,10 +623,49 @@ glib::wrapper! {
     pub struct VectorTexture(ObjectSubclass<vector_imp::VectorTexture>) @implements gdk::Paintable;
 }
 
+thread_local! {
+    /// Rasters made while drawing since the last report: count, total and
+    /// longest time (`SUPERMD_DEBUG_MEMORY`), to see what eviction costs.
+    static SYNC_RASTERS: std::cell::Cell<(u32, std::time::Duration, std::time::Duration)> =
+        const { std::cell::Cell::new((0, std::time::Duration::ZERO, std::time::Duration::ZERO)) };
+}
+
+fn note_sync_raster(took: std::time::Duration) {
+    SYNC_RASTERS.with(|cell| {
+        let (count, total, longest) = cell.get();
+        cell.set((count + 1, total + took, longest.max(took)));
+    });
+}
+
+/// Rasters made while drawing since the last call: count, total and longest ms.
+pub(super) fn take_raster_times() -> (u32, f64, f64) {
+    let (count, total, longest) = SYNC_RASTERS.with(|cell| cell.take());
+    (count, total.as_secs_f64() * 1000.0, longest.as_secs_f64() * 1000.0)
+}
+
+/// Raster cache use, for `SUPERMD_DEBUG_MEMORY`: (bytes, rasters, vectors).
+pub(super) fn cache_stats() -> (usize, usize, usize) {
+    CACHE.with(|cache| {
+        let cache = cache.borrow();
+        let rasters = cache.entries.values().filter(|entry| entry.bytes > 0).count();
+        (cache.bytes, rasters, cache.entries.len())
+    })
+}
+
+fn forget(texture: &VectorTexture) {
+    let key = key(texture);
+    let _ = CACHE.try_with(|cache| {
+        if let Ok(mut cache) = cache.try_borrow_mut() {
+            cache.entries.remove(&key);
+        }
+    });
+}
+
 fn release(bytes: usize) {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.bytes = cache.bytes.saturating_sub(bytes);
+        cache.settled_bytes = cache.settled_bytes.min(cache.bytes);
     });
 }
 
@@ -494,16 +680,24 @@ impl VectorTexture {
         paintable
     }
 
-    fn store(&self, texture: gdk::Texture, density: f64) {
+    /// Keep the formula's SVG so its parsed tree can be dropped while far
+    /// off screen (a long maths note holds thousands of them).
+    pub(super) fn keep_source(&self, svg: std::rc::Rc<str>) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        let bytes = texture.width() as usize * texture.height() as usize * 4;
+        self.imp().source.replace(Some(svg));
+    }
+
+    fn store(&self, (texture, ink): (gdk::Texture, Option<gdk::RGBA>), density: f64) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let bytes = raster_bytes(&texture);
+        self.imp().ink.set(ink);
         if let Some((old, _)) = self.imp().image.replace(Some((texture, density))) {
-            release(old.width() as usize * old.height() as usize * 4);
+            release(raster_bytes(&old));
         }
         CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             cache.bytes += bytes;
-            cache.entries.retain(|(weak, _, _)| weak.upgrade().is_some());
+            schedule_sweep(&mut cache);
         });
     }
 
@@ -519,10 +713,22 @@ impl VectorTexture {
                 return Some(texture.clone());
             }
         }
-        let tree = imp.tree.borrow().clone()?;
+        let parsed = imp.tree.borrow().clone();
+        let tree = match parsed {
+            Some(tree) => tree,
+            None => {
+                let svg = imp.source.borrow().clone()?;
+                let tree = std::sync::Arc::new(usvg::Tree::from_str(&svg, &formula_options()).ok()?);
+                imp.tree.replace(Some(tree.clone()));
+                tree
+            }
+        };
         if small {
-            let texture = to_texture(rasterize(&tree, width * density, height * density)?);
-            self.store(texture.clone(), density);
+            let started = std::time::Instant::now();
+            let raster = to_texture(rasterize(&tree, width * density, height * density)?);
+            note_sync_raster(started.elapsed());
+            let texture = raster.0.clone();
+            self.store(raster, density);
             self.touch();
             return Some(texture);
         }
@@ -532,8 +738,11 @@ impl VectorTexture {
             Some((texture, _)) => texture,
             None => {
                 let preview = (density * 0.5).max(0.25);
-                let texture = to_texture(rasterize(&tree, width * preview, height * preview)?);
-                self.store(texture.clone(), preview);
+                let started = std::time::Instant::now();
+                let raster = to_texture(rasterize(&tree, width * preview, height * preview)?);
+                note_sync_raster(started.elapsed());
+                let texture = raster.0.clone();
+                self.store(raster, preview);
                 texture
             }
         };
@@ -561,65 +770,32 @@ impl VectorTexture {
 
     fn touch(&self) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        let bytes = self
-            .imp()
-            .image
-            .borrow()
-            .as_ref()
-            .map_or(0, |(texture, _)| texture.width() as usize * texture.height() as usize * 4);
-        let evict: Vec<VectorTexture> = CACHE.with(|cache| {
+        let bytes = self.imp().image.borrow().as_ref().map_or(0, |(texture, _)| raster_bytes(texture));
+        let now = glib::monotonic_time();
+        let over = CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
-            cache.clock += 1;
-            let now = cache.clock;
-            if let Some(entry) = cache
-                .entries
-                .iter_mut()
-                .find(|(weak, _, _)| weak.upgrade().as_ref() == Some(self))
-            {
-                entry.1 = now;
-                entry.2 = bytes;
-            } else {
-                cache.entries.push((self.downgrade(), now, bytes));
-            }
-            if cache.bytes <= VECTOR_CACHE_BYTES {
-                return Vec::new();
-            }
-            let mut order: Vec<_> = cache
-                .entries
-                .iter()
-                .filter(|(_, used, size)| *used != now && *size > 0)
-                .map(|(weak, used, size)| (*used, *size, weak.clone()))
-                .collect();
-            order.sort_by_key(|(used, _, _)| *used);
-            let mut excess = cache.bytes - VECTOR_CACHE_BYTES;
-            let mut victims = Vec::new();
-            for (_, size, weak) in order {
-                if excess == 0 {
-                    break;
-                }
-                if let Some(texture) = weak.upgrade() {
-                    excess = excess.saturating_sub(size);
-                    victims.push(texture);
-                }
-            }
-            victims
-        });
-        for victim in evict {
-            if let Some((texture, _)) = victim.imp().image.take() {
-                release(texture.width() as usize * texture.height() as usize * 4);
-            }
-            CACHE.with(|cache| {
-                if let Some(entry) = cache
-                    .borrow_mut()
-                    .entries
-                    .iter_mut()
-                    .find(|(weak, _, _)| weak.upgrade().as_ref() == Some(&victim))
-                {
-                    entry.2 = 0;
-                }
+            cache.last_draw = now;
+            let entry = cache.entries.entry(key(self)).or_insert_with(|| Entry {
+                texture: self.downgrade(),
+                used: now,
+                bytes,
             });
+            entry.used = now;
+            entry.bytes = bytes;
+            cache.bytes > off_screen_budget() && cache.bytes > cache.settled_bytes + 4 * 1024 * 1024
+        });
+        if over {
+            evict_off_screen(off_screen_budget());
         }
     }
+}
+
+/// How formula SVGs are parsed (as `graphics::formula_paintables` does):
+/// they draw glyph outlines and never load external images.
+fn formula_options() -> usvg::Options<'static> {
+    let mut options = usvg::Options::default();
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    options
 }
 
 /// Premultiplied RGBA pixels of `tree` at `width`×`height` device pixels.
@@ -642,13 +818,123 @@ fn rasterize(tree: &usvg::Tree, width: f64, height: f64) -> Option<(u32, u32, Ve
     Some((width, height, pixels.take()))
 }
 
-fn to_texture((width, height, pixels): (u32, u32, Vec<u8>)) -> gdk::Texture {
-    gdk::MemoryTexture::new(
+/// A texture of premultiplied RGBA pixels; a drawing in one colour (a
+/// formula in its ink) becomes an alpha mask plus that colour instead, the
+/// same coverage in a quarter of the memory.
+fn to_texture((width, height, pixels): (u32, u32, Vec<u8>)) -> (gdk::Texture, Option<gdk::RGBA>) {
+    if let Some((alpha, ink)) = one_colour(&pixels) {
+        let texture = gdk::MemoryTexture::new(
+            width as i32,
+            height as i32,
+            gdk::MemoryFormat::A8,
+            &glib::Bytes::from_owned(alpha),
+            width as usize,
+        );
+        return (texture.upcast(), Some(ink));
+    }
+    let texture = gdk::MemoryTexture::new(
         width as i32,
         height as i32,
         gdk::MemoryFormat::R8g8b8a8Premultiplied,
         &glib::Bytes::from_owned(pixels),
         width as usize * 4,
-    )
-    .upcast()
+    );
+    (texture.upcast(), None)
+}
+
+/// The coverage and colour of premultiplied RGBA pixels that all share one
+/// colour (within rounding), or `None` for anything multicoloured.
+fn one_colour(pixels: &[u8]) -> Option<(Vec<u8>, gdk::RGBA)> {
+    // The colour from the most opaque pixel, where rounding is least.
+    let solid = pixels.chunks_exact(4).max_by_key(|pixel| pixel[3])?;
+    if solid[3] == 0 {
+        return None;
+    }
+    let colour = [0, 1, 2].map(|channel| f32::from(solid[channel]) / f32::from(solid[3]));
+    let mut alpha = Vec::with_capacity(pixels.len() / 4);
+    for pixel in pixels.chunks_exact(4) {
+        let a = f32::from(pixel[3]);
+        for channel in 0..3 {
+            if (f32::from(pixel[channel]) - colour[channel] * a).abs() > 1.5 {
+                return None;
+            }
+        }
+        alpha.push(pixel[3]);
+    }
+    Some((alpha, gdk::RGBA::new(colour[0], colour[1], colour[2], 1.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn formula() -> VectorTexture {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><rect width="400" height="100" fill="black"/></svg>"#;
+        let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).unwrap();
+        let texture = VectorTexture::new(std::rc::Rc::new(tree), 400.0, 100.0);
+        texture.keep_source(svg.into());
+        texture
+    }
+
+    #[gtk::test]
+    fn off_screen_rasters_are_bounded_and_on_screen_ones_kept() {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let textures: Vec<_> = (0..40).map(|_| formula()).collect();
+        // 40 one-colour rasters, alpha masks of 400x100 = 40 KB each.
+        let mut held = Vec::new();
+        for (index, texture) in textures.iter().enumerate() {
+            let raster = texture.texture_for(400.0, 100.0).expect("raster");
+            if index >= 37 {
+                // The last three drawn are still in a frame on screen.
+                held.push(raster);
+            }
+        }
+        let per = 400 * 100;
+        assert_eq!(cache_stats().0, 40 * per);
+        let freed = evict_off_screen(10 * per);
+        assert_eq!(freed, 27 * per);
+        let (bytes, rasters, _) = cache_stats();
+        assert_eq!((bytes, rasters), (13 * per, 13));
+        // Kept: the three on screen and the ten most recently drawn others.
+        for (index, texture) in textures.iter().enumerate() {
+            let kept = texture.imp().image.borrow().is_some();
+            assert_eq!(kept, index >= 27, "texture {index}");
+            // An evicted formula drops its parsed tree too.
+            assert_eq!(texture.imp().tree.borrow().is_some(), kept, "tree {index}");
+        }
+        // Drawn again later, an evicted one is parsed and rasterised again.
+        assert!(textures[0].texture_for(400.0, 100.0).is_some());
+        assert!(textures[0].imp().image.borrow().is_some());
+        assert!(textures[0].imp().tree.borrow().is_some());
+        drop(held);
+        drop(textures);
+        assert_eq!(cache_stats(), (0, 0, 0), "disposed textures leave the cache");
+    }
+
+    #[gtk::test]
+    fn one_colour_drawings_become_alpha_masks_of_the_same_coverage() {
+        // Premultiplied ink #4060a0 at full, half and no coverage.
+        let ink = [0x40u8, 0x60, 0xa0];
+        let pixel = |a: u8| {
+            let mut out = ink.map(|c| ((f32::from(c) * f32::from(a)) / 255.0).round() as u8).to_vec();
+            out.push(a);
+            out
+        };
+        let pixels: Vec<u8> = [255, 128, 0, 17].into_iter().flat_map(pixel).collect();
+        let (texture, colour) = to_texture((2, 2, pixels.clone()));
+        let colour = colour.expect("one colour");
+        assert_eq!(texture.format(), gdk::MemoryFormat::A8);
+        assert!((colour.red() - 0x40 as f32 / 255.0).abs() < 0.01);
+        assert!((colour.blue() - 0xa0 as f32 / 255.0).abs() < 0.01);
+        let mut downloader = gdk::TextureDownloader::new(&texture);
+        downloader.set_format(gdk::MemoryFormat::A8);
+        let (alpha, _) = downloader.download_bytes();
+        assert_eq!(&alpha[..], &[255, 128, 0, 17]);
+        // A second colour keeps the full RGBA raster.
+        let mut mixed = pixels;
+        mixed[4..8].copy_from_slice(&[200, 0, 0, 255]);
+        let (texture, colour) = to_texture((2, 2, mixed));
+        assert!(colour.is_none());
+        assert_eq!(texture.format(), gdk::MemoryFormat::R8g8b8a8Premultiplied);
+    }
 }

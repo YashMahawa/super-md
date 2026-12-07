@@ -38,6 +38,31 @@ pub(super) fn tune_allocator() {
     }
 }
 
+/// Keep the Vulkan loader from loading lavapipe, Mesa's CPU Vulkan driver,
+/// when the machine has a GPU. GTK draws with the GPU's own driver, but the
+/// loader initialises every installed driver, and lavapipe pulls in LLVM:
+/// about 80 MB of resident memory that is never used. Without a GPU, or when
+/// the person chose drivers themselves, nothing changes. Must run before any
+/// thread starts.
+pub(super) fn skip_software_vulkan() {
+    const CHOSEN: [&str; 5] = [
+        "VK_LOADER_DRIVERS_DISABLE",
+        "VK_LOADER_DRIVERS_SELECT",
+        "VK_DRIVER_FILES",
+        "VK_ICD_FILENAMES",
+        "VK_ADD_DRIVER_FILES",
+    ];
+    if CHOSEN.iter().any(|name| std::env::var_os(name).is_some()) {
+        return;
+    }
+    let gpu = std::fs::read_dir("/dev/dri").is_ok_and(|entries| {
+        entries.flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+    });
+    if gpu {
+        std::env::set_var("VK_LOADER_DRIVERS_DISABLE", "*lvp_icd*");
+    }
+}
+
 /// Return freed heap pages to the system now.
 pub(super) fn trim() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -68,6 +93,22 @@ pub(super) fn trim_soon() {
     });
 }
 
+/// malloc's view: bytes in use, free but kept, and in large mappings.
+fn heap() -> String {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let info = unsafe { libc::mallinfo2() };
+        format!(
+            "malloc in use {} MB, free kept {} MB, mmapped {} MB",
+            info.uordblks / (1024 * 1024),
+            info.fordblks / (1024 * 1024),
+            info.hblkhd / (1024 * 1024)
+        )
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    String::new()
+}
+
 /// PSS, heap-ish anonymous memory and RSS from `/proc/self/smaps_rollup`.
 pub(super) fn rollup() -> String {
     let text = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
@@ -84,6 +125,26 @@ pub(super) fn rollup() -> String {
         field("Pss:") / 1024,
         field("Anonymous:") / 1024
     )
+}
+
+/// With `SUPERMD_DEBUG_MEMORY`, log process memory and the vector raster
+/// cache every ten seconds.
+pub(super) fn start_reports() {
+    if !debugging() {
+        return;
+    }
+    glib::timeout_add_seconds_local(10, || {
+        let (bytes, rasters, vectors) = crate::formula_texture::cache_stats();
+        let (made, total, longest) = crate::formula_texture::take_raster_times();
+        eprintln!(
+            "memory: {}; {}; vector rasters {} MB in {rasters} of {vectors} vectors; \
+             {made} rasterised while drawing in {total:.0} ms (longest {longest:.1} ms)",
+            rollup(),
+            heap(),
+            bytes / (1024 * 1024)
+        );
+        glib::ControlFlow::Continue
+    });
 }
 
 /// With `SUPERMD_DEBUG_MEMORY`, report a few seconds after a note closes
