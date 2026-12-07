@@ -431,7 +431,6 @@ impl Context<'_, '_> {
                 && self.view_area > 0.0
                 && area >= self.view_area * 0.65
                 && color.is_some_and(|c| neutral(c) && (lowest(c) > 180.0 || self.has_drawing));
-            let closed_path = name == "path" && node.attribute("d").is_some_and(|d| d.trim_end().ends_with(['z', 'Z']));
             let mut new_fill = fill.clone();
             if let (Some(c), false) = (color, label) {
                 if is_paper {
@@ -445,9 +444,6 @@ impl Context<'_, '_> {
                     new_fill = hex(raised(self.paper, self.ink));
                 } else if neutral(c) {
                     new_fill = hex(if lowest(c) > 180.0 { self.paper } else { self.ink });
-                } else if (shape.is_some() || closed_path) && lowest(c) > 200.0 && highest(c) - lowest(c) < 64.0 {
-                    let average = (c[0] + c[1] + c[2]) / 3.0;
-                    new_fill = hex([0, 1, 2].map(|i| self.paper[i] + (c[i] - average) * 1.3));
                 } else if shape.is_some() && highest(c) < 180.0 && contrast(c, self.paper) < 1.6 {
                     new_fill = readable(&fill, self.paper, 3.0);
                 }
@@ -980,6 +976,17 @@ mod tests {
             assert!(out.contains("stroke:#7a8594"), "ring strokes changed on {paper:?}");
             assert!(!out.contains("opacity:0."), "faded on {paper:?}");
         }
+    }
+
+    /// On a dark page only neutral greys, black and white are inverted:
+    /// a pastel target keeps its own tint and the coloured title stays.
+    #[test]
+    fn a_dark_page_inverts_only_neutrals() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#ffffff"/><circle cx="200" cy="160" r="110" fill="#ffffff" stroke="#7a8594"/><circle cx="200" cy="160" r="30" fill="#f6dada" stroke="#7a8594"/><circle cx="230" cy="150" r="4" fill="#2f6db5"/><text x="200" y="30" fill="#c93c3c">High bias</text></svg>"##;
+        let out = adapt(svg, [0x17, 0x12, 0x0e], [0xf4, 0xe8, 0xdb], false).unwrap();
+        assert!(out.contains("fill:#f6dada"), "{out}");
+        assert!(out.contains("fill:#2f6db5"), "{out}");
+        assert!(!out.contains("opacity:0."), "{out}");
     }
 
     #[test]
