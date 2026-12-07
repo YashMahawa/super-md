@@ -19,7 +19,7 @@ use windows::Win32::{
         Gdi::HDC as D2DDc,
     },
 };
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::*,
@@ -86,6 +86,7 @@ struct Surface {
     target: Option<ID2D1DCRenderTarget>,
     bitmaps: HashMap<usize, Bitmap>,
     animations: HashMap<usize, AnimatedBitmap>,
+    animation_damage: RECT,
     worker: Worker,
     blocks: Arc<[Block]>,
     pictures: HashMap<usize, reader::Pictures>,
@@ -109,6 +110,7 @@ struct Surface {
     dpi: f32,
     viewport: [f32; 2],
     scroll: f32,
+    scrollbar: Option<(i32, u32, i32)>,
     restore: Anchor,
     wheel: f32,
 }
@@ -122,6 +124,7 @@ impl Surface {
             target: None,
             bitmaps: HashMap::new(),
             animations: HashMap::new(),
+            animation_damage: RECT::default(),
             worker: Worker::new(hwnd as usize),
             blocks: Arc::from([]),
             pictures: HashMap::new(),
@@ -145,6 +148,7 @@ impl Surface {
             dpi: 96.0,
             viewport: [0.0; 2],
             scroll: 0.0,
+            scrollbar: None,
             restore: Anchor::default(),
             wheel: 0.0,
         })
@@ -496,7 +500,13 @@ impl Surface {
         Ok(target)
     }
 
-    unsafe fn paint(&mut self, hwnd: HWND, hdc: HDC, rect: RECT) -> windows::core::Result<()> {
+    unsafe fn paint(
+        &mut self,
+        hwnd: HWND,
+        hdc: HDC,
+        rect: RECT,
+        damage: RECT,
+    ) -> windows::core::Result<()> {
         let dpi = GetDpiForWindow(hwnd).max(96) as f32;
         let scale = 96.0 / dpi;
         let viewport = [rect.right as f32 * scale, rect.bottom as f32 * scale];
@@ -514,7 +524,7 @@ impl Surface {
         self.viewport = viewport;
         self.scroll = self.scroll.min(self.max_scroll());
         self.prepare();
-        let target = self.target(hdc, rect)?;
+        let target = self.target(hdc, damage)?;
         let canvas = ink(self.colors.background);
         let text = target.CreateSolidColorBrush(&ink(self.colors.text), None)?;
         let surface = target.CreateSolidColorBrush(&ink(self.colors.surface), None)?;
@@ -536,9 +546,17 @@ impl Surface {
         let (left, width) = self.column();
         let now = Instant::now();
         let mut visible_animations = HashSet::new();
+        let mut animation_damage = RECT::default();
         let mut motion = None;
         target.BeginDraw();
         target.Clear(Some(&canvas));
+        target.SetTransform(&Matrix3x2 {
+            M11: 1.0,
+            M22: 1.0,
+            M31: -(damage.left as f32) * scale,
+            M32: -(damage.top as f32) * scale,
+            ..Default::default()
+        });
         for index in self.range(0.0) {
             let Some(tile) = self.tiles.get(&index) else {
                 continue;
@@ -655,6 +673,23 @@ impl Surface {
                                     upload_bitmap(&target, width, height, pixels.as_raw());
                             }
                             image = animation.bitmap.clone();
+                            if animation
+                                .playback
+                                .as_ref()
+                                .and_then(Playback::next_tick)
+                                .is_some()
+                            {
+                                let damage = RECT {
+                                    left: (dest.left.max(left) / scale).floor() as i32,
+                                    top: (dest.top.max(clip.top).max(0.0) / scale).floor() as i32,
+                                    right: (dest.right.min(left + width) / scale).ceil() as i32,
+                                    bottom: (dest.bottom.min(clip.bottom).min(self.viewport[1])
+                                        / scale)
+                                        .ceil() as i32,
+                                };
+                                let previous = animation_damage;
+                                UnionRect(&mut animation_damage, &previous, &damage);
+                            }
                         }
                     }
                     if let Some(bitmap) =
@@ -689,6 +724,7 @@ impl Surface {
         }
         self.animations
             .retain(|key, _| visible_animations.contains(key));
+        self.animation_damage = animation_damage;
         KillTimer(hwnd, ANIMATION_TIMER);
         if let Some(next) = self
             .animations
@@ -706,14 +742,22 @@ impl Surface {
         painted
     }
 
-    unsafe fn sync_scrollbar(&self, hwnd: HWND) {
+    unsafe fn sync_scrollbar(&mut self, hwnd: HWND) {
+        let maximum = (self.max_scroll() + self.viewport[1]).ceil().max(1.0) as i32 - 1;
+        let page = self.viewport[1].max(1.0) as u32;
+        let position = self.scroll as i32;
+        let scrollbar = (maximum, page, position);
+        if self.scrollbar == Some(scrollbar) {
+            return;
+        }
+        self.scrollbar = Some(scrollbar);
         let info = SCROLLINFO {
             cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
             fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
             nMin: 0,
-            nMax: (self.max_scroll() + self.viewport[1]).ceil().max(1.0) as i32 - 1,
-            nPage: self.viewport[1].max(1.0) as u32,
-            nPos: self.scroll as i32,
+            nMax: maximum,
+            nPage: page,
+            nPos: position,
             nTrackPos: 0,
         };
         SetScrollInfo(hwnd, SB_VERT, &info, 1);
@@ -1079,11 +1123,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             let hdc = BeginPaint(hwnd, &mut paint);
             let mut rect = RECT::default();
             GetClientRect(hwnd, &mut rect);
-            if rect.right > 0 && rect.bottom > 0 {
+            if rect.right > 0
+                && rect.bottom > 0
+                && paint.rcPaint.right > paint.rcPaint.left
+                && paint.rcPaint.bottom > paint.rcPaint.top
+            {
                 let mut surface = state.borrow_mut();
-                if surface.paint(hwnd, hdc, rect).is_err() {
+                if surface.paint(hwnd, hdc, rect, paint.rcPaint).is_err() {
                     let brush = CreateSolidBrush(surface.colors.background);
-                    FillRect(hdc, &rect, brush);
+                    FillRect(hdc, &paint.rcPaint, brush);
                     DeleteObject(brush);
                 }
             }
@@ -1100,6 +1148,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         }
         WM_TIMER if w == ANIMATION_TIMER => {
             KillTimer(hwnd, ANIMATION_TIMER);
+            let damage = state.borrow().animation_damage;
+            InvalidateRect(hwnd, &damage, 0);
+            return 0;
         }
         WM_GETDLGCODE => return (DLGC_WANTARROWS | DLGC_WANTCHARS) as isize,
         reader::READY => {
