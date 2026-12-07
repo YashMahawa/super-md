@@ -1246,6 +1246,15 @@ glib::ControlFlow::Break
                 let line = self.preview.iter_location(&self.preview.buffer().iter_at_offset(start));
                 self.preview.visible_rect().y() - line.y()
             });
+        // Read rebuilt under the reader (an agent's edit, a change saved
+        // elsewhere) stays on the passage being read, not the top.
+        let kept = (self.mode.get() != Mode::Split
+            && released.is_none()
+            && self.rendered_revision.get().is_some()
+            && self.preview.is_mapped()
+            && self.preview.visible_rect().y() > 24)
+            .then(|| session::reading_anchor(&self.preview))
+            .flatten();
         self.graphics.take();
         let text = self.text();
         let blocks = smd_document::rich_presentation(&text);
@@ -1318,6 +1327,11 @@ glib::ControlFlow::Break
         if let Some(anchor) = released {
             // Back to a page released while hidden: where it was read.
             anchor.restore(&self.preview, true);
+        }
+        if let Some(anchor) = kept {
+            if anchor.restore(&self.preview, true) {
+                reader.extend_jump(std::time::Duration::from_millis(1200));
+            }
         }
         if memory::debugging() {
             eprintln!("memory: Read page built in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
