@@ -12,7 +12,7 @@ pub fn presentation(
     diagrams: &HashMap<usize, Picture>,
 ) -> String {
     let mut rtf =
-        String::from(r"{\rtf1\ansi\deff0\uc1{\fonttbl{\f0 Segoe UI;}{\f1 Consolas;}}{\colortbl;");
+        String::from(r"{\rtf1\ansi\deff0\uc1{\fonttbl{\f0 Manrope;}{\f1 JetBrains Mono;}}{\colortbl;");
     for color in [text, accent] {
         let _ = write!(
             rtf,
@@ -29,7 +29,7 @@ pub fn presentation(
             write_table_row(&mut rtf, block, pictures, images);
             continue;
         }
-        rtf.push_str(r"{\pard\cf1\f0\fs26\sa180 ");
+        rtf.push_str(r"{\pard\cf1\f0\fs27\sl446\slmult0\sa270 ");
         if block.callout_start.is_some() {
             callout = true;
         }
@@ -45,8 +45,17 @@ pub fn presentation(
             continue;
         }
         if block.kind == BlockKind::Heading {
-            let size = 44 - 3 * block.level.saturating_sub(1);
-            let _ = write!(rtf, r"\b\fs{size}\sb150 ");
+            let level = usize::from(block.level.saturating_sub(1).min(5));
+            let (size, leading, above, below) = [
+                (54, 664, 135, 362),
+                (41, 498, 709, 336),
+                (32, 389, 553, 316),
+                (27, 446, 359, 359),
+                (22, 370, 374, 374),
+                (18, 298, 422, 422),
+            ][level];
+            let above = if index == 0 { 0 } else { above };
+            let _ = write!(rtf, r"\b\fs{size}\sl{leading}\sb{above}\sa{below} ");
         }
         if block.quote_depth > 0 || block.list_depth > 0 {
             let indent = 240 * u16::from(block.quote_depth.max(block.list_depth).min(8));
@@ -222,7 +231,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
         );
-        assert!(rtf.contains(r"\b\fs44\sb150 "));
+        assert!(rtf.contains(r"\b\fs54\sl664\sb0\sa362 "));
         assert!(rtf.contains(r"{\b bold}"));
         assert!(rtf.contains(r"{\i italic}"));
         assert!(rtf.contains(r"\u-10178?\u-8726?"));

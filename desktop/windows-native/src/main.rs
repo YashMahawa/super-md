@@ -15,6 +15,10 @@ mod media;
 #[cfg(windows)]
 mod picker;
 #[cfg(windows)]
+mod fonts;
+#[cfg(windows)]
+mod icons;
+#[cfg(windows)]
 mod platform;
 #[cfg(windows)]
 mod presenter;

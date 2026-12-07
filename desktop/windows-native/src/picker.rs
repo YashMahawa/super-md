@@ -14,6 +14,7 @@ const RESULTS: i32 = 1002;
 struct Model<'a> {
     choices: &'a [&'a str],
     initial: &'a str,
+    command_start: Option<usize>,
     visible: RefCell<Vec<usize>>,
 }
 
@@ -22,9 +23,24 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 pub unsafe fn choose(owner: HWND, title: &str, initial: &str, choices: &[&str]) -> Option<usize> {
+    choose_model(owner, title, initial, choices, None)
+}
+
+pub unsafe fn quick_switcher(owner: HWND, choices: &[&str], command_start: usize) -> Option<usize> {
+    choose_model(owner, "Quick switcher", "", choices, Some(command_start))
+}
+
+unsafe fn choose_model(
+    owner: HWND,
+    title: &str,
+    initial: &str,
+    choices: &[&str],
+    command_start: Option<usize>,
+) -> Option<usize> {
     let model = Model {
         choices,
         initial,
+        command_start,
         visible: RefCell::new(Vec::new()),
     };
     let result = dialog(
@@ -74,11 +90,17 @@ unsafe fn update(dialog: HWND, model: &Model<'_>) {
     let mut buffer = vec![0u16; count as usize + 1];
     let used = GetWindowTextW(query, buffer.as_mut_ptr(), buffer.len() as i32);
     let query = String::from_utf16_lossy(&buffer[..used.max(0) as usize]);
+    let command = model.command_start.and_then(|_| query.trim_start().strip_prefix('>'));
+    let query = command.unwrap_or(&query).trim();
+    let choices = model.command_start.map_or(0..model.choices.len(), |start| {
+        if command.is_some() { start..model.choices.len() } else { 0..start }
+    });
     let mut ranked: Vec<_> = model
         .choices
         .iter()
         .enumerate()
-        .filter_map(|(index, name)| fuzzy_score(&query, name).map(|score| (score, index)))
+        .filter(|(index, _)| choices.contains(index))
+        .filter_map(|(index, name)| fuzzy_score(query, name).map(|score| (score, index)))
         .collect();
     ranked.sort_by_key(|&(score, index)| (std::cmp::Reverse(score), index));
     let list = GetDlgItem(dialog, RESULTS);
@@ -86,7 +108,7 @@ unsafe fn update(dialog: HWND, model: &Model<'_>) {
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
     let mut visible = model.visible.borrow_mut();
     visible.clear();
-    for (_, index) in ranked.into_iter().take(80) {
+    for (_, index) in ranked.into_iter().take(100) {
         let name = wide(model.choices[index]);
         if SendMessageW(list, LB_ADDSTRING, 0, name.as_ptr() as isize) >= 0 {
             visible.push(index);
@@ -220,6 +242,14 @@ unsafe extern "system" fn dialog_proc(
             );
         }
         let query = GetDlgItem(dialog, QUERY);
+        if model.command_start.is_some() {
+            SendMessageW(
+                query,
+                0x1501, // EM_SETCUEBANNER
+                1,
+                windows_sys::w!("Find a note, or type > for commands") as isize,
+            );
+        }
         SendMessageW(query, 0x00c5, 200, 0); // EM_LIMITTEXT
         SetWindowSubclass(
             query,

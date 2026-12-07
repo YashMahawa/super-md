@@ -7,13 +7,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const READY: u32 = WM_APP + 1;
 
+pub struct Preview {
+    pub initial: bool,
+    pub source: String,
+    pub text: u32,
+    pub accent: u32,
+    pub origin: Option<media::Source>,
+    pub palette: smd_document::mermaid::Palette,
+}
+
 struct Request {
     revision: u64,
-    source: String,
-    text: u32,
-    accent: u32,
-    origin: Option<media::Source>,
-    palette: smd_document::mermaid::Palette,
+    preview: Preview,
 }
 
 #[derive(Default)]
@@ -56,26 +61,12 @@ impl Reader {
         }
     }
 
-    pub fn request(
-        &self,
-        source: String,
-        text: u32,
-        accent: u32,
-        origin: Option<media::Source>,
-        palette: smd_document::mermaid::Palette,
-    ) {
+    pub fn request(&self, preview: Preview) {
         let (lock, signal) = &*self.shared;
         let mut state = lock.lock().unwrap();
         state.revision += 1;
         state.result = None;
-        state.request = Some(Request {
-            revision: state.revision,
-            source,
-            text,
-            accent,
-            origin,
-            palette,
-        });
+        state.request = Some(Request { revision: state.revision, preview });
         signal.notify_one();
     }
 
@@ -108,7 +99,8 @@ fn draw(
     request: Request,
     svg: &mut Option<resvg::usvg::Options<'static>>,
 ) {
-    let blocks = crate::projection::blocks(&request.source);
+    let Preview { initial, source, text, accent, origin, palette } = request.preview;
+    let blocks = crate::projection::blocks(&source);
     let send = |output| {
         let mut state = shared.0.lock().unwrap();
         if !state.closed && state.revision == request.revision {
@@ -118,33 +110,21 @@ fn draw(
             }
         }
     };
-    let no_formulas = formulas::Pictures::new();
-    let rtf = |pictures, images, diagrams| {
-        rtf::presentation(
-            &blocks,
-            request.text,
-            request.accent,
-            pictures,
-            images,
-            diagrams,
-        )
-    };
     let obsolete = || {
         let state = shared.0.lock().unwrap();
         state.closed || state.revision != request.revision
     };
-    let mut media = media::render(
-        request.origin.as_ref(),
-        &blocks,
-        &request.palette,
-        svg,
-        obsolete,
-    );
+    let mut media = media::render(origin.as_ref(), &blocks, &palette, svg, obsolete);
     if obsolete() {
         return;
     }
-    send(rtf(&no_formulas, &media.images, &media.diagrams));
-    let Some(engine) = engine.filter(|path| path.is_file()) else {
+    let engine = engine.filter(|path| path.is_file());
+    if initial || engine.is_none() {
+        send(rtf::presentation(
+            &blocks, text, accent, &formulas::Pictures::new(), &media.images, &media.diagrams,
+        ));
+    }
+    let Some(engine) = engine else {
         return;
     };
     let mut seen = HashSet::new();
@@ -155,11 +135,13 @@ fn draw(
         .filter(|part| part.tex.len() <= 8_192 && seen.insert(part.clone()))
         .take(400)
         .collect();
-    let pictures = formulas::render(engine, &snippets, request.text, obsolete);
+    let pictures = formulas::render(engine, &snippets, text, obsolete);
     let visuals = media::render_engine_visuals(engine, &blocks, svg, obsolete);
     let updated = !pictures.is_empty() || !visuals.is_empty();
     media.diagrams.extend(visuals);
-    if updated {
-        send(rtf(&pictures, &media.images, &media.diagrams));
+    if !obsolete() && (!initial || updated) {
+        send(rtf::presentation(
+            &blocks, text, accent, &pictures, &media.images, &media.diagrams,
+        ));
     }
 }
