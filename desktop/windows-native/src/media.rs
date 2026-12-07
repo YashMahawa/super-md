@@ -175,13 +175,7 @@ fn svg_picture(bytes: &[u8], options: &mut Option<usvg::Options<'static>>) -> Op
         tiny_skia::Transform::from_scale(density, density),
         &mut bitmap.as_mut(),
     );
-    picture(
-        bitmap.encode_png().ok()?,
-        size.width(),
-        size.height(),
-        width,
-        height,
-    )
+    picture(bitmap.encode_png().ok()?, width, height)
 }
 
 fn raster_picture(bytes: &[u8]) -> Option<Picture> {
@@ -202,32 +196,16 @@ fn raster_picture(bytes: &[u8]) -> Option<Picture> {
     };
     let mut png = Cursor::new(Vec::new());
     sized.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    picture(
-        png.into_inner(),
-        sized.width(),
-        sized.height(),
-        width as f32,
-        height as f32,
-    )
+    picture(png.into_inner(), width as f32, height as f32)
 }
 
-fn picture(
-    png: Vec<u8>,
-    width: u32,
-    height: u32,
-    dip_width: f32,
-    dip_height: f32,
-) -> Option<Picture> {
+fn picture(png: Vec<u8>, dip_width: f32, dip_height: f32) -> Option<Picture> {
     if dip_width <= 0.0 || dip_height <= 0.0 {
         return None;
     }
     let scale = 1.0_f32.min(560.0 / dip_width).min(640.0 / dip_height);
     Some(Picture {
         png,
-        width,
-        height,
-        goal_width: (dip_width * scale * 15.0).round().max(1.0) as u32,
-        goal_height: (dip_height * scale * 15.0).round().max(1.0) as u32,
-        descent: 0,
+        size: [dip_width * scale, dip_height * scale, 0.0],
     })
 }

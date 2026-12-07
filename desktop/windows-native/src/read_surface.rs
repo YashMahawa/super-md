@@ -1,0 +1,1075 @@
+use crate::{
+    formulas::Picture,
+    read_layout::{Tile, Typography},
+    reader::{self, Preview, Worker},
+};
+use smd_document::{Block, BlockKind};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::ptr::{null, null_mut};
+use std::sync::Arc;
+use windows::Win32::{
+    Foundation::RECT as D2DRect,
+    Graphics::{
+        Direct2D::{Common::*, *},
+        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        Gdi::HDC as D2DDc,
+    },
+};
+use windows_numerics::Vector2;
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Graphics::Gdi::*,
+    UI::{
+        Controls::SetScrollInfo,
+        HiDpi::GetDpiForWindow,
+        Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL},
+        WindowsAndMessaging::*,
+    },
+};
+
+const CLASS: *const u16 = windows_sys::w!("SuperMD.Reader");
+const BITMAP_LIMIT: usize = 16 * 1024 * 1024;
+const VISUAL_BATCH: usize = 24;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Colors {
+    pub background: u32,
+    pub text: u32,
+    pub surface: u32,
+    pub accent: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Anchor {
+    block: usize,
+    offset: f32,
+}
+
+impl Default for Anchor {
+    fn default() -> Self {
+        Self {
+            block: 0,
+            offset: -22.0,
+        }
+    }
+}
+
+struct Table {
+    rows: Range<usize>,
+    columns: Option<Vec<f32>>,
+}
+
+struct Bitmap {
+    _picture: Arc<Picture>,
+    image: ID2D1Bitmap,
+    bytes: usize,
+}
+
+struct Surface {
+    // The tile layouts holding the private font collection drop before Typography.
+    tiles: HashMap<usize, Tile>,
+    typography: Typography,
+    factory: ID2D1Factory,
+    target: Option<ID2D1DCRenderTarget>,
+    bitmaps: HashMap<usize, Bitmap>,
+    worker: Worker,
+    blocks: Arc<[Block]>,
+    pictures: HashMap<usize, reader::Pictures>,
+    pending: bool,
+    loading: bool,
+    colors: Colors,
+    installed_colors: Colors,
+    heights: Vec<f32>,
+    offsets: Vec<f32>,
+    decorations: Vec<bool>,
+    table_at: Vec<Option<usize>>,
+    tables: Vec<Table>,
+    horizontal: HashMap<usize, f32>,
+    active_wide: Option<usize>,
+    highlight: Option<usize>,
+    source_position: Option<usize>,
+    selection: Option<((usize, u32), (usize, u32))>,
+    dragging: bool,
+    source_blocks: Vec<(usize, usize)>,
+    zoom: f32,
+    dpi: f32,
+    viewport: [f32; 2],
+    scroll: f32,
+    restore: Anchor,
+    wheel: f32,
+}
+
+impl Surface {
+    unsafe fn new(hwnd: HWND, colors: Colors) -> windows::core::Result<Self> {
+        Ok(Self {
+            tiles: HashMap::new(),
+            typography: Typography::new()?,
+            factory: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
+            target: None,
+            bitmaps: HashMap::new(),
+            worker: Worker::new(hwnd as usize),
+            blocks: Arc::from([]),
+            pictures: HashMap::new(),
+            pending: false,
+            loading: false,
+            colors,
+            installed_colors: colors,
+            heights: Vec::new(),
+            offsets: vec![0.0],
+            decorations: Vec::new(),
+            table_at: Vec::new(),
+            tables: Vec::new(),
+            horizontal: HashMap::new(),
+            active_wide: None,
+            highlight: None,
+            source_position: None,
+            selection: None,
+            dragging: false,
+            source_blocks: Vec::new(),
+            zoom: 1.0,
+            dpi: 96.0,
+            viewport: [0.0; 2],
+            scroll: 0.0,
+            restore: Anchor::default(),
+            wheel: 0.0,
+        })
+    }
+
+    fn anchor(&self) -> Anchor {
+        let block = self.block_at(self.scroll);
+        Anchor {
+            block,
+            offset: (self.scroll - self.offsets[block]) / self.zoom,
+        }
+    }
+
+    fn restore(&mut self, anchor: Anchor) {
+        let block = anchor.block.min(self.heights.len().saturating_sub(1));
+        let offset = if block == anchor.block {
+            (anchor.offset * self.zoom)
+                .min((self.heights.get(block).copied().unwrap_or(1.0) - 1.0).max(0.0))
+        } else {
+            0.0
+        };
+        self.scroll = (self.offsets[block] + offset).clamp(0.0, self.max_scroll());
+    }
+
+    fn block_at(&self, y: f32) -> usize {
+        self.offsets
+            .partition_point(|offset| *offset <= y)
+            .saturating_sub(1)
+            .min(self.heights.len().saturating_sub(1))
+    }
+
+    fn max_scroll(&self) -> f32 {
+        (self.offsets.last().copied().unwrap_or(0.0) + 32.0 * self.zoom - self.viewport[1]).max(0.0)
+    }
+
+    fn range(&self, extra: f32) -> Range<usize> {
+        let start = self.block_at(self.scroll - extra);
+        let end =
+            (self.block_at(self.scroll + self.viewport[1] + extra) + 1).min(self.blocks.len());
+        start..end
+    }
+
+    fn column(&self) -> (f32, f32) {
+        let width = self.viewport[0];
+        let column = ((width - 48.0) * 0.90)
+            .max(240.0)
+            .min((width - 16.0).max(1.0));
+        ((width - column) / 2.0, column)
+    }
+
+    fn rebuild_offsets(&mut self) {
+        self.offsets.clear();
+        let mut y = 22.0;
+        self.offsets.push(y);
+        for height in &self.heights {
+            y += *height;
+            self.offsets.push(y);
+        }
+    }
+
+    fn reset_layout(&mut self, anchor: Anchor) {
+        self.tiles.clear();
+        let width = self.column().1;
+        let zoom = self.zoom;
+        self.heights = self
+            .blocks
+            .iter()
+            .map(|block| {
+                let units: usize = block.runs.iter().map(|run| run.text.len()).sum();
+                let lines = if block.kind == BlockKind::Code {
+                    block
+                        .runs
+                        .iter()
+                        .map(|run| run.text.bytes().filter(|&ch| ch == b'\n').count())
+                        .sum::<usize>() as f32
+                        + 1.0
+                } else {
+                    (units as f32 * 8.0 * zoom / width).ceil().max(1.0)
+                };
+                let extra = match block.kind {
+                    BlockKind::Heading => 42.0,
+                    BlockKind::TableRow => 10.0,
+                    _ => 17.0,
+                };
+                (lines * 26.0 + extra) * zoom
+            })
+            .collect();
+        for table in &mut self.tables {
+            table.columns = None;
+        }
+        self.rebuild_offsets();
+        self.restore(anchor);
+    }
+
+    fn install(&mut self, blocks: Arc<[Block]>) {
+        if self.installed_colors == self.colors {
+            // Shared block offsets can shift when source text is inserted above
+            // the viewport. Preserve paint and the scroll anchor around the edit.
+            let same = |old: &Block, new: &Block| {
+                old.kind == new.kind
+                    && old.level == new.level
+                    && old.language == new.language
+                    && old.quote_depth == new.quote_depth
+                    && old.list_depth == new.list_depth
+                    && old.table_header == new.table_header
+                    && old.runs == new.runs
+            };
+            let prefix = self
+                .blocks
+                .iter()
+                .zip(blocks.iter())
+                .take_while(|(a, b)| same(a, b))
+                .count();
+            let suffix = self.blocks[prefix..]
+                .iter()
+                .rev()
+                .zip(blocks[prefix..].iter().rev())
+                .take_while(|(a, b)| same(a, b))
+                .count();
+            let shift = |index: usize| {
+                if index < prefix {
+                    Some(index)
+                } else if suffix != 0 && index >= self.blocks.len() - suffix {
+                    Some(index - (self.blocks.len() - suffix) + (blocks.len() - suffix))
+                } else {
+                    None
+                }
+            };
+            self.restore.block = shift(self.restore.block).unwrap_or(self.restore.block);
+            self.pictures = std::mem::take(&mut self.pictures)
+                .into_iter()
+                .filter_map(|(index, pictures)| Some((shift(index)?, pictures)))
+                .collect();
+            self.horizontal = std::mem::take(&mut self.horizontal)
+                .into_iter()
+                .filter_map(|(index, scroll)| Some((shift(index)?, scroll)))
+                .collect();
+        } else {
+            self.pictures.clear();
+            self.bitmaps.clear();
+            self.horizontal.clear();
+        }
+        self.installed_colors = self.colors;
+        self.blocks = blocks;
+        self.tables.clear();
+        self.table_at = vec![None; self.blocks.len()];
+        self.decorations.clear();
+        self.source_blocks.clear();
+        let mut callout = false;
+        let mut index = 0;
+        while index < self.blocks.len() {
+            let block = &self.blocks[index];
+            if block.kind == BlockKind::TableRow {
+                let start = index;
+                index += 1;
+                while self
+                    .blocks
+                    .get(index)
+                    .is_some_and(|row| row.kind == BlockKind::TableRow && !row.table_header)
+                {
+                    index += 1;
+                }
+                self.table_at[start..index].fill(Some(self.tables.len()));
+                self.tables.push(Table {
+                    rows: start..index,
+                    columns: None,
+                });
+            } else {
+                index += 1;
+            }
+            for position in self.decorations.len()..index {
+                let block = &self.blocks[position];
+                if let Some(source) = block.source_start.or(block.heading_source) {
+                    self.source_blocks.push((source, position));
+                }
+                callout |= block.callout_start.is_some();
+                self.decorations.push(callout);
+                callout &= !block.callout_end;
+            }
+        }
+        self.source_blocks.sort_unstable();
+        self.update_highlight();
+        self.selection = None;
+        self.active_wide = None;
+        self.reset_layout(self.restore);
+    }
+
+    fn update_highlight(&mut self) {
+        self.highlight = self.source_position.and_then(|position| {
+            self.source_blocks
+                .partition_point(|(offset, _)| *offset <= position)
+                .checked_sub(1)
+                .map(|index| self.source_blocks[index].1)
+        });
+    }
+
+    unsafe fn prepare(&mut self) {
+        let anchor = self.anchor();
+        // Estimates make scrollbar jumps independent of document length. As
+        // tiles are shaped, keep the leading block anchored through reflow.
+        for _ in 0..3 {
+            let range = self.range(self.viewport[1] * 0.35);
+            let width = self.column().1;
+            let mut changed = false;
+            for index in range {
+                if self.tiles.contains_key(&index) {
+                    continue;
+                }
+                let columns =
+                    if let Some(table) = self.table_at[index].map(|slot| &mut self.tables[slot]) {
+                        if table.columns.is_none() {
+                            // Sample the header and a bounded set of rows. Far-off
+                            // tables do not create DirectWrite layouts on launch.
+                            let rows = table.rows.clone().take(40);
+                            table.columns = self
+                                .typography
+                                .columns(
+                                    rows.map(|row| (&self.blocks[row], self.pictures.get(&row))),
+                                    width,
+                                    self.zoom,
+                                )
+                                .ok();
+                        }
+                        table.columns.as_deref()
+                    } else {
+                        None
+                    };
+                if let Ok(tile) = self.typography.block(
+                    &self.blocks[index],
+                    self.pictures.get(&index),
+                    width,
+                    self.zoom,
+                    index == 0,
+                    self.decorations[index],
+                    columns,
+                ) {
+                    changed |= (self.heights[index] - tile.height).abs() > 0.01;
+                    self.heights[index] = tile.height;
+                    self.tiles.insert(index, tile);
+                }
+            }
+            if !changed {
+                break;
+            }
+            self.rebuild_offsets();
+            self.restore(anchor);
+        }
+        let keep = self.range(self.viewport[1] * 0.55);
+        self.tiles.retain(|index, _| keep.contains(index));
+        self.pictures.retain(|index, _| keep.contains(index));
+        let visible = self.range(0.0);
+        let onscreen: std::collections::HashSet<_> = visible
+            .clone()
+            .filter_map(|index| self.tiles.get(&index))
+            .flat_map(|tile| &tile.lines)
+            .flat_map(|line| &line.graphics)
+            .map(|graphic| picture_key(&graphic.picture))
+            .collect();
+        self.bitmaps.retain(|key, _| onscreen.contains(key));
+        self.request_visuals(visible);
+    }
+
+    fn request_visuals(&mut self, visible: Range<usize>) {
+        if self.pending || self.loading {
+            return;
+        }
+        let mut missing = self.range(self.viewport[1] * 0.35).filter(|index| {
+            reader::has_visuals(&self.blocks[*index]) && !self.pictures.contains_key(index)
+        });
+        let first = visible
+            .clone()
+            .find(|index| {
+                reader::has_visuals(&self.blocks[*index]) && !self.pictures.contains_key(index)
+            })
+            .or_else(|| missing.next());
+        if let Some(first) = first {
+            let end = (first + VISUAL_BATCH).min(self.range(self.viewport[1] * 0.35).end);
+            self.worker.paint(first..end);
+            self.pending = true;
+        }
+    }
+
+    fn accept_visuals(&mut self, visuals: reader::Visuals) {
+        self.pending = false;
+        let keep = self.range(self.viewport[1] * 0.55);
+        for (index, pictures) in visuals {
+            if !keep.contains(&index) {
+                continue;
+            }
+            // Retain already measured table widths so scrolling past a row
+            // keeps all rows aligned. Widen columns when a new formula needs it.
+            if let Some(table) = self.table_at[index].map(|slot| &mut self.tables[slot]) {
+                table.columns = None;
+                for row in table.rows.clone() {
+                    self.tiles.remove(&row);
+                }
+            }
+            self.tiles.remove(&index);
+            self.pictures.insert(index, pictures);
+        }
+    }
+
+    unsafe fn target(
+        &mut self,
+        hdc: HDC,
+        rect: RECT,
+    ) -> windows::core::Result<ID2D1DCRenderTarget> {
+        if let Some(target) = &self.target {
+            target.BindDC(D2DDc(hdc), &rect_d2d(rect))?;
+            return Ok(target.clone());
+        }
+        let target = self
+            .factory
+            .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: self.dpi,
+                dpiY: self.dpi,
+                ..Default::default()
+            })?;
+        target.BindDC(D2DDc(hdc), &rect_d2d(rect))?;
+        self.target = Some(target.clone());
+        Ok(target)
+    }
+
+    unsafe fn paint(&mut self, hwnd: HWND, hdc: HDC, rect: RECT) -> windows::core::Result<()> {
+        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+        let scale = 96.0 / dpi;
+        let viewport = [rect.right as f32 * scale, rect.bottom as f32 * scale];
+        if dpi != self.dpi || viewport[0] != self.viewport[0] {
+            let anchor = self.anchor();
+            if dpi != self.dpi {
+                self.target = None;
+                self.bitmaps.clear();
+            }
+            self.dpi = dpi;
+            self.viewport = viewport;
+            self.reset_layout(anchor);
+        }
+        self.viewport = viewport;
+        self.scroll = self.scroll.min(self.max_scroll());
+        self.prepare();
+        let target = self.target(hdc, rect)?;
+        let canvas = ink(self.colors.background);
+        let text = target.CreateSolidColorBrush(&ink(self.colors.text), None)?;
+        let surface = target.CreateSolidColorBrush(&ink(self.colors.surface), None)?;
+        let accent = target.CreateSolidColorBrush(&ink(self.colors.accent), None)?;
+        let border = target.CreateSolidColorBrush(
+            &D2D1_COLOR_F {
+                a: 0.24,
+                ..ink(self.colors.text)
+            },
+            None,
+        )?;
+        let tint = D2D1_COLOR_F {
+            a: 0.16,
+            ..ink(self.colors.accent)
+        };
+        let highlight = target.CreateSolidColorBrush(&tint, None)?;
+        let selection = target.CreateSolidColorBrush(&D2D1_COLOR_F { a: 0.34, ..tint }, None)?;
+        let selected = self.selection.map(|(a, b)| (a.min(b), a.max(b)));
+        let (left, width) = self.column();
+        target.BeginDraw();
+        target.Clear(Some(&canvas));
+        for index in self.range(0.0) {
+            let Some(tile) = self.tiles.get(&index) else {
+                continue;
+            };
+            let block = &self.blocks[index];
+            let y = self.offsets[index] - self.scroll;
+            let clip = bounds(left, y, width, tile.height);
+            target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            let horizontal = self
+                .horizontal
+                .get(&self.group(index))
+                .copied()
+                .unwrap_or(0.0)
+                .min(tile.overflow);
+            if tile.callout || block.kind == BlockKind::Code {
+                target.FillRectangle(&clip, &surface);
+            }
+            if let Some(columns) =
+                self.table_at[index].and_then(|table| self.tables[table].columns.as_deref())
+            {
+                let start = left
+                    + tile
+                        .lines
+                        .first()
+                        .map_or(0.0, |line| line.x - 12.0 * self.zoom)
+                    - horizontal;
+                let width: f32 = columns.iter().sum();
+                let row_top = tile
+                    .lines
+                    .first()
+                    .map_or(y, |line| y + line.y - 12.0 * self.zoom);
+                let height = y + tile.body_bottom - row_top;
+                if block.table_header {
+                    target.FillRectangle(&bounds(start, row_top, width, height), &surface);
+                    target.FillRectangle(&bounds(start, row_top, width, 1.0), &border);
+                }
+                let mut edge = start;
+                target.FillRectangle(&bounds(edge, row_top, 1.0, height), &border);
+                for column in columns {
+                    edge += column;
+                    target.FillRectangle(&bounds(edge - 1.0, row_top, 1.0, height), &border);
+                }
+                target.FillRectangle(&bounds(start, row_top + height - 1.0, width, 1.0), &border);
+            }
+            if self.highlight == Some(index) {
+                target.FillRectangle(&clip, &highlight);
+            }
+            if tile.callout {
+                target.FillRectangle(&bounds(left, y, 3.0, tile.height), &accent);
+            }
+            if block.kind == BlockKind::Rule {
+                target.FillRectangle(&bounds(left, y + 5.0, width, 1.0), &border);
+            }
+            for line in &tile.lines {
+                let x = left + line.x - horizontal;
+                let y = y + line.y;
+                if let Some((from, to)) =
+                    selected.filter(|(from, to)| (from.0..=to.0).contains(&index))
+                {
+                    let start = if index == from.0 { from.1 } else { 0 };
+                    let end = if index == to.0 { to.1 } else { u32::MAX };
+                    for rect in line.selection_rects(start..end) {
+                        target.FillRectangle(
+                            &bounds(x + rect.left, y + rect.top, rect.width, rect.height),
+                            &selection,
+                        );
+                    }
+                }
+                target.DrawTextLayout(
+                    Vector2 { X: x, Y: y },
+                    &line.layout,
+                    &text,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+                for graphic in &line.graphics {
+                    let dest = bounds(x + graphic.x, y + graphic.y, graphic.width, graphic.height);
+                    if dest.right <= left
+                        || dest.left >= left + width
+                        || dest.bottom <= 0.0
+                        || dest.top >= self.viewport[1]
+                    {
+                        continue;
+                    }
+                    if let Some(bitmap) = bitmap(&target, &mut self.bitmaps, &graphic.picture) {
+                        target.DrawBitmap(
+                            &bitmap,
+                            Some(&dest),
+                            1.0,
+                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                            None,
+                        );
+                    }
+                }
+            }
+            if tile.overflow > 0.0 && self.active_wide == Some(self.group(index)) {
+                let center = (y + tile.body_bottom.min(self.viewport[1]) * 0.5)
+                    .clamp(12.0, self.viewport[1].max(24.0) - 12.0);
+                if horizontal > 0.0 {
+                    arrow(&target, &text, &surface, left + 10.0, center, -1.0);
+                }
+                if horizontal < tile.overflow {
+                    arrow(&target, &text, &surface, left + width - 10.0, center, 1.0);
+                }
+            }
+            target.PopAxisAlignedClip();
+        }
+        let painted = target.EndDraw(None, None);
+        if painted.is_err() {
+            self.bitmaps.clear();
+            self.target = None;
+        }
+        self.sync_scrollbar(hwnd);
+        painted
+    }
+
+    unsafe fn sync_scrollbar(&self, hwnd: HWND) {
+        let info = SCROLLINFO {
+            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
+            nMin: 0,
+            nMax: (self.max_scroll() + self.viewport[1]).ceil().max(1.0) as i32 - 1,
+            nPage: self.viewport[1].max(1.0) as u32,
+            nPos: self.scroll as i32,
+            nTrackPos: 0,
+        };
+        SetScrollInfo(hwnd, SB_VERT, &info, 1);
+    }
+
+    unsafe fn text_at(&self, x: f32, y: f32) -> Option<(usize, u32)> {
+        let index = self.block_at((y + self.scroll).max(0.0));
+        let tile = self.tiles.get(&index)?;
+        let (left, _) = self.column();
+        let horizontal = self
+            .horizontal
+            .get(&self.group(index))
+            .copied()
+            .unwrap_or(0.0)
+            .min(tile.overflow);
+        let x = x - left + horizontal;
+        let y = y + self.scroll - self.offsets[index];
+        let line = tile.lines.iter().min_by(|a, b| {
+            let distance = |line: &crate::read_layout::Line| {
+                (y - y.clamp(line.y, line.y + line.height)).abs() * 4.0
+                    + (x - x.clamp(line.x, line.x + line.width)).abs()
+            };
+            distance(a).total_cmp(&distance(b))
+        })?;
+        Some((index, line.hit(x - line.x, y - line.y)?))
+    }
+
+    unsafe fn copy(&self, hwnd: HWND) {
+        let Some((a, b)) = self.selection.filter(|(a, b)| a != b) else {
+            return;
+        };
+        let (from, to) = (a.min(b), a.max(b));
+        let mut units = Vec::new();
+        for (index, block) in self.blocks.iter().enumerate().take(to.0 + 1).skip(from.0) {
+            if index > from.0 {
+                units.extend([13, 10]);
+            }
+            let start = if index == from.0 { from.1 as usize } else { 0 };
+            let end = if index == to.0 {
+                to.1 as usize
+            } else {
+                usize::MAX
+            };
+            units.extend(
+                block
+                    .runs
+                    .iter()
+                    .flat_map(|run| run.text.encode_utf16())
+                    .skip(start)
+                    .take(end.saturating_sub(start)),
+            );
+        }
+        crate::clipboard::write_text(hwnd, &String::from_utf16_lossy(&units));
+    }
+
+    fn group(&self, index: usize) -> usize {
+        self.table_at
+            .get(index)
+            .copied()
+            .flatten()
+            .map_or(index, |table| self.tables[table].rows.start)
+    }
+
+    fn select_wide(&mut self, index: usize) -> bool {
+        self.active_wide = self
+            .tiles
+            .get(&index)
+            .filter(|tile| tile.overflow > 0.0)
+            .map(|_| self.group(index));
+        self.active_wide.is_some()
+    }
+
+    fn horizontal(&mut self, amount: f32) -> bool {
+        let Some(group) = self.active_wide else {
+            return false;
+        };
+        let extent = self
+            .tiles
+            .iter()
+            .filter(|(index, _)| self.group(**index) == group)
+            .map(|(_, tile)| tile.overflow)
+            .fold(0.0, f32::max);
+        let position = self.horizontal.entry(group).or_default();
+        *position = (*position + amount).clamp(0.0, extent);
+        true
+    }
+}
+
+fn picture_key(picture: &Arc<Picture>) -> usize {
+    Arc::as_ptr(picture) as usize
+}
+
+unsafe fn bitmap(
+    target: &ID2D1DCRenderTarget,
+    cache: &mut HashMap<usize, Bitmap>,
+    picture: &Arc<Picture>,
+) -> Option<ID2D1Bitmap> {
+    let key = picture_key(picture);
+    if let Some(bitmap) = cache.get(&key) {
+        return Some(bitmap.image.clone());
+    }
+    let mut raster = resvg::tiny_skia::Pixmap::decode_png(&picture.png).ok()?;
+    for pixel in raster.data_mut().chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let bitmap = target
+        .CreateBitmap(
+            D2D_SIZE_U {
+                width: raster.width(),
+                height: raster.height(),
+            },
+            Some(raster.data().as_ptr().cast()),
+            raster.width() * 4,
+            &D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            },
+        )
+        .ok()?;
+    let bytes = raster.data().len();
+    if cache.values().map(|entry| entry.bytes).sum::<usize>() + bytes <= BITMAP_LIMIT {
+        cache.insert(
+            key,
+            Bitmap {
+                _picture: picture.clone(),
+                image: bitmap.clone(),
+                bytes,
+            },
+        );
+    }
+    Some(bitmap)
+}
+
+fn bounds(x: f32, y: f32, width: f32, height: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: x,
+        top: y,
+        right: x + width,
+        bottom: y + height,
+    }
+}
+
+fn rect_d2d(rect: RECT) -> D2DRect {
+    D2DRect {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    }
+}
+
+fn ink(color: u32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: (color & 255) as f32 / 255.0,
+        g: ((color >> 8) & 255) as f32 / 255.0,
+        b: ((color >> 16) & 255) as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+unsafe fn arrow(
+    target: &ID2D1DCRenderTarget,
+    text: &ID2D1SolidColorBrush,
+    surface: &ID2D1SolidColorBrush,
+    x: f32,
+    y: f32,
+    direction: f32,
+) {
+    let point = Vector2 { X: x, Y: y };
+    target.FillEllipse(
+        &D2D1_ELLIPSE {
+            point,
+            radiusX: 10.0,
+            radiusY: 10.0,
+        },
+        surface,
+    );
+    let tip = Vector2 {
+        X: x + 2.0 * direction,
+        Y: y,
+    };
+    for delta in [-4.0, 4.0] {
+        target.DrawLine(
+            Vector2 {
+                X: x - 2.0 * direction,
+                Y: y + delta,
+            },
+            tip,
+            text,
+            1.5,
+            None::<&ID2D1StrokeStyle>,
+        );
+    }
+}
+
+pub unsafe fn create(hwnd: HWND, id: i32, colors: Colors) -> HWND {
+    let instance = GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as _;
+    RegisterClassW(&WNDCLASSW {
+        lpfnWndProc: Some(window_proc),
+        hInstance: instance,
+        lpszClassName: CLASS,
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        ..Default::default()
+    });
+    CreateWindowExW(
+        0,
+        CLASS,
+        windows_sys::w!("Rendered note"),
+        WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_CLIPSIBLINGS,
+        0,
+        0,
+        0,
+        0,
+        hwnd,
+        id as HMENU,
+        instance,
+        (&colors as *const Colors).cast(),
+    )
+}
+
+unsafe fn state(hwnd: HWND) -> Option<&'static RefCell<Surface>> {
+    (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<Surface>).as_ref()
+}
+
+pub unsafe fn anchor(hwnd: HWND) -> Anchor {
+    state(hwnd)
+        .map(|state| state.borrow().anchor())
+        .unwrap_or_default()
+}
+
+pub unsafe fn clear(hwnd: HWND) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        surface.restore = Anchor::default();
+        surface.pending = false;
+        surface.loading = false;
+        surface.worker.cancel();
+        surface.install(Arc::from([]));
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub unsafe fn request(hwnd: HWND, preview: Preview, anchor: Anchor) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        surface.restore = if surface.blocks.is_empty() {
+            anchor
+        } else {
+            surface.anchor()
+        };
+        surface.loading = true;
+        surface.pending = false;
+        surface.worker.request(preview);
+    }
+}
+
+pub unsafe fn theme(hwnd: HWND, colors: Colors) {
+    if let Some(state) = state(hwnd) {
+        state.borrow_mut().colors = colors;
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub unsafe fn zoom(hwnd: HWND, percent: usize) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        let anchor = surface.anchor();
+        surface.zoom = percent as f32 / 100.0;
+        surface.horizontal.clear();
+        surface.reset_layout(anchor);
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub unsafe fn highlight(hwnd: HWND, source_position: Option<usize>) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        surface.source_position = source_position;
+        surface.update_highlight();
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if message == WM_CREATE {
+        let setup = &*(l as *const CREATESTRUCTW);
+        let colors = *(setup.lpCreateParams as *const Colors);
+        let Ok(surface) = Surface::new(hwnd, colors) else {
+            return -1;
+        };
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_USERDATA,
+            Box::into_raw(Box::new(RefCell::new(surface))) as isize,
+        );
+        return 0;
+    }
+    if message == WM_NCDESTROY {
+        let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut RefCell<Surface>;
+        if !ptr.is_null() {
+            drop(Box::from_raw(ptr));
+        }
+        return DefWindowProcW(hwnd, message, w, l);
+    }
+    let Some(state) = state(hwnd) else {
+        return DefWindowProcW(hwnd, message, w, l);
+    };
+    match message {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut paint);
+            let mut rect = RECT::default();
+            GetClientRect(hwnd, &mut rect);
+            if rect.right > 0 && rect.bottom > 0 {
+                let mut surface = state.borrow_mut();
+                if surface.paint(hwnd, hdc, rect).is_err() {
+                    let brush = CreateSolidBrush(surface.colors.background);
+                    FillRect(hdc, &rect, brush);
+                    DeleteObject(brush);
+                }
+            }
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
+        WM_SIZE => {}
+        WM_GETDLGCODE => return (DLGC_WANTARROWS | DLGC_WANTCHARS) as isize,
+        reader::READY => {
+            let mut surface = state.borrow_mut();
+            match surface.worker.take() {
+                Some(reader::Result::Document(blocks)) => {
+                    surface.loading = false;
+                    surface.install(blocks);
+                }
+                Some(reader::Result::Visuals(visuals)) => surface.accept_visuals(visuals),
+                None => return 0,
+            }
+        }
+        WM_CAPTURECHANGED => state.borrow_mut().dragging = false,
+        WM_LBUTTONUP => {
+            state.borrow_mut().dragging = false;
+            ReleaseCapture();
+        }
+        WM_MOUSEMOVE if w & 1 != 0 && state.borrow().dragging => {
+            let mut surface = state.borrow_mut();
+            let scale = 96.0 / surface.dpi;
+            let x = l as i16 as f32 * scale;
+            let y = (l >> 16) as i16 as f32 * scale;
+            if let Some(end) = surface.text_at(x, y) {
+                if let Some((_, current)) = &mut surface.selection {
+                    *current = end;
+                }
+            }
+        }
+        WM_COPY => state.borrow().copy(hwnd),
+        WM_KEYDOWN if GetKeyState(VK_CONTROL as i32) < 0 && matches!(w, 0x41 | 0x43) => {
+            let mut surface = state.borrow_mut();
+            if w == 0x43 {
+                surface.copy(hwnd);
+            } else if !surface.blocks.is_empty() {
+                surface.selection = Some(((0, 0), (surface.blocks.len() - 1, u32::MAX)));
+            }
+        }
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_VSCROLL | WM_KEYDOWN | WM_LBUTTONDOWN => {
+            let mut surface = state.borrow_mut();
+            let scroll = surface.scroll;
+            let page = surface.viewport[1];
+            let delta = (w >> 16) as i16 as f32 / 120.0;
+            let next = match message {
+                WM_MOUSEHWHEEL => {
+                    let mut point = POINT {
+                        x: l as i16 as i32,
+                        y: (l >> 16) as i16 as i32,
+                    };
+                    ScreenToClient(hwnd, &mut point);
+                    let index = surface.block_at(scroll + point.y as f32 * 96.0 / surface.dpi);
+                    if surface.select_wide(index) {
+                        surface.horizontal(delta * 72.0);
+                    }
+                    scroll
+                }
+                WM_MOUSEWHEEL => {
+                    surface.wheel += delta * 96.0;
+                    let pixels = surface.wheel.trunc();
+                    surface.wheel -= pixels;
+                    scroll - pixels
+                }
+                WM_LBUTTONDOWN => {
+                    let dpi = surface.dpi;
+                    let y = (l >> 16) as i16 as f32 * 96.0 / dpi;
+                    let x = l as i16 as f32 * 96.0 / dpi;
+                    let index = surface.block_at(scroll + y);
+                    let wide = surface.select_wide(index);
+                    let (left, width) = surface.column();
+                    if wide && x <= left + 21.0 {
+                        surface.horizontal(-width * 0.7);
+                    } else if wide && x >= left + width - 21.0 {
+                        surface.horizontal(width * 0.7);
+                    } else {
+                        surface.selection = surface.text_at(x, y).map(|point| (point, point));
+                        surface.dragging = surface.selection.is_some();
+                        if surface.dragging {
+                            SetCapture(hwnd);
+                        }
+                    }
+                    SetFocus(hwnd);
+                    scroll
+                }
+                WM_VSCROLL => match (w & 0xffff) as i32 {
+                    SB_LINEUP => scroll - 36.0,
+                    SB_LINEDOWN => scroll + 36.0,
+                    SB_PAGEUP => scroll - page * 0.9,
+                    SB_PAGEDOWN => scroll + page * 0.9,
+                    SB_TOP => 0.0,
+                    SB_BOTTOM => surface.max_scroll(),
+                    SB_THUMBPOSITION | SB_THUMBTRACK => {
+                        let mut info = SCROLLINFO {
+                            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                            fMask: SIF_TRACKPOS,
+                            ..Default::default()
+                        };
+                        GetScrollInfo(hwnd, SB_VERT, &mut info);
+                        info.nTrackPos as f32
+                    }
+                    _ => scroll,
+                },
+                _ => match w {
+                    0x21 => scroll - page * 0.9,
+                    0x22 => scroll + page * 0.9,
+                    0x23 => surface.max_scroll(),
+                    0x24 => 0.0,
+                    0x26 => scroll - 36.0,
+                    0x28 => scroll + 36.0,
+                    0x25 | 0x27 => {
+                        surface.horizontal(if w == 0x25 { -72.0 } else { 72.0 });
+                        scroll
+                    }
+                    _ => return DefWindowProcW(hwnd, message, w, l),
+                },
+            };
+            surface.scroll = next.clamp(0.0, surface.max_scroll());
+        }
+        _ => return DefWindowProcW(hwnd, message, w, l),
+    }
+    InvalidateRect(hwnd, null(), 0);
+    0
+}

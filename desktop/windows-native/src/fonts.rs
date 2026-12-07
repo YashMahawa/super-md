@@ -1,8 +1,8 @@
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Graphics::Gdi::{AddFontMemResourceEx, RemoveFontMemResourceEx};
 
-const MANROPE: &[u8] = include_bytes!("../../../smd-core/fonts/Manrope.ttf");
-const JETBRAINS_MONO: &[u8] = include_bytes!("../../../smd-core/fonts/JetBrainsMono.ttf");
+pub const MANROPE: &[u8] = include_bytes!("../../../smd-core/fonts/Manrope.ttf");
+pub const JETBRAINS_MONO: &[u8] = include_bytes!("../../../smd-core/fonts/JetBrainsMono.ttf");
 
 /// Keep the fonts private to Super MD and available until its windows close.
 pub struct Bundled([HANDLE; 2]);

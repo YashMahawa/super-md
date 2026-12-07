@@ -28,8 +28,10 @@ mod projection;
 mod reader;
 #[cfg(windows)]
 mod repair;
-#[cfg(any(windows, test))]
-mod rtf;
+#[cfg(windows)]
+mod read_layout;
+#[cfg(windows)]
+mod read_surface;
 #[cfg(windows)]
 mod session;
 #[cfg(windows)]

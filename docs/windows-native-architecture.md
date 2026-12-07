@@ -8,12 +8,17 @@ entry, IME, selection and clipboard support. Use DWM's main-window backdrop
 (Mica), with a solid system-colour fallback. Use Material 3 Expressive for the
 app's accent, grouping and shape, and preserve Windows contrast settings.
 
-Use DirectWrite for reader text and Direct2D for rendered blocks as the reader
-grows beyond the initial Rich Edit projection. The custom reader needs UI
-Automation text ranges, named links and controls, navigation, selection and
-Narrator testing before replacing the projection. Keep interactive controls as
-native windows where practical. Implement high-DPI layout and cache rendered
-content by scale and theme.
+The reader, Split preview and presenter use a shared Win32 child window.
+DirectWrite shapes visible blocks and reserves inline space at the formula
+baseline. Direct2D paints the text, selection and premultiplied bitmaps.
+Off-screen blocks keep estimated or previously measured heights for scrolling.
+The worker and renderer share the parsed blocks. The worker requests graphics
+near the viewport and the renderer evicts decoded bitmaps outside it.
+
+Rich Edit handles source entry, IME and the editor clipboard. The reader
+handles its own keyboard scrolling and text selection. UI Automation text
+ranges, named links and Narrator verification remain part of the Windows
+accessibility work. Keep interactive controls as native windows where practical.
 
 ## Alternatives
 

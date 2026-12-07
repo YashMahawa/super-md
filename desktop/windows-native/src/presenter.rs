@@ -1,15 +1,10 @@
-use crate::{
-    media, picker,
-    platform::paint_rtf,
-    reader::{self, Reader},
-};
+use crate::{media, picker, read_surface, reader};
 use smd_document::{mermaid::Palette, StepDeck};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ptr::null;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{GetStockObject, DEFAULT_GUI_FONT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::{EM_GETFIRSTVISIBLELINE, EM_LINESCROLL, EM_SETMARGINS};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -18,7 +13,6 @@ const PREVIOUS: i32 = 2011;
 const NEXT: i32 = 2012;
 const ZOOM_OUT: i32 = 2013;
 const ZOOM_IN: i32 = 2014;
-const EM_SETZOOM: u32 = WM_USER + 225;
 
 struct Presentation {
     deck: StepDeck,
@@ -27,7 +21,6 @@ struct Presentation {
     colors: [u32; 3],
     current: Cell<usize>,
     zoom: Cell<usize>,
-    worker: RefCell<Option<Reader>>,
 }
 
 pub unsafe fn open(
@@ -44,7 +37,6 @@ pub unsafe fn open(
         colors,
         current: Cell::new(0),
         zoom: Cell::new(100),
-        worker: RefCell::new(None),
     };
     picker::dialog(
         parent,
@@ -72,28 +64,27 @@ impl Presentation {
         );
         SetWindowTextW(hwnd, wide(&title).as_ptr());
         let content = GetDlgItem(hwnd, CONTENT);
-        let first_line = SendMessageW(content, EM_GETFIRSTVISIBLELINE, 0, 0);
-        SendMessageW(content, EM_LINESCROLL, 0, -first_line);
-        if let Some(worker) = self.worker.borrow().as_ref() {
-            let intro = if current == 0 {
-                self.deck.intro.as_str()
-            } else {
-                ""
-            };
-            let markdown = format!(
-                "# {}\n\n{intro}\n\n{}",
-                step.label.replace('\n', " "),
-                step.body
-            );
-            worker.request(reader::Preview {
-                source: markdown,
+        let intro = if current == 0 {
+            self.deck.intro.as_str()
+        } else {
+            ""
+        };
+        let markdown = format!(
+            "# {}\n\n{intro}\n\n{}",
+            step.label.replace('\n', " "),
+            step.body
+        );
+        read_surface::clear(content);
+        read_surface::request(
+            content,
+            reader::Preview {
+                source: reader::Source::Edited(markdown.into()),
                 text: self.colors[1],
-                accent: self.colors[2],
                 origin: self.origin.clone(),
                 palette: self.palette.clone(),
-                initial: true,
-            });
-        }
+            },
+            read_surface::Anchor::default(),
+        );
         EnableWindow(GetDlgItem(hwnd, PREVIOUS), (current > 0) as i32);
         EnableWindow(
             GetDlgItem(hwnd, NEXT),
@@ -136,13 +127,22 @@ unsafe extern "system" fn window_proc(
         let state = &*(lparam as *const Presentation);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, lparam);
         let instance = GetModuleHandleW(null());
+        let content = read_surface::create(
+            hwnd,
+            CONTENT,
+            read_surface::Colors {
+                background: state.colors[0],
+                text: state.colors[1],
+                surface: state.colors[0],
+                accent: state.colors[2],
+            },
+        );
+        if content.is_null() {
+            EndDialog(hwnd, 0);
+            return 1;
+        }
+        ShowWindow(content, SW_SHOW);
         for (id, class, label, style) in [
-            (
-                CONTENT,
-                "RICHEDIT50W",
-                "",
-                WS_VSCROLL | (ES_READONLY | ES_MULTILINE) as u32,
-            ),
             (PREVIOUS, "BUTTON", "Previous", 0),
             (NEXT, "BUTTON", "Next", BS_DEFPUSHBUTTON as u32),
             (ZOOM_OUT, "BUTTON", "Zoom out", 0),
@@ -174,10 +174,6 @@ unsafe extern "system" fn window_proc(
                 1,
             );
         }
-        let content = GetDlgItem(hwnd, CONTENT);
-        SendMessageW(content, WM_USER + 67, 0, state.colors[0] as isize);
-        SendMessageW(content, EM_SETMARGINS, 3, (32 << 16) | 32);
-        state.worker.replace(Some(Reader::new(hwnd as usize)));
         SendMessageW(hwnd, DM_SETDEFID, NEXT as usize, 0);
         ShowWindow(hwnd, SW_MAXIMIZE);
         layout(hwnd);
@@ -193,9 +189,6 @@ unsafe extern "system" fn window_proc(
         (WM_SIZE, _) => layout(hwnd),
         (WM_CLOSE, _) | (WM_COMMAND, IDCANCEL) => {
             EndDialog(hwnd, 0);
-        }
-        (WM_DESTROY, _) => {
-            state.worker.replace(None);
         }
         (WM_COMMAND, PREVIOUS | NEXT) => {
             let current = state.current.get();
@@ -217,12 +210,7 @@ unsafe extern "system" fn window_proc(
                 (zoom - 25).max(50)
             };
             state.zoom.set(zoom);
-            SendMessageW(GetDlgItem(hwnd, CONTENT), EM_SETZOOM, zoom, 100);
-        }
-        (reader::READY, _) => {
-            if let Some(formatted) = state.worker.borrow().as_ref().and_then(Reader::take) {
-                paint_rtf(GetDlgItem(hwnd, CONTENT), &formatted);
-            }
+            read_surface::zoom(GetDlgItem(hwnd, CONTENT), zoom);
         }
         _ => return 0,
     }

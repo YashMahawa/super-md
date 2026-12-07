@@ -1,0 +1,628 @@
+use crate::{fonts, formulas::Picture, reader};
+use smd_document::{Block, BlockKind, Run, RunKind, BOLD, ITALIC, STRIKE};
+use std::{ops::Range, sync::Arc};
+use windows::core::{implement, w, IUnknown, Interface, Ref, BOOL};
+use windows::Win32::Graphics::DirectWrite::*;
+
+pub struct Typography {
+    factory: IDWriteFactory,
+    fonts: Option<IDWriteFontCollection>,
+    loader: Option<IDWriteInMemoryFontFileLoader>,
+}
+
+impl Typography {
+    pub unsafe fn new() -> windows::core::Result<Self> {
+        let factory = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_ISOLATED)?;
+        let mut typography = Self {
+            factory,
+            fonts: None,
+            loader: None,
+        };
+        typography.fonts = typography.bundled_fonts().ok();
+        Ok(typography)
+    }
+
+    unsafe fn bundled_fonts(&mut self) -> windows::core::Result<IDWriteFontCollection> {
+        let factory: IDWriteFactory5 = self.factory.cast()?;
+        let builder = factory.CreateFontSetBuilder()?;
+        let loader = factory.CreateInMemoryFontFileLoader()?;
+        factory.RegisterFontFileLoader(&loader)?;
+        self.loader = Some(loader.clone());
+        for bytes in [fonts::MANROPE, fonts::JETBRAINS_MONO] {
+            let file = loader.CreateInMemoryFontFileReference(
+                &self.factory,
+                bytes.as_ptr().cast(),
+                bytes.len() as u32,
+                None::<&IUnknown>,
+            )?;
+            builder.AddFontFile(&file)?;
+        }
+        let set = builder.CreateFontSet()?;
+        IDWriteFactory3::CreateFontCollectionFromFontSet(&factory, &set)?.cast()
+    }
+
+    unsafe fn line(
+        &self,
+        fragments: &[Fragment<'_>],
+        style: Style,
+        width: f32,
+        zoom: f32,
+        nowrap: bool,
+    ) -> windows::core::Result<Line> {
+        let mut text = Vec::new();
+        let mut spans = Vec::new();
+        let mut graphics = Vec::new();
+        let mut selection = Vec::new();
+        for fragment in fragments {
+            let start = text.len() as u32;
+            if let Some(picture) = &fragment.picture {
+                text.push(0xfffc);
+                let [width, height, descent] = picture.dimensions();
+                let metrics = DWRITE_INLINE_OBJECT_METRICS {
+                    width: width * zoom,
+                    height: height * zoom,
+                    baseline: (height - descent) * zoom,
+                    supportsSideways: false.into(),
+                };
+                graphics.push((start, picture.clone(), metrics));
+            } else {
+                text.extend(fragment.text.encode_utf16());
+            }
+            if text.len() as u32 > start {
+                selection.push(SelectionSpan {
+                    shaped: start..text.len() as u32,
+                    projected: fragment.start
+                        ..fragment.start + fragment.text.encode_utf16().count() as u32,
+                });
+            }
+            if let Some(run) = fragment.run {
+                spans.push((
+                    run,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: start,
+                        length: text.len() as u32 - start,
+                    },
+                ));
+            }
+        }
+        let format = self.factory.CreateTextFormat(
+            if style.mono {
+                w!("JetBrains Mono")
+            } else {
+                w!("Manrope")
+            },
+            self.fonts.as_ref(),
+            DWRITE_FONT_WEIGHT(style.weight),
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            style.size * zoom,
+            w!("en-us"),
+        )?;
+        if nowrap {
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        }
+        if let Ok(format) = format.cast::<IDWriteTextFormat3>() {
+            let _ = format.SetLineSpacing(&DWRITE_LINE_SPACING {
+                method: DWRITE_LINE_SPACING_METHOD_PROPORTIONAL,
+                height: style.leading,
+                baseline: 1.0,
+                leadingBefore: 0.5,
+                fontLineGapUsage: DWRITE_FONT_LINE_GAP_USAGE_ENABLED,
+            });
+        }
+        let layout = self
+            .factory
+            .CreateTextLayout(&text, &format, width.max(1.0), 1_000_000.0)?;
+        let full = DWRITE_TEXT_RANGE {
+            startPosition: 0,
+            length: text.len() as u32,
+        };
+        let variable = layout.cast::<IDWriteTextLayout4>().ok();
+        if full.length != 0 {
+            if let Some(variable) = &variable {
+                let _ = variable.SetFontAxisValues(&[weight_axis(style.weight)], full);
+            }
+            if style.tracking != 0.0 {
+                if let Ok(layout) = layout.cast::<IDWriteTextLayout1>() {
+                    let _ = layout.SetCharacterSpacing(
+                        0.0,
+                        style.tracking * style.size * zoom,
+                        0.0,
+                        full,
+                    );
+                }
+            }
+        }
+        for (run, range) in spans {
+            if range.length == 0 {
+                continue;
+            }
+            if run.marks & BOLD != 0 {
+                let weight = style.weight.max(DWRITE_FONT_WEIGHT_BOLD.0);
+                layout.SetFontWeight(DWRITE_FONT_WEIGHT(weight), range)?;
+                if let Some(variable) = &variable {
+                    let _ = variable.SetFontAxisValues(&[weight_axis(weight)], range);
+                }
+            }
+            if run.marks & ITALIC != 0 {
+                layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
+            }
+            if run.marks & STRIKE != 0 {
+                layout.SetStrikethrough(true, range)?;
+            }
+            if matches!(
+                run.kind,
+                RunKind::Code | RunKind::Math | RunKind::DisplayMath
+            ) {
+                layout.SetFontFamilyName(w!("JetBrains Mono"), range)?;
+                if !style.mono {
+                    layout.SetFontSize(style.size * 0.9 * zoom, range)?;
+                }
+            } else if run.kind == RunKind::Text && run.target.is_some() {
+                layout.SetUnderline(true, range)?;
+            }
+        }
+        for (position, _, metrics) in &graphics {
+            let object: IDWriteInlineObject = Inline(*metrics).into();
+            layout.SetInlineObject(
+                &object,
+                DWRITE_TEXT_RANGE {
+                    startPosition: *position,
+                    length: 1,
+                },
+            )?;
+        }
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        layout.GetMetrics(&mut metrics)?;
+        let mut lines = vec![DWRITE_LINE_METRICS::default(); metrics.lineCount as usize];
+        if !graphics.is_empty() {
+            let mut count = 0;
+            layout.GetLineMetrics(Some(&mut lines), &mut count)?;
+        }
+        let graphics = graphics
+            .into_iter()
+            .filter_map(|(position, picture, size)| {
+                let mut x = 0.0;
+                let mut y = 0.0;
+                let mut hit = DWRITE_HIT_TEST_METRICS::default();
+                layout
+                    .HitTestTextPosition(position, false, &mut x, &mut y, &mut hit)
+                    .ok()?;
+                let mut remaining = position;
+                let mut top = 0.0;
+                for line in &lines {
+                    if remaining < line.length {
+                        top += line.baseline - size.baseline;
+                        break;
+                    }
+                    top += line.height;
+                    remaining -= line.length;
+                }
+                Some(Graphic {
+                    x: hit.left,
+                    y: top,
+                    width: size.width,
+                    height: size.height,
+                    picture,
+                })
+            })
+            .collect();
+        Ok(Line {
+            x: 0.0,
+            y: 0.0,
+            width: metrics.width,
+            height: metrics.height,
+            layout,
+            graphics,
+            selection,
+        })
+    }
+
+    pub unsafe fn block(
+        &self,
+        block: &Block,
+        pictures: Option<&reader::Pictures>,
+        width: f32,
+        zoom: f32,
+        first: bool,
+        callout: bool,
+        columns: Option<&[f32]>,
+    ) -> windows::core::Result<Tile> {
+        let style = Style::for_block(block, first);
+        let indent = f32::from(block.list_depth.max(block.quote_depth).min(8)) * 18.0 * zoom
+            + if callout { 15.0 * zoom } else { 0.0 };
+        let table = columns.is_some();
+        let code = block.kind == BlockKind::Code;
+        let padding = if code || table { 12.0 * zoom } else { 0.0 };
+        let width = (width - indent - padding * 2.0).max(1.0);
+        let mut y = (style.top
+            + if block.callout_start.is_some() {
+                13.0
+            } else {
+                0.0
+            })
+            * zoom;
+        let mut lines = Vec::new();
+        let mut scroll_width = 0.0_f32;
+
+        if let Some(columns) = columns {
+            let cells = cells(block, pictures);
+            let mut x = padding;
+            let mut height = 0.0_f32;
+            for (cell, &column) in cells.iter().zip(columns) {
+                let mut line = self.line(cell, style, column - 2.0 * padding, zoom, false)?;
+                line.x = indent + x;
+                line.y = y + 12.0 * zoom;
+                height = height.max(line.height);
+                lines.push(line);
+                x += column;
+            }
+            scroll_width = columns.iter().sum();
+            y += height + 24.0 * zoom;
+        } else if let Some(picture) = pictures.and_then(|pictures| pictures.get(&reader::DIAGRAM)) {
+            lines.push(self.line(
+                &[Fragment::picture(picture, &block.runs)],
+                style,
+                width,
+                zoom,
+                true,
+            )?);
+            lines[0].x = indent + padding;
+            lines[0].y = y;
+            y += lines[0].height;
+            scroll_width = lines[0].width + padding * 2.0;
+        } else {
+            let fragments = fragments(block, pictures);
+            let mut start = 0;
+            for (index, fragment) in fragments.iter().enumerate().filter(|(_, part)| {
+                part.run
+                    .is_some_and(|run| matches!(run.kind, RunKind::DisplayMath | RunKind::Image))
+            }) {
+                if index > start {
+                    let mut line = self.line(&fragments[start..index], style, width, zoom, code)?;
+                    line.x = indent + padding;
+                    line.y = y;
+                    y += line.height;
+                    lines.push(line);
+                }
+                let gap = if fragment
+                    .run
+                    .is_some_and(|run| run.kind == RunKind::DisplayMath)
+                {
+                    17.0 * zoom
+                } else {
+                    6.0 * zoom
+                };
+                let mut line =
+                    self.line(std::slice::from_ref(fragment), style, width, zoom, true)?;
+                line.x = indent + padding + (width - line.width).max(0.0) / 2.0;
+                line.y = y + gap;
+                y += line.height + 2.0 * gap;
+                scroll_width = scroll_width.max(line.width + padding * 2.0);
+                lines.push(line);
+                start = index + 1;
+            }
+            if start < fragments.len() || lines.is_empty() && block.kind != BlockKind::Rule {
+                let mut line = self.line(&fragments[start..], style, width, zoom, code)?;
+                line.x = indent + padding;
+                line.y = y;
+                y += line.height;
+                if code {
+                    scroll_width = scroll_width.max(line.width + padding * 2.0);
+                }
+                lines.push(line);
+            }
+        }
+        let body_bottom = y;
+        y += (style.bottom + if block.callout_end { 12.0 } else { 0.0 }) * zoom;
+        Ok(Tile {
+            lines,
+            height: y.max(4.0),
+            body_bottom,
+            callout,
+            overflow: (scroll_width + indent - width - padding * 2.0 - indent).max(0.0),
+        })
+    }
+
+    pub unsafe fn columns<'a>(
+        &self,
+        rows: impl Iterator<Item = (&'a Block, Option<&'a reader::Pictures>)>,
+        available: f32,
+        zoom: f32,
+    ) -> windows::core::Result<Vec<f32>> {
+        let mut natural = Vec::<f32>::new();
+        let mut minimum = Vec::<f32>::new();
+        for (block, pictures) in rows {
+            let style = Style::for_block(block, false);
+            for (index, cell) in cells(block, pictures).iter().enumerate() {
+                if natural.len() <= index {
+                    natural.push(0.0);
+                    minimum.push(58.0 * zoom);
+                }
+                let line = self.line(cell, style, 1.0, zoom, true)?;
+                natural[index] = natural[index].max(line.width + 24.0 * zoom);
+                let graphic = line
+                    .graphics
+                    .iter()
+                    .map(|graphic| graphic.width)
+                    .fold(0.0, f32::max);
+                minimum[index] = minimum[index].max(graphic + 24.0 * zoom);
+            }
+        }
+        for (natural, minimum) in natural.iter_mut().zip(&minimum) {
+            *natural = (*natural).max(*minimum);
+        }
+        let preferred: f32 = natural.iter().sum();
+        let floor: f32 = minimum.iter().sum();
+        let ratio = if preferred > floor {
+            ((available - floor) / (preferred - floor)).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        Ok(natural
+            .into_iter()
+            .zip(minimum)
+            .map(|(ideal, floor)| floor + ratio * (ideal - floor))
+            .collect())
+    }
+}
+
+impl Drop for Typography {
+    fn drop(&mut self) {
+        if let Some(loader) = &self.loader {
+            self.fonts.take();
+            unsafe {
+                let _ = self.factory.UnregisterFontFileLoader(loader);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Style {
+    size: f32,
+    top: f32,
+    bottom: f32,
+    leading: f32,
+    weight: i32,
+    tracking: f32,
+    mono: bool,
+}
+
+impl Style {
+    fn for_block(block: &Block, first: bool) -> Self {
+        let level = usize::from(block.level.saturating_sub(1).min(5));
+        let (size, top, bottom) = match block.kind {
+            BlockKind::Heading => [
+                (36.0, 9.0, 24.0),
+                (27.0, 47.0, 22.0),
+                (21.0, 37.0, 21.0),
+                (18.0, 24.0, 24.0),
+                (15.0, 25.0, 25.0),
+                (12.0, 28.0, 28.0),
+            ][level],
+            BlockKind::Code => (15.0, 17.0, 20.0),
+            BlockKind::TableRow => (18.0, 0.0, 0.0),
+            _ => (18.0, 0.0, 17.0),
+        };
+        Self {
+            size,
+            top: if first { 0.0 } else { top },
+            bottom,
+            leading: if block.kind == BlockKind::Heading {
+                1.0
+            } else {
+                1.20
+            },
+            weight: match block.kind {
+                BlockKind::Heading if level == 0 => 800,
+                BlockKind::Heading => 700,
+                BlockKind::TableRow if block.table_header => 650,
+                _ => 400,
+            },
+            tracking: if block.kind == BlockKind::Heading && level < 3 {
+                -0.035
+            } else {
+                0.0
+            },
+            mono: block.kind == BlockKind::Code,
+        }
+    }
+}
+
+fn weight_axis(weight: i32) -> DWRITE_FONT_AXIS_VALUE {
+    DWRITE_FONT_AXIS_VALUE {
+        axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT,
+        value: weight as f32,
+    }
+}
+
+pub struct Graphic {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub picture: Arc<Picture>,
+}
+
+pub struct Line {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub layout: IDWriteTextLayout,
+    pub graphics: Vec<Graphic>,
+    selection: Vec<SelectionSpan>,
+}
+
+struct SelectionSpan {
+    shaped: Range<u32>,
+    projected: Range<u32>,
+}
+
+impl Line {
+    pub unsafe fn hit(&self, x: f32, y: f32) -> Option<u32> {
+        let mut hit = DWRITE_HIT_TEST_METRICS::default();
+        let mut trailing = BOOL(0);
+        let mut inside = BOOL(0);
+        self.layout
+            .HitTestPoint(x, y, &mut trailing, &mut inside, &mut hit)
+            .ok()?;
+        let index = hit.textPosition + if trailing.as_bool() { hit.length } else { 0 };
+        self.selection
+            .iter()
+            .find(|span| index <= span.shaped.end)
+            .map(|span| {
+                if span.shaped.len() == span.projected.len() {
+                    span.projected.start + index.saturating_sub(span.shaped.start)
+                } else if index == span.shaped.end {
+                    span.projected.end
+                } else {
+                    span.projected.start
+                }
+            })
+    }
+
+    pub unsafe fn selection_rects(&self, range: Range<u32>) -> Vec<DWRITE_HIT_TEST_METRICS> {
+        let (mut start, mut end) = (u32::MAX, 0);
+        for span in &self.selection {
+            let from = range.start.max(span.projected.start);
+            let to = range.end.min(span.projected.end);
+            if from >= to {
+                continue;
+            }
+            if span.shaped.len() == span.projected.len() {
+                start = start.min(span.shaped.start + from - span.projected.start);
+                end = end.max(span.shaped.start + to - span.projected.start);
+            } else {
+                start = start.min(span.shaped.start);
+                end = end.max(span.shaped.end);
+            }
+        }
+        if start >= end {
+            return Vec::new();
+        }
+        let mut count = 0;
+        let _ = self
+            .layout
+            .HitTestTextRange(start, end - start, 0.0, 0.0, None, &mut count);
+        let mut rects = vec![DWRITE_HIT_TEST_METRICS::default(); count as usize];
+        if self
+            .layout
+            .HitTestTextRange(start, end - start, 0.0, 0.0, Some(&mut rects), &mut count)
+            .is_err()
+        {
+            return Vec::new();
+        }
+        rects
+    }
+}
+
+pub struct Tile {
+    pub lines: Vec<Line>,
+    pub height: f32,
+    pub body_bottom: f32,
+    pub callout: bool,
+    pub overflow: f32,
+}
+
+struct Fragment<'a> {
+    start: u32,
+    text: &'a str,
+    run: Option<&'a Run>,
+    picture: Option<Arc<Picture>>,
+}
+
+impl<'a> Fragment<'a> {
+    fn picture(picture: &Arc<Picture>, runs: &'a [Run]) -> Self {
+        Self {
+            start: 0,
+            text: runs.first().map_or("", |run| &run.text),
+            run: None,
+            picture: Some(picture.clone()),
+        }
+    }
+}
+
+fn fragments<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<Fragment<'a>> {
+    let mut start = 0;
+    block
+        .runs
+        .iter()
+        .enumerate()
+        .map(|(index, run)| {
+            let part = Fragment {
+                start,
+                text: &run.text,
+                run: Some(run),
+                picture: pictures.and_then(|pictures| pictures.get(&index)).cloned(),
+            };
+            start += run.text.encode_utf16().count() as u32;
+            part
+        })
+        .collect()
+}
+
+fn cells<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<Vec<Fragment<'a>>> {
+    let mut cells = vec![Vec::new()];
+    for fragment in fragments(block, pictures) {
+        if fragment.run.is_some_and(|run| run.kind == RunKind::Text) {
+            let mut start = fragment.start;
+            for (index, text) in fragment.text.split('\t').enumerate() {
+                if index != 0 {
+                    cells.push(Vec::new());
+                }
+                cells.last_mut().unwrap().push(Fragment {
+                    start,
+                    text,
+                    run: fragment.run,
+                    picture: None,
+                });
+                start += text.encode_utf16().count() as u32 + 1;
+            }
+        } else {
+            cells.last_mut().unwrap().push(fragment);
+        }
+    }
+    cells
+}
+
+// DirectWrite owns line breaking and baseline placement. Direct2D paints the
+// corresponding image at the hit-tested inline bounds in the reader window.
+#[implement(IDWriteInlineObject)]
+struct Inline(DWRITE_INLINE_OBJECT_METRICS);
+
+impl IDWriteInlineObject_Impl for Inline_Impl {
+    fn Draw(
+        &self,
+        _: *const std::ffi::c_void,
+        _: Ref<IDWriteTextRenderer>,
+        _: f32,
+        _: f32,
+        _: BOOL,
+        _: BOOL,
+        _: Ref<IUnknown>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn GetMetrics(&self) -> windows::core::Result<DWRITE_INLINE_OBJECT_METRICS> {
+        Ok(self.0)
+    }
+
+    fn GetOverhangMetrics(&self) -> windows::core::Result<DWRITE_OVERHANG_METRICS> {
+        Ok(DWRITE_OVERHANG_METRICS::default())
+    }
+
+    fn GetBreakConditions(
+        &self,
+        before: *mut DWRITE_BREAK_CONDITION,
+        after: *mut DWRITE_BREAK_CONDITION,
+    ) -> windows::core::Result<()> {
+        unsafe {
+            *before = DWRITE_BREAK_CONDITION_NEUTRAL;
+            *after = DWRITE_BREAK_CONDITION_NEUTRAL;
+        }
+        Ok(())
+    }
+}
