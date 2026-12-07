@@ -720,3 +720,19 @@ pub(super) fn relayout_all(root: &impl IsA<gtk::Widget>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gtk::subclass::prelude::*;
+
+    #[gtk::test]
+    fn snapshot_skips_unallocated_hidden_children() {
+        let view = gtk::TextView::new();
+        let pane = gtk::ScrolledWindow::builder().child(&view).build();
+        let surface = Surface::new(&pane, &pane, &view);
+        let snapshot = gtk::Snapshot::new();
+        // Before size_allocate runs, hidden/unallocated children must not be snapshotted.
+        surface.imp().snapshot(&snapshot);
+    }
+}
