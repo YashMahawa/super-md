@@ -846,6 +846,14 @@ impl DocumentWindow {
         });
         document.editor.add_controller(diagram_click);
         let weak = Rc::downgrade(&document);
+        document.source.connect_mark_set(move |_, _, mark| {
+            if mark.name().as_deref() == Some("insert") {
+                if let Some(document) = weak.upgrade() {
+                    document.update_active_block();
+                }
+            }
+        });
+        let weak = Rc::downgrade(&document);
         document.source.connect_changed(move |_| {
             if let Some(document) = weak.upgrade() {
                 document
@@ -1040,8 +1048,92 @@ impl DocumentWindow {
         self.text().as_str() != self.saved.borrow().as_str()
     }
 
+    /// A still of the reader's current frame laid over it (see `render`).
+    fn cover_reader(&self) -> Option<gtk::Picture> {
+        let overlay = self.read_pane.parent().and_downcast::<gtk::Overlay>()?;
+        // Typing faster than the page settles keeps the first still (the
+        // page under it may be mid-layout), handed to the newest render.
+        let mut child = overlay.first_child();
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            if widget.has_css_class("reader-still") {
+                let cover = widget.downcast::<gtk::Picture>().ok()?;
+                cover.set_widget_name(&format!("{}", cover.widget_name().parse::<u32>().unwrap_or(0) + 1));
+                return Some(cover);
+            }
+        }
+        let (width, height) = (self.preview.width(), self.preview.height());
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let still = gtk::WidgetPaintable::new(Some(&self.preview)).current_image();
+        let cover = gtk::Picture::builder()
+            .paintable(&still)
+            .can_shrink(false)
+            .content_fit(gtk::ContentFit::Fill)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .can_target(false)
+            .css_classes(["reader-still"])
+            .build();
+        cover.set_size_request(width, height);
+        overlay.add_overlay(&cover);
+        // The page under the still is hidden, not painted over: the still
+        // then sits on the window's own (possibly translucent) paper.
+        self.read_pane.set_opacity(0.0);
+        Some(cover)
+    }
+
+    /// Lift the still once the rebuilt page holds its place (the kept
+    /// block's position is unchanged for a few frames), at most ~0.5 s.
+    fn uncover_when_settled(&self, cover: gtk::Picture) {
+        let view = self.preview.clone();
+        let pane = self.read_pane.clone();
+        let started = std::time::Instant::now();
+        let generation = cover.widget_name();
+        let steady = std::cell::Cell::new(0);
+        let last = std::cell::Cell::new(i32::MIN);
+        view.add_tick_callback(move |view, _| {
+            if cover.widget_name() != generation {
+                // A newer render owns the still now.
+                return glib::ControlFlow::Break;
+            }
+            let y = view.vadjustment().map_or(0, |scroll| scroll.value() as i32);
+            let upper = view.vadjustment().map_or(0, |scroll| scroll.upper() as i32);
+            let key = y.wrapping_mul(31).wrapping_add(upper);
+            steady.set(if last.replace(key) == key { steady.get() + 1 } else { 0 });
+            if steady.get() >= 3 || started.elapsed() > std::time::Duration::from_millis(500) {
+                if let Some(overlay) = cover.parent().and_downcast::<gtk::Overlay>() {
+                    overlay.remove_overlay(&cover);
+                }
+                pane.set_opacity(1.0);
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// Split: the reader range of the block holding the source caret.
+    fn caret_block(&self) -> Option<(i32, i32)> {
+        let caret = self.source.iter_at_mark(&self.source.get_insert()).offset();
+        let anchors = self.anchors();
+        // Anchors are (reader offset, source offset), in document order.
+        let after = anchors.partition_point(|anchor| anchor.1 <= caret);
+        let start = anchors.get(after.checked_sub(1)?)?.0;
+        let end = anchors.get(after).map_or_else(|| self.preview.buffer().end_iter().offset(), |next| next.0);
+        (end > start).then_some((start, end))
+    }
+
+    /// Mark the edited block in Split's reader (cleared in other modes).
+    fn update_active_block(&self) {
+        if let Some(reader) = self.preview.downcast_ref::<decorations::ReaderView>() {
+            reader.set_active_block(if self.mode.get() == Mode::Split { self.caret_block() } else { None });
+        }
+    }
+
     fn change_mode(&self, mode: Mode) {
         self.mode.set(mode);
+        self.update_active_block();
         let displays_read = matches!(mode, Mode::Read | Mode::Split);
         let displays_source = mode != Mode::Read;
         self.body
@@ -1142,6 +1234,17 @@ glib::ControlFlow::Break
     fn render(&self) {
         let started = std::time::Instant::now();
         let released = self.released_anchor.take();
+        let previous_graphics = self.graphics.borrow().clone();
+        // Split keeps the edited block where it was on screen through the
+        // re-render (and while its pictures and formulas load), instead of
+        // the page jumping as it rebuilds.
+        let edited = (self.mode.get() == Mode::Split && self.rendered_revision.get().is_some())
+            .then(|| self.caret_block())
+            .flatten()
+            .map(|(start, _)| {
+                let line = self.preview.iter_location(&self.preview.buffer().iter_at_offset(start));
+                self.preview.visible_rect().y() - line.y()
+            });
         self.graphics.take();
         let text = self.text();
         let blocks = smd_document::rich_presentation(&text);
@@ -1153,6 +1256,10 @@ glib::ControlFlow::Break
             // empty bands around headings; one rhythm for every note.
             preview_buffer(&blocks, size, properties.is_some(), false);
         let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
+        // The page just rebuilt lays out (and typesets) over a few frames;
+        // Split shows the last frame of the old page until the edited
+        // block is back in place, so typing never flashes or jumps.
+        let cover = edited.and_then(|_| self.cover_reader());
         reader.install(&buffer, decorations);
         if let Some(properties) = &properties {
             reader.mount_properties(frontmatter::widget(properties));
@@ -1180,6 +1287,10 @@ glib::ControlFlow::Break
             self.format.clone(),
             size,
         ));
+        if let (Some(previous), Some(graphics)) = (&previous_graphics, self.graphics.borrow().as_ref()) {
+            graphics.carry_formulas(previous);
+        }
+        drop(previous_graphics);
         if self.mode.get() != Mode::Split {
             if let Some(graphics) = self.graphics.borrow().as_ref() {
                 graphics.reveal_with_formulas();
@@ -1188,6 +1299,20 @@ glib::ControlFlow::Break
         self.load_visible_graphics();
         if self.mode.get() == Mode::Split {
             split_sync::align(self);
+        }
+        self.update_active_block();
+        if let (Some(offset), Some((start, _))) = (edited, self.caret_block()) {
+            if let Some(reader) = self.preview.downcast_ref::<decorations::ReaderView>() {
+                // Only when the block was on screen: a far edit lets the
+                // scroll sync place the page.
+                if offset.abs() < self.preview.visible_rect().height().max(1) {
+                    reader.jump_keeping(&buffer.iter_at_offset(start), offset);
+                    reader.extend_jump(std::time::Duration::from_millis(1200));
+                }
+            }
+        }
+        if let Some(cover) = cover {
+            self.uncover_when_settled(cover);
         }
         if let Some(anchor) = released {
             // Back to a page released while hidden: where it was read.

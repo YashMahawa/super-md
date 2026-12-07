@@ -88,6 +88,10 @@ pub struct GraphicsPreview {
     max_height: Cell<f64>,
     /// Diagrams may grow this much past their own size (the presenter).
     picture_scale: Cell<f64>,
+    /// Formulas typeset for this page (in its ink), handed to the next
+    /// render of the same page so an edit in Split never flashes TeX.
+    typeset: RefCell<HashMap<MathSnippet, (crate::formula_texture::FormulaTexture, i32)>>,
+    ink: gdk::RGBA,
 }
 
 impl GraphicsPreview {
@@ -147,6 +151,8 @@ impl GraphicsPreview {
             shown: Cell::new(true),
             max_height: Cell::new(MAX_PICTURE_HEIGHT),
             picture_scale: Cell::new(1.0),
+            typeset: RefCell::new(HashMap::new()),
+            ink: view.color(),
         });
         let weak = Rc::downgrade(&preview);
         crate::formula_texture::on_density_change(move || {
@@ -170,6 +176,44 @@ impl GraphicsPreview {
     /// Let diagrams grow `scale` times past their own size.
     pub(super) fn set_picture_scale(&self, scale: f64) {
         self.picture_scale.set(scale.clamp(1.0, 4.0));
+    }
+
+    /// Take over `previous`'s typeset formulas (a re-render of the same
+    /// page at the same size and ink) and place them now: only formulas
+    /// that changed wait for the engine.
+    pub fn carry_formulas(&self, previous: &GraphicsPreview) {
+        if (previous.font_scale - self.font_scale).abs() > 1e-6 || previous.ink != self.ink {
+            return;
+        }
+        let typeset = previous.typeset.take();
+        if typeset.is_empty() {
+            return;
+        }
+        let Some(view) = self.view.upgrade() else { return };
+        let base = view.color();
+        let pending = self.pending.take();
+        let mut remaining = Vec::with_capacity(pending.len());
+        for item in pending {
+            let found = match &item.content {
+                Graphic::Formula(formula, original) => typeset.get(formula).map(|entry| (formula.display, original, entry)),
+                _ => None,
+            };
+            let Some((display, original, (texture, rise))) = found else {
+                remaining.push(item);
+                continue;
+            };
+            let ink = crate::formula_texture::ink_at(&self.buffer.iter_at_mark(&item.start), base);
+            let tinted = (!display).then(|| texture.tinted(&ink, &base)).flatten();
+            if let Some(position) = self.insert(&item.start, &item.end, tinted.as_ref().unwrap_or(texture), display, *rise, true) {
+                if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
+                    reader.retain_formula_source(position, original.clone());
+                }
+            }
+            self.buffer.delete_mark(&item.start);
+            self.buffer.delete_mark(&item.end);
+        }
+        self.pending.replace(remaining);
+        self.typeset.replace(typeset);
     }
 
     pub fn reveal_with_formulas(&self) {
@@ -364,7 +408,7 @@ impl GraphicsPreview {
                 }
                 preview.failures.set(0);
                 preview.retry_at.set(None);
-                preview.paint(images, &placements);
+                preview.paint(images, &placements, &snippets);
                 for (start, end, _, _, _) in placements {
                     preview.buffer.delete_mark(&start);
                     preview.buffer.delete_mark(&end);
@@ -666,6 +710,7 @@ impl GraphicsPreview {
         &self,
         images: Vec<Option<FormulaImage>>,
         placements: &[(gtk::TextMark, gtk::TextMark, usize, bool, String)],
+        snippets: &[MathSnippet],
     ) {
         let Some(view) = self.view.upgrade() else {
             return;
@@ -680,6 +725,16 @@ impl GraphicsPreview {
             true,
         );
         self.remaining_bytes.set(budget);
+        {
+            let mut typeset = self.typeset.borrow_mut();
+            for (index, entry) in textures.iter().enumerate() {
+                if let (Some(entry), Some(snippet)) = (entry, snippets.get(index)) {
+                    if typeset.len() < TYPESET_KEPT {
+                        typeset.insert(snippet.clone(), entry.clone());
+                    }
+                }
+            }
+        }
         let base = view.color();
         for (start, end, index, display, original) in placements {
             let Some(Some((texture, rise))) = textures.get(*index) else {
@@ -803,6 +858,9 @@ impl GraphicsPreview {
 }
 
 const MATH_SCALE: f64 = 1.19;
+
+/// Typeset formulas a page keeps for its next render.
+const TYPESET_KEPT: usize = 600;
 
 pub(super) fn formula_paintables(
     images: &[Option<FormulaImage>],

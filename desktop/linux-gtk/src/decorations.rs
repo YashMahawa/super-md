@@ -220,6 +220,8 @@ mod imp {
         pub(super) column_width: std::cell::Cell<i32>,
         /// Called with the new reading-column width when it changes.
         pub(super) column_watchers: RefCell<Vec<Box<dyn Fn(i32)>>>,
+        /// Split: the block being edited in the source (start, end marks).
+        pub(super) active_block: RefCell<Option<(gtk::TextMark, gtk::TextMark)>>,
     }
 
     #[glib::object_subclass]
@@ -313,6 +315,7 @@ mod imp {
             if layer != gtk::TextViewLayer::BelowText {
                 return;
             }
+            self.draw_active_block(&snapshot);
             let bands = self.bands.borrow();
             if bands.iter().all(Vec::is_empty) {
                 self.draw_code_pills(&snapshot);
@@ -456,6 +459,43 @@ mod imp {
     }
 
     impl ReaderView {
+        /// Split's active block (Obsidian-like): a soft accent wash behind
+        /// the block the source caret is in, with a slim bar at its left.
+        fn draw_active_block(&self, snapshot: &gtk::Snapshot) {
+            let Some((start, end)) = self.active_block.borrow().clone() else { return };
+            if start.is_deleted() || end.is_deleted() {
+                return;
+            }
+            let view = self.obj();
+            let buffer = view.buffer();
+            if start.buffer().as_ref() != Some(&buffer) {
+                return;
+            }
+            let from = buffer.iter_at_mark(&start);
+            let mut to = buffer.iter_at_mark(&end);
+            if to.offset() > from.offset() {
+                to.backward_char();
+            }
+            let (top, _) = view.line_yrange(&from);
+            let (last, last_height) = view.line_yrange(&to);
+            let viewport = view.visible_rect();
+            let bottom = last + last_height;
+            if bottom < viewport.y() || top > viewport.y() + viewport.height() {
+                return;
+            }
+            let x = (view.left_margin() - 14) as f32;
+            let width = (view.width() - view.left_margin() - view.right_margin() + 28).max(1) as f32;
+            let area = graphene::Rect::new(x, top as f32 - 4.0, width, (bottom - top) as f32 + 8.0);
+            let mut accent = crate::appearance::Skin::role("primary");
+            let mut wash = accent;
+            wash.set_alpha(0.07);
+            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(area, 10.0));
+            snapshot.append_color(&wash, &area);
+            accent.set_alpha(0.75);
+            snapshot.append_color(&accent, &graphene::Rect::new(x, area.y(), 3.0, area.height()));
+            snapshot.pop();
+        }
+
         /// `.markdown-body :not(pre) > code`: a rounded 5 px well with a
         /// 1 px border behind inline code, padded by its no-break spaces.
         fn draw_code_pills(&self, snapshot: &gtk::Snapshot) {
@@ -668,6 +708,8 @@ impl ReaderView {
         self.imp().steps.borrow_mut().clear();
         self.imp().display_math.borrow_mut().clear();
         self.imp().copied_math.borrow_mut().clear();
+        // Drop the edited block's marks while their buffer is still alive.
+        self.set_active_block(None);
         self.set_buffer(Some(buffer));
         self.cancel_jump();
     }
@@ -1088,6 +1130,29 @@ impl ReaderView {
         }
     }
 
+    /// Mark `start..end` (reader offsets) as the block being edited in
+    /// Split's source, or clear the mark.
+    pub(super) fn set_active_block(&self, range: Option<(i32, i32)>) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let current = self.imp().active_block.borrow().as_ref().filter(|(start, end)| !start.is_deleted() && !end.is_deleted() && start.buffer().as_ref() == Some(&buffer)).map(|(start, end)| (buffer.iter_at_mark(start).offset(), buffer.iter_at_mark(end).offset()));
+        if current == range {
+            return;
+        }
+        if let Some((start, end)) = self.imp().active_block.take() {
+            if let Some(owner) = start.buffer() {
+                owner.delete_mark(&start);
+                owner.delete_mark(&end);
+            }
+        }
+        if let Some((start, end)) = range {
+            let start = buffer.create_mark(None, &buffer.iter_at_offset(start), true);
+            let end = buffer.create_mark(None, &buffer.iter_at_offset(end), false);
+            self.imp().active_block.replace(Some((start, end)));
+        }
+        self.queue_draw();
+    }
+
     /// The reading column's width, once known (0 before).
     pub(super) fn column_width(&self) -> i32 {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
@@ -1412,5 +1477,35 @@ mod wide_block_tests {
         }
         assert_eq!(*heard.borrow(), vec![900, 640, 1200]);
         assert_eq!(view.column_width(), 1200);
+    }
+
+    /// Split marks the block being edited in the source; the mark follows
+    /// the page's text, moves with the caret and clears outside Split.
+    #[gtk::test]
+    fn the_active_block_follows_the_caret_and_clears() {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let view = ReaderView::new().downcast::<ReaderView>().unwrap();
+        view.buffer().set_text("First block\nSecond block\nThird");
+        let range = |view: &ReaderView| {
+            view.imp().active_block.borrow().as_ref().map(|(start, end)| {
+                let buffer = view.buffer();
+                (buffer.iter_at_mark(start).offset(), buffer.iter_at_mark(end).offset())
+            })
+        };
+        view.set_active_block(Some((12, 25)));
+        assert_eq!(range(&view), Some((12, 25)));
+        // Text typed before the block carries it along.
+        view.buffer().insert(&mut view.buffer().start_iter(), "ab");
+        assert_eq!(range(&view), Some((14, 27)));
+        view.set_active_block(Some((0, 13)));
+        assert_eq!(range(&view), Some((0, 13)));
+        view.set_active_block(None);
+        assert_eq!(range(&view), None);
+        // A rebuilt page (new buffer) drops the old block's marks.
+        view.set_active_block(Some((0, 5)));
+        view.install(&gtk::TextBuffer::new(None), Vec::new());
+        assert_eq!(range(&view), None);
+        view.set_active_block(Some((0, 0)));
+        assert_eq!(range(&view), Some((0, 0)));
     }
 }
