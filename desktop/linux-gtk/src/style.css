@@ -39,9 +39,11 @@
 
 .supermd-window {
   font-size: 16px;
-  /* Just below opaque: GTK then declares no opaque region, so compositors
-     such as Hyprland blur the wallpaper behind the window like the Qt build. */
-  background: alpha(@smd_background, 0.99);
+  /* Opaque, so the desktop never shows through the page. A theme whose
+     background colour carries alpha (#rrggbbaa) makes the window
+     translucent: GTK then declares no opaque region and compositors such
+     as Hyprland blur the wallpaper behind it, like the Qt build. */
+  background: @smd_background;
   /* GTK 4.24 speaks ext-background-effect and otherwise sends an empty
      blur region, which tells Hyprland not to blur at all. Asking for a
      backdrop blur makes GTK send the window's area instead. */
@@ -290,16 +292,18 @@ textview.reader-selection > text > selection, .reader-selection text selection {
 .viewer-float-row { margin: 16px 16px 0; opacity: 1; transition: opacity 220ms ease-out; }
 .viewer-float-row.idle { opacity: 0; }
 .viewer-float {
-  border: 1px solid alpha(@smd_text, .12);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, .22);
+  border: 1px solid alpha(@smd_text, .14);
+  /* A crisp edge, not a soft halo: wide shadows read as blobs in the
+     corners of a light page. */
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
   color: @smd_text;
   opacity: 1;
   transition: opacity 220ms ease-out;
 }
 .viewer-float.idle { opacity: 0; }
-.viewer-title-pill { border-radius: 22px; padding: 0 18px; min-height: 44px; }
-.viewer-title { font-size: 15px; font-weight: 650; }
-.viewer-round { border-radius: 24px; }
+.viewer-title-pill { border-radius: 18px; padding: 0 14px; min-height: 36px; }
+.viewer-title { font-size: 14px; font-weight: 600; }
+.viewer-round { border-radius: 20px; }
 .viewer-controls-pill { border-radius: 26px; padding: 4px 6px; margin-bottom: 18px; }
 .viewer-controls { min-height: 44px; }
 .viewer-zoom { font-feature-settings: "tnum"; min-width: 56px; font-size: 14px; font-weight: 600; }

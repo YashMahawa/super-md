@@ -191,7 +191,7 @@ pub(super) fn sidebar(
             Some((_, letters)) => label.set_markup(&crate::quick_switcher::marked(&name, &letters)),
             None => label.set_text(&name),
         }
-        crate::glass::tip(&row, &name);
+        crate::glass::tip_when_truncated(&row, &label, &name);
     });
     factory.connect_unbind(|_, object| {
         let item = object.downcast_ref::<gtk::ListItem>().unwrap();
