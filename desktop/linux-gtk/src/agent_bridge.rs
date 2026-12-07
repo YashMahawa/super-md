@@ -374,6 +374,27 @@ fn dispatch(payload: &Value) -> Result<Value, String> {
                 "applied": applied,
             }))
         }
+        "render_tab" => {
+            let width = payload["width"].as_u64().unwrap_or(1600).clamp(64, 1600) as u32;
+            let jpeg = match payload["imageFormat"].as_str().unwrap_or("png") {
+                "png" => false,
+                "jpeg" => true,
+                _ => return Err("imageFormat must be png or jpeg".into()),
+            };
+            if !tab.active {
+                return Err("The note is not on screen; activate its tab and try again".into());
+            }
+            let image = crate::view_capture::capture(document.body.upcast_ref(), width, jpeg)?;
+            use base64::Engine;
+            Ok(merge(json!({
+                "title": tab.title,
+                "mode": document.mode_name(),
+                "mime_type": image.mime_type,
+                "data": base64::engine::general_purpose::STANDARD.encode(&image.data),
+                "width": image.width,
+                "height": image.height,
+            })))
+        }
         "activate_document" | "open_document" => {
             crate::tabs::agent_activate(&tab);
             Ok(merge(json!({ "active": true })))

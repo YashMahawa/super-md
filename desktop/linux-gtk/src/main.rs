@@ -5,6 +5,7 @@ mod agent_clients;
 mod agent_setup;
 mod cloud_mcp;
 mod updater;
+mod view_capture;
 mod animation;
 mod app_pages;
 mod appearance;
