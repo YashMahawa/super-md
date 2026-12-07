@@ -19,6 +19,14 @@ Set `quality:"high"` only when a larger lossless PNG is needed; ordinary cloud
 and capture use the same source revision, and a moved reading position is
 reported with the capture.
 
+The reading context says where the person is: `reading.headingPath` lists the
+headings above the top of the view (outermost first), `visibleSource` gives the
+visible source range (`start`/`end` in code points, `firstLine`/`lastLine`),
+and `selection` (present only when text is selected) carries the exact
+selected `text` plus its source range. In Live and Source that range is exact
+(`exact:true`); in Read it spans the rendered blocks holding the selection.
+Answer "this", "here" or "the highlighted part" from `selection` first.
+
 Do not list every diagram or fetch every SVG to explain the current screen.
 Start explaining from this combined result, then fetch only a relevant diagram
 reference when its original source or more detail is needed. Reuse inventories

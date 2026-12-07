@@ -295,7 +295,9 @@ code points. Its `next_offset` continues after the returned source range, even
 when that range ends at the viewport boundary; a null cursor means actual EOF.
 For a current-view question, use that visible range rather than paging through
 the remaining note. `selection.text` preserves the exact selection, including
-partial words. `diagram_action(list/source/image)` identifies diagrams and
+partial words; `selection.start`/`end` give its source range (exact in Live and
+Source, the enclosing blocks in Read), and `reading.headingPath` and
+`visibleSource.firstLine`/`lastLine` locate the view. `diagram_action(list/source/image)` identifies diagrams and
 Markdown images, fetches bounded source chunks, or returns a compact JPEG
 preview (`quality:"high"` for PNG). Asset references stay compact; image bytes
 are not included as base64 text in ordinary reads. `render_tab` returns the

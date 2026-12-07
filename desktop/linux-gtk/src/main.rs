@@ -1049,6 +1049,103 @@ impl DocumentWindow {
         self.text().as_str() != self.saved.borrow().as_str()
     }
 
+    /// What the reader is looking at, for agents (`get_context`): the
+    /// visible source range with its line numbers and heading path, and
+    /// the selection, in source code points.
+    pub(crate) fn reading_context(&self, limit: usize) -> serde_json::Value {
+        let text = self.text().to_string();
+        let reading = matches!(self.mode.get(), Mode::Read | Mode::Split);
+        let view = if reading { &self.preview } else { &self.editor };
+        let direct = !reading && view.buffer() == self.source;
+        let anchors = if reading { self.anchors() } else { Vec::new() };
+        let length = text.chars().count() as i32;
+        // A view offset to the source: exact in the editor, the start of
+        // its rendered block in the reader.
+        let block_start = |offset: i32| -> i32 {
+            if direct {
+                return offset.min(length);
+            }
+            let after = anchors.partition_point(|anchor| anchor.0 <= offset);
+            after.checked_sub(1).map_or(0, |index| anchors[index].1)
+        };
+        let block_end = |offset: i32| -> i32 {
+            if direct {
+                return offset.min(length);
+            }
+            let after = anchors.partition_point(|anchor| anchor.0 <= offset);
+            anchors.get(after).map_or(length, |anchor| anchor.1)
+        };
+        let (mut start, mut end) = (0, length);
+        if view.is_mapped() && (direct || !anchors.is_empty()) {
+            let rect = view.visible_rect();
+            let (top, _) = view.line_at_y(rect.y().max(0));
+            let (mut bottom, _) = view.line_at_y(rect.y() + rect.height());
+            if !bottom.ends_line() {
+                bottom.forward_to_line_end();
+            }
+            start = block_start(top.offset());
+            end = block_end(bottom.offset()).max(start);
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let line_of = |offset: i32| 1 + chars[..offset.clamp(0, length) as usize].iter().filter(|c| **c == '\n').count();
+        let shown = ((end - start) as usize).min(limit);
+        let visible: String = chars[start as usize..start as usize + shown].iter().collect();
+        let returned_end = start + shown as i32;
+        // The headings above the top of the view, outermost first.
+        let mut path: Vec<(usize, String)> = Vec::new();
+        let mut fence: Option<String> = None;
+        for line in chars[..start as usize].iter().collect::<String>().lines() {
+            let trimmed = line.trim_start();
+            if let Some(open) = &fence {
+                if trimmed.starts_with(open.as_str()) {
+                    fence = None;
+                }
+                continue;
+            }
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                fence = Some(trimmed.chars().take_while(|c| *c == '`' || *c == '~').collect());
+                continue;
+            }
+            let level = trimmed.chars().take_while(|c| *c == '#').count();
+            if (1..=6).contains(&level) && trimmed[level..].starts_with(' ') {
+                path.retain(|(depth, _)| *depth < level);
+                path.push((level, trimmed[level..].trim().trim_end_matches('#').trim().to_owned()));
+            }
+        }
+        let heading_path: Vec<String> = path.into_iter().map(|(_, title)| title).collect();
+        let mut value = serde_json::json!({
+            "reading": {
+                "offset": start,
+                "heading": heading_path.last().cloned().unwrap_or_default(),
+                "headingPath": heading_path,
+                "visibleText": visible.trim().chars().take(2000).collect::<String>(),
+            },
+            "visibleSource": {
+                "start": start,
+                "end": returned_end,
+                "text": visible,
+                "firstLine": line_of(start),
+                "lastLine": line_of((end - 1).max(start)),
+                "returned_chars": shown,
+            },
+        });
+        let buffer = view.buffer();
+        if let Some((from, to)) = buffer.selection_bounds() {
+            let selected = buffer.text(&from, &to, false).to_string();
+            let (first, last) = (block_start(from.offset()), block_end(to.offset()));
+            value["selection"] = serde_json::json!({
+                "text": selected.chars().take(20_000).collect::<String>(),
+                "start": first,
+                "end": last.max(first),
+                // In the reader the range is the blocks holding it.
+                "exact": direct,
+                "firstLine": line_of(first),
+                "lastLine": line_of((last - 1).max(first)),
+            });
+        }
+        value
+    }
+
     /// A still of the reader's current frame laid over it (see `render`).
     fn cover_reader(&self) -> Option<gtk::Picture> {
         let overlay = self.read_pane.parent().and_downcast::<gtk::Overlay>()?;
