@@ -14,7 +14,28 @@ thread_local! {
 }
 
 fn path() -> PathBuf {
+    // Tests never read or write the person's own list.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("supermd-test-recent-{}.json", std::process::id()));
+    }
     glib::user_config_dir().join("super-md/native-gtk-recent.json")
+}
+
+/// A scratch file that is not a note someone opened: an editor's or a
+/// tool's temporary copy (`*.tmp`, `.goutputstream-*`, `name.md.~1~`), or
+/// anything in a temporary or cache folder.
+fn is_scratch(uri: &str) -> bool {
+    let Some(path) = gio::File::for_uri(uri).path() else { return false };
+    let name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let scratch_name = name.ends_with(".tmp")
+        || name.contains(".tmp.")
+        || name.contains(".tmp-")
+        || name.starts_with(".goutputstream")
+        || name.ends_with('~')
+        || name.ends_with(".swp")
+        || name.ends_with(".part");
+    let folders = [std::env::temp_dir(), PathBuf::from("/tmp"), PathBuf::from("/var/tmp"), glib::user_cache_dir()];
+    scratch_name || folders.iter().any(|folder| !folder.as_os_str().is_empty() && path.starts_with(folder))
 }
 
 fn model() -> gio::ListStore {
@@ -27,7 +48,14 @@ fn model() -> gio::ListStore {
                     serde_json::from_reader::<_, Vec<Entry>>(file.take(64 * 1024)).ok()
                 })
                 .unwrap_or_default();
-            for entry in entries.into_iter().take(LIMIT) {
+            // Scratch files remembered by older builds are dropped for good.
+            let kept: Vec<Entry> = entries.iter().filter(|(uri, _)| !is_scratch(uri)).cloned().collect();
+            if kept.len() != entries.len() {
+                if let Err(error) = persist(&kept) {
+                    eprintln!("Could not save recent notes: {error}");
+                }
+            }
+            for entry in kept.into_iter().take(LIMIT) {
                 model.append(&glib::BoxedAnyObject::new(entry));
             }
             model
@@ -125,7 +153,7 @@ pub(super) fn files() -> Vec<gio::File> {
 }
 
 pub(super) fn remember(file: &gio::File) {
-    if file.is_native() {
+    if file.is_native() && !is_scratch(&file.uri()) {
         replace(&file.uri(), false);
     }
 }
@@ -311,6 +339,19 @@ fn entry(item: &gtk::ListItem) -> Option<glib::BoxedAnyObject> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scratch_files_are_not_recent_notes() {
+        let home = glib::home_dir();
+        let uri = |path: PathBuf| gio::File::for_path(path).uri().to_string();
+        assert!(is_scratch(&uri(home.join("Notes/Signals.md.tmp"))));
+        assert!(is_scratch(&uri(home.join("Notes/.goutputstream-ABC123"))));
+        assert!(is_scratch(&uri(std::env::temp_dir().join("note.md"))));
+        assert!(is_scratch(&uri(PathBuf::from("/tmp/x/IML.smd"))));
+        assert!(!is_scratch(&uri(home.join("Notes/Signals.md"))));
+        assert!(!is_scratch(&uri(home.join("Notes/tmp notes.md"))));
+        assert!(path().starts_with(std::env::temp_dir()), "tests must not use the real list");
+    }
 
     fn notes(list: &[(&str, bool)]) -> Vec<Entry> {
         list.iter().map(|(uri, pinned)| (uri.to_string(), *pinned)).collect()
