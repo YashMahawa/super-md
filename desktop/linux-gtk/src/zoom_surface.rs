@@ -785,7 +785,6 @@ pub(super) fn relayout_all(root: &impl IsA<gtk::Widget>) {
 mod reflow_tests {
     use super::Surface;
     use gtk::subclass::prelude::ObjectSubclassIsExt;
-    use gtk::prelude::*;
 
     /// Below 100% a settled zoom lays the page out at the wider width (so
     /// wide blocks re-fit); at 100% and above it is magnified as laid out.
