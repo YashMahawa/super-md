@@ -150,14 +150,18 @@ mod imp {
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let surface = self.obj();
-            if let Some(child) = self.child.borrow().as_ref() {
+            if let Some(child) = self.child.borrow().as_ref().filter(|child| child.should_layout()) {
                 surface.snapshot_child(child, snapshot);
             }
             for bar in [self.vbar.borrow().clone(), self.hbar.borrow().clone()].into_iter().flatten() {
-                surface.snapshot_child(&bar, snapshot);
+                if bar.should_layout() {
+                    surface.snapshot_child(&bar, snapshot);
+                }
             }
             if let Some((pill, _, _)) = self.pill.borrow().as_ref() {
-                surface.snapshot_child(pill, snapshot);
+                if pill.should_layout() {
+                    surface.snapshot_child(pill, snapshot);
+                }
             }
         }
     }

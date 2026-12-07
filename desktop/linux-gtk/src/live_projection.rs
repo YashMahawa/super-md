@@ -396,6 +396,7 @@ impl Projection {
     }
 
     pub(super) fn to_view(&self, source: i32) -> i32 {
+        let max_view = self.buffer.char_count();
         let mut shift = 0;
         for entry in self.placements.borrow().iter() {
             let start = self.source.iter_at_mark(&entry.start).offset();
@@ -405,14 +406,15 @@ impl Projection {
             let position = self.buffer.iter_at_mark(&entry.view).offset();
             let end = self.source.iter_at_mark(&entry.end).offset();
             if source < end {
-                return position;
+                return position.clamp(0, max_view);
             }
             shift = end - position - 1;
         }
-        source - shift
+        (source - shift).clamp(0, max_view)
     }
 
     pub(super) fn to_source(&self, position: i32) -> i32 {
+        let max_source = self.source.char_count();
         let mut shift = 0;
         for entry in self.placements.borrow().iter() {
             let start = self.buffer.iter_at_mark(&entry.view).offset();
@@ -421,7 +423,7 @@ impl Projection {
             }
             shift = self.source.iter_at_mark(&entry.end).offset() - start - 1;
         }
-        position + shift
+        (position + shift).clamp(0, max_source)
     }
 
     fn sync_selection(&self) {
@@ -509,7 +511,12 @@ impl Projection {
         let Some(view) = self
             .view
             .upgrade()
-            .filter(|view| view.is_mapped() && self.active.get())
+            .filter(|view| {
+                view.is_mapped()
+                    && view.width() > 0
+                    && view.height() > 0
+                    && self.active.get()
+            })
         else {
             return;
         };
@@ -588,10 +595,12 @@ impl Projection {
         let mut known = HashSet::new();
         let mut order: Vec<_> = desired.into_values().collect();
         order.sort_unstable_by_key(|(range, _)| range.start);
-        let nearby_keys: HashSet<_> = nearby_elements.map(|(_, element)| element).collect();
-        self.cached
-            .borrow_mut()
-            .retain(|key, _| nearby_keys.contains(key));
+        if self.bytes(true) > MEDIA_BUDGET || self.bytes(false) > BUDGET {
+            let nearby_keys: HashSet<_> = nearby_elements.map(|(_, element)| element).collect();
+            self.cached
+                .borrow_mut()
+                .retain(|key, _| nearby_keys.contains(key));
+        }
         for (range, element) in order {
             if occupied.contains(&range.start) {
                 continue;
@@ -1252,6 +1261,10 @@ mod tests {
         assert_eq!(text(&source), original);
         projected.history(true);
         assert_eq!(text(&source), "π λ$x^2$🧪 and $y$\n");
+        assert_eq!(projected.to_view(-5), 0);
+        assert_eq!(projected.to_view(999_999), buffer.char_count());
+        assert_eq!(projected.to_source(-5), 0);
+        assert_eq!(projected.to_source(999_999), source.char_count());
         projected.toggle(false, 18.0);
         assert_eq!(view.buffer(), source);
     }

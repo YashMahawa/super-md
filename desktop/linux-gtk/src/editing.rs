@@ -117,12 +117,7 @@ pub(super) fn attach(document: &Rc<DocumentWindow>) -> Rc<Editing> {
             return false;
         }
         let view = &document.editor;
-        if let Some(iter) = crate::links::iter_at(view, x, y)
-            .or_else(|| {
-                let (bx, by) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
-                view.iter_at_location(bx, by)
-            })
-        {
+        if let Some(iter) = crate::links::iter_at(view, x, y) {
             view.buffer().place_cursor(&iter);
         }
         insert_files(&document, files.files());
