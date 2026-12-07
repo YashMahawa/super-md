@@ -754,6 +754,7 @@ name = "supermd-windows"
 version = "0.6.34"
 dependencies = [
  "anyhow",
+ "flate2",
  "image",
  "percent-encoding",
  "resvg",
