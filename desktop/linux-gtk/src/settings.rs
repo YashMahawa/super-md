@@ -142,6 +142,7 @@ pub(super) fn present(
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .hexpand(true)
+        .css_classes(["settings-scroll"])
         .build();
     for (key, label, widget) in all {
         stack.add_named(&widget, Some(key));

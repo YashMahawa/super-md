@@ -666,6 +666,11 @@ pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrom
             }
     };
     let card_tone = hex(raised(paper, ink));
+    // On a light page the figure keeps its own palette: only its plain
+    // light background clears to the page, and only neutral (black, grey,
+    // white) text is re-inked for contrast. Fills, coloured labels and
+    // strokes are the author's and stay as drawn, at full opacity.
+    let light_page = !monochrome && luminance(paper) > 0.45;
     // What each painted fill finally became, for the labels drawn on it.
     let mut painted: HashMap<usize, Rgb> = HashMap::new();
     let mut report = Vec::new();
@@ -684,6 +689,35 @@ pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrom
         let background = local
             .and_then(|p| painted.get(&p.index).map(|&c| mix(paper, c, p.alpha)))
             .unwrap_or(paper);
+        if light_page {
+            if let Some(c) = rgb(&paint.fill) {
+                let fill = if paint.label {
+                    let fill = if neutral(c) { readable(&paint.fill, background, 7.0) } else { paint.fill.clone() };
+                    report.push(Check::new("text", &fill, background, if neutral(c) { 4.5 } else { 1.0 }));
+                    fill
+                } else if (paint.paper || covers_view(paint, context.view_area)) && neutral(c) && lowest(c) >= 235.0 {
+                    "none".to_owned()
+                } else {
+                    paint.fill.clone()
+                };
+                if !paint.label {
+                    if let Some(color) = rgb(&fill) {
+                        painted.insert(paint.index, color);
+                    }
+                }
+                set.push(("fill", fill));
+            }
+            if let Some(edge) = rgb(&paint.stroke) {
+                // Only a pale frame around the whole figure goes: the reader
+                // frames the picture itself.
+                let frame = paint.paper && covers_view(paint, context.view_area) && lowest(edge) >= 180.0;
+                set.push(("stroke", if frame { "none".to_owned() } else { paint.stroke.clone() }));
+            }
+            if !set.is_empty() {
+                edits.entry(paint.node).or_default().extend(set);
+            }
+            continue;
+        }
         if let Some(c) = rgb(&paint.fill) {
             let intended = if paint.label {
                 if monochrome || neutral(c) { hex(ink) } else { paint.fill.clone() }
@@ -785,6 +819,9 @@ pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrom
                     (None, false) => continue,
                 };
                 if let Some(c) = rgb(&value) {
+                    if light_page {
+                        continue;
+                    }
                     let intended = if monochrome || neutral(c) { hex(ink) } else { value };
                     edits.entry(node.id()).or_default().push((key, readable(&intended, paper, 3.0)));
                 }
@@ -903,14 +940,17 @@ mod tests {
                     // Labels on the page or a pale tint must read against
                     // the page itself (no inverted, near-paper text).
                     let backdrop = rgb(&check.background).unwrap();
-                    if check.what == "text" && contrast(backdrop, page) < 1.5 {
+                    if check.what == "text" && contrast(backdrop, page) < 1.5 && luminance(page) < 0.45 {
                         let color = rgb(&check.color).unwrap();
                         assert!(contrast(color, page) >= 4.5, "{name} on {paper:?}: {check:?}");
                     }
                 }
-                // No cream or white slab survives on a tinted page.
-                for slab in ["#fbfaf6", "#ffffff"] {
-                    assert!(!out.contains(&format!("fill:{slab} !important")) || paper == [0xfd, 0xf7, 0xee], "{name} on {paper:?} kept {slab}");
+                // No cream or white slab survives on a dark page (a light
+                // page keeps the figure's own fills; see below).
+                if luminance(page) < 0.45 {
+                    for slab in ["#fbfaf6", "#ffffff"] {
+                        assert!(!out.contains(&format!("fill:{slab} !important")), "{name} on {paper:?} kept {slab}");
+                    }
                 }
             }
         }
@@ -918,6 +958,28 @@ mod tests {
         // ink in a light theme instead of being lifted to white.
         let (_, report) = adapt_report(figures[0].1, [0xd4, 0xe0, 0xfb], [0x3f, 0x5f, 0x90], false).unwrap();
         assert!(report.iter().filter(|c| c.what == "text").all(|c| luminance(rgb(&c.color).unwrap()) < 0.3), "{report:?}");
+    }
+
+    /// The IML bias/variance bullseye on a light peach page: its panel
+    /// background clears to the page, but the white rings, the peach
+    /// targets, the coloured titles and the ring strokes stay as drawn.
+    #[test]
+    fn a_light_page_keeps_the_figures_own_palette() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><g id="patch_1"><path d="M 0 300 L 400 300 L 400 0 L 0 0 z" style="fill: #fbfaf6"/></g><circle cx="200" cy="160" r="110" style="fill: #ffffff; stroke: #7a8594; stroke-width: 1.5"/><circle cx="200" cy="160" r="70" style="fill: #e6e9ed; stroke: #7a8594; stroke-width: 1.5"/><circle cx="200" cy="160" r="30" style="fill: #f6dada; stroke: #7a8594; stroke-width: 1.5"/><circle cx="230" cy="150" r="4" style="fill: #2f6db5"/><text x="200" y="30" style="font-size: 15px; fill: #c93c3c">High bias, high variance</text><text x="200" y="290" style="font-size: 12px; fill: #7a8594">bullseye = true f(x)</text></svg>"##;
+        for (paper, ink) in [([0xfb, 0xdb, 0xb5], [0x6b, 0x47, 0x1a]), ([0xfd, 0xf7, 0xee], [0x65, 0x44, 0x83])] {
+            let out = adapt(svg, paper, ink, false).unwrap();
+            let fills = |text: &str| text.matches("fill:").count();
+            // The figure background (patch_1, #fbfaf6) clears.
+            let background = out.split("id=\"patch_1\"").nth(1).unwrap().split("</g>").next().unwrap();
+            assert!(background.contains("fill:none"), "{background}");
+            // Every other source colour survives unchanged.
+            for color in ["#ffffff", "#e6e9ed", "#f6dada", "#2f6db5", "#c93c3c"] {
+                assert!(out.to_lowercase().contains(&format!("fill:{color}")), "{color} lost on {paper:?}");
+            }
+            assert!(fills(&out) >= 7);
+            assert!(out.contains("stroke:#7a8594"), "ring strokes changed on {paper:?}");
+            assert!(!out.contains("opacity:0."), "faded on {paper:?}");
+        }
     }
 
     #[test]

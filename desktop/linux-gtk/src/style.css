@@ -1172,6 +1172,8 @@ popover.name-prompt button:not(.flat) { background: @smd_accent; color: @smd_on_
 .settings-column { padding: 28px 36px 40px 32px; }
 .settings-column > stack > * > :first-child.settings-heading { margin-top: 0; }
 .supermd-window button.settings-close { margin: 16px 16px 0 0; }
+/* The scrollbar starts below the overlaid close button, never under it. */
+.settings-scroll > scrollbar.vertical { margin-top: 68px; }
 
 /* Study fullscreen bar (Qt StudyControls): 56 px, surface-low with a hairline. */
 .study-bar { min-height: 56px; padding: 0 12px; background: @smd_surface; border-bottom: 1px solid alpha(@smd_line, .55); }
