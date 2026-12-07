@@ -186,6 +186,10 @@ unsafe extern "system" fn window_proc(
     };
     let action = (wparam & 0xffff) as i32;
     match (msg, action) {
+        (WM_ACTIVATE | WM_SETTINGCHANGE, _) => {
+            windows_sys::Win32::Graphics::Gdi::InvalidateRect(GetDlgItem(hwnd, CONTENT), null(), 0);
+            return 0;
+        }
         (WM_SIZE, _) => layout(hwnd),
         (WM_CLOSE, _) | (WM_COMMAND, IDCANCEL) => {
             EndDialog(hwnd, 0);

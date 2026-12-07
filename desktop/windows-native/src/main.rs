@@ -2,6 +2,8 @@
 
 #[cfg(windows)]
 mod agent;
+#[cfg(any(windows, test))]
+mod animation;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(any(windows, test))]

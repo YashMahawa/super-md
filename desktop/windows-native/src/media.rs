@@ -63,8 +63,13 @@ pub fn render(
                 } else {
                     raster_picture(&bytes)
                 };
-                if let Some(picture) = picture.filter(|picture| picture.png.len() <= remaining) {
+                if let Some(mut picture) = picture.filter(|picture| picture.png.len() <= remaining)
+                {
                     remaining -= picture.png.len();
+                    if mime == "image/gif" && bytes.len() <= remaining {
+                        remaining -= bytes.len();
+                        picture.gif = Some(bytes.into());
+                    }
                     rendered.images.insert(target.to_owned(), picture);
                 }
             }
@@ -207,5 +212,6 @@ fn picture(png: Vec<u8>, dip_width: f32, dip_height: f32) -> Option<Picture> {
     Some(Picture {
         png,
         size: [dip_width * scale, dip_height * scale, 0.0],
+        gif: None,
     })
 }

@@ -2272,6 +2272,10 @@ unsafe extern "system" fn window_proc(
             window.layout(hwnd);
         }
         WM_SIZE => window.layout(hwnd),
+        WM_ACTIVATE => {
+            InvalidateRect(window.reader.get(), null(), 0);
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        }
         WM_SYSCOLORCHANGE | WM_SETTINGCHANGE => {
             window.apply_theme(hwnd);
             if matches!(window.mode.get(), Mode::Read | Mode::Split) {

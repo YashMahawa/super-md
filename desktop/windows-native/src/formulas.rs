@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 pub struct Picture {
     pub png: Vec<u8>,
     pub size: [f32; 3],
+    #[cfg(windows)]
+    pub gif: Option<Arc<[u8]>>,
 }
 
 impl Picture {
@@ -154,9 +156,7 @@ fn rasterize(image: FormulaImage, color: u32) -> Option<Picture> {
         }
     }
     // Match GTK's optical sizing and baseline lift for the shared engine.
-    let fit = 1.19_f32
-        .min(8_000.0 / image.width as f32)
-        .min(520.0 / image.height as f32);
+    let fit = 1.19_f32;
     let baseline = image.baseline.unwrap_or(image.height);
     Some(Picture {
         png: bitmap.encode_png().ok()?,
@@ -165,6 +165,8 @@ fn rasterize(image: FormulaImage, color: u32) -> Option<Picture> {
             (image.height as f32 * fit).max(1.0),
             ((image.height - baseline) as f32 * fit - 0.75 * fit).max(0.0),
         ],
+        #[cfg(windows)]
+        gif: None,
     })
 }
 

@@ -342,7 +342,9 @@ impl Typography {
                     minimum.push(58.0_f32.max(picture + 24.0) * zoom);
                 }
                 let line = self.line(cell, style, 1.0, zoom, true)?;
-                natural[index] = natural[index].max(line.width + 24.0 * zoom);
+                // Leave room for DirectWrite's cluster rounding at the edge
+                // of an exactly fitted cell.
+                natural[index] = natural[index].max(line.width.ceil() + 25.0 * zoom);
                 let graphic = line
                     .graphics
                     .iter()

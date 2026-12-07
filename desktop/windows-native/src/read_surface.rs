@@ -1,14 +1,16 @@
 use crate::{
+    animation::Playback,
     formulas::Picture,
     read_layout::{Tile, Typography},
     reader::{self, Preview, Worker},
 };
 use smd_document::{Block, BlockKind};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
+use std::time::Instant;
 use windows::Win32::{
     Foundation::RECT as D2DRect,
     Graphics::{
@@ -32,6 +34,8 @@ use windows_sys::Win32::{
 const CLASS: *const u16 = windows_sys::w!("SuperMD.Reader");
 const BITMAP_LIMIT: usize = 16 * 1024 * 1024;
 const VISUAL_BATCH: usize = 24;
+const ANIMATION_TIMER: usize = 1;
+const MAX_ANIMATIONS: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Colors {
@@ -68,6 +72,12 @@ struct Bitmap {
     bytes: usize,
 }
 
+struct AnimatedBitmap {
+    _picture: Arc<Picture>,
+    playback: Option<Playback>,
+    bitmap: Option<ID2D1Bitmap>,
+}
+
 struct Surface {
     // The tile layouts holding the private font collection drop before Typography.
     tiles: HashMap<usize, Tile>,
@@ -75,6 +85,7 @@ struct Surface {
     factory: ID2D1Factory,
     target: Option<ID2D1DCRenderTarget>,
     bitmaps: HashMap<usize, Bitmap>,
+    animations: HashMap<usize, AnimatedBitmap>,
     worker: Worker,
     blocks: Arc<[Block]>,
     pictures: HashMap<usize, reader::Pictures>,
@@ -110,6 +121,7 @@ impl Surface {
             factory: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
             target: None,
             bitmaps: HashMap::new(),
+            animations: HashMap::new(),
             worker: Worker::new(hwnd as usize),
             blocks: Arc::from([]),
             pictures: HashMap::new(),
@@ -273,6 +285,7 @@ impl Surface {
         } else {
             self.pictures.clear();
             self.bitmaps.clear();
+            self.animations.clear();
             self.horizontal.clear();
         }
         self.installed_colors = self.colors;
@@ -399,7 +412,7 @@ impl Surface {
         self.tiles.retain(|index, _| keep.contains(index));
         self.pictures.retain(|index, _| keep.contains(index));
         let visible = self.range(0.0);
-        let onscreen: std::collections::HashSet<_> = visible
+        let onscreen: HashSet<_> = visible
             .clone()
             .filter_map(|index| self.tiles.get(&index))
             .flat_map(|tile| &tile.lines)
@@ -407,6 +420,7 @@ impl Surface {
             .map(|graphic| picture_key(&graphic.picture))
             .collect();
         self.bitmaps.retain(|key, _| onscreen.contains(key));
+        self.animations.retain(|key, _| onscreen.contains(key));
         self.request_visuals(visible);
     }
 
@@ -491,6 +505,7 @@ impl Surface {
             if dpi != self.dpi {
                 self.target = None;
                 self.bitmaps.clear();
+                self.animations.clear();
             }
             self.dpi = dpi;
             self.viewport = viewport;
@@ -519,6 +534,9 @@ impl Surface {
         let selection = target.CreateSolidColorBrush(&D2D1_COLOR_F { a: 0.34, ..tint }, None)?;
         let selected = self.selection.map(|(a, b)| (a.min(b), a.max(b)));
         let (left, width) = self.column();
+        let now = Instant::now();
+        let mut visible_animations = HashSet::new();
+        let mut motion = None;
         target.BeginDraw();
         target.Clear(Some(&canvas));
         for index in self.range(0.0) {
@@ -604,7 +622,44 @@ impl Surface {
                     {
                         continue;
                     }
-                    if let Some(bitmap) = bitmap(&target, &mut self.bitmaps, &graphic.picture) {
+                    let mut image = None;
+                    if let Some(source) = &graphic.picture.gif {
+                        let key = picture_key(&graphic.picture);
+                        visible_animations.insert(key);
+                        let motion = *motion.get_or_insert_with(|| animation_enabled(hwnd));
+                        if motion && self.animations.len() < MAX_ANIMATIONS {
+                            self.animations
+                                .entry(key)
+                                .or_insert_with(|| AnimatedBitmap {
+                                    _picture: graphic.picture.clone(),
+                                    playback: Playback::new(source.clone(), now),
+                                    bitmap: None,
+                                });
+                        }
+                        if let Some(animation) = self.animations.get_mut(&key) {
+                            if let Some(mut pixels) = animation
+                                .playback
+                                .as_mut()
+                                .and_then(|playback| playback.tick(now, motion))
+                            {
+                                let (width, height) = pixels.dimensions();
+                                for pixel in pixels.as_mut().chunks_exact_mut(4) {
+                                    let alpha = u16::from(pixel[3]);
+                                    for channel in &mut pixel[..3] {
+                                        *channel =
+                                            ((u16::from(*channel) * alpha + 127) / 255) as u8;
+                                    }
+                                    pixel.swap(0, 2);
+                                }
+                                animation.bitmap =
+                                    upload_bitmap(&target, width, height, pixels.as_raw());
+                            }
+                            image = animation.bitmap.clone();
+                        }
+                    }
+                    if let Some(bitmap) =
+                        image.or_else(|| bitmap(&target, &mut self.bitmaps, &graphic.picture))
+                    {
                         target.DrawBitmap(
                             &bitmap,
                             Some(&dest),
@@ -629,7 +684,23 @@ impl Surface {
         let painted = target.EndDraw(None, None);
         if painted.is_err() {
             self.bitmaps.clear();
+            self.animations.clear();
             self.target = None;
+        }
+        self.animations
+            .retain(|key, _| visible_animations.contains(key));
+        KillTimer(hwnd, ANIMATION_TIMER);
+        if let Some(next) = self
+            .animations
+            .values()
+            .filter_map(|entry| entry.playback.as_ref()?.next_tick())
+            .min()
+        {
+            let delay = next
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .max(10) as u32;
+            SetTimer(hwnd, ANIMATION_TIMER, delay, None);
         }
         self.sync_scrollbar(hwnd);
         painted
@@ -774,24 +845,7 @@ unsafe fn bitmap(
     for pixel in raster.data_mut().chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
-    let bitmap = target
-        .CreateBitmap(
-            D2D_SIZE_U {
-                width: raster.width(),
-                height: raster.height(),
-            },
-            Some(raster.data().as_ptr().cast()),
-            raster.width() * 4,
-            &D2D1_BITMAP_PROPERTIES {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-            },
-        )
-        .ok()?;
+    let bitmap = upload_bitmap(target, raster.width(), raster.height(), raster.data())?;
     let bytes = raster.data().len();
     if cache.values().map(|entry| entry.bytes).sum::<usize>() + bytes <= BITMAP_LIMIT {
         cache.insert(
@@ -804,6 +858,42 @@ unsafe fn bitmap(
         );
     }
     Some(bitmap)
+}
+
+unsafe fn upload_bitmap(
+    target: &ID2D1DCRenderTarget,
+    width: u32,
+    height: u32,
+    bgra: &[u8],
+) -> Option<ID2D1Bitmap> {
+    target
+        .CreateBitmap(
+            D2D_SIZE_U { width, height },
+            Some(bgra.as_ptr().cast()),
+            width * 4,
+            &D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            },
+        )
+        .ok()
+}
+
+unsafe fn animation_enabled(hwnd: HWND) -> bool {
+    let mut enabled = 1i32;
+    IsWindowVisible(hwnd) != 0
+        && GetForegroundWindow() == GetAncestor(hwnd, GA_ROOT)
+        && (SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut enabled as *mut i32).cast(),
+            0,
+        ) == 0
+            || enabled != 0)
 }
 
 fn bounds(x: f32, y: f32, width: f32, height: f32) -> D2D_RECT_F {
@@ -909,6 +999,7 @@ pub unsafe fn clear(hwnd: HWND) {
         surface.restore = Anchor::default();
         surface.pending = false;
         surface.loading = false;
+        surface.animations.clear();
         surface.worker.cancel();
         surface.install(Arc::from([]), Vec::new());
     }
@@ -971,6 +1062,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         return 0;
     }
     if message == WM_NCDESTROY {
+        KillTimer(hwnd, ANIMATION_TIMER);
         let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut RefCell<Surface>;
         if !ptr.is_null() {
             drop(Box::from_raw(ptr));
@@ -999,6 +1091,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             return 0;
         }
         WM_SIZE => {}
+        WM_SHOWWINDOW => {
+            if w == 0 {
+                KillTimer(hwnd, ANIMATION_TIMER);
+                state.borrow_mut().animations.clear();
+            }
+            return DefWindowProcW(hwnd, message, w, l);
+        }
+        WM_TIMER if w == ANIMATION_TIMER => {
+            KillTimer(hwnd, ANIMATION_TIMER);
+        }
         WM_GETDLGCODE => return (DLGC_WANTARROWS | DLGC_WANTCHARS) as isize,
         reader::READY => {
             let mut surface = state.borrow_mut();
