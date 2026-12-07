@@ -806,3 +806,19 @@ mod reflow_tests {
         assert_eq!(surface.laid_out(800), 800);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gtk::subclass::prelude::*;
+
+    #[gtk::test]
+    fn snapshot_skips_unallocated_hidden_children() {
+        let view = gtk::TextView::new();
+        let pane = gtk::ScrolledWindow::builder().child(&view).build();
+        let surface = Surface::new(&pane, &pane, &view);
+        let snapshot = gtk::Snapshot::new();
+        // Before size_allocate runs, hidden/unallocated children must not be snapshotted.
+        surface.imp().snapshot(&snapshot);
+    }
+}

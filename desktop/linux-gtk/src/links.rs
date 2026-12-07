@@ -441,4 +441,13 @@ mod tests {
         assert_eq!(resolve_file(&source, "nothing.png"), None);
         assert!(is_picture_path(&gif) && !is_picture_path(&created));
     }
+
+    #[gtk::test]
+    fn iter_at_rejects_unmapped_or_out_of_bounds_views() {
+        let view = gtk::TextView::new();
+        view.buffer().set_text("hello world");
+        assert!(iter_at(&view, 10.0, 10.0).is_none());
+        assert!(iter_at(&view, -1.0, 5.0).is_none());
+        assert!(iter_at(&view, 5.0, -1.0).is_none());
+    }
 }
