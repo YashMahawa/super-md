@@ -42,6 +42,16 @@ impl Reader {
         let thread = thread::spawn(move || {
             let (lock, signal) = &*worker;
             let mut svg = None;
+            // Wine's built-in Rich Edit discards PNG-backed RTF pictures.
+            // Keep the source fallback visible there while the engine stays
+            // available for exports.
+            let supports_rtf_pictures = unsafe {
+                use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+                let library = GetModuleHandleW(windows_sys::w!("ntdll.dll"));
+                library.is_null()
+                    || GetProcAddress(library, b"wine_get_version\0".as_ptr()).is_none()
+            };
+            let mut formulas = formulas::Cache::default();
             loop {
                 let state = lock.lock().unwrap();
                 let mut state = signal
@@ -52,7 +62,15 @@ impl Reader {
                 }
                 let request = state.request.take().unwrap();
                 drop(state);
-                draw(&worker, hwnd, engine.as_ref(), request, &mut svg);
+                draw(
+                    &worker,
+                    hwnd,
+                    engine.as_ref().filter(|_| supports_rtf_pictures),
+                    request,
+                    &mut svg,
+                    &mut formulas,
+                    supports_rtf_pictures,
+                );
             }
         });
         Self {
@@ -66,7 +84,10 @@ impl Reader {
         let mut state = lock.lock().unwrap();
         state.revision += 1;
         state.result = None;
-        state.request = Some(Request { revision: state.revision, preview });
+        state.request = Some(Request {
+            revision: state.revision,
+            preview,
+        });
         signal.notify_one();
     }
 
@@ -98,8 +119,17 @@ fn draw(
     engine: Option<&PathBuf>,
     request: Request,
     svg: &mut Option<resvg::usvg::Options<'static>>,
+    formulas: &mut formulas::Cache,
+    supports_rtf_pictures: bool,
 ) {
-    let Preview { initial, source, text, accent, origin, palette } = request.preview;
+    let Preview {
+        initial,
+        source,
+        text,
+        accent,
+        origin,
+        palette,
+    } = request.preview;
     let blocks = crate::projection::blocks(&source);
     let send = |output| {
         let mut state = shared.0.lock().unwrap();
@@ -114,14 +144,23 @@ fn draw(
         let state = shared.0.lock().unwrap();
         state.closed || state.revision != request.revision
     };
-    let mut media = media::render(origin.as_ref(), &blocks, &palette, svg, obsolete);
+    let mut media = if supports_rtf_pictures {
+        media::render(origin.as_ref(), &blocks, &palette, svg, obsolete)
+    } else {
+        media::Media::default()
+    };
     if obsolete() {
         return;
     }
     let engine = engine.filter(|path| path.is_file());
     if initial || engine.is_none() {
         send(rtf::presentation(
-            &blocks, text, accent, &formulas::Pictures::new(), &media.images, &media.diagrams,
+            &blocks,
+            text,
+            accent,
+            &formulas::Pictures::new(),
+            &media.images,
+            &media.diagrams,
         ));
     }
     let Some(engine) = engine else {
@@ -135,13 +174,18 @@ fn draw(
         .filter(|part| part.tex.len() <= 8_192 && seen.insert(part.clone()))
         .take(400)
         .collect();
-    let pictures = formulas::render(engine, &snippets, text, obsolete);
+    let pictures = formulas.resolve(engine, &snippets, text, obsolete);
     let visuals = media::render_engine_visuals(engine, &blocks, svg, obsolete);
     let updated = !pictures.is_empty() || !visuals.is_empty();
     media.diagrams.extend(visuals);
     if !obsolete() && (!initial || updated) {
         send(rtf::presentation(
-            &blocks, text, accent, &pictures, &media.images, &media.diagrams,
+            &blocks,
+            text,
+            accent,
+            &pictures,
+            &media.images,
+            &media.diagrams,
         ));
     }
 }

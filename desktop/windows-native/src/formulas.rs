@@ -1,6 +1,7 @@
 use resvg::{tiny_skia, usvg};
 use smd_document::{FormulaImage, MathSnippet, Run, RunKind};
 use std::collections::HashMap;
+use std::rc::Rc;
 #[cfg(windows)]
 use std::io::{Read, Seek, Write};
 #[cfg(windows)]
@@ -19,7 +20,7 @@ pub struct Picture {
     pub descent: u32,
 }
 
-pub type Pictures = HashMap<MathSnippet, Picture>;
+pub type Pictures = HashMap<MathSnippet, Rc<Picture>>;
 
 pub fn snippet(run: &Run) -> Option<MathSnippet> {
     matches!(run.kind, RunKind::Math | RunKind::DisplayMath).then(|| MathSnippet {
@@ -28,8 +29,56 @@ pub fn snippet(run: &Run) -> Option<MathSnippet> {
     })
 }
 
+/// Reuse unchanged equations across Split edits. Retain only a bounded part of
+/// the last completed preview and leave rendering coverage independent of the
+/// cache budget.
 #[cfg(windows)]
-pub fn render(
+#[derive(Default)]
+pub struct Cache {
+    color: Option<u32>,
+    pictures: Pictures,
+}
+
+#[cfg(windows)]
+impl Cache {
+    pub fn resolve(
+        &mut self,
+        engine: &Path,
+        input: &[MathSnippet],
+        color: u32,
+        obsolete: impl Fn() -> bool,
+    ) -> Pictures {
+        if self.color != Some(color) {
+            self.pictures.clear();
+            self.color = Some(color);
+        }
+        let mut resolved = Pictures::new();
+        let mut missing = Vec::new();
+        for snippet in input {
+            if let Some(picture) = self.pictures.get(snippet) {
+                resolved.insert(snippet.clone(), Rc::clone(picture));
+            } else {
+                missing.push(snippet.clone());
+            }
+        }
+        resolved.extend(render(engine, &missing, color, &obsolete));
+        if !obsolete() {
+            let mut remaining = 8 * 1024 * 1024usize;
+            self.pictures = input
+                .iter()
+                .filter_map(|snippet| {
+                    let picture = resolved.get(snippet)?;
+                    remaining = remaining.checked_sub(picture.png.len())?;
+                    Some((snippet.clone(), Rc::clone(picture)))
+                })
+                .collect();
+        }
+        resolved
+    }
+}
+
+#[cfg(windows)]
+fn render(
     engine: &Path,
     input: &[MathSnippet],
     color: u32,
@@ -60,10 +109,10 @@ pub fn render(
             &obsolete,
             deadline,
         ) {
-            for (part, image) in batch.iter().zip(images) {
+            for (part, image) in batch.iter().zip(images).take_while(|_| !obsolete()) {
                 if let Some(picture) = image.and_then(|image| rasterize(image, color, part.display))
                 {
-                    result.insert(part.clone(), picture);
+                    result.insert(part.clone(), Rc::new(picture));
                 }
             }
         }

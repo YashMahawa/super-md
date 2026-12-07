@@ -2,7 +2,10 @@ use smd_document::editing::fuzzy_score;
 use std::cell::RefCell;
 use std::ptr::null;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{GetStockObject, InvalidateRect, DEFAULT_GUI_FONT};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, GetStockObject, InvalidateRect, SetBkColor, SetTextColor,
+    DEFAULT_GUI_FONT, HBRUSH, HDC,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
@@ -15,7 +18,20 @@ struct Model<'a> {
     choices: &'a [&'a str],
     initial: &'a str,
     command_start: Option<usize>,
+    theme: Option<Theme>,
     visible: RefCell<Vec<usize>>,
+}
+
+struct Theme {
+    background: u32,
+    text: u32,
+    brush: HBRUSH,
+}
+
+impl Drop for Theme {
+    fn drop(&mut self) {
+        unsafe { DeleteObject(self.brush) };
+    }
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -23,11 +39,30 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 pub unsafe fn choose(owner: HWND, title: &str, initial: &str, choices: &[&str]) -> Option<usize> {
-    choose_model(owner, title, initial, choices, None)
+    choose_model(owner, title, initial, choices, None, None)
 }
 
-pub unsafe fn quick_switcher(owner: HWND, choices: &[&str], command_start: usize) -> Option<usize> {
-    choose_model(owner, "Quick switcher", "", choices, Some(command_start))
+pub unsafe fn quick_switcher(
+    owner: HWND,
+    choices: &[&str],
+    command_start: usize,
+    background: u32,
+    text: u32,
+) -> Option<usize> {
+    let brush = CreateSolidBrush(background);
+    let theme = (!brush.is_null()).then(|| Theme {
+        background,
+        text,
+        brush,
+    });
+    choose_model(
+        owner,
+        "Quick switcher",
+        "",
+        choices,
+        Some(command_start),
+        theme,
+    )
 }
 
 unsafe fn choose_model(
@@ -36,11 +71,13 @@ unsafe fn choose_model(
     initial: &str,
     choices: &[&str],
     command_start: Option<usize>,
+    theme: Option<Theme>,
 ) -> Option<usize> {
     let model = Model {
         choices,
         initial,
         command_start,
+        theme,
         visible: RefCell::new(Vec::new()),
     };
     let result = dialog(
@@ -268,6 +305,13 @@ unsafe extern "system" fn dialog_proc(
     else {
         return 0;
     };
+    if matches!(msg, WM_CTLCOLORDLG | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX) {
+        if let Some(theme) = &model.theme {
+            SetBkColor(wparam as HDC, theme.background);
+            SetTextColor(wparam as HDC, theme.text);
+            return theme.brush as isize;
+        }
+    }
     match (msg, (wparam & 0xffff) as i32, (wparam >> 16) as u32) {
         (WM_COMMAND, QUERY, EN_CHANGE) => update(dialog, model),
         (WM_COMMAND, IDOK, _) | (WM_COMMAND, RESULTS, LBN_DBLCLK) => {
