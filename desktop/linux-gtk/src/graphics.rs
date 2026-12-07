@@ -61,7 +61,8 @@ enum PictureTarget {
 }
 
 enum Rendered {
-    Raster(gdk::Texture),
+    /// The bitmap, and whether it is all the pixels its file has.
+    Raster(gdk::Texture, bool),
     Vector(usvg::Tree),
 }
 
@@ -577,7 +578,10 @@ impl GraphicsPreview {
                         }
                         let texture = source.themed(width, height, budget.min(PICTURE_BYTES), look)?;
                         budget = budget.saturating_sub(texture_bytes(&texture));
-                        Some((Rendered::Raster(texture), (source, look), title, start.elapsed()))
+                        // Smaller than asked: the file has no more pixels
+                        // (or the budget ran out); asking again is futile.
+                        let full = f64::from(texture.width()) + 1.0 < width && f64::from(texture.height()) + 1.0 < height;
+                        Some((Rendered::Raster(texture, full), (source, look), title, start.elapsed()))
                     })
                     .collect::<Vec<_>>()
             })
@@ -591,7 +595,7 @@ impl GraphicsPreview {
                 let mut processed_fresh = false;
                 for (target, picture) in placements.into_iter().zip(output) {
                     let texture_bytes = picture.as_ref().map_or(0, |result| match &result.0 {
-                        Rendered::Raster(texture) => texture_bytes(texture),
+                        Rendered::Raster(texture, _) => texture_bytes(texture),
                         Rendered::Vector(_) => 0,
                     });
                     if let Some(bytes) = preview.picture_bytes.get().checked_sub(texture_bytes) {
@@ -604,10 +608,18 @@ impl GraphicsPreview {
                             if let Some((rendered, (source, look), title, elapsed)) = picture {
                                 let mut cap = if matches!(source, Image::YouTube { .. }) { 560.0 } else { f64::INFINITY };
                                 let visual = match rendered {
-                                    Rendered::Raster(texture) => {
+                                    Rendered::Raster(texture, full) => {
                                         let picture = FormulaTexture::picture(texture);
+                                        if full {
+                                            picture.mark_full();
+                                        }
                                         if source.is_gif() {
                                             picture.animate(source.clone());
+                                        }
+                                        if preview.picture_scale.get() > 1.0 {
+                                            // The presenter fills its region, but a
+                                            // bitmap grows at most 2x (no mush).
+                                            cap = cap.min(f64::from(picture.intrinsic_width()) * 2.0);
                                         }
                                         picture
                                     }
@@ -676,7 +688,7 @@ impl GraphicsPreview {
                             preview.buffer.delete_mark(&end);
                         }
                         PictureTarget::Restore(visual) => {
-                            if let Some((Rendered::Raster(texture), _, _, _)) = picture {
+                            if let Some((Rendered::Raster(texture, full), _, _, _)) = picture {
                                 if trace {
                                     eprintln!("Restored an offscreen picture");
                                 }
@@ -684,6 +696,9 @@ impl GraphicsPreview {
                                     preview.picture_bytes.set(preview.picture_bytes.get() + crate::graphics::texture_bytes(&old));
                                 }
                                 visual.set_bitmap(texture);
+                                if full {
+                                    visual.mark_full();
+                                }
                             }
                         }
                     }
@@ -927,9 +942,10 @@ pub(super) fn formula_paintables(
         .collect()
 }
 
-/// Pictures follow the zoom up to 3x device pixels; beyond that GTK scales.
+/// Pictures follow the zoom up to 8x device pixels (300% on a 2x screen,
+/// say); a bitmap still never exceeds its file's pixels or PICTURE_BYTES.
 fn picture_density_cap() -> f64 {
-    3.0
+    8.0
 }
 
 fn texture_bytes(texture: &gdk::Texture) -> u32 {

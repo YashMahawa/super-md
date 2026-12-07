@@ -14,6 +14,8 @@ mod imp {
         pub(super) vector: RefCell<Option<super::VectorTexture>>,
         /// Bitmap pixels per logical pixel of a picture.
         pub(super) density: Cell<f64>,
+        /// The bitmap holds every pixel its file has: no zoom sharpens it.
+        pub(super) full: Cell<bool>,
         /// A note picture: rounded 12 px with a 1 px outline, as the Qt
         /// reader's `.markdown-body img`.
         pub(super) framed: Cell<bool>,
@@ -235,6 +237,7 @@ impl FormulaTexture {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let width = f64::from(self.imp().size.get().0.max(1));
         self.imp().density.set(f64::from(texture.width()) / width);
+        self.imp().full.set(false);
         self.imp().image.replace(Some(texture));
         self.invalidate_contents();
     }
@@ -243,7 +246,16 @@ impl FormulaTexture {
     /// reader needs more than this.
     pub(super) fn density(&self) -> f64 {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
+        if self.imp().full.get() && self.imp().image.borrow().is_some() {
+            return f64::INFINITY;
+        }
         self.imp().density.get()
+    }
+
+    /// The bitmap is the file's full resolution (see `density`).
+    pub(super) fn mark_full(&self) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().full.set(true);
     }
 
     pub(super) fn resize_picture(&self, width: i32, height: i32) {
