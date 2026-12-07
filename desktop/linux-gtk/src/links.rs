@@ -221,22 +221,54 @@ fn href(iter: &gtk::TextIter) -> Option<String> {
     tags(iter).find_map(|tag| tag.name()?.strip_prefix(LINK_TAG).map(str::to_owned))
 }
 
+/// What the pointer is over in a reader view, for its cursor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Over {
+    Nothing,
+    Text,
+    Link,
+}
+
+/// Whether (`x`, `y`) in widget coordinates is on a character of the text
+/// (not the margin, the empty end of a line, a blank line or a picture).
+pub(super) fn over_text(view: &gtk::TextView, x: f64, y: f64) -> bool {
+    let Some(iter) = iter_at(view, x, y) else { return false };
+    if iter.ends_line() || iter.char() == '\u{fffc}' {
+        return false;
+    }
+    let (bx, _) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+    let cell = view.iter_location(&iter);
+    (cell.x() - 2..=cell.x() + cell.width().max(1) + 2).contains(&bx)
+}
+
 pub(super) fn connect_reader(view: &gtk::TextView) {
     let motion = gtk::EventControllerMotion::new();
-    let over_link = std::rc::Rc::new(Cell::new(false));
-    let previous = over_link.clone();
+    let over = std::rc::Rc::new(Cell::new(Over::Text));
+    let previous = over.clone();
     let target = view.downgrade();
+    // An arrow over empty space; the I-beam only over selectable text.
     motion.connect_motion(move |_, x, y| {
         if let Some(view) = target.upgrade() {
-            let link = link_at_position(&view, x, y).is_some();
-            if previous.replace(link) != link {
-                view.set_cursor_from_name(link.then_some("pointer"));
+            let now = if link_at_position(&view, x, y).is_some() {
+                Over::Link
+            } else if over_text(&view, x, y) {
+                Over::Text
+            } else {
+                Over::Nothing
+            };
+            if previous.replace(now) != now {
+                view.set_cursor_from_name(Some(match now {
+                    Over::Link => "pointer",
+                    Over::Text => "text",
+                    Over::Nothing => "default",
+                }));
             }
         }
     });
     let target = view.downgrade();
     motion.connect_leave(move |_| {
-        if let Some(view) = target.upgrade().filter(|_| over_link.replace(false)) {
+        over.set(Over::Text);
+        if let Some(view) = target.upgrade() {
             view.set_cursor_from_name(None);
         }
     });
@@ -297,6 +329,31 @@ pub(super) fn activate(view: &gtk::TextView, href: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reader shows the I-beam only over text: not in the margin past
+    /// a short line, nor on a blank line.
+    #[gtk::test]
+    fn only_text_counts_as_text_under_the_pointer() {
+        let view = gtk::TextView::builder().editable(false).left_margin(20).build();
+        view.buffer().set_text("Short line\n\nAnother short line");
+        let window = gtk::Window::builder().default_width(700).default_height(300).child(&view).build();
+        window.present();
+        let context = gtk::glib::MainContext::default();
+        for _ in 0..20 {
+            while context.iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        let buffer = view.buffer();
+        let first = view.iter_location(&buffer.iter_at_offset(2));
+        let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, first.x() + 1, first.y() + first.height() / 2);
+        assert!(over_text(&view, f64::from(x), f64::from(y)));
+        assert!(!over_text(&view, 600.0, f64::from(y)), "past the end of a line");
+        assert!(!over_text(&view, 5.0, f64::from(y)), "in the margin");
+        let blank = view.iter_location(&buffer.iter_at_line(1).unwrap());
+        let (_, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, blank.y() + blank.height() / 2);
+        assert!(!over_text(&view, f64::from(x), f64::from(y)), "on a blank line");
+        window.close();
+    }
 
     #[test]
     fn parses_relative_links_and_rejects_unsafe_or_malformed_destinations() {
