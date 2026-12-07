@@ -39,6 +39,11 @@ mod imp {
         pub(super) dragging: Cell<bool>,
         pub(super) wake_bar: RefCell<Option<Rc<dyn Fn()>>>,
         pub(super) section: RefCell<Option<super::SectionLookup>>,
+        /// The scale the page is laid out for (0 = 1): below 100% a settled
+        /// zoom lays the page out again at the wider width, so wide maths,
+        /// pictures and tables re-fit (see `Surface::settle`).
+        pub(super) layout_scale: Cell<f64>,
+        pub(super) settle: RefCell<Option<glib::SourceId>>,
     }
 
     #[glib::object_subclass]
@@ -52,6 +57,9 @@ mod imp {
         fn dispose(&self) {
             if let Some(tick) = self.glide_tick.take() {
                 tick.remove();
+            }
+            if let Some(timer) = self.settle.take() {
+                timer.remove();
             }
             for bar in [self.vbar.take(), self.hbar.take()].into_iter().flatten() {
                 bar.unparent();
@@ -102,7 +110,7 @@ mod imp {
                 .scale(scale as f32, scale as f32);
             // Layout stays at the pane width; only the visible document height
             // changes. Source code instead wraps to the magnified width.
-            let laid_out = if surface.reflows() { (f64::from(width) / scale).floor() as i32 } else { width };
+            let laid_out = surface.laid_out(width);
             child.allocate(
                 laid_out,
                 (f64::from(height) / scale).ceil() as i32,
@@ -218,7 +226,7 @@ impl Surface {
 
     /// The reading column inside the unscaled child: (left, width).
     fn column(&self, width: i32) -> (f64, f64) {
-        let width = f64::from(width);
+        let width = f64::from(self.laid_out(width));
         self.imp().view.upgrade().map_or((0.0, width), |view| {
             let left = f64::from(view.left_margin());
             let right = f64::from(view.right_margin());
@@ -256,6 +264,57 @@ impl Surface {
     /// Source code reflows to the magnified width, as a code editor's zoom,
     /// rather than becoming a page wider than the pane: its line numbers
     /// and line ends would otherwise sit off either edge.
+    /// The width the child is laid out at for a surface `width` wide.
+    fn laid_out(&self, width: i32) -> i32 {
+        let scale = if self.reflows() { self.scale() } else { self.layout_scale() };
+        (f64::from(width) / scale).floor() as i32
+    }
+
+    fn layout_scale(&self) -> f64 {
+        Some(self.imp().layout_scale.get()).filter(|scale| *scale > 0.0).unwrap_or(1.0)
+    }
+
+    /// Once a zoom comes to rest: below 100% the page is laid out again so
+    /// its column fills the pane, as a browser's zoom-out (an equation,
+    /// picture or table that scrolled sideways re-fits when it now fits);
+    /// at 100% and above it is magnified like a PDF.
+    fn settle(&self) {
+        self.imp().settle.take();
+        if self.reflows() || self.imp().glide.get().is_some() {
+            return;
+        }
+        let target = self.scale().min(1.0);
+        if (target - self.layout_scale()).abs() < 0.005 {
+            return;
+        }
+        // The line at the top of the pane stays there through the reflow.
+        let kept = self.imp().view.upgrade().and_then(|view| {
+            let top = self.top() as i32;
+            let (line, line_top) = view.line_at_y(top);
+            Some((view.downcast::<crate::decorations::ReaderView>().ok()?, line, top - line_top))
+        });
+        self.imp().layout_scale.set(target);
+        self.imp().pending_left.set(Some(0.0));
+        self.queue_allocate();
+        if let Some((reader, line, below)) = kept.filter(|_| self.top() >= 1.0) {
+            reader.jump_keeping(&line, below);
+            reader.extend_jump(std::time::Duration::from_millis(800));
+        }
+    }
+
+    fn settle_later(&self) {
+        if let Some(timer) = self.imp().settle.take() {
+            timer.remove();
+        }
+        let weak = self.downgrade();
+        let timer = glib::timeout_add_local_once(std::time::Duration::from_millis(220), move || {
+            if let Some(surface) = weak.upgrade() {
+                surface.settle();
+            }
+        });
+        self.imp().settle.replace(Some(timer));
+    }
+
     fn reflows(&self) -> bool {
         self.imp().view.upgrade().is_some_and(|view| view.has_css_class("source-code"))
     }
@@ -319,6 +378,7 @@ impl Surface {
             .pending_top
             .set(Some((point.1 - target.1 / scale).max(0.0)));
         self.queue_allocate();
+        self.settle_later();
     }
 
     /// Glide to a new scale like the Qt reader: notches and key steps animate,
@@ -714,5 +774,31 @@ pub(super) fn relayout_all(root: &impl IsA<gtk::Widget>) {
             stack.push(next.clone());
             child = next.next_sibling();
         }
+    }
+}
+
+#[cfg(test)]
+mod reflow_tests {
+    use super::Surface;
+    use gtk::subclass::prelude::ObjectSubclassIsExt;
+    use gtk::prelude::*;
+
+    /// Below 100% a settled zoom lays the page out at the wider width (so
+    /// wide blocks re-fit); at 100% and above it is magnified as laid out.
+    #[gtk::test]
+    fn a_settled_zoom_out_lays_the_page_out_wider() {
+        let view = crate::decorations::ReaderView::new();
+        let pane = gtk::ScrolledWindow::builder().child(&view).build();
+        let surface = Surface::new(&pane, &pane, &view);
+        assert_eq!(surface.laid_out(800), 800);
+        surface.imp().scale.set(Some(0.5));
+        // Mid-gesture the old layout holds.
+        assert_eq!(surface.laid_out(800), 800);
+        surface.settle();
+        assert_eq!(surface.laid_out(800), 1600);
+        assert_eq!(surface.column(800).1, 1600.0);
+        surface.imp().scale.set(Some(1.5));
+        surface.settle();
+        assert_eq!(surface.laid_out(800), 800);
     }
 }
