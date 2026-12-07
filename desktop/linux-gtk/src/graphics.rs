@@ -217,6 +217,12 @@ impl GraphicsPreview {
         self.typeset.replace(typeset);
     }
 
+    /// Formulas or pictures are being made right now (the text's height
+    /// is about to change). Work waiting off screen does not count.
+    pub(super) fn busy(&self) -> bool {
+        self.process.borrow().is_some() || self.loading_pictures.get() || self.scheduled.get()
+    }
+
     pub fn reveal_with_formulas(&self) {
         self.shown.set(false);
     }

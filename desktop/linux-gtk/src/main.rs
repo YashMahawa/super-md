@@ -45,6 +45,7 @@ mod slider;
 mod spell;
 mod source_chrome;
 mod step_cards;
+mod step_layout;
 mod settings;
 mod qt_import;
 mod svg_theme;

@@ -324,7 +324,7 @@ label.viewer-zoom { margin: 0 2px; }
 .supermd-window button.image-button.viewer-button { padding: 0; }
 .supermd-window button.viewer-button:hover { background: alpha(@smd_text, .09); }
 .supermd-window button.viewer-button:active { background: alpha(@smd_accent, .24); }
-.supermd-window button.viewer-close { min-width: 46px; min-height: 46px; border-radius: 23px; }
+.supermd-window button.viewer-close { min-width: 38px; min-height: 38px; border-radius: 19px; }
 expressive-slider { min-height: 44px; }
 .expressive-slider-value { color: @smd_secondary; font-weight: 600; font-feature-settings: "tnum"; }
 .content-zoom-slider { margin: 0 4px; }
@@ -859,8 +859,13 @@ textview.step-cards-intro { margin: 2px 0 4px; color: @smd_secondary; }
 .supermd-window button.step-cards-dot:focus-visible .step-cards-dot-mark { outline: 2px solid @smd_accent; outline-offset: 3px; }
 /* Presenter: the deck alone, full screen, at a larger size. */
 window.step-present { background: @smd_background; }
-.step-present-frame { padding: 28px 0; }
-.step-cards.step-cards-presenting { padding: 26px 44px 22px; border-radius: 28px; font-size: 1.45em; }
+.step-present-frame { padding: 8px 0; }
+/* The presenter has no other focus target: no ring around the card. */
+.step-cards.step-cards-presenting:focus-visible { outline: none; }
+.step-cards.step-cards-presenting { padding: 18px 44px 14px; border-radius: 28px; font-size: 1.45em; }
+.step-cards-presenting .step-shape-beside .step-cards-step-title, .step-cards-presenting .step-shape-text .step-cards-step-title { margin-bottom: 14px; }
+.step-cards-presenting .step-shape-stacked .step-media { margin: 6px 0 14px; }
+.step-cards-presenting textview.step-cards-intro { margin: 0 0 6px; }
 .supermd-window .step-cards-presenting button.step-cards-arrow { font-size: 21px; min-height: 50px; padding: 0 22px; }
 .supermd-window .step-cards-presenting button.step-cards-present image { -gtk-icon-size: 24px; }
 .step-cards-presenting .step-cards-title { font-size: 1.05em; }
