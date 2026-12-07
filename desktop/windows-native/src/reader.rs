@@ -11,7 +11,7 @@ pub const READY: u32 = WM_APP + 1;
 
 pub enum Source {
     Note(Arc<smd_portable::Note>),
-    Edited(Arc<str>),
+    Edited(String),
 }
 
 impl Source {
@@ -58,7 +58,10 @@ enum Job {
 }
 
 pub enum Result {
-    Document(Blocks),
+    Document {
+        blocks: Blocks,
+        anchors: Vec<(usize, usize)>,
+    },
     Visuals(Visuals),
 }
 
@@ -106,7 +109,9 @@ impl Worker {
                         continue;
                     }
                     Job::Parse(preview) => {
-                        let blocks: Blocks = projection::blocks(preview.source.text()).into();
+                        let source = preview.source.text();
+                        let blocks: Blocks = projection::blocks(source).into();
+                        let anchors = projection::caret_anchors(source, &blocks);
                         current = Some((
                             revision,
                             blocks.clone(),
@@ -114,7 +119,7 @@ impl Worker {
                             preview.palette,
                             preview.text,
                         ));
-                        Result::Document(blocks)
+                        Result::Document { blocks, anchors }
                     }
                     Job::Paint(range) => {
                         let Some((_, blocks, origin, palette, text)) =

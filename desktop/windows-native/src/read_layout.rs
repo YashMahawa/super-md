@@ -327,6 +327,7 @@ impl Typography {
     pub unsafe fn columns<'a>(
         &self,
         rows: impl Iterator<Item = (&'a Block, Option<&'a reader::Pictures>)>,
+        picture_widths: &[f32],
         available: f32,
         zoom: f32,
     ) -> windows::core::Result<Vec<f32>> {
@@ -337,7 +338,8 @@ impl Typography {
             for (index, cell) in cells(block, pictures).iter().enumerate() {
                 if natural.len() <= index {
                     natural.push(0.0);
-                    minimum.push(58.0 * zoom);
+                    let picture = picture_widths.get(index).copied().unwrap_or(0.0);
+                    minimum.push(58.0_f32.max(picture + 24.0) * zoom);
                 }
                 let line = self.line(cell, style, 1.0, zoom, true)?;
                 natural[index] = natural[index].max(line.width + 24.0 * zoom);
@@ -585,6 +587,27 @@ fn cells<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<Vec<F
         }
     }
     cells
+}
+
+pub fn widen_picture_columns(
+    block: &Block,
+    pictures: &reader::Pictures,
+    widths: &mut Vec<f32>,
+) -> bool {
+    let mut changed = false;
+    for (index, cell) in cells(block, Some(pictures)).iter().enumerate() {
+        let width = cell
+            .iter()
+            .filter_map(|fragment| fragment.picture.as_ref())
+            .map(|picture| picture.dimensions()[0])
+            .fold(0.0, f32::max);
+        if width > widths.get(index).copied().unwrap_or(0.0) {
+            widths.resize(widths.len().max(index + 1), 0.0);
+            widths[index] = width;
+            changed = true;
+        }
+    }
+    changed
 }
 
 // DirectWrite owns line breaking and baseline placement. Direct2D paints the

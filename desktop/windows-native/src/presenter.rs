@@ -78,7 +78,7 @@ impl Presentation {
         read_surface::request(
             content,
             reader::Preview {
-                source: reader::Source::Edited(markdown.into()),
+                source: reader::Source::Edited(markdown),
                 text: self.colors[1],
                 origin: self.origin.clone(),
                 palette: self.palette.clone(),

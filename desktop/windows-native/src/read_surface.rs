@@ -59,6 +59,7 @@ impl Default for Anchor {
 struct Table {
     rows: Range<usize>,
     columns: Option<Vec<f32>>,
+    picture_widths: Vec<f32>,
 }
 
 struct Bitmap {
@@ -88,7 +89,7 @@ struct Surface {
     tables: Vec<Table>,
     horizontal: HashMap<usize, f32>,
     active_wide: Option<usize>,
-    highlight: Option<usize>,
+    highlight: Range<usize>,
     source_position: Option<usize>,
     selection: Option<((usize, u32), (usize, u32))>,
     dragging: bool,
@@ -123,7 +124,7 @@ impl Surface {
             tables: Vec::new(),
             horizontal: HashMap::new(),
             active_wide: None,
-            highlight: None,
+            highlight: 0..0,
             source_position: None,
             selection: None,
             dragging: false,
@@ -226,7 +227,7 @@ impl Surface {
         self.restore(anchor);
     }
 
-    fn install(&mut self, blocks: Arc<[Block]>) {
+    fn install(&mut self, blocks: Arc<[Block]>, anchors: Vec<(usize, usize)>) {
         if self.installed_colors == self.colors {
             // Shared block offsets can shift when source text is inserted above
             // the viewport. Preserve paint and the scroll anchor around the edit.
@@ -279,7 +280,7 @@ impl Surface {
         self.tables.clear();
         self.table_at = vec![None; self.blocks.len()];
         self.decorations.clear();
-        self.source_blocks.clear();
+        self.source_blocks = anchors;
         let mut callout = false;
         let mut index = 0;
         while index < self.blocks.len() {
@@ -298,21 +299,27 @@ impl Surface {
                 self.tables.push(Table {
                     rows: start..index,
                     columns: None,
+                    picture_widths: Vec::new(),
                 });
             } else {
                 index += 1;
             }
             for position in self.decorations.len()..index {
                 let block = &self.blocks[position];
-                if let Some(source) = block.source_start.or(block.heading_source) {
-                    self.source_blocks.push((source, position));
+                if let (Some(table), Some(pictures)) =
+                    (self.table_at[position], self.pictures.get(&position))
+                {
+                    crate::read_layout::widen_picture_columns(
+                        block,
+                        pictures,
+                        &mut self.tables[table].picture_widths,
+                    );
                 }
                 callout |= block.callout_start.is_some();
                 self.decorations.push(callout);
                 callout &= !block.callout_end;
             }
         }
-        self.source_blocks.sort_unstable();
         self.update_highlight();
         self.selection = None;
         self.active_wide = None;
@@ -320,12 +327,20 @@ impl Surface {
     }
 
     fn update_highlight(&mut self) {
-        self.highlight = self.source_position.and_then(|position| {
-            self.source_blocks
-                .partition_point(|(offset, _)| *offset <= position)
-                .checked_sub(1)
-                .map(|index| self.source_blocks[index].1)
-        });
+        self.highlight = self
+            .source_position
+            .and_then(|position| {
+                let after = self
+                    .source_blocks
+                    .partition_point(|(offset, _)| *offset <= position);
+                let start = self.source_blocks.get(after.checked_sub(1)?)?.1;
+                let end = self
+                    .source_blocks
+                    .get(after)
+                    .map_or(self.blocks.len(), |entry| entry.1);
+                Some(start..end.max(start + 1))
+            })
+            .unwrap_or(0..0);
     }
 
     unsafe fn prepare(&mut self) {
@@ -350,6 +365,7 @@ impl Surface {
                                 .typography
                                 .columns(
                                     rows.map(|row| (&self.blocks[row], self.pictures.get(&row))),
+                                    &table.picture_widths,
                                     width,
                                     self.zoom,
                                 )
@@ -424,12 +440,18 @@ impl Surface {
             // Retain already measured table widths so scrolling past a row
             // keeps all rows aligned. Widen columns when a new formula needs it.
             if let Some(table) = self.table_at[index].map(|slot| &mut self.tables[slot]) {
-                table.columns = None;
-                for row in table.rows.clone() {
-                    self.tiles.remove(&row);
+                if crate::read_layout::widen_picture_columns(
+                    &self.blocks[index],
+                    &pictures,
+                    &mut table.picture_widths,
+                ) {
+                    table.columns = None;
+                    self.tiles.retain(|row, _| !table.rows.contains(row));
                 }
             }
-            self.tiles.remove(&index);
+            if !pictures.is_empty() {
+                self.tiles.remove(&index);
+            }
             self.pictures.insert(index, pictures);
         }
     }
@@ -543,7 +565,7 @@ impl Surface {
                 }
                 target.FillRectangle(&bounds(start, row_top + height - 1.0, width, 1.0), &border);
             }
-            if self.highlight == Some(index) {
+            if self.highlight.contains(&index) {
                 target.FillRectangle(&clip, &highlight);
             }
             if tile.callout {
@@ -594,8 +616,7 @@ impl Surface {
                 }
             }
             if tile.overflow > 0.0 && self.active_wide == Some(self.group(index)) {
-                let center = (y + tile.body_bottom.min(self.viewport[1]) * 0.5)
-                    .clamp(12.0, self.viewport[1].max(24.0) - 12.0);
+                let center = self.arrow_y(index, tile);
                 if horizontal > 0.0 {
                     arrow(&target, &text, &surface, left + 10.0, center, -1.0);
                 }
@@ -683,6 +704,32 @@ impl Surface {
             .copied()
             .flatten()
             .map_or(index, |table| self.tables[table].rows.start)
+    }
+
+    fn arrow_y(&self, index: usize, tile: &Tile) -> f32 {
+        let top = self.offsets[index] - self.scroll;
+        let bottom = (top + tile.body_bottom).min(self.viewport[1]);
+        ((top.max(0.0) + bottom) * 0.5).clamp(12.0, self.viewport[1].max(24.0) - 12.0)
+    }
+
+    fn arrow_hit(&self, index: usize, x: f32, y: f32) -> Option<f32> {
+        let tile = self.tiles.get(&index)?;
+        if tile.overflow <= 0.0 || (self.arrow_y(index, tile) - y).abs() > 10.0 {
+            return None;
+        }
+        let (left, width) = self.column();
+        let position = self
+            .horizontal
+            .get(&self.group(index))
+            .copied()
+            .unwrap_or(0.0);
+        if position > 0.0 && (left..=left + 20.0).contains(&x) {
+            Some(-width * 0.7)
+        } else if position < tile.overflow && (left + width - 20.0..=left + width).contains(&x) {
+            Some(width * 0.7)
+        } else {
+            None
+        }
     }
 
     fn select_wide(&mut self, index: usize) -> bool {
@@ -863,7 +910,7 @@ pub unsafe fn clear(hwnd: HWND) {
         surface.pending = false;
         surface.loading = false;
         surface.worker.cancel();
-        surface.install(Arc::from([]));
+        surface.install(Arc::from([]), Vec::new());
     }
     InvalidateRect(hwnd, null(), 0);
 }
@@ -956,9 +1003,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         reader::READY => {
             let mut surface = state.borrow_mut();
             match surface.worker.take() {
-                Some(reader::Result::Document(blocks)) => {
+                Some(reader::Result::Document { blocks, anchors }) => {
                     surface.loading = false;
-                    surface.install(blocks);
+                    surface.install(blocks, anchors);
                 }
                 Some(reader::Result::Visuals(visuals)) => surface.accept_visuals(visuals),
                 None => return 0,
@@ -1018,12 +1065,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     let y = (l >> 16) as i16 as f32 * 96.0 / dpi;
                     let x = l as i16 as f32 * 96.0 / dpi;
                     let index = surface.block_at(scroll + y);
-                    let wide = surface.select_wide(index);
-                    let (left, width) = surface.column();
-                    if wide && x <= left + 21.0 {
-                        surface.horizontal(-width * 0.7);
-                    } else if wide && x >= left + width - 21.0 {
-                        surface.horizontal(width * 0.7);
+                    let arrow = (surface.active_wide == Some(surface.group(index)))
+                        .then(|| surface.arrow_hit(index, x, y))
+                        .flatten();
+                    surface.select_wide(index);
+                    if let Some(delta) = arrow {
+                        surface.horizontal(delta);
                     } else {
                         surface.selection = surface.text_at(x, y).map(|point| (point, point));
                         surface.dragging = surface.selection.is_some();

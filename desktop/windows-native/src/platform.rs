@@ -1827,11 +1827,11 @@ impl Window {
     unsafe fn render(&self) {
         let document = self.document.borrow();
         let source = if document.dirty {
-            reader::Source::Edited(self.source_text().into())
+            reader::Source::Edited(self.source_text())
         } else if let Some(file) = &document.file {
             reader::Source::Note(file.note.clone())
         } else {
-            reader::Source::Edited(document.text().into())
+            reader::Source::Edited(document.text().to_owned())
         };
         read_surface::request(self.reader.get(), reader::Preview {
             source,
@@ -1845,25 +1845,7 @@ impl Window {
         let position = if self.mode.get() == Mode::Split && !self.populating.get() {
             let mut start = 0u32;
             SendMessageW(self.source.get(), EM_GETSEL, (&mut start as *mut u32) as usize, 0);
-            let document = self.document.borrow();
-            let edited;
-            let source = if document.dirty {
-                edited = self.source_text();
-                &edited
-            } else {
-                document.text()
-            };
-            let mut remaining = start as usize;
-            Some(source.char_indices().find_map(|(offset, ch)| {
-                if remaining == 0 {
-                    return Some(offset);
-                }
-                // Rich Edit counts its paragraph separator as one UTF-16 unit.
-                if ch != '\r' || !source[offset..].starts_with("\r\n") {
-                    remaining = remaining.saturating_sub(ch.len_utf16());
-                }
-                None
-            }).unwrap_or(source.len()))
+            Some(start as usize)
         } else {
             None
         };

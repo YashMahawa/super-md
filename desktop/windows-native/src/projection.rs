@@ -15,6 +15,7 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
         if text.contains('\n') {
             let mut block = label(text, 0);
             block.kind = BlockKind::Paragraph;
+            block.source_start = Some(0);
             block.callout_start = Some("properties".into());
             block.callout_end = true;
             blocks.push(block);
@@ -97,6 +98,7 @@ fn append(markdown: &str, output: &mut Vec<Block>, depth: usize) {
     for block in smd_document::rich_presentation(markdown) {
         if depth < 5 {
             if let Some(deck) = parse_deck(&block) {
+                let start = output.len();
                 if !deck.title.is_empty() {
                     output.push(label(deck.title, 3));
                 }
@@ -109,11 +111,50 @@ fn append(markdown: &str, output: &mut Vec<Block>, depth: usize) {
                     ));
                     append(&step.body, output, depth + 1);
                 }
+                // An expanded deck comes from one fenced source block.
+                for projected in &mut output[start..] {
+                    projected.heading_source = None;
+                    projected.source_start = None;
+                }
+                if let Some(first) = output.get_mut(start) {
+                    first.source_start = block.source_start;
+                }
                 continue;
             }
         }
         output.push(block);
     }
+}
+
+#[cfg(any(windows, test))]
+pub fn caret_anchors(markdown: &str, blocks: &[Block]) -> Vec<(usize, usize)> {
+    let mut anchors: Vec<_> = blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| {
+            let offset = block.heading_source.or(block.source_start)?;
+            markdown.is_char_boundary(offset).then_some((offset, index))
+        })
+        .collect();
+    anchors.sort_unstable();
+    let mut byte = 0;
+    let mut units = 0;
+    for (offset, _) in &mut anchors {
+        let segment = &markdown[byte..*offset];
+        units += segment
+            .char_indices()
+            .map(|(index, ch)| {
+                if ch == '\r' && markdown.as_bytes().get(byte + index + 1) == Some(&b'\n') {
+                    0
+                } else {
+                    ch.len_utf16()
+                }
+            })
+            .sum::<usize>();
+        byte = *offset;
+        *offset = units;
+    }
+    anchors
 }
 
 fn label(text: String, level: u8) -> Block {
@@ -135,6 +176,26 @@ fn label(text: String, level: u8) -> Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_anchors_use_rich_edit_utf16_and_paragraph_offsets() {
+        let source = "é 😀\r\n# Next";
+        let blocks = [
+            Block {
+                source_start: Some(0),
+                ..Block::default()
+            },
+            Block {
+                heading_source: source.find('#'),
+                ..Block::default()
+            },
+            Block {
+                source_start: source.find("Next"),
+                ..Block::default()
+            },
+        ];
+        assert_eq!(caret_anchors(source, &blocks), [(0, 0), (5, 1), (7, 2)]);
+    }
 
     #[test]
     fn properties_preserve_order_and_multiline_values() {
