@@ -13,11 +13,11 @@ mod formulas;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
-mod picker;
-#[cfg(windows)]
 mod fonts;
 #[cfg(windows)]
 mod icons;
+#[cfg(windows)]
+mod picker;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
@@ -26,6 +26,8 @@ mod presenter;
 mod projection;
 #[cfg(windows)]
 mod reader;
+#[cfg(windows)]
+mod repair;
 #[cfg(any(windows, test))]
 mod rtf;
 #[cfg(windows)]

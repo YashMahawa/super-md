@@ -30,16 +30,17 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Controls::{
     InitCommonControlsEx, DRAWITEMSTRUCT, EM_CHARFROMPOS, EM_EMPTYUNDOBUFFER,
-    EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINEINDEX, EM_LINESCROLL, EM_REPLACESEL, EM_SETREADONLY, EM_SETRECTNP,
-    EM_SETSEL, HTREEITEM, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, NMHDR,
-    NM_DBLCLK, ODS_FOCUS, TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS, TCM_GETCURSEL, TCM_GETITEMW,
-    TCM_INSERTITEMW, TCM_SETCURSEL, TCN_SELCHANGE, TCS_OWNERDRAWFIXED, TVE_EXPAND, TVGN_CARET,
-    TVIF_PARAM, TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVI_LAST, TVI_ROOT,
-    TVM_DELETEITEM, TVM_EXPAND, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_INSERTITEMW, TVM_SETBKCOLOR,
-    TVM_SETTEXTCOLOR, TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT,
+    EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINEINDEX, EM_LINESCROLL, EM_REPLACESEL, EM_SETREADONLY,
+    EM_SETRECTNP, EM_SETSEL, EM_UNDO, HTREEITEM, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES,
+    INITCOMMONCONTROLSEX, NMHDR, NM_DBLCLK, ODS_FOCUS, TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS,
+    TCM_GETCURSEL, TCM_GETITEMW, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETPADDING, TCN_SELCHANGE,
+    TCS_BUTTONS, TCS_FLATBUTTONS, TCS_OWNERDRAWFIXED, TVE_EXPAND, TVGN_CARET, TVIF_PARAM,
+    TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVI_LAST, TVI_ROOT, TVM_DELETEITEM,
+    TVM_EXPAND, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_INSERTITEMW, TVM_SETBKCOLOR, TVM_SETTEXTCOLOR,
+    TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT,
 };
 use windows_sys::Win32::UI::HiDpi::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint,
     RemoveWindowSubclass, SHBrowseForFolderW, SHGetPathFromIDListEx, SetWindowSubclass,
@@ -81,6 +82,8 @@ const ZOOM_OUT: usize = 131;
 const ZOOM_RESET: usize = 132;
 const FULLSCREEN: usize = 133;
 const EXPORT_MENU: usize = 134;
+const UNDO: usize = 135;
+const REDO: usize = 136;
 
 const TOOLBAR: &[(usize, &str)] = &[
     (WORKSPACE, "Open folder"),
@@ -104,6 +107,8 @@ const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (RECENT, "Recent notes"),
     (SAVE, "Save note"),
     (SAVE_AS, "Save note as"),
+    (UNDO, "Undo"),
+    (REDO, "Redo"),
     (CLOSE_TAB, "Close tab"),
     (READ, "Read mode"),
     (LIVE, "Live mode"),
@@ -151,7 +156,9 @@ const EM_STREAMIN: u32 = WM_USER + 73;
 const EM_EXLIMITTEXT: u32 = WM_USER + 53;
 const EM_SETCHARFORMAT: u32 = WM_USER + 68;
 const EM_SETTEXTMODE: u32 = WM_USER + 89;
+const EM_REDO: u32 = WM_USER + 84;
 const TM_PLAINTEXT: usize = 1;
+const TM_MULTILEVELUNDO: usize = 8;
 const SCF_ALL: usize = 4;
 const EM_EXLINEFROMCHAR: u32 = WM_USER + 54;
 const EM_SETZOOM: u32 = WM_USER + 225;
@@ -163,6 +170,7 @@ const SF_RTF: usize = 2;
 #[derive(Clone, Copy)]
 struct Palette {
     canvas: u32,
+    tabs: u32,
     surface: u32,
     text: u32,
     accent: u32,
@@ -173,6 +181,7 @@ fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
             canvas: rgb(28, 26, 32),
+            tabs: rgb(25, 23, 29),
             surface: rgb(44, 41, 50),
             text: rgb(232, 226, 239),
             accent: rgb(211, 188, 255),
@@ -181,6 +190,7 @@ fn palette(dark: bool) -> Palette {
     } else {
         Palette {
             canvas: rgb(250, 247, 253),
+            tabs: rgb(245, 239, 251),
             surface: rgb(238, 231, 247),
             text: rgb(30, 26, 39),
             accent: rgb(102, 71, 156),
@@ -276,7 +286,13 @@ impl Window {
             0,
             wide("SysTabControl32").as_ptr(),
             null(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | TCS_OWNERDRAWFIXED,
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | WS_CLIPSIBLINGS
+                | TCS_OWNERDRAWFIXED
+                | TCS_BUTTONS
+                | TCS_FLATBUTTONS,
             0,
             0,
             0,
@@ -311,6 +327,8 @@ impl Window {
         self.tabs.set(tabs);
         SetWindowSubclass(tabs, Some(tabs_proc), 1, (self as *const Window) as usize);
         SendMessageW(tabs, WM_SETFONT, self.font as usize, 1);
+        let padding = (self.scale(parent, 6) << 16) | self.scale(parent, 18);
+        SendMessageW(tabs, TCM_SETPADDING, 0, padding as isize);
         for (field, id, extra) in [
             (&self.source, EDIT, 0),
             (&self.reader, RENDERED, ES_READONLY),
@@ -333,6 +351,13 @@ impl Window {
                 return false;
             }
             field.set(widget);
+            if id == EDIT {
+                // The text mode must be selected before setting a font or
+                // making any other change to the control.
+                if SendMessageW(widget, EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO, 0) != 0 {
+                    return false;
+                }
+            }
             SendMessageW(widget, WM_SETFONT, self.font as usize, 1);
         }
         SetWindowSubclass(
@@ -342,7 +367,6 @@ impl Window {
             (self as *const Window) as usize,
         );
         DragAcceptFiles(self.source.get(), 1);
-        SendMessageW(self.source.get(), EM_SETTEXTMODE, TM_PLAINTEXT, 0);
         SendMessageW(self.source.get(), EM_SETEVENTMASK, 0, ENM_CHANGE);
         for edit in [self.source.get(), self.reader.get()] {
             SendMessageW(edit, EM_EXLIMITTEXT, 0, i32::MAX as isize);
@@ -478,25 +502,40 @@ impl Window {
         );
         let selected = item.itemID as usize == self.active.get();
         let colors = self.colors();
-        let brush = CreateSolidBrush(if selected {
-            colors.surface
-        } else {
-            colors.canvas
-        });
-        FillRect(item.hDC, &item.rcItem, brush);
-        DeleteObject(brush);
+        let background = CreateSolidBrush(colors.tabs);
+        FillRect(item.hDC, &item.rcItem, background);
+        DeleteObject(background);
         let mut rect = item.rcItem;
-        rect.left += 6;
-        rect.right -= 6;
+        if selected {
+            let brush = CreateSolidBrush(colors.surface);
+            let old_brush = SelectObject(item.hDC, brush);
+            let old_pen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
+            let radius = rect.bottom - rect.top;
+            RoundRect(
+                item.hDC,
+                rect.left,
+                rect.top,
+                rect.right,
+                rect.bottom,
+                radius,
+                radius,
+            );
+            SelectObject(item.hDC, old_pen);
+            SelectObject(item.hDC, old_brush);
+            DeleteObject(brush);
+        }
+        let padding = self.scale(item.hwndItem, 10);
+        rect.left += padding;
+        rect.right -= padding;
         let old_font = SelectObject(item.hDC, self.font);
         SetBkMode(item.hDC, TRANSPARENT as i32);
-        SetTextColor(item.hDC, if selected { colors.accent } else { colors.text });
+        SetTextColor(item.hDC, colors.text);
         DrawTextW(
             item.hDC,
             buffer.as_ptr(),
             -1,
             &mut rect,
-            DT_END_ELLIPSIS | DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE,
+            DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE,
         );
         if item.itemState & ODS_FOCUS != 0 {
             DrawFocusRect(item.hDC, &item.rcItem);
@@ -639,6 +678,7 @@ impl Window {
         let scheme = match (fullscreen, session.seed) {
             (true, _) => Palette {
                 canvas: from_rgb(0x080808),
+                tabs: from_rgb(0x0c0c0c),
                 surface: from_rgb(0x1c1c1c),
                 text: from_rgb(0xe5e5e5),
                 accent: from_rgb(0xd4d4d4),
@@ -648,6 +688,7 @@ impl Window {
                 let scheme = seed::colors(seed_rgb, session.dark);
                 Palette {
                     canvas: from_rgb(scheme.surface),
+                    tabs: from_rgb(seed::mix(scheme.surface, scheme.surface_low, 0.45)),
                     surface: from_rgb(scheme.surface_high),
                     text: from_rgb(scheme.on_surface),
                     accent: from_rgb(scheme.primary),
@@ -659,6 +700,7 @@ impl Window {
         self.palette.set(if high_contrast {
             Palette {
                 canvas: GetSysColor(COLOR_WINDOW),
+                tabs: GetSysColor(COLOR_WINDOW),
                 surface: GetSysColor(COLOR_BTNFACE),
                 text: GetSysColor(COLOR_WINDOWTEXT),
                 accent: GetSysColor(COLOR_HIGHLIGHT),
@@ -795,7 +837,10 @@ impl Window {
         drop(session);
         let labels: Vec<_> = names.iter().map(String::as_str)
             .chain(PALETTE_COMMANDS.iter().map(|entry| entry.1)).collect();
-        if let Some(selected) = picker::quick_switcher(parent, &labels, notes.len()) {
+        let colors = self.colors();
+        if let Some(selected) =
+            picker::quick_switcher(parent, &labels, notes.len(), colors.canvas, colors.text)
+        {
             if let Some(path) = notes.get(selected) {
                 self.open(parent, path.clone());
             } else if let Some(&(command, _)) = PALETTE_COMMANDS.get(selected - notes.len()) {
@@ -878,8 +923,11 @@ impl Window {
 
     unsafe fn set_editor_text(&self, text: *const u16) {
         self.populating.set(true);
-        SetWindowTextW(self.source.get(), text);
-        SendMessageW(self.source.get(), EM_EMPTYUNDOBUFFER, 0, 0);
+        let source = self.source.get();
+        SendMessageW(source, EM_SETSEL, 0, -1);
+        SendMessageW(source, EM_REPLACESEL, 0, text as isize);
+        SendMessageW(source, EM_SETSEL, 0, 0);
+        SendMessageW(source, EM_EMPTYUNDOBUFFER, 0, 0);
         self.populating.set(false);
     }
 
@@ -1213,14 +1261,13 @@ impl Window {
             message(hwnd, "No LaTeX repairs found.", MB_OK);
             return;
         }
-        let mut review = format!("Apply {} LaTeX repairs?\r\n", changes.len());
-        for repair in changes.iter().take(4) {
-            let original: String = repair.before.chars().take(100).collect();
-            let updated: String = repair.after.chars().take(100).collect();
-            review.push_str(&format!("\r\n{original} → {updated}\r\n"));
-        }
-        if message(hwnd, &review, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES {
-            let repaired = repair::apply_repairs(&text, &changes);
+        let colors = self.colors();
+        if let Some(chosen) = crate::repair::choose(hwnd, &text, &changes, colors.canvas, colors.text) {
+            if self.source_text() != text {
+                message(hwnd, "The note changed. Open the review again to see current repairs.", MB_OK);
+                return;
+            }
+            let repaired = repair::apply_repairs(&text, &chosen);
             let selection = self.selection(&text);
             let caret = selection.0.min(repaired.chars().count());
             self.apply_edit(
@@ -1761,7 +1808,8 @@ impl Window {
         if mode != Mode::Read {
             self.load_editor();
         }
-        if self.mode.replace(mode) != mode {
+        let previous = self.mode.replace(mode);
+        if (previous == Mode::Live) != (mode == Mode::Live) {
             self.style_editor(mode);
         }
         if matches!(mode, Mode::Read | Mode::Split) {
@@ -2258,7 +2306,7 @@ unsafe extern "system" fn tabs_proc(
         let window = &*(state as *const Window);
         let mut rect = RECT::default();
         GetClientRect(hwnd, &mut rect);
-        let brush = CreateSolidBrush(window.colors().canvas);
+        let brush = CreateSolidBrush(window.colors().tabs);
         FillRect(wparam as HDC, &rect, brush);
         DeleteObject(brush);
         return 1;
@@ -2339,9 +2387,20 @@ unsafe extern "system" fn window_proc(
         WM_ERASEBKGND => {
             let mut rect = RECT::default();
             GetClientRect(hwnd, &mut rect);
-            let brush = CreateSolidBrush(window.colors().canvas);
+            let colors = window.colors();
+            let brush = CreateSolidBrush(colors.canvas);
             FillRect(wparam as HDC, &rect, brush);
             DeleteObject(brush);
+            if window.fullscreen.get().is_none() {
+                let band = RECT {
+                    top: window.scale(hwnd, 46),
+                    bottom: window.scale(hwnd, 92),
+                    ..rect
+                };
+                let brush = CreateSolidBrush(colors.tabs);
+                FillRect(wparam as HDC, &band, brush);
+                DeleteObject(brush);
+            }
             return 1;
         }
         WM_NOTIFY if lparam != 0 => {
@@ -2423,6 +2482,15 @@ unsafe extern "system" fn window_proc(
 
             (AGENTS, 0) => window.agents(hwnd),
             (SAVE_AS, 0) => window.save(hwnd, true),
+            (action @ (UNDO | REDO), 0) => {
+                let message = if action == UNDO { EM_UNDO } else { EM_REDO };
+                if window.source_loaded.get()
+                    && SendMessageW(window.source.get(), message, 0, 0) != 0
+                    && window.mode.get() == Mode::Read
+                {
+                    window.render();
+                }
+            }
             (CLEAR_RECENT, 0) => window.session.borrow_mut().recent.clear(),
             (id @ RECENT_FIRST..=211, 0) => {
                 let path = window
@@ -2653,6 +2721,9 @@ pub fn run() {
                     80 => COMMANDS,
                     83 => SAVE,
                     87 => CLOSE_TAB,
+                    89 => REDO,
+                    90 if GetKeyState(VK_SHIFT as i32) < 0 => REDO,
+                    90 => UNDO,
                     0xbb | 0x6b => ZOOM_IN,
                     0xbd | 0x6d => ZOOM_OUT,
                     0x30 | 0x60 => ZOOM_RESET,
