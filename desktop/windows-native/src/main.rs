@@ -19,6 +19,8 @@ mod media;
 #[cfg(windows)]
 mod menu;
 #[cfg(windows)]
+mod find;
+#[cfg(windows)]
 mod fonts;
 #[cfg(windows)]
 mod icons;
@@ -45,6 +47,10 @@ mod session;
 #[rustfmt::skip]
 #[path = "../../linux-gtk/src/seed.rs"]
 mod seed;
+#[cfg(windows)]
+mod sidebar;
+#[cfg(windows)]
+mod tips;
 #[cfg(any(windows, test))]
 mod storage;
 #[cfg(any(windows, test))]

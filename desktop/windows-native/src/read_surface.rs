@@ -106,9 +106,12 @@ struct Surface {
     highlight: Range<usize>,
     source_position: Option<usize>,
     selection: Option<((usize, u32), (usize, u32))>,
+    search: Option<(usize, Range<u32>)>,
     dragging: bool,
     source_blocks: Vec<(usize, usize)>,
     zoom: f32,
+    center_lock: bool,
+    horizontal_pan: f32,
     dpi: f32,
     viewport: [f32; 2],
     scroll: f32,
@@ -145,9 +148,12 @@ impl Surface {
             highlight: 0..0,
             source_position: None,
             selection: None,
+            search: None,
             dragging: false,
             source_blocks: Vec::new(),
             zoom: 1.0,
+            center_lock: true,
+            horizontal_pan: 0.0,
             dpi: 96.0,
             viewport: [0.0; 2],
             scroll: 0.0,
@@ -162,14 +168,15 @@ impl Surface {
         let block = self.block_at(self.scroll);
         Anchor {
             block,
-            offset: (self.scroll - self.offsets[block]) / self.zoom,
+            offset: self.scroll - self.offsets[block],
         }
     }
 
     fn restore(&mut self, anchor: Anchor) {
         let block = anchor.block.min(self.heights.len().saturating_sub(1));
         let offset = if block == anchor.block {
-            (anchor.offset * self.zoom)
+            anchor
+                .offset
                 .min((self.heights.get(block).copied().unwrap_or(1.0) - 1.0).max(0.0))
         } else {
             0.0
@@ -185,13 +192,40 @@ impl Surface {
     }
 
     fn max_scroll(&self) -> f32 {
-        (self.offsets.last().copied().unwrap_or(0.0) + 32.0 * self.zoom - self.viewport[1]).max(0.0)
+        (self.offsets.last().copied().unwrap_or(0.0) + 32.0 - self.view_height()).max(0.0)
+    }
+
+    fn view_height(&self) -> f32 {
+        self.viewport[1] / self.zoom
+    }
+
+    fn pan_limit(&self) -> f32 {
+        (self.viewport[0] * (self.zoom - 1.0) * 0.5).max(0.0)
+    }
+
+    fn view_x_origin(&self) -> f32 {
+        let centered = self.viewport[0] * (1.0 - self.zoom) * 0.5;
+        centered
+            - self
+                .horizontal_pan
+                .clamp(-self.pan_limit(), self.pan_limit())
+    }
+
+    fn page_point(&self, x: f32, y: f32) -> (f32, f32) {
+        ((x - self.view_x_origin()) / self.zoom, y / self.zoom)
+    }
+
+    fn pan(&mut self, distance: f32) {
+        if !self.center_lock {
+            self.horizontal_pan =
+                (self.horizontal_pan + distance).clamp(-self.pan_limit(), self.pan_limit());
+        }
     }
 
     fn range(&self, extra: f32) -> Range<usize> {
         let start = self.block_at(self.scroll - extra);
         let end =
-            (self.block_at(self.scroll + self.viewport[1] + extra) + 1).min(self.blocks.len());
+            (self.block_at(self.scroll + self.view_height() + extra) + 1).min(self.blocks.len());
         start..end
     }
 
@@ -216,7 +250,7 @@ impl Surface {
     fn reset_layout(&mut self, anchor: Anchor) {
         self.tiles.clear();
         let width = self.column().1;
-        let zoom = self.zoom;
+        let zoom = 1.0;
         self.heights = self
             .blocks
             .iter()
@@ -343,6 +377,7 @@ impl Surface {
         }
         self.update_highlight();
         self.selection = None;
+        self.search = None;
         self.active_wide = None;
         self.reset_layout(self.restore);
     }
@@ -369,7 +404,7 @@ impl Surface {
         // Estimates make scrollbar jumps independent of document length. As
         // tiles are shaped, keep the leading block anchored through reflow.
         for _ in 0..3 {
-            let range = self.range(self.viewport[1] * 0.35);
+            let range = self.range(self.view_height() * 0.35);
             let width = self.column().1;
             let mut changed = false;
             for index in range {
@@ -388,7 +423,7 @@ impl Surface {
                                     rows.map(|row| (&self.blocks[row], self.pictures.get(&row))),
                                     &table.picture_widths,
                                     width,
-                                    self.zoom,
+                                    1.0,
                                 )
                                 .ok();
                         }
@@ -400,7 +435,7 @@ impl Surface {
                     &self.blocks[index],
                     self.pictures.get(&index),
                     width,
-                    self.zoom,
+                    1.0,
                     index == 0,
                     self.decorations[index],
                     columns,
@@ -416,7 +451,7 @@ impl Surface {
             self.rebuild_offsets();
             self.restore(anchor);
         }
-        let keep = self.range(self.viewport[1] * 0.55);
+        let keep = self.range(self.view_height() * 0.55);
         self.tiles.retain(|index, _| keep.contains(index));
         self.pictures.retain(|index, _| keep.contains(index));
         let visible = self.range(0.0);
@@ -436,7 +471,7 @@ impl Surface {
         if self.pending || self.loading {
             return;
         }
-        let mut missing = self.range(self.viewport[1] * 0.35).filter(|index| {
+        let mut missing = self.range(self.view_height() * 0.35).filter(|index| {
             reader::has_visuals(&self.blocks[*index]) && !self.pictures.contains_key(index)
         });
         let first = visible
@@ -446,7 +481,7 @@ impl Surface {
             })
             .or_else(|| missing.next());
         if let Some(first) = first {
-            let end = (first + VISUAL_BATCH).min(self.range(self.viewport[1] * 0.35).end);
+            let end = (first + VISUAL_BATCH).min(self.range(self.view_height() * 0.35).end);
             self.worker.paint(first..end);
             self.pending = true;
         }
@@ -454,7 +489,7 @@ impl Surface {
 
     fn accept_visuals(&mut self, visuals: reader::Visuals) {
         self.pending = false;
-        let keep = self.range(self.viewport[1] * 0.55);
+        let keep = self.range(self.view_height() * 0.55);
         for (index, pictures) in visuals {
             if !keep.contains(&index) {
                 continue;
@@ -557,12 +592,15 @@ impl Surface {
         let mut visible_animations = HashSet::new();
         let mut animation_damage = RECT::default();
         let mut motion = None;
+        let origin = self.view_x_origin();
+        let zoom = self.zoom;
+        let height = self.view_height();
         target.BeginDraw();
         target.Clear(Some(&canvas));
         target.SetTransform(&Matrix3x2 {
-            M11: 1.0,
-            M22: 1.0,
-            M31: -(damage.left as f32) * scale,
+            M11: zoom,
+            M22: zoom,
+            M31: origin - damage.left as f32 * scale,
             M32: -(damage.top as f32) * scale,
             ..Default::default()
         });
@@ -586,17 +624,10 @@ impl Surface {
             if let Some(columns) =
                 self.table_at[index].and_then(|table| self.tables[table].columns.as_deref())
             {
-                let start = left
-                    + tile
-                        .lines
-                        .first()
-                        .map_or(0.0, |line| line.x - 12.0 * self.zoom)
-                    - horizontal;
+                let start =
+                    left + tile.lines.first().map_or(0.0, |line| line.x - 12.0) - horizontal;
                 let width: f32 = columns.iter().sum();
-                let row_top = tile
-                    .lines
-                    .first()
-                    .map_or(y, |line| y + line.y - 12.0 * self.zoom);
+                let row_top = tile.lines.first().map_or(y, |line| y + line.y - 12.0);
                 let height = y + tile.body_bottom - row_top;
                 if block.table_header {
                     target.FillRectangle(&bounds(start, row_top, width, height), &surface);
@@ -634,6 +665,16 @@ impl Surface {
                         );
                     }
                 }
+                if let Some((block, range)) = &self.search {
+                    if *block == index {
+                        for rect in line.selection_rects(range.clone()) {
+                            target.FillRectangle(
+                                &bounds(x + rect.left, y + rect.top, rect.width, rect.height),
+                                &selection,
+                            );
+                        }
+                    }
+                }
                 target.DrawTextLayout(
                     Vector2 { X: x, Y: y },
                     &line.layout,
@@ -645,7 +686,7 @@ impl Surface {
                     if dest.right <= left
                         || dest.left >= left + width
                         || dest.bottom <= 0.0
-                        || dest.top >= self.viewport[1]
+                        || dest.top >= height
                     {
                         continue;
                     }
@@ -689,10 +730,15 @@ impl Surface {
                                 .is_some()
                             {
                                 let damage = RECT {
-                                    left: (dest.left.max(left) / scale).floor() as i32,
-                                    top: (dest.top.max(clip.top).max(0.0) / scale).floor() as i32,
-                                    right: (dest.right.min(left + width) / scale).ceil() as i32,
-                                    bottom: (dest.bottom.min(clip.bottom).min(self.viewport[1])
+                                    left: ((dest.left.max(left) * zoom + origin).max(0.0) / scale)
+                                        .floor() as i32,
+                                    top: (dest.top.max(clip.top).max(0.0) * zoom / scale).floor()
+                                        as i32,
+                                    right: ((dest.right.min(left + width) * zoom + origin)
+                                        .min(self.viewport[0])
+                                        / scale)
+                                        .ceil() as i32,
+                                    bottom: (dest.bottom.min(clip.bottom).min(height) * zoom
                                         / scale)
                                         .ceil() as i32,
                                 };
@@ -725,6 +771,13 @@ impl Surface {
             }
             target.PopAxisAlignedClip();
         }
+        target.SetTransform(&Matrix3x2 {
+            M11: 1.0,
+            M22: 1.0,
+            M31: -(damage.left as f32) * scale,
+            M32: -(damage.top as f32) * scale,
+            ..Default::default()
+        });
         if let Some(thumb) = self.scrollbar_thumb() {
             let opacity = self.scrollbar_opacity(now);
             if opacity > 0.0 {
@@ -778,7 +831,7 @@ impl Surface {
         if maximum == 0.0 || track <= 28.0 {
             return None;
         }
-        let length = (track * self.viewport[1] / (self.viewport[1] + maximum)).max(28.0);
+        let length = (track * self.view_height() / (self.view_height() + maximum)).max(28.0);
         let top = 4.0 + self.scroll / maximum * (track - length);
         Some(bounds(self.viewport[0] - 9.0, top, 6.0, length))
     }
@@ -865,8 +918,8 @@ impl Surface {
 
     fn arrow_y(&self, index: usize, tile: &Tile) -> f32 {
         let top = self.offsets[index] - self.scroll;
-        let bottom = (top + tile.body_bottom).min(self.viewport[1]);
-        ((top.max(0.0) + bottom) * 0.5).clamp(12.0, self.viewport[1].max(24.0) - 12.0)
+        let bottom = (top + tile.body_bottom).min(self.view_height());
+        ((top.max(0.0) + bottom) * 0.5).clamp(12.0, self.view_height().max(24.0) - 12.0)
     }
 
     fn arrow_hit(&self, index: usize, x: f32, y: f32) -> Option<f32> {
@@ -1113,13 +1166,16 @@ pub unsafe fn theme(hwnd: HWND, colors: Colors) {
     InvalidateRect(hwnd, null(), 0);
 }
 
-pub unsafe fn zoom(hwnd: HWND, percent: usize) {
+pub unsafe fn zoom(hwnd: HWND, percent: usize, center_lock: bool) {
     if let Some(state) = state(hwnd) {
         let mut surface = state.borrow_mut();
-        let anchor = surface.anchor();
+        let center = surface.scroll + surface.view_height() / 2.0;
         surface.zoom = percent as f32 / 100.0;
-        surface.horizontal.clear();
-        surface.reset_layout(anchor);
+        surface.center_lock = center_lock;
+        if center_lock {
+            surface.horizontal_pan = 0.0;
+        }
+        surface.scroll = (center - surface.view_height() / 2.0).clamp(0.0, surface.max_scroll());
     }
     InvalidateRect(hwnd, null(), 0);
 }
@@ -1129,6 +1185,42 @@ pub unsafe fn highlight(hwnd: HWND, source_position: Option<usize>) {
         let mut surface = state.borrow_mut();
         surface.source_position = source_position;
         surface.update_highlight();
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub unsafe fn find_matches(hwnd: HWND, query: &str) -> Vec<(usize, Range<u32>)> {
+    let Some(state) = state(hwnd) else {
+        return Vec::new();
+    };
+    if query.is_empty() {
+        return Vec::new();
+    }
+    state
+        .borrow()
+        .blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(index, block)| {
+            let text: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            crate::find::matches(&text, query)
+                .into_iter()
+                .map(move |range| (index, range))
+        })
+        .collect()
+}
+
+pub unsafe fn show_match(hwnd: HWND, search: Option<(usize, Range<u32>)>) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        if let Some((index, _)) = &search {
+            if let Some(top) = surface.offsets.get(*index) {
+                surface.scroll =
+                    (top - surface.view_height() * 0.20).clamp(0.0, surface.max_scroll());
+                surface.reveal_scrollbar(hwnd);
+            }
+        }
+        surface.search = search;
     }
     InvalidateRect(hwnd, null(), 0);
 }
@@ -1205,6 +1297,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 Some(reader::Result::Document { blocks, anchors }) => {
                     surface.loading = false;
                     surface.install(blocks, anchors);
+                    PostMessageW(GetParent(hwnd), crate::platform::FIND_DOCUMENT_READY, 0, 0);
                 }
                 Some(reader::Result::Visuals(visuals)) => surface.accept_visuals(visuals),
                 None => return 0,
@@ -1244,6 +1337,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     surface.scroll = fraction * surface.max_scroll();
                 }
             } else if w & 1 != 0 && surface.dragging {
+                let (x, y) = surface.page_point(x, y);
                 if let Some(end) = surface.text_at(x, y) {
                     if let Some((_, current)) = &mut surface.selection {
                         *current = end;
@@ -1269,7 +1363,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_KEYDOWN | WM_LBUTTONDOWN => {
             let mut surface = state.borrow_mut();
             let scroll = surface.scroll;
-            let page = surface.viewport[1];
+            let page = surface.view_height();
             let delta = (w >> 16) as i16 as f32 / 120.0;
             let next = match message {
                 WM_MOUSEHWHEEL => {
@@ -1278,9 +1372,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         y: (l >> 16) as i16 as i32,
                     };
                     ScreenToClient(hwnd, &mut point);
-                    let index = surface.block_at(scroll + point.y as f32 * 96.0 / surface.dpi);
+                    let index = surface
+                        .block_at(scroll + point.y as f32 * 96.0 / (surface.dpi * surface.zoom));
                     if surface.select_wide(index) {
                         surface.horizontal(delta * 72.0);
+                    } else {
+                        surface.pan(delta * 72.0);
                     }
                     scroll
                 }
@@ -1288,7 +1385,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     surface.wheel += delta * 96.0;
                     let pixels = surface.wheel.trunc();
                     surface.wheel -= pixels;
-                    scroll - pixels
+                    scroll - pixels / surface.zoom
                 }
                 WM_LBUTTONDOWN => {
                     let dpi = surface.dpi;
@@ -1309,6 +1406,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                             return 0;
                         }
                     }
+                    let (x, y) = surface.page_point(x, y);
                     let index = surface.block_at(scroll + y);
                     let arrow = (surface.active_wide == Some(surface.group(index)))
                         .then(|| surface.arrow_hit(index, x, y))
@@ -1334,7 +1432,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     0x26 => scroll - 36.0,
                     0x28 => scroll + 36.0,
                     0x25 | 0x27 => {
-                        surface.horizontal(if w == 0x25 { -72.0 } else { 72.0 });
+                        let delta = if w == 0x25 { -72.0 } else { 72.0 };
+                        if surface.active_wide.is_some() {
+                            surface.horizontal(delta);
+                        } else {
+                            surface.pan(delta);
+                        }
                         scroll
                     }
                     _ => return DefWindowProcW(hwnd, message, w, l),

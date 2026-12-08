@@ -23,6 +23,7 @@ pub struct Session {
     pub dark: bool,
     pub seed: Option<u32>,
     pub zoom: Option<usize>,
+    pub center_lock: Option<bool>,
 }
 
 impl Session {

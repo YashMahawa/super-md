@@ -17,6 +17,20 @@ pub enum Icon {
     Settings,
     Export,
     Fullscreen,
+    ExitFullscreen,
+    Sidebar,
+    Undo,
+    Redo,
+    Find,
+    Agents,
+    Share,
+    More,
+    Lock,
+    Unlock,
+    Close,
+    FindPrevious,
+    FindNext,
+    Add,
 }
 
 impl Icon {
@@ -29,6 +43,20 @@ impl Icon {
             Self::Settings => include_str!("../../icons/GearSix.svg"),
             Self::Export => include_str!("../../icons/Export.svg"),
             Self::Fullscreen => include_str!("../../icons/Fullscreen.svg"),
+            Self::ExitFullscreen => include_str!("../../icons/FullscreenExit.svg"),
+            Self::Sidebar => include_str!("../../icons/SidebarSimple.svg"),
+            Self::Undo => include_str!("../../icons/Undo.svg"),
+            Self::Redo => include_str!("../../icons/Redo.svg"),
+            Self::Find => include_str!("../../icons/MagnifyingGlass.svg"),
+            Self::Agents => include_str!("../../icons/Bug.svg"),
+            Self::Share => include_str!("../../icons/ShareNetwork.svg"),
+            Self::More => include_str!("../../icons/More.svg"),
+            Self::Lock => include_str!("../../icons/Lock.svg"),
+            Self::Unlock => include_str!("../../icons/LockOpen.svg"),
+            Self::Close => include_str!("../../icons/X.svg"),
+            Self::FindPrevious => include_str!("../../icons/FindPrevious.svg"),
+            Self::FindNext => include_str!("../../icons/FindNext.svg"),
+            Self::Add => include_str!("../../icons/Plus.svg"),
         }
     }
 }
@@ -36,7 +64,7 @@ impl Icon {
 pub struct Icons {
     factory: ID2D1Factory,
     target: ID2D1DCRenderTarget,
-    geometry: [Option<ID2D1PathGeometry>; 6],
+    geometry: [Option<Vec<ID2D1PathGeometry>>; Icon::Add as usize + 1],
 }
 
 impl Icons {
@@ -73,7 +101,7 @@ impl Icons {
     ) -> Option<()> {
         let slot = &mut self.geometry[icon as usize];
         if slot.is_none() {
-            *slot = Some(load_geometry(&self.factory, icon.svg())?);
+            *slot = Some(load_geometries(&self.factory, icon.svg())?);
         }
         let geometry = slot.as_ref()?;
         let rect = RECT {
@@ -94,8 +122,9 @@ impl Icons {
             M22: scale,
             ..Default::default()
         });
-        self.target
-            .FillGeometry(geometry, &brush, None::<&ID2D1Brush>);
+        for path in geometry {
+            self.target.FillGeometry(path, &brush, None::<&ID2D1Brush>);
+        }
         self.target.EndDraw(None, None).ok()
     }
 }
@@ -109,25 +138,52 @@ fn color(value: u32) -> D2D1_COLOR_F {
     }
 }
 
-/// GTK's selected toolbar assets are single filled paths. Let the SVG parser
-/// resolve the viewBox and path commands, then send the original curves to
-/// Direct2D so the glyph stays sharp at each monitor's DPI.
-fn load_geometry(factory: &ID2D1Factory, svg: &str) -> Option<ID2D1PathGeometry> {
+/// Resolve the shared SVG's path, shape and stroke commands at their
+/// original coordinates and pass their vector outlines to Direct2D.
+pub(crate) fn load_geometries(factory: &ID2D1Factory, svg: &str) -> Option<Vec<ID2D1PathGeometry>> {
+    fn collect(
+        factory: &ID2D1Factory,
+        group: &usvg::Group,
+        out: &mut Vec<ID2D1PathGeometry>,
+    ) -> Option<()> {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(group) => collect(factory, group, out)?,
+                usvg::Node::Path(path) if path.is_visible() => {
+                    if let Some(fill) = path.fill() {
+                        let rule = match fill.rule() {
+                            usvg::FillRule::NonZero => D2D1_FILL_MODE_WINDING,
+                            usvg::FillRule::EvenOdd => D2D1_FILL_MODE_ALTERNATE,
+                        };
+                        let shape = path.data().clone().transform(path.abs_transform())?;
+                        out.push(load_path(factory, &shape, rule)?);
+                    }
+                    if let Some(stroke) = path.stroke() {
+                        let outline = path
+                            .data()
+                            .stroke(&stroke.to_tiny_skia(), 1.0)?
+                            .transform(path.abs_transform())?;
+                        out.push(load_path(factory, &outline, D2D1_FILL_MODE_WINDING)?);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(())
+    }
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
+    let mut out = Vec::new();
+    collect(factory, tree.root(), &mut out)?;
+    Some(out)
+}
+
+fn load_path(
+    factory: &ID2D1Factory,
+    path_data: &tiny_skia::Path,
+    rule: D2D1_FILL_MODE,
+) -> Option<ID2D1PathGeometry> {
     use tiny_skia::PathSegment;
 
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
-    let mut group = tree.root();
-    while let [usvg::Node::Group(child)] = group.children() {
-        group = child;
-    }
-    let [usvg::Node::Path(path)] = group.children() else {
-        return None;
-    };
-    let rule = match path.fill()?.rule() {
-        usvg::FillRule::NonZero => D2D1_FILL_MODE_WINDING,
-        usvg::FillRule::EvenOdd => D2D1_FILL_MODE_ALTERNATE,
-    };
-    let path_data = path.data().clone().transform(path.abs_transform())?;
     let geometry = unsafe { factory.CreatePathGeometry() }.ok()?;
     let sink = unsafe { geometry.Open() }.ok()?;
     let point = |p: tiny_skia::Point| Vector2 { X: p.x, Y: p.y };

@@ -1,12 +1,13 @@
 use crate::{
     agent, chrome, clipboard, editor,
     export::{self, Format},
+    find,
     icons::{Icon, Icons},
-    media, menu, picker, presenter,
-    read_surface, reader,
-    seed,
+    media, menu, picker, presenter, read_surface, reader, seed,
     session::{Mode, Session},
+    sidebar,
     storage::{self, OpenNote},
+    tips,
     workspace::Entry,
 };
 use smd_document::editing::{self, Edit};
@@ -29,16 +30,14 @@ use windows_sys::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Controls::{
-    InitCommonControlsEx, DRAWITEMSTRUCT, EM_CHARFROMPOS, EM_EMPTYUNDOBUFFER,
-    EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINEINDEX, EM_LINESCROLL, EM_REPLACESEL,
-    EM_SETRECTNP, EM_SETSEL, EM_UNDO, HTREEITEM, ICC_TREEVIEW_CLASSES,
-    INITCOMMONCONTROLSEX, NMHDR, NM_DBLCLK, ODS_FOCUS, TVE_EXPAND, TVGN_CARET, TVIF_PARAM,
-    TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVI_LAST, TVI_ROOT, TVM_DELETEITEM,
-    TVM_EXPAND, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_INSERTITEMW, TVM_SETBKCOLOR, TVM_SETTEXTCOLOR,
-    TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT,
+    DRAWITEMSTRUCT, EM_CHARFROMPOS, EM_EMPTYUNDOBUFFER, EM_GETFIRSTVISIBLELINE, EM_GETSEL,
+    EM_LIMITTEXT, EM_LINEINDEX, EM_LINESCROLL, EM_REPLACESEL, EM_SCROLLCARET, EM_SETRECTNP,
+    EM_SETSEL, EM_UNDO, NMHDR, ODS_FOCUS, WM_MOUSEHOVER, WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::HiDpi::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_SHIFT,
+};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint,
     RemoveWindowSubclass, SHBrowseForFolderW, SHGetPathFromIDListEx, SetWindowSubclass,
@@ -65,6 +64,7 @@ const TREE: usize = 116;
 const SEED: usize = 117;
 const RESET_SEED: usize = 118;
 const TREE_READY: u32 = WM_APP + 2;
+pub const WORKSPACE_OPEN: u32 = WM_APP + 9;
 const PDF: usize = 119;
 const THEMED_PDF: usize = 120;
 const OBSIDIAN: usize = 121;
@@ -84,22 +84,46 @@ const EXPORT_MENU: usize = 134;
 const UNDO: usize = 135;
 const REDO: usize = 136;
 const NEW_TAB: usize = 137;
+const SIDEBAR: usize = 138;
+const FIND: usize = 139;
+const SHARE: usize = 140;
+const MORE: usize = 141;
+const ZOOM_SLIDER: usize = 142;
+const CENTER_LOCK: usize = 143;
+const FIND_ENTRY: usize = 144;
+const FIND_STATUS: usize = 145;
+const FIND_PREVIOUS: usize = 146;
+const FIND_NEXT: usize = 147;
+const FIND_CLOSE: usize = 148;
+pub const FIND_DOCUMENT_READY: u32 = WM_APP + 4;
+const FIND_ACTIONS: &[(usize, &str)] = &[
+    (FIND_STATUS, "Match count"),
+    (FIND_PREVIOUS, "Previous match"),
+    (FIND_NEXT, "Next match"),
+    (FIND_CLOSE, "Close find"),
+];
 
 const TOOLBAR: &[(usize, &str)] = &[
+    (SIDEBAR, "Workspace folders"),
     (WORKSPACE, "Open folder"),
     (OPEN, "Open note"),
     (SAVE, "Save note"),
-    (RECENT, "Recent"),
+    (UNDO, "Undo"),
+    (REDO, "Redo"),
+    (FIND, "Find in note"),
+    (AGENTS, "AI agents"),
+    (SHARE, "Share note"),
+    (MORE, "More note actions"),
     (EXPORT_MENU, "Export"),
     (SETTINGS, "Settings"),
     (LIVE, "Live"),
     (SOURCE, "Source"),
     (READ, "Read"),
     (SPLIT, "Split"),
-    (ZOOM_OUT, "Zoom out"),
+    (ZOOM_SLIDER, "Content zoom"),
     (ZOOM_RESET, "Reset zoom"),
-    (ZOOM_IN, "Zoom in"),
     (FULLSCREEN, "Study fullscreen"),
+    (CENTER_LOCK, "Lock document to centre"),
 ];
 const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (OPEN, "Open note"),
@@ -235,7 +259,6 @@ struct Window {
     tab_names: RefCell<Vec<Vec<u16>>>,
     chrome: OnceCell<Option<chrome::Canvas>>,
     tree: Cell<HWND>,
-    tree_paths: RefCell<Vec<PathBuf>>,
     scan_revision: Arc<AtomicUsize>,
     scanned_workspace: Arc<Mutex<Option<Entry>>>,
     inactive: RefCell<Vec<Document>>,
@@ -244,7 +267,14 @@ struct Window {
     session_path: Option<PathBuf>,
     reader: Cell<HWND>,
     zoom: Cell<usize>,
+    zoom_drag: Cell<bool>,
+    sidebar_open: Cell<bool>,
+    find_active: Cell<bool>,
+    find_index: Cell<usize>,
+    find_status: RefCell<String>,
+    find_background: Cell<HBRUSH>,
     fullscreen: Cell<Option<WINDOWPLACEMENT>>,
+    tooltip: Cell<HWND>,
     buttons: RefCell<Vec<HWND>>,
     icons: OnceCell<Option<RefCell<Icons>>>,
     mode: Cell<Mode>,
@@ -261,6 +291,7 @@ struct Window {
 impl Window {
     unsafe fn add_controls(&self, parent: HWND, instance: HINSTANCE) -> bool {
         self.font.set(chrome_font(parent));
+        self.tooltip.set(tips::create(parent, instance));
         for &(id, name) in TOOLBAR {
             let button = CreateWindowExW(
                 0,
@@ -280,6 +311,61 @@ impl Window {
                 return false;
             }
             self.buttons.borrow_mut().push(button);
+            if !matches!(id, LIVE | SOURCE | READ | SPLIT | ZOOM_RESET) {
+                SetWindowSubclass(
+                    button,
+                    Some(tooltip_proc),
+                    2,
+                    (self as *const Self) as usize,
+                );
+            }
+            if id == ZOOM_SLIDER {
+                SetWindowSubclass(button, Some(zoom_proc), 1, (self as *const Self) as usize);
+            }
+        }
+        let field = CreateWindowExW(
+            0,
+            windows_sys::w!("EDIT"),
+            null(),
+            WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            0,
+            0,
+            0,
+            0,
+            parent,
+            FIND_ENTRY as HMENU,
+            instance,
+            null(),
+        );
+        if field.is_null() {
+            return false;
+        }
+        SendMessageW(field, WM_SETFONT, self.font.get() as usize, 1);
+        SendMessageW(
+            field,
+            0x1501,
+            0,
+            windows_sys::w!("Find in this note") as isize,
+        );
+        SendMessageW(field, EM_LIMITTEXT, 256, 0);
+        for &(id, name) in FIND_ACTIONS {
+            let control = CreateWindowExW(
+                0,
+                windows_sys::w!("BUTTON"),
+                wide(name).as_ptr(),
+                WS_CHILD | BS_OWNERDRAW as u32 | if id == FIND_STATUS { 0 } else { WS_TABSTOP },
+                0,
+                0,
+                0,
+                0,
+                parent,
+                id as HMENU,
+                instance,
+                null(),
+            );
+            if control.is_null() {
+                return false;
+            }
         }
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(tabs_proc),
@@ -289,39 +375,48 @@ impl Window {
             ..Default::default()
         });
         let tabs = CreateWindowExW(
-            0, TAB_CLASS, windows_sys::w!("Note tabs"),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS,
-            0, 0, 0, 0, parent, TAB_STRIP as HMENU, instance,
-            (self as *const Self).cast(),
-        );
-        if tabs.is_null() {
-            return false;
-        }
-        let tree = CreateWindowExW(
             0,
-            wide("SysTreeView32").as_ptr(),
-            null(),
-            WS_CHILD | WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT,
+            TAB_CLASS,
+            windows_sys::w!("Note tabs"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS,
             0,
             0,
             0,
             0,
             parent,
-            TREE as HMENU,
+            TAB_STRIP as HMENU,
             instance,
-            null(),
+            (self as *const Self).cast(),
+        );
+        if tabs.is_null() {
+            return false;
+        }
+        let tree = sidebar::create(
+            parent,
+            instance,
+            TREE,
+            self.sidebar_colors(),
+            self.font.get(),
         );
         if tree.is_null() {
             return false;
         }
         self.tree.set(tree);
-        SendMessageW(tree, WM_SETFONT, self.font.get() as usize, 1);
         self.tabs.set(tabs);
         let reader = read_surface::create(parent, RENDERED as i32, self.reader_colors());
         let source = CreateWindowExW(
-            0, wide("RICHEDIT50W").as_ptr(), null(),
+            0,
+            wide("RICHEDIT50W").as_ptr(),
+            null(),
             WS_CHILD | WS_TABSTOP | (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
-            0, 0, 0, 0, parent, EDIT as HMENU, instance, null(),
+            0,
+            0,
+            0,
+            0,
+            parent,
+            EDIT as HMENU,
+            instance,
+            null(),
         );
         if reader.is_null() || source.is_null() {
             return false;
@@ -340,7 +435,12 @@ impl Window {
             (self as *const Window) as usize,
         );
         DragAcceptFiles(self.source.get(), 1);
-        SendMessageW(self.source.get(), EM_SETEVENTMASK, 0, ENM_CHANGE | 0x0008_0000);
+        SendMessageW(
+            self.source.get(),
+            EM_SETEVENTMASK,
+            0,
+            ENM_CHANGE | 0x0008_0000,
+        );
         SendMessageW(source, EM_EXLIMITTEXT, 0, i32::MAX as isize);
         self.apply_zoom();
         self.apply_theme(parent);
@@ -352,43 +452,95 @@ impl Window {
         GetClientRect(parent, &mut client);
         let width = client.right.max(0);
         let fullscreen = self.fullscreen.get().is_some();
-        let top = if fullscreen { 0 } else { self.scale(parent, 160) };
+        let top = if fullscreen {
+            0
+        } else {
+            self.scale(parent, 184)
+        };
+        let find_open = self.find_active.get();
+        let find_top = top;
+        let top = top + if find_open { self.scale(parent, 54) } else { 0 };
         let height = (client.bottom - top).max(0);
+        let left = ((width - self.scale(parent, 900)) / 2).max(self.scale(parent, 24));
+        let right = width - left;
+        let find_y = find_top + self.scale(parent, 6);
+        let find_h = self.scale(parent, 36);
+        let field = GetDlgItem(parent, FIND_ENTRY as i32);
+        MoveWindow(
+            field,
+            left,
+            find_y,
+            (right - left - self.scale(parent, 238)).max(0),
+            find_h,
+            1,
+        );
+        ShowWindow(field, if find_open { SW_SHOWNA } else { SW_HIDE });
+        for ((id, _), (offset, size)) in
+            FIND_ACTIONS
+                .iter()
+                .zip([(228, 96), (129, 40), (86, 40), (43, 40)])
+        {
+            let button = GetDlgItem(parent, *id as i32);
+            MoveWindow(
+                button,
+                right - self.scale(parent, offset),
+                find_y,
+                self.scale(parent, size),
+                find_h,
+                1,
+            );
+            ShowWindow(button, if find_open { SW_SHOWNA } else { SW_HIDE });
+        }
         let chrome_visibility = if fullscreen { SW_HIDE } else { SW_SHOWNA };
         MoveWindow(
-            self.tabs.get(), self.scale(parent, 16), self.scale(parent, 46),
-            (width - self.scale(parent, 32)).max(0), self.scale(parent, 46), 1,
+            self.tabs.get(),
+            self.scale(parent, 16),
+            self.scale(parent, 68),
+            (width - self.scale(parent, 32)).max(0),
+            self.scale(parent, 54),
+            1,
         );
         ShowWindow(self.tabs.get(), chrome_visibility);
         for (&(id, _), &button) in TOOLBAR.iter().zip(self.buttons.borrow().iter()) {
             let (left, y, w, from_right) = match id {
-                WORKSPACE => (16, 3, 100, false),
-                OPEN => (122, 3, 94, false),
-                SAVE => (222, 3, 96, false),
-                RECENT => (324, 3, 78, false),
-                EXPORT_MENU => (182, 3, 86, true),
-                SETTINGS => (90, 3, 74, true),
-                LIVE => (15, 108, 65, false),
-                SOURCE => (80, 108, 82, false),
-                READ => (162, 108, 66, false),
-                SPLIT => (228, 108, 66, false),
-                ZOOM_OUT => (267, 108, 38, true),
-                ZOOM_RESET => (224, 108, 68, true),
-                ZOOM_IN => (151, 108, 38, true),
-                FULLSCREEN => (108, 108, 92, true),
+                SIDEBAR => (14, 14, 44, false),
+                WORKSPACE => (64, 14, 44, false),
+                OPEN => (114, 14, 132, false),
+                SAVE => (252, 14, 44, false),
+                UNDO => (302, 14, 44, false),
+                REDO => (352, 14, 44, false),
+                FIND => (356, 14, 44, true),
+                AGENTS => (306, 14, 44, true),
+                SHARE => (256, 14, 44, true),
+                MORE => (206, 14, 44, true),
+                EXPORT_MENU => (156, 14, 96, true),
+                SETTINGS => (54, 14, 44, true),
+                LIVE => (15, 132, 65, false),
+                SOURCE => (80, 132, 76, false),
+                READ => (156, 132, 66, false),
+                SPLIT => (222, 132, 66, false),
+                ZOOM_SLIDER => (330, 132, 140, true),
+                ZOOM_RESET => (184, 132, 76, true),
+                FULLSCREEN => (102, 132, 44, true),
+                CENTER_LOCK => (54, 132, 44, true),
                 _ => continue,
             };
             let x = self.scale(parent, left);
             MoveWindow(
-                button, if from_right { width - x } else { x }, self.scale(parent, y),
-                self.scale(parent, w), self.scale(parent, 38), 1,
+                button,
+                if from_right { width - x } else { x },
+                self.scale(parent, y),
+                self.scale(parent, w),
+                self.scale(parent, 38),
+                1,
             );
             ShowWindow(button, chrome_visibility);
         }
         let source = self.source.get();
         let anchor = visible_character(source);
         let mode = self.mode.get();
-        let show_tree = !fullscreen && self.session.borrow().workspace.is_some();
+        let show_tree =
+            !fullscreen && self.sidebar_open.get() && self.session.borrow().workspace.is_some();
         let margin = self.scale(parent, 12);
         let sidebar = if show_tree {
             self.scale(parent, 213)
@@ -412,7 +564,11 @@ impl Window {
         } else {
             (sidebar, section)
         };
-        let source_width = if mode == Mode::Split { divider } else { section };
+        let source_width = if mode == Mode::Split {
+            divider
+        } else {
+            section
+        };
         MoveWindow(self.source.get(), sidebar, top, source_width, height, 1);
         MoveWindow(self.reader.get(), rx, top, rw, height, 1);
         let mut rect = RECT::default();
@@ -428,7 +584,9 @@ impl Window {
         .min((width - 1).max(0) / 2);
         rect.left = side;
         rect.right -= side;
-        rect.top = self.scale(parent, if code { 24 } else { 22 }).min(rect.bottom);
+        rect.top = self
+            .scale(parent, if code { 24 } else { 22 })
+            .min(rect.bottom);
         SendMessageW(source, EM_SETRECTNP, 0, (&rect as *const RECT) as isize);
         ShowWindow(
             self.source.get(),
@@ -457,12 +615,18 @@ impl Window {
         let limit = (area.right - plus_width).max(0);
         let names = self.tab_names.borrow();
         let nominal_width = |name: &[u16]| {
-            self.scale(hwnd, (name.len() as i32 * 8 + 38).clamp(94, 330))
+            self.scale(
+                hwnd,
+                (name.len().saturating_sub(1) as i32 * 8 + 56).clamp(110, 330),
+            )
         };
         let mut first = 0;
         let active = self.active.get();
         if let Some(before_active) = names.get(..active) {
-            let mut occupied: i32 = before_active.iter().map(|name| nominal_width(name) + gap).sum();
+            let mut occupied: i32 = before_active
+                .iter()
+                .map(|name| nominal_width(name) + gap)
+                .sum();
             while first < active && occupied + self.scale(hwnd, 94) > limit {
                 occupied -= nominal_width(&names[first]) + gap;
                 first += 1;
@@ -475,11 +639,22 @@ impl Window {
             if width <= self.scale(hwnd, 42) {
                 break;
             }
-            tabs.push((index, RECT { left: x, top, right: x + width, bottom: top + height }));
+            tabs.push((
+                index,
+                RECT {
+                    left: x,
+                    top,
+                    right: x + width,
+                    bottom: top + height,
+                },
+            ));
             x += width + gap;
         }
         let plus = RECT {
-            left: x.min(limit), top, right: (x + plus_width).min(area.right), bottom: top + height,
+            left: x.min(limit),
+            top,
+            right: (x + plus_width).min(area.right),
+            bottom: top + height,
         };
         (tabs, plus)
     }
@@ -491,12 +666,19 @@ impl Window {
         let colors = self.colors();
         let active = self.active.get();
         let focused = GetFocus() == hwnd;
-        let painted = self.chrome.get_or_init(|| chrome::Canvas::new().ok()).as_ref()
-            .is_some_and(|canvas| canvas.paint(hdc, area, colors.tabs, |canvas| {
-                if let Some((_, rect)) = tabs.iter().find(|(index, _)| *index == active) {
-                    canvas.pill(*rect, colors.surface, focused.then_some(colors.accent));
-                }
-            }).is_ok());
+        let painted = self
+            .chrome
+            .get_or_init(|| chrome::Canvas::new().ok())
+            .as_ref()
+            .is_some_and(|canvas| {
+                canvas
+                    .paint(hdc, area, colors.tabs, |canvas| {
+                        if let Some((_, rect)) = tabs.iter().find(|(index, _)| *index == active) {
+                            canvas.pill(*rect, colors.surface, focused.then_some(colors.accent));
+                        }
+                    })
+                    .is_ok()
+            });
         if !painted {
             let brush = CreateSolidBrush(colors.tabs);
             FillRect(hdc, &area, brush);
@@ -509,18 +691,61 @@ impl Window {
         let close_width = self.scale(hwnd, 32);
         let names = self.tab_names.borrow();
         for (index, rect) in tabs {
-            let close = RECT { left: rect.right - close_width, ..rect };
-            let name = RECT { left: rect.left + padding, right: close.left, ..rect };
+            let close = RECT {
+                left: rect.right - close_width,
+                ..rect
+            };
+            let name = RECT {
+                left: rect.left + padding,
+                right: close.left,
+                ..rect
+            };
             draw_tab_label(hdc, &names[index], name, DT_LEFT | DT_END_ELLIPSIS);
-            draw_tab_label(hdc, &[0x00d7, 0], close, DT_CENTER);
+            if !self.draw_tab_icon(hwnd, hdc, Icon::Close, close, active == index) {
+                draw_tab_label(hdc, &[0x00d7, 0], close, DT_CENTER);
+            }
         }
-        draw_tab_label(hdc, &[0x002b, 0], plus, DT_CENTER);
+        if !self.draw_tab_icon(hwnd, hdc, Icon::Add, plus, false) {
+            draw_tab_label(hdc, &[0x002b, 0], plus, DT_CENTER);
+        }
         SelectObject(hdc, old);
+    }
+
+    unsafe fn draw_tab_icon(
+        &self,
+        hwnd: HWND,
+        hdc: HDC,
+        icon: Icon,
+        area: RECT,
+        active: bool,
+    ) -> bool {
+        let colors = self.colors();
+        let size = self.scale(hwnd, 16);
+        let left = (area.left + area.right - size) / 2;
+        let top = (area.top + area.bottom - size) / 2;
+        self.icons
+            .get_or_init(|| Icons::new().map(RefCell::new))
+            .as_ref()
+            .is_some_and(|icons| {
+                icons
+                    .borrow_mut()
+                    .draw(
+                        icon,
+                        hdc,
+                        left,
+                        top,
+                        size,
+                        colors.text,
+                        if active { colors.surface } else { colors.tabs },
+                    )
+                    .is_some()
+            })
     }
 
     unsafe fn draw_button(&self, item: &DRAWITEMSTRUCT) {
         let id = item.CtlID as usize;
         let zoom;
+        let find_status;
         let label = match id {
             ZOOM_OUT => "−",
             ZOOM_IN => "+",
@@ -529,6 +754,13 @@ impl Window {
                 &zoom
             }
             FULLSCREEN => "Fullscreen",
+            FIND_STATUS => {
+                find_status = self.find_status.borrow();
+                &find_status
+            }
+            FIND_PREVIOUS => "↑",
+            FIND_NEXT => "↓",
+            FIND_CLOSE => "×",
             _ => {
                 let Some(&(_, name)) = TOOLBAR.iter().find(|&&(command, _)| command == id) else {
                     return;
@@ -541,10 +773,14 @@ impl Window {
             (READ, Mode::Read) | (LIVE, Mode::Live) | (SOURCE, Mode::Source) | (SPLIT, Mode::Split)
         );
         let colors = self.colors();
+        if id == ZOOM_SLIDER {
+            self.draw_zoom(item, colors);
+            return;
+        }
         let prominent = active || id == EXPORT_MENU;
         let color = if prominent {
             colors.accent
-        } else if matches!(id, ZOOM_IN | ZOOM_OUT | ZOOM_RESET | FULLSCREEN)
+        } else if matches!(id, ZOOM_RESET | FULLSCREEN | CENTER_LOCK)
             || item.itemState & ODS_FOCUS != 0
         {
             colors.surface
@@ -553,16 +789,23 @@ impl Window {
         };
         let mut rect = item.rcItem;
         let focused = item.itemState & ODS_FOCUS != 0;
-        let painted = self.chrome.get_or_init(|| chrome::Canvas::new().ok()).as_ref()
-            .is_some_and(|canvas| canvas.paint(item.hDC, rect, colors.canvas, |canvas| {
-                let mut shape = rect;
-                let inset = self.scale(item.hwndItem, 2);
-                shape.left += inset;
-                shape.top += inset;
-                shape.right -= inset;
-                shape.bottom -= inset;
-                canvas.pill(shape, color, focused.then_some(colors.accent));
-            }).is_ok());
+        let painted = self
+            .chrome
+            .get_or_init(|| chrome::Canvas::new().ok())
+            .as_ref()
+            .is_some_and(|canvas| {
+                canvas
+                    .paint(item.hDC, rect, colors.canvas, |canvas| {
+                        let mut shape = rect;
+                        let inset = self.scale(item.hwndItem, 2);
+                        shape.left += inset;
+                        shape.top += inset;
+                        shape.right -= inset;
+                        shape.bottom -= inset;
+                        canvas.pill(shape, color, focused.then_some(colors.accent));
+                    })
+                    .is_ok()
+            });
         if !painted {
             let brush = CreateSolidBrush(color);
             FillRect(item.hDC, &rect, brush);
@@ -570,15 +813,38 @@ impl Window {
         }
         let old_font = SelectObject(item.hDC, self.font.get());
         SetBkMode(item.hDC, TRANSPARENT as i32);
-        let ink = if prominent { colors.on_accent } else { colors.text };
+        let ink = if prominent {
+            colors.on_accent
+        } else {
+            colors.text
+        };
         SetTextColor(item.hDC, ink);
         let icon = match id {
+            SIDEBAR => Some(Icon::Sidebar),
+            UNDO => Some(Icon::Undo),
+            REDO => Some(Icon::Redo),
+            FIND => Some(Icon::Find),
+            AGENTS => Some(Icon::Agents),
+            SHARE => Some(Icon::Share),
+            MORE => Some(Icon::More),
+            FIND_CLOSE => Some(Icon::Close),
+            FIND_PREVIOUS => Some(Icon::FindPrevious),
+            FIND_NEXT => Some(Icon::FindNext),
+            CENTER_LOCK => Some(if self.session.borrow().center_lock.unwrap_or(true) {
+                Icon::Lock
+            } else {
+                Icon::Unlock
+            }),
             WORKSPACE => Some(Icon::OpenFolder),
             OPEN => Some(Icon::OpenNote),
             SAVE => Some(Icon::Save),
             SETTINGS => Some(Icon::Settings),
             EXPORT_MENU => Some(Icon::Export),
-            FULLSCREEN => Some(Icon::Fullscreen),
+            FULLSCREEN => Some(if self.fullscreen.get().is_some() {
+                Icon::ExitFullscreen
+            } else {
+                Icon::Fullscreen
+            }),
             _ => None,
         };
         let label_with_icon = matches!(id, OPEN | EXPORT_MENU);
@@ -589,7 +855,10 @@ impl Window {
             let left = if label_with_icon {
                 let mut text_size = SIZE::default();
                 GetTextExtentPoint32W(
-                    item.hDC, wide_label.as_ptr(), wide_label.len() as i32 - 1, &mut text_size,
+                    item.hDC,
+                    wide_label.as_ptr(),
+                    wide_label.len() as i32 - 1,
+                    &mut text_size,
                 );
                 (rect.left + rect.right - size - gap - text_size.cx) / 2
             } else {
@@ -598,7 +867,11 @@ impl Window {
             let top = (rect.top + rect.bottom - size) / 2;
             let icons = self.icons.get_or_init(|| Icons::new().map(RefCell::new));
             let Some(icons) = icons else { return false };
-            if icons.borrow_mut().draw(icon, item.hDC, left, top, size, ink, color).is_none() {
+            if icons
+                .borrow_mut()
+                .draw(icon, item.hDC, left, top, size, ink, color)
+                .is_none()
+            {
                 return false;
             }
             rect.left = left + size + gap;
@@ -615,6 +888,55 @@ impl Window {
             );
         }
         SelectObject(item.hDC, old_font);
+    }
+
+    unsafe fn draw_zoom(&self, item: &DRAWITEMSTRUCT, colors: Palette) {
+        let Some(canvas) = self
+            .chrome
+            .get_or_init(|| chrome::Canvas::new().ok())
+            .as_ref()
+        else {
+            return;
+        };
+        let hwnd = item.hwndItem;
+        let rect = item.rcItem;
+        let padding = self.scale(hwnd, 5);
+        let middle = (rect.top + rect.bottom) / 2;
+        let half = self.scale(hwnd, 8);
+        let travel = (rect.right - padding * 2).max(1);
+        let position = padding + travel * (self.zoom.get() as i32 - 40) / 260;
+        let track = RECT {
+            left: padding,
+            top: middle - half,
+            right: rect.right - padding,
+            bottom: middle + half,
+        };
+        let focused = item.itemState & ODS_FOCUS != 0;
+        let _ = canvas.paint(item.hDC, rect, colors.canvas, |canvas| {
+            canvas.pill(track, colors.surface, focused.then_some(colors.accent));
+            if position > padding + half {
+                canvas.pill(
+                    RECT {
+                        right: position,
+                        ..track
+                    },
+                    colors.accent,
+                    None,
+                );
+            }
+            let handle = self.scale(hwnd, 3);
+            let overhang = self.scale(hwnd, 9);
+            canvas.pill(
+                RECT {
+                    left: position - handle,
+                    top: track.top - overhang / 2,
+                    right: position + handle,
+                    bottom: track.bottom + overhang / 2,
+                },
+                colors.accent,
+                None,
+            );
+        });
     }
 
     fn colors(&self) -> Palette {
@@ -653,7 +975,7 @@ impl Window {
                 let scheme = seed::colors(seed_rgb, session.dark);
                 Palette {
                     canvas: from_rgb(scheme.surface),
-                    tabs: from_rgb(seed::mix(scheme.surface, scheme.surface_low, 0.45)),
+                    tabs: from_rgb(scheme.surface),
                     surface: from_rgb(scheme.surface_high),
                     text: from_rgb(scheme.on_surface),
                     accent: from_rgb(scheme.primary),
@@ -686,6 +1008,17 @@ impl Window {
             (&dark as *const i32).cast(),
             4,
         );
+        let corners = if fullscreen {
+            DWMWCP_DONOTROUND
+        } else {
+            DWMWCP_ROUND
+        };
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&corners as *const i32).cast(),
+            4,
+        );
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE as u32,
@@ -693,9 +1026,19 @@ impl Window {
             4,
         );
         let colors = self.colors();
-        SendMessageW(self.tree.get(), TVM_SETBKCOLOR, 0, colors.canvas as isize);
-        SendMessageW(self.tree.get(), TVM_SETTEXTCOLOR, 0, colors.text as isize);
-        SendMessageW(self.source.get(), EM_SETBKGNDCOLOR, 0, colors.canvas as isize);
+        let brush = self
+            .find_background
+            .replace(CreateSolidBrush(colors.surface));
+        if !brush.is_null() {
+            DeleteObject(brush);
+        }
+        sidebar::theme(self.tree.get(), self.sidebar_colors(), self.font.get());
+        SendMessageW(
+            self.source.get(),
+            EM_SETBKGNDCOLOR,
+            0,
+            colors.canvas as isize,
+        );
         read_surface::theme(self.reader.get(), self.reader_colors());
         self.style_editor(self.mode.get());
         InvalidateRect(hwnd, null(), 1);
@@ -729,40 +1072,16 @@ impl Window {
         let Some(root) = self.scanned_workspace.lock().unwrap().take() else {
             return;
         };
-        let tree = self.tree.get();
-        SendMessageW(tree, WM_SETREDRAW, 0, 0);
-        SendMessageW(tree, TVM_DELETEITEM, 0, TVI_ROOT as isize);
-        let mut paths = self.tree_paths.borrow_mut();
-        paths.clear();
-        let mut budget = 2_000;
-        let item = add_tree_item(tree, TVI_ROOT, &root, 0, &mut paths, &mut budget);
-        SendMessageW(tree, TVM_EXPAND, TVE_EXPAND as usize, item as isize);
-        SendMessageW(tree, WM_SETREDRAW, 1, 0);
-        InvalidateRect(tree, null(), 1);
+        sidebar::install(self.tree.get(), root);
     }
 
-    unsafe fn open_tree_note(&self, parent: HWND) {
-        let tree = self.tree.get();
-        let selected = SendMessageW(tree, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
-        if selected == 0 {
-            return;
-        }
-        let mut item = TVITEMW {
-            mask: TVIF_PARAM,
-            hItem: selected as HTREEITEM,
-            ..Default::default()
-        };
-        if SendMessageW(tree, TVM_GETITEMW, 0, (&mut item as *mut TVITEMW) as isize) != 0
-            && item.lParam > 0
-        {
-            let path = self
-                .tree_paths
-                .borrow()
-                .get(item.lParam as usize - 1)
-                .cloned();
-            if let Some(path) = path {
-                self.open(parent, path);
-            }
+    fn sidebar_colors(&self) -> sidebar::Colors {
+        let colors = self.colors();
+        sidebar::Colors {
+            background: colors.canvas,
+            surface: colors.surface,
+            text: colors.text,
+            accent: colors.accent,
         }
     }
 
@@ -784,23 +1103,35 @@ impl Window {
             .document_paths()
             .into_iter()
             .chain(session.recent.iter().cloned())
-            .chain(self.tree_paths.borrow().iter().cloned())
+            .chain(sidebar::notes(self.tree.get()))
             .filter(|path| seen.insert(path.clone()))
             .collect();
-        let names: Vec<_> = notes.iter().map(|path| {
-            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-            let folder = path.parent().unwrap_or(Path::new(""));
-            let folder = session.workspace.as_deref()
-                .and_then(|root| folder.strip_prefix(root).ok()).unwrap_or(folder);
-            if folder.as_os_str().is_empty() {
-                name.into_owned()
-            } else {
-                format!("{name}   {}", folder.display())
-            }
-        }).collect();
+        let names: Vec<_> = notes
+            .iter()
+            .map(|path| {
+                let name = path
+                    .file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy();
+                let folder = path.parent().unwrap_or(Path::new(""));
+                let folder = session
+                    .workspace
+                    .as_deref()
+                    .and_then(|root| folder.strip_prefix(root).ok())
+                    .unwrap_or(folder);
+                if folder.as_os_str().is_empty() {
+                    name.into_owned()
+                } else {
+                    format!("{name}   {}", folder.display())
+                }
+            })
+            .collect();
         drop(session);
-        let labels: Vec<_> = names.iter().map(String::as_str)
-            .chain(PALETTE_COMMANDS.iter().map(|entry| entry.1)).collect();
+        let labels: Vec<_> = names
+            .iter()
+            .map(String::as_str)
+            .chain(PALETTE_COMMANDS.iter().map(|entry| entry.1))
+            .collect();
         let colors = self.colors();
         if let Some(selected) =
             picker::quick_switcher(parent, &labels, notes.len(), colors.canvas, colors.text)
@@ -913,6 +1244,68 @@ impl Window {
         self.activate(parent);
     }
 
+    unsafe fn open_find(&self, parent: HWND) {
+        self.find_active.set(true);
+        self.layout(parent);
+        let field = GetDlgItem(parent, FIND_ENTRY as i32);
+        SetFocus(field);
+        SendMessageW(field, EM_SETSEL, 0, -1);
+        self.update_find(parent, 0);
+    }
+
+    unsafe fn close_find(&self, parent: HWND) {
+        self.find_active.set(false);
+        read_surface::show_match(self.reader.get(), None);
+        self.layout(parent);
+        SetFocus(if self.mode.get() == Mode::Read {
+            self.reader.get()
+        } else {
+            self.source.get()
+        });
+    }
+
+    unsafe fn update_find(&self, parent: HWND, movement: i32) {
+        if !self.find_active.get() {
+            return;
+        }
+        let field = GetDlgItem(parent, FIND_ENTRY as i32);
+        let mut buffer = [0u16; 257];
+        let len = GetWindowTextW(field, buffer.as_mut_ptr(), buffer.len() as i32).max(0) as usize;
+        let query = String::from_utf16_lossy(&buffer[..len]);
+        let in_reader = self.mode.get() == Mode::Read;
+        let mut reader_matches = Vec::new();
+        let mut source_matches = Vec::new();
+        let count = if in_reader {
+            reader_matches = read_surface::find_matches(self.reader.get(), &query);
+            reader_matches.len()
+        } else {
+            source_matches = find::matches(&self.source_text(), &query);
+            source_matches.len()
+        };
+        let index = if count == 0 || movement == 0 {
+            0
+        } else {
+            (self.find_index.get() as i32 + movement).rem_euclid(count as i32) as usize
+        };
+        self.find_index.set(index);
+        if in_reader {
+            read_surface::show_match(self.reader.get(), reader_matches.get(index).cloned());
+        } else if let Some(range) = source_matches.get(index) {
+            let source = self.source.get();
+            SendMessageW(source, EM_SETSEL, range.start as usize, range.end as isize);
+            SendMessageW(source, EM_SCROLLCARET, 0, 0);
+            self.highlight_reader();
+        }
+        self.find_status.replace(if count != 0 {
+            format!("{} / {count}", index + 1)
+        } else if query.is_empty() {
+            String::new()
+        } else {
+            "0 matches".into()
+        });
+        InvalidateRect(GetDlgItem(parent, FIND_STATUS as i32), null(), 0);
+    }
+
     unsafe fn new_tab(&self, parent: HWND) {
         if self.document.borrow().path().is_none() && !self.document.borrow().dirty {
             self.show_mode(parent, Mode::Live);
@@ -920,10 +1313,13 @@ impl Window {
         }
         self.stash();
         let mut inactive = self.inactive.borrow_mut();
-        inactive.insert(self.active.get(), self.document.replace(Document {
-            mode: Mode::Live,
-            ..Default::default()
-        }));
+        inactive.insert(
+            self.active.get(),
+            self.document.replace(Document {
+                mode: Mode::Live,
+                ..Default::default()
+            }),
+        );
         self.active.set(inactive.len());
         drop(inactive);
         self.activate(parent);
@@ -936,12 +1332,18 @@ impl Window {
             return;
         }
         let index = requested - usize::from(requested > active);
-        let dirty = self.inactive.borrow().get(index).is_some_and(|doc| doc.dirty);
-        if dirty && message(
-            parent,
-            "Close this tab and discard its unsaved edits?",
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
-        ) != IDYES {
+        let dirty = self
+            .inactive
+            .borrow()
+            .get(index)
+            .is_some_and(|doc| doc.dirty);
+        if dirty
+            && message(
+                parent,
+                "Close this tab and discard its unsaved edits?",
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+            ) != IDYES
+        {
             return;
         }
         self.inactive.borrow_mut().remove(index);
@@ -1246,9 +1648,15 @@ impl Window {
             return;
         }
         let colors = self.colors();
-        if let Some(chosen) = crate::repair::choose(hwnd, &text, &changes, colors.canvas, colors.text) {
+        if let Some(chosen) =
+            crate::repair::choose(hwnd, &text, &changes, colors.canvas, colors.text)
+        {
             if self.source_text() != text {
-                message(hwnd, "The note changed. Open the review again to see current repairs.", MB_OK);
+                message(
+                    hwnd,
+                    "The note changed. Open the review again to see current repairs.",
+                    MB_OK,
+                );
                 return;
             }
             let repaired = repair::apply_repairs(&text, &chosen);
@@ -1273,10 +1681,18 @@ impl Window {
         use menu::Item;
         let items = if anchor == RECENT {
             let session = self.session.borrow();
-            let mut items: Vec<_> = session.recent.iter().enumerate().map(|(index, path)| {
-                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-                Item::new(RECENT_FIRST + index, name)
-            }).collect();
+            let mut items: Vec<_> = session
+                .recent
+                .iter()
+                .enumerate()
+                .map(|(index, path)| {
+                    let name = path
+                        .file_name()
+                        .unwrap_or(path.as_os_str())
+                        .to_string_lossy();
+                    Item::new(RECENT_FIRST + index, name)
+                })
+                .collect();
             if items.is_empty() {
                 items.push(Item::new(0, "No recent notes"));
             } else {
@@ -1288,7 +1704,22 @@ impl Window {
                 (PDF, "Export PDF…"),
                 (THEMED_PDF, "Export light Material PDF…"),
                 (OBSIDIAN, "Export Obsidian ZIP…"),
-            ].into_iter().map(|(id, title)| Item::new(id, title)).collect::<Vec<_>>()
+            ]
+            .into_iter()
+            .map(|(id, title)| Item::new(id, title))
+            .collect::<Vec<_>>()
+        } else if anchor == MORE {
+            [
+                (RECENT, "Recent notes"),
+                (SAVE_AS, "Save as…"),
+                (WORDS, "Word count"),
+                (PRESENT_STEPS, "Present steps…"),
+                (VIEW_MEDIA, "View media…"),
+                (REPAIR, "Repair LaTeX…"),
+            ]
+            .into_iter()
+            .map(|(id, title)| Item::new(id, title))
+            .collect::<Vec<_>>()
         } else {
             let dark = self.session.borrow().dark;
             let mut items = [
@@ -1301,19 +1732,30 @@ impl Window {
                 (PRESENT_STEPS, "Present steps…"),
                 (AGENTS, "AI agents…"),
                 (REPAIR, "Repair LaTeX…"),
-            ].into_iter().map(|(id, title)| Item::new(id, title)).collect::<Vec<_>>();
+            ]
+            .into_iter()
+            .map(|(id, title)| Item::new(id, title))
+            .collect::<Vec<_>>();
             items[usize::from(dark)].checked = true;
             items
         };
         let mut rect = RECT::default();
-        GetWindowRect(GetDlgItem(parent, anchor as i32), &mut rect);
+        GetWindowRect(
+            GetDlgItem(parent, if anchor == RECENT { MORE } else { anchor } as i32),
+            &mut rect,
+        );
         let colors = self.colors();
-        menu::show(parent, rect, &items, menu::Style {
-            background: colors.surface,
-            selected: colors.tabs,
-            ink: colors.text,
-            font: self.font.get(),
-        })
+        menu::show(
+            parent,
+            rect,
+            &items,
+            menu::Style {
+                background: colors.surface,
+                selected: colors.tabs,
+                ink: colors.text,
+                font: self.font.get(),
+            },
+        )
     }
 
     unsafe fn source_text(&self) -> String {
@@ -1527,9 +1969,9 @@ impl Window {
                 (entry.file_type().ok()?.is_file() && crate::workspace::note_path(&path))
                     .then_some(path)
             });
-        let tree = self.tree_paths.borrow();
+        let tree = unsafe { sidebar::notes(self.tree.get()) };
         let mut paths: Vec<_> = nearby
-            .chain(tree.iter().cloned())
+            .chain(tree)
             .chain(session.recent.iter().cloned())
             .collect();
         paths.sort_unstable();
@@ -1807,7 +2249,10 @@ impl Window {
     fn reader_colors(&self) -> read_surface::Colors {
         let colors = self.colors();
         read_surface::Colors {
-            background: colors.canvas, text: colors.text, surface: colors.surface, accent: colors.accent,
+            background: colors.canvas,
+            text: colors.text,
+            surface: colors.surface,
+            accent: colors.accent,
         }
     }
 
@@ -1820,18 +2265,27 @@ impl Window {
         } else {
             reader::Source::Edited(document.text().to_owned())
         };
-        read_surface::request(self.reader.get(), reader::Preview {
-            source,
-            text: self.colors().text,
-            origin: self.media_origin(),
-            palette: self.media_palette(),
-        }, document.reader_anchor);
+        read_surface::request(
+            self.reader.get(),
+            reader::Preview {
+                source,
+                text: self.colors().text,
+                origin: self.media_origin(),
+                palette: self.media_palette(),
+            },
+            document.reader_anchor,
+        );
     }
 
     unsafe fn highlight_reader(&self) {
         let position = if self.mode.get() == Mode::Split && !self.populating.get() {
             let mut start = 0u32;
-            SendMessageW(self.source.get(), EM_GETSEL, (&mut start as *mut u32) as usize, 0);
+            SendMessageW(
+                self.source.get(),
+                EM_GETSEL,
+                (&mut start as *mut u32) as usize,
+                0,
+            );
             Some(start as usize)
         } else {
             None
@@ -1845,7 +2299,12 @@ impl Window {
             SetWindowLongW(hwnd, GWL_STYLE, (style | WS_OVERLAPPEDWINDOW) as i32);
             SetWindowPlacement(hwnd, &placement);
             SetWindowPos(
-                hwnd, null_mut(), 0, 0, 0, 0,
+                hwnd,
+                null_mut(),
+                0,
+                0,
+                0,
+                0,
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         } else {
@@ -1858,7 +2317,10 @@ impl Window {
                 ..Default::default()
             };
             if GetWindowPlacement(hwnd, &mut placement) == 0
-                || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor) == 0
+                || GetMonitorInfoW(
+                    MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                    &mut monitor,
+                ) == 0
             {
                 return;
             }
@@ -1866,7 +2328,12 @@ impl Window {
             SetWindowLongW(hwnd, GWL_STYLE, (style & !WS_OVERLAPPEDWINDOW) as i32);
             let rect = monitor.rcMonitor;
             SetWindowPos(
-                hwnd, null_mut(), rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                hwnd,
+                null_mut(),
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
                 SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
@@ -1881,12 +2348,18 @@ impl Window {
             ZOOM_OUT => (current / 1.1).round() as usize,
             _ => 100,
         };
+        self.set_zoom(next);
+    }
+
+    unsafe fn set_zoom(&self, next: usize) {
         let next = next.clamp(40, 300);
         if self.zoom.replace(next) != next {
             self.session.borrow_mut().zoom = Some(next);
             self.apply_zoom();
-            let button = GetDlgItem(GetParent(self.reader.get()), ZOOM_RESET as i32);
-            InvalidateRect(button, null(), 0);
+            let parent = GetParent(self.reader.get());
+            for id in [ZOOM_RESET, ZOOM_SLIDER] {
+                InvalidateRect(GetDlgItem(parent, id as i32), null(), 0);
+            }
         }
     }
 
@@ -1895,7 +2368,11 @@ impl Window {
         let anchor = visible_character(source);
         SendMessageW(source, EM_SETZOOM, self.zoom.get(), 100);
         restore_character(source, anchor);
-        read_surface::zoom(self.reader.get(), self.zoom.get());
+        read_surface::zoom(
+            self.reader.get(),
+            self.zoom.get(),
+            self.session.borrow().center_lock.unwrap_or(true),
+        );
     }
 
     unsafe fn present_steps(&self, parent: HWND) {
@@ -1994,54 +2471,6 @@ impl Window {
     }
 }
 
-unsafe fn add_tree_item(
-    tree: HWND,
-    parent: HTREEITEM,
-    entry: &Entry,
-    depth: usize,
-    paths: &mut Vec<PathBuf>,
-    budget: &mut usize,
-) -> HTREEITEM {
-    if *budget == 0 {
-        return TVI_ROOT;
-    }
-    *budget -= 1;
-    let name = entry.path.file_name().unwrap_or(entry.path.as_os_str());
-    let mut name = wide(&name.to_string_lossy());
-    let parameter = if depth > 0 && entry.children.is_empty() {
-        paths.push(entry.path.clone());
-        paths.len() as isize
-    } else {
-        0
-    };
-    let item = TVITEMW {
-        mask: TVIF_TEXT | TVIF_PARAM,
-        pszText: name.as_mut_ptr(),
-        lParam: parameter,
-        ..Default::default()
-    };
-    let insert = TVINSERTSTRUCTW {
-        hParent: parent,
-        hInsertAfter: TVI_LAST,
-        Anonymous: TVINSERTSTRUCTW_0 { item },
-    };
-    let handle = SendMessageW(
-        tree,
-        TVM_INSERTITEMW,
-        0,
-        (&insert as *const TVINSERTSTRUCTW) as isize,
-    ) as HTREEITEM;
-    if handle != 0 {
-        for child in &entry.children {
-            if *budget == 0 {
-                break;
-            }
-            add_tree_item(tree, handle, child, depth + 1, paths, budget);
-        }
-    }
-    handle
-}
-
 unsafe fn choose_workspace(parent: HWND) -> Option<PathBuf> {
     let mut label = [0u16; 260];
     let mut path = vec![0u16; 32_768];
@@ -2110,7 +2539,11 @@ struct CharFormat {
 
 impl CharFormat {
     fn source(color: u32, mode: Mode) -> Self {
-        let family = if mode == Mode::Live { crate::fonts::BODY } else { "JetBrains Mono" };
+        let family = if mode == Mode::Live {
+            crate::fonts::BODY
+        } else {
+            "JetBrains Mono"
+        };
         let mut face = [0; 32];
         for (slot, unit) in face.iter_mut().zip(family.encode_utf16()) {
             *slot = unit;
@@ -2194,7 +2627,13 @@ unsafe fn file_dialog(parent: HWND, save: bool, filter: &str, suffix: &str) -> O
 }
 
 unsafe fn draw_tab_label(hdc: HDC, name: &[u16], mut rect: RECT, flags: u32) {
-    DrawTextW(hdc, name.as_ptr(), -1, &mut rect, flags | DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(
+        hdc,
+        name.as_ptr(),
+        -1,
+        &mut rect,
+        flags | DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE,
+    );
 }
 
 unsafe extern "system" fn tabs_proc(
@@ -2219,7 +2658,9 @@ unsafe extern "system" fn tabs_proc(
             window.draw_tabs(hwnd, dc);
             EndPaint(hwnd, &paint);
         }
-        WM_SETFOCUS | WM_KILLFOCUS => { InvalidateRect(hwnd, null(), 0); }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            InvalidateRect(hwnd, null(), 0);
+        }
         WM_GETDLGCODE => return DLGC_WANTARROWS as isize,
         WM_KEYDOWN if matches!(wparam, 0x25 | 0x27 | 0x24 | 0x23) => {
             let active = window.active.get();
@@ -2234,7 +2675,10 @@ unsafe extern "system" fn tabs_proc(
             SetFocus(hwnd);
         }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
-            let point = POINT { x: lparam as i16 as i32, y: (lparam >> 16) as i16 as i32 };
+            let point = POINT {
+                x: lparam as i16 as i32,
+                y: (lparam >> 16) as i16 as i32,
+            };
             let (tabs, plus) = window.tab_rects(hwnd);
             if let Some((index, rect)) = tabs.iter().find(|(_, rect)| PtInRect(rect, point) != 0) {
                 if msg == WM_MBUTTONDOWN || point.x >= rect.right - window.scale(hwnd, 32) {
@@ -2249,6 +2693,92 @@ unsafe extern "system" fn tabs_proc(
         _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
     }
     0
+}
+
+unsafe extern "system" fn tooltip_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    state: usize,
+) -> LRESULT {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        TrackMouseEvent, TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT,
+    };
+    let window = &*(state as *const Window);
+    let tip = window.tooltip.get();
+    match msg {
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, Some(tooltip_proc), id);
+        }
+        WM_MOUSEMOVE if IsWindowVisible(tip) == 0 => {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_HOVER | TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 460,
+            };
+            TrackMouseEvent(&mut track);
+        }
+        WM_MOUSEHOVER => {
+            let colors = window.colors();
+            tips::show(tip, hwnd, colors.surface, colors.text, window.font.get());
+        }
+        WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_KILLFOCUS => {
+            ShowWindow(tip, SW_HIDE);
+        }
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, w, l)
+}
+
+unsafe extern "system" fn zoom_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    subclass: usize,
+    state: usize,
+) -> LRESULT {
+    let window = &*(state as *const Window);
+    match msg {
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, Some(zoom_proc), subclass);
+        }
+        WM_GETDLGCODE => return DLGC_WANTARROWS as isize,
+        WM_KEYDOWN if matches!(w, 0x25 | 0x27 | 0x24 | 0x23) => {
+            let next = match w {
+                0x25 => window.zoom.get().saturating_sub(5),
+                0x27 => window.zoom.get() + 5,
+                0x24 => 40,
+                _ => 300,
+            };
+            window.set_zoom(next);
+            return 0;
+        }
+        WM_LBUTTONDOWN | WM_MOUSEMOVE if msg == WM_LBUTTONDOWN || window.zoom_drag.get() => {
+            if msg == WM_LBUTTONDOWN {
+                SetFocus(hwnd);
+                SetCapture(hwnd);
+                window.zoom_drag.set(true);
+            }
+            let mut area = RECT::default();
+            GetClientRect(hwnd, &mut area);
+            let inset = window.scale(hwnd, 5);
+            let width = (area.right - 2 * inset).max(1);
+            let point = (l as i16 as i32 - inset).clamp(0, width);
+            window.set_zoom(40 + (point * 260 / width) as usize);
+            return 0;
+        }
+        WM_LBUTTONUP if window.zoom_drag.get() => {
+            ReleaseCapture();
+            return 0;
+        }
+        WM_CAPTURECHANGED => window.zoom_drag.set(false),
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, w, l)
 }
 
 unsafe extern "system" fn edit_proc(
@@ -2306,6 +2836,11 @@ unsafe extern "system" fn window_proc(
             }
         }
         TREE_READY => window.show_workspace(),
+        WORKSPACE_OPEN => {
+            if let Some(path) = sidebar::path(window.tree.get(), wparam) {
+                window.open(hwnd, path);
+            }
+        }
         EXPORT_DONE => window.finish_export(hwnd),
         WM_GETMINMAXINFO if lparam != 0 => {
             let info = &mut *(lparam as *mut MINMAXINFO);
@@ -2316,7 +2851,13 @@ unsafe extern "system" fn window_proc(
             let font = chrome_font(hwnd);
             if !font.is_null() {
                 SendMessageW(window.source.get(), WM_SETFONT, font as usize, 1);
-                SendMessageW(window.tree.get(), WM_SETFONT, font as usize, 1);
+                SendMessageW(
+                    GetDlgItem(hwnd, FIND_ENTRY as i32),
+                    WM_SETFONT,
+                    font as usize,
+                    1,
+                );
+                sidebar::theme(window.tree.get(), window.sidebar_colors(), font);
                 DeleteObject(window.font.replace(font));
                 window.style_editor(window.mode.get());
             }
@@ -2340,8 +2881,8 @@ unsafe extern "system" fn window_proc(
             DeleteObject(brush);
             if window.fullscreen.get().is_none() {
                 let band = RECT {
-                    top: window.scale(hwnd, 46),
-                    bottom: window.scale(hwnd, 92),
+                    top: window.scale(hwnd, 68),
+                    bottom: window.scale(hwnd, 116),
                     ..rect
                 };
                 let brush = CreateSolidBrush(colors.tabs);
@@ -2355,21 +2896,32 @@ unsafe extern "system" fn window_proc(
             if header.idFrom == EDIT && header.code == 0x0702 && !window.populating.get() {
                 window.highlight_reader();
             }
-            if header.idFrom == TREE && header.code == NM_DBLCLK {
-                window.open_tree_note(hwnd);
-            }
         }
         WM_DRAWITEM if lparam != 0 => {
             window.draw_button(&*(lparam as *const DRAWITEMSTRUCT));
             return 1;
         }
+        FIND_DOCUMENT_READY => window.update_find(hwnd, 0),
+        WM_CTLCOLOREDIT if lparam as HWND == GetDlgItem(hwnd, FIND_ENTRY as i32) => {
+            let colors = window.colors();
+            SetTextColor(wparam as HDC, colors.text);
+            SetBkColor(wparam as HDC, colors.surface);
+            return window.find_background.get() as isize;
+        }
         WM_COMMAND => match (wparam & 0xffff, wparam >> 16) {
+            (FIND, 0) => window.open_find(hwnd),
+            (FIND_CLOSE, 0) => window.close_find(hwnd),
+            (FIND_NEXT, 0) => window.update_find(hwnd, 1),
+            (FIND_PREVIOUS, 0) => window.update_find(hwnd, -1),
+            (FIND_ENTRY, notification) if notification == EN_CHANGE as usize => {
+                window.update_find(hwnd, 0)
+            }
             (OPEN, 0) => {
                 if let Some(path) = choose_file(hwnd, false) {
                     window.open(hwnd, path);
                 }
             }
-            (RECENT | SETTINGS | EXPORT_MENU, 0) => {
+            (RECENT | SETTINGS | EXPORT_MENU | MORE, 0) => {
                 let command = window.popup(hwnd, wparam & 0xffff);
                 if command != 0 {
                     SendMessageW(hwnd, WM_COMMAND, command, 0);
@@ -2442,8 +2994,50 @@ unsafe extern "system" fn window_proc(
                     window.open(hwnd, path);
                 }
             }
+            (SIDEBAR, 0) => {
+                if window.session.borrow().workspace.is_some() {
+                    window.sidebar_open.set(!window.sidebar_open.get());
+                    window.layout(hwnd);
+                } else if let Some(path) = choose_workspace(hwnd) {
+                    window.sidebar_open.set(true);
+                    window.session.borrow_mut().workspace = Some(path);
+                    window.layout(hwnd);
+                    window.refresh_workspace(hwnd);
+                }
+            }
+            (SHARE, 0) => {
+                let menu_anchor = SHARE;
+                let mut rect = RECT::default();
+                GetWindowRect(GetDlgItem(hwnd, menu_anchor as i32), &mut rect);
+                let colors = window.colors();
+                let command = menu::show(
+                    hwnd,
+                    rect,
+                    &[
+                        menu::Item::new(THEMED_PDF, "Save a shareable PDF…"),
+                        menu::Item::new(OBSIDIAN, "Save an Obsidian ZIP…"),
+                    ],
+                    menu::Style {
+                        background: colors.surface,
+                        selected: colors.tabs,
+                        ink: colors.text,
+                        font: window.font.get(),
+                    },
+                );
+                if command != 0 {
+                    window.begin_export(hwnd, command);
+                }
+            }
+            (CENTER_LOCK, 0) => {
+                let mut session = window.session.borrow_mut();
+                session.center_lock = Some(!session.center_lock.unwrap_or(true));
+                drop(session);
+                window.apply_zoom();
+                InvalidateRect(GetDlgItem(hwnd, CENTER_LOCK as i32), null(), 0);
+            }
             (WORKSPACE, 0) => {
                 if let Some(path) = choose_workspace(hwnd) {
+                    window.sidebar_open.set(true);
                     window.session.borrow_mut().workspace = Some(path);
                     window.layout(hwnd);
                     window.refresh_workspace(hwnd);
@@ -2519,26 +3113,29 @@ impl Drop for OleApartment {
 
 unsafe fn chrome_font(hwnd: HWND) -> HFONT {
     CreateFontW(
-            -((16 * GetDpiForWindow(hwnd).max(96) / 96) as i32),
-            0,
-            0,
-            0,
-            500,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            CLEARTYPE_QUALITY as u32,
-            0,
-            wide(crate::fonts::CHROME).as_ptr(),
+        -((16 * GetDpiForWindow(hwnd).max(96) / 96) as i32),
+        0,
+        0,
+        0,
+        500,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        CLEARTYPE_QUALITY as u32,
+        0,
+        wide(crate::fonts::CHROME).as_ptr(),
     )
 }
 
 impl Drop for Window {
     fn drop(&mut self) {
-        unsafe { DeleteObject(self.font.get()) };
+        unsafe {
+            DeleteObject(self.font.get());
+            DeleteObject(self.find_background.get());
+        }
     }
 }
 
@@ -2551,6 +3148,7 @@ pub fn run() {
         .map(PathBuf::from)
         .map(|path| path.join("Super MD Native").join("session.json"));
     let session = Session::read(session_path.as_deref());
+    let sidebar_open = session.workspace.is_some();
     let restored = session.paths.clone();
     let active = session.active.clone();
     let zoom = session.zoom.unwrap_or(100).clamp(40, 300);
@@ -2562,7 +3160,6 @@ pub fn run() {
         tab_names: RefCell::new(Vec::new()),
         chrome: OnceCell::new(),
         tree: Cell::new(null_mut()),
-        tree_paths: RefCell::new(Vec::new()),
         scan_revision: Arc::new(AtomicUsize::new(0)),
         scanned_workspace: Arc::new(Mutex::new(None)),
         inactive: RefCell::new(Vec::new()),
@@ -2571,7 +3168,14 @@ pub fn run() {
         session_path,
         reader: Cell::new(null_mut()),
         zoom: Cell::new(zoom),
+        zoom_drag: Cell::new(false),
+        sidebar_open: Cell::new(sidebar_open),
+        find_active: Cell::new(false),
+        find_index: Cell::new(0),
+        find_status: RefCell::new(String::new()),
+        find_background: Cell::new(null_mut()),
         fullscreen: Cell::new(None),
+        tooltip: Cell::new(null_mut()),
         buttons: RefCell::new(Vec::new()),
         icons: OnceCell::new(),
         mode: Cell::new(Mode::Read),
@@ -2585,11 +3189,6 @@ pub fn run() {
         custom_colors: RefCell::new([0x00ff_ffff; 16]),
     });
     unsafe {
-        let controls = INITCOMMONCONTROLSEX {
-            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_TREEVIEW_CLASSES,
-        };
-        InitCommonControlsEx(&controls);
         if LoadLibraryExW(
             wide("Msftedit.dll").as_ptr(),
             null_mut(),
@@ -2655,15 +3254,27 @@ pub fn run() {
                 }
                 continue;
             }
-            if event.hwnd == window.tree.get() && event.message == WM_KEYDOWN && event.wParam == 13
-            {
-                window.open_tree_note(hwnd);
-                continue;
+            if event.message == WM_KEYDOWN && window.find_active.get() {
+                if event.wParam == 27 {
+                    window.close_find(hwnd);
+                    continue;
+                }
+                let field = GetDlgItem(hwnd, FIND_ENTRY as i32);
+                if event.wParam == 0x72 || (event.hwnd == field && event.wParam == 13) {
+                    let movement = if GetKeyState(VK_SHIFT as i32) < 0 {
+                        -1
+                    } else {
+                        1
+                    };
+                    window.update_find(hwnd, movement);
+                    continue;
+                }
             }
             if event.message == WM_KEYDOWN && GetKeyState(VK_CONTROL as i32) < 0 {
                 let command = match event.wParam {
                     9 => NEXT_TAB,
                     79 => OPEN,
+                    70 => FIND,
                     78 => NEW_TAB,
                     80 => COMMANDS,
                     83 => SAVE,

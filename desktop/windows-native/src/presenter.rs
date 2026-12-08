@@ -214,7 +214,7 @@ unsafe extern "system" fn window_proc(
                 (zoom - 25).max(50)
             };
             state.zoom.set(zoom);
-            read_surface::zoom(GetDlgItem(hwnd, CONTENT), zoom);
+            read_surface::zoom(GetDlgItem(hwnd, CONTENT), zoom, true);
         }
         _ => return 0,
     }

@@ -1,12 +1,14 @@
+use crate::chrome::Canvas;
 use smd_document::editing::fuzzy_score;
 use std::cell::RefCell;
 use std::ptr::null;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, GetStockObject, InvalidateRect, SetBkColor, SetTextColor,
-    DEFAULT_GUI_FONT, HBRUSH, HDC,
-};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED,
+};
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -18,7 +20,8 @@ struct Model<'a> {
     choices: &'a [&'a str],
     initial: &'a str,
     command_start: Option<usize>,
-    theme: Option<Theme>,
+    theme: Theme,
+    chrome: Option<Canvas>,
     visible: RefCell<Vec<usize>>,
 }
 
@@ -26,11 +29,34 @@ struct Theme {
     background: u32,
     text: u32,
     brush: HBRUSH,
+    control: u32,
+    control_brush: HBRUSH,
 }
 
 impl Drop for Theme {
     fn drop(&mut self) {
-        unsafe { DeleteObject(self.brush) };
+        unsafe {
+            DeleteObject(self.brush);
+            DeleteObject(self.control_brush);
+        }
+    }
+}
+
+impl Theme {
+    unsafe fn new(background: u32, text: u32) -> Self {
+        let tone = |shift: usize| {
+            let base = (background >> shift) & 255;
+            let ink = (text >> shift) & 255;
+            ((base * 91 + ink * 9) / 100) << shift
+        };
+        let control = tone(0) | tone(8) | tone(16);
+        Self {
+            background,
+            text,
+            control,
+            brush: CreateSolidBrush(background),
+            control_brush: CreateSolidBrush(control),
+        }
     }
 }
 
@@ -49,19 +75,14 @@ pub unsafe fn quick_switcher(
     background: u32,
     text: u32,
 ) -> Option<usize> {
-    let brush = CreateSolidBrush(background);
-    let theme = (!brush.is_null()).then(|| Theme {
-        background,
-        text,
-        brush,
-    });
+    let theme = Theme::new(background, text);
     choose_model(
         owner,
         "Quick switcher",
         "",
         choices,
         Some(command_start),
-        theme,
+        Some(theme),
     )
 }
 
@@ -77,7 +98,8 @@ unsafe fn choose_model(
         choices,
         initial,
         command_start,
-        theme,
+        theme: theme.unwrap_or_else(|| Theme::new(0x00f5eef7, 0x00322834)),
+        chrome: Canvas::new().ok(),
         visible: RefCell::new(Vec::new()),
     };
     let result = dialog(
@@ -127,10 +149,16 @@ unsafe fn update(dialog: HWND, model: &Model<'_>) {
     let mut buffer = vec![0u16; count as usize + 1];
     let used = GetWindowTextW(query, buffer.as_mut_ptr(), buffer.len() as i32);
     let query = String::from_utf16_lossy(&buffer[..used.max(0) as usize]);
-    let command = model.command_start.and_then(|_| query.trim_start().strip_prefix('>'));
+    let command = model
+        .command_start
+        .and_then(|_| query.trim_start().strip_prefix('>'));
     let query = command.unwrap_or(&query).trim();
     let choices = model.command_start.map_or(0..model.choices.len(), |start| {
-        if command.is_some() { start..model.choices.len() } else { 0..start }
+        if command.is_some() {
+            start..model.choices.len()
+        } else {
+            0..start
+        }
     });
     let mut ranked: Vec<_> = model
         .choices
@@ -192,6 +220,113 @@ unsafe extern "system" fn query_proc(
     DefSubclassProc(query, msg, wparam, lparam)
 }
 
+unsafe extern "system" fn list_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(list_proc), id);
+    }
+    if msg == WM_MOUSEWHEEL {
+        let top = SendMessageW(hwnd, LB_GETTOPINDEX, 0, 0);
+        let count = SendMessageW(hwnd, LB_GETCOUNT, 0, 0);
+        let delta = -((w >> 16) as i16 as isize) / 40;
+        if count > 0 {
+            SendMessageW(
+                hwnd,
+                LB_SETTOPINDEX,
+                (top + delta).clamp(0, count - 1) as usize,
+                0,
+            );
+        }
+        return 0;
+    }
+    DefSubclassProc(hwnd, msg, w, l)
+}
+
+unsafe fn draw(model: &Model<'_>, item: &DRAWITEMSTRUCT) {
+    let mut rect = item.rcItem;
+    let list = item.CtlID as i32 == RESULTS;
+    let selected = item.itemState & ODS_SELECTED != 0;
+    let focused = item.itemState & ODS_FOCUS != 0;
+    let theme = &model.theme;
+    let painted = model.chrome.as_ref().is_some_and(|canvas| {
+        canvas
+            .paint(item.hDC, rect, theme.background, |canvas| {
+                if !list || selected || focused {
+                    canvas.pill(
+                        RECT {
+                            left: 1,
+                            top: 1,
+                            right: rect.right - rect.left - 1,
+                            bottom: rect.bottom - rect.top - 1,
+                        },
+                        theme.control,
+                        focused.then_some(theme.text),
+                    );
+                }
+            })
+            .is_ok()
+    });
+    if !painted {
+        FillRect(
+            item.hDC,
+            &rect,
+            if selected {
+                theme.control_brush
+            } else {
+                theme.brush
+            },
+        );
+    }
+    let mut buffer;
+    let length;
+    if list {
+        let size = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID as usize, 0);
+        if size < 0 {
+            return;
+        }
+        buffer = vec![0u16; size as usize + 1];
+        length = SendMessageW(
+            item.hwndItem,
+            LB_GETTEXT,
+            item.itemID as usize,
+            buffer.as_mut_ptr() as isize,
+        ) as i32;
+        rect.left += 12;
+        rect.right -= 8;
+    } else {
+        buffer = vec![0u16; 32];
+        length = GetWindowTextW(item.hwndItem, buffer.as_mut_ptr(), buffer.len() as i32);
+    }
+    if length > 0 {
+        SetBkMode(item.hDC, TRANSPARENT as i32);
+        SetTextColor(
+            item.hDC,
+            if item.itemState & ODS_DISABLED != 0 {
+                GetSysColor(COLOR_GRAYTEXT)
+            } else {
+                theme.text
+            },
+        );
+        DrawTextW(
+            item.hDC,
+            buffer.as_ptr(),
+            length,
+            &mut rect,
+            DT_VCENTER
+                | DT_SINGLELINE
+                | DT_END_ELLIPSIS
+                | DT_NOPREFIX
+                | if list { DT_LEFT } else { DT_CENTER },
+        );
+    }
+}
+
 unsafe extern "system" fn dialog_proc(
     dialog: HWND,
     msg: u32,
@@ -203,54 +338,55 @@ unsafe extern "system" fn dialog_proc(
         SetWindowLongPtrW(dialog, GWLP_USERDATA, lparam);
         let mut rect = Default::default();
         GetClientRect(dialog, &mut rect);
-        let pad = 12;
-        let button_width = 84;
-        let bottom = rect.bottom - 36;
+        let scale = |value: i32| value * GetDpiForWindow(dialog).max(96) as i32 / 96;
+        let pad = scale(12);
+        let button_width = scale(84);
+        let bottom = rect.bottom - scale(44);
         let instance = GetModuleHandleW(null());
         for (id, class, text, ex_style, style, x, y, width, height) in [
             (
                 QUERY,
                 "EDIT",
                 model.initial,
-                WS_EX_CLIENTEDGE,
+                0,
                 ES_AUTOHSCROLL as u32,
                 pad,
                 pad,
                 rect.right - 2 * pad,
-                26,
+                scale(32),
             ),
             (
                 RESULTS,
                 "LISTBOX",
                 "",
-                WS_EX_CLIENTEDGE,
-                LBS_NOTIFY as u32 | WS_VSCROLL,
+                0,
+                (LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED) as u32,
                 pad,
-                46,
+                scale(53),
                 rect.right - 2 * pad,
-                bottom - 54,
+                (bottom - scale(60)).max(1),
             ),
             (
                 IDOK,
                 "BUTTON",
                 "Select",
                 0,
-                BS_DEFPUSHBUTTON as u32,
+                BS_OWNERDRAW as u32,
                 rect.right - 2 * (button_width + pad),
                 bottom,
                 button_width,
-                26,
+                scale(32),
             ),
             (
                 IDCANCEL,
                 "BUTTON",
                 "Cancel",
                 0,
-                0,
+                BS_OWNERDRAW as u32,
                 rect.right - button_width - pad,
                 bottom,
                 button_width,
-                26,
+                scale(32),
             ),
         ] {
             let control = CreateWindowExW(
@@ -278,6 +414,9 @@ unsafe extern "system" fn dialog_proc(
                 1,
             );
         }
+        let list = GetDlgItem(dialog, RESULTS);
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, scale(35) as isize);
+        SetWindowSubclass(list, Some(list_proc), 1, 0);
         let query = GetDlgItem(dialog, QUERY);
         if model.command_start.is_some() {
             SendMessageW(
@@ -306,11 +445,31 @@ unsafe extern "system" fn dialog_proc(
         return 0;
     };
     if matches!(msg, WM_CTLCOLORDLG | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX) {
-        if let Some(theme) = &model.theme {
-            SetBkColor(wparam as HDC, theme.background);
-            SetTextColor(wparam as HDC, theme.text);
-            return theme.brush as isize;
-        }
+        let theme = &model.theme;
+        let field = msg == WM_CTLCOLOREDIT;
+        SetBkColor(
+            wparam as HDC,
+            if field {
+                theme.control
+            } else {
+                theme.background
+            },
+        );
+        SetTextColor(wparam as HDC, theme.text);
+        return if field {
+            theme.control_brush as isize
+        } else {
+            theme.brush as isize
+        };
+    }
+    if msg == WM_MEASUREITEM && lparam != 0 {
+        let measure = &mut *(lparam as *mut MEASUREITEMSTRUCT);
+        measure.itemHeight = 35 * GetDpiForWindow(dialog).max(96) / 96;
+        return 1;
+    }
+    if msg == WM_DRAWITEM && lparam != 0 {
+        draw(model, &*(lparam as *const DRAWITEMSTRUCT));
+        return 1;
     }
     match (msg, (wparam & 0xffff) as i32, (wparam >> 16) as u32) {
         (WM_COMMAND, QUERY, EN_CHANGE) => update(dialog, model),
