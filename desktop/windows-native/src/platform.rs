@@ -255,11 +255,12 @@ struct Window {
     export_result: Arc<Mutex<Option<anyhow::Result<()>>>>,
     custom_colors: RefCell<[u32; 16]>,
     populating: Cell<bool>,
-    font: HFONT,
+    font: Cell<HFONT>,
 }
 
 impl Window {
     unsafe fn add_controls(&self, parent: HWND, instance: HINSTANCE) -> bool {
+        self.font.set(chrome_font(parent));
         for &(id, name) in TOOLBAR {
             let button = CreateWindowExW(
                 0,
@@ -314,7 +315,7 @@ impl Window {
             return false;
         }
         self.tree.set(tree);
-        SendMessageW(tree, WM_SETFONT, self.font as usize, 1);
+        SendMessageW(tree, WM_SETFONT, self.font.get() as usize, 1);
         self.tabs.set(tabs);
         let reader = read_surface::create(parent, RENDERED as i32, self.reader_colors());
         let source = CreateWindowExW(
@@ -331,7 +332,7 @@ impl Window {
         if SendMessageW(source, EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO, 0) != 0 {
             return false;
         }
-        SendMessageW(source, WM_SETFONT, self.font as usize, 1);
+        SendMessageW(source, WM_SETFONT, self.font.get() as usize, 1);
         SetWindowSubclass(
             self.source.get(),
             Some(edit_proc),
@@ -501,7 +502,7 @@ impl Window {
             FillRect(hdc, &area, brush);
             DeleteObject(brush);
         }
-        let old = SelectObject(hdc, self.font);
+        let old = SelectObject(hdc, self.font.get());
         SetBkMode(hdc, TRANSPARENT as i32);
         SetTextColor(hdc, colors.text);
         let padding = self.scale(hwnd, 12);
@@ -567,7 +568,7 @@ impl Window {
             FillRect(item.hDC, &rect, brush);
             DeleteObject(brush);
         }
-        let old_font = SelectObject(item.hDC, self.font);
+        let old_font = SelectObject(item.hDC, self.font.get());
         SetBkMode(item.hDC, TRANSPARENT as i32);
         let ink = if prominent { colors.on_accent } else { colors.text };
         SetTextColor(item.hDC, ink);
@@ -1311,7 +1312,7 @@ impl Window {
             background: colors.surface,
             selected: colors.tabs,
             ink: colors.text,
-            font: self.font,
+            font: self.font.get(),
         })
     }
 
@@ -2312,6 +2313,13 @@ unsafe extern "system" fn window_proc(
             info.ptMinTrackSize.y = window.scale(hwnd, 390);
         }
         WM_DPICHANGED => {
+            let font = chrome_font(hwnd);
+            if !font.is_null() {
+                SendMessageW(window.source.get(), WM_SETFONT, font as usize, 1);
+                SendMessageW(window.tree.get(), WM_SETFONT, font as usize, 1);
+                DeleteObject(window.font.replace(font));
+                window.style_editor(window.mode.get());
+            }
             let rect = &*(lparam as *const RECT);
             SetWindowPos(
                 hwnd,
@@ -2509,22 +2517,9 @@ impl Drop for OleApartment {
     }
 }
 
-pub fn run() {
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    }
-    let _ole = (unsafe { OleInitialize(null()) } >= 0).then(|| OleApartment);
-    let session_path = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .map(|path| path.join("Super MD Native").join("session.json"));
-    let session = Session::read(session_path.as_deref());
-    let restored = session.paths.clone();
-    let active = session.active.clone();
-    let zoom = session.zoom.unwrap_or(100).clamp(40, 300);
-    let _fonts = crate::fonts::Bundled::register();
-    let font = unsafe {
-        CreateFontW(
-            -16,
+unsafe fn chrome_font(hwnd: HWND) -> HFONT {
+    CreateFontW(
+            -((16 * GetDpiForWindow(hwnd).max(96) / 96) as i32),
             0,
             0,
             0,
@@ -2538,8 +2533,28 @@ pub fn run() {
             0,
             0,
             wide(crate::fonts::CHROME).as_ptr(),
-        )
-    };
+    )
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe { DeleteObject(self.font.get()) };
+    }
+}
+
+pub fn run() {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let _ole = (unsafe { OleInitialize(null()) } >= 0).then(|| OleApartment);
+    let session_path = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|path| path.join("Super MD Native").join("session.json"));
+    let session = Session::read(session_path.as_deref());
+    let restored = session.paths.clone();
+    let active = session.active.clone();
+    let zoom = session.zoom.unwrap_or(100).clamp(40, 300);
+    let _fonts = crate::fonts::Bundled::register();
     let window = Box::new(Window {
         source: Cell::new(null_mut()),
         source_loaded: Cell::new(false),
@@ -2562,7 +2577,7 @@ pub fn run() {
         mode: Cell::new(Mode::Read),
         document: RefCell::new(Document::default()),
         populating: Cell::new(false),
-        font,
+        font: Cell::new(null_mut()),
         palette: Cell::new(palette(false)),
         exporting: Cell::new(false),
         cloud: RefCell::new(None),
@@ -2673,6 +2688,5 @@ pub fn run() {
             DispatchMessageW(&event);
         }
         UnregisterClassW(class.as_ptr(), instance);
-        DeleteObject(font);
     }
 }
