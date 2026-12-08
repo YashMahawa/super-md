@@ -230,6 +230,30 @@ pub(super) fn frost(popover: &impl IsA<gtk::Popover>, radius: f32, role: &'stati
     popover.add_css_class("glass");
 }
 
+/// Make a menu open at its full height. A frosted menu's items take their
+/// final size only once it is styled on screen, after GTK has already sized
+/// the popup from the earlier, shorter measure (it asked for 258 px with
+/// 274 px of items, so the last one was cut off). Measured again once the
+/// menu shows, it is held at that height and laid out again.
+pub(super) fn fit_menu_height(popover: &impl IsA<gtk::Popover>) {
+    popover.as_ref().connect_map(|popover| {
+        let weak = popover.downgrade();
+        popover.add_tick_callback(move |_, _| {
+            if let Some(popover) = weak.upgrade() {
+                if let Some(child) = popover.child() {
+                    let (_, width, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                    let (_, height, _, _) = child.measure(gtk::Orientation::Vertical, width.max(child.width()));
+                    if height > child.height().max(child.height_request()) {
+                        child.set_size_request(-1, height);
+                        popover.present();
+                    }
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    });
+}
+
 // ── Tooltips ───────────────────────────────────────────────────────────────
 
 /// Tooltip text as shown: the home folder as `~`.
