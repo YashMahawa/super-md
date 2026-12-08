@@ -240,8 +240,9 @@ fn from_rgb(value: u32) -> u32 {
 }
 
 fn mix(a: u32, b: u32, percent: u32) -> u32 {
-    let channel = |shift| {
-        (((a >> shift) & 255_u32) * (100 - percent) + ((b >> shift) & 255_u32) * percent + 50) / 100
+    let channel = |shift: u32| -> u32 {
+        (((a >> shift) & 255_u32) * (100 - percent) + ((b >> shift) & 255_u32) * percent + 50_u32)
+            / 100_u32
     };
     rgb(channel(0), channel(8), channel(16))
 }
