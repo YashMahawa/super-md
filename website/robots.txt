@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://reze.agichaos.dev/sitemap.xml
+Sitemap: https://reze.vexlor.dev/sitemap.xml

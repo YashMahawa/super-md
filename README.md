@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://reze.agichaos.dev">Website</a> ·
+  <a href="https://reze.vexlor.dev">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#benchmarks-vs-obsidian">Benchmarks</a> ·
   <a href="docs/AUTHORING.md">Authoring guide</a> ·
