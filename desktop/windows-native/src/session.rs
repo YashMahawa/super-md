@@ -12,6 +12,20 @@ pub enum Mode {
     Split,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+    Black,
+}
+
+fn fullscreen_default() -> Theme {
+    Theme::Black
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Session {
@@ -20,7 +34,9 @@ pub struct Session {
     pub active: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
-    pub dark: bool,
+    pub theme: Option<Theme>,
+    #[serde(default = "fullscreen_default")]
+    pub fullscreen_theme: Theme,
     pub seed: Option<u32>,
     pub zoom: Option<usize>,
     pub center_lock: Option<bool>,
@@ -28,9 +44,23 @@ pub struct Session {
 
 impl Session {
     pub fn read(path: Option<&Path>) -> Self {
-        path.and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        let value = path
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        if let Some(value) = value {
+            let legacy = value.get("dark").and_then(|dark| dark.as_bool());
+            if let Ok(mut session) = serde_json::from_value::<Self>(value) {
+                if session.theme.is_none() {
+                    session.theme =
+                        legacy.map(|dark| if dark { Theme::Dark } else { Theme::Light });
+                }
+                return session;
+            }
+        }
+        Self {
+            fullscreen_theme: Theme::Black,
+            ..Self::default()
+        }
     }
 
     pub fn write(&self, path: &Path) -> anyhow::Result<()> {

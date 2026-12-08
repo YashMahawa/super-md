@@ -1,6 +1,34 @@
 use smd_document::{Block, BlockKind, Run, RunKind};
+use std::collections::BTreeMap;
 
+pub type StepPositions = BTreeMap<usize, usize>;
+
+#[derive(Clone)]
+pub struct StepControl {
+    pub source: usize,
+    pub start: usize,
+    pub current: usize,
+    pub count: usize,
+}
+
+type DeckView<'a> = (&'a StepPositions, &'a mut BTreeMap<usize, StepControl>);
+
+#[cfg(test)]
 pub fn blocks(markdown: &str) -> Vec<Block> {
+    project(markdown, None)
+}
+
+#[cfg(any(windows, test))]
+pub fn interactive_blocks(
+    markdown: &str,
+    positions: &StepPositions,
+) -> (Vec<Block>, BTreeMap<usize, StepControl>) {
+    let mut controls = BTreeMap::new();
+    let blocks = project(markdown, Some((positions, &mut controls)));
+    (blocks, controls)
+}
+
+fn project(markdown: &str, interactive: Option<DeckView<'_>>) -> Vec<Block> {
     let mut blocks = Vec::new();
     if let Some(metadata) = smd_document::yaml_metadata(markdown) {
         let lines = metadata.lines().filter(|line| {
@@ -21,7 +49,7 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
             blocks.push(block);
         }
     }
-    append(markdown, &mut blocks, 0);
+    append(markdown, &mut blocks, 0, interactive);
     blocks
 }
 
@@ -34,9 +62,9 @@ pub fn decks(markdown: &str) -> Vec<smd_document::StepDeck> {
 }
 
 #[cfg(windows)]
-pub fn media_deck(markdown: &str) -> Option<smd_document::StepDeck> {
+pub fn media_deck(markdown: &str, positions: &StepPositions) -> Option<smd_document::StepDeck> {
     let mut steps = Vec::new();
-    for block in blocks(markdown) {
+    for block in interactive_blocks(markdown, positions).0 {
         if block.kind == BlockKind::Code
             && matches!(
                 block.language.as_str(),
@@ -94,7 +122,23 @@ fn parse_deck(block: &Block) -> Option<smd_document::StepDeck> {
     smd_document::parse_steps(&body)
 }
 
-fn append(markdown: &str, output: &mut Vec<Block>, depth: usize) {
+#[cfg(windows)]
+pub fn deck_at(markdown: &str, key: usize) -> Option<smd_document::StepDeck> {
+    smd_document::rich_presentation(markdown)
+        .iter()
+        .find_map(|block| {
+            (block.source_start == Some(key))
+                .then(|| parse_deck(block))
+                .flatten()
+        })
+}
+
+fn append(
+    markdown: &str,
+    output: &mut Vec<Block>,
+    depth: usize,
+    mut interactive: Option<DeckView<'_>>,
+) {
     for block in smd_document::rich_presentation(markdown) {
         if depth < 5 {
             if let Some(deck) = parse_deck(&block) {
@@ -102,14 +146,37 @@ fn append(markdown: &str, output: &mut Vec<Block>, depth: usize) {
                 if !deck.title.is_empty() {
                     output.push(label(deck.title, 3));
                 }
-                append(&deck.intro, output, depth + 1);
+                append(&deck.intro, output, depth + 1, None);
                 let total = deck.steps.len();
-                for (index, step) in deck.steps.into_iter().enumerate() {
-                    output.push(label(
-                        format!("{} · {} / {total}", step.label, index + 1),
-                        4,
-                    ));
-                    append(&step.body, output, depth + 1);
+                let active = block.source_start.and_then(|source| {
+                    let (positions, controls) = interactive.as_mut()?;
+                    let current = positions.get(&source).copied().unwrap_or(0).min(total - 1);
+                    Some((source, current, &mut **controls))
+                });
+                if let Some((source, current, controls)) = active {
+                    let step = &deck.steps[current];
+                    output.push(label(step.label.clone(), 4));
+                    append(&step.body, output, depth + 1, None);
+                    let mut footer = label(format!("{} / {total}", current + 1), 0);
+                    footer.kind = BlockKind::Paragraph;
+                    controls.insert(
+                        output.len(),
+                        StepControl {
+                            source,
+                            start,
+                            current,
+                            count: total,
+                        },
+                    );
+                    output.push(footer);
+                } else {
+                    for (index, step) in deck.steps.into_iter().enumerate() {
+                        output.push(label(
+                            format!("{} · {} / {total}", step.label, index + 1),
+                            4,
+                        ));
+                        append(&step.body, output, depth + 1, None);
+                    }
                 }
                 // An expanded deck comes from one fenced source block.
                 for projected in &mut output[start..] {
@@ -205,6 +272,20 @@ mod tests {
             "Properties\ntitle: Example\ntags:\n  - first"
         );
         assert_eq!(blocks[1].runs[0].text, "Note");
+    }
+
+    #[test]
+    fn inline_step_navigation_keeps_one_step_and_its_source_anchor() {
+        let source = "```smd-steps\n# A deck\n## Calculate\n$x^2$\n## Verify\nCheck.\n```";
+        let (blocks, controls) = interactive_blocks(source, &StepPositions::new());
+        let control = &controls[&3];
+        assert_eq!(control.start, 0);
+        assert_eq!(control.count, 2);
+        assert!(blocks[2].runs.iter().any(|run| run.kind == RunKind::Math));
+        assert_eq!(blocks[3].runs[0].text, "1 / 2");
+        let (blocks, _) = interactive_blocks(source, &StepPositions::from([(control.source, 1)]));
+        assert_eq!(blocks[1].runs[0].text, "Verify");
+        assert_eq!(blocks[3].runs[0].text, "2 / 2");
     }
 
     #[test]

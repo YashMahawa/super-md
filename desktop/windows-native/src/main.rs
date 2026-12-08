@@ -5,6 +5,8 @@ mod agent;
 #[cfg(any(windows, test))]
 mod animation;
 #[cfg(windows)]
+mod callout;
+#[cfg(windows)]
 mod chrome;
 #[cfg(windows)]
 mod clipboard;
@@ -15,10 +17,12 @@ mod export;
 #[cfg(any(windows, test))]
 mod formulas;
 #[cfg(windows)]
+mod live;
+#[cfg(windows)]
 mod media;
 #[cfg(windows)]
 mod menu;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod find;
 #[cfg(windows)]
 mod fonts;
@@ -48,7 +52,12 @@ mod session;
 #[path = "../../linux-gtk/src/seed.rs"]
 mod seed;
 #[cfg(windows)]
+mod settings;
+#[cfg(windows)]
 mod sidebar;
+#[cfg(windows)]
+#[path = "../../linux-gtk/src/svg_theme.rs"]
+mod svg_theme;
 #[cfg(windows)]
 mod tips;
 #[cfg(any(windows, test))]

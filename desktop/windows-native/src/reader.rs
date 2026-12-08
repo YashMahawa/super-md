@@ -1,6 +1,6 @@
 use crate::{formulas, media, projection};
 use smd_document::{Block, BlockKind, RunKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
@@ -31,6 +31,7 @@ pub struct Preview {
     pub origin: Option<media::Source>,
     pub palette: smd_document::mermaid::Palette,
     pub text: u32,
+    pub step_positions: projection::StepPositions,
 }
 
 type Blocks = Arc<[Block]>;
@@ -61,6 +62,7 @@ pub enum Result {
     Document {
         blocks: Blocks,
         anchors: Vec<(usize, usize)>,
+        controls: BTreeMap<usize, projection::StepControl>,
     },
     Visuals(Visuals),
 }
@@ -110,7 +112,9 @@ impl Worker {
                     }
                     Job::Parse(preview) => {
                         let source = preview.source.text();
-                        let blocks: Blocks = projection::blocks(source).into();
+                        let (blocks, controls) =
+                            projection::interactive_blocks(source, &preview.step_positions);
+                        let blocks: Blocks = blocks.into();
                         let anchors = projection::caret_anchors(source, &blocks);
                         current = Some((
                             revision,
@@ -119,7 +123,11 @@ impl Worker {
                             preview.palette,
                             preview.text,
                         ));
-                        Result::Document { blocks, anchors }
+                        Result::Document {
+                            blocks,
+                            anchors,
+                            controls,
+                        }
                     }
                     Job::Paint(range) => {
                         let Some((_, blocks, origin, palette, text)) =
@@ -210,9 +218,9 @@ fn draw(
             .filter(|part| part.tex.len() <= 8_192 && seen.insert(part.clone()))
             .collect();
         math = formulas::render(engine, &snippets, text, &obsolete);
-        assets
-            .diagrams
-            .extend(media::render_engine_visuals(engine, blocks, svg, &obsolete));
+        assets.diagrams.extend(media::render_engine_visuals(
+            engine, blocks, palette, svg, &obsolete,
+        ));
     }
     let images: HashMap<_, _> = assets
         .images

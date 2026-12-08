@@ -3,9 +3,9 @@ use crate::{
     export::{self, Format},
     find,
     icons::{Icon, Icons},
-    media, menu, picker, presenter, read_surface, reader, seed,
-    session::{Mode, Session},
-    sidebar,
+    live, media, menu, picker, presenter, read_surface, reader, seed,
+    session::{Mode, Session, Theme},
+    settings, sidebar,
     storage::{self, OpenNote},
     tips,
     workspace::Entry,
@@ -26,7 +26,7 @@ use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
-use windows_sys::Win32::System::Ole::{OleInitialize, OleUninitialize};
+use windows_sys::Win32::System::Ole::{OleInitialize, OleUninitialize, CF_UNICODETEXT};
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Controls::{
@@ -96,6 +96,11 @@ const FIND_PREVIOUS: usize = 146;
 const FIND_NEXT: usize = 147;
 const FIND_CLOSE: usize = 148;
 pub const FIND_DOCUMENT_READY: u32 = WM_APP + 4;
+pub const READER_MENU: u32 = WM_APP + 5;
+pub const READER_MEDIA: u32 = WM_APP + 6;
+pub const READER_STEP: u32 = WM_APP + 7;
+const READER_COPY: usize = 149;
+const READER_SELECT_ALL: usize = 150;
 const FIND_ACTIONS: &[(usize, &str)] = &[
     (FIND_STATUS, "Match count"),
     (FIND_PREVIOUS, "Previous match"),
@@ -180,7 +185,10 @@ const EM_EXLIMITTEXT: u32 = WM_USER + 53;
 const EM_SETCHARFORMAT: u32 = WM_USER + 68;
 const EM_SETTEXTMODE: u32 = WM_USER + 89;
 const EM_REDO: u32 = WM_USER + 84;
-const TM_PLAINTEXT: usize = 1;
+const EM_PASTESPECIAL: u32 = WM_USER + 64;
+const TM_RICHTEXT: usize = 2;
+const LIVE_TIMER: usize = 2;
+const LIVE_SCROLL_TIMER: usize = 3;
 const TM_MULTILEVELUNDO: usize = 8;
 const SCF_ALL: usize = 4;
 const EM_EXLINEFROMCHAR: u32 = WM_USER + 54;
@@ -237,6 +245,7 @@ struct Document {
     mode: Mode,
     reader_anchor: read_surface::Anchor,
     source_anchor: isize,
+    step_positions: crate::projection::StepPositions,
 }
 
 impl Document {
@@ -255,6 +264,8 @@ impl Document {
 struct Window {
     source: Cell<HWND>,
     source_loaded: Cell<bool>,
+    live: RefCell<Option<live::Projection>>,
+    live_needs_parse: Cell<bool>,
     tabs: Cell<HWND>,
     tab_names: RefCell<Vec<Vec<u16>>>,
     chrome: OnceCell<Option<chrome::Canvas>>,
@@ -283,7 +294,6 @@ struct Window {
     exporting: Cell<bool>,
     cloud: RefCell<Option<agent::Cloud>>,
     export_result: Arc<Mutex<Option<anyhow::Result<()>>>>,
-    custom_colors: RefCell<[u32; 16]>,
     populating: Cell<bool>,
     font: Cell<HFONT>,
 }
@@ -423,8 +433,8 @@ impl Window {
         }
         self.reader.set(reader);
         self.source.set(source);
-        // Select plain text mode before setting the font or updating the control.
-        if SendMessageW(source, EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO, 0) != 0 {
+        // Rich Edit keeps source offsets intact while Live styles syntax ranges.
+        if SendMessageW(source, EM_SETTEXTMODE, TM_RICHTEXT | TM_MULTILEVELUNDO, 0) != 0 {
             return false;
         }
         SendMessageW(source, WM_SETFONT, self.font.get() as usize, 1);
@@ -947,10 +957,53 @@ impl Window {
         value * (GetDpiForWindow(hwnd).max(96) as i32) / 96
     }
 
+    unsafe fn show_settings(&self, hwnd: HWND) {
+        let session = self.session.borrow();
+        let appearance = settings::Appearance {
+            theme: session.theme.unwrap_or_default(),
+            fullscreen: session.fullscreen_theme,
+            seed: session.seed,
+        };
+        drop(session);
+        let colors = self.colors();
+        if let Some(appearance) = settings::open(
+            hwnd,
+            appearance,
+            settings::Style {
+                background: colors.canvas,
+                card: colors.surface,
+                text: colors.text,
+                accent: colors.accent,
+                on_accent: colors.on_accent,
+                font: self.font.get(),
+            },
+        ) {
+            let mut session = self.session.borrow_mut();
+            session.theme = Some(appearance.theme);
+            session.fullscreen_theme = appearance.fullscreen;
+            session.seed = appearance.seed;
+            drop(session);
+            self.apply_theme(hwnd);
+            if matches!(self.mode.get(), Mode::Read | Mode::Split) {
+                self.render();
+            }
+        }
+    }
+
     unsafe fn apply_theme(&self, hwnd: HWND) {
         let session = self.session.borrow();
         let fullscreen = self.fullscreen.get().is_some();
-        let dark = i32::from(fullscreen || session.dark);
+        let theme = if fullscreen {
+            session.fullscreen_theme
+        } else {
+            session.theme.unwrap_or_default()
+        };
+        let dark_theme = match theme {
+            Theme::System => system_dark(),
+            Theme::Light => false,
+            Theme::Dark | Theme::Black => true,
+        };
+        let dark = i32::from(dark_theme);
         let mut contrast = HIGHCONTRASTW {
             cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
             ..Default::default()
@@ -962,8 +1015,8 @@ impl Window {
             0,
         ) != 0
             && contrast.dwFlags & HCF_HIGHCONTRASTON != 0;
-        let scheme = match (fullscreen, session.seed) {
-            (true, _) => Palette {
+        let scheme = match (theme, session.seed) {
+            (Theme::Black, _) => Palette {
                 canvas: from_rgb(0x080808),
                 tabs: from_rgb(0x0c0c0c),
                 surface: from_rgb(0x1c1c1c),
@@ -971,8 +1024,8 @@ impl Window {
                 accent: from_rgb(0xd4d4d4),
                 on_accent: from_rgb(0x151515),
             },
-            (false, Some(seed_rgb)) => {
-                let scheme = seed::colors(seed_rgb, session.dark);
+            (_, Some(seed_rgb)) => {
+                let scheme = seed::colors(seed_rgb, dark_theme);
                 Palette {
                     canvas: from_rgb(scheme.surface),
                     tabs: from_rgb(scheme.surface),
@@ -982,7 +1035,7 @@ impl Window {
                     on_accent: from_rgb(scheme.on_primary),
                 }
             }
-            (false, None) => palette(session.dark),
+            (_, None) => palette(dark_theme),
         };
         self.palette.set(if high_contrast {
             Palette {
@@ -1026,6 +1079,7 @@ impl Window {
             4,
         );
         let colors = self.colors();
+        self.refresh_live(true);
         let brush = self
             .find_background
             .replace(CreateSolidBrush(colors.surface));
@@ -1422,25 +1476,6 @@ impl Window {
         self.activate(parent);
     }
 
-    unsafe fn choose_seed(&self, parent: HWND) {
-        let rgb = self.session.borrow().seed.unwrap_or(0x7255a5);
-        let mut swatches = *self.custom_colors.borrow();
-        let mut request = CHOOSECOLORW {
-            lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
-            hwndOwner: parent,
-            rgbResult: from_rgb(rgb),
-            lpCustColors: swatches.as_mut_ptr(),
-            Flags: CC_RGBINIT | CC_FULLOPEN,
-            ..std::mem::zeroed()
-        };
-        if ChooseColorW(&mut request) != 0 {
-            self.custom_colors.replace(swatches);
-            self.session.borrow_mut().seed = Some(from_rgb(request.rgbResult));
-            self.apply_theme(parent);
-            self.show_mode(parent, self.mode.get());
-        }
-    }
-
     unsafe fn agents(&self, parent: HWND) {
         let running = self
             .cloud
@@ -1721,7 +1756,7 @@ impl Window {
             .map(|(id, title)| Item::new(id, title))
             .collect::<Vec<_>>()
         } else {
-            let dark = self.session.borrow().dark;
+            let dark = self.session.borrow().theme == Some(Theme::Dark);
             let mut items = [
                 (LIGHT, "Light"),
                 (DARK, "Dark"),
@@ -2106,7 +2141,17 @@ impl Window {
     }
 
     unsafe fn edit_key(&self, event: &MSG) -> bool {
-        if event.hwnd != self.source.get() || self.mode.get() == Mode::Source {
+        if event.hwnd != self.source.get() {
+            return false;
+        }
+        if self.mode.get() == Mode::Source {
+            if event.message == WM_KEYDOWN
+                && event.wParam == 86
+                && GetKeyState(VK_CONTROL as i32) < 0
+            {
+                SendMessageW(event.hwnd, EM_PASTESPECIAL, CF_UNICODETEXT as usize, 0);
+                return true;
+            }
             return false;
         }
         let action = match (event.message, event.wParam) {
@@ -2200,11 +2245,54 @@ impl Window {
         restore_character(source, anchor);
     }
 
+    unsafe fn refresh_live(&self, reparse: bool) {
+        if self.mode.get() != Mode::Live || self.populating.get() || !self.source_loaded.get() {
+            return;
+        }
+        let source = self.source.get();
+        let mut caret = 0u32;
+        SendMessageW(source, EM_GETSEL, (&mut caret as *mut u32) as usize, 0);
+        let top = visible_character(source).max(0) as i32;
+        self.populating.set(true);
+        if reparse
+            || self
+                .live
+                .borrow()
+                .as_ref()
+                .is_none_or(|projection| projection.viewport_changed(top))
+        {
+            let text = self.source_text();
+            if let Some(previous) = self.live.take() {
+                previous.clear(source, self.colors().text);
+            }
+            self.live.replace(live::Projection::install(
+                source,
+                &text,
+                caret as i32,
+                top,
+                self.colors().accent,
+                self.colors().text,
+            ));
+        } else if let Some(projection) = self.live.borrow_mut().as_mut() {
+            projection.follow(source, caret as i32);
+        }
+        self.populating.set(false);
+    }
+
     unsafe fn show_mode(&self, parent: HWND, mode: Mode) {
         if mode != Mode::Read {
             self.load_editor();
         }
         let previous = self.mode.replace(mode);
+        if previous == Mode::Live && mode != Mode::Live {
+            let populating = self.populating.replace(true);
+            if let Some(projection) = self.live.take() {
+                projection.clear(self.source.get(), self.colors().text);
+            }
+            self.populating.set(populating);
+            KillTimer(parent, LIVE_TIMER);
+            KillTimer(parent, LIVE_SCROLL_TIMER);
+        }
         if (previous == Mode::Live) != (mode == Mode::Live) {
             self.style_editor(mode);
         }
@@ -2213,6 +2301,10 @@ impl Window {
         }
         self.highlight_reader();
         self.layout(parent);
+        if mode == Mode::Live {
+            self.live_needs_parse.set(true);
+            SetTimer(parent, LIVE_TIMER, 75, None);
+        }
         for &button in self.buttons.borrow().iter() {
             InvalidateRect(button, null(), 1);
         }
@@ -2272,6 +2364,7 @@ impl Window {
                 text: self.colors().text,
                 origin: self.media_origin(),
                 palette: self.media_palette(),
+                step_positions: document.step_positions.clone(),
             },
             document.reader_anchor,
         );
@@ -2373,6 +2466,95 @@ impl Window {
             self.zoom.get(),
             self.session.borrow().center_lock.unwrap_or(true),
         );
+    }
+
+    unsafe fn view_media(&self, hwnd: HWND, index: usize) {
+        let text = self.source_text();
+        let deck = crate::projection::media_deck(&text, &self.document.borrow().step_positions);
+        if let Some(deck) = deck {
+            let colors = self.colors();
+            presenter::open_at(
+                hwnd,
+                deck,
+                self.media_origin(),
+                self.media_palette(),
+                [colors.canvas, colors.text, colors.accent],
+                index,
+                true,
+            );
+        } else {
+            message(hwnd, "This note has no images or diagrams.", MB_OK);
+        }
+    }
+
+    unsafe fn reader_menu(&self, hwnd: HWND, at: LPARAM) {
+        let x = at as i16 as i32;
+        let y = (at >> 16) as i16 as i32;
+        let colors = self.colors();
+        let action = menu::show(
+            hwnd,
+            RECT {
+                left: x,
+                top: y,
+                right: x,
+                bottom: y,
+            },
+            &[
+                menu::Item::new(READER_COPY, "Copy"),
+                menu::Item::new(READER_SELECT_ALL, "Select all"),
+                menu::Item::new(FIND, "Find in note"),
+                menu::Item::new(VIEW_MEDIA, "View media…"),
+                menu::Item::new(WORDS, "Word count"),
+            ],
+            menu::Style {
+                background: colors.surface,
+                selected: colors.tabs,
+                ink: colors.text,
+                font: self.font.get(),
+            },
+        );
+        match action {
+            READER_COPY => {
+                SendMessageW(self.reader.get(), WM_COPY, 0, 0);
+            }
+            READER_SELECT_ALL => read_surface::select_all(self.reader.get()),
+            0 => {}
+            command => {
+                SendMessageW(hwnd, WM_COMMAND, command, 0);
+            }
+        }
+    }
+
+    unsafe fn step_action(&self, hwnd: HWND, source: usize, action: isize) {
+        let Some(deck) = crate::projection::deck_at(&self.source_text(), source) else {
+            return;
+        };
+        let current = self
+            .document
+            .borrow()
+            .step_positions
+            .get(&source)
+            .copied()
+            .unwrap_or(0);
+        if action == 0 {
+            let colors = self.colors();
+            presenter::open_at(
+                hwnd,
+                deck,
+                self.media_origin(),
+                self.media_palette(),
+                [colors.canvas, colors.text, colors.accent],
+                current,
+                false,
+            );
+        } else {
+            let next = (current as isize + action).clamp(0, deck.steps.len() as isize - 1) as usize;
+            self.document
+                .borrow_mut()
+                .step_positions
+                .insert(source, next);
+            self.render();
+        }
     }
 
     unsafe fn present_steps(&self, parent: HWND) {
@@ -2797,11 +2979,19 @@ unsafe extern "system" fn edit_proc(
         return 0;
     } else if msg == WM_PASTE {
         let window = &*(state as *const Window);
-        if window.mode.get() != Mode::Source && window.paste() {
-            return 0;
+        if window.mode.get() == Mode::Source || !window.paste() {
+            SendMessageW(hwnd, EM_PASTESPECIAL, CF_UNICODETEXT as usize, 0);
+        }
+        return 0;
+    }
+    let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+    if msg == WM_MOUSEWHEEL {
+        let window = &*(state as *const Window);
+        if window.mode.get() == Mode::Live {
+            SetTimer(GetParent(hwnd), LIVE_SCROLL_TIMER, 100, None);
         }
     }
-    DefSubclassProc(hwnd, msg, wparam, lparam)
+    result
 }
 
 unsafe extern "system" fn window_proc(
@@ -2895,6 +3085,9 @@ unsafe extern "system" fn window_proc(
             let header = &*(lparam as *const NMHDR);
             if header.idFrom == EDIT && header.code == 0x0702 && !window.populating.get() {
                 window.highlight_reader();
+                if window.mode.get() == Mode::Live && !window.live_needs_parse.get() {
+                    window.refresh_live(false);
+                }
             }
         }
         WM_DRAWITEM if lparam != 0 => {
@@ -2902,6 +3095,9 @@ unsafe extern "system" fn window_proc(
             return 1;
         }
         FIND_DOCUMENT_READY => window.update_find(hwnd, 0),
+        READER_MENU => window.reader_menu(hwnd, lparam),
+        READER_MEDIA => window.view_media(hwnd, wparam),
+        READER_STEP => window.step_action(hwnd, wparam, lparam),
         WM_CTLCOLOREDIT if lparam as HWND == GetDlgItem(hwnd, FIND_ENTRY as i32) => {
             let colors = window.colors();
             SetTextColor(wparam as HDC, colors.text);
@@ -2921,7 +3117,8 @@ unsafe extern "system" fn window_proc(
                     window.open(hwnd, path);
                 }
             }
-            (RECENT | SETTINGS | EXPORT_MENU | MORE, 0) => {
+            (SETTINGS, 0) => window.show_settings(hwnd),
+            (RECENT | EXPORT_MENU | MORE, 0) => {
                 let command = window.popup(hwnd, wparam & 0xffff);
                 if command != 0 {
                     SendMessageW(hwnd, WM_COMMAND, command, 0);
@@ -2933,12 +3130,16 @@ unsafe extern "system" fn window_proc(
                 if command == RESET_SEED {
                     window.session.borrow_mut().seed = None;
                 } else {
-                    window.session.borrow_mut().dark = command == DARK;
+                    window.session.borrow_mut().theme = Some(if command == DARK {
+                        Theme::Dark
+                    } else {
+                        Theme::Light
+                    });
                 }
                 window.apply_theme(hwnd);
                 window.show_mode(hwnd, window.mode.get());
             }
-            (SEED, 0) => window.choose_seed(hwnd),
+            (SEED, 0) => window.show_settings(hwnd),
             (PDF | THEMED_PDF | OBSIDIAN, 0) => window.begin_export(hwnd, wparam & 0xffff),
             (WORDS, 0) => {
                 let text = window.source_text();
@@ -2956,21 +3157,7 @@ unsafe extern "system" fn window_proc(
             }
             (REPAIR, 0) => window.repair_math(hwnd),
             (PRESENT_STEPS, 0) => window.present_steps(hwnd),
-            (VIEW_MEDIA, 0) => {
-                if let Some(deck) = crate::projection::media_deck(&window.source_text()) {
-                    let colors = window.colors();
-                    presenter::open(
-                        hwnd,
-                        deck,
-                        window.media_origin(),
-                        window.media_palette(),
-                        [colors.canvas, colors.text, colors.accent],
-                    );
-                } else {
-                    message(hwnd, "This note has no images or diagrams.", MB_OK);
-                }
-            }
-
+            (VIEW_MEDIA, 0) => window.view_media(hwnd, 0),
             (AGENTS, 0) => window.agents(hwnd),
             (SAVE_AS, 0) => window.save(hwnd, true),
             (action @ (UNDO | REDO), 0) => {
@@ -3066,10 +3253,25 @@ unsafe extern "system" fn window_proc(
                 if window.mode.get() == Mode::Split {
                     KillTimer(hwnd, 1);
                     SetTimer(hwnd, 1, 140, None);
+                } else if window.mode.get() == Mode::Live {
+                    window.live_needs_parse.set(true);
+                    KillTimer(hwnd, LIVE_TIMER);
+                    SetTimer(hwnd, LIVE_TIMER, 90, None);
                 }
             }
             _ => {}
         },
+        WM_TIMER if wparam == LIVE_SCROLL_TIMER => {
+            KillTimer(hwnd, LIVE_SCROLL_TIMER);
+            if !window.live_needs_parse.get() {
+                window.refresh_live(false);
+            }
+        }
+        WM_TIMER if wparam == LIVE_TIMER => {
+            KillTimer(hwnd, LIVE_TIMER);
+            window.live_needs_parse.set(false);
+            window.refresh_live(true);
+        }
         WM_TIMER if wparam == 1 => {
             KillTimer(hwnd, 1);
             if window.mode.get() == Mode::Split {
@@ -3109,6 +3311,22 @@ impl Drop for OleApartment {
             OleUninitialize();
         }
     }
+}
+
+unsafe fn system_dark() -> bool {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut light = 1u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    RegGetValueW(
+        HKEY_CURRENT_USER,
+        windows_sys::w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+        windows_sys::w!("AppsUseLightTheme"),
+        RRF_RT_REG_DWORD,
+        null_mut(),
+        (&mut light as *mut u32).cast(),
+        &mut size,
+    ) == 0
+        && light == 0
 }
 
 unsafe fn chrome_font(hwnd: HWND) -> HFONT {
@@ -3156,6 +3374,8 @@ pub fn run() {
     let window = Box::new(Window {
         source: Cell::new(null_mut()),
         source_loaded: Cell::new(false),
+        live: RefCell::new(None),
+        live_needs_parse: Cell::new(false),
         tabs: Cell::new(null_mut()),
         tab_names: RefCell::new(Vec::new()),
         chrome: OnceCell::new(),
@@ -3186,7 +3406,6 @@ pub fn run() {
         exporting: Cell::new(false),
         cloud: RefCell::new(None),
         export_result: Arc::new(Mutex::new(None)),
-        custom_colors: RefCell::new([0x00ff_ffff; 16]),
     });
     unsafe {
         if LoadLibraryExW(
@@ -3289,6 +3508,18 @@ pub fn run() {
                 };
                 if command != 0 {
                     SendMessageW(hwnd, WM_COMMAND, command, 0);
+                    continue;
+                }
+            }
+            if event.message == WM_KEYDOWN
+                && event.wParam == 9
+                && GetKeyState(VK_CONTROL as i32) >= 0
+                && event.hwnd != window.source.get()
+            {
+                let previous = i32::from(GetKeyState(VK_SHIFT as i32) < 0);
+                let next = GetNextDlgTabItem(hwnd, GetFocus(), previous);
+                if !next.is_null() {
+                    SetFocus(next);
                     continue;
                 }
             }

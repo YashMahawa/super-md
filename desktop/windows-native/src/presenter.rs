@@ -1,11 +1,14 @@
-use crate::{media, picker, read_surface, reader};
+use crate::{chrome::Canvas, media, picker, read_surface, reader};
 use smd_document::{mermaid::Palette, StepDeck};
 use std::cell::Cell;
 use std::ptr::null;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{GetStockObject, DEFAULT_GUI_FONT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS};
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CONTENT: i32 = 2010;
@@ -13,6 +16,8 @@ const PREVIOUS: i32 = 2011;
 const NEXT: i32 = 2012;
 const ZOOM_OUT: i32 = 2013;
 const ZOOM_IN: i32 = 2014;
+const NAVIGATION: [i32; 5] = [PREVIOUS, NEXT, ZOOM_OUT, ZOOM_IN, IDCANCEL];
+const UPDATE_BAR: usize = 1;
 
 struct Presentation {
     deck: StepDeck,
@@ -21,6 +26,10 @@ struct Presentation {
     colors: [u32; 3],
     current: Cell<usize>,
     zoom: Cell<usize>,
+    media_only: bool,
+    bar_visible: Cell<bool>,
+    chrome: Option<Canvas>,
+    label: std::cell::RefCell<String>,
 }
 
 pub unsafe fn open(
@@ -30,13 +39,33 @@ pub unsafe fn open(
     palette: Palette,
     colors: [u32; 3],
 ) {
+    open_at(parent, deck, origin, palette, colors, 0, false);
+}
+
+pub unsafe fn open_at(
+    parent: HWND,
+    deck: StepDeck,
+    origin: Option<media::Source>,
+    palette: Palette,
+    colors: [u32; 3],
+    index: usize,
+    media_only: bool,
+) {
+    if deck.steps.is_empty() {
+        return;
+    }
+    let current = index.min(deck.steps.len() - 1);
     let presentation = Presentation {
         deck,
         origin,
         palette,
         colors,
-        current: Cell::new(0),
+        current: Cell::new(current),
         zoom: Cell::new(100),
+        media_only,
+        bar_visible: Cell::new(true),
+        chrome: Canvas::new().ok(),
+        label: std::cell::RefCell::new(String::new()),
     };
     picker::dialog(
         parent,
@@ -46,7 +75,7 @@ pub unsafe fn open(
             &presentation.deck.title
         },
         (440, 280),
-        WS_THICKFRAME | WS_MAXIMIZEBOX,
+        0,
         Some(window_proc),
         (&presentation as *const Presentation) as isize,
     );
@@ -63,6 +92,8 @@ impl Presentation {
             self.deck.steps.len()
         );
         SetWindowTextW(hwnd, wide(&title).as_ptr());
+        self.label.replace(title);
+        InvalidateRect(hwnd, null(), 0);
         let content = GetDlgItem(hwnd, CONTENT);
         let intro = if current == 0 {
             self.deck.intro.as_str()
@@ -82,6 +113,7 @@ impl Presentation {
                 text: self.colors[1],
                 origin: self.origin.clone(),
                 palette: self.palette.clone(),
+                step_positions: Default::default(),
             },
             read_surface::Anchor::default(),
         );
@@ -97,24 +129,74 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-unsafe fn layout(hwnd: HWND) {
-    let mut rect = Default::default();
+unsafe fn scale(hwnd: HWND, value: i32) -> i32 {
+    value * GetDpiForWindow(hwnd).max(96) as i32 / 96
+}
+
+unsafe fn layout(hwnd: HWND, state: &Presentation) {
+    let mut rect = RECT::default();
     GetClientRect(hwnd, &mut rect);
-    let y = (rect.bottom - 38).max(0);
-    MoveWindow(GetDlgItem(hwnd, CONTENT), 0, 0, rect.right, y, 1);
-    for (index, id) in [PREVIOUS, NEXT, ZOOM_OUT, ZOOM_IN, IDCANCEL]
-        .into_iter()
-        .enumerate()
-    {
+    let bar_height = if state.bar_visible.get() {
+        scale(hwnd, 54)
+    } else {
+        0
+    };
+    MoveWindow(
+        GetDlgItem(hwnd, CONTENT),
+        0,
+        bar_height,
+        rect.right,
+        (rect.bottom - bar_height).max(0),
+        1,
+    );
+    for (index, id) in NAVIGATION.into_iter().enumerate() {
+        let button = GetDlgItem(hwnd, id);
         MoveWindow(
-            GetDlgItem(hwnd, id),
-            12 + index as i32 * 100,
-            y + 6,
-            92,
-            26,
+            button,
+            rect.right - scale(hwnd, (NAVIGATION.len() - index) as i32 * 46 + 12),
+            scale(hwnd, 8),
+            scale(hwnd, 42),
+            scale(hwnd, 38),
             1,
         );
+        ShowWindow(
+            button,
+            if state.bar_visible.get() {
+                SW_SHOWNA
+            } else {
+                SW_HIDE
+            },
+        );
     }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+unsafe extern "system" fn content_proc(
+    hwnd: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    if message == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(content_proc), id);
+    }
+    if message == WM_KEYDOWN {
+        let command = match w {
+            0x1b => IDCANCEL,
+            0x25 | 0x21 => PREVIOUS,
+            0x27 | 0x22 => NEXT,
+            0xbb | 0x6b => ZOOM_IN,
+            0xbd | 0x6d => ZOOM_OUT,
+            _ => 0,
+        };
+        if command != 0 {
+            PostMessageW(GetParent(hwnd), WM_COMMAND, command as usize, 0);
+            return 0;
+        }
+    }
+    DefSubclassProc(hwnd, message, w, l)
 }
 
 unsafe extern "system" fn window_proc(
@@ -142,18 +224,19 @@ unsafe extern "system" fn window_proc(
             return 1;
         }
         ShowWindow(content, SW_SHOW);
-        for (id, class, label, style) in [
-            (PREVIOUS, "BUTTON", "Previous", 0),
-            (NEXT, "BUTTON", "Next", BS_DEFPUSHBUTTON as u32),
-            (ZOOM_OUT, "BUTTON", "Zoom out", 0),
-            (ZOOM_IN, "BUTTON", "Zoom in", 0),
-            (IDCANCEL, "BUTTON", "Close", 0),
+        SetWindowSubclass(content, Some(content_proc), 1, 0);
+        for (id, label) in [
+            (PREVIOUS, "Previous"),
+            (NEXT, "Next"),
+            (ZOOM_OUT, "Zoom out"),
+            (ZOOM_IN, "Zoom in"),
+            (IDCANCEL, "Close"),
         ] {
             let control = CreateWindowExW(
                 0,
-                wide(class).as_ptr(),
+                windows_sys::w!("BUTTON"),
                 wide(label).as_ptr(),
-                WS_CHILD | WS_TABSTOP | WS_VISIBLE | style,
+                WS_CHILD | WS_TABSTOP | BS_OWNERDRAW as u32,
                 0,
                 0,
                 0,
@@ -174,11 +257,33 @@ unsafe extern "system" fn window_proc(
                 1,
             );
         }
-        SendMessageW(hwnd, DM_SETDEFID, NEXT as usize, 0);
-        ShowWindow(hwnd, SW_MAXIMIZE);
-        layout(hwnd);
+        let owner = GetWindow(hwnd, GW_OWNER);
+        let monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let bounds = info.rcMonitor;
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            SetWindowLongW(hwnd, GWL_STYLE, (style & !(WS_CAPTION | WS_SYSMENU)) as i32);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                bounds.left,
+                bounds.top,
+                bounds.right - bounds.left,
+                bounds.bottom - bounds.top,
+                SWP_FRAMECHANGED | SWP_NOZORDER,
+            );
+        }
+        if state.media_only {
+            SetTimer(hwnd, UPDATE_BAR, 120, None);
+        }
+        layout(hwnd, state);
         state.display(hwnd);
-        return 1;
+        SetFocus(content);
+        return 0;
     }
     let Some(state) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Presentation).as_ref()
     else {
@@ -190,8 +295,87 @@ unsafe extern "system" fn window_proc(
             windows_sys::Win32::Graphics::Gdi::InvalidateRect(GetDlgItem(hwnd, CONTENT), null(), 0);
             return 0;
         }
-        (WM_SIZE, _) => layout(hwnd),
+        (WM_SIZE, _) => layout(hwnd, state),
+        (WM_TIMER, _) if wparam == UPDATE_BAR => {
+            let mut cursor = POINT::default();
+            GetCursorPos(&mut cursor);
+            ScreenToClient(hwnd, &mut cursor);
+            let show = (0..scale(hwnd, 72)).contains(&cursor.y);
+            if state.bar_visible.replace(show) != show {
+                layout(hwnd, state);
+                if !show {
+                    SetFocus(GetDlgItem(hwnd, CONTENT));
+                }
+            }
+        }
+        (WM_ERASEBKGND, _) => return 1,
+        (WM_PAINT, _) => {
+            let mut paint = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut paint);
+            let mut area = RECT::default();
+            GetClientRect(hwnd, &mut area);
+            area.bottom = scale(hwnd, 54);
+            let brush = CreateSolidBrush(state.colors[0]);
+            FillRect(dc, &area, brush);
+            DeleteObject(brush);
+            area.left += scale(hwnd, 24);
+            area.right -= scale(hwnd, 246);
+            let title = wide(&state.label.borrow());
+            let old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, state.colors[1]);
+            DrawTextW(
+                dc,
+                title.as_ptr(),
+                -1,
+                &mut area,
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            SelectObject(dc, old);
+            EndPaint(hwnd, &paint);
+        }
+        (WM_DRAWITEM, _) if lparam != 0 => {
+            let item = &*(lparam as *const DRAWITEMSTRUCT);
+            let label = match item.CtlID as i32 {
+                PREVIOUS => "‹",
+                NEXT => "›",
+                ZOOM_OUT => "−",
+                ZOOM_IN => "+",
+                IDCANCEL => "×",
+                _ => return 0,
+            };
+            if let Some(canvas) = &state.chrome {
+                let fill = state.colors[0];
+                let active = item.itemState & ODS_DISABLED == 0;
+                let ink = if active {
+                    state.colors[1]
+                } else {
+                    mix(fill, state.colors[1], 0.4)
+                };
+                let _ = canvas.paint(item.hDC, item.rcItem, fill, |canvas| {
+                    canvas.pill(
+                        item.rcItem,
+                        mix(fill, state.colors[2], 0.20),
+                        (item.itemState & ODS_FOCUS != 0).then_some(ink),
+                    );
+                });
+                let old = SelectObject(item.hDC, GetStockObject(DEFAULT_GUI_FONT));
+                let mut rect = item.rcItem;
+                SetBkMode(item.hDC, TRANSPARENT as i32);
+                SetTextColor(item.hDC, ink);
+                DrawTextW(
+                    item.hDC,
+                    wide(label).as_ptr(),
+                    -1,
+                    &mut rect,
+                    DT_VCENTER | DT_SINGLELINE | DT_CENTER | DT_NOPREFIX,
+                );
+                SelectObject(item.hDC, old);
+            }
+            return 1;
+        }
         (WM_CLOSE, _) | (WM_COMMAND, IDCANCEL) => {
+            KillTimer(hwnd, UPDATE_BAR);
             EndDialog(hwnd, 0);
         }
         (WM_COMMAND, PREVIOUS | NEXT) => {
@@ -219,4 +403,15 @@ unsafe extern "system" fn window_proc(
         _ => return 0,
     }
     1
+}
+
+fn mix(a: u32, b: u32, amount: f32) -> u32 {
+    [0, 8, 16]
+        .into_iter()
+        .map(|shift| {
+            let from = ((a >> shift) & 255) as f32;
+            let to = ((b >> shift) & 255) as f32;
+            ((from + (to - from) * amount).round() as u32) << shift
+        })
+        .fold(0, |rgb, channel| rgb | channel)
 }

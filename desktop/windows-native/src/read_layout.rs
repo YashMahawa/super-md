@@ -84,20 +84,37 @@ impl Typography {
     ) -> windows::core::Result<Line> {
         let mut text = Vec::new();
         let mut spans = Vec::new();
-        let mut graphics = Vec::new();
+        let mut inline = Vec::new();
         let mut selection = Vec::new();
+        let available = width;
         for fragment in fragments {
             let start = text.len() as u32;
-            if let Some(picture) = &fragment.picture {
+            if let Some([width, height, descent]) = fragment
+                .picture
+                .as_ref()
+                .map(|picture| picture.dimensions())
+                .or(fragment.reserve)
+            {
                 text.push(0xfffc);
-                let [width, height, descent] = picture.dimensions();
+                let is_media = fragment.run.is_none_or(|run| run.kind == RunKind::Image);
+                let scale = if is_media && width > 0.0 {
+                    (available / (width * zoom)).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let (width, height, descent) = (width * scale, height * scale, descent * scale);
                 let metrics = DWRITE_INLINE_OBJECT_METRICS {
                     width: width * zoom,
                     height: height * zoom,
                     baseline: (height - descent) * zoom,
                     supportsSideways: false.into(),
                 };
-                graphics.push((start, picture.clone(), metrics));
+                inline.push((
+                    start,
+                    fragment.picture.clone(),
+                    fragment.media_slot,
+                    metrics,
+                ));
             } else {
                 text.extend(fragment.text.encode_utf16());
             }
@@ -174,7 +191,7 @@ impl Typography {
                 layout.SetUnderline(true, range)?;
             }
         }
-        for (position, _, metrics) in &graphics {
+        for (position, _, _, metrics) in &inline {
             let object: IDWriteInlineObject = Inline(*metrics).into();
             layout.SetInlineObject(
                 &object,
@@ -187,13 +204,14 @@ impl Typography {
         let mut metrics = DWRITE_TEXT_METRICS::default();
         layout.GetMetrics(&mut metrics)?;
         let mut lines = vec![DWRITE_LINE_METRICS::default(); metrics.lineCount as usize];
-        if !graphics.is_empty() {
+        if inline.iter().any(|(_, picture, _, _)| picture.is_some()) {
             let mut count = 0;
             layout.GetLineMetrics(Some(&mut lines), &mut count)?;
         }
-        let graphics = graphics
+        let graphics = inline
             .into_iter()
-            .filter_map(|(position, picture, size)| {
+            .filter_map(|(position, picture, media_slot, size)| {
+                let picture = picture?;
                 let mut x = 0.0;
                 let mut y = 0.0;
                 let mut hit = DWRITE_HIT_TEST_METRICS::default();
@@ -216,6 +234,7 @@ impl Typography {
                     width: size.width,
                     height: size.height,
                     picture,
+                    media_slot,
                 })
             })
             .collect();
@@ -241,12 +260,14 @@ impl Typography {
         columns: Option<&[f32]>,
     ) -> windows::core::Result<Tile> {
         let style = Style::for_block(block, first);
-        let indent = f32::from(block.list_depth.max(block.quote_depth).min(8)) * 18.0 * zoom
-            + if callout { 15.0 * zoom } else { 0.0 };
+        let depth = block.list_depth.max(block.quote_depth).min(8);
+        let indent = f32::from(depth.saturating_sub(u8::from(callout))) * 18.0 * zoom
+            + if callout { 17.0 * zoom } else { 0.0 };
         let table = columns.is_some();
         let code = block.kind == BlockKind::Code;
         let padding = if code || table { 12.0 * zoom } else { 0.0 };
-        let width = (width - indent - padding * 2.0).max(1.0);
+        let width =
+            (width - indent - padding * 2.0 - if callout { 14.0 * zoom } else { 0.0 }).max(1.0);
         let mut y = (style.top
             + if block.callout_start.is_some() {
                 13.0
@@ -284,14 +305,29 @@ impl Typography {
             y += lines[0].height;
             scroll_width = lines[0].width + padding * 2.0;
         } else {
-            let fragments = fragments(block, pictures);
+            let mut fragments = fragments(block, pictures);
+            if block.callout_start.is_some() {
+                let (title, body) = callout_parts(fragments);
+                let title_style = Style {
+                    size: style.size * 0.89,
+                    weight: 700,
+                    ..style
+                };
+                let mut line = self.line(&title, title_style, width - 26.0 * zoom, zoom, false)?;
+                line.x = indent + 26.0 * zoom;
+                line.y = y;
+                y += line.height + if body.is_empty() { 0.0 } else { 8.0 * zoom };
+                lines.push(line);
+                fragments = body;
+            }
             let mut start = 0;
             for (index, fragment) in fragments.iter().enumerate().filter(|(_, part)| {
                 part.run
                     .is_some_and(|run| matches!(run.kind, RunKind::DisplayMath | RunKind::Image))
             }) {
                 if index > start {
-                    let mut line = self.line(&fragments[start..index], style, width, zoom, code)?;
+                    let mut line =
+                        self.line(&fragments[start..index], style, width, zoom, false)?;
                     line.x = indent + padding;
                     line.y = y;
                     y += line.height;
@@ -315,13 +351,10 @@ impl Typography {
                 start = index + 1;
             }
             if start < fragments.len() || lines.is_empty() && block.kind != BlockKind::Rule {
-                let mut line = self.line(&fragments[start..], style, width, zoom, code)?;
+                let mut line = self.line(&fragments[start..], style, width, zoom, false)?;
                 line.x = indent + padding;
                 line.y = y;
                 y += line.height;
-                if code {
-                    scroll_width = scroll_width.max(line.width + padding * 2.0);
-                }
                 lines.push(line);
             }
         }
@@ -331,7 +364,7 @@ impl Typography {
             lines,
             height: y.max(4.0),
             body_bottom,
-            callout,
+            diagram: pictures.is_some_and(|pictures| pictures.contains_key(&reader::DIAGRAM)),
             overflow: (scroll_width + indent - width - padding * 2.0 - indent).max(0.0),
         })
     }
@@ -450,6 +483,7 @@ pub struct Graphic {
     pub width: f32,
     pub height: f32,
     pub picture: Arc<Picture>,
+    pub media_slot: Option<usize>,
 }
 
 pub struct Line {
@@ -529,15 +563,18 @@ pub struct Tile {
     pub lines: Vec<Line>,
     pub height: f32,
     pub body_bottom: f32,
-    pub callout: bool,
+    pub diagram: bool,
     pub overflow: f32,
 }
 
+#[derive(Clone)]
 struct Fragment<'a> {
     start: u32,
     text: &'a str,
     run: Option<&'a Run>,
     picture: Option<Arc<Picture>>,
+    reserve: Option<[f32; 3]>,
+    media_slot: Option<usize>,
 }
 
 impl<'a> Fragment<'a> {
@@ -547,6 +584,8 @@ impl<'a> Fragment<'a> {
             text: runs.first().map_or("", |run| &run.text),
             run: None,
             picture: Some(picture.clone()),
+            reserve: None,
+            media_slot: Some(usize::MAX),
         }
     }
 }
@@ -562,12 +601,53 @@ fn fragments<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<F
                 start,
                 text: &run.text,
                 run: Some(run),
+                media_slot: (run.kind == RunKind::Image).then_some(index),
                 picture: pictures.and_then(|pictures| pictures.get(&index)).cloned(),
+                reserve: if pictures.is_none() {
+                    match run.kind {
+                        RunKind::Math => Some([
+                            (run.text.chars().count() as f32 * 7.0).clamp(13.0, 160.0),
+                            21.0,
+                            4.0,
+                        ]),
+                        RunKind::DisplayMath => Some([100.0, 36.0, 5.0]),
+                        _ => None,
+                    }
+                } else {
+                    None
+                },
             };
             start += run.text.encode_utf16().count() as u32;
             part
         })
         .collect()
+}
+
+fn callout_parts(fragments: Vec<Fragment<'_>>) -> (Vec<Fragment<'_>>, Vec<Fragment<'_>>) {
+    let mut title = Vec::new();
+    let mut body = Vec::new();
+    let mut fragments = fragments.into_iter();
+    for fragment in fragments.by_ref() {
+        if let Some((label, text)) = fragment.text.split_once('\n') {
+            if !label.is_empty() {
+                title.push(Fragment {
+                    text: label,
+                    ..fragment.clone()
+                });
+            }
+            if !text.is_empty() {
+                body.push(Fragment {
+                    start: fragment.start + label.encode_utf16().count() as u32 + 1,
+                    text,
+                    ..fragment
+                });
+            }
+            break;
+        }
+        title.push(fragment);
+    }
+    body.extend(fragments);
+    (title, body)
 }
 
 fn cells<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<Vec<Fragment<'a>>> {
@@ -584,6 +664,8 @@ fn cells<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<Vec<F
                     text,
                     run: fragment.run,
                     picture: None,
+                    reserve: None,
+                    media_slot: None,
                 });
                 start += text.encode_utf16().count() as u32 + 1;
             }

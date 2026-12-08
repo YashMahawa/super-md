@@ -1,0 +1,281 @@
+use smd_document::{live_spans, LiveStyle};
+use std::ffi::c_void;
+use std::ops::Range;
+use std::ptr::null_mut;
+use windows::core::{IUnknown, Interface};
+use windows::Win32::{Foundation::COLORREF, UI::Controls::RichEdit::*};
+use windows_sys::Win32::{
+    Foundation::{HWND, POINT},
+    Graphics::Gdi::InvalidateRect,
+    UI::{
+        Controls::{EM_GETSEL, EM_SETSEL},
+        WindowsAndMessaging::{SendMessageW, WM_SETREDRAW},
+    },
+};
+
+pub struct Projection {
+    markers: Vec<Range<i32>>,
+    line: Range<i32>,
+    line_starts: Vec<i32>,
+    end: i32,
+    styled: Range<i32>,
+}
+
+impl Projection {
+    pub unsafe fn install(
+        edit: HWND,
+        text: &str,
+        caret: i32,
+        top: i32,
+        accent: u32,
+        ink: u32,
+    ) -> Option<Self> {
+        let mut markers = Vec::new();
+        let spans = live_spans(text);
+        let offsets = edited_offsets(text);
+        let end = offsets[text.len()];
+        let line_starts: Vec<i32> = [0]
+            .into_iter()
+            .chain(
+                text.match_indices('\n')
+                    .map(|(newline, _)| offsets[newline + 1]),
+            )
+            .collect();
+        let line = caret_line(&line_starts, end, caret);
+        // Rich Edit relayouts formatting ranges. Style a bounded band around
+        // the viewport so entering Live remains responsive on long notes.
+        let top = top.clamp(0, end);
+        let start = caret_line(&line_starts, end, top.saturating_sub(900)).start;
+        let limit = caret_line(&line_starts, end, top.saturating_add(2400))
+            .end
+            .min(end);
+        let styled = start..limit;
+
+        batch(edit, || {
+            apply(edit, &styled, normal(ink));
+            for span in spans {
+                let start = offsets[span.bytes.start];
+                let end = offsets[span.bytes.end];
+                if start >= styled.end || end <= styled.start {
+                    continue;
+                }
+                if span.style == LiveStyle::Marker {
+                    let mut offset = start;
+                    for part in text[span.bytes].split_inclusive('\n') {
+                        let visible = part.trim_end_matches('\n').encode_utf16().count() as i32;
+                        let marker = offset..offset + visible;
+                        if visible > 0 && overlaps(&marker, &styled) {
+                            show_marker(edit, &marker, &line);
+                            markers.push(marker);
+                        }
+                        offset += part.encode_utf16().count() as i32;
+                    }
+                    continue;
+                }
+                if let Some(format) = format_span(span.style, accent) {
+                    apply(
+                        edit,
+                        &(start.max(styled.start)..end.min(styled.end)),
+                        format,
+                    );
+                }
+            }
+        })?;
+        Some(Self {
+            markers,
+            line,
+            line_starts,
+            end,
+            styled,
+        })
+    }
+
+    pub fn viewport_changed(&self, top: i32) -> bool {
+        top < self.styled.start || (self.styled.end < self.end && top + 800 >= self.styled.end)
+    }
+
+    pub unsafe fn follow(&mut self, edit: HWND, caret: i32) {
+        let line = caret_line(&self.line_starts, self.end, caret);
+        if line == self.line {
+            return;
+        }
+        if batch(edit, || {
+            for marker in self
+                .markers
+                .iter()
+                .filter(|marker| overlaps(marker, &self.line) || overlaps(marker, &line))
+            {
+                show_marker(edit, marker, &line);
+            }
+        })
+        .is_some()
+        {
+            self.line = line;
+        }
+    }
+
+    pub unsafe fn clear(&self, edit: HWND, ink: u32) {
+        batch(edit, || apply(edit, &self.styled, normal(ink)));
+    }
+}
+
+fn normal(ink: u32) -> CHARFORMAT2W {
+    let mut style = CHARFORMAT2W::default();
+    style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE;
+    style.Base.dwMask |= CFM_COLOR;
+    style.Base.crTextColor = COLORREF(ink);
+    size(&mut style, 270);
+    face(&mut style, crate::fonts::BODY);
+    style
+}
+
+fn format_span(kind: LiveStyle, accent: u32) -> Option<CHARFORMAT2W> {
+    let mut style = CHARFORMAT2W::default();
+    match kind {
+        LiveStyle::Heading(level) => {
+            let index = usize::from(level.saturating_sub(1).min(5));
+            face(
+                &mut style,
+                if index == 0 {
+                    "Super MD Manrope 800"
+                } else {
+                    "Super MD Manrope 700"
+                },
+            );
+            size(&mut style, [540, 405, 315, 270, 225, 180][index]);
+        }
+        LiveStyle::Bold | LiveStyle::CalloutTitle => {
+            face(&mut style, "Super MD Manrope 700");
+            if kind == LiveStyle::CalloutTitle {
+                style.Base.dwMask |= CFM_COLOR;
+                style.Base.crTextColor = COLORREF(accent);
+            }
+        }
+        LiveStyle::Italic => {
+            style.Base.dwMask = CFM_ITALIC;
+            style.Base.dwEffects = CFE_ITALIC;
+        }
+        LiveStyle::Strike => {
+            style.Base.dwMask = CFM_STRIKEOUT;
+            style.Base.dwEffects = CFE_STRIKEOUT;
+        }
+        LiveStyle::Code | LiveStyle::Math | LiveStyle::MathCommand => {
+            face(&mut style, "JetBrains Mono")
+        }
+        LiveStyle::Link => {
+            style.Base.dwMask = CFM_UNDERLINE | CFM_COLOR;
+            style.Base.dwEffects = CFE_UNDERLINE;
+            style.Base.crTextColor = COLORREF(accent);
+        }
+        LiveStyle::Blank => size(&mut style, 140),
+        _ => return None,
+    }
+    Some(style)
+}
+
+fn size(style: &mut CHARFORMAT2W, twips: i32) {
+    style.Base.dwMask |= CFM_SIZE;
+    style.Base.yHeight = twips;
+}
+
+fn face(style: &mut CHARFORMAT2W, name: &str) {
+    style.Base.dwMask |= CFM_FACE;
+    for (dest, src) in style.Base.szFaceName.iter_mut().zip(name.encode_utf16()) {
+        *dest = src;
+    }
+}
+
+unsafe fn apply(edit: HWND, range: &Range<i32>, mut style: CHARFORMAT2W) {
+    if range.is_empty() {
+        return;
+    }
+    style.Base.cbSize = std::mem::size_of::<CHARFORMAT2W>() as u32;
+    SendMessageW(edit, EM_SETSEL, range.start as usize, range.end as isize);
+    SendMessageW(
+        edit,
+        EM_SETCHARFORMAT,
+        SCF_SELECTION as usize,
+        (&style as *const CHARFORMAT2W) as isize,
+    );
+}
+
+unsafe fn document(edit: HWND) -> Option<ITextDocument> {
+    let mut raw: *mut c_void = null_mut();
+    SendMessageW(
+        edit,
+        EM_GETOLEINTERFACE,
+        0,
+        (&mut raw as *mut *mut c_void) as isize,
+    );
+    if raw.is_null() {
+        return None;
+    }
+    IUnknown::from_raw(raw).cast().ok()
+}
+
+unsafe fn batch(edit: HWND, changes: impl FnOnce()) -> Option<()> {
+    let doc = document(edit)?;
+    doc.Undo(tomSuspend.0).ok()?;
+    let mut start = 0u32;
+    let mut end = 0u32;
+    let mut scroll = POINT::default();
+    SendMessageW(
+        edit,
+        EM_GETSEL,
+        (&mut start as *mut u32) as usize,
+        (&mut end as *mut u32) as isize,
+    );
+    SendMessageW(
+        edit,
+        EM_GETSCROLLPOS,
+        0,
+        (&mut scroll as *mut POINT) as isize,
+    );
+    SendMessageW(edit, WM_SETREDRAW, 0, 0);
+    let frozen = doc.Freeze().is_ok();
+    changes();
+    SendMessageW(edit, EM_SETSEL, start as usize, end as isize);
+    if frozen {
+        let _ = doc.Unfreeze();
+    }
+    SendMessageW(edit, EM_SETSCROLLPOS, 0, (&scroll as *const POINT) as isize);
+    SendMessageW(edit, WM_SETREDRAW, 1, 0);
+    let _ = doc.Undo(tomResume.0);
+    InvalidateRect(edit, std::ptr::null(), 0);
+    Some(())
+}
+
+unsafe fn show_marker(edit: HWND, marker: &Range<i32>, active: &Range<i32>) {
+    let mut style = CHARFORMAT2W::default();
+    style.Base.dwMask = CFM_HIDDEN;
+    if !overlaps(marker, active) {
+        style.Base.dwEffects = CFE_HIDDEN;
+    }
+    apply(edit, marker, style);
+}
+
+fn overlaps(a: &Range<i32>, b: &Range<i32>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+fn edited_offsets(text: &str) -> Vec<i32> {
+    let mut offsets = vec![0; text.len() + 1];
+    let mut offset = 0;
+    for (byte, ch) in text.char_indices() {
+        offsets[byte] = offset;
+        offset += ch.len_utf16() as i32;
+    }
+    offsets[text.len()] = offset;
+    offsets
+}
+
+fn caret_line(starts: &[i32], end: i32, caret: i32) -> Range<i32> {
+    let line = starts
+        .partition_point(|start| *start <= caret)
+        .saturating_sub(1);
+    starts[line]
+        ..starts
+            .get(line + 1)
+            .copied()
+            .unwrap_or_else(|| end.saturating_add(1))
+}

@@ -29,3 +29,13 @@ pub fn matches(text: &str, needle: &str) -> Vec<Range<u32>> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_use_document_utf16_positions() {
+        assert_eq!(matches("😀 Alpha ALPHA", "alpha"), [3..8, 9..14]);
+    }
+}

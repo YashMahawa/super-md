@@ -6,7 +6,7 @@ use crate::{
 };
 use smd_document::{Block, BlockKind};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
@@ -38,6 +38,7 @@ const SCROLLBAR_TIMER: usize = 2;
 const SCROLLBAR_HOLD_MS: u64 = 700;
 const SCROLLBAR_FADE_MS: u64 = 180;
 const MAX_ANIMATIONS: usize = 4;
+const STEP_FULLSCREEN: &str = include_str!("../../icons/Fullscreen.svg");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Colors {
@@ -98,7 +99,9 @@ struct Surface {
     installed_colors: Colors,
     heights: Vec<f32>,
     offsets: Vec<f32>,
-    decorations: Vec<bool>,
+    decorations: Vec<Option<usize>>,
+    callouts: Vec<Range<usize>>,
+    callout_icons: HashMap<&'static str, Vec<ID2D1PathGeometry>>,
     table_at: Vec<Option<usize>>,
     tables: Vec<Table>,
     horizontal: HashMap<usize, f32>,
@@ -109,6 +112,8 @@ struct Surface {
     search: Option<(usize, Range<u32>)>,
     dragging: bool,
     source_blocks: Vec<(usize, usize)>,
+    media_offsets: Vec<usize>,
+    step_controls: BTreeMap<usize, crate::projection::StepControl>,
     zoom: f32,
     center_lock: bool,
     horizontal_pan: f32,
@@ -141,6 +146,8 @@ impl Surface {
             heights: Vec::new(),
             offsets: vec![0.0],
             decorations: Vec::new(),
+            callouts: Vec::new(),
+            callout_icons: HashMap::new(),
             table_at: Vec::new(),
             tables: Vec::new(),
             horizontal: HashMap::new(),
@@ -151,6 +158,8 @@ impl Surface {
             search: None,
             dragging: false,
             source_blocks: Vec::new(),
+            media_offsets: Vec::new(),
+            step_controls: BTreeMap::new(),
             zoom: 1.0,
             center_lock: true,
             horizontal_pan: 0.0,
@@ -281,7 +290,13 @@ impl Surface {
         self.restore(anchor);
     }
 
-    fn install(&mut self, blocks: Arc<[Block]>, anchors: Vec<(usize, usize)>) {
+    fn install(
+        &mut self,
+        blocks: Arc<[Block]>,
+        anchors: Vec<(usize, usize)>,
+        controls: BTreeMap<usize, crate::projection::StepControl>,
+    ) {
+        self.step_controls = controls;
         if self.installed_colors == self.colors {
             // Shared block offsets can shift when source text is inserted above
             // the viewport. Preserve paint and the scroll anchor around the edit.
@@ -332,11 +347,29 @@ impl Surface {
         }
         self.installed_colors = self.colors;
         self.blocks = blocks;
+        let mut media = 0;
+        self.media_offsets = self
+            .blocks
+            .iter()
+            .map(|block| {
+                let start = media;
+                media += usize::from(is_diagram(block))
+                    + block
+                        .runs
+                        .iter()
+                        .filter(|run| {
+                            run.kind == smd_document::RunKind::Image && run.target.is_some()
+                        })
+                        .count();
+                start
+            })
+            .collect();
         self.tables.clear();
         self.table_at = vec![None; self.blocks.len()];
         self.decorations.clear();
+        self.callouts.clear();
         self.source_blocks = anchors;
-        let mut callout = false;
+        let mut callout = None;
         let mut index = 0;
         while index < self.blocks.len() {
             let block = &self.blocks[index];
@@ -370,9 +403,17 @@ impl Surface {
                         &mut self.tables[table].picture_widths,
                     );
                 }
-                callout |= block.callout_start.is_some();
+                if block.callout_start.is_some() {
+                    callout = Some(self.callouts.len());
+                    self.callouts.push(position..position + 1);
+                }
                 self.decorations.push(callout);
-                callout &= !block.callout_end;
+                if let Some(slot) = callout {
+                    self.callouts[slot].end = position + 1;
+                }
+                if block.callout_end {
+                    callout = None;
+                }
             }
         }
         self.update_highlight();
@@ -380,6 +421,7 @@ impl Surface {
         self.search = None;
         self.active_wide = None;
         self.reset_layout(self.restore);
+        self.follow_source();
     }
 
     fn update_highlight(&mut self) {
@@ -397,6 +439,21 @@ impl Surface {
                 Some(start..end.max(start + 1))
             })
             .unwrap_or(0..0);
+    }
+
+    fn follow_source(&mut self) {
+        let Some(top) = self
+            .offsets
+            .get(self.highlight.start)
+            .copied()
+            .filter(|_| !self.highlight.is_empty())
+        else {
+            return;
+        };
+        let bottom = self.offsets.get(self.highlight.end).copied().unwrap_or(top);
+        if bottom <= self.scroll || top >= self.scroll + self.view_height() {
+            self.scroll = (top - 24.0).clamp(0.0, self.max_scroll());
+        }
     }
 
     unsafe fn prepare(&mut self) {
@@ -437,7 +494,7 @@ impl Surface {
                     width,
                     1.0,
                     index == 0,
-                    self.decorations[index],
+                    self.decorations[index].is_some(),
                     columns,
                 ) {
                     changed |= (self.heights[index] - tile.height).abs() > 0.01;
@@ -506,9 +563,7 @@ impl Surface {
                     self.tiles.retain(|row, _| !table.rows.contains(row));
                 }
             }
-            if !pictures.is_empty() {
-                self.tiles.remove(&index);
-            }
+            self.tiles.remove(&index);
             self.pictures.insert(index, pictures);
         }
     }
@@ -604,12 +659,80 @@ impl Surface {
             M32: -(damage.top as f32) * scale,
             ..Default::default()
         });
-        for index in self.range(0.0) {
+        if !self.step_controls.is_empty() && !self.callout_icons.contains_key(STEP_FULLSCREEN) {
+            if let Some(paths) = crate::icons::load_geometries(&self.factory, STEP_FULLSCREEN) {
+                self.callout_icons.insert(STEP_FULLSCREEN, paths);
+            }
+        }
+        let visible = self.range(0.0);
+        for index in visible.clone() {
             let Some(tile) = self.tiles.get(&index) else {
                 continue;
             };
             let block = &self.blocks[index];
             let y = self.offsets[index] - self.scroll;
+            if let Some((end, step)) = self.step_controls.range(index..).next() {
+                if index == step.start.max(visible.start) {
+                    let top = self.offsets[step.start] - self.scroll;
+                    let bottom = self.offsets[*end + 1] - self.scroll;
+                    let shape = D2D1_ROUNDED_RECT {
+                        rect: bounds(
+                            left - 11.0,
+                            top,
+                            width + 22.0,
+                            (bottom - top - 2.0).max(1.0),
+                        ),
+                        radiusX: 15.0,
+                        radiusY: 15.0,
+                    };
+                    target.FillRoundedRectangle(&shape, &surface);
+                    target.DrawRoundedRectangle(&shape, &border, 1.0, None::<&ID2D1StrokeStyle>);
+                }
+            }
+            if let Some(group) = self.decorations[index].map(|slot| &self.callouts[slot]) {
+                if index == group.start.max(visible.start) {
+                    let start = self.offsets[group.start] - self.scroll;
+                    let end = self.offsets[group.end] - self.scroll;
+                    if let Some(kind) = self.blocks[group.start].callout_start.as_deref() {
+                        let callout_ink = crate::callout::accent(
+                            kind,
+                            canvas.r + canvas.g + canvas.b > 1.5,
+                            ink(self.colors.accent),
+                        );
+                        let shape = D2D1_ROUNDED_RECT {
+                            rect: bounds(
+                                left + 0.5,
+                                start + 0.5,
+                                width - 1.0,
+                                (end - start - 2.0).max(1.0),
+                            ),
+                            radiusX: 14.0,
+                            radiusY: 14.0,
+                        };
+                        target.FillRoundedRectangle(&shape, &surface);
+                        accent.SetColor(&D2D1_COLOR_F {
+                            a: 0.08,
+                            ..callout_ink
+                        });
+                        target.FillRoundedRectangle(&shape, &accent);
+                        accent.SetColor(&D2D1_COLOR_F {
+                            a: 0.36,
+                            ..callout_ink
+                        });
+                        target.DrawRoundedRectangle(
+                            &shape,
+                            &accent,
+                            1.0,
+                            None::<&ID2D1StrokeStyle>,
+                        );
+                        accent.SetColor(&callout_ink);
+                        target.FillRectangle(
+                            &bounds(left, start + 12.0, 4.0, (end - start - 24.0).max(1.0)),
+                            &accent,
+                        );
+                    }
+                }
+            }
             let clip = bounds(left, y, width, tile.height);
             target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
             let horizontal = self
@@ -618,7 +741,7 @@ impl Surface {
                 .copied()
                 .unwrap_or(0.0)
                 .min(tile.overflow);
-            if tile.callout || block.kind == BlockKind::Code {
+            if block.kind == BlockKind::Code && !tile.diagram {
                 target.FillRectangle(&clip, &surface);
             }
             if let Some(columns) =
@@ -644,14 +767,42 @@ impl Surface {
             if self.highlight.contains(&index) {
                 target.FillRectangle(&clip, &highlight);
             }
-            if tile.callout {
-                target.FillRectangle(&bounds(left, y, 3.0, tile.height), &accent);
-            }
             if block.kind == BlockKind::Rule {
                 target.FillRectangle(&bounds(left, y + 5.0, width, 1.0), &border);
             }
-            for line in &tile.lines {
-                let x = left + line.x - horizontal;
+            let step = self.step_controls.get(&index);
+            if let Some(step) = step {
+                let center = y + tile.body_bottom * 0.5;
+                let previous = left + width * 0.5 - 72.0;
+                let next = left + width * 0.5 + 72.0;
+                if step.current > 0 {
+                    arrow(&target, &text, &surface, previous, center, -1.0);
+                }
+                if step.current + 1 < step.count {
+                    arrow(&target, &text, &surface, next, center, 1.0);
+                }
+                if let Some(paths) = self.callout_icons.get(STEP_FULLSCREEN) {
+                    let mut transform = Matrix3x2::default();
+                    target.GetTransform(&mut transform);
+                    target.SetTransform(&Matrix3x2 {
+                        M11: transform.M11 * 0.8,
+                        M22: transform.M22 * 0.8,
+                        M31: transform.M31 + (left + width - 32.0) * transform.M11,
+                        M32: transform.M32 + (center - 10.0) * transform.M22,
+                        ..Default::default()
+                    });
+                    for path in paths {
+                        target.FillGeometry(path, &text, None::<&ID2D1Brush>);
+                    }
+                    target.SetTransform(&transform);
+                }
+            }
+            for (line_index, line) in tile.lines.iter().enumerate() {
+                let x = if step.is_some() {
+                    left + (width - line.width) * 0.5
+                } else {
+                    left + line.x - horizontal
+                };
                 let y = y + line.y;
                 if let Some((from, to)) =
                     selected.filter(|(from, to)| (from.0..=to.0).contains(&index))
@@ -675,10 +826,40 @@ impl Surface {
                         }
                     }
                 }
+                let title = block.callout_start.as_deref().filter(|_| line_index == 0);
+                if let Some(kind) = title {
+                    accent.SetColor(&crate::callout::accent(
+                        kind,
+                        canvas.r + canvas.g + canvas.b > 1.5,
+                        ink(self.colors.accent),
+                    ));
+                    let svg = crate::callout::icon(kind);
+                    if !self.callout_icons.contains_key(svg) {
+                        if let Some(paths) = crate::icons::load_geometries(&self.factory, svg) {
+                            self.callout_icons.insert(svg, paths);
+                        }
+                    }
+                    if let Some(paths) = self.callout_icons.get(svg) {
+                        let mut transform = Matrix3x2::default();
+                        target.GetTransform(&mut transform);
+                        let density = 18.0 / 24.0;
+                        target.SetTransform(&Matrix3x2 {
+                            M11: transform.M11 * density,
+                            M22: transform.M22 * density,
+                            M31: transform.M31 + (x - 25.0) * transform.M11,
+                            M32: transform.M32 + (y + 3.0) * transform.M22,
+                            ..Default::default()
+                        });
+                        for path in paths {
+                            target.FillGeometry(path, &accent, None::<&ID2D1Brush>);
+                        }
+                        target.SetTransform(&transform);
+                    }
+                }
                 target.DrawTextLayout(
                     Vector2 { X: x, Y: y },
                     &line.layout,
-                    &text,
+                    if title.is_some() { &accent } else { &text },
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
                 for graphic in &line.graphics {
@@ -858,6 +1039,67 @@ impl Surface {
         InvalidateRect(hwnd, &rect, 0);
     }
 
+    fn step_at(&self, index: usize, x: f32, y: f32) -> Option<(usize, isize)> {
+        let step = self.step_controls.get(&index)?;
+        let tile = self.tiles.get(&index)?;
+        let (left, width) = self.column();
+        let center = self.offsets[index] - self.scroll + tile.body_bottom * 0.5;
+        if (y - center).abs() > 18.0 {
+            return None;
+        }
+        let middle = left + width * 0.5;
+        let action = if (x - (middle - 72.0)).abs() < 25.0 && step.current > 0 {
+            -1
+        } else if (x - (middle + 72.0)).abs() < 25.0 && step.current + 1 < step.count {
+            1
+        } else if (left + width - 40.0..left + width).contains(&x) {
+            0
+        } else {
+            return None;
+        };
+        Some((step.source, action))
+    }
+
+    fn media_at(&self, index: usize, x: f32, y: f32) -> Option<usize> {
+        let tile = self.tiles.get(&index)?;
+        let block = self.blocks.get(index)?;
+        let (left, width) = self.column();
+        if !(left..left + width).contains(&x) {
+            return None;
+        }
+        let y = y + self.scroll - self.offsets[index];
+        let x = x - left
+            + self
+                .horizontal
+                .get(&self.group(index))
+                .copied()
+                .unwrap_or(0.0)
+                .min(tile.overflow);
+        let slot = tile.lines.iter().find_map(|line| {
+            line.graphics.iter().find_map(|graphic| {
+                let left = line.x + graphic.x;
+                let top = line.y + graphic.y;
+                if (left..left + graphic.width).contains(&x)
+                    && (top..top + graphic.height).contains(&y)
+                {
+                    graphic.media_slot
+                } else {
+                    None
+                }
+            })
+        })?;
+        let ordinal = self.media_offsets[index];
+        if slot == usize::MAX {
+            Some(ordinal)
+        } else {
+            let before = block.runs[..slot]
+                .iter()
+                .filter(|run| run.kind == smd_document::RunKind::Image && run.target.is_some())
+                .count();
+            Some(ordinal + usize::from(is_diagram(block)) + before)
+        }
+    }
+
     unsafe fn text_at(&self, x: f32, y: f32) -> Option<(usize, u32)> {
         let index = self.block_at((y + self.scroll).max(0.0));
         let tile = self.tiles.get(&index)?;
@@ -1035,6 +1277,14 @@ unsafe fn animation_enabled(hwnd: HWND) -> bool {
             || enabled != 0)
 }
 
+pub fn is_diagram(block: &Block) -> bool {
+    block.kind == BlockKind::Code
+        && matches!(
+            block.language.as_str(),
+            "mermaid" | "svg" | "smd-chart" | "smd-tree" | "smd-diagram"
+        )
+}
+
 fn bounds(x: f32, y: f32, width: f32, height: f32) -> D2D_RECT_F {
     D2D_RECT_F {
         left: x,
@@ -1140,7 +1390,7 @@ pub unsafe fn clear(hwnd: HWND) {
         surface.loading = false;
         surface.animations.clear();
         surface.worker.cancel();
-        surface.install(Arc::from([]), Vec::new());
+        surface.install(Arc::from([]), Vec::new(), BTreeMap::new());
     }
     InvalidateRect(hwnd, null(), 0);
 }
@@ -1183,8 +1433,21 @@ pub unsafe fn zoom(hwnd: HWND, percent: usize, center_lock: bool) {
 pub unsafe fn highlight(hwnd: HWND, source_position: Option<usize>) {
     if let Some(state) = state(hwnd) {
         let mut surface = state.borrow_mut();
-        surface.source_position = source_position;
-        surface.update_highlight();
+        if surface.source_position != source_position {
+            surface.source_position = source_position;
+            surface.update_highlight();
+            surface.follow_source();
+        }
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub unsafe fn select_all(hwnd: HWND) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        if !surface.blocks.is_empty() {
+            surface.selection = Some(((0, 0), (surface.blocks.len() - 1, u32::MAX)));
+        }
     }
     InvalidateRect(hwnd, null(), 0);
 }
@@ -1294,9 +1557,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         reader::READY => {
             let mut surface = state.borrow_mut();
             match surface.worker.take() {
-                Some(reader::Result::Document { blocks, anchors }) => {
+                Some(reader::Result::Document {
+                    blocks,
+                    anchors,
+                    controls,
+                }) => {
                     surface.loading = false;
-                    surface.install(blocks, anchors);
+                    surface.install(blocks, anchors, controls);
                     PostMessageW(GetParent(hwnd), crate::platform::FIND_DOCUMENT_READY, 0, 0);
                 }
                 Some(reader::Result::Visuals(visuals)) => surface.accept_visuals(visuals),
@@ -1350,6 +1617,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }
                 return 0;
             }
+        }
+        WM_CONTEXTMENU => {
+            let point = if l == -1 {
+                let mut cursor = POINT::default();
+                GetCursorPos(&mut cursor);
+                ((cursor.y as u16 as usize) << 16 | cursor.x as u16 as usize) as isize
+            } else {
+                l
+            };
+            PostMessageW(GetParent(hwnd), crate::platform::READER_MENU, 0, point);
+            return 0;
         }
         WM_COPY => state.borrow().copy(hwnd),
         WM_KEYDOWN if GetKeyState(VK_CONTROL as i32) < 0 && matches!(w, 0x41 | 0x43) => {
@@ -1414,6 +1692,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     surface.select_wide(index);
                     if let Some(delta) = arrow {
                         surface.horizontal(delta);
+                    } else if let Some((source, action)) = surface.step_at(index, x, y) {
+                        PostMessageW(
+                            GetParent(hwnd),
+                            crate::platform::READER_STEP,
+                            source,
+                            action,
+                        );
+                        return 0;
+                    } else if let Some(media) = surface.media_at(index, x, y) {
+                        PostMessageW(GetParent(hwnd), crate::platform::READER_MEDIA, media, 0);
+                        return 0;
                     } else {
                         surface.selection = surface.text_at(x, y).map(|point| (point, point));
                         surface.dragging = surface.selection.is_some();

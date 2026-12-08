@@ -37,7 +37,9 @@ pub fn render(
             let diagram = match block.language.as_str() {
                 "mermaid" if content.len() <= 64 * 1024 => mermaid::render_with(&content, colors)
                     .and_then(|output| svg_picture(output.as_bytes(), svg)),
-                "svg" if content.len() <= 1024 * 1024 => svg_picture(content.as_bytes(), svg),
+                "svg" if content.len() <= 1024 * 1024 => {
+                    themed_svg(content.as_bytes(), colors, svg)
+                }
                 _ => None,
             };
             if let Some(diagram) = diagram.filter(|picture| picture.png.len() <= remaining) {
@@ -59,7 +61,7 @@ pub fn render(
             }
             if let Some((mime, bytes)) = asset(source, target) {
                 let picture = if mime == "image/svg+xml" {
-                    svg_picture(&bytes, svg)
+                    themed_svg(&bytes, colors, svg)
                 } else {
                     raster_picture(&bytes)
                 };
@@ -81,6 +83,7 @@ pub fn render(
 pub fn render_engine_visuals(
     engine: &Path,
     blocks: &[Block],
+    colors: &mermaid::Palette,
     svg: &mut Option<usvg::Options<'static>>,
     obsolete: impl Fn() -> bool,
 ) -> HashMap<usize, Picture> {
@@ -119,7 +122,7 @@ pub fn render_engine_visuals(
         .into_iter()
         .zip(images.unwrap_or_default())
         .take_while(|_| !obsolete())
-        .filter_map(|(index, image)| Some((index, svg_picture(image?.as_bytes(), svg)?)))
+        .filter_map(|(index, image)| Some((index, themed_svg(image?.as_bytes(), colors, svg)?)))
         .collect()
 }
 
@@ -162,10 +165,43 @@ fn asset(source: Option<&Source>, target: &str) -> Option<(String, Vec<u8>)> {
     (bytes.len() <= MAX_IMAGE).then_some((mime, bytes))
 }
 
+fn themed_svg(
+    bytes: &[u8],
+    colors: &mermaid::Palette,
+    svg: &mut Option<usvg::Options<'static>>,
+) -> Option<Picture> {
+    fn rgb(color: &str) -> Option<[u8; 3]> {
+        let color = svgtypes::Color::from_str(color).ok()?;
+        Some([color.red, color.green, color.blue])
+    }
+    use std::str::FromStr;
+    let themed = rgb(&colors.background)
+        .zip(rgb(&colors.foreground))
+        .and_then(|(paper, ink)| {
+            crate::svg_theme::adapt(std::str::from_utf8(bytes).ok()?, paper, ink, false)
+        });
+    svg_picture(themed.as_ref().map_or(bytes, |text| text.as_bytes()), svg)
+}
+
 fn svg_picture(bytes: &[u8], options: &mut Option<usvg::Options<'static>>) -> Option<Picture> {
     let options = options.get_or_insert_with(|| {
         let mut options = usvg::Options::default();
-        options.fontdb_mut().load_system_fonts();
+        let fonts = options.fontdb_mut();
+        for bytes in [
+            include_bytes!("../../../smd-core/fonts/Manrope.ttf").as_slice(),
+            include_bytes!("../../../smd-core/fonts/NotoSans-Regular.ttf").as_slice(),
+            include_bytes!("../../../smd-core/fonts/NotoSans-Bold.ttf").as_slice(),
+            include_bytes!("../../../smd-core/fonts/NotoSans-Italic.ttf").as_slice(),
+            include_bytes!("../../../smd-core/fonts/NotoSans-BoldItalic.ttf").as_slice(),
+            include_bytes!("../../../smd-core/fonts/NotoSerif.ttf").as_slice(),
+            crate::fonts::JETBRAINS_MONO,
+        ] {
+            fonts.load_font_data(bytes.to_vec());
+        }
+        fonts.set_sans_serif_family("Noto Sans");
+        fonts.set_serif_family("Noto Serif");
+        fonts.set_monospace_family("JetBrains Mono");
+        options.font_family = "Noto Sans".into();
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         options
     });
@@ -180,7 +216,7 @@ fn svg_picture(bytes: &[u8], options: &mut Option<usvg::Options<'static>>) -> Op
         tiny_skia::Transform::from_scale(density, density),
         &mut bitmap.as_mut(),
     );
-    picture(bitmap.encode_png().ok()?, width, height)
+    picture(bitmap.encode_png().ok()?, width, height, 1120.0)
 }
 
 fn raster_picture(bytes: &[u8]) -> Option<Picture> {
@@ -201,14 +237,14 @@ fn raster_picture(bytes: &[u8]) -> Option<Picture> {
     };
     let mut png = Cursor::new(Vec::new());
     sized.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    picture(png.into_inner(), width as f32, height as f32)
+    picture(png.into_inner(), width as f32, height as f32, 900.0)
 }
 
-fn picture(png: Vec<u8>, dip_width: f32, dip_height: f32) -> Option<Picture> {
+fn picture(png: Vec<u8>, dip_width: f32, dip_height: f32, max_width: f32) -> Option<Picture> {
     if dip_width <= 0.0 || dip_height <= 0.0 {
         return None;
     }
-    let scale = 1.0_f32.min(560.0 / dip_width).min(640.0 / dip_height);
+    let scale = 1.0_f32.min(max_width / dip_width).min(640.0 / dip_height);
     Some(Picture {
         png,
         size: [dip_width * scale, dip_height * scale, 0.0],
