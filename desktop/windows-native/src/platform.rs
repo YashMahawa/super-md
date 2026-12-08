@@ -202,6 +202,7 @@ struct Palette {
     canvas: u32,
     tabs: u32,
     surface: u32,
+    surface_low: u32,
     text: u32,
     accent: u32,
     on_accent: u32,
@@ -214,6 +215,7 @@ fn palette(dark: bool) -> Palette {
             canvas: rgb(28, 26, 32),
             tabs: rgb(25, 23, 29),
             surface: rgb(44, 41, 50),
+            surface_low: from_rgb(0x1d1b20),
             text: rgb(232, 226, 239),
             accent: rgb(211, 188, 255),
             on_accent: rgb(55, 33, 93),
@@ -224,6 +226,7 @@ fn palette(dark: bool) -> Palette {
             canvas: rgb(250, 247, 253),
             tabs: rgb(245, 239, 251),
             surface: rgb(238, 231, 247),
+            surface_low: from_rgb(0xe5d7f6),
             text: rgb(30, 26, 39),
             accent: rgb(102, 71, 156),
             on_accent: rgb(255, 255, 255),
@@ -234,6 +237,13 @@ fn palette(dark: bool) -> Palette {
 
 fn from_rgb(value: u32) -> u32 {
     rgb(value >> 16, (value >> 8) & 255, value & 255)
+}
+
+fn mix(a: u32, b: u32, percent: u32) -> u32 {
+    let channel = |shift| {
+        (((a >> shift) & 255_u32) * (100 - percent) + ((b >> shift) & 255_u32) * percent + 50) / 100
+    };
+    rgb(channel(0), channel(8), channel(16))
 }
 
 const fn rgb(red: u32, green: u32, blue: u32) -> u32 {
@@ -538,26 +548,26 @@ impl Window {
         ShowWindow(self.tabs.get(), chrome_visibility);
         for (&(id, _), &button) in TOOLBAR.iter().zip(self.buttons.borrow().iter()) {
             let (left, y, w, from_right) = match id {
-                SIDEBAR => (14, 14, 44, false),
-                WORKSPACE => (64, 14, 44, false),
-                OPEN => (114, 14, 132, false),
-                SAVE => (252, 14, 44, false),
-                UNDO => (302, 14, 44, false),
-                REDO => (352, 14, 44, false),
-                FIND => (356, 14, 44, true),
-                AGENTS => (306, 14, 44, true),
-                SHARE => (256, 14, 44, true),
-                MORE => (206, 14, 44, true),
-                EXPORT_MENU => (156, 14, 96, true),
-                SETTINGS => (54, 14, 44, true),
-                LIVE => (15, 132, 65, false),
-                SOURCE => (80, 132, 76, false),
-                READ => (156, 132, 66, false),
-                SPLIT => (222, 132, 66, false),
-                ZOOM_SLIDER => (330, 132, 140, true),
-                ZOOM_RESET => (184, 132, 76, true),
-                FULLSCREEN => (102, 132, 44, true),
-                CENTER_LOCK => (54, 132, 44, true),
+                SIDEBAR => (12, 12, 44, false),
+                WORKSPACE => (64, 12, 44, false),
+                OPEN => (116, 12, 134, false),
+                SAVE => (257, 12, 44, false),
+                UNDO => (309, 12, 44, false),
+                REDO => (361, 12, 44, false),
+                FIND => (374, 12, 44, true),
+                AGENTS => (322, 12, 44, true),
+                SHARE => (270, 12, 44, true),
+                MORE => (218, 12, 44, true),
+                EXPORT_MENU => (166, 12, 106, true),
+                SETTINGS => (52, 12, 44, true),
+                LIVE => (16, 132, 64, false),
+                SOURCE => (82, 132, 78, false),
+                READ => (162, 132, 66, false),
+                SPLIT => (230, 132, 64, false),
+                ZOOM_SLIDER => (349, 128, 140, true),
+                ZOOM_RESET => (200, 131, 90, true),
+                FULLSCREEN => (105, 128, 44, true),
+                CENTER_LOCK => (56, 128, 44, true),
                 _ => continue,
             };
             let x = self.scale(parent, left);
@@ -566,7 +576,14 @@ impl Window {
                 if from_right { width - x } else { x },
                 self.scale(parent, y),
                 self.scale(parent, w),
-                self.scale(parent, 38),
+                self.scale(
+                    parent,
+                    match id {
+                        LIVE | SOURCE | READ | SPLIT => 36,
+                        ZOOM_RESET => 38,
+                        _ => 44,
+                    },
+                ),
                 1,
             );
             ShowWindow(button, chrome_visibility);
@@ -834,14 +851,19 @@ impl Window {
             return;
         }
         let prominent = active || id == EXPORT_MENU;
+        let background = if FIND_ACTIONS.iter().any(|&(command, _)| command == id) {
+            colors.canvas
+        } else {
+            colors.surface_low
+        };
+        let locked = id == CENTER_LOCK && self.session.borrow().center_lock.unwrap_or(true);
+        let tonal = matches!(id, ZOOM_RESET | FULLSCREEN) || locked;
         let color = if prominent {
             colors.accent
-        } else if matches!(id, ZOOM_RESET | FULLSCREEN | CENTER_LOCK)
-            || item.itemState & ODS_FOCUS != 0
-        {
+        } else if tonal || item.itemState & ODS_FOCUS != 0 {
             colors.surface
         } else {
-            colors.canvas
+            background
         };
         let mut rect = item.rcItem;
         let focused = item.itemState & ODS_FOCUS != 0;
@@ -851,14 +873,25 @@ impl Window {
             .as_ref()
             .is_some_and(|canvas| {
                 canvas
-                    .paint(item.hDC, rect, colors.canvas, |canvas| {
-                        let mut shape = rect;
-                        let inset = self.scale(item.hwndItem, 2);
-                        shape.left += inset;
-                        shape.top += inset;
-                        shape.right -= inset;
-                        shape.bottom -= inset;
-                        canvas.pill(shape, color, focused.then_some(colors.accent));
+                    .paint(item.hDC, rect, background, |canvas| {
+                        let outline = if focused {
+                            Some(colors.accent)
+                        } else if id == FULLSCREEN || locked {
+                            Some(colors.outline)
+                        } else {
+                            None
+                        };
+                        let radius = match id {
+                            ZOOM_RESET => 12,
+                            FULLSCREEN | CENTER_LOCK => 18,
+                            _ => (rect.bottom - rect.top) / 2,
+                        };
+                        let radius = if matches!(id, ZOOM_RESET | FULLSCREEN | CENTER_LOCK) {
+                            self.scale(item.hwndItem, radius)
+                        } else {
+                            radius
+                        };
+                        canvas.rounded(rect, radius as f32, color, outline);
                     })
                     .is_ok()
             });
@@ -906,7 +939,7 @@ impl Window {
         let label_with_icon = matches!(id, OPEN | EXPORT_MENU);
         let wide_label = wide(label);
         let painted_icon = icon.is_some_and(|icon| {
-            let size = self.scale(item.hwndItem, 22);
+            let size = self.scale(item.hwndItem, if id == FULLSCREEN { 24 } else { 22 });
             let gap = self.scale(item.hwndItem, 6);
             let left = if label_with_icon {
                 let mut text_size = SIZE::default();
@@ -956,42 +989,53 @@ impl Window {
         };
         let hwnd = item.hwndItem;
         let rect = item.rcItem;
-        let padding = self.scale(hwnd, 5);
         let middle = (rect.top + rect.bottom) / 2;
-        let half = self.scale(hwnd, 8);
-        let travel = (rect.right - padding * 2).max(1);
-        let position = padding + travel * (self.zoom.get() as i32 - 40) / 260;
+        let half = self.scale(hwnd, 9);
+        let width = (rect.right - rect.left).max(1);
+        let pressed = self.zoom_drag.get();
+        let handle_width = self.scale(hwnd, if pressed { 4 } else { 6 });
+        let handle_height = self.scale(hwnd, if pressed { 38 } else { 32 });
+        let position = (width - handle_width) * (self.zoom.get() as i32 - 40) / 260;
         let track = RECT {
-            left: padding,
             top: middle - half,
-            right: rect.right - padding,
             bottom: middle + half,
+            ..rect
         };
+        let filled = width * (self.zoom.get() as i32 - 40) / 260 - self.scale(hwnd, 6);
         let focused = item.itemState & ODS_FOCUS != 0;
-        let _ = canvas.paint(item.hDC, rect, colors.canvas, |canvas| {
-            canvas.pill(track, colors.surface, focused.then_some(colors.accent));
-            if position > padding + half {
+        let _ = canvas.paint(item.hDC, rect, colors.surface_low, |canvas| {
+            canvas.pill(track, mix(colors.surface_low, colors.accent, 22), None);
+            if filled > 0 {
                 canvas.pill(
                     RECT {
-                        right: position,
+                        right: rect.left + filled,
                         ..track
                     },
                     colors.accent,
                     None,
                 );
             }
-            let handle = self.scale(hwnd, 3);
-            let overhang = self.scale(hwnd, 9);
-            canvas.pill(
-                RECT {
-                    left: position - handle,
-                    top: track.top - overhang / 2,
-                    right: position + handle,
-                    bottom: track.bottom + overhang / 2,
-                },
-                colors.accent,
-                None,
-            );
+            let handle = RECT {
+                left: rect.left + position,
+                top: middle - handle_height / 2,
+                right: rect.left + position + handle_width,
+                bottom: middle + handle_height / 2,
+            };
+            if focused {
+                let x = self.scale(hwnd, 4);
+                let y = self.scale(hwnd, 2);
+                canvas.pill(
+                    RECT {
+                        left: handle.left - x,
+                        top: handle.top - y,
+                        right: handle.right + x,
+                        bottom: handle.bottom + y,
+                    },
+                    colors.surface_low,
+                    Some(colors.text),
+                );
+            }
+            canvas.pill(handle, colors.accent, None);
         });
     }
 
@@ -1066,6 +1110,7 @@ impl Window {
                 canvas: from_rgb(0x080808),
                 tabs: from_rgb(0x0c0c0c),
                 surface: from_rgb(0x1c1c1c),
+                surface_low: from_rgb(0x101010),
                 text: from_rgb(0xe5e5e5),
                 accent: from_rgb(0xd4d4d4),
                 on_accent: from_rgb(0x151515),
@@ -1077,6 +1122,7 @@ impl Window {
                     canvas: from_rgb(scheme.surface),
                     tabs: from_rgb(scheme.surface),
                     surface: from_rgb(scheme.surface_high),
+                    surface_low: from_rgb(scheme.surface_low),
                     text: from_rgb(scheme.on_surface),
                     accent: from_rgb(scheme.primary),
                     on_accent: from_rgb(scheme.on_primary),
@@ -1090,6 +1136,7 @@ impl Window {
                 canvas: GetSysColor(COLOR_WINDOW),
                 tabs: GetSysColor(COLOR_WINDOW),
                 surface: GetSysColor(COLOR_BTNFACE),
+                surface_low: GetSysColor(COLOR_WINDOW),
                 text: GetSysColor(COLOR_WINDOWTEXT),
                 accent: GetSysColor(COLOR_HIGHLIGHT),
                 on_accent: GetSysColor(COLOR_HIGHLIGHTTEXT),
@@ -3037,17 +3084,20 @@ unsafe extern "system" fn zoom_proc(
             }
             let mut area = RECT::default();
             GetClientRect(hwnd, &mut area);
-            let inset = window.scale(hwnd, 5);
-            let width = (area.right - 2 * inset).max(1);
-            let point = (l as i16 as i32 - inset).clamp(0, width);
-            window.set_zoom(40 + (point * 260 / width) as usize);
+            let width = area.right.max(1);
+            let point = (l as i16 as i32).clamp(0, width);
+            window.set_zoom(40 + ((point * 260 + width / 2) / width) as usize);
+            InvalidateRect(hwnd, null(), 0);
             return 0;
         }
         WM_LBUTTONUP if window.zoom_drag.get() => {
             ReleaseCapture();
             return 0;
         }
-        WM_CAPTURECHANGED => window.zoom_drag.set(false),
+        WM_CAPTURECHANGED => {
+            window.zoom_drag.set(false);
+            InvalidateRect(hwnd, null(), 0);
+        }
         _ => {}
     }
     DefSubclassProc(hwnd, msg, w, l)
@@ -3160,6 +3210,13 @@ unsafe extern "system" fn window_proc(
             FillRect(wparam as HDC, &rect, brush);
             DeleteObject(brush);
             if window.fullscreen.get().is_none() {
+                let chrome = RECT {
+                    bottom: window.scale(hwnd, 184),
+                    ..rect
+                };
+                let brush = CreateSolidBrush(colors.surface_low);
+                FillRect(wparam as HDC, &chrome, brush);
+                DeleteObject(brush);
                 let band = RECT {
                     top: window.scale(hwnd, 68),
                     bottom: window.scale(hwnd, 116),
@@ -3167,6 +3224,13 @@ unsafe extern "system" fn window_proc(
                 };
                 let brush = CreateSolidBrush(colors.tabs);
                 FillRect(wparam as HDC, &band, brush);
+                DeleteObject(brush);
+                let divider = RECT {
+                    top: chrome.bottom - window.scale(hwnd, 1),
+                    ..chrome
+                };
+                let brush = CreateSolidBrush(mix(colors.surface_low, colors.outline, 40));
+                FillRect(wparam as HDC, &divider, brush);
                 DeleteObject(brush);
             }
             return 1;
@@ -3432,7 +3496,7 @@ unsafe fn chrome_font(hwnd: HWND) -> HFONT {
         1,
         0,
         0,
-        CLEARTYPE_QUALITY as u32,
+        ANTIALIASED_QUALITY as u32,
         0,
         wide(crate::fonts::CHROME).as_ptr(),
     )
