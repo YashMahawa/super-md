@@ -19,6 +19,7 @@ pub struct Projection {
     line_starts: Vec<i32>,
     end: i32,
     styled: Range<i32>,
+    em: u32,
 }
 
 impl Projection {
@@ -29,6 +30,7 @@ impl Projection {
         top: i32,
         accent: u32,
         ink: u32,
+        em: u32,
     ) -> Option<Self> {
         let mut markers = Vec::new();
         let (spans, decorations) = live_layout(text, true);
@@ -64,7 +66,7 @@ impl Projection {
         let styled = start..limit;
 
         batch(edit, || {
-            apply(edit, &styled, normal(ink));
+            apply(edit, &styled, normal(ink, em));
             for span in spans {
                 let start = offsets[span.bytes.start];
                 let end = offsets[span.bytes.end];
@@ -95,7 +97,7 @@ impl Projection {
                 } else {
                     accent
                 };
-                if let Some(format) = format_span(span.style, accent) {
+                if let Some(format) = format_span(span.style, accent, em) {
                     apply(
                         edit,
                         &(start.max(styled.start)..end.min(styled.end)),
@@ -110,6 +112,7 @@ impl Projection {
             line_starts,
             end,
             styled,
+            em,
         })
     }
 
@@ -138,21 +141,21 @@ impl Projection {
     }
 
     pub unsafe fn clear(&self, edit: HWND, ink: u32) {
-        batch(edit, || apply(edit, &self.styled, normal(ink)));
+        batch(edit, || apply(edit, &self.styled, normal(ink, self.em)));
     }
 }
 
-fn normal(ink: u32) -> CHARFORMAT2W {
+fn normal(ink: u32, em: u32) -> CHARFORMAT2W {
     let mut style = CHARFORMAT2W::default();
     style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE;
     style.Base.dwMask |= CFM_COLOR;
     style.Base.crTextColor = COLORREF(ink);
-    size(&mut style, 270);
+    size(&mut style, (em * 15) as i32);
     face(&mut style, crate::fonts::BODY);
     style
 }
 
-fn format_span(kind: LiveStyle, accent: u32) -> Option<CHARFORMAT2W> {
+fn format_span(kind: LiveStyle, accent: u32, em: u32) -> Option<CHARFORMAT2W> {
     let mut style = CHARFORMAT2W::default();
     match kind {
         LiveStyle::Heading(level) => {
@@ -165,12 +168,15 @@ fn format_span(kind: LiveStyle, accent: u32) -> Option<CHARFORMAT2W> {
                     "Super MD Manrope 700"
                 },
             );
-            size(&mut style, [540, 405, 315, 270, 225, 180][index]);
+            size(
+                &mut style,
+                ([2.0, 1.5, 1.17, 1.0, 0.83, 0.67][index] * em as f32 * 15.0).round() as i32,
+            );
         }
         LiveStyle::Bold => face(&mut style, "Super MD Manrope 700"),
         LiveStyle::CalloutTitle => {
             face(&mut style, "Super MD Manrope 800");
-            size(&mut style, 240);
+            size(&mut style, (0.89 * em as f32 * 15.0).round() as i32);
             style.Base.dwMask |= CFM_COLOR;
             style.Base.crTextColor = COLORREF(accent);
         }

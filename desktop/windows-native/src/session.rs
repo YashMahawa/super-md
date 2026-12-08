@@ -26,6 +26,60 @@ fn fullscreen_default() -> Theme {
     Theme::Black
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Reading {
+    pub size: u32,
+    pub width: u32,
+    pub leading: f32,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self {
+            size: 18,
+            width: 90,
+            leading: 1.65,
+        }
+    }
+}
+
+impl Reading {
+    pub fn normalized(self) -> Self {
+        Self {
+            size: self.size.clamp(6, 32),
+            width: self.width.clamp(50, 150),
+            leading: if self.leading.is_finite() {
+                self.leading.clamp(1.15, 2.2)
+            } else {
+                1.65
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub restore_tabs: bool,
+    pub auto_pair: bool,
+    pub youtube_cards: bool,
+    pub split_sync: bool,
+    pub reduce_motion: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            restore_tabs: true,
+            auto_pair: true,
+            youtube_cards: true,
+            split_sync: true,
+            reduce_motion: false,
+        }
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Session {
@@ -40,6 +94,8 @@ pub struct Session {
     pub seed: Option<u32>,
     pub zoom: Option<usize>,
     pub center_lock: Option<bool>,
+    pub reading: Reading,
+    pub preferences: Preferences,
 }
 
 impl Session {

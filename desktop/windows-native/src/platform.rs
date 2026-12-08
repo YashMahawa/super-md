@@ -440,6 +440,10 @@ impl Window {
             return false;
         }
         self.reader.set(reader);
+        {
+            let session = self.session.borrow();
+            read_surface::reading(reader, session.reading, session.preferences.reduce_motion);
+        }
         self.apply_zoom();
         self.apply_theme(parent);
         true
@@ -657,7 +661,8 @@ impl Window {
         let side = if code {
             self.scale(parent, 24)
         } else {
-            let column = ((width - self.scale(parent, 48)) * 9 + 5) / 10;
+            let percent = self.session.borrow().reading.normalized().width as i32;
+            let column = ((width - self.scale(parent, 48)) * percent + 50) / 100;
             ((width - column.max(self.scale(parent, 240))) / 2).max(self.scale(parent, 8))
         }
         .min((width - 1).max(0) / 2);
@@ -1068,10 +1073,12 @@ impl Window {
 
     unsafe fn show_settings(&self, hwnd: HWND) {
         let session = self.session.borrow();
-        let appearance = settings::Appearance {
+        let appearance = settings::Values {
             theme: session.theme.unwrap_or_default(),
             fullscreen: session.fullscreen_theme,
             seed: session.seed,
+            reading: session.reading.normalized(),
+            preferences: session.preferences,
         };
         drop(session);
         let colors = self.colors();
@@ -1079,7 +1086,7 @@ impl Window {
             hwnd,
             appearance,
             settings::Style {
-                background: colors.canvas,
+                background: colors.surface_low,
                 card: colors.surface,
                 text: colors.text,
                 accent: colors.accent,
@@ -1091,8 +1098,16 @@ impl Window {
             session.theme = Some(appearance.theme);
             session.fullscreen_theme = appearance.fullscreen;
             session.seed = appearance.seed;
+            session.reading = appearance.reading;
+            session.preferences = appearance.preferences;
             drop(session);
+            read_surface::reading(
+                self.reader.get(),
+                appearance.reading,
+                appearance.preferences.reduce_motion,
+            );
             self.apply_theme(hwnd);
+            self.highlight_reader();
             if matches!(self.mode.get(), Mode::Read | Mode::Split) {
                 self.render();
             }
@@ -1194,7 +1209,6 @@ impl Window {
             4,
         );
         let colors = self.colors();
-        self.refresh_live(true);
         let brush = self
             .find_background
             .replace(CreateSolidBrush(colors.surface));
@@ -1210,6 +1224,7 @@ impl Window {
         );
         read_surface::theme(self.reader.get(), self.reader_colors());
         self.style_editor(self.mode.get());
+        self.refresh_live(true);
         InvalidateRect(hwnd, null(), 1);
         InvalidateRect(self.tabs.get(), null(), 1);
         for &button in self.buttons.borrow().iter() {
@@ -2118,7 +2133,14 @@ impl Window {
             .map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
         let replacement = plain
             .as_deref()
-            .and_then(|plain| editing::paste_text(plain, &selected, &before, true))
+            .and_then(|plain| {
+                editing::paste_text(
+                    plain,
+                    &selected,
+                    &before,
+                    self.session.borrow().preferences.youtube_cards,
+                )
+            })
             .or_else(|| {
                 (!editing::in_code(&before))
                     .then_some(contents.html)
@@ -2372,7 +2394,7 @@ impl Window {
             (WM_KEYDOWN, 73) => Some(editing::toggle_inline(&text, start, end, "*")),
             (WM_KEYDOWN, 75) => Some(editing::make_link(&text, start, end)),
             (WM_CHAR, 13) => editor::enter_edit(&text, start, end),
-            (WM_CHAR, key) => {
+            (WM_CHAR, key) if self.session.borrow().preferences.auto_pair => {
                 char::from_u32(key as u32).and_then(|ch| editor::pair_edit(&text, start, end, ch))
             }
             _ => None,
@@ -2390,7 +2412,11 @@ impl Window {
             return;
         }
         let anchor = visible_character(source);
-        let format = CharFormat::source(self.colors().text, mode);
+        let format = CharFormat::source(
+            self.colors().text,
+            mode,
+            self.session.borrow().reading.normalized().size,
+        );
         let populating = self.populating.replace(true);
         SendMessageW(
             source,
@@ -2429,6 +2455,7 @@ impl Window {
                 top,
                 self.colors().accent,
                 self.colors().text,
+                self.session.borrow().reading.normalized().size,
             ));
         } else if let Some(projection) = self.live.borrow_mut().as_mut() {
             projection.follow(source, caret as i32);
@@ -2532,7 +2559,10 @@ impl Window {
     }
 
     unsafe fn highlight_reader(&self) {
-        let position = if self.mode.get() == Mode::Split && !self.populating.get() {
+        let position = if self.mode.get() == Mode::Split
+            && !self.populating.get()
+            && self.session.borrow().preferences.split_sync
+        {
             let mut start = 0u32;
             SendMessageW(
                 self.source.get(),
@@ -2883,7 +2913,7 @@ struct CharFormat {
 }
 
 impl CharFormat {
-    fn source(color: u32, mode: Mode) -> Self {
+    fn source(color: u32, mode: Mode, reading_size: u32) -> Self {
         let family = if mode == Mode::Live {
             crate::fonts::BODY
         } else {
@@ -2897,7 +2927,11 @@ impl CharFormat {
             size: std::mem::size_of::<Self>() as u32,
             mask: CFM_COLOR | CFM_FACE | CFM_SIZE,
             effects: 0,
-            height: if mode == Mode::Live { 270 } else { 216 },
+            height: if mode == Mode::Live {
+                (reading_size * 15) as i32
+            } else {
+                216
+            },
             offset: 0,
             color,
             charset: 1,
@@ -3568,8 +3602,15 @@ pub fn run() {
         .map(|path| path.join("Super MD Native").join("session.json"));
     let session = Session::read(session_path.as_deref());
     let sidebar_open = session.workspace.is_some();
-    let restored = session.paths.clone();
-    let active = session.active.clone();
+    let restored = if session.preferences.restore_tabs {
+        session.paths.clone()
+    } else {
+        Vec::new()
+    };
+    let active = session
+        .active
+        .clone()
+        .filter(|_| session.preferences.restore_tabs);
     let zoom = session.zoom.unwrap_or(100).clamp(40, 300);
     let _fonts = crate::fonts::Bundled::register();
     let window = Box::new(Window {
@@ -3668,6 +3709,10 @@ pub fn run() {
                     continue;
                 }
                 let field = GetDlgItem(hwnd, FIND_ENTRY as i32);
+                if event.hwnd == field && event.wParam == 65 && GetKeyState(VK_CONTROL as i32) < 0 {
+                    SendMessageW(field, EM_SETSEL, 0, -1);
+                    continue;
+                }
                 if event.wParam == 0x72 || (event.hwnd == field && event.wParam == 13) {
                     let movement = if GetKeyState(VK_SHIFT as i32) < 0 {
                         -1
@@ -3690,6 +3735,7 @@ pub fn run() {
                     89 => REDO,
                     90 if GetKeyState(VK_SHIFT as i32) < 0 => REDO,
                     90 => UNDO,
+                    0xbc => SETTINGS,
                     0xbb | 0x6b => ZOOM_IN,
                     0xbd | 0x6d => ZOOM_OUT,
                     0x30 | 0x60 => ZOOM_RESET,

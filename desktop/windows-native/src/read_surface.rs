@@ -1,3 +1,4 @@
+use crate::session::Reading;
 use crate::{
     animation::Playback,
     formulas::Picture,
@@ -133,6 +134,7 @@ struct Surface {
     scroll: f32,
     scrollbar_activity: Option<Instant>,
     fade_scrollbar: bool,
+    reduce_motion: bool,
     scrollbar_drag: Option<f32>,
     scrollbar_hover: bool,
     restore: Anchor,
@@ -183,6 +185,7 @@ impl Surface {
             scroll: 0.0,
             scrollbar_activity: None,
             fade_scrollbar: system_motion_enabled(),
+            reduce_motion: false,
             scrollbar_drag: None,
             scrollbar_hover: false,
             restore: Anchor::default(),
@@ -269,7 +272,7 @@ impl Surface {
 
     fn column(&self) -> (f32, f32) {
         let width = self.viewport[0];
-        let column = ((width - 48.0) * 0.90)
+        let column = ((width - 48.0) * self.typography.reading.width as f32 / 100.0)
             .max(240.0)
             .min((width - 16.0).max(1.0));
         let left = ((width - column) / 2.0).floor();
@@ -456,7 +459,8 @@ impl Surface {
                 }
             }
         }
-        self.spacing = read_layout::spacing(&self.blocks, &self.decorations);
+        self.spacing =
+            read_layout::spacing(&self.blocks, &self.decorations, self.typography.reading);
         self.update_highlight();
         self.selection = None;
         self.search = None;
@@ -912,13 +916,14 @@ impl Surface {
                     if let Some(paths) = self.callout_icons.get(svg) {
                         let mut transform = Matrix3x2::default();
                         target.GetTransform(&mut transform);
-                        let size = 1.15 * 0.89 * 18.0;
+                        let em = self.typography.reading.size as f32;
+                        let size = 1.15 * 0.89 * em;
                         let density = size / 24.0;
                         target.SetTransform(&Matrix3x2 {
                             M11: transform.M11 * density,
                             M22: transform.M22 * density,
                             M31: transform.M31
-                                + (x - (1.65_f32 * 0.89 * 18.0).round()) * transform.M11,
+                                + (x - (1.65_f32 * 0.89 * em).round()) * transform.M11,
                             M32: transform.M32
                                 + (y + (line.height - size) * 0.5 + 0.5) * transform.M22,
                             ..Default::default()
@@ -969,7 +974,8 @@ impl Surface {
                     if let Some(source) = &graphic.picture.gif {
                         let key = picture_key(&graphic.picture);
                         visible_animations.insert(key);
-                        let motion = *motion.get_or_insert_with(|| animation_enabled(hwnd));
+                        let motion = *motion
+                            .get_or_insert_with(|| !self.reduce_motion && animation_enabled(hwnd));
                         if motion && self.animations.len() < MAX_ANIMATIONS {
                             self.animations
                                 .entry(key)
@@ -1152,7 +1158,7 @@ impl Surface {
         }
         self.scrollbar_activity.map_or(0.0, |activity| {
             let elapsed = now.saturating_duration_since(activity).as_millis() as f32;
-            if self.fade_scrollbar {
+            if self.fade_scrollbar && !self.reduce_motion {
                 (1.0 - (elapsed - SCROLLBAR_HOLD_MS as f32) / SCROLLBAR_FADE_MS as f32)
                     .clamp(0.0, 1.0)
             } else if elapsed < SCROLLBAR_HOLD_MS as f32 {
@@ -1566,6 +1572,24 @@ pub unsafe fn theme(hwnd: HWND, colors: Colors) {
         let mut surface = state.borrow_mut();
         surface.colors = colors;
         surface.fade_scrollbar = system_motion_enabled();
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub unsafe fn reading(hwnd: HWND, reading: Reading, reduce_motion: bool) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        let reading = reading.normalized();
+        if surface.typography.reading != reading {
+            let anchor = surface.anchor();
+            surface.typography.reading = reading;
+            surface.spacing = read_layout::spacing(&surface.blocks, &surface.decorations, reading);
+            surface.reset_layout(anchor);
+        }
+        if surface.reduce_motion != reduce_motion {
+            surface.reduce_motion = reduce_motion;
+            surface.animations.clear();
+        }
     }
     InvalidateRect(hwnd, null(), 0);
 }

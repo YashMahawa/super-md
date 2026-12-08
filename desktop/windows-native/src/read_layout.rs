@@ -1,3 +1,4 @@
+use crate::session::Reading;
 use crate::{fonts, formulas::Picture, reader};
 use smd_document::{Block, BlockKind, Run, RunKind, BOLD, ITALIC, STRIKE};
 use std::{ops::Range, sync::Arc};
@@ -10,6 +11,7 @@ pub struct Typography {
     loader: Option<IDWriteInMemoryFontFileLoader>,
     rendering: Option<IDWriteRenderingParams>,
     features: IDWriteTypography,
+    pub reading: Reading,
 }
 
 impl Typography {
@@ -41,6 +43,7 @@ impl Typography {
             loader: None,
             rendering,
             features,
+            reading: Reading::default(),
         };
         typography.fonts = typography.bundled_fonts().ok();
         Ok(typography)
@@ -115,6 +118,11 @@ impl Typography {
                     (available / (width * zoom)).clamp(0.0, 1.0)
                 } else {
                     1.0
+                };
+                let scale = if is_media {
+                    scale
+                } else {
+                    self.reading.size as f32 / 18.0
                 };
                 let (width, height, descent) = (width * scale, height * scale, descent * scale);
                 let metrics = DWRITE_INLINE_OBJECT_METRICS {
@@ -289,7 +297,8 @@ impl Typography {
         callout: bool,
         columns: Option<&[f32]>,
     ) -> windows::core::Result<Tile> {
-        let style = Style::for_block(block);
+        let style = Style::for_block(block, self.reading);
+        let em = self.reading.size as f32;
         let quoted = callout || block.quote_depth > 0;
         let indent =
             (f32::from(block.list_depth.min(8)) * 18.0 + if quoted { 23.0 } else { 0.0 }) * zoom;
@@ -339,11 +348,11 @@ impl Typography {
                     weight: 800,
                     ..style
                 };
-                let title_indent = (1.65 * 0.89 * BODY_EM).round() * zoom;
+                let title_indent = (1.65 * 0.89 * em).round() * zoom;
                 let mut line = self.line(&title, title_style, width - title_indent, zoom, false)?;
                 line.x = indent + title_indent;
                 line.y = y;
-                let gap = (0.55 * 0.89 * BODY_EM).round() * zoom;
+                let gap = (0.55 * 0.89 * em).round() * zoom;
                 y += line.height + if body.is_empty() { 0.0 } else { gap };
                 lines.push(line);
                 fragments = body;
@@ -421,7 +430,7 @@ impl Typography {
         let mut natural = Vec::<f32>::new();
         let mut minimum = Vec::<f32>::new();
         for (block, pictures) in rows {
-            let style = Style::for_block(block);
+            let style = Style::for_block(block, self.reading);
             for (index, cell) in cells(block, pictures).iter().enumerate() {
                 if natural.len() <= index {
                     natural.push(0.0);
@@ -478,12 +487,13 @@ struct Style {
 }
 
 impl Style {
-    fn for_block(block: &Block) -> Self {
+    fn for_block(block: &Block, reading: Reading) -> Self {
         let level = usize::from(block.level.saturating_sub(1).min(5));
+        let em = reading.size as f32;
         let size = match block.kind {
-            BlockKind::Heading => HEADINGS[level].size(),
-            BlockKind::Code => BODY_EM * 0.88,
-            _ => BODY_EM,
+            BlockKind::Heading => HEADINGS[level].size(em),
+            BlockKind::Code => em * 0.88,
+            _ => em,
         };
         Self {
             size,
@@ -492,9 +502,9 @@ impl Style {
             leading: if block.kind == BlockKind::Heading && level < 3 {
                 1.23 / 1.366
             } else if block.kind == BlockKind::Code {
-                1.65 / 1.32
+                reading.leading / 1.32
             } else {
-                1.65 / 1.366
+                reading.leading / 1.366
             },
             weight: match block.kind {
                 BlockKind::Heading if level == 0 => 800,
@@ -506,9 +516,6 @@ impl Style {
         }
     }
 }
-
-const BODY_EM: f32 = 18.0;
-const CALLOUT_MARGIN: f32 = 1.55 * BODY_EM;
 
 #[derive(Clone, Copy)]
 struct Heading {
@@ -526,8 +533,8 @@ impl Heading {
         }
     }
 
-    fn size(self) -> f32 {
-        self.scale * BODY_EM
+    fn size(self, em: f32) -> f32 {
+        self.scale * em
     }
 }
 
@@ -548,7 +555,9 @@ pub struct Spacing {
     pub callout_inset: f32,
 }
 
-pub fn spacing(blocks: &[Block], callouts: &[Option<usize>]) -> Vec<Spacing> {
+pub fn spacing(blocks: &[Block], callouts: &[Option<usize>], reading: Reading) -> Vec<Spacing> {
+    let em = reading.size as f32;
+    let callout_margin = 1.55 * em;
     let mut previous_margin = 0.0_f32;
     let mut previous_kind = None;
     let mut previous_list = false;
@@ -566,14 +575,14 @@ pub fn spacing(blocks: &[Block], callouts: &[Option<usize>]) -> Vec<Spacing> {
                 BlockKind::Heading => {
                     let heading = HEADINGS[usize::from(block.level.clamp(1, 6) - 1)];
                     (
-                        heading.above * heading.size(),
-                        heading.below * heading.size(),
+                        heading.above * heading.size(em),
+                        heading.below * heading.size(em),
                     )
                 }
-                BlockKind::Rule => (0.5 * BODY_EM, 0.5 * BODY_EM),
+                BlockKind::Rule => (0.5 * em, 0.5 * em),
                 BlockKind::TableRow => (
                     if previous_kind != Some(BlockKind::TableRow) || block.table_header {
-                        1.4 * BODY_EM
+                        1.4 * em
                     } else {
                         0.0
                     },
@@ -582,44 +591,44 @@ pub fn spacing(blocks: &[Block], callouts: &[Option<usize>]) -> Vec<Spacing> {
                     {
                         0.0
                     } else {
-                        1.4 * BODY_EM
+                        1.4 * em
                     },
                 ),
                 BlockKind::Code => {
                     let margin = match block.language.to_ascii_lowercase().as_str() {
-                        "svg" | "mermaid" => 1.5 * BODY_EM,
-                        "smd-steps" => 1.45 * BODY_EM,
+                        "svg" | "mermaid" => 1.5 * em,
+                        "smd-steps" => 1.45 * em,
                         _ => 16.0,
                     };
                     (margin, margin)
                 }
-                BlockKind::Paragraph if callout.is_some() => (0.4 * BODY_EM, 0.45 * BODY_EM),
-                _ => (0.95 * BODY_EM, 0.95 * BODY_EM),
+                BlockKind::Paragraph if callout.is_some() => (0.4 * em, 0.45 * em),
+                _ => (0.95 * em, 0.95 * em),
             };
             if list {
                 top = if previous_list || block.list_depth > 1 {
                     0.0
                 } else {
-                    BODY_EM
+                    em
                 };
                 bottom = if next.is_some_and(|next| next.list_depth > 0) {
                     0.0
                 } else {
-                    BODY_EM
+                    em
                 };
             }
             let callout_inset = if opens {
-                previous_margin.max(CALLOUT_MARGIN)
+                previous_margin.max(callout_margin)
             } else {
                 0.0
             };
             let above = if opens {
-                callout_inset + 13.0 + 0.25 * 0.89 * BODY_EM
+                callout_inset + 13.0 + 0.25 * 0.89 * em
             } else {
                 previous_margin.max(top)
             };
-            let below = if closes { 14.0 + 0.3 * BODY_EM } else { 0.0 };
-            previous_margin = if closes { CALLOUT_MARGIN } else { bottom };
+            let below = if closes { 14.0 + 0.3 * em } else { 0.0 };
+            previous_margin = if closes { callout_margin } else { bottom };
             previous_kind = Some(block.kind);
             previous_list = list;
             previous_callout = callout;
