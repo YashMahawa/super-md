@@ -205,6 +205,7 @@ struct Palette {
     text: u32,
     accent: u32,
     on_accent: u32,
+    outline: u32,
 }
 
 fn palette(dark: bool) -> Palette {
@@ -216,6 +217,7 @@ fn palette(dark: bool) -> Palette {
             text: rgb(232, 226, 239),
             accent: rgb(211, 188, 255),
             on_accent: rgb(55, 33, 93),
+            outline: from_rgb(0x49454e),
         }
     } else {
         Palette {
@@ -225,6 +227,7 @@ fn palette(dark: bool) -> Palette {
             text: rgb(30, 26, 39),
             accent: rgb(102, 71, 156),
             on_accent: rgb(255, 255, 255),
+            outline: from_rgb(0xa59fa9),
         }
     }
 }
@@ -1052,6 +1055,7 @@ impl Window {
                 text: from_rgb(0xe5e5e5),
                 accent: from_rgb(0xd4d4d4),
                 on_accent: from_rgb(0x151515),
+                outline: from_rgb(0x454545),
             },
             (_, Some(seed_rgb)) => {
                 let scheme = seed::colors(seed_rgb, dark_theme);
@@ -1062,6 +1066,7 @@ impl Window {
                     text: from_rgb(scheme.on_surface),
                     accent: from_rgb(scheme.primary),
                     on_accent: from_rgb(scheme.on_primary),
+                    outline: from_rgb(scheme.outline),
                 }
             }
             (_, None) => palette(dark_theme),
@@ -1074,6 +1079,7 @@ impl Window {
                 text: GetSysColor(COLOR_WINDOWTEXT),
                 accent: GetSysColor(COLOR_HIGHLIGHT),
                 on_accent: GetSysColor(COLOR_HIGHLIGHTTEXT),
+                outline: GetSysColor(COLOR_WINDOWTEXT),
             }
         } else {
             scheme
@@ -2401,6 +2407,7 @@ impl Window {
             text: colors.text,
             surface: colors.surface,
             accent: colors.accent,
+            outline: colors.outline,
         }
     }
 

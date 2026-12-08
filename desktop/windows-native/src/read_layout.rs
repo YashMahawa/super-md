@@ -277,11 +277,11 @@ impl Typography {
         pictures: Option<&reader::Pictures>,
         width: f32,
         zoom: f32,
-        first: bool,
+        spacing: Spacing,
         callout: bool,
         columns: Option<&[f32]>,
     ) -> windows::core::Result<Tile> {
-        let style = Style::for_block(block, first);
+        let style = Style::for_block(block);
         let depth = block.list_depth.max(block.quote_depth).min(8);
         let indent = f32::from(depth.saturating_sub(u8::from(callout))) * 18.0 * zoom
             + if callout { 17.0 * zoom } else { 0.0 };
@@ -290,13 +290,7 @@ impl Typography {
         let padding = if code || table { 12.0 * zoom } else { 0.0 };
         let width =
             (width - indent - padding * 2.0 - if callout { 14.0 * zoom } else { 0.0 }).max(1.0);
-        let mut y = (style.top
-            + if block.callout_start.is_some() {
-                13.0
-            } else {
-                0.0
-            })
-            * zoom;
+        let mut y = spacing.above * zoom;
         let mut lines = Vec::new();
         let mut scroll_width = 0.0_f32;
 
@@ -381,11 +375,24 @@ impl Typography {
             }
         }
         let body_bottom = y;
-        y += (style.bottom + if block.callout_end { 12.0 } else { 0.0 }) * zoom;
+        let rule = match (block.kind, block.level) {
+            (BlockKind::Rule, _) => {
+                y += 2.0 * zoom;
+                Some((body_bottom + 8.2 * zoom, 1.1, true))
+            }
+            (BlockKind::Heading, 2) => {
+                let offset = style.size * 0.36;
+                y += (offset + 1.0) * zoom;
+                Some((body_bottom + offset * zoom, 1.0, false))
+            }
+            _ => None,
+        };
+        y += spacing.below * zoom;
         Ok(Tile {
             lines,
-            height: y.max(4.0),
+            height: y,
             body_bottom,
+            rule,
             diagram: pictures.is_some_and(|pictures| pictures.contains_key(&reader::DIAGRAM)),
             overflow: (scroll_width + indent - width - padding * 2.0 - indent).max(0.0),
         })
@@ -401,7 +408,7 @@ impl Typography {
         let mut natural = Vec::<f32>::new();
         let mut minimum = Vec::<f32>::new();
         for (block, pictures) in rows {
-            let style = Style::for_block(block, false);
+            let style = Style::for_block(block);
             for (index, cell) in cells(block, pictures).iter().enumerate() {
                 if natural.len() <= index {
                     natural.push(0.0);
@@ -452,33 +459,21 @@ impl Drop for Typography {
 #[derive(Clone, Copy)]
 struct Style {
     size: f32,
-    top: f32,
-    bottom: f32,
     leading: f32,
     weight: i32,
     mono: bool,
 }
 
 impl Style {
-    fn for_block(block: &Block, first: bool) -> Self {
+    fn for_block(block: &Block) -> Self {
         let level = usize::from(block.level.saturating_sub(1).min(5));
-        let (size, top, bottom) = match block.kind {
-            BlockKind::Heading => [
-                (36.0, 9.0, 24.0),
-                (27.0, 47.0, 22.0),
-                (21.0, 37.0, 21.0),
-                (18.0, 24.0, 24.0),
-                (15.0, 25.0, 25.0),
-                (12.0, 28.0, 28.0),
-            ][level],
-            BlockKind::Code => (15.0, 17.0, 20.0),
-            BlockKind::TableRow => (18.0, 0.0, 0.0),
-            _ => (18.0, 0.0, 17.0),
+        let size = match block.kind {
+            BlockKind::Heading => HEADINGS[level].size(),
+            BlockKind::Code => BODY_EM * 0.88,
+            _ => BODY_EM,
         };
         Self {
             size,
-            top: if first { 0.0 } else { top },
-            bottom,
             // Pango's line-height multiplies the CSS font size. DirectWrite
             // proportional line spacing multiplies the Manrope line box.
             leading: if block.kind == BlockKind::Heading && level < 3 {
@@ -497,6 +492,131 @@ impl Style {
             mono: block.kind == BlockKind::Code,
         }
     }
+}
+
+const BODY_EM: f32 = 18.0;
+const CALLOUT_MARGIN: f32 = 1.55 * BODY_EM;
+
+#[derive(Clone, Copy)]
+struct Heading {
+    scale: f32,
+    above: f32,
+    below: f32,
+}
+
+impl Heading {
+    const fn new(scale: f32, above: f32, below: f32) -> Self {
+        Self {
+            scale,
+            above,
+            below,
+        }
+    }
+
+    fn size(self) -> f32 {
+        self.scale * BODY_EM
+    }
+}
+
+// Sizes and CSS margin multipliers from the GTK reader.
+const HEADINGS: [Heading; 6] = [
+    Heading::new(2.0, 0.25, 0.67),
+    Heading::new(1.5, 1.75, 0.83),
+    Heading::new(1.17, 1.75, 1.0),
+    Heading::new(1.0, 1.33, 1.33),
+    Heading::new(0.83, 1.67, 1.67),
+    Heading::new(0.67, 2.33, 2.33),
+];
+
+#[derive(Clone, Copy, Default)]
+pub struct Spacing {
+    pub above: f32,
+    pub below: f32,
+    pub callout_inset: f32,
+}
+
+pub fn spacing(blocks: &[Block], callouts: &[Option<usize>]) -> Vec<Spacing> {
+    let mut previous_margin = 0.0_f32;
+    let mut previous_kind = None;
+    let mut previous_list = false;
+    let mut previous_callout = None;
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(index, block)| {
+            let callout = callouts[index];
+            let opens = callout.is_some() && callout != previous_callout;
+            let closes = callout.is_some() && callouts.get(index + 1).copied().flatten() != callout;
+            let next = blocks.get(index + 1);
+            let list = block.list_depth > 0;
+            let (mut top, mut bottom) = match block.kind {
+                BlockKind::Heading => {
+                    let heading = HEADINGS[usize::from(block.level.clamp(1, 6) - 1)];
+                    (
+                        heading.above * heading.size(),
+                        heading.below * heading.size(),
+                    )
+                }
+                BlockKind::Rule => (0.5 * BODY_EM, 0.5 * BODY_EM),
+                BlockKind::TableRow => (
+                    if previous_kind != Some(BlockKind::TableRow) || block.table_header {
+                        1.4 * BODY_EM
+                    } else {
+                        0.0
+                    },
+                    if next
+                        .is_some_and(|next| next.kind == BlockKind::TableRow && !next.table_header)
+                    {
+                        0.0
+                    } else {
+                        1.4 * BODY_EM
+                    },
+                ),
+                BlockKind::Code => {
+                    let margin = match block.language.to_ascii_lowercase().as_str() {
+                        "svg" | "mermaid" => 1.5 * BODY_EM,
+                        "smd-steps" => 1.45 * BODY_EM,
+                        _ => 16.0,
+                    };
+                    (margin, margin)
+                }
+                BlockKind::Paragraph if callout.is_some() => (0.4 * BODY_EM, 0.45 * BODY_EM),
+                _ => (0.95 * BODY_EM, 0.95 * BODY_EM),
+            };
+            if list {
+                top = if previous_list || block.list_depth > 1 {
+                    0.0
+                } else {
+                    BODY_EM
+                };
+                bottom = if next.is_some_and(|next| next.list_depth > 0) {
+                    0.0
+                } else {
+                    BODY_EM
+                };
+            }
+            let callout_inset = if opens {
+                previous_margin.max(CALLOUT_MARGIN)
+            } else {
+                0.0
+            };
+            let above = if opens {
+                callout_inset + 13.0 + 0.25 * 0.89 * BODY_EM
+            } else {
+                previous_margin.max(top)
+            };
+            let below = if closes { 14.0 + 0.3 * BODY_EM } else { 0.0 };
+            previous_margin = if closes { CALLOUT_MARGIN } else { bottom };
+            previous_kind = Some(block.kind);
+            previous_list = list;
+            previous_callout = callout;
+            Spacing {
+                above: above.round(),
+                below: below.round(),
+                callout_inset: callout_inset.round(),
+            }
+        })
+        .collect()
 }
 
 pub struct Graphic {
@@ -585,6 +705,7 @@ pub struct Tile {
     pub lines: Vec<Line>,
     pub height: f32,
     pub body_bottom: f32,
+    pub rule: Option<(f32, f32, bool)>,
     pub diagram: bool,
     pub overflow: f32,
 }

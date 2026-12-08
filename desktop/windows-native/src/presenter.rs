@@ -265,6 +265,7 @@ unsafe extern "system" fn window_proc(
                 text: state.colors[1],
                 surface: state.colors[0],
                 accent: state.colors[2],
+                outline: state.colors[1],
             },
         );
         if content.is_null() {

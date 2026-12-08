@@ -1,7 +1,7 @@
 use crate::{
     animation::Playback,
     formulas::Picture,
-    read_layout::{Tile, Typography},
+    read_layout::{self, Spacing, Tile, Typography},
     reader::{self, Preview, Worker},
 };
 use smd_document::{Block, BlockKind};
@@ -46,6 +46,7 @@ pub struct Colors {
     pub text: u32,
     pub surface: u32,
     pub accent: u32,
+    pub outline: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -98,6 +99,7 @@ struct Surface {
     colors: Colors,
     installed_colors: Colors,
     heights: Vec<f32>,
+    spacing: Vec<Spacing>,
     offsets: Vec<f32>,
     decorations: Vec<Option<usize>>,
     callouts: Vec<Range<usize>>,
@@ -146,6 +148,7 @@ impl Surface {
             colors,
             installed_colors: colors,
             heights: Vec::new(),
+            spacing: Vec::new(),
             offsets: vec![0.0],
             decorations: Vec::new(),
             callouts: Vec::new(),
@@ -442,6 +445,7 @@ impl Surface {
                 }
             }
         }
+        self.spacing = read_layout::spacing(&self.blocks, &self.decorations);
         self.update_highlight();
         self.selection = None;
         self.search = None;
@@ -519,7 +523,7 @@ impl Surface {
                     self.pictures.get(&index),
                     width,
                     1.0,
-                    index == 0,
+                    self.spacing[index],
                     self.decorations[index].is_some(),
                     columns,
                 ) {
@@ -718,7 +722,8 @@ impl Surface {
             }
             if let Some(group) = self.decorations[index].map(|slot| &self.callouts[slot]) {
                 if index == group.start.max(visible.start) {
-                    let start = self.offsets[group.start] - self.scroll;
+                    let start = self.offsets[group.start] - self.scroll
+                        + self.spacing[group.start].callout_inset;
                     let end = self.offsets[group.end] - self.scroll;
                     if let Some(kind) = self.blocks[group.start].callout_start.as_deref() {
                         let callout_ink = crate::callout::accent(
@@ -761,6 +766,18 @@ impl Surface {
                 }
             }
             let (width, overflow) = self.block_width(tile, left, width);
+            if let Some((offset, thickness, thematic)) = tile.rule {
+                let (rgb, alpha) = if thematic {
+                    (self.colors.text, 0.72)
+                } else {
+                    (self.colors.outline, 1.0)
+                };
+                accent.SetColor(&D2D1_COLOR_F {
+                    a: alpha,
+                    ..ink(rgb)
+                });
+                target.FillRectangle(&bounds(left, y + offset, width, thickness), &accent);
+            }
             let clip = bounds(left, y, width, tile.height);
             target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
             let horizontal = self
@@ -794,9 +811,6 @@ impl Surface {
             }
             if self.highlight.contains(&index) {
                 target.FillRectangle(&clip, &highlight);
-            }
-            if block.kind == BlockKind::Rule {
-                target.FillRectangle(&bounds(left, y + 5.0, width, 1.0), &border);
             }
             let step = self.step_controls.get(&index);
             if let Some(step) = step {
