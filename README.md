@@ -32,7 +32,8 @@ why it starts quickly and stays light, a native alternative to Electron note
 apps such as Obsidian.
 
 No vault, import step, account or note database: write in `.md`, carry a note
-and its images in one portable `.smd` file, and export a typeset PDF offline.
+and its images in one portable `.reze` file to share, and export a typeset PDF
+offline.
 
 ## Benchmarks vs Obsidian
 
@@ -72,8 +73,9 @@ in [`benchmarks/`](benchmarks/README.md). The script can run on your own machine
 - **An AI agent that works in the note you have open.** Over MCP, Claude,
   ChatGPT, Codex, Cursor or Gemini CLI read the open tab and write edits into
   it, live, as one undo step.
-- **Your files stay files.** Plain `.md` in any folder, a documented portable
-  `.smd`, Obsidian-compatible export, and offline PDF through a built-in Typst
+- **Your files stay files.** Plain `.md` in any folder, a portable `.reze`
+  that unpacks back to `.md` and images in one step (older `.smd` files still
+  open), Obsidian-compatible export, and offline PDF through a built-in Typst
   engine.
 
 ### Step cards
@@ -205,7 +207,7 @@ diagrams, tables that break across pages, and controls for page size, margins,
 fonts and spacing. No browser print dialog.
 
 ```sh
-super-md engine export notes.smd notes.pdf
+super-md engine export notes.md notes.pdf
 ```
 
 <br clear="right">
@@ -274,8 +276,8 @@ Create and inspect notes without opening the app:
 
 ```sh
 mkdir -p ./course
-super-md agent --root ./course create notes.smd --content-file ./course/draft.md
-super-md agent --root ./course preview notes.smd preview.png --width 1200 --height 900
+super-md agent --root ./course create notes.md --content-file ./course/draft.md
+super-md agent --root ./course preview notes.md preview.png --width 1200 --height 900
 ```
 
 Register the stdio server with Codex, or with any client that reads JSON MCP
