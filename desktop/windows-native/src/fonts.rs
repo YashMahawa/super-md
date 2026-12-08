@@ -9,7 +9,8 @@ pub const READING_FACES: [&[u8]; 5] = [
     include_bytes!("../fonts/Manrope-800.ttf"),
 ];
 pub const BODY: &str = "Super MD Manrope 400";
-pub const CHROME: &str = "Super MD Manrope 500";
+pub const CHROME: &str = "Noto Sans";
+const NOTO_SANS: &[u8] = include_bytes!("../../../smd-core/fonts/NotoSans-Regular.ttf");
 pub const JETBRAINS_MONO: &[u8] = include_bytes!("../../../smd-core/fonts/JetBrainsMono.ttf");
 
 /// Keep the fonts private to Super MD and available until its windows close.
@@ -17,7 +18,7 @@ pub struct Bundled(Vec<HANDLE>);
 
 impl Bundled {
     pub fn register() -> Self {
-        Self::load([READING_FACES[0], READING_FACES[1]])
+        Self::load([READING_FACES[0], NOTO_SANS])
     }
 
     pub fn editor() -> Self {

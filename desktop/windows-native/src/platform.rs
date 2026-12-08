@@ -532,7 +532,7 @@ impl Window {
             self.scale(parent, 16),
             self.scale(parent, 68),
             (width - self.scale(parent, 32)).max(0),
-            self.scale(parent, 54),
+            self.scale(parent, 48),
             1,
         );
         ShowWindow(self.tabs.get(), chrome_visibility);
@@ -650,34 +650,42 @@ impl Window {
     unsafe fn tab_rects(&self, hwnd: HWND) -> (Vec<(usize, RECT)>, RECT) {
         let mut area = RECT::default();
         GetClientRect(hwnd, &mut area);
-        let plus_width = self.scale(hwnd, 34);
+        let plus_width = self.scale(hwnd, 40);
         let gap = self.scale(hwnd, 4);
-        let height = self.scale(hwnd, 38);
+        let height = self.scale(hwnd, 40);
         let top = (area.bottom - height) / 2;
         let limit = (area.right - plus_width).max(0);
         let names = self.tab_names.borrow();
-        let nominal_width = |name: &[u16]| {
-            self.scale(
-                hwnd,
-                (name.len().saturating_sub(1) as i32 * 8 + 56).clamp(110, 330),
-            )
-        };
+        let dc = GetDC(hwnd);
+        let previous_font = SelectObject(dc, self.font.get());
+        let widths = names
+            .iter()
+            .map(|name| {
+                let mut size = SIZE::default();
+                GetTextExtentPoint32W(
+                    dc,
+                    name.as_ptr(),
+                    name.len().saturating_sub(1) as i32,
+                    &mut size,
+                );
+                size.cx + self.scale(hwnd, 60 + 36) + 1
+            })
+            .collect::<Vec<_>>();
+        SelectObject(dc, previous_font);
+        ReleaseDC(hwnd, dc);
         let mut first = 0;
         let active = self.active.get();
-        if let Some(before_active) = names.get(..active) {
-            let mut occupied: i32 = before_active
-                .iter()
-                .map(|name| nominal_width(name) + gap)
-                .sum();
+        if let Some(before_active) = widths.get(..active) {
+            let mut occupied: i32 = before_active.iter().map(|width| width + gap).sum();
             while first < active && occupied + self.scale(hwnd, 94) > limit {
-                occupied -= nominal_width(&names[first]) + gap;
+                occupied -= widths[first] + gap;
                 first += 1;
             }
         }
         let mut x = 0;
         let mut tabs = Vec::new();
-        for (index, name) in names.iter().enumerate().skip(first) {
-            let width = nominal_width(name).min(limit - x);
+        for (index, nominal) in widths.into_iter().enumerate().skip(first) {
+            let width = nominal.min(limit - x);
             if width <= self.scale(hwnd, 42) {
                 break;
             }
@@ -716,7 +724,12 @@ impl Window {
                 canvas
                     .paint(hdc, area, colors.tabs, |canvas| {
                         if let Some((_, rect)) = tabs.iter().find(|(index, _)| *index == active) {
-                            canvas.pill(*rect, colors.surface, focused.then_some(colors.accent));
+                            canvas.rounded(
+                                *rect,
+                                self.scale(hwnd, 18) as f32,
+                                colors.surface,
+                                focused.then_some(colors.accent),
+                            );
                         }
                     })
                     .is_ok()
@@ -729,17 +742,18 @@ impl Window {
         let old = SelectObject(hdc, self.font.get());
         SetBkMode(hdc, TRANSPARENT as i32);
         SetTextColor(hdc, colors.text);
-        let padding = self.scale(hwnd, 12);
-        let close_width = self.scale(hwnd, 32);
+        let padding = self.scale(hwnd, 30);
+        let close_width = self.scale(hwnd, 36);
         let names = self.tab_names.borrow();
         for (index, rect) in tabs {
             let close = RECT {
                 left: rect.right - close_width,
                 ..rect
             };
+            let padding = padding.min(((close.left - rect.left) - self.scale(hwnd, 16)).max(0) / 2);
             let name = RECT {
                 left: rect.left + padding,
-                right: close.left,
+                right: close.left - padding,
                 ..rect
             };
             draw_tab_label(hdc, &names[index], name, DT_LEFT | DT_END_ELLIPSIS);
@@ -762,7 +776,7 @@ impl Window {
         active: bool,
     ) -> bool {
         let colors = self.colors();
-        let size = self.scale(hwnd, 16);
+        let size = self.scale(hwnd, if matches!(icon, Icon::Add) { 18 } else { 16 });
         let left = (area.left + area.right - size) / 2;
         let top = (area.top + area.bottom - size) / 2;
         self.icons
@@ -2939,7 +2953,7 @@ unsafe extern "system" fn tabs_proc(
             };
             let (tabs, plus) = window.tab_rects(hwnd);
             if let Some((index, rect)) = tabs.iter().find(|(_, rect)| PtInRect(rect, point) != 0) {
-                if msg == WM_MBUTTONDOWN || point.x >= rect.right - window.scale(hwnd, 32) {
+                if msg == WM_MBUTTONDOWN || point.x >= rect.right - window.scale(hwnd, 36) {
                     window.close_tab_at(parent, *index);
                 } else {
                     window.select(parent, *index);
@@ -3407,7 +3421,7 @@ unsafe fn system_dark() -> bool {
 
 unsafe fn chrome_font(hwnd: HWND) -> HFONT {
     CreateFontW(
-        -((16 * GetDpiForWindow(hwnd).max(96) / 96) as i32),
+        -((14 * GetDpiForWindow(hwnd).max(96) / 96) as i32),
         0,
         0,
         0,

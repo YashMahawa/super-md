@@ -55,6 +55,10 @@ impl Canvas {
 
     pub unsafe fn pill(&self, rect: RECT, fill: u32, outline: Option<u32>) {
         let radius = (rect.bottom - rect.top).min(rect.right - rect.left).max(0) as f32 * 0.5;
+        self.rounded(rect, radius, fill, outline);
+    }
+
+    pub unsafe fn rounded(&self, rect: RECT, radius: f32, fill: u32, outline: Option<u32>) {
         let rounded = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
                 left: rect.left as f32,
