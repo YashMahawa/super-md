@@ -914,3 +914,14 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
 .ask-demo.is-muted .ask-play { animation: ask-nudge 1.6s var(--spring) 2; }
 @keyframes ask-nudge { 0%, 100% { transform: none; } 40% { transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .ask-demo.is-muted .ask-play { animation: none; } }
+
+/* GitHub link in the bar, and the open-source note before the footer */
+.icon-btn { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; background: var(--surface); color: var(--ink); transition: transform 0.45s var(--spring); }
+.icon-btn:hover { transform: scale(1.06); }
+.icon-btn:active { transform: scale(0.9); }
+@media (max-width: 760px) { .icon-btn { margin-left: auto; } .icon-btn + .theme-toggle { margin-left: 0; } }
+.oss { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 48px; align-items: start; }
+.oss h2 { font-size: var(--step-head); }
+.oss p { max-width: 56ch; margin: 0 0 24px; font-size: var(--step-body); }
+.oss-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+@media (max-width: 760px) { .oss { grid-template-columns: 1fr; gap: 16px; } }
