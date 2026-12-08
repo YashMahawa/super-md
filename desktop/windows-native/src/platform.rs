@@ -2109,7 +2109,7 @@ struct CharFormat {
 
 impl CharFormat {
     fn source(color: u32, mode: Mode) -> Self {
-        let family = if mode == Mode::Live { "Manrope" } else { "JetBrains Mono" };
+        let family = if mode == Mode::Live { crate::fonts::BODY } else { "JetBrains Mono" };
         let mut face = [0; 32];
         for (slot, unit) in face.iter_mut().zip(family.encode_utf16()) {
             *slot = unit;
@@ -2524,7 +2524,7 @@ pub fn run() {
     let _fonts = crate::fonts::Bundled::register();
     let font = unsafe {
         CreateFontW(
-            -17,
+            -16,
             0,
             0,
             0,
@@ -2537,7 +2537,7 @@ pub fn run() {
             0,
             0,
             0,
-            wide("Manrope").as_ptr(),
+            wide(crate::fonts::CHROME).as_ptr(),
         )
     };
     let window = Box::new(Window {

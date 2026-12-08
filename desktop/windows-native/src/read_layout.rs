@@ -8,15 +8,26 @@ pub struct Typography {
     factory: IDWriteFactory,
     fonts: Option<IDWriteFontCollection>,
     loader: Option<IDWriteInMemoryFontFileLoader>,
+    rendering: Option<IDWriteRenderingParams>,
 }
 
 impl Typography {
     pub unsafe fn new() -> windows::core::Result<Self> {
         let factory = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_ISOLATED)?;
+        let rendering = factory
+            .CreateCustomRenderingParams(
+                2.2,
+                1.0,
+                0.0,
+                DWRITE_PIXEL_GEOMETRY_FLAT,
+                DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+            )
+            .ok();
         let mut typography = Self {
             factory,
             fonts: None,
             loader: None,
+            rendering,
         };
         typography.fonts = typography.bundled_fonts().ok();
         Ok(typography)
@@ -28,7 +39,10 @@ impl Typography {
         let loader = factory.CreateInMemoryFontFileLoader()?;
         factory.RegisterFontFileLoader(&loader)?;
         self.loader = Some(loader.clone());
-        for bytes in [fonts::MANROPE, fonts::JETBRAINS_MONO] {
+        for bytes in fonts::READING_FACES
+            .into_iter()
+            .chain([fonts::JETBRAINS_MONO])
+        {
             let file = loader.CreateInMemoryFontFileReference(
                 &self.factory,
                 bytes.as_ptr().cast(),
@@ -39,6 +53,25 @@ impl Typography {
         }
         let set = builder.CreateFontSet()?;
         IDWriteFactory3::CreateFontCollectionFromFontSet(&factory, &set)?.cast()
+    }
+
+    pub fn rendering(&self) -> Option<&IDWriteRenderingParams> {
+        self.rendering.as_ref()
+    }
+
+    fn family(&self, mono: bool, weight: i32) -> windows::core::PCWSTR {
+        if mono {
+            w!("JetBrains Mono")
+        } else if self.fonts.is_none() {
+            w!("Super MD Manrope 400")
+        } else {
+            match weight {
+                800.. => w!("Super MD Manrope 800"),
+                700.. => w!("Super MD Manrope 700"),
+                650.. => w!("Super MD Manrope 650"),
+                _ => w!("Super MD Manrope 400"),
+            }
+        }
     }
 
     unsafe fn line(
@@ -86,11 +119,7 @@ impl Typography {
             }
         }
         let format = self.factory.CreateTextFormat(
-            if style.mono {
-                w!("JetBrains Mono")
-            } else {
-                w!("Manrope")
-            },
+            self.family(style.mono, style.weight),
             self.fonts.as_ref(),
             DWRITE_FONT_WEIGHT(style.weight),
             DWRITE_FONT_STYLE_NORMAL,
@@ -113,36 +142,19 @@ impl Typography {
         let layout = self
             .factory
             .CreateTextLayout(&text, &format, width.max(1.0), 1_000_000.0)?;
-        let full = DWRITE_TEXT_RANGE {
-            startPosition: 0,
-            length: text.len() as u32,
-        };
-        let variable = layout.cast::<IDWriteTextLayout4>().ok();
-        if full.length != 0 {
-            if let Some(variable) = &variable {
-                let _ = variable.SetFontAxisValues(&[weight_axis(style.weight)], full);
-            }
-            if style.tracking != 0.0 {
-                if let Ok(layout) = layout.cast::<IDWriteTextLayout1>() {
-                    let _ = layout.SetCharacterSpacing(
-                        0.0,
-                        style.tracking * style.size * zoom,
-                        0.0,
-                        full,
-                    );
-                }
-            }
-        }
         for (run, range) in spans {
             if range.length == 0 {
                 continue;
             }
+            let mono = style.mono
+                || matches!(
+                    run.kind,
+                    RunKind::Code | RunKind::Math | RunKind::DisplayMath
+                );
             if run.marks & BOLD != 0 {
                 let weight = style.weight.max(DWRITE_FONT_WEIGHT_BOLD.0);
+                layout.SetFontFamilyName(self.family(mono, weight), range)?;
                 layout.SetFontWeight(DWRITE_FONT_WEIGHT(weight), range)?;
-                if let Some(variable) = &variable {
-                    let _ = variable.SetFontAxisValues(&[weight_axis(weight)], range);
-                }
             }
             if run.marks & ITALIC != 0 {
                 layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
@@ -389,7 +401,6 @@ struct Style {
     bottom: f32,
     leading: f32,
     weight: i32,
-    tracking: f32,
     mono: bool,
 }
 
@@ -413,10 +424,14 @@ impl Style {
             size,
             top: if first { 0.0 } else { top },
             bottom,
-            leading: if block.kind == BlockKind::Heading {
-                1.0
+            // Pango's line-height multiplies the CSS font size. DirectWrite
+            // proportional line spacing multiplies the Manrope line box.
+            leading: if block.kind == BlockKind::Heading && level < 3 {
+                1.23 / 1.366
+            } else if block.kind == BlockKind::Code {
+                1.65 / 1.32
             } else {
-                1.20
+                1.65 / 1.366
             },
             weight: match block.kind {
                 BlockKind::Heading if level == 0 => 800,
@@ -424,20 +439,8 @@ impl Style {
                 BlockKind::TableRow if block.table_header => 650,
                 _ => 400,
             },
-            tracking: if block.kind == BlockKind::Heading && level < 3 {
-                -0.035
-            } else {
-                0.0
-            },
             mono: block.kind == BlockKind::Code,
         }
-    }
-}
-
-fn weight_axis(weight: i32) -> DWRITE_FONT_AXIS_VALUE {
-    DWRITE_FONT_AXIS_VALUE {
-        axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT,
-        value: weight as f32,
     }
 }
 

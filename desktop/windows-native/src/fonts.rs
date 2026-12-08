@@ -1,26 +1,36 @@
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Graphics::Gdi::{AddFontMemResourceEx, RemoveFontMemResourceEx};
 
-pub const MANROPE: &[u8] = include_bytes!("../../../smd-core/fonts/Manrope.ttf");
+pub const READING_FACES: [&[u8]; 5] = [
+    include_bytes!("../fonts/Manrope-400.ttf"),
+    include_bytes!("../fonts/Manrope-500.ttf"),
+    include_bytes!("../fonts/Manrope-650.ttf"),
+    include_bytes!("../fonts/Manrope-700.ttf"),
+    include_bytes!("../fonts/Manrope-800.ttf"),
+];
+pub const BODY: &str = "Super MD Manrope 400";
+pub const CHROME: &str = "Super MD Manrope 500";
 pub const JETBRAINS_MONO: &[u8] = include_bytes!("../../../smd-core/fonts/JetBrainsMono.ttf");
 
 /// Keep the fonts private to Super MD and available until its windows close.
-pub struct Bundled([HANDLE; 2]);
+pub struct Bundled([HANDLE; 3]);
 
 impl Bundled {
     pub fn register() -> Self {
-        Self([MANROPE, JETBRAINS_MONO].map(|bytes| {
-            let mut count = 0;
-            // GDI copies the resource into the current process.
-            unsafe {
-                AddFontMemResourceEx(
-                    bytes.as_ptr().cast(),
-                    bytes.len() as u32,
-                    std::ptr::null(),
-                    &mut count,
-                )
-            }
-        }))
+        Self(
+            [READING_FACES[0], READING_FACES[1], JETBRAINS_MONO].map(|bytes| {
+                let mut count = 0;
+                // GDI copies the resource into the current process.
+                unsafe {
+                    AddFontMemResourceEx(
+                        bytes.as_ptr().cast(),
+                        bytes.len() as u32,
+                        std::ptr::null(),
+                        &mut count,
+                    )
+                }
+            }),
+        )
     }
 }
 

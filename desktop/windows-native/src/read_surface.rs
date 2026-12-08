@@ -499,6 +499,10 @@ impl Surface {
                 dpiY: self.dpi,
                 ..Default::default()
             })?;
+        target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        if let Some(rendering) = self.typography.rendering() {
+            target.SetTextRenderingParams(rendering);
+        }
         target.BindDC(D2DDc(hdc), &rect_d2d(rect))?;
         self.target = Some(target.clone());
         Ok(target)
