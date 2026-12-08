@@ -1030,8 +1030,10 @@ impl DocumentWindow {
             chrome::set_reading_margins(&self.editor, self.editor.width(), font.width());
         }
         self.editor.set_pixels_inside_wrap(if source { extra / 2 } else { extra });
-        self.editor.set_pixels_above_lines(extra / 2);
-        self.editor.set_pixels_below_lines(extra - extra / 2);
+        // All of a line's spacing goes above it: GTK aborts on a pointer
+        // in the space below a line that hides text (`live::sync_after`).
+        self.editor.set_pixels_above_lines(extra);
+        self.editor.set_pixels_below_lines(0);
     }
 
     fn text(&self) -> glib::GString {

@@ -455,24 +455,12 @@ mod imp {
                                 }
                                 _ => {
                                     color.set_alpha(0.25);
-                                    // Under the heading's text: its line box less the
-                                    // heading's own space below. (A character's box is
-                                    // empty here, so GTK can't measure the glyphs.)
+                                    // Live's heading: 4 px under its line box, which has
+                                    // no space below (the next line carries it, see
+                                    // `live::sync_after`). A character's box is empty
+                                    // here, so GTK can't measure the glyphs.
                                     let (top, line_height) = view.line_yrange(&to);
-                                    let mut first = to;
-                                    first.set_line_offset(0);
-                                    let below = first
-                                        .tags()
-                                        .into_iter()
-                                        .chain(to.tags())
-                                        .filter(|tag| tag.is_pixels_below_lines_set())
-                                        .map(|tag| tag.pixels_below_lines())
-                                        .max()
-                                        .unwrap_or(view.pixels_below_lines());
-                                    (
-                                        (top + line_height - below + 4).min(top + line_height - 1) as f32,
-                                        1.0,
-                                    )
+                                    ((top + line_height + 4) as f32, 1.0)
                                 }
                             };
                             snapshot

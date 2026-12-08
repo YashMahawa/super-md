@@ -36,6 +36,10 @@ pub(super) struct LiveEditor {
     reveal: gtk::TextTag,
     blank: gtk::TextTag,
     properties: gtk::TextTag,
+    /// Space below a heading (by level) or a callout, carried as space
+    /// *above* the next line: see `after_ranges`.
+    after_headings: [gtk::TextTag; 6],
+    after_callout: gtk::TextTag,
     /// Callout title colours by callout kind, as Read draws them.
     title_kinds: RefCell<std::collections::HashMap<String, gtk::TextTag>>,
     /// Hanging list indents by (depth, visible marker width in pixels).
@@ -65,7 +69,8 @@ impl LiveEditor {
                 .build(),
             callout_title: gtk::TextTag::builder().weight(700).build(),
             callout_top: gtk::TextTag::builder().pixels_above_lines(13).build(),
-            callout_bottom: gtk::TextTag::builder().pixels_below_lines(13).build(),
+            // No space below of its own: `after_callout` puts it on the next line.
+            callout_bottom: gtk::TextTag::new(None),
             bold: gtk::TextTag::builder().weight(700).build(),
             italic: gtk::TextTag::builder().style(pango::Style::Italic).build(),
             strike: gtk::TextTag::builder().strikethrough(true).build(),
@@ -80,7 +85,10 @@ impl LiveEditor {
             // An empty line's newline sets its height: a short one gives the
             // reader's paragraph margin instead of a whole blank line.
             blank: gtk::TextTag::builder().scale(0.45).build(),
-            properties: gtk::TextTag::builder().scale(0.8).family("monospace").pixels_below_lines(2).build(),
+            // 1 px at most below a line that hides text: see `after_ranges`.
+            properties: gtk::TextTag::builder().scale(0.8).family("monospace").pixels_below_lines(1).build(),
+            after_headings: std::array::from_fn(|_| gtk::TextTag::new(None)),
+            after_callout: gtk::TextTag::new(None),
             title_kinds: RefCell::new(std::collections::HashMap::new()),
             lists: RefCell::new(std::collections::HashMap::new()),
         });
@@ -91,6 +99,12 @@ impl LiveEditor {
             .chain([&editor.reveal])
         {
             editor.buffer.tag_table().add(tag);
+        }
+        // Lowest priority: a next line that sets its own space above (a
+        // heading, a callout's top) keeps it.
+        for tag in editor.after_headings.iter().chain([&editor.after_callout]) {
+            editor.buffer.tag_table().add(tag);
+            tag.set_priority(0);
         }
         let weak = Rc::downgrade(&editor);
         editor.buffer.connect_mark_set(move |buffer, cursor, mark| {
@@ -174,18 +188,15 @@ impl LiveEditor {
             // A tag that merely *sets* visibility makes GTK lay out lines it
             // covers even when a Source fold hides them; unset it there.
             self.marker.set_property("invisible-set", live);
-            for (tag, (scale, _, above, below)) in self.headings.iter().zip(decorations::HEADINGS) {
+            for (tag, (scale, _, above, _)) in self.headings.iter().zip(decorations::HEADINGS) {
                 tag.set_scale(if live { scale } else { 1.0 });
                 tag.set_pixels_above_lines(if live {
                     (above * 0.45).round() as i32
                 } else {
                     0
                 });
-                tag.set_pixels_below_lines(if live {
-                    (below * 0.45).round() as i32
-                } else {
-                    0
-                });
+                // Its space below rides on the next line: `after_ranges`.
+                tag.set_pixels_below_lines(0);
             }
             self.colour();
             self.refresh();
@@ -369,6 +380,7 @@ impl LiveEditor {
         if self.live.get() {
             self.sync_lists(&text, &spans, &offset_at);
         }
+        self.sync_after(&spans, &offset_at);
         self.sync_title_kinds(&spans, &bands, &offset_at);
         if self.live.get() {
             if let Some(view) = self.view.upgrade().and_downcast::<ReaderView>() {
@@ -383,7 +395,8 @@ impl LiveEditor {
                                 Kind::Callout(
                                     decorations::callout_color(&kind),
                                     2.0,
-                                    2.0,
+                                    // Down over the padding the next line carries.
+                                    2.0 - CALLOUT_BELOW as f32,
                                     Some(decorations::callout_icon(&kind)),
                                 ),
                             ),
@@ -399,6 +412,59 @@ impl LiveEditor {
                 view.update_decorations(&self.buffer, decorations);
             }
         }
+    }
+
+    /// GTK 4 aborts (`gtk_text_iter_set_visible_line_index`: "byte index
+    /// off the end of the line") when a click, hover, drag or drop lands in
+    /// the space *below* a line that hides text: it takes the line's whole
+    /// byte count, hidden bytes too, as a visible index. Live hides syntax
+    /// on most lines, so no line here has 2 px or more below it: a heading's
+    /// or a callout's space below is put above the line that follows (the
+    /// view's own spacing goes above lines too: `apply_editor_spacing`).
+    fn sync_after(&self, spans: &[smd_document::LiveSpan], offset_at: &dyn Fn(usize) -> i32) {
+        let base = self.view.upgrade().map_or(0, |view| view.pixels_above_lines());
+        let live = self.live.get();
+        let set = |tag: &gtk::TextTag, pixels: i32| {
+            if !tag.is_pixels_above_lines_set() || tag.pixels_above_lines() != pixels {
+                tag.set_pixels_above_lines(pixels);
+            }
+        };
+        for (index, (tag, (_, _, _, below))) in self.after_headings.iter().zip(decorations::HEADINGS).enumerate() {
+            set(tag, base + (below * 0.45).round() as i32);
+            let ranges = if live {
+                self.after_ranges(spans, offset_at, |style| style == LiveStyle::Heading((index + 1) as u8))
+            } else {
+                Vec::new()
+            };
+            self.update_tag(tag, &ranges);
+        }
+        // Properties lines were half the view's spacing above, 2 px below.
+        set(&self.properties, base / 2 + 1);
+        set(&self.after_callout, base + CALLOUT_BELOW);
+        let ranges = self.after_ranges(spans, offset_at, |style| style == LiveStyle::CalloutBottom);
+        self.update_tag(&self.after_callout, &ranges);
+    }
+
+    /// The first character of the line after each span of `style`.
+    fn after_ranges(
+        &self,
+        spans: &[smd_document::LiveSpan],
+        offset_at: &dyn Fn(usize) -> i32,
+        style: impl Fn(LiveStyle) -> bool,
+    ) -> Vec<Range<i32>> {
+        let total = self.buffer.char_count();
+        let mut ranges: Vec<Range<i32>> = spans
+            .iter()
+            .filter(|span| style(span.style))
+            .filter_map(|span| {
+                let mut iter = self.buffer.iter_at_offset(offset_at(span.bytes.start));
+                let next = iter.forward_line().then(|| iter.offset())?;
+                (next < total).then_some(next..next + 1)
+            })
+            .collect();
+        ranges.sort_unstable_by_key(|range| range.start);
+        ranges.dedup();
+        ranges
     }
 
     /// Read's list layout: 40 px per level. A bullet item hides its `-`
@@ -498,6 +564,9 @@ impl LiveEditor {
         self.buffer.apply_tag(&self.reveal, &cursor, &line_end);
     }
 }
+
+/// A callout's padding below its last line, as Read's.
+pub(super) const CALLOUT_BELOW: i32 = 13;
 
 /// How long to wait after a click for a possible second click.
 fn view_double_click_time(editor: &LiveEditor) -> Duration {
@@ -642,5 +711,57 @@ mod tag_sync_tests {
         assert_eq!(ranges(&buffer, &tag), vec![0..3, 25..30]);
         clear_tag(&buffer, &tag, &start, &end);
         assert!(ranges(&buffer, &tag).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::LiveEditor;
+    use gtk::prelude::*;
+
+    fn pump(view: &gtk::TextView) {
+        let context = gtk::glib::MainContext::default();
+        for _ in 0..200 {
+            while context.iteration(false) {}
+            if view.is_mapped() && view.height() > 100 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        while context.iteration(false) {}
+    }
+
+    /// GTK aborts when a pointer lands in the space below a line that hides
+    /// text; every point of Live's page must map to an iter.
+    #[gtk::test]
+    fn every_point_of_a_live_page_hit_tests() {
+        let buffer = gtk::TextBuffer::new(None);
+        buffer.set_text(
+            "# A heading long enough to wrap onto a second line in a narrow window\n\n\
+             Some **bold** text with a [link](https://example.com) and `code`.\n\n\
+             > [!note] Title\n> Body of the callout with **bold**.\n\n\
+             ## Second heading\nText right under it.\n",
+        );
+        let view = crate::decorations::ReaderView::new();
+        view.set_buffer(Some(&buffer));
+        view.set_wrap_mode(gtk::WrapMode::WordChar);
+        view.set_pixels_above_lines(6);
+        let window = gtk::Window::new();
+        window.set_default_size(360, 600);
+        window.set_child(Some(&view));
+        window.present();
+        let editor = LiveEditor::attach(buffer.clone(), view.upcast_ref());
+        editor.set_mode(true, true);
+        // The caret's line shows its syntax; put it at the end.
+        buffer.place_cursor(&buffer.end_iter());
+        pump(view.upcast_ref());
+        assert_eq!(view.pixels_below_lines(), 0);
+        let rect = view.visible_rect();
+        for y in rect.y()..rect.y() + rect.height() {
+            for x in (0..rect.width()).step_by(9) {
+                let _ = view.iter_at_position(x, y);
+            }
+        }
+        window.destroy();
     }
 }
