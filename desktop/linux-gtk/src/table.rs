@@ -238,6 +238,7 @@ fn copy_frame(slide: &gtk::ScrolledWindow, grid: &gtk::Grid, markdown: String, h
         .valign(gtk::Align::Start)
         .css_classes(["media-copy"])
         .visible(false)
+        .focus_on_click(false)
         .build();
     button.set_cursor_from_name(Some("pointer"));
     button.update_property(&[gtk::accessible::Property::Label(crate::i18n::tr("Copy table"))]);

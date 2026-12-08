@@ -132,6 +132,8 @@ pub(super) fn attach_hover(view: &gtk::TextView, probe: Probe) {
         .child(&gtk::Image::from_icon_name("smd-copy-symbolic"))
         .css_classes(["media-copy"])
         .visible(false)
+        // Focus would scroll the note to the button under the pointer.
+        .focus_on_click(false)
         .build();
     button.set_cursor_from_name(Some("pointer"));
     button.update_property(&[gtk::accessible::Property::Label(tr("Copy picture"))]);
@@ -169,6 +171,20 @@ pub(super) fn attach_hover(view: &gtk::TextView, probe: Probe) {
         }
     });
     view.add_controller(motion);
+    // The button claims its press: otherwise the view also takes it and
+    // moves the caret to the picture, scrolling a tall one away under the
+    // pointer before the release.
+    let press = gtk::GestureClick::new();
+    press.set_button(gdk::BUTTON_PRIMARY);
+    press.connect_pressed(|gesture, _, _, _| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+    });
+    press.connect_released(|gesture, _, x, y| {
+        if let Some(button) = gesture.widget().and_downcast::<gtk::Button>().filter(|button| button.contains(x, y)) {
+            button.emit_clicked();
+        }
+    });
+    button.add_controller(press);
     button.connect_clicked(move |button| {
         let Some(media) = current.borrow().clone() else { return };
         let options = choices(&media);
