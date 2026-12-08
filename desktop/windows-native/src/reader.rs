@@ -35,7 +35,11 @@ pub struct Preview {
 }
 
 type Blocks = Arc<[Block]>;
-pub type Pictures = HashMap<usize, Arc<formulas::Picture>>;
+#[derive(Default)]
+pub struct Pictures {
+    pub images: HashMap<usize, Arc<formulas::Picture>>,
+    pub rejected: HashSet<usize>,
+}
 pub type Visuals = Vec<(usize, Pictures)>;
 pub const DIAGRAM: usize = usize::MAX;
 
@@ -232,18 +236,25 @@ fn draw(
         .enumerate()
         .filter(|(_, block)| has_visuals(block))
         .map(|(index, block)| {
-            let mut pictures = Pictures::new();
+            let mut pictures = Pictures::default();
             if let Some(picture) = assets.diagrams.remove(&index) {
-                pictures.insert(DIAGRAM, Arc::new(picture));
+                pictures.images.insert(DIAGRAM, Arc::new(picture));
             }
             for (position, run) in block.runs.iter().enumerate() {
                 let picture = if run.kind == RunKind::Image {
                     run.target.as_ref().and_then(|target| images.get(target))
                 } else {
-                    formulas::snippet(run).and_then(|part| math.get(&part))
+                    match formulas::snippet(run).and_then(|part| math.get(&part)) {
+                        Some(formulas::Rendered::Picture(picture)) => Some(picture),
+                        Some(formulas::Rendered::Rejected) => {
+                            pictures.rejected.insert(position);
+                            None
+                        }
+                        None => None,
+                    }
                 };
                 if let Some(picture) = picture {
-                    pictures.insert(position, picture.clone());
+                    pictures.images.insert(position, picture.clone());
                 }
             }
             (start + index, pictures)

@@ -29,7 +29,13 @@ impl Picture {
 }
 
 #[cfg(windows)]
-type Pictures = HashMap<MathSnippet, Arc<Picture>>;
+pub enum Rendered {
+    Picture(Arc<Picture>),
+    Rejected,
+}
+
+#[cfg(windows)]
+type Pictures = HashMap<MathSnippet, Rendered>;
 
 #[cfg(windows)]
 pub fn snippet(run: &Run) -> Option<MathSnippet> {
@@ -73,10 +79,14 @@ pub fn render(
             deadline,
         ) {
             for (part, image) in batch.iter().zip(images).take_while(|_| !obsolete()) {
-                if let Some(picture) = image.and_then(|image| rasterize(image, color)) {
+                let Some(image) = image else {
+                    result.insert(part.clone(), Rendered::Rejected);
+                    continue;
+                };
+                if let Some(picture) = rasterize(image, color) {
                     if let Some(left) = bytes_left.checked_sub(picture.png.len()) {
                         bytes_left = left;
-                        result.insert(part.clone(), Arc::new(picture));
+                        result.insert(part.clone(), Rendered::Picture(Arc::new(picture)));
                     }
                 }
             }

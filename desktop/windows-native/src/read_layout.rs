@@ -98,6 +98,7 @@ impl Typography {
         let mut text = Vec::new();
         let mut spans = Vec::new();
         let mut inline = Vec::new();
+        let mut rejected = Vec::new();
         let mut selection = Vec::new();
         let available = width;
         for fragment in fragments {
@@ -128,6 +129,12 @@ impl Typography {
                     fragment.media_slot,
                     metrics,
                 ));
+            } else if fragment.rejected {
+                text.extend("Could not typeset formula".encode_utf16());
+                rejected.push(DWRITE_TEXT_RANGE {
+                    startPosition: start,
+                    length: text.len() as u32 - start,
+                });
             } else {
                 text.extend(fragment.text.encode_utf16());
             }
@@ -138,7 +145,7 @@ impl Typography {
                         ..fragment.start + fragment.text.encode_utf16().count() as u32,
                 });
             }
-            if let Some(run) = fragment.run {
+            if let Some(run) = fragment.run.filter(|_| !fragment.rejected) {
                 spans.push((
                     run,
                     DWRITE_TEXT_RANGE {
@@ -267,6 +274,7 @@ impl Typography {
             height: metrics.height,
             layout,
             graphics,
+            rejected,
             selection,
         })
     }
@@ -308,7 +316,9 @@ impl Typography {
             }
             scroll_width = columns.iter().sum();
             y += height + 24.0 * zoom;
-        } else if let Some(picture) = pictures.and_then(|pictures| pictures.get(&reader::DIAGRAM)) {
+        } else if let Some(picture) =
+            pictures.and_then(|pictures| pictures.images.get(&reader::DIAGRAM))
+        {
             lines.push(self.line(
                 &[Fragment::picture(picture, &block.runs)],
                 style,
@@ -395,7 +405,8 @@ impl Typography {
             height: y,
             body_bottom,
             rule,
-            diagram: pictures.is_some_and(|pictures| pictures.contains_key(&reader::DIAGRAM)),
+            diagram: pictures
+                .is_some_and(|pictures| pictures.images.contains_key(&reader::DIAGRAM)),
             overflow: (scroll_width + indent - width - padding * 2.0 - indent).max(0.0),
         })
     }
@@ -637,6 +648,7 @@ pub struct Line {
     pub height: f32,
     pub layout: IDWriteTextLayout,
     pub graphics: Vec<Graphic>,
+    pub rejected: Vec<DWRITE_TEXT_RANGE>,
     selection: Vec<SelectionSpan>,
 }
 
@@ -720,6 +732,7 @@ struct Fragment<'a> {
     picture: Option<Arc<Picture>>,
     reserve: Option<[f32; 3]>,
     media_slot: Option<usize>,
+    rejected: bool,
 }
 
 impl<'a> Fragment<'a> {
@@ -731,6 +744,7 @@ impl<'a> Fragment<'a> {
             picture: Some(picture.clone()),
             reserve: None,
             media_slot: Some(usize::MAX),
+            rejected: false,
         }
     }
 }
@@ -747,7 +761,10 @@ fn fragments<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<F
                 text: &run.text,
                 run: Some(run),
                 media_slot: (run.kind == RunKind::Image).then_some(index),
-                picture: pictures.and_then(|pictures| pictures.get(&index)).cloned(),
+                picture: pictures
+                    .and_then(|pictures| pictures.images.get(&index))
+                    .cloned(),
+                rejected: pictures.is_some_and(|pictures| pictures.rejected.contains(&index)),
                 reserve: if pictures.is_none() {
                     match run.kind {
                         RunKind::Math => Some([
@@ -811,6 +828,7 @@ fn cells<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<Vec<F
                     picture: None,
                     reserve: None,
                     media_slot: None,
+                    rejected: fragment.rejected,
                 });
                 start += text.encode_utf16().count() as u32 + 1;
             }
