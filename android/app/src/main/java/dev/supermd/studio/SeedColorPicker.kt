@@ -1,5 +1,7 @@
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring

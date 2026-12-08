@@ -201,7 +201,7 @@ internal fun expandWorkspaceCandidatePaths(
     val primaryParts = workspaceRelativePathParts(parentRelative, cleanedTarget)
     val (_, explicitExt) = splitWorkspaceNameAndExt(primaryParts.last())
     if (!wikilink && explicitExt.isNotEmpty() && explicitExt !in WORKSPACE_NOTE_EXTENSIONS) {
-        throw WorkspaceLinkException("Only Markdown and Super MD notes can be opened from relative links.")
+        throw WorkspaceLinkException("Only Markdown and Reze notes can be opened from relative links.")
     }
     val baseLists = buildList {
         add(primaryParts)

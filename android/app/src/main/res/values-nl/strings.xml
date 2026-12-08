@@ -22,7 +22,7 @@
     <string name="find_in_note">Zoeken in notitie</string>
     <string name="find_and_replace">Zoeken en vervangen</string>
     <string name="settings">Instellingen</string>
-    <string name="update_available">Super MD %1$s is beschikbaar. Zie Instellingen → Over en updates.</string>
+    <string name="update_available">Reze %1$s is beschikbaar. Zie Instellingen → Over en updates.</string>
     <string name="status_restore_access">Lokaal concept · bestandstoegang herstellen</string>
     <string name="status_conflict">Gewijzigd op schijf · automatisch opslaan gepauzeerd</string>
     <string name="status_draft_recovered">Concept automatisch hersteld</string>
@@ -72,14 +72,14 @@
     <string name="choose_original_file">Oorspronkelijk bestand kiezen</string>
     <string name="choose_linked_file">Gekoppeld bestand kiezen</string>
     <string name="folder_access_title">Maptoegang toestaan voor notitielinks</string>
-    <string name="folder_access_body">Super MD heeft toestemming nodig voor de map van deze notitie om gekoppelde notities zoals ‘%1$s’ te openen. Je huidige notitie en wijzigingen blijven ongemoeid.</string>
+    <string name="folder_access_body">Reze heeft toestemming nodig voor de map van deze notitie om gekoppelde notities zoals ‘%1$s’ te openen. Je huidige notitie en wijzigingen blijven ongemoeid.</string>
     <string name="choose_folder">Map kiezen</string>
     <string name="save_changes_title">Wijzigingen in %1$s opslaan?</string>
     <string name="save_changes_body">Sla je wijzigingen op voordat je sluit, of verwerp ze.</string>
     <string name="changed_on_disk_title">%1$s is gewijzigd op schijf</string>
-    <string name="changed_on_disk_body">Deze notitie is buiten Super MD gewijzigd sinds je haar opende of laatst opsloeg. Sla een kopie op om beide versies te houden, of overschrijf het bestand op schijf.</string>
+    <string name="changed_on_disk_body">Deze notitie is buiten Reze gewijzigd sinds je haar opende of laatst opsloeg. Sla een kopie op om beide versies te houden, of overschrijf het bestand op schijf.</string>
     <string name="changed_on_disk">Gewijzigd op schijf</string>
-    <string name="conflict_banner_body">Dit bestand is buiten Super MD gewijzigd. Automatisch opslaan is gepauzeerd voor dit tabblad.</string>
+    <string name="conflict_banner_body">Dit bestand is buiten Reze gewijzigd. Automatisch opslaan is gepauzeerd voor dit tabblad.</string>
     <string name="reload_from_disk">Opnieuw laden van schijf</string>
     <string name="search_across_notes">Zoeken in alle notities</string>
     <string name="search_scope_folder">Doorzoekt open tabbladen en notities in de map (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -95,7 +95,7 @@
     <string name="edited">Bewerkt</string>
     <string name="line_number">R%1$d</string>
     <string name="line_number_description">Regel %1$d</string>
-    <string name="welcome_title_1">Welkom bij Super MD</string>
+    <string name="welcome_title_1">Welkom bij Reze</string>
     <string name="welcome_title_2">Maak het je eigen</string>
     <string name="welcome_title_3">Je volgende heldere gedachte</string>
     <string name="step_of">%1$d van %2$d</string>
@@ -185,8 +185,8 @@
     <string name="export_zip_description">Markdown voor Obsidian en afbeeldingen in één ZIP. Schuifregelaars worden statische figuren; diagrammen en grafieken worden gekoppelde SVG-afbeeldingen.</string>
     <string name="export_md_description">SVG\'s en diagrambronnen worden in de Markdown ingesloten. Afbeeldingen en GIF\'s houden leesbare relatieve bestandsnamen.</string>
     <string name="export_smd_title">Je Markdown en afbeeldingen in één bewerkbaar bestand.</string>
-    <string name="export_smd_description">Open het opnieuw in Super MD om te bewerken, afbeeldingen toe te voegen of een afbeelding te kiezen om te vervangen of te verwijderen. De bronmodus toont Markdown, nooit afbeeldingsbytes.</string>
-    <string name="saves_to_downloads">Slaat direct op in Downloads/Super MD.</string>
+    <string name="export_smd_description">Open het opnieuw in Reze om te bewerken, afbeeldingen toe te voegen of een afbeelding te kiezen om te vervangen of te verwijderen. De bronmodus toont Markdown, nooit afbeeldingsbytes.</string>
+    <string name="saves_to_downloads">Slaat direct op in Downloads/Reze.</string>
     <string name="saves_to_folder">Slaat direct op in je ingestelde notitiemap.</string>
     <string name="prepare_share">Voorbereiden en delen</string>
     <string name="export_markdown">Markdown exporteren</string>
@@ -201,7 +201,7 @@
     <string name="page_numbers">Paginanummers</string>
     <string name="light_material_theme">Licht Material-thema</string>
     <string name="themed_pdf_description">Uit gebruikt gewoon papier. Aan gebruikt je accentkleur met lichte vlakken, ook in donkere modus.</string>
-    <string name="personalize">Super MD personaliseren</string>
+    <string name="personalize">Reze personaliseren</string>
     <string name="choose_section">Kies een onderdeel van de instellingen</string>
     <string name="section_appearance">Weergave</string>
     <string name="section_appearance_desc">Thema\'s, kleuren, animaties en eigen themabestanden</string>
@@ -328,7 +328,7 @@
     <string name="storage_closed_notes">Herstel van gesloten notities</string>
     <string name="storage_conflict_drafts">Conflictconcepten van de lezer</string>
     <string name="storage_other_files">Overige app-bestanden</string>
-    <string name="storage_legacy_results">Uitvoerresultaten (oude cachelocatie; bewaard door Super MD; Android kan de cache wissen)</string>
+    <string name="storage_legacy_results">Uitvoerresultaten (oude cachelocatie; bewaard door Reze; Android kan de cache wissen)</string>
     <string name="storage_other_cache">Overige app-cache (Android kan de cache wissen)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -340,10 +340,10 @@
         <item quantity="other">%d items overgeslagen of onleesbaar</item>
     </plurals>
     <string name="about_and_updates">Over en updates</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Bij openen op updates controleren</string>
     <string name="auto_download">Updates automatisch downloaden</string>
-    <string name="updates_desc">Alleen gepubliceerde APK\'s, gecontroleerd met de checksum en het ondertekeningscertificaat van de release. Downloads worden tussen starts onthouden en opgeslagen in Downloads → Super MD. Android vraagt om goedkeuring; installatiekopieën worden verwijderd na een geslaagde upgrade, niet na annuleren.</string>
+    <string name="updates_desc">Alleen gepubliceerde APK\'s, gecontroleerd met de checksum en het ondertekeningscertificaat van de release. Downloads worden tussen starts onthouden en opgeslagen in Downloads → Reze. Android vraagt om goedkeuring; installatiekopieën worden verwijderd na een geslaagde upgrade, niet na annuleren.</string>
     <string name="check_for_updates">Controleren op updates</string>
     <string name="install_update">Update installeren</string>
     <string name="download_update">Update downloaden</string>
@@ -353,7 +353,7 @@
     <string name="could_not_open_github">GitHub-releases konden niet worden geopend: %1$s</string>
     <string name="update_notification_permissions">Toestemmingen voor updatemeldingen</string>
     <string name="live_agent_access">Live agenttoegang</string>
-    <string name="agent_intro">Voer je eigen Super MD-relayserver in of importeer een vertrouwd koppelingsbestand. Verbind een AI-client met de geopende tabbladen op dit apparaat. Toegang staat standaard uit; de relay bewaart geen notities.</string>
+    <string name="agent_intro">Voer je eigen Reze-relayserver in of importeer een vertrouwd koppelingsbestand. Verbind een AI-client met de geopende tabbladen op dit apparaat. Toegang staat standaard uit; de relay bewaart geen notities.</string>
     <string name="relay_origin">HTTPS-adres van de relay</string>
     <string name="agent_state_connected">Verbonden</string>
     <string name="agent_state_connecting">Verbinden</string>
@@ -395,7 +395,7 @@
     <string name="removed_item">%1$s verwijderd</string>
     <string name="could_not_export_theme">Thema kon niet worden geëxporteerd: %1$s</string>
     <string name="could_not_share_theme">Thema kon niet worden gedeeld: %1$s</string>
-    <string name="exported_to_downloads">%1$s geëxporteerd naar Downloads/Super MD</string>
+    <string name="exported_to_downloads">%1$s geëxporteerd naar Downloads/Reze</string>
     <string name="exported_to_folder">%1$s geëxporteerd naar je ingestelde map</string>
     <string name="share_copy_ready">Kopie klaar om te delen</string>
     <string name="autosave_paused">Automatisch opslaan gepauzeerd: %1$s</string>

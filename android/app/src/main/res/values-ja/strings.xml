@@ -22,7 +22,7 @@
     <string name="find_in_note">ノート内を検索</string>
     <string name="find_and_replace">検索と置換</string>
     <string name="settings">設定</string>
-    <string name="update_available">Super MD %1$s が利用可能です。設定 → 情報とアップデート をご覧ください。</string>
+    <string name="update_available">Reze %1$s が利用可能です。設定 → 情報とアップデート をご覧ください。</string>
     <string name="status_restore_access">ローカル下書き · ファイルへのアクセスを復元</string>
     <string name="status_conflict">ディスク上で変更 · 自動保存を一時停止中</string>
     <string name="status_draft_recovered">下書きを自動的に復元しました</string>
@@ -76,9 +76,9 @@
     <string name="save_changes_title">%1$s の変更を保存しますか？</string>
     <string name="save_changes_body">閉じる前に変更を保存するか、破棄してください。</string>
     <string name="changed_on_disk_title">%1$s がディスク上で変更されました</string>
-    <string name="changed_on_disk_body">このノートは、開いたとき、または最後に保存したあとに Super MD の外部で変更されました。両方の版を残すにはコピーを保存し、そうでなければディスク上のファイルを上書きしてください。</string>
+    <string name="changed_on_disk_body">このノートは、開いたとき、または最後に保存したあとに Reze の外部で変更されました。両方の版を残すにはコピーを保存し、そうでなければディスク上のファイルを上書きしてください。</string>
     <string name="changed_on_disk">ディスク上で変更</string>
-    <string name="conflict_banner_body">このファイルは Super MD の外部で変更されました。このタブの自動保存は一時停止中です。</string>
+    <string name="conflict_banner_body">このファイルは Reze の外部で変更されました。このタブの自動保存は一時停止中です。</string>
     <string name="reload_from_disk">ディスクから再読み込み</string>
     <string name="search_across_notes">すべてのノートを検索</string>
     <string name="search_scope_folder">開いているタブとフォルダ内のノート (.md, .smd, .fmd, .markdown, .txt) を検索します</string>
@@ -94,7 +94,7 @@
     <string name="edited">編集済み</string>
     <string name="line_number">%1$d行</string>
     <string name="line_number_description">%1$d 行目</string>
-    <string name="welcome_title_1">Super MD へようこそ</string>
+    <string name="welcome_title_1">Reze へようこそ</string>
     <string name="welcome_title_2">使いやすく整えましょう</string>
     <string name="welcome_title_3">次のひらめきを、すっきりと</string>
     <string name="step_of">%1$d / %2$d</string>
@@ -184,8 +184,8 @@
     <string name="export_zip_description">Obsidian 用の Markdown と画像を 1 つの ZIP に。スライダーは静止画に、図とグラフはリンクされた SVG 画像になります。</string>
     <string name="export_md_description">SVG と図のソースは Markdown に埋め込まれます。画像と GIF は読みやすい相対ファイル名を保ちます。</string>
     <string name="export_smd_title">Markdown と画像を、編集できる 1 つのファイルに。</string>
-    <string name="export_smd_description">Super MD で再び開くと、編集、画像の追加、画像の差し替えや削除ができます。ソースモードには Markdown だけが表示され、画像のバイトは表示されません。</string>
-    <string name="saves_to_downloads">Downloads/Super MD に直接保存します。</string>
+    <string name="export_smd_description">Reze で再び開くと、編集、画像の追加、画像の差し替えや削除ができます。ソースモードには Markdown だけが表示され、画像のバイトは表示されません。</string>
+    <string name="saves_to_downloads">Downloads/Reze に直接保存します。</string>
     <string name="saves_to_folder">設定したノートフォルダに直接保存します。</string>
     <string name="prepare_share">準備して共有</string>
     <string name="export_markdown">Markdown をエクスポート</string>
@@ -200,7 +200,7 @@
     <string name="page_numbers">ページ番号</string>
     <string name="light_material_theme">ライトの Material テーマ</string>
     <string name="themed_pdf_description">オフでは無地の用紙。オンではアクセントカラーと明るい面を使います（ダークモードでも）。</string>
-    <string name="personalize">Super MD をカスタマイズ</string>
+    <string name="personalize">Reze をカスタマイズ</string>
     <string name="choose_section">設定の項目を選択</string>
     <string name="section_appearance">外観</string>
     <string name="section_appearance_desc">テーマ、色、モーション、カスタムテーマファイル</string>
@@ -327,7 +327,7 @@
     <string name="storage_closed_notes">閉じたノートの復元</string>
     <string name="storage_conflict_drafts">閲覧時の競合下書き</string>
     <string name="storage_other_files">その他のアプリファイル</string>
-    <string name="storage_legacy_results">実行結果（以前のキャッシュの場所。Super MD が保持しますが、Android がキャッシュを消去することがあります）</string>
+    <string name="storage_legacy_results">実行結果（以前のキャッシュの場所。Reze が保持しますが、Android がキャッシュを消去することがあります）</string>
     <string name="storage_other_cache">その他のアプリキャッシュ（Android が消去することがあります）</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -337,10 +337,10 @@
         <item quantity="other">%d 件をスキップまたは読み取れませんでした</item>
     </plurals>
     <string name="about_and_updates">情報とアップデート</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">起動時にアップデートを確認</string>
     <string name="auto_download">アップデートを自動でダウンロード</string>
-    <string name="updates_desc">公開済みのリリース APK のみを、リリースのチェックサムと署名証明書で検証します。ダウンロードは起動をまたいで記憶され、ダウンロード → Super MD に保存されます。Android が承認を求めます。インストーラのコピーはアップグレード成功後に削除され、キャンセル時には削除されません。</string>
+    <string name="updates_desc">公開済みのリリース APK のみを、リリースのチェックサムと署名証明書で検証します。ダウンロードは起動をまたいで記憶され、ダウンロード → Reze に保存されます。Android が承認を求めます。インストーラのコピーはアップグレード成功後に削除され、キャンセル時には削除されません。</string>
     <string name="check_for_updates">アップデートを確認</string>
     <string name="install_update">アップデートをインストール</string>
     <string name="download_update">アップデートをダウンロード</string>
@@ -350,7 +350,7 @@
     <string name="could_not_open_github">GitHub のリリースを開けませんでした: %1$s</string>
     <string name="update_notification_permissions">アップデート通知の権限</string>
     <string name="live_agent_access">ライブエージェントアクセス</string>
-    <string name="agent_intro">ご自身の Super MD リレーサーバーを入力するか、信頼できるペアリングファイルを読み込みます。この端末で開いているタブに AI クライアントを接続します。アクセスは初期設定でオフで、リレーはノートを保存しません。</string>
+    <string name="agent_intro">ご自身の Reze リレーサーバーを入力するか、信頼できるペアリングファイルを読み込みます。この端末で開いているタブに AI クライアントを接続します。アクセスは初期設定でオフで、リレーはノートを保存しません。</string>
     <string name="relay_origin">HTTPS リレーのオリジン</string>
     <string name="agent_state_connected">接続済み</string>
     <string name="agent_state_connecting">接続中</string>
@@ -392,7 +392,7 @@
     <string name="removed_item">%1$s を削除しました</string>
     <string name="could_not_export_theme">テーマをエクスポートできませんでした: %1$s</string>
     <string name="could_not_share_theme">テーマを共有できませんでした: %1$s</string>
-    <string name="exported_to_downloads">%1$s を Downloads/Super MD にエクスポートしました</string>
+    <string name="exported_to_downloads">%1$s を Downloads/Reze にエクスポートしました</string>
     <string name="exported_to_folder">%1$s を設定したフォルダにエクスポートしました</string>
     <string name="share_copy_ready">共有用のコピーの準備ができました</string>
     <string name="autosave_paused">自動保存を一時停止しました: %1$s</string>

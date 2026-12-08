@@ -181,7 +181,7 @@ internal class MarkdownExport(private val context: Context, val filename: String
     private fun saveDownloads(): Pair<Uri, String> {
         val resolver = context.contentResolver
         // A private export subfolder prevents collisions with existing user assets.
-        val root = "${Environment.DIRECTORY_DOWNLOADS}/Super MD/${filename.removeSuffix(".md")} (${UUID.randomUUID().toString().take(8)})"
+        val root = "${Environment.DIRECTORY_DOWNLOADS}/Reze/${filename.removeSuffix(".md")} (${UUID.randomUUID().toString().take(8)})"
         val created = mutableListOf<Uri>()
         try {
             var result: Uri? = null

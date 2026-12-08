@@ -2,6 +2,8 @@
 
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.pm.ProviderInfo
@@ -560,7 +562,7 @@ class CompactChromeAndSheetsTest {
         // Markdown format: no duplicate Bundle as ZIP switch, direct-save helper copy, Export Markdown CTA
         composeRule.onNode(hasText("Markdown") and hasClickAction()).performClick()
         composeRule.onAllNodes(hasText("Bundle as ZIP")).also { assertEquals(0, it.fetchSemanticsNodes().size) }
-        composeRule.onNodeWithText("Saves directly to Downloads/Super MD.").assertIsDisplayed()
+        composeRule.onNodeWithText("Saves directly to Downloads/Reze.").assertIsDisplayed()
         composeRule.onNode(hasText("Export Markdown") and hasClickAction()).assertIsDisplayed().performClick()
         assertEquals("md", exportedFormat)
 
@@ -571,7 +573,7 @@ class CompactChromeAndSheetsTest {
 
         // ZIP format: Export ZIP CTA and direct-save helper copy
         composeRule.onNode(hasText("ZIP") and hasClickAction()).performClick()
-        composeRule.onNodeWithText("Saves directly to Downloads/Super MD.").assertIsDisplayed()
+        composeRule.onNodeWithText("Saves directly to Downloads/Reze.").assertIsDisplayed()
         composeRule.onNode(hasText("Export ZIP") and hasClickAction()).assertIsDisplayed().performClick()
         assertEquals("mdzip", exportedFormat)
 
@@ -591,7 +593,7 @@ class CompactChromeAndSheetsTest {
         // Share flow: Prepare & share CTA across formats
         composeRule.runOnIdle { sharing = true }
         composeRule.onNode(hasText("Prepare & share") and hasClickAction()).assertIsDisplayed()
-        composeRule.onAllNodes(hasText("Saves directly to Downloads/Super MD.")).also { assertEquals(0, it.fetchSemanticsNodes().size) }
+        composeRule.onAllNodes(hasText("Saves directly to Downloads/Reze.")).also { assertEquals(0, it.fetchSemanticsNodes().size) }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+
 import android.graphics.Bitmap
 import android.graphics.drawable.Animatable as AnimatedDrawable
 import android.graphics.drawable.Drawable

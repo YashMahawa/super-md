@@ -22,7 +22,7 @@
     <string name="find_in_note">Znajdź w notatce</string>
     <string name="find_and_replace">Znajdź i zamień</string>
     <string name="settings">Ustawienia</string>
-    <string name="update_available">Dostępna jest wersja Super MD %1$s. Zobacz Ustawienia → Informacje i aktualizacje.</string>
+    <string name="update_available">Dostępna jest wersja Reze %1$s. Zobacz Ustawienia → Informacje i aktualizacje.</string>
     <string name="status_restore_access">Lokalny szkic · przywróć dostęp do pliku</string>
     <string name="status_conflict">Zmieniono na dysku · autozapis wstrzymany</string>
     <string name="status_draft_recovered">Szkic odzyskany automatycznie</string>
@@ -74,14 +74,14 @@
     <string name="choose_original_file">Wybierz oryginalny plik</string>
     <string name="choose_linked_file">Wybierz połączony plik</string>
     <string name="folder_access_title">Zezwól na dostęp do folderu dla linków między notatkami</string>
-    <string name="folder_access_body">Aby otwierać połączone notatki, takie jak „%1$s”, Super MD potrzebuje uprawnień do folderu z tą notatką. Bieżąca notatka i zmiany pozostaną nietknięte.</string>
+    <string name="folder_access_body">Aby otwierać połączone notatki, takie jak „%1$s”, Reze potrzebuje uprawnień do folderu z tą notatką. Bieżąca notatka i zmiany pozostaną nietknięte.</string>
     <string name="choose_folder">Wybierz folder</string>
     <string name="save_changes_title">Zapisać zmiany w %1$s?</string>
     <string name="save_changes_body">Zapisz zmiany przed zamknięciem lub je odrzuć.</string>
     <string name="changed_on_disk_title">Plik %1$s zmienił się na dysku</string>
-    <string name="changed_on_disk_body">Ta notatka została zmieniona poza Super MD od czasu otwarcia lub ostatniego zapisu. Zapisz kopię, aby zachować obie wersje, albo zastąp plik na dysku.</string>
+    <string name="changed_on_disk_body">Ta notatka została zmieniona poza Reze od czasu otwarcia lub ostatniego zapisu. Zapisz kopię, aby zachować obie wersje, albo zastąp plik na dysku.</string>
     <string name="changed_on_disk">Zmieniono na dysku</string>
-    <string name="conflict_banner_body">Ten plik został zmieniony poza Super MD. Autozapis tej karty jest wstrzymany.</string>
+    <string name="conflict_banner_body">Ten plik został zmieniony poza Reze. Autozapis tej karty jest wstrzymany.</string>
     <string name="reload_from_disk">Wczytaj ponownie z dysku</string>
     <string name="search_across_notes">Szukaj we wszystkich notatkach</string>
     <string name="search_scope_folder">Przeszukuje otwarte karty i notatki w folderze (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -97,7 +97,7 @@
     <string name="edited">Edytowano</string>
     <string name="line_number">W%1$d</string>
     <string name="line_number_description">Wiersz %1$d</string>
-    <string name="welcome_title_1">Witamy w Super MD</string>
+    <string name="welcome_title_1">Witamy w Reze</string>
     <string name="welcome_title_2">Dostosuj do siebie</string>
     <string name="welcome_title_3">Twoja następna jasna myśl</string>
     <string name="step_of">%1$d z %2$d</string>
@@ -187,8 +187,8 @@
     <string name="export_zip_description">Markdown gotowy dla Obsidiana i obrazy w jednym pliku ZIP. Suwaki stają się statycznymi rysunkami, a diagramy i wykresy połączonymi obrazami SVG.</string>
     <string name="export_md_description">Pliki SVG i źródła diagramów są osadzone w Markdown. Obrazy i GIF-y zachowują czytelne względne nazwy plików.</string>
     <string name="export_smd_title">Twój Markdown i obrazy w jednym edytowalnym pliku.</string>
-    <string name="export_smd_description">Otwórz go ponownie w Super MD, aby edytować, dodać obrazy albo zaznaczyć obraz do zamiany lub usunięcia. Tryb Źródło pokazuje Markdown, nigdy bajty obrazów.</string>
-    <string name="saves_to_downloads">Zapisuje bezpośrednio w Downloads/Super MD.</string>
+    <string name="export_smd_description">Otwórz go ponownie w Reze, aby edytować, dodać obrazy albo zaznaczyć obraz do zamiany lub usunięcia. Tryb Źródło pokazuje Markdown, nigdy bajty obrazów.</string>
+    <string name="saves_to_downloads">Zapisuje bezpośrednio w Downloads/Reze.</string>
     <string name="saves_to_folder">Zapisuje bezpośrednio w skonfigurowanym folderze notatek.</string>
     <string name="prepare_share">Przygotuj i udostępnij</string>
     <string name="export_markdown">Eksportuj Markdown</string>
@@ -203,7 +203,7 @@
     <string name="page_numbers">Numery stron</string>
     <string name="light_material_theme">Jasny motyw Material</string>
     <string name="themed_pdf_description">Wyłączone: zwykły papier. Włączone: Twój kolor akcentu z jasnymi powierzchniami, także w trybie ciemnym.</string>
-    <string name="personalize">Dostosuj Super MD</string>
+    <string name="personalize">Dostosuj Reze</string>
     <string name="choose_section">Wybierz sekcję ustawień</string>
     <string name="section_appearance">Wygląd</string>
     <string name="section_appearance_desc">Motywy, kolory, animacje i pliki własnych motywów</string>
@@ -330,7 +330,7 @@
     <string name="storage_closed_notes">Odzyskiwanie zamkniętych notatek</string>
     <string name="storage_conflict_drafts">Szkice konfliktów czytnika</string>
     <string name="storage_other_files">Inne pliki aplikacji</string>
-    <string name="storage_legacy_results">Wyniki wykonania (stara lokalizacja pamięci podręcznej; zachowywana przez Super MD; Android może ją wyczyścić)</string>
+    <string name="storage_legacy_results">Wyniki wykonania (stara lokalizacja pamięci podręcznej; zachowywana przez Reze; Android może ją wyczyścić)</string>
     <string name="storage_other_cache">Inna pamięć podręczna aplikacji (Android może ją wyczyścić)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -346,10 +346,10 @@
         <item quantity="other">%d pozycji pominiętej lub nieczytelnej</item>
     </plurals>
     <string name="about_and_updates">Informacje i aktualizacje</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Sprawdzaj aktualizacje przy otwieraniu</string>
     <string name="auto_download">Automatycznie pobieraj aktualizacje</string>
-    <string name="updates_desc">Tylko opublikowane pliki APK, zweryfikowane sumą kontrolną i certyfikatem podpisu wydania. Pobrane pliki są pamiętane między uruchomieniami i zapisywane w Pobrane → Super MD. Android prosi o zgodę; kopie instalatora są usuwane po udanej aktualizacji, a nie po anulowaniu.</string>
+    <string name="updates_desc">Tylko opublikowane pliki APK, zweryfikowane sumą kontrolną i certyfikatem podpisu wydania. Pobrane pliki są pamiętane między uruchomieniami i zapisywane w Pobrane → Reze. Android prosi o zgodę; kopie instalatora są usuwane po udanej aktualizacji, a nie po anulowaniu.</string>
     <string name="check_for_updates">Sprawdź aktualizacje</string>
     <string name="install_update">Zainstaluj aktualizację</string>
     <string name="download_update">Pobierz aktualizację</string>
@@ -359,7 +359,7 @@
     <string name="could_not_open_github">Nie udało się otworzyć wydań na GitHubie: %1$s</string>
     <string name="update_notification_permissions">Uprawnienia powiadomień o aktualizacjach</string>
     <string name="live_agent_access">Dostęp agentów na żywo</string>
-    <string name="agent_intro">Podaj własny serwer pośredniczący Super MD lub zaimportuj zaufany plik parowania. Połącz klienta AI z kartami otwartymi na tym urządzeniu. Dostęp jest domyślnie wyłączony; serwer nie przechowuje notatek.</string>
+    <string name="agent_intro">Podaj własny serwer pośredniczący Reze lub zaimportuj zaufany plik parowania. Połącz klienta AI z kartami otwartymi na tym urządzeniu. Dostęp jest domyślnie wyłączony; serwer nie przechowuje notatek.</string>
     <string name="relay_origin">Adres HTTPS serwera</string>
     <string name="agent_state_connected">Połączono</string>
     <string name="agent_state_connecting">Łączenie</string>
@@ -401,7 +401,7 @@
     <string name="removed_item">Usunięto %1$s</string>
     <string name="could_not_export_theme">Nie udało się wyeksportować motywu: %1$s</string>
     <string name="could_not_share_theme">Nie udało się udostępnić motywu: %1$s</string>
-    <string name="exported_to_downloads">Wyeksportowano %1$s do Downloads/Super MD</string>
+    <string name="exported_to_downloads">Wyeksportowano %1$s do Downloads/Reze</string>
     <string name="exported_to_folder">Wyeksportowano %1$s do skonfigurowanego folderu</string>
     <string name="share_copy_ready">Kopia do udostępnienia gotowa</string>
     <string name="autosave_paused">Autozapis wstrzymany: %1$s</string>

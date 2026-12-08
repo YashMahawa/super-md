@@ -5,6 +5,8 @@
 
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.compose.foundation.combinedClickable

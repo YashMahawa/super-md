@@ -22,7 +22,7 @@
     <string name="find_in_note">노트에서 찾기</string>
     <string name="find_and_replace">찾기 및 바꾸기</string>
     <string name="settings">설정</string>
-    <string name="update_available">Super MD %1$s 버전을 사용할 수 있습니다. 설정 → 정보 및 업데이트를 확인하세요.</string>
+    <string name="update_available">Reze %1$s 버전을 사용할 수 있습니다. 설정 → 정보 및 업데이트를 확인하세요.</string>
     <string name="status_restore_access">로컬 초안 · 파일 접근 권한을 복원하세요</string>
     <string name="status_conflict">디스크에서 변경됨 · 자동 저장 일시중지됨</string>
     <string name="status_draft_recovered">초안을 자동으로 복구했습니다</string>
@@ -76,9 +76,9 @@
     <string name="save_changes_title">%1$s의 변경사항을 저장할까요?</string>
     <string name="save_changes_body">닫기 전에 변경사항을 저장하거나 삭제하세요.</string>
     <string name="changed_on_disk_title">%1$s 파일이 디스크에서 변경되었습니다</string>
-    <string name="changed_on_disk_body">이 노트를 열거나 마지막으로 저장한 뒤 Super MD 밖에서 수정되었습니다. 두 버전을 모두 보관하려면 사본을 저장하고, 아니면 디스크의 파일을 덮어쓰세요.</string>
+    <string name="changed_on_disk_body">이 노트를 열거나 마지막으로 저장한 뒤 Reze 밖에서 수정되었습니다. 두 버전을 모두 보관하려면 사본을 저장하고, 아니면 디스크의 파일을 덮어쓰세요.</string>
     <string name="changed_on_disk">디스크에서 변경됨</string>
-    <string name="conflict_banner_body">이 파일이 Super MD 밖에서 수정되었습니다. 이 탭의 자동 저장이 일시중지되었습니다.</string>
+    <string name="conflict_banner_body">이 파일이 Reze 밖에서 수정되었습니다. 이 탭의 자동 저장이 일시중지되었습니다.</string>
     <string name="reload_from_disk">디스크에서 다시 불러오기</string>
     <string name="search_across_notes">모든 노트에서 검색</string>
     <string name="search_scope_folder">열린 탭과 폴더의 노트(.md, .smd, .fmd, .markdown, .txt)를 검색합니다</string>
@@ -94,7 +94,7 @@
     <string name="edited">편집됨</string>
     <string name="line_number">%1$d행</string>
     <string name="line_number_description">%1$d번째 줄</string>
-    <string name="welcome_title_1">Super MD에 오신 것을 환영합니다</string>
+    <string name="welcome_title_1">Reze에 오신 것을 환영합니다</string>
     <string name="welcome_title_2">편하게 설정하세요</string>
     <string name="welcome_title_3">다음의 명료한 생각을 위해</string>
     <string name="step_of">%1$d / %2$d</string>
@@ -184,8 +184,8 @@
     <string name="export_zip_description">Obsidian용 Markdown과 이미지를 하나의 ZIP으로. 슬라이더는 정적인 그림이 되고, 다이어그램과 차트는 연결된 SVG 이미지가 됩니다.</string>
     <string name="export_md_description">SVG와 다이어그램 소스가 Markdown에 포함됩니다. 이미지와 GIF는 읽기 쉬운 상대 파일 이름을 유지합니다.</string>
     <string name="export_smd_title">Markdown과 이미지를 편집 가능한 하나의 파일로.</string>
-    <string name="export_smd_description">Super MD에서 다시 열어 편집하거나, 이미지를 추가하거나, 이미지를 선택해 바꾸거나 삭제하세요. 소스 모드에는 Markdown만 표시되고 이미지 바이트는 표시되지 않습니다.</string>
-    <string name="saves_to_downloads">Downloads/Super MD에 바로 저장합니다.</string>
+    <string name="export_smd_description">Reze에서 다시 열어 편집하거나, 이미지를 추가하거나, 이미지를 선택해 바꾸거나 삭제하세요. 소스 모드에는 Markdown만 표시되고 이미지 바이트는 표시되지 않습니다.</string>
+    <string name="saves_to_downloads">Downloads/Reze에 바로 저장합니다.</string>
     <string name="saves_to_folder">설정한 노트 폴더에 바로 저장합니다.</string>
     <string name="prepare_share">준비 후 공유</string>
     <string name="export_markdown">Markdown 내보내기</string>
@@ -200,7 +200,7 @@
     <string name="page_numbers">페이지 번호</string>
     <string name="light_material_theme">밝은 Material 테마</string>
     <string name="themed_pdf_description">끄면 일반 용지를 사용합니다. 켜면 어두운 모드에서도 강조 색상과 밝은 표면을 사용합니다.</string>
-    <string name="personalize">Super MD 맞춤 설정</string>
+    <string name="personalize">Reze 맞춤 설정</string>
     <string name="choose_section">설정 항목을 선택하세요</string>
     <string name="section_appearance">모양</string>
     <string name="section_appearance_desc">테마, 색상, 모션, 사용자 지정 테마 파일</string>
@@ -327,7 +327,7 @@
     <string name="storage_closed_notes">닫은 노트 복구</string>
     <string name="storage_conflict_drafts">읽기 충돌 초안</string>
     <string name="storage_other_files">기타 앱 파일</string>
-    <string name="storage_legacy_results">실행 결과(이전 캐시 위치, Super MD가 보존함, Android가 캐시를 지울 수 있음)</string>
+    <string name="storage_legacy_results">실행 결과(이전 캐시 위치, Reze가 보존함, Android가 캐시를 지울 수 있음)</string>
     <string name="storage_other_cache">기타 앱 캐시(Android가 지울 수 있음)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -337,10 +337,10 @@
         <item quantity="other">항목 %d개를 건너뛰었거나 읽을 수 없음</item>
     </plurals>
     <string name="about_and_updates">정보 및 업데이트</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">열 때 업데이트 확인</string>
     <string name="auto_download">업데이트 자동 다운로드</string>
-    <string name="updates_desc">게시된 릴리스 APK만, 릴리스 체크섬과 서명 인증서로 확인합니다. 다운로드는 실행 간에 기억되며 다운로드 → Super MD에 저장됩니다. Android가 승인을 요청하며, 앱의 설치 파일 사본은 업그레이드에 성공한 뒤 삭제되고 취소하면 삭제되지 않습니다.</string>
+    <string name="updates_desc">게시된 릴리스 APK만, 릴리스 체크섬과 서명 인증서로 확인합니다. 다운로드는 실행 간에 기억되며 다운로드 → Reze에 저장됩니다. Android가 승인을 요청하며, 앱의 설치 파일 사본은 업그레이드에 성공한 뒤 삭제되고 취소하면 삭제되지 않습니다.</string>
     <string name="check_for_updates">업데이트 확인</string>
     <string name="install_update">업데이트 설치</string>
     <string name="download_update">업데이트 다운로드</string>
@@ -350,7 +350,7 @@
     <string name="could_not_open_github">GitHub 릴리스를 열지 못했습니다: %1$s</string>
     <string name="update_notification_permissions">업데이트 알림 권한</string>
     <string name="live_agent_access">라이브 에이전트 접근</string>
-    <string name="agent_intro">직접 운영하는 Super MD 릴레이 서버를 입력하거나 신뢰할 수 있는 페어링 파일을 가져오세요. 이 기기에서 열린 탭에 AI 클라이언트를 연결합니다. 접근은 기본적으로 꺼져 있으며 릴레이는 노트를 저장하지 않습니다.</string>
+    <string name="agent_intro">직접 운영하는 Reze 릴레이 서버를 입력하거나 신뢰할 수 있는 페어링 파일을 가져오세요. 이 기기에서 열린 탭에 AI 클라이언트를 연결합니다. 접근은 기본적으로 꺼져 있으며 릴레이는 노트를 저장하지 않습니다.</string>
     <string name="relay_origin">HTTPS 릴레이 주소</string>
     <string name="agent_state_connected">연결됨</string>
     <string name="agent_state_connecting">연결 중</string>
@@ -392,7 +392,7 @@
     <string name="removed_item">%1$s 삭제됨</string>
     <string name="could_not_export_theme">테마를 내보내지 못했습니다: %1$s</string>
     <string name="could_not_share_theme">테마를 공유하지 못했습니다: %1$s</string>
-    <string name="exported_to_downloads">%1$s을(를) Downloads/Super MD로 내보냈습니다</string>
+    <string name="exported_to_downloads">%1$s을(를) Downloads/Reze로 내보냈습니다</string>
     <string name="exported_to_folder">%1$s을(를) 설정한 폴더로 내보냈습니다</string>
     <string name="share_copy_ready">공유할 사본이 준비되었습니다</string>
     <string name="autosave_paused">자동 저장 일시중지됨: %1$s</string>

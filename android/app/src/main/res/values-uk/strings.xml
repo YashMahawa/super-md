@@ -22,7 +22,7 @@
     <string name="find_in_note">Знайти в нотатці</string>
     <string name="find_and_replace">Знайти й замінити</string>
     <string name="settings">Налаштування</string>
-    <string name="update_available">Доступна версія Super MD %1$s. Див. Налаштування → Про застосунок і оновлення.</string>
+    <string name="update_available">Доступна версія Reze %1$s. Див. Налаштування → Про застосунок і оновлення.</string>
     <string name="status_restore_access">Локальна чернетка · відновіть доступ до файлу</string>
     <string name="status_conflict">Змінено на диску · автозбереження призупинено</string>
     <string name="status_draft_recovered">Чернетку відновлено автоматично</string>
@@ -74,14 +74,14 @@
     <string name="choose_original_file">Вибрати початковий файл</string>
     <string name="choose_linked_file">Вибрати пов’язаний файл</string>
     <string name="folder_access_title">Дозволити доступ до папки для посилань між нотатками</string>
-    <string name="folder_access_body">Щоб відкривати пов’язані нотатки на кшталт «%1$s», Super MD потрібен дозвіл на папку з цією нотаткою. Поточна нотатка та зміни залишаться без змін.</string>
+    <string name="folder_access_body">Щоб відкривати пов’язані нотатки на кшталт «%1$s», Reze потрібен дозвіл на папку з цією нотаткою. Поточна нотатка та зміни залишаться без змін.</string>
     <string name="choose_folder">Вибрати папку</string>
     <string name="save_changes_title">Зберегти зміни в «%1$s»?</string>
     <string name="save_changes_body">Збережіть зміни перед закриттям або відкиньте їх.</string>
     <string name="changed_on_disk_title">Файл «%1$s» змінено на диску</string>
-    <string name="changed_on_disk_body">Цю нотатку змінили поза Super MD після того, як ви її відкрили або зберегли. Збережіть копію, щоб лишити обидві версії, або перезапишіть файл на диску.</string>
+    <string name="changed_on_disk_body">Цю нотатку змінили поза Reze після того, як ви її відкрили або зберегли. Збережіть копію, щоб лишити обидві версії, або перезапишіть файл на диску.</string>
     <string name="changed_on_disk">Змінено на диску</string>
-    <string name="conflict_banner_body">Цей файл змінено поза Super MD. Автозбереження для цієї вкладки призупинено.</string>
+    <string name="conflict_banner_body">Цей файл змінено поза Reze. Автозбереження для цієї вкладки призупинено.</string>
     <string name="reload_from_disk">Завантажити з диска</string>
     <string name="search_across_notes">Пошук у всіх нотатках</string>
     <string name="search_scope_folder">Переглядає відкриті вкладки й нотатки папки (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -97,7 +97,7 @@
     <string name="edited">Змінено</string>
     <string name="line_number">Р%1$d</string>
     <string name="line_number_description">Рядок %1$d</string>
-    <string name="welcome_title_1">Вітаємо в Super MD</string>
+    <string name="welcome_title_1">Вітаємо в Reze</string>
     <string name="welcome_title_2">Налаштуйте під себе</string>
     <string name="welcome_title_3">Ваша наступна ясна думка</string>
     <string name="step_of">%1$d з %2$d</string>
@@ -187,8 +187,8 @@
     <string name="export_zip_description">Markdown для Obsidian і зображення в одному ZIP. Повзунки стають статичними рисунками, діаграми й графіки — пов’язаними SVG.</string>
     <string name="export_md_description">SVG і коди діаграм вбудовуються в Markdown. Зображення та GIF зберігають зрозумілі відносні назви файлів.</string>
     <string name="export_smd_title">Ваш Markdown і зображення в одному редагованому файлі.</string>
-    <string name="export_smd_description">Відкрийте його знову в Super MD, щоб редагувати, додавати зображення або вибрати зображення для заміни чи видалення. Режим Код показує Markdown, а не байти зображень.</string>
-    <string name="saves_to_downloads">Зберігається просто в Downloads/Super MD.</string>
+    <string name="export_smd_description">Відкрийте його знову в Reze, щоб редагувати, додавати зображення або вибрати зображення для заміни чи видалення. Режим Код показує Markdown, а не байти зображень.</string>
+    <string name="saves_to_downloads">Зберігається просто в Downloads/Reze.</string>
     <string name="saves_to_folder">Зберігається просто у вибрану папку для нотаток.</string>
     <string name="prepare_share">Підготувати й поділитися</string>
     <string name="export_markdown">Експорт у Markdown</string>
@@ -203,7 +203,7 @@
     <string name="page_numbers">Номери сторінок</string>
     <string name="light_material_theme">Світла тема Material</string>
     <string name="themed_pdf_description">Вимк. — звичайний папір. Увімк. — ваш акцентний колір зі світлими поверхнями, навіть у темному режимі.</string>
-    <string name="personalize">Налаштуйте Super MD</string>
+    <string name="personalize">Налаштуйте Reze</string>
     <string name="choose_section">Виберіть розділ налаштувань</string>
     <string name="section_appearance">Вигляд</string>
     <string name="section_appearance_desc">Теми, кольори, анімація та файли власних тем</string>
@@ -330,7 +330,7 @@
     <string name="storage_closed_notes">Відновлення закритих нотаток</string>
     <string name="storage_conflict_drafts">Чернетки конфліктів під час читання</string>
     <string name="storage_other_files">Інші файли застосунку</string>
-    <string name="storage_legacy_results">Результати виконання (старе місце кешу; зберігається Super MD; Android може очистити кеш)</string>
+    <string name="storage_legacy_results">Результати виконання (старе місце кешу; зберігається Reze; Android може очистити кеш)</string>
     <string name="storage_other_cache">Інший кеш застосунку (Android може його очистити)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -346,10 +346,10 @@
         <item quantity="other">%d запису пропущено або не читається</item>
     </plurals>
     <string name="about_and_updates">Про застосунок і оновлення</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Перевіряти оновлення під час запуску</string>
     <string name="auto_download">Завантажувати оновлення автоматично</string>
-    <string name="updates_desc">Лише опубліковані APK, перевірені за контрольною сумою й сертифікатом підпису випуску. Завантаження запам’ятовуються між запусками й зберігаються в Завантаження → Super MD. Android попросить підтвердження; копії інсталятора видаляються після успішного оновлення, а не після скасування.</string>
+    <string name="updates_desc">Лише опубліковані APK, перевірені за контрольною сумою й сертифікатом підпису випуску. Завантаження запам’ятовуються між запусками й зберігаються в Завантаження → Reze. Android попросить підтвердження; копії інсталятора видаляються після успішного оновлення, а не після скасування.</string>
     <string name="check_for_updates">Перевірити оновлення</string>
     <string name="install_update">Установити оновлення</string>
     <string name="download_update">Завантажити оновлення</string>
@@ -359,7 +359,7 @@
     <string name="could_not_open_github">Не вдалося відкрити випуски на GitHub: %1$s</string>
     <string name="update_notification_permissions">Дозволи на сповіщення про оновлення</string>
     <string name="live_agent_access">Доступ агентів у реальному часі</string>
-    <string name="agent_intro">Укажіть власний ретранслятор Super MD або імпортуйте довірений файл під’єднання. Під’єднайте ШІ-клієнт до вкладок, відкритих на цьому пристрої. Типово доступ вимкнено; ретранслятор не зберігає нотаток.</string>
+    <string name="agent_intro">Укажіть власний ретранслятор Reze або імпортуйте довірений файл під’єднання. Під’єднайте ШІ-клієнт до вкладок, відкритих на цьому пристрої. Типово доступ вимкнено; ретранслятор не зберігає нотаток.</string>
     <string name="relay_origin">HTTPS-адреса ретранслятора</string>
     <string name="agent_state_connected">Під’єднано</string>
     <string name="agent_state_connecting">Під’єднання</string>
@@ -401,7 +401,7 @@
     <string name="removed_item">Вилучено: %1$s</string>
     <string name="could_not_export_theme">Не вдалося експортувати тему: %1$s</string>
     <string name="could_not_share_theme">Не вдалося надіслати тему: %1$s</string>
-    <string name="exported_to_downloads">%1$s експортовано в Downloads/Super MD</string>
+    <string name="exported_to_downloads">%1$s експортовано в Downloads/Reze</string>
     <string name="exported_to_folder">%1$s експортовано у вибрану папку</string>
     <string name="share_copy_ready">Копія для надсилання готова</string>
     <string name="autosave_paused">Автозбереження призупинено: %1$s</string>

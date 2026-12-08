@@ -4,6 +4,7 @@ Reze — fast native Markdown notes. Same app, new name, logo and website
 ([reze.vexlor.dev](https://reze.vexlor.dev)).
 
 - **Linux:** the package is now `reze` (commands `reze` and `reze-agent`; `super-md` and `super-md-agent` keep working for this release). Existing apt, dnf and pacman setups move to it on the next update; running the one-line installer again also switches the repository entry to Reze's. Your notes, settings and agent setup carry over: `~/.config/super-md` and `~/.local/share/super-md` move to `…/reze` on the first start.
+- **Android:** Reze installs as a new app (`dev.agichaos.reze`) next to Super MD, because Android cannot rename an installed app. Super MD cannot update itself to it: download the Reze APK below, open it and choose your notes folder again; your notes stay where they are. Settings start fresh. Once Reze has your folder, you can uninstall Super MD.
 - `.smd` notes open as before.
 
 **Beta, not a stable release.** This is the third beta of Super MD 0.7: the native Linux app and the Android app. v0.6.34 stays the latest stable release, and nothing on the stable channel updates to this beta by itself. Betas can have rough edges: keep a backup of notes you care about, and please report problems in [Issues](https://github.com/YashMahawa/reze/issues).

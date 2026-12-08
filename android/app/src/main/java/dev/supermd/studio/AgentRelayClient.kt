@@ -387,7 +387,7 @@ internal fun validateAgentRepairIndices(raw: Any?): List<Int> {
  * name in another script). The enrolment body keeps the full Unicode name;
  * the socket header gets accents folded and other characters dropped.
  */
-internal fun asciiHeaderValue(text: String, fallback: String = "Super MD Android"): String {
+internal fun asciiHeaderValue(text: String, fallback: String = "Reze Android"): String {
     val folded = java.text.Normalizer.normalize(text.replace('\u00b7', '-').replace('\u2013', '-').replace('\u2014', '-'), java.text.Normalizer.Form.NFD)
         .filter { it in ' '..'~' }
         .replace(Regex("""\s{2,}"""), " ").trim().trim('-').trim()

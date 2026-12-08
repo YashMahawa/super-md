@@ -281,7 +281,7 @@ class StudioUiTest {
                 setDataAndType(android.net.Uri.parse(uri),mime)
                 addCategory(android.content.Intent.CATEGORY_DEFAULT)
             }
-            assertTrue("Super MD must resolve $uri ($mime)",manager.queryIntentActivities(intent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).any {it.activityInfo.packageName==compose.activity.packageName})
+            assertTrue("Reze must resolve $uri ($mime)",manager.queryIntentActivities(intent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).any {it.activityInfo.packageName==compose.activity.packageName})
         }
         for(mime in listOf("text/plain","text/markdown","text/x-markdown","application/vnd.supermd.smd","application/vnd.supermd.fmd","application/octet-stream"))registered("content://com.android.providers.downloads.documents/document/123",mime)
         for(extension in listOf("md","txt","smd","fmd"))registered("file:///storage/emulated/0/Download/Study.$extension",null)

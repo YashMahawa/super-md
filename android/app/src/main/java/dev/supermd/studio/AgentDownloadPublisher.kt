@@ -31,10 +31,10 @@ internal class AgentDownloadPublisher(private val context: Context) {
             else -> error("Unsupported media type")
         }
         requireMediaSignature(mime, bytes)
-        val rawName = args.optString("filename", "Super MD export")
+        val rawName = args.optString("filename", "Reze export")
             .substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[\\u0000-\\u001f\\u007f]"), "").trim().take(120)
-        val stem = rawName.substringBeforeLast('.', rawName).trim().take(100).ifBlank { "Super MD export" }
+        val stem = rawName.substringBeforeLast('.', rawName).trim().take(100).ifBlank { "Reze export" }
         val (uri, savedName) = publishToConfiguredFolderOrDownloads(
             requestedName = "$stem.$extension",
             mime = mime,
@@ -77,7 +77,7 @@ internal class AgentDownloadPublisher(private val context: Context) {
     ): Pair<Uri, String> {
         val folder = configuredLocation?.takeIf(String::isNotBlank)?.let(Uri::parse)
         if (folder != null) {
-            require(DocumentsContract.isTreeUri(folder)) { "The configured note location is not a folder; choose it again in Super MD settings" }
+            require(DocumentsContract.isTreeUri(folder)) { "The configured note location is not a folder; choose it again in Reze settings" }
             val parent = DocumentFile.fromTreeUri(context, folder)
                 ?: error("Open the configured folder again to restore access")
             val name = uniqueName(requestedName) { parent.findFile(it) != null }
@@ -92,7 +92,7 @@ internal class AgentDownloadPublisher(private val context: Context) {
             return file.uri to (file.name ?: name)
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) error(preQErrorMessage)
-        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/Super MD"
+        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/Reze"
         val resolver = context.contentResolver
         val name = uniqueName(requestedName) { candidate ->
             resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),

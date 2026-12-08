@@ -22,7 +22,7 @@
     <string name="find_in_note">नोट में खोजें</string>
     <string name="find_and_replace">खोजें और बदलें</string>
     <string name="settings">सेटिंग्स</string>
-    <string name="update_available">Super MD %1$s उपलब्ध है। सेटिंग्स → जानकारी और अपडेट देखें।</string>
+    <string name="update_available">Reze %1$s उपलब्ध है। सेटिंग्स → जानकारी और अपडेट देखें।</string>
     <string name="status_restore_access">लोकल ड्राफ़्ट · फ़ाइल एक्सेस फिर से दें</string>
     <string name="status_conflict">डिस्क पर बदली गई · ऑटोसेव रुका है</string>
     <string name="status_draft_recovered">ड्राफ़्ट अपने-आप वापस मिल गया</string>
@@ -72,14 +72,14 @@
     <string name="choose_original_file">मूल फ़ाइल चुनें</string>
     <string name="choose_linked_file">लिंक की गई फ़ाइल चुनें</string>
     <string name="folder_access_title">नोट लिंक के लिए फ़ोल्डर एक्सेस दें</string>
-    <string name="folder_access_body">“%1$s” जैसे लिंक किए गए नोट खोलने के लिए Super MD को इस नोट वाले फ़ोल्डर की अनुमति चाहिए। आपका मौजूदा नोट और बदलाव जस के तस रहेंगे।</string>
+    <string name="folder_access_body">“%1$s” जैसे लिंक किए गए नोट खोलने के लिए Reze को इस नोट वाले फ़ोल्डर की अनुमति चाहिए। आपका मौजूदा नोट और बदलाव जस के तस रहेंगे।</string>
     <string name="choose_folder">फ़ोल्डर चुनें</string>
     <string name="save_changes_title">%1$s में बदलाव सहेजें?</string>
     <string name="save_changes_body">बंद करने से पहले अपने बदलाव सहेजें, या उन्हें छोड़ दें।</string>
     <string name="changed_on_disk_title">%1$s डिस्क पर बदल गई है</string>
-    <string name="changed_on_disk_body">आपके खोलने या पिछली बार सहेजने के बाद यह नोट Super MD के बाहर बदला गया है। दोनों संस्करण रखने के लिए कॉपी सहेजें, या डिस्क पर फ़ाइल को ओवरराइट करें।</string>
+    <string name="changed_on_disk_body">आपके खोलने या पिछली बार सहेजने के बाद यह नोट Reze के बाहर बदला गया है। दोनों संस्करण रखने के लिए कॉपी सहेजें, या डिस्क पर फ़ाइल को ओवरराइट करें।</string>
     <string name="changed_on_disk">डिस्क पर बदली गई</string>
-    <string name="conflict_banner_body">यह फ़ाइल Super MD के बाहर बदली गई है। इस टैब के लिए ऑटोसेव रुका है।</string>
+    <string name="conflict_banner_body">यह फ़ाइल Reze के बाहर बदली गई है। इस टैब के लिए ऑटोसेव रुका है।</string>
     <string name="reload_from_disk">डिस्क से फिर लोड करें</string>
     <string name="search_across_notes">सभी नोट्स में खोजें</string>
     <string name="search_scope_folder">लाइव टैब और फ़ोल्डर के नोट्स खोजता है (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -95,7 +95,7 @@
     <string name="edited">संपादित</string>
     <string name="line_number">पं. %1$d</string>
     <string name="line_number_description">पंक्ति %1$d</string>
-    <string name="welcome_title_1">Super MD में आपका स्वागत है</string>
+    <string name="welcome_title_1">Reze में आपका स्वागत है</string>
     <string name="welcome_title_2">इसे अपने अनुसार बनाएँ</string>
     <string name="welcome_title_3">आपका अगला स्पष्ट विचार</string>
     <string name="step_of">%2$d में से %1$d</string>
@@ -185,8 +185,8 @@
     <string name="export_zip_description">Obsidian के लिए तैयार Markdown और चित्र एक ZIP में। स्लाइडर स्थिर चित्र बन जाते हैं; आरेख और चार्ट लिंक की गई SVG छवियाँ बनते हैं।</string>
     <string name="export_md_description">SVG और आरेखों का सोर्स Markdown में ही रहता है। चित्र और GIF पढ़ने योग्य रिलेटिव फ़ाइल नाम रखते हैं।</string>
     <string name="export_smd_title">आपका Markdown और चित्र, एक संपादन-योग्य फ़ाइल में।</string>
-    <string name="export_smd_description">संपादित करने, चित्र डालने, या किसी चित्र को बदलने या हटाने के लिए इसे Super MD में फिर खोलें। सोर्स मोड Markdown दिखाता है, चित्रों के बाइट कभी नहीं।</string>
-    <string name="saves_to_downloads">सीधे Downloads/Super MD में सहेजता है।</string>
+    <string name="export_smd_description">संपादित करने, चित्र डालने, या किसी चित्र को बदलने या हटाने के लिए इसे Reze में फिर खोलें। सोर्स मोड Markdown दिखाता है, चित्रों के बाइट कभी नहीं।</string>
+    <string name="saves_to_downloads">सीधे Downloads/Reze में सहेजता है।</string>
     <string name="saves_to_folder">सीधे आपके तय नोट फ़ोल्डर में सहेजता है।</string>
     <string name="prepare_share">तैयार करें और शेयर करें</string>
     <string name="export_markdown">Markdown एक्सपोर्ट करें</string>
@@ -201,7 +201,7 @@
     <string name="page_numbers">पेज नंबर</string>
     <string name="light_material_theme">हल्की Material थीम</string>
     <string name="themed_pdf_description">बंद होने पर सादा काग़ज़। चालू होने पर आपका एक्सेंट रंग हल्की सतहों के साथ, डार्क मोड में भी।</string>
-    <string name="personalize">Super MD को अपना बनाएँ</string>
+    <string name="personalize">Reze को अपना बनाएँ</string>
     <string name="choose_section">सेटिंग्स का एक भाग चुनें</string>
     <string name="section_appearance">रूप-रंग</string>
     <string name="section_appearance_desc">थीम, रंग, मोशन और कस्टम थीम फ़ाइलें</string>
@@ -328,7 +328,7 @@
     <string name="storage_closed_notes">बंद नोट्स की रिकवरी</string>
     <string name="storage_conflict_drafts">रीडर टकराव ड्राफ़्ट</string>
     <string name="storage_other_files">ऐप की अन्य फ़ाइलें</string>
-    <string name="storage_legacy_results">रन के परिणाम (पुरानी कैश जगह; Super MD इसे रखता है; Android कैश साफ़ कर सकता है)</string>
+    <string name="storage_legacy_results">रन के परिणाम (पुरानी कैश जगह; Reze इसे रखता है; Android कैश साफ़ कर सकता है)</string>
     <string name="storage_other_cache">ऐप का अन्य कैश (Android कैश साफ़ कर सकता है)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -340,10 +340,10 @@
         <item quantity="other">%d प्रविष्टियाँ छोड़ी गईं या पढ़ी नहीं जा सकीं</item>
     </plurals>
     <string name="about_and_updates">जानकारी और अपडेट</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">खोलते समय अपडेट जाँचें</string>
     <string name="auto_download">अपडेट अपने-आप डाउनलोड करें</string>
-    <string name="updates_desc">सिर्फ़ प्रकाशित रिलीज़ APK, जो रिलीज़ चेकसम और साइनिंग सर्टिफ़िकेट से सत्यापित हों। डाउनलोड लॉन्च के बीच याद रहते हैं और Downloads → Super MD में सहेजे जाते हैं। Android मंज़ूरी माँगता है; ऐप की इंस्टॉलर कॉपियाँ सफल अपग्रेड के बाद हटाई जाती हैं, रद्द करने पर नहीं।</string>
+    <string name="updates_desc">सिर्फ़ प्रकाशित रिलीज़ APK, जो रिलीज़ चेकसम और साइनिंग सर्टिफ़िकेट से सत्यापित हों। डाउनलोड लॉन्च के बीच याद रहते हैं और Downloads → Reze में सहेजे जाते हैं। Android मंज़ूरी माँगता है; ऐप की इंस्टॉलर कॉपियाँ सफल अपग्रेड के बाद हटाई जाती हैं, रद्द करने पर नहीं।</string>
     <string name="check_for_updates">अपडेट जाँचें</string>
     <string name="install_update">अपडेट इंस्टॉल करें</string>
     <string name="download_update">अपडेट डाउनलोड करें</string>
@@ -353,7 +353,7 @@
     <string name="could_not_open_github">GitHub रिलीज़ नहीं खुल सकीं: %1$s</string>
     <string name="update_notification_permissions">सूचना अनुमतियाँ बदलें</string>
     <string name="live_agent_access">लाइव एजेंट एक्सेस</string>
-    <string name="agent_intro">अपना Super MD रिले सर्वर दर्ज करें या कोई भरोसेमंद पेयरिंग फ़ाइल इम्पोर्ट करें। किसी AI क्लाइंट को इस डिवाइस पर खुले टैब से जोड़ें। एक्सेस डिफ़ॉल्ट रूप से बंद है; रिले नोट्स नहीं रखता।</string>
+    <string name="agent_intro">अपना Reze रिले सर्वर दर्ज करें या कोई भरोसेमंद पेयरिंग फ़ाइल इम्पोर्ट करें। किसी AI क्लाइंट को इस डिवाइस पर खुले टैब से जोड़ें। एक्सेस डिफ़ॉल्ट रूप से बंद है; रिले नोट्स नहीं रखता।</string>
     <string name="relay_origin">HTTPS रिले पता</string>
     <string name="agent_state_connected">जुड़ा हुआ</string>
     <string name="agent_state_connecting">जुड़ रहा है</string>
@@ -395,7 +395,7 @@
     <string name="removed_item">%1$s हटाया गया</string>
     <string name="could_not_export_theme">थीम एक्सपोर्ट नहीं हो सकी: %1$s</string>
     <string name="could_not_share_theme">थीम शेयर नहीं हो सकी: %1$s</string>
-    <string name="exported_to_downloads">%1$s को Downloads/Super MD में एक्सपोर्ट किया गया</string>
+    <string name="exported_to_downloads">%1$s को Downloads/Reze में एक्सपोर्ट किया गया</string>
     <string name="exported_to_folder">%1$s को आपके तय फ़ोल्डर में एक्सपोर्ट किया गया</string>
     <string name="share_copy_ready">शेयर के लिए कॉपी तैयार है</string>
     <string name="autosave_paused">ऑटोसेव रुका: %1$s</string>

@@ -22,7 +22,7 @@
     <string name="find_in_note">Localizar na nota</string>
     <string name="find_and_replace">Localizar e substituir</string>
     <string name="settings">Configurações</string>
-    <string name="update_available">O Super MD %1$s está disponível. Veja Configurações → Sobre e atualizações.</string>
+    <string name="update_available">O Reze %1$s está disponível. Veja Configurações → Sobre e atualizações.</string>
     <string name="status_restore_access">Rascunho local · restaure o acesso ao arquivo</string>
     <string name="status_conflict">Alterado no disco · salvamento automático pausado</string>
     <string name="status_draft_recovered">Rascunho recuperado automaticamente</string>
@@ -73,14 +73,14 @@
     <string name="choose_original_file">Escolher arquivo original</string>
     <string name="choose_linked_file">Escolher arquivo vinculado</string>
     <string name="folder_access_title">Permitir acesso à pasta para links entre notas</string>
-    <string name="folder_access_body">O Super MD precisa de permissão para a pasta desta nota para abrir notas vinculadas como “%1$s”. Sua nota atual e suas edições não serão alteradas.</string>
+    <string name="folder_access_body">O Reze precisa de permissão para a pasta desta nota para abrir notas vinculadas como “%1$s”. Sua nota atual e suas edições não serão alteradas.</string>
     <string name="choose_folder">Escolher pasta</string>
     <string name="save_changes_title">Salvar alterações em %1$s?</string>
     <string name="save_changes_body">Salve suas alterações antes de fechar ou descarte-as.</string>
     <string name="changed_on_disk_title">%1$s foi alterado no disco</string>
-    <string name="changed_on_disk_body">Esta nota foi modificada fora do Super MD desde que você a abriu ou salvou pela última vez. Salve uma cópia para manter as duas versões ou substitua o arquivo no disco.</string>
+    <string name="changed_on_disk_body">Esta nota foi modificada fora do Reze desde que você a abriu ou salvou pela última vez. Salve uma cópia para manter as duas versões ou substitua o arquivo no disco.</string>
     <string name="changed_on_disk">Alterado no disco</string>
-    <string name="conflict_banner_body">Este arquivo foi modificado fora do Super MD. O salvamento automático está pausado nesta aba.</string>
+    <string name="conflict_banner_body">Este arquivo foi modificado fora do Reze. O salvamento automático está pausado nesta aba.</string>
     <string name="reload_from_disk">Recarregar do disco</string>
     <string name="search_across_notes">Pesquisar em todas as notas</string>
     <string name="search_scope_folder">Percorre abas abertas e notas da pasta (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -96,7 +96,7 @@
     <string name="edited">Editado</string>
     <string name="line_number">L%1$d</string>
     <string name="line_number_description">Linha %1$d</string>
-    <string name="welcome_title_1">Boas-vindas ao Super MD</string>
+    <string name="welcome_title_1">Boas-vindas ao Reze</string>
     <string name="welcome_title_2">Deixe do seu jeito</string>
     <string name="welcome_title_3">Sua próxima ideia clara</string>
     <string name="step_of">%1$d de %2$d</string>
@@ -186,8 +186,8 @@
     <string name="export_zip_description">Markdown pronto para o Obsidian e imagens em um ZIP. Controles deslizantes viram figuras estáticas; diagramas e gráficos viram imagens SVG vinculadas.</string>
     <string name="export_md_description">SVGs e códigos de diagramas ficam embutidos no Markdown. Imagens e GIFs mantêm nomes de arquivo relativos legíveis.</string>
     <string name="export_smd_title">Seu Markdown e suas imagens em um único arquivo editável.</string>
-    <string name="export_smd_description">Reabra no Super MD para editar, adicionar imagens ou selecionar uma imagem para substituí-la ou removê-la. O modo Código mostra Markdown, nunca os bytes das imagens.</string>
-    <string name="saves_to_downloads">Salva diretamente em Downloads/Super MD.</string>
+    <string name="export_smd_description">Reabra no Reze para editar, adicionar imagens ou selecionar uma imagem para substituí-la ou removê-la. O modo Código mostra Markdown, nunca os bytes das imagens.</string>
+    <string name="saves_to_downloads">Salva diretamente em Downloads/Reze.</string>
     <string name="saves_to_folder">Salva diretamente na pasta de notas configurada.</string>
     <string name="prepare_share">Preparar e compartilhar</string>
     <string name="export_markdown">Exportar Markdown</string>
@@ -202,7 +202,7 @@
     <string name="page_numbers">Números de página</string>
     <string name="light_material_theme">Tema Material claro</string>
     <string name="themed_pdf_description">Desativado usa papel simples. Ativado usa sua cor de destaque com superfícies claras, mesmo no modo escuro.</string>
-    <string name="personalize">Personalize o Super MD</string>
+    <string name="personalize">Personalize o Reze</string>
     <string name="choose_section">Escolha uma seção das configurações</string>
     <string name="section_appearance">Aparência</string>
     <string name="section_appearance_desc">Temas, cores, movimento e arquivos de tema personalizados</string>
@@ -329,7 +329,7 @@
     <string name="storage_closed_notes">Recuperação de notas fechadas</string>
     <string name="storage_conflict_drafts">Rascunhos de conflito do leitor</string>
     <string name="storage_other_files">Outros arquivos do app</string>
-    <string name="storage_legacy_results">Resultados de execução (local antigo do cache; mantido pelo Super MD; o Android pode limpar o cache)</string>
+    <string name="storage_legacy_results">Resultados de execução (local antigo do cache; mantido pelo Reze; o Android pode limpar o cache)</string>
     <string name="storage_other_cache">Outro cache do app (o Android pode limpá-lo)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -343,10 +343,10 @@
         <item quantity="other">%d entradas ignoradas ou ilegíveis</item>
     </plurals>
     <string name="about_and_updates">Sobre e atualizações</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Verificar atualizações ao abrir</string>
     <string name="auto_download">Baixar atualizações automaticamente</string>
-    <string name="updates_desc">Somente APKs publicados, verificados pela soma de verificação e pelo certificado de assinatura da versão. Os downloads são lembrados entre as aberturas e salvos em Downloads → Super MD. O Android pede aprovação; as cópias do instalador são removidas após uma atualização bem-sucedida, não após o cancelamento.</string>
+    <string name="updates_desc">Somente APKs publicados, verificados pela soma de verificação e pelo certificado de assinatura da versão. Os downloads são lembrados entre as aberturas e salvos em Downloads → Reze. O Android pede aprovação; as cópias do instalador são removidas após uma atualização bem-sucedida, não após o cancelamento.</string>
     <string name="check_for_updates">Verificar atualizações</string>
     <string name="install_update">Instalar atualização</string>
     <string name="download_update">Baixar atualização</string>
@@ -356,7 +356,7 @@
     <string name="could_not_open_github">Não foi possível abrir as versões no GitHub: %1$s</string>
     <string name="update_notification_permissions">Permissões de notificação de atualização</string>
     <string name="live_agent_access">Acesso de agentes ao vivo</string>
-    <string name="agent_intro">Informe seu próprio servidor de retransmissão do Super MD ou importe um arquivo de pareamento confiável. Conecte um cliente de IA às abas abertas neste aparelho. O acesso vem desativado; o servidor não armazena notas.</string>
+    <string name="agent_intro">Informe seu próprio servidor de retransmissão do Reze ou importe um arquivo de pareamento confiável. Conecte um cliente de IA às abas abertas neste aparelho. O acesso vem desativado; o servidor não armazena notas.</string>
     <string name="relay_origin">Origem HTTPS do servidor</string>
     <string name="agent_state_connected">Conectado</string>
     <string name="agent_state_connecting">Conectando</string>
@@ -398,7 +398,7 @@
     <string name="removed_item">%1$s removido</string>
     <string name="could_not_export_theme">Não foi possível exportar o tema: %1$s</string>
     <string name="could_not_share_theme">Não foi possível compartilhar o tema: %1$s</string>
-    <string name="exported_to_downloads">%1$s exportado para Downloads/Super MD</string>
+    <string name="exported_to_downloads">%1$s exportado para Downloads/Reze</string>
     <string name="exported_to_folder">%1$s exportado para a pasta configurada</string>
     <string name="share_copy_ready">Cópia pronta para compartilhar</string>
     <string name="autosave_paused">Salvamento automático pausado: %1$s</string>

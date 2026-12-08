@@ -1,6 +1,9 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+import dev.agichaos.reze.BuildConfig
+
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
@@ -724,7 +727,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             ?: if (title?.endsWith(".smd", ignoreCase = true) == true) "smd" else "md"
                         model.newNote(title, request.optString("content").takeIf { request.has("content") },
                             options?.optBoolean("background", false) == true, format) { created ->
-                            if (created == null) reply(null, "Super MD could not create a tab")
+                            if (created == null) reply(null, "Reze could not create a tab")
                             else {
                                 val updated = model.state.value.tabs.firstOrNull { it.id == created.id } ?: created
                                 reply(buildAgentTabJson(updated, canonicalTabId(updated), activity.agentRevision(updated.content),
@@ -792,7 +795,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             }
                         }
                     }
-                    "open" -> { reply(null, "Use Super MD's Open action on Android, then retry the device request.") }
+                    "open" -> { reply(null, "Use Reze's Open action on Android, then retry the device request.") }
                     "job_status" -> reply(activity.agentExportJob(request.optString("jobId")) ?: JSONObject().put("jobId", request.optString("jobId")).put("phase", "unknown"), null)
                     "export_chunk" -> scope.launch {
                         try { reply(activity.readAgentExportChunk(request.getString("jobId"), request.optLong("offset", 0L), request.optInt("limit", 262_144)), null) }
@@ -848,7 +851,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                     model.replacePortableAsset(request.getString("tabId"), request.getString("assetName"), request.getString("assetPath"), request.getString("expectedRevision"))
                 }
                 "asset_action" -> withTab { _, _ -> model.agentAssetAction(request) }
-                else -> reply(null, "This action is not supported by Super MD on Android.")
+                else -> reply(null, "This action is not supported by Reze on Android.")
             }
         }
         activity.setAgentRequestHandlers(bridge, null)
@@ -1002,7 +1005,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             if (request.optString("action") != "document_action") false
             else when (request.optString("documentAction")) {
                 "open" -> if (request.optJSONObject("options")?.optBoolean("background", false) == true) {
-                    reply(null, "Background file picking is unavailable on Android; open the file in Super MD first")
+                    reply(null, "Background file picking is unavailable on Android; open the file in Reze first")
                     true
                 } else { open.launch(noteOpenMimeTypes()); reply(JSONObject().put("accepted", true).put("message", "Choose a file in Android's document picker"), null); true }
                 "save" -> false
@@ -2535,7 +2538,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 if(update.version!=null)Button(onClick={if(update.ready)runCatching{model.updates.install(activity)}.onFailure{model.fail(it.message ?: activity.getString(R.string.could_not_open_installer))} else if(Build.VERSION.SDK_INT<=28 && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)downloadPermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else scope.launch{model.updates.download()}},enabled=!update.checking){Text(stringResource(if(update.ready)R.string.install_update else R.string.download_update))}
                 if(update.ready && !update.publicCopy)TextButton(onClick={if(Build.VERSION.SDK_INT<=28 && activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)downloadPermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else scope.launch{model.updates.saveToDownloads()}},enabled=!update.checking){Text(stringResource(R.string.save_apk))}
                 OutlinedButton(onClick = {
-                    runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/YashMahawa/super-md/releases/latest"))) }
+                    runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/YashMahawa/reze/releases/latest"))) }
                         .onFailure { model.fail(activity.getString(R.string.could_not_open_github, it.message.orEmpty())) }
                 }) { Text(stringResource(R.string.open_github_release)) }
                 TextButton(onClick={activity.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,activity.packageName))}){Text(stringResource(R.string.update_notification_permissions))}
@@ -2636,7 +2639,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = {
                     val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Super MD MCP connector", config.mcpUrl))
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Reze MCP connector", config.mcpUrl))
                     message = activity.getString(R.string.mcp_copied)
                 }) { Text(stringResource(R.string.copy_mcp_url)) }
                 TextButton(onClick = {
@@ -2838,7 +2841,7 @@ internal fun localizedAccessMessage(detail: String): Int? = when (detail) {
     "Reader conflict drafts" -> stringResource(R.string.storage_conflict_drafts)
     "Execution results" -> stringResource(R.string.execution_results)
     "Other app-owned files" -> stringResource(R.string.storage_other_files)
-    "Execution results (legacy cache location; preserved by Super MD; Android may clear cache)" -> stringResource(R.string.storage_legacy_results)
+    "Execution results (legacy cache location; preserved by Reze; Android may clear cache)" -> stringResource(R.string.storage_legacy_results)
     "Other app cache (Android may clear cache)" -> stringResource(R.string.storage_other_cache)
     else -> label
 }

@@ -22,7 +22,7 @@
     <string name="find_in_note">Tìm trong ghi chú</string>
     <string name="find_and_replace">Tìm và thay thế</string>
     <string name="settings">Cài đặt</string>
-    <string name="update_available">Đã có Super MD %1$s. Xem Cài đặt → Giới thiệu &amp; cập nhật.</string>
+    <string name="update_available">Đã có Reze %1$s. Xem Cài đặt → Giới thiệu &amp; cập nhật.</string>
     <string name="status_restore_access">Bản nháp cục bộ · khôi phục quyền truy cập tệp</string>
     <string name="status_conflict">Đã thay đổi trên đĩa · tạm dừng tự động lưu</string>
     <string name="status_draft_recovered">Đã tự động khôi phục bản nháp</string>
@@ -71,14 +71,14 @@
     <string name="choose_original_file">Chọn tệp gốc</string>
     <string name="choose_linked_file">Chọn tệp được liên kết</string>
     <string name="folder_access_title">Cho phép truy cập thư mục cho liên kết ghi chú</string>
-    <string name="folder_access_body">Super MD cần quyền đối với thư mục chứa ghi chú này để mở các ghi chú được liên kết như \"%1$s\". Ghi chú hiện tại và các chỉnh sửa của bạn vẫn giữ nguyên.</string>
+    <string name="folder_access_body">Reze cần quyền đối với thư mục chứa ghi chú này để mở các ghi chú được liên kết như \"%1$s\". Ghi chú hiện tại và các chỉnh sửa của bạn vẫn giữ nguyên.</string>
     <string name="choose_folder">Chọn thư mục</string>
     <string name="save_changes_title">Lưu thay đổi cho %1$s?</string>
     <string name="save_changes_body">Lưu thay đổi trước khi đóng, hoặc bỏ chúng.</string>
     <string name="changed_on_disk_title">%1$s đã thay đổi trên đĩa</string>
-    <string name="changed_on_disk_body">Ghi chú này đã được sửa bên ngoài Super MD kể từ khi bạn mở hoặc lưu lần cuối. Lưu một bản sao để giữ cả hai phiên bản, hoặc ghi đè tệp trên đĩa.</string>
+    <string name="changed_on_disk_body">Ghi chú này đã được sửa bên ngoài Reze kể từ khi bạn mở hoặc lưu lần cuối. Lưu một bản sao để giữ cả hai phiên bản, hoặc ghi đè tệp trên đĩa.</string>
     <string name="changed_on_disk">Đã thay đổi trên đĩa</string>
-    <string name="conflict_banner_body">Tệp này đã được sửa bên ngoài Super MD. Tự động lưu đang tạm dừng cho thẻ này.</string>
+    <string name="conflict_banner_body">Tệp này đã được sửa bên ngoài Reze. Tự động lưu đang tạm dừng cho thẻ này.</string>
     <string name="reload_from_disk">Tải lại từ đĩa</string>
     <string name="search_across_notes">Tìm trong mọi ghi chú</string>
     <string name="search_scope_folder">Tìm trong các thẻ đang mở và ghi chú của thư mục (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -94,7 +94,7 @@
     <string name="edited">đã sửa</string>
     <string name="line_number">D%1$d</string>
     <string name="line_number_description">Dòng %1$d</string>
-    <string name="welcome_title_1">Chào mừng đến với Super MD</string>
+    <string name="welcome_title_1">Chào mừng đến với Reze</string>
     <string name="welcome_title_2">Tùy chỉnh theo ý bạn</string>
     <string name="welcome_title_3">Ý tưởng rõ ràng tiếp theo của bạn</string>
     <string name="step_of">%1$d / %2$d</string>
@@ -184,8 +184,8 @@
     <string name="export_zip_description">Markdown sẵn dùng cho Obsidian kèm hình ảnh trong một tệp ZIP. Thanh trượt thành hình tĩnh; sơ đồ và đồ thị thành SVG được liên kết.</string>
     <string name="export_md_description">SVG và mã nguồn sơ đồ được nhúng trong Markdown. Hình ảnh và GIF giữ tên tệp tương đối dễ đọc.</string>
     <string name="export_smd_title">Markdown và hình ảnh của bạn trong một tệp có thể chỉnh sửa.</string>
-    <string name="export_smd_description">Mở lại trong Super MD để chỉnh sửa, thêm hình ảnh, hoặc chọn một hình để thay thế hay xóa. Chế độ Mã nguồn hiển thị văn bản Markdown, không bao giờ hiển thị byte hình ảnh.</string>
-    <string name="saves_to_downloads">Lưu thẳng vào Downloads/Super MD.</string>
+    <string name="export_smd_description">Mở lại trong Reze để chỉnh sửa, thêm hình ảnh, hoặc chọn một hình để thay thế hay xóa. Chế độ Mã nguồn hiển thị văn bản Markdown, không bao giờ hiển thị byte hình ảnh.</string>
+    <string name="saves_to_downloads">Lưu thẳng vào Downloads/Reze.</string>
     <string name="saves_to_folder">Lưu thẳng vào thư mục ghi chú bạn đã chọn.</string>
     <string name="prepare_share">Chuẩn bị và chia sẻ</string>
     <string name="export_markdown">Xuất Markdown</string>
@@ -200,7 +200,7 @@
     <string name="page_numbers">Số trang</string>
     <string name="light_material_theme">Chủ đề Material sáng</string>
     <string name="themed_pdf_description">Tắt: giấy trơn. Bật: màu nhấn của bạn với bề mặt sáng, kể cả ở chế độ tối.</string>
-    <string name="personalize">Cá nhân hóa Super MD</string>
+    <string name="personalize">Cá nhân hóa Reze</string>
     <string name="choose_section">Chọn một mục cài đặt</string>
     <string name="section_appearance">Giao diện</string>
     <string name="section_appearance_desc">Chủ đề, màu sắc, chuyển động và tệp chủ đề tùy chỉnh</string>
@@ -327,7 +327,7 @@
     <string name="storage_closed_notes">Khôi phục ghi chú đã đóng</string>
     <string name="storage_conflict_drafts">Bản nháp xung đột của trình đọc</string>
     <string name="storage_other_files">Tệp ứng dụng khác</string>
-    <string name="storage_legacy_results">Kết quả chạy (vị trí bộ nhớ đệm cũ; Super MD giữ lại; Android có thể xóa)</string>
+    <string name="storage_legacy_results">Kết quả chạy (vị trí bộ nhớ đệm cũ; Reze giữ lại; Android có thể xóa)</string>
     <string name="storage_other_cache">Bộ nhớ đệm ứng dụng khác (Android có thể xóa)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -337,10 +337,10 @@
         <item quantity="other">%d mục bị bỏ qua hoặc không đọc được</item>
     </plurals>
     <string name="about_and_updates">Giới thiệu &amp; cập nhật</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Kiểm tra cập nhật khi mở</string>
     <string name="auto_download">Tự động tải bản cập nhật</string>
-    <string name="updates_desc">Chỉ các APK đã phát hành, được xác minh bằng checksum và chứng chỉ ký bản phát hành. Tệp tải về được giữ giữa các lần chạy trong Tải xuống → Super MD. Android sẽ xin bạn đồng ý; bản sao trình cài đặt bị xóa sau khi nâng cấp thành công, không phải sau khi hủy.</string>
+    <string name="updates_desc">Chỉ các APK đã phát hành, được xác minh bằng checksum và chứng chỉ ký bản phát hành. Tệp tải về được giữ giữa các lần chạy trong Tải xuống → Reze. Android sẽ xin bạn đồng ý; bản sao trình cài đặt bị xóa sau khi nâng cấp thành công, không phải sau khi hủy.</string>
     <string name="check_for_updates">Kiểm tra cập nhật</string>
     <string name="install_update">Cài đặt bản cập nhật</string>
     <string name="download_update">Tải bản cập nhật</string>
@@ -350,7 +350,7 @@
     <string name="could_not_open_github">Không thể mở bản phát hành GitHub: %1$s</string>
     <string name="update_notification_permissions">Quyền thông báo cập nhật</string>
     <string name="live_agent_access">Quyền truy cập tác tử trực tiếp</string>
-    <string name="agent_intro">Nhập máy chủ chuyển tiếp Super MD của riêng bạn hoặc nhập tệp ghép nối đáng tin cậy. Kết nối một ứng dụng AI với các thẻ đang mở trên thiết bị này. Quyền truy cập tắt theo mặc định và máy chủ chuyển tiếp không lưu ghi chú.</string>
+    <string name="agent_intro">Nhập máy chủ chuyển tiếp Reze của riêng bạn hoặc nhập tệp ghép nối đáng tin cậy. Kết nối một ứng dụng AI với các thẻ đang mở trên thiết bị này. Quyền truy cập tắt theo mặc định và máy chủ chuyển tiếp không lưu ghi chú.</string>
     <string name="relay_origin">Địa chỉ HTTPS của máy chủ chuyển tiếp</string>
     <string name="agent_state_connected">Đã kết nối</string>
     <string name="agent_state_connecting">Đang kết nối</string>
@@ -392,7 +392,7 @@
     <string name="removed_item">Đã xóa %1$s</string>
     <string name="could_not_export_theme">Không thể xuất chủ đề: %1$s</string>
     <string name="could_not_share_theme">Không thể chia sẻ chủ đề: %1$s</string>
-    <string name="exported_to_downloads">Đã xuất %1$s vào Downloads/Super MD</string>
+    <string name="exported_to_downloads">Đã xuất %1$s vào Downloads/Reze</string>
     <string name="exported_to_folder">Đã xuất %1$s vào thư mục bạn chọn</string>
     <string name="share_copy_ready">Bản sao để chia sẻ đã sẵn sàng</string>
     <string name="autosave_paused">Đã tạm dừng tự động lưu: %1$s</string>
