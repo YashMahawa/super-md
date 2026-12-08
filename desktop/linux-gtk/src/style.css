@@ -1178,11 +1178,11 @@ popover.name-prompt button:not(.flat) { background: @smd_accent; color: @smd_on_
 .supermd-window button.settings-nav:active { border-radius: 16px; }
 .supermd-window button.settings-nav:checked { background: alpha(@smd_accent, .22); font-weight: 650; }
 .supermd-window button.settings-nav:checked image { color: @smd_accent; }
-.settings-column { padding: 28px 36px 40px 32px; }
+.settings-column { padding: 4px 36px 40px 32px; }
 .settings-column > stack > * > :first-child.settings-heading { margin-top: 0; }
-.supermd-window button.settings-close { margin: 16px 16px 0 0; }
-/* The scrollbar starts below the overlaid close button, never under it. */
-.settings-scroll > scrollbar.vertical { margin-top: 68px; }
+.supermd-window button.settings-close { margin: 0; }
+/* The close button's own bar: the scrolled column starts below it. */
+.settings-close-bar { padding: 14px 14px 8px 0; }
 
 /* Study fullscreen bar (Qt StudyControls): 56 px, surface-low with a hairline. */
 .study-bar { min-height: 56px; padding: 0 12px; background: @smd_surface; border-bottom: 1px solid alpha(@smd_line, .55); }
