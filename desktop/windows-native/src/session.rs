@@ -29,25 +29,50 @@ fn fullscreen_default() -> Theme {
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Reading {
-    pub size: u32,
+    /// Text size in percent of a base that follows the screen: 32 px (the
+    /// owner's GTK default) on a laptop-height screen, more on taller ones.
+    #[serde(rename = "text_percent")]
+    pub text: u32,
     pub width: u32,
     pub leading: f32,
+    /// The text size in device-independent pixels for the current monitor,
+    /// worked out from `text` by `sized`.
+    #[serde(skip)]
+    pub size: u32,
 }
+
+/// The text size at 100 % on a screen 900 logical pixels high.
+const BASE_TEXT: f32 = 32.0;
 
 impl Default for Reading {
     fn default() -> Self {
         Self {
-            size: 18,
+            text: 100,
             width: 90,
             leading: 1.65,
+            size: BASE_TEXT as u32,
         }
     }
 }
 
 impl Reading {
+    /// The pixel size for a monitor `logical_height` pixels high after
+    /// Windows scaling: a laptop (900) keeps the base, a 1080p monitor gets
+    /// 1.2x, and a high-resolution screen left at low scaling up to 2x.
+    pub fn sized(mut self, logical_height: f32) -> Self {
+        let screen = if logical_height.is_finite() && logical_height > 0.0 {
+            (logical_height / 900.0).clamp(0.85, 2.0)
+        } else {
+            1.0
+        };
+        self.size = (BASE_TEXT * screen * self.text.clamp(50, 200) as f32 / 100.0).round() as u32;
+        self
+    }
+
     pub fn normalized(self) -> Self {
         Self {
-            size: self.size.clamp(6, 32),
+            text: self.text.clamp(50, 200),
+            size: self.size.clamp(8, 160),
             width: self.width.clamp(50, 150),
             leading: if self.leading.is_finite() {
                 self.leading.clamp(1.15, 2.2)

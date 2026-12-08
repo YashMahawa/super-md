@@ -662,6 +662,12 @@ impl Surface {
         if dpi != self.dpi || viewport[0] != self.viewport[0] {
             let anchor = self.anchor();
             if dpi != self.dpi {
+                // A new monitor: the text follows its size.
+                let reading = self.typography.reading.sized(logical_height(hwnd)).normalized();
+                if reading != self.typography.reading {
+                    self.typography.reading = reading;
+                    self.spacing = read_layout::spacing(&self.blocks, &self.decorations, reading);
+                }
                 self.target = None;
                 self.cats = None;
                 self.bitmaps.clear();
@@ -1701,10 +1707,24 @@ pub unsafe fn theme(hwnd: HWND, colors: Colors) {
     InvalidateRect(hwnd, null(), 0);
 }
 
+/// The window's monitor height in device-independent pixels.
+pub unsafe fn logical_height(hwnd: HWND) -> f32 {
+    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(monitor, &mut info) == 0 {
+        return 900.0;
+    }
+    let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+    (info.rcMonitor.bottom - info.rcMonitor.top) as f32 * 96.0 / dpi
+}
+
 pub unsafe fn reading(hwnd: HWND, reading: Reading, reduce_motion: bool) {
     if let Some(state) = state(hwnd) {
         let mut surface = state.borrow_mut();
-        let reading = reading.normalized();
+        let reading = reading.sized(logical_height(hwnd)).normalized();
         if surface.typography.reading != reading {
             let anchor = surface.anchor();
             surface.typography.reading = reading;

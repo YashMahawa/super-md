@@ -45,7 +45,7 @@ const OPTIONS: [(Theme, &str); 4] = [
     (Theme::Black, "Pure black"),
 ];
 
-const METRICS: [&str; 3] = ["Text size (px)", "Reading width (%)", "Vertical spacing"];
+const METRICS: [&str; 3] = ["Text size (%)", "Reading width (%)", "Vertical spacing"];
 const SWITCHES: [&str; 4] = [
     "Restore previous tabs",
     "Auto-pair brackets and quotes",
@@ -319,11 +319,13 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
         )
     };
     values.reading = Reading {
-        size: text(READING)
+        size: values.reading.size,
+        text: text(READING)
             .trim()
+            .trim_end_matches('%')
             .parse::<u32>()
             .ok()
-            .filter(|size| (6..=32).contains(size))
+            .filter(|percent| (50..=200).contains(percent))
             .ok_or((1, READING))?,
         width: text(READING + 1)
             .trim()
@@ -409,7 +411,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     SendMessageW(field, EM_LIMITTEXT, 7, 0);
     SendMessageW(field, 0x1501, 0, windows_sys::w!("#RRGGBB") as isize);
     for (i, text) in [
-        current.reading.size.to_string(),
+        current.reading.text.to_string(),
         current.reading.width.to_string(),
         format!("{:.2}", current.reading.leading),
     ]
@@ -494,7 +496,7 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             for (index, title) in METRICS.iter().enumerate() {
                 view.text(dc, title, x, 83 + index as i32 * 58, 234);
             }
-            view.text(dc, "Reading width adapts to this window.", x, 258, width);
+            view.text(dc, "Text follows the screen and Windows scaling; width adapts to this window.", x, 258, width);
         }
         3 => view.text(
             dc,
@@ -533,7 +535,7 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
         let error = if page == 0 {
             "Enter a six-digit hex color."
         } else {
-            "Use 6–32 px, 50–150% width and 1.15–2.20 spacing."
+            "Use 50–200% text, 50–150% width and 1.15–2.20 spacing."
         };
         SetTextColor(dc, state.style.accent);
         view.text(dc, error, x, view.height - 96, width);

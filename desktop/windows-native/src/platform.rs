@@ -2460,7 +2460,7 @@ impl Window {
         let format = CharFormat::source(
             self.colors().text,
             mode,
-            self.session.borrow().reading.normalized().size,
+            self.session.borrow().reading.sized(read_surface::logical_height(self.reader.get())).normalized().size,
         );
         let populating = self.populating.replace(true);
         SendMessageW(
@@ -2500,7 +2500,7 @@ impl Window {
                 top,
                 self.colors().accent,
                 self.colors().text,
-                self.session.borrow().reading.normalized().size,
+                self.session.borrow().reading.sized(read_surface::logical_height(self.reader.get())).normalized().size,
             ));
         } else if let Some(projection) = self.live.borrow_mut().as_mut() {
             projection.follow(source, caret as i32);
