@@ -5,6 +5,8 @@ mod agent;
 #[cfg(any(windows, test))]
 mod animation;
 #[cfg(windows)]
+mod chrome;
+#[cfg(windows)]
 mod clipboard;
 #[cfg(any(windows, test))]
 mod editor;
@@ -14,6 +16,8 @@ mod export;
 mod formulas;
 #[cfg(windows)]
 mod media;
+#[cfg(windows)]
+mod menu;
 #[cfg(windows)]
 mod fonts;
 #[cfg(windows)]

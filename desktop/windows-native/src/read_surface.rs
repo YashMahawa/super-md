@@ -24,7 +24,6 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::*,
     UI::{
-        Controls::SetScrollInfo,
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL},
         WindowsAndMessaging::*,
@@ -35,6 +34,9 @@ const CLASS: *const u16 = windows_sys::w!("SuperMD.Reader");
 const BITMAP_LIMIT: usize = 16 * 1024 * 1024;
 const VISUAL_BATCH: usize = 24;
 const ANIMATION_TIMER: usize = 1;
+const SCROLLBAR_TIMER: usize = 2;
+const SCROLLBAR_HOLD_MS: u64 = 700;
+const SCROLLBAR_FADE_MS: u64 = 180;
 const MAX_ANIMATIONS: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,7 +112,8 @@ struct Surface {
     dpi: f32,
     viewport: [f32; 2],
     scroll: f32,
-    scrollbar: Option<(i32, u32, i32)>,
+    scrollbar_activity: Option<Instant>,
+    scrollbar_drag: Option<f32>,
     restore: Anchor,
     wheel: f32,
 }
@@ -148,7 +151,8 @@ impl Surface {
             dpi: 96.0,
             viewport: [0.0; 2],
             scroll: 0.0,
-            scrollbar: None,
+            scrollbar_activity: None,
+            scrollbar_drag: None,
             restore: Anchor::default(),
             wheel: 0.0,
         })
@@ -716,6 +720,28 @@ impl Surface {
             }
             target.PopAxisAlignedClip();
         }
+        if let Some(thumb) = self.scrollbar_thumb() {
+            let opacity = self.scrollbar_opacity(now);
+            if opacity > 0.0 {
+                let brush = target.CreateSolidColorBrush(
+                    &D2D1_COLOR_F {
+                        a: opacity * 0.55,
+                        ..ink(self.colors.text)
+                    },
+                    None,
+                );
+                if let Ok(brush) = brush {
+                    target.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: thumb,
+                            radiusX: 3.0,
+                            radiusY: 3.0,
+                        },
+                        &brush,
+                    );
+                }
+            }
+        }
         let painted = target.EndDraw(None, None);
         if painted.is_err() {
             self.bitmaps.clear();
@@ -738,29 +764,40 @@ impl Surface {
                 .max(10) as u32;
             SetTimer(hwnd, ANIMATION_TIMER, delay, None);
         }
-        self.sync_scrollbar(hwnd);
         painted
     }
 
-    unsafe fn sync_scrollbar(&mut self, hwnd: HWND) {
-        let maximum = (self.max_scroll() + self.viewport[1]).ceil().max(1.0) as i32 - 1;
-        let page = self.viewport[1].max(1.0) as u32;
-        let position = self.scroll as i32;
-        let scrollbar = (maximum, page, position);
-        if self.scrollbar == Some(scrollbar) {
-            return;
+    fn scrollbar_thumb(&self) -> Option<D2D_RECT_F> {
+        let maximum = self.max_scroll();
+        let track = self.viewport[1] - 8.0;
+        if maximum == 0.0 || track <= 28.0 {
+            return None;
         }
-        self.scrollbar = Some(scrollbar);
-        let info = SCROLLINFO {
-            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-            fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
-            nMin: 0,
-            nMax: maximum,
-            nPage: page,
-            nPos: position,
-            nTrackPos: 0,
-        };
-        SetScrollInfo(hwnd, SB_VERT, &info, 1);
+        let length = (track * self.viewport[1] / (self.viewport[1] + maximum)).max(28.0);
+        let top = 4.0 + self.scroll / maximum * (track - length);
+        Some(bounds(self.viewport[0] - 9.0, top, 6.0, length))
+    }
+
+    fn scrollbar_opacity(&self, now: Instant) -> f32 {
+        if self.scrollbar_drag.is_some() {
+            return 1.0;
+        }
+        self.scrollbar_activity.map_or(0.0, |activity| {
+            let elapsed = now.saturating_duration_since(activity).as_millis() as f32;
+            (1.0 - (elapsed - SCROLLBAR_HOLD_MS as f32) / SCROLLBAR_FADE_MS as f32).clamp(0.0, 1.0)
+        })
+    }
+
+    unsafe fn reveal_scrollbar(&mut self, hwnd: HWND) {
+        self.scrollbar_activity = Some(Instant::now());
+        SetTimer(hwnd, SCROLLBAR_TIMER, SCROLLBAR_HOLD_MS as u32, None);
+    }
+
+    unsafe fn invalidate_scrollbar(&self, hwnd: HWND) {
+        let mut rect = RECT::default();
+        GetClientRect(hwnd, &mut rect);
+        rect.left = rect.right - (12.0 * self.dpi / 96.0).ceil() as i32;
+        InvalidateRect(hwnd, &rect, 0);
     }
 
     unsafe fn text_at(&self, x: f32, y: f32) -> Option<(usize, u32)> {
@@ -1015,7 +1052,7 @@ pub unsafe fn create(hwnd: HWND, id: i32, colors: Colors) -> HWND {
         0,
         CLASS,
         windows_sys::w!("Rendered note"),
-        WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_CLIPSIBLINGS,
+        WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS,
         0,
         0,
         0,
@@ -1107,6 +1144,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
     if message == WM_NCDESTROY {
         KillTimer(hwnd, ANIMATION_TIMER);
+        KillTimer(hwnd, SCROLLBAR_TIMER);
         let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut RefCell<Surface>;
         if !ptr.is_null() {
             drop(Box::from_raw(ptr));
@@ -1142,7 +1180,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         WM_SHOWWINDOW => {
             if w == 0 {
                 KillTimer(hwnd, ANIMATION_TIMER);
-                state.borrow_mut().animations.clear();
+                KillTimer(hwnd, SCROLLBAR_TIMER);
+                let mut surface = state.borrow_mut();
+                surface.scrollbar_activity = None;
+                surface.animations.clear();
             }
             return DefWindowProcW(hwnd, message, w, l);
         }
@@ -1164,20 +1205,51 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 None => return 0,
             }
         }
-        WM_CAPTURECHANGED => state.borrow_mut().dragging = false,
-        WM_LBUTTONUP => {
-            state.borrow_mut().dragging = false;
-            ReleaseCapture();
+        WM_TIMER if w == SCROLLBAR_TIMER => {
+            let surface = state.borrow();
+            KillTimer(hwnd, SCROLLBAR_TIMER);
+            if surface.scrollbar_drag.is_none() && surface.scrollbar_opacity(Instant::now()) > 0.0 {
+                SetTimer(hwnd, SCROLLBAR_TIMER, 16, None);
+            }
+            surface.invalidate_scrollbar(hwnd);
+            return 0;
         }
-        WM_MOUSEMOVE if w & 1 != 0 && state.borrow().dragging => {
+        WM_CAPTURECHANGED => {
+            let mut surface = state.borrow_mut();
+            surface.dragging = false;
+            if surface.scrollbar_drag.take().is_some() {
+                surface.reveal_scrollbar(hwnd);
+                surface.invalidate_scrollbar(hwnd);
+            }
+            return 0;
+        }
+        WM_LBUTTONUP => {
+            ReleaseCapture();
+            return 0;
+        }
+        WM_MOUSEMOVE => {
             let mut surface = state.borrow_mut();
             let scale = 96.0 / surface.dpi;
             let x = l as i16 as f32 * scale;
             let y = (l >> 16) as i16 as f32 * scale;
-            if let Some(end) = surface.text_at(x, y) {
-                if let Some((_, current)) = &mut surface.selection {
-                    *current = end;
+            if let Some(offset) = surface.scrollbar_drag {
+                if let Some(thumb) = surface.scrollbar_thumb() {
+                    let track = surface.viewport[1] - 8.0 - (thumb.bottom - thumb.top);
+                    let fraction = ((y - offset - 4.0) / track).clamp(0.0, 1.0);
+                    surface.scroll = fraction * surface.max_scroll();
                 }
+            } else if w & 1 != 0 && surface.dragging {
+                if let Some(end) = surface.text_at(x, y) {
+                    if let Some((_, current)) = &mut surface.selection {
+                        *current = end;
+                    }
+                }
+            } else {
+                if x >= surface.viewport[0] - 12.0 && surface.scrollbar_thumb().is_some() {
+                    surface.reveal_scrollbar(hwnd);
+                    surface.invalidate_scrollbar(hwnd);
+                }
+                return 0;
             }
         }
         WM_COPY => state.borrow().copy(hwnd),
@@ -1189,7 +1261,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 surface.selection = Some(((0, 0), (surface.blocks.len() - 1, u32::MAX)));
             }
         }
-        WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_VSCROLL | WM_KEYDOWN | WM_LBUTTONDOWN => {
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_KEYDOWN | WM_LBUTTONDOWN => {
             let mut surface = state.borrow_mut();
             let scroll = surface.scroll;
             let page = surface.viewport[1];
@@ -1217,6 +1289,21 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     let dpi = surface.dpi;
                     let y = (l >> 16) as i16 as f32 * 96.0 / dpi;
                     let x = l as i16 as f32 * 96.0 / dpi;
+                    if x >= surface.viewport[0] - 12.0 {
+                        if let Some(thumb) = surface.scrollbar_thumb() {
+                            surface.reveal_scrollbar(hwnd);
+                            if (thumb.top..=thumb.bottom).contains(&y) {
+                                surface.scrollbar_drag = Some(y - thumb.top);
+                                SetCapture(hwnd);
+                            } else {
+                                let direction = if y < thumb.top { -1.0 } else { 1.0 };
+                                surface.scroll = (scroll + direction * page * 0.9)
+                                    .clamp(0.0, surface.max_scroll());
+                            }
+                            InvalidateRect(hwnd, null(), 0);
+                            return 0;
+                        }
+                    }
                     let index = surface.block_at(scroll + y);
                     let arrow = (surface.active_wide == Some(surface.group(index)))
                         .then(|| surface.arrow_hit(index, x, y))
@@ -1234,24 +1321,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     SetFocus(hwnd);
                     scroll
                 }
-                WM_VSCROLL => match (w & 0xffff) as i32 {
-                    SB_LINEUP => scroll - 36.0,
-                    SB_LINEDOWN => scroll + 36.0,
-                    SB_PAGEUP => scroll - page * 0.9,
-                    SB_PAGEDOWN => scroll + page * 0.9,
-                    SB_TOP => 0.0,
-                    SB_BOTTOM => surface.max_scroll(),
-                    SB_THUMBPOSITION | SB_THUMBTRACK => {
-                        let mut info = SCROLLINFO {
-                            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-                            fMask: SIF_TRACKPOS,
-                            ..Default::default()
-                        };
-                        GetScrollInfo(hwnd, SB_VERT, &mut info);
-                        info.nTrackPos as f32
-                    }
-                    _ => scroll,
-                },
                 _ => match w {
                     0x21 => scroll - page * 0.9,
                     0x22 => scroll + page * 0.9,
@@ -1267,6 +1336,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 },
             };
             surface.scroll = next.clamp(0.0, surface.max_scroll());
+            if surface.scroll != scroll {
+                surface.reveal_scrollbar(hwnd);
+            }
         }
         _ => return DefWindowProcW(hwnd, message, w, l),
     }

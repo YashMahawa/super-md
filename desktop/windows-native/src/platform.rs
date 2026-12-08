@@ -1,8 +1,8 @@
 use crate::{
-    agent, clipboard, editor,
+    agent, chrome, clipboard, editor,
     export::{self, Format},
     icons::{Icon, Icons},
-    media, picker, presenter,
+    media, menu, picker, presenter,
     read_surface, reader,
     seed,
     session::{Mode, Session},
@@ -31,16 +31,14 @@ use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Controls::{
     InitCommonControlsEx, DRAWITEMSTRUCT, EM_CHARFROMPOS, EM_EMPTYUNDOBUFFER,
     EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINEINDEX, EM_LINESCROLL, EM_REPLACESEL,
-    EM_SETRECTNP, EM_SETSEL, EM_UNDO, HTREEITEM, ICC_TAB_CLASSES, ICC_TREEVIEW_CLASSES,
-    INITCOMMONCONTROLSEX, NMHDR, NM_DBLCLK, ODS_FOCUS, TCIF_TEXT, TCITEMW, TCM_DELETEALLITEMS,
-    TCM_GETCURSEL, TCM_GETITEMW, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETPADDING, TCN_SELCHANGE,
-    TCS_BUTTONS, TCS_FLATBUTTONS, TCS_OWNERDRAWFIXED, TVE_EXPAND, TVGN_CARET, TVIF_PARAM,
+    EM_SETRECTNP, EM_SETSEL, EM_UNDO, HTREEITEM, ICC_TREEVIEW_CLASSES,
+    INITCOMMONCONTROLSEX, NMHDR, NM_DBLCLK, ODS_FOCUS, TVE_EXPAND, TVGN_CARET, TVIF_PARAM,
     TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVI_LAST, TVI_ROOT, TVM_DELETEITEM,
     TVM_EXPAND, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_INSERTITEMW, TVM_SETBKCOLOR, TVM_SETTEXTCOLOR,
     TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT,
 };
 use windows_sys::Win32::UI::HiDpi::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint,
     RemoveWindowSubclass, SHBrowseForFolderW, SHGetPathFromIDListEx, SetWindowSubclass,
@@ -58,6 +56,7 @@ const RECENT: usize = 106;
 const SETTINGS: usize = 107;
 const SAVE_AS: usize = 108;
 const TAB_STRIP: usize = 109;
+const TAB_CLASS: *const u16 = windows_sys::w!("SuperMD.Tabs");
 const LIGHT: usize = 112;
 const DARK: usize = 113;
 const CLEAR_RECENT: usize = 114;
@@ -84,6 +83,7 @@ const FULLSCREEN: usize = 133;
 const EXPORT_MENU: usize = 134;
 const UNDO: usize = 135;
 const REDO: usize = 136;
+const NEW_TAB: usize = 137;
 
 const TOOLBAR: &[(usize, &str)] = &[
     (WORKSPACE, "Open folder"),
@@ -232,6 +232,8 @@ struct Window {
     source: Cell<HWND>,
     source_loaded: Cell<bool>,
     tabs: Cell<HWND>,
+    tab_names: RefCell<Vec<Vec<u16>>>,
+    chrome: OnceCell<Option<chrome::Canvas>>,
     tree: Cell<HWND>,
     tree_paths: RefCell<Vec<PathBuf>>,
     scan_revision: Arc<AtomicUsize>,
@@ -278,25 +280,18 @@ impl Window {
             }
             self.buttons.borrow_mut().push(button);
         }
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(tabs_proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: TAB_CLASS,
+            ..Default::default()
+        });
         let tabs = CreateWindowExW(
-            0,
-            wide("SysTabControl32").as_ptr(),
-            null(),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_TABSTOP
-                | WS_CLIPSIBLINGS
-                | TCS_OWNERDRAWFIXED
-                | TCS_BUTTONS
-                | TCS_FLATBUTTONS,
-            0,
-            0,
-            0,
-            0,
-            parent,
-            TAB_STRIP as HMENU,
-            instance,
-            null(),
+            0, TAB_CLASS, windows_sys::w!("Note tabs"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS,
+            0, 0, 0, 0, parent, TAB_STRIP as HMENU, instance,
+            (self as *const Self).cast(),
         );
         if tabs.is_null() {
             return false;
@@ -321,14 +316,10 @@ impl Window {
         self.tree.set(tree);
         SendMessageW(tree, WM_SETFONT, self.font as usize, 1);
         self.tabs.set(tabs);
-        SetWindowSubclass(tabs, Some(tabs_proc), 1, (self as *const Window) as usize);
-        SendMessageW(tabs, WM_SETFONT, self.font as usize, 1);
-        let padding = (self.scale(parent, 6) << 16) | self.scale(parent, 18);
-        SendMessageW(tabs, TCM_SETPADDING, 0, padding as isize);
         let reader = read_surface::create(parent, RENDERED as i32, self.reader_colors());
         let source = CreateWindowExW(
             0, wide("RICHEDIT50W").as_ptr(), null(),
-            WS_CHILD | WS_TABSTOP | WS_VSCROLL | (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+            WS_CHILD | WS_TABSTOP | (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
             0, 0, 0, 0, parent, EDIT as HMENU, instance, null(),
         );
         if reader.is_null() || source.is_null() {
@@ -455,61 +446,75 @@ impl Window {
         }
     }
 
-    unsafe fn draw_tab(&self, item: &DRAWITEMSTRUCT) {
-        let mut buffer = [0u16; 512];
-        let request = TCITEMW {
-            mask: TCIF_TEXT,
-            pszText: buffer.as_mut_ptr(),
-            cchTextMax: buffer.len() as i32,
-            ..Default::default()
+    unsafe fn tab_rects(&self, hwnd: HWND) -> (Vec<(usize, RECT)>, RECT) {
+        let mut area = RECT::default();
+        GetClientRect(hwnd, &mut area);
+        let plus_width = self.scale(hwnd, 34);
+        let gap = self.scale(hwnd, 4);
+        let height = self.scale(hwnd, 38);
+        let top = (area.bottom - height) / 2;
+        let limit = (area.right - plus_width).max(0);
+        let names = self.tab_names.borrow();
+        let nominal_width = |name: &[u16]| {
+            self.scale(hwnd, (name.len() as i32 * 8 + 38).clamp(94, 330))
         };
-        SendMessageW(
-            item.hwndItem,
-            TCM_GETITEMW,
-            item.itemID as usize,
-            (&request as *const TCITEMW) as isize,
-        );
-        let selected = item.itemID as usize == self.active.get();
+        let mut first = 0;
+        let active = self.active.get();
+        if let Some(before_active) = names.get(..active) {
+            let mut occupied: i32 = before_active.iter().map(|name| nominal_width(name) + gap).sum();
+            while first < active && occupied + self.scale(hwnd, 94) > limit {
+                occupied -= nominal_width(&names[first]) + gap;
+                first += 1;
+            }
+        }
+        let mut x = 0;
+        let mut tabs = Vec::new();
+        for (index, name) in names.iter().enumerate().skip(first) {
+            let width = nominal_width(name).min(limit - x);
+            if width <= self.scale(hwnd, 42) {
+                break;
+            }
+            tabs.push((index, RECT { left: x, top, right: x + width, bottom: top + height }));
+            x += width + gap;
+        }
+        let plus = RECT {
+            left: x.min(limit), top, right: (x + plus_width).min(area.right), bottom: top + height,
+        };
+        (tabs, plus)
+    }
+
+    unsafe fn draw_tabs(&self, hwnd: HWND, hdc: HDC) {
+        let mut area = RECT::default();
+        GetClientRect(hwnd, &mut area);
+        let (tabs, plus) = self.tab_rects(hwnd);
         let colors = self.colors();
-        let background = CreateSolidBrush(colors.tabs);
-        FillRect(item.hDC, &item.rcItem, background);
-        DeleteObject(background);
-        let mut rect = item.rcItem;
-        if selected {
-            let brush = CreateSolidBrush(colors.surface);
-            let old_brush = SelectObject(item.hDC, brush);
-            let old_pen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
-            let radius = rect.bottom - rect.top;
-            RoundRect(
-                item.hDC,
-                rect.left,
-                rect.top,
-                rect.right,
-                rect.bottom,
-                radius,
-                radius,
-            );
-            SelectObject(item.hDC, old_pen);
-            SelectObject(item.hDC, old_brush);
+        let active = self.active.get();
+        let focused = GetFocus() == hwnd;
+        let painted = self.chrome.get_or_init(|| chrome::Canvas::new().ok()).as_ref()
+            .is_some_and(|canvas| canvas.paint(hdc, area, colors.tabs, |canvas| {
+                if let Some((_, rect)) = tabs.iter().find(|(index, _)| *index == active) {
+                    canvas.pill(*rect, colors.surface, focused.then_some(colors.accent));
+                }
+            }).is_ok());
+        if !painted {
+            let brush = CreateSolidBrush(colors.tabs);
+            FillRect(hdc, &area, brush);
             DeleteObject(brush);
         }
-        let padding = self.scale(item.hwndItem, 10);
-        rect.left += padding;
-        rect.right -= padding;
-        let old_font = SelectObject(item.hDC, self.font);
-        SetBkMode(item.hDC, TRANSPARENT as i32);
-        SetTextColor(item.hDC, colors.text);
-        DrawTextW(
-            item.hDC,
-            buffer.as_ptr(),
-            -1,
-            &mut rect,
-            DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE,
-        );
-        if item.itemState & ODS_FOCUS != 0 {
-            DrawFocusRect(item.hDC, &item.rcItem);
+        let old = SelectObject(hdc, self.font);
+        SetBkMode(hdc, TRANSPARENT as i32);
+        SetTextColor(hdc, colors.text);
+        let padding = self.scale(hwnd, 12);
+        let close_width = self.scale(hwnd, 32);
+        let names = self.tab_names.borrow();
+        for (index, rect) in tabs {
+            let close = RECT { left: rect.right - close_width, ..rect };
+            let name = RECT { left: rect.left + padding, right: close.left, ..rect };
+            draw_tab_label(hdc, &names[index], name, DT_LEFT | DT_END_ELLIPSIS);
+            draw_tab_label(hdc, &[0x00d7, 0], close, DT_CENTER);
         }
-        SelectObject(item.hDC, old_font);
+        draw_tab_label(hdc, &[0x002b, 0], plus, DT_CENTER);
+        SelectObject(hdc, old);
     }
 
     unsafe fn draw_button(&self, item: &DRAWITEMSTRUCT) {
@@ -535,9 +540,6 @@ impl Window {
             (READ, Mode::Read) | (LIVE, Mode::Live) | (SOURCE, Mode::Source) | (SPLIT, Mode::Split)
         );
         let colors = self.colors();
-        let background = CreateSolidBrush(colors.canvas);
-        FillRect(item.hDC, &item.rcItem, background);
-        DeleteObject(background);
         let prominent = active || id == EXPORT_MENU;
         let color = if prominent {
             colors.accent
@@ -548,20 +550,24 @@ impl Window {
         } else {
             colors.canvas
         };
-        let brush = CreateSolidBrush(color);
-        let old_brush = SelectObject(item.hDC, brush);
-        let old_pen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
-        let old_font = SelectObject(item.hDC, self.font);
         let mut rect = item.rcItem;
-        RoundRect(
-            item.hDC,
-            rect.left,
-            rect.top,
-            rect.right,
-            rect.bottom,
-            32,
-            32,
-        );
+        let focused = item.itemState & ODS_FOCUS != 0;
+        let painted = self.chrome.get_or_init(|| chrome::Canvas::new().ok()).as_ref()
+            .is_some_and(|canvas| canvas.paint(item.hDC, rect, colors.canvas, |canvas| {
+                let mut shape = rect;
+                let inset = self.scale(item.hwndItem, 2);
+                shape.left += inset;
+                shape.top += inset;
+                shape.right -= inset;
+                shape.bottom -= inset;
+                canvas.pill(shape, color, focused.then_some(colors.accent));
+            }).is_ok());
+        if !painted {
+            let brush = CreateSolidBrush(color);
+            FillRect(item.hDC, &rect, brush);
+            DeleteObject(brush);
+        }
+        let old_font = SelectObject(item.hDC, self.font);
         SetBkMode(item.hDC, TRANSPARENT as i32);
         let ink = if prominent { colors.on_accent } else { colors.text };
         SetTextColor(item.hDC, ink);
@@ -607,18 +613,7 @@ impl Window {
                 alignment | DT_VCENTER | DT_SINGLELINE,
             );
         }
-        if item.itemState & ODS_FOCUS != 0 {
-            rect = item.rcItem;
-            rect.left += 12;
-            rect.right -= 12;
-            rect.top += 6;
-            rect.bottom -= 6;
-            DrawFocusRect(item.hDC, &rect);
-        }
         SelectObject(item.hDC, old_font);
-        SelectObject(item.hDC, old_pen);
-        SelectObject(item.hDC, old_brush);
-        DeleteObject(brush);
     }
 
     fn colors(&self) -> Palette {
@@ -836,29 +831,12 @@ impl Window {
     }
 
     unsafe fn refresh_tabs(&self, parent: HWND) {
-        let tabs = self.tabs.get();
         let inactive = self.inactive.borrow();
         let current = self.document.borrow();
-        let mut ordered: Vec<_> = inactive.iter().collect();
-        ordered.insert(self.active.get(), &current);
-        SendMessageW(tabs, TCM_DELETEALLITEMS, 0, 0);
-        for (index, doc) in ordered.into_iter().enumerate() {
-            let mut name = wide(&label(doc));
-            let item = TCITEMW {
-                mask: TCIF_TEXT,
-                pszText: name.as_mut_ptr(),
-                ..Default::default()
-            };
-            SendMessageW(
-                tabs,
-                TCM_INSERTITEMW,
-                index,
-                (&item as *const TCITEMW) as isize,
-            );
-        }
-        SendMessageW(tabs, TCM_SETCURSEL, self.active.get(), 0);
-        drop(current);
-        drop(inactive);
+        let mut names: Vec<_> = inactive.iter().map(|doc| wide(&label(doc))).collect();
+        names.insert(self.active.get(), wide(&label(&current)));
+        self.tab_names.replace(names);
+        InvalidateRect(self.tabs.get(), null(), 0);
         self.title(parent);
     }
 
@@ -932,6 +910,44 @@ impl Window {
         self.active.set(requested);
         drop(inactive);
         self.activate(parent);
+    }
+
+    unsafe fn new_tab(&self, parent: HWND) {
+        if self.document.borrow().path().is_none() && !self.document.borrow().dirty {
+            self.show_mode(parent, Mode::Live);
+            return;
+        }
+        self.stash();
+        let mut inactive = self.inactive.borrow_mut();
+        inactive.insert(self.active.get(), self.document.replace(Document {
+            mode: Mode::Live,
+            ..Default::default()
+        }));
+        self.active.set(inactive.len());
+        drop(inactive);
+        self.activate(parent);
+    }
+
+    unsafe fn close_tab_at(&self, parent: HWND, requested: usize) {
+        let active = self.active.get();
+        if active == requested {
+            self.close_tab(parent);
+            return;
+        }
+        let index = requested - usize::from(requested > active);
+        let dirty = self.inactive.borrow().get(index).is_some_and(|doc| doc.dirty);
+        if dirty && message(
+            parent,
+            "Close this tab and discard its unsaved edits?",
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+        ) != IDYES {
+            return;
+        }
+        self.inactive.borrow_mut().remove(index);
+        if requested < active {
+            self.active.set(active - 1);
+        }
+        self.refresh_tabs(parent);
     }
 
     unsafe fn close_tab(&self, parent: HWND) {
@@ -1253,80 +1269,50 @@ impl Window {
     }
 
     unsafe fn popup(&self, parent: HWND, anchor: usize) -> usize {
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return 0;
-        }
-        if anchor == RECENT {
+        use menu::Item;
+        let items = if anchor == RECENT {
             let session = self.session.borrow();
-            for (index, path) in session.recent.iter().enumerate() {
-                let name = path.to_string_lossy().replace('&', "&&");
-                AppendMenuW(menu, MF_STRING, RECENT_FIRST + index, wide(&name).as_ptr());
+            let mut items: Vec<_> = session.recent.iter().enumerate().map(|(index, path)| {
+                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                Item::new(RECENT_FIRST + index, name)
+            }).collect();
+            if items.is_empty() {
+                items.push(Item::new(0, "No recent notes"));
+            } else {
+                items.push(Item::new(CLEAR_RECENT, "Clear recent notes"));
             }
-            AppendMenuW(
-                menu,
-                MF_STRING
-                    | if session.recent.is_empty() {
-                        MF_GRAYED
-                    } else {
-                        0
-                    },
-                CLEAR_RECENT,
-                wide("Clear recent notes").as_ptr(),
-            );
+            items
         } else if anchor == EXPORT_MENU {
-            for (id, title) in [
+            [
                 (PDF, "Export PDF…"),
                 (THEMED_PDF, "Export light Material PDF…"),
                 (OBSIDIAN, "Export Obsidian ZIP…"),
-            ] {
-                AppendMenuW(menu, MF_STRING, id, wide(title).as_ptr());
-            }
+            ].into_iter().map(|(id, title)| Item::new(id, title)).collect::<Vec<_>>()
         } else {
             let dark = self.session.borrow().dark;
-            AppendMenuW(
-                menu,
-                if dark { MF_STRING } else { MF_CHECKED },
-                LIGHT,
-                wide("Light").as_ptr(),
-            );
-            AppendMenuW(
-                menu,
-                if dark { MF_CHECKED } else { MF_STRING },
-                DARK,
-                wide("Dark").as_ptr(),
-            );
-            AppendMenuW(menu, MF_STRING, SEED, wide("Custom seed colour…").as_ptr());
-            AppendMenuW(
-                menu,
-                MF_STRING,
-                RESET_SEED,
-                wide("Reset seed colour").as_ptr(),
-            );
-            AppendMenuW(menu, MF_SEPARATOR, 0, null());
-            AppendMenuW(menu, MF_STRING, SAVE_AS, wide("Save as…").as_ptr());
-            for (id, title) in [
+            let mut items = [
+                (LIGHT, "Light"),
+                (DARK, "Dark"),
+                (SEED, "Custom seed colour…"),
+                (RESET_SEED, "Reset seed colour"),
+                (SAVE_AS, "Save as…"),
                 (WORDS, "Word count"),
                 (PRESENT_STEPS, "Present steps…"),
                 (AGENTS, "AI agents…"),
                 (REPAIR, "Repair LaTeX…"),
-            ] {
-                AppendMenuW(menu, MF_STRING, id, wide(title).as_ptr());
-            }
-        }
+            ].into_iter().map(|(id, title)| Item::new(id, title)).collect::<Vec<_>>();
+            items[usize::from(dark)].checked = true;
+            items
+        };
         let mut rect = RECT::default();
         GetWindowRect(GetDlgItem(parent, anchor as i32), &mut rect);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_NONOTIFY,
-            rect.left,
-            rect.bottom,
-            0,
-            parent,
-            null(),
-        );
-        DestroyMenu(menu);
-        command as usize
+        let colors = self.colors();
+        menu::show(parent, rect, &items, menu::Style {
+            background: colors.surface,
+            selected: colors.tabs,
+            ink: colors.text,
+            font: self.font,
+        })
     }
 
     unsafe fn source_text(&self) -> String {
@@ -2206,26 +2192,62 @@ unsafe fn file_dialog(parent: HWND, save: bool, filter: &str, suffix: &str) -> O
     Some(PathBuf::from(OsString::from_wide(&file[..end])))
 }
 
+unsafe fn draw_tab_label(hdc: HDC, name: &[u16], mut rect: RECT, flags: u32) {
+    DrawTextW(hdc, name.as_ptr(), -1, &mut rect, flags | DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE);
+}
+
 unsafe extern "system" fn tabs_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
-    id: usize,
-    state: usize,
 ) -> LRESULT {
-    if msg == WM_NCDESTROY {
-        RemoveWindowSubclass(hwnd, Some(tabs_proc), id);
-    } else if msg == WM_ERASEBKGND {
-        let window = &*(state as *const Window);
-        let mut rect = RECT::default();
-        GetClientRect(hwnd, &mut rect);
-        let brush = CreateSolidBrush(window.colors().tabs);
-        FillRect(wparam as HDC, &rect, brush);
-        DeleteObject(brush);
-        return 1;
+    if msg == WM_NCCREATE {
+        let create = &*(lparam as *const CREATESTRUCTW);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
     }
-    DefSubclassProc(hwnd, msg, wparam, lparam)
+    let Some(window) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window).as_ref() else {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    };
+    let parent = GetParent(hwnd);
+    match msg {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut paint);
+            window.draw_tabs(hwnd, dc);
+            EndPaint(hwnd, &paint);
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => { InvalidateRect(hwnd, null(), 0); }
+        WM_GETDLGCODE => return DLGC_WANTARROWS as isize,
+        WM_KEYDOWN if matches!(wparam, 0x25 | 0x27 | 0x24 | 0x23) => {
+            let active = window.active.get();
+            let last = window.inactive.borrow().len();
+            let index = match wparam {
+                0x25 => active.saturating_sub(1),
+                0x27 => (active + 1).min(last),
+                0x24 => 0,
+                _ => last,
+            };
+            window.select(parent, index);
+            SetFocus(hwnd);
+        }
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+            let point = POINT { x: lparam as i16 as i32, y: (lparam >> 16) as i16 as i32 };
+            let (tabs, plus) = window.tab_rects(hwnd);
+            if let Some((index, rect)) = tabs.iter().find(|(_, rect)| PtInRect(rect, point) != 0) {
+                if msg == WM_MBUTTONDOWN || point.x >= rect.right - window.scale(hwnd, 32) {
+                    window.close_tab_at(parent, *index);
+                } else {
+                    window.select(parent, *index);
+                }
+            } else if msg == WM_LBUTTONDOWN && PtInRect(&plus, point) != 0 {
+                window.new_tab(parent);
+            }
+        }
+        _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+    0
 }
 
 unsafe extern "system" fn edit_proc(
@@ -2328,20 +2350,9 @@ unsafe extern "system" fn window_proc(
             if header.idFrom == TREE && header.code == NM_DBLCLK {
                 window.open_tree_note(hwnd);
             }
-            if header.idFrom == TAB_STRIP && header.code == TCN_SELCHANGE {
-                let tab = SendMessageW(window.tabs.get(), TCM_GETCURSEL, 0, 0);
-                if tab >= 0 {
-                    window.select(hwnd, tab as usize);
-                }
-            }
         }
         WM_DRAWITEM if lparam != 0 => {
-            let item = &*(lparam as *const DRAWITEMSTRUCT);
-            if item.CtlID as usize == TAB_STRIP {
-                window.draw_tab(item);
-            } else {
-                window.draw_button(item);
-            }
+            window.draw_button(&*(lparam as *const DRAWITEMSTRUCT));
             return 1;
         }
         WM_COMMAND => match (wparam & 0xffff, wparam >> 16) {
@@ -2438,6 +2449,7 @@ unsafe extern "system" fn window_proc(
             (SPLIT, 0) => window.show_mode(hwnd, Mode::Split),
             (SAVE, 0) => window.save(hwnd, false),
             (CLOSE_TAB, 0) => window.close_tab(hwnd),
+            (NEW_TAB, 0) => window.new_tab(hwnd),
             (NEXT_TAB, 0) => {
                 let count = window.inactive.borrow().len() + 1;
                 window.select(hwnd, (window.active.get() + 1) % count);
@@ -2532,6 +2544,8 @@ pub fn run() {
         source: Cell::new(null_mut()),
         source_loaded: Cell::new(false),
         tabs: Cell::new(null_mut()),
+        tab_names: RefCell::new(Vec::new()),
+        chrome: OnceCell::new(),
         tree: Cell::new(null_mut()),
         tree_paths: RefCell::new(Vec::new()),
         scan_revision: Arc::new(AtomicUsize::new(0)),
@@ -2558,7 +2572,7 @@ pub fn run() {
     unsafe {
         let controls = INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_TAB_CLASSES | ICC_TREEVIEW_CLASSES,
+            dwICC: ICC_TREEVIEW_CLASSES,
         };
         InitCommonControlsEx(&controls);
         if LoadLibraryExW(
@@ -2635,6 +2649,7 @@ pub fn run() {
                 let command = match event.wParam {
                     9 => NEXT_TAB,
                     79 => OPEN,
+                    78 => NEW_TAB,
                     80 => COMMANDS,
                     83 => SAVE,
                     87 => CLOSE_TAB,
