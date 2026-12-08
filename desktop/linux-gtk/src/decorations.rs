@@ -709,13 +709,23 @@ pub(super) struct CodeHeader {
 
 fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Box, Option<std::path::PathBuf>)>) -> gtk::Widget {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    // The disclosure caret sits in a small tonal circle, as M3 list items do.
     let chevron = gtk::Image::from_icon_name("smd-caret-down-symbolic");
     chevron.add_css_class("code-chevron");
-    row.append(&chevron);
+    let well = gtk::Box::builder()
+        .css_classes(["code-chevron-well"])
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Center)
+        .build();
+    chevron.set_hexpand(true);
+    chevron.set_halign(gtk::Align::Center);
+    chevron.set_valign(gtk::Align::Center);
+    well.append(&chevron);
+    row.append(&well);
     let name = if language.is_empty() { tr("code").to_owned() } else { language.to_lowercase() };
-    row.append(&gtk::Label::builder().label(name).css_classes(["code-language"]).build());
+    row.append(&gtk::Label::builder().label(name).valign(gtk::Align::Center).css_classes(["code-language"]).build());
     let count = if lines == 1 { tr("1 line").to_owned() } else { trf!("{count} lines", count = lines) };
-    row.append(&gtk::Label::builder().label(count.as_str()).css_classes(["code-lines"]).build());
+    row.append(&gtk::Label::builder().label(count.as_str()).valign(gtk::Align::Center).css_classes(["code-lines"]).build());
     let summary = gtk::Button::builder()
         .child(&row)
         .hexpand(true)
@@ -727,26 +737,35 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
         language = if language.is_empty() { tr("Untitled") } else { language },
         lines = count
     ))]);
+    // Copy: an icon button that turns into a check for a moment.
+    let icon = gtk::Image::from_icon_name("smd-copy-symbolic");
     let copy = gtk::Button::builder()
-        .label(tr("Copy code"))
+        .child(&icon)
         .valign(gtk::Align::Center)
-        .css_classes(["code-copy"])
+        .css_classes(["code-copy-icon"])
         .build();
     copy.set_cursor_from_name(Some("pointer"));
+    copy.update_property(&[gtk::accessible::Property::Label(tr("Copy code"))]);
+    crate::glass::tip(&copy, tr("Copy code"));
     let copied = source.to_owned();
     let reset: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     copy.connect_clicked(move |button| {
         button.clipboard().set_text(&copied);
-        button.set_label(tr("Copied"));
+        icon.set_icon_name(Some("smd-check-symbolic"));
+        button.add_css_class("copied");
+        crate::glass::tip(button, tr("Copied"));
         if let Some(previous) = reset.borrow_mut().take() {
             previous.remove();
         }
         let weak = button.downgrade();
+        let image = icon.downgrade();
         let slot = reset.clone();
         *reset.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(1600), move || {
             slot.borrow_mut().take();
-            if let Some(button) = weak.upgrade() {
-                button.set_label(tr("Copy code"));
+            if let (Some(button), Some(image)) = (weak.upgrade(), image.upgrade()) {
+                image.set_icon_name(Some("smd-copy-symbolic"));
+                button.remove_css_class("copied");
+                crate::glass::tip(&button, tr("Copy code"));
             }
         }));
     });
@@ -756,10 +775,10 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
         .css_classes(["code-header"])
         .build();
     header.append(&summary);
-    header.append(&copy);
     if let Some((area, folder)) = cell {
         header.append(&run_button(source, area, folder));
     }
+    header.append(&copy);
     header.upcast()
 }
 
@@ -1148,7 +1167,7 @@ impl ReaderView {
                 Some((area, folder.clone()))
             });
             let widget = code_header(&header.language, lines, &header.source, cell);
-            let chevron = widget.first_child().and_then(|summary| summary.first_child()).and_then(|row| row.first_child());
+            let chevron = widget.first_child().and_then(|summary| summary.first_child()).and_then(|row| row.first_child()).and_then(|well| well.first_child());
             // The header; the code itself is the page's text below it,
             // wrapped to the column (see the `code_block` tag).
             let block = gtk::Box::new(gtk::Orientation::Vertical, 0);

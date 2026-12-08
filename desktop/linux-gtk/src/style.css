@@ -469,38 +469,90 @@ expressive-slider { min-height: 44px; }
 }
 .document-property-badge--subtle { background: @smd_surface_high; color: @smd_secondary; font-weight: 500; }
 
-/* Code disclosure summary and copy button: src/styles.css `.code-disclosure`. */
-.code-header { min-height: 44px; }
+/* Code disclosure summary and copy button: src/styles.css `.code-disclosure`.
+ * Sized in em, so the header follows the reading size like the code does:
+ * a caret in a tonal circle, the language as a tonal chip, the line count,
+ * and a round copy icon button (M3 Expressive: the shape tightens on press). */
+.code-header { min-height: 2.5em; padding: 0.2em 0.3em; }
 .code-header button.code-summary {
-  min-height: 32px;
-  padding: 6px 8px;
-  border-radius: 12px;
+  min-height: 2em;
+  padding: 0.15em 0.6em 0.15em 0.15em;
+  border-radius: 999px;
   background: none;
   box-shadow: none;
-  color: @smd_accent;
-  font-size: 15px;
-  font-weight: 650;
+  color: @smd_text;
+  font-size: 0.8em;
+  font-weight: 600;
 }
-.code-header button.code-summary:hover { background: alpha(@smd_accent, 0.06); }
-.code-header button.code-summary image { -gtk-icon-size: 14px; }
-.code-header .code-language { letter-spacing: 0.02em; }
+.code-header button.code-summary:hover { background: alpha(@smd_accent, 0.07); }
+.code-header .code-chevron-well {
+  min-width: 1.9em;
+  min-height: 1.9em;
+  border-radius: 999px;
+  background: alpha(@smd_accent, 0.14);
+  color: @smd_accent;
+}
+.code-header button.code-summary:hover .code-chevron-well { background: alpha(@smd_accent, 0.22); }
+.code-header button.code-summary image.code-chevron { -gtk-icon-size: 1.4em; color: @smd_accent; }
+.code-header .code-language {
+  padding: 0.12em 0.7em;
+  border-radius: 999px;
+  background: alpha(@smd_accent, 0.12);
+  color: @smd_accent;
+  font-family: "JetBrains Mono", "JetBrainsMono Nerd Font Mono", "Noto Sans Mono", monospace;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
 .code-header .code-lines { color: @smd_secondary; font-weight: 500; }
+.code-header button.code-copy-icon {
+  min-width: 2.1em;
+  min-height: 2.1em;
+  padding: 0;
+  border-radius: 999px;
+  background: alpha(@smd_accent, 0.12);
+  color: @smd_text;
+  box-shadow: none;
+  font-size: 0.8em;
+  transition: border-radius 180ms cubic-bezier(0.2, 0, 0, 1), background-color 180ms ease, color 180ms ease;
+}
+.code-header button.code-copy-icon image { -gtk-icon-size: 1.3em; }
+.code-header button.code-copy-icon:hover { background: alpha(@smd_accent, 0.22); }
+.code-header button.code-copy-icon:active { border-radius: 0.6em; }
+.code-header button.code-copy-icon.copied { background: @smd_accent; color: @smd_on_accent; }
 .code-header button.code-copy {
-  min-height: 20px;
-  padding: 6px 12px;
-  border-radius: 16px;
+  min-height: 2.1em;
+  padding: 0 0.9em;
+  border-radius: 999px;
   background: alpha(@smd_accent, 0.14);
   color: @smd_text;
-  font-size: 15px;
+  font-size: 0.8em;
   font-weight: 600;
   box-shadow: none;
   transition: border-radius 180ms cubic-bezier(0.2, 0, 0, 1), background-color 180ms ease;
 }
 .code-header button.code-copy:hover { background: alpha(@smd_accent, 0.24); }
-.code-header button.code-copy:active { border-radius: 10px; }
+.code-header button.code-copy:active { border-radius: 0.6em; }
 .code-header button.code-run { background: @smd_accent; color: @smd_on_accent; }
 .code-header button.code-run:hover { background: mix(@smd_accent, @smd_text, .1); }
 .code-header button.code-run.running { background: alpha(@smd_accent, 0.24); color: @smd_text; }
+/* Hover copy button over pictures and tables: a round tonal icon button
+ * on a frosted surface, so it reads over any picture. */
+.supermd-window button.media-copy, .supermd-window .media-copy > button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  background: alpha(@smd_surface_high, 0.94);
+  color: @smd_text;
+  box-shadow: 0 1px 3px alpha(black, 0.18), inset 0 0 0 1px alpha(@smd_line, 0.8);
+  transition: border-radius 180ms cubic-bezier(0.2, 0, 0, 1), background-color 160ms ease;
+}
+.supermd-window button.media-copy:hover, .supermd-window .media-copy > button:hover { background: mix(@smd_surface_high, @smd_accent, 0.2); }
+.supermd-window button.media-copy:active, .supermd-window .media-copy > button:active, .supermd-window .media-copy > button:checked { border-radius: 12px; }
+.supermd-window button.media-copy image, .supermd-window .media-copy > button image { -gtk-icon-size: 18px; }
+.native-table-frame > .media-copy { margin: 6px 6px 0 0; }
+.live-table .native-table-frame > .media-copy { margin-right: 52px; }
+
 /* `.cell-output`: the Python cell's printed text and figures. */
 .cell-output {
   margin: 4px 0 10px;

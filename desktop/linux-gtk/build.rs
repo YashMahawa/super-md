@@ -12,6 +12,7 @@ fn main() {
     // GTK's traditional symbolic SVG renderer can discard stroke attributes.
     // Make alpha masks of outlined icons so their geometry survives tinting.
     for icon in [
+        "ContentCopy",
         "FolderSearch",
         "Lock",
         "LockOpen",
