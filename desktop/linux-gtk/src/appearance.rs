@@ -36,6 +36,12 @@ fn black_role(role: &str) -> Option<&'static str> {
         "text" => "#e5e5e5",
         "muted" => "#bdbdbd",
         "outline" => "#454545",
+        "secondary-container" => "#2a2a2a",
+        "on-secondary-container" => "#eeeeee",
+        "tertiary" => "#c8c8c8",
+        "on-tertiary" => "#151515",
+        "tertiary-container" => "#333333",
+        "on-tertiary-container" => "#eeeeee",
         _ => return None,
     })
 }
@@ -143,6 +149,14 @@ const ROLES: &[(&str, &str, &str, &str)] = &[
     ("smd_on_accent", "on-primary", "#38220f", "#ffffff"),
     ("smd_primary_container", "primary-container", "#6e4b23", "#ffddbd"),
     ("smd_on_primary_container", "on-primary-container", "#ffddbd", "#2b1700"),
+    // Android's other Material roles: selection and navigation wear the
+    // secondary container; highlights the tertiary (the hue 60° on).
+    ("smd_secondary_container", "secondary-container", "#3d3329", "#f1dfcc"),
+    ("smd_on_secondary_container", "on-secondary-container", "#f1dfcc", "#251a10"),
+    ("smd_tertiary", "tertiary", "#c6cb9a", "#5c6331"),
+    ("smd_on_tertiary", "on-tertiary", "#2e3305", "#ffffff"),
+    ("smd_tertiary_container", "tertiary-container", "#454b20", "#e1e7b4"),
+    ("smd_on_tertiary_container", "on-tertiary-container", "#e1e7b4", "#1a1e00"),
 ];
 
 pub(super) struct Skin {
@@ -1003,6 +1017,12 @@ fn system_color(scheme: &str, role: &str) -> Option<&'static str> {
         "on-primary" => "onPrimary",
         "primary-container" => "primaryContainer",
         "on-primary-container" => "onPrimaryContainer",
+        "secondary-container" => "secondaryContainer",
+        "on-secondary-container" => "onSecondaryContainer",
+        "tertiary" => "tertiary",
+        "on-tertiary" => "onTertiary",
+        "tertiary-container" => "tertiaryContainer",
+        "on-tertiary-container" => "onTertiaryContainer",
         _ => return None,
     };
     PALETTE.with(|cell| {

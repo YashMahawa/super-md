@@ -1411,3 +1411,25 @@ popover scrolledwindow > scrollbar:hover slider { background-color: alpha(@smd_a
   100% { transform: rotate(0deg) scale(1); }
 }
 .accent-caption { margin-top: 2px; }
+
+/* Material 3 roles as Android maps them: the chosen navigation item, row,
+ * tab and tonal button wear the secondary container (a calmer partner of
+ * the accent); counters and badges wear the tertiary, the hue 60° on, so
+ * the window reads as one scheme of related colours, not one hue. */
+.supermd-window button.settings-nav:checked { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.workspace-list row:selected, .outline-list row:selected { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.workspace-list row:selected image { color: @smd_on_secondary_container; }
+button.choice-row:checked { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+button.choice-row:checked:hover { background: mix(@smd_secondary_container, @smd_on_secondary_container, .08); }
+popover.smd-menu button.menu-row.chosen, list.caret-menu > row:selected { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.supermd-window .note-tab.selected { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.supermd-window .note-tab.selected button { color: @smd_on_secondary_container; }
+.supermd-window button.settings-tonal, .settings-card button.settings-tonal { background: @smd_secondary_container; color: @smd_on_secondary_container; box-shadow: none; }
+.supermd-window button.settings-tonal:hover, .settings-card button.settings-tonal:hover { background: mix(@smd_secondary_container, @smd_on_secondary_container, .08); }
+.step-cards-progress, .switcher-badge, .export-value { background: @smd_tertiary_container; color: @smd_on_tertiary_container; }
+.document-property-badge { background: @smd_tertiary_container; color: @smd_on_tertiary_container; }
+.supermd-window .scroll-pill .scroll-pill-percent { color: @smd_tertiary; }
+.supermd-window button.pill:not(.suggested-action):not(.destructive-action) { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.supermd-window button.pill:not(.suggested-action):not(.destructive-action):hover { background: mix(@smd_secondary_container, @smd_on_secondary_container, .08); }
+.workspace-item image { color: @smd_tertiary; }
+.content-zoom-percent { background: @smd_secondary_container; color: @smd_on_secondary_container; }

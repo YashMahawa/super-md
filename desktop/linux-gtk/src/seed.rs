@@ -305,6 +305,9 @@ pub(super) struct Scheme {
     pub(super) secondary_container: Rgb,
     pub(super) on_secondary_container: Rgb,
     pub(super) tertiary: Rgb,
+    pub(super) on_tertiary: Rgb,
+    pub(super) tertiary_container: Rgb,
+    pub(super) on_tertiary_container: Rgb,
     pub(super) surface: Rgb,
     pub(super) on_surface: Rgb,
     pub(super) on_surface_variant: Rgb,
@@ -312,6 +315,19 @@ pub(super) struct Scheme {
     pub(super) outline_variant: Rgb,
     pub(super) surface_low: Rgb,
     pub(super) surface_high: Rgb,
+}
+
+/// Material's Vibrant secondary hue rotation (`SchemeVibrant`): degrees to
+/// turn for a seed hue in each band.
+fn secondary_turn(hue: f64) -> f64 {
+    const HUES: [f64; 9] = [0.0, 41.0, 61.0, 101.0, 131.0, 181.0, 251.0, 301.0, 360.0];
+    const TURNS: [f64; 9] = [18.0, 15.0, 10.0, 12.0, 15.0, 18.0, 15.0, 12.0, 12.0];
+    let hue = sanitize(hue);
+    HUES.windows(2).position(|band| hue >= band[0] && hue < band[1]).map_or(TURNS[8], |index| TURNS[index])
+}
+
+fn sanitize(hue: f64) -> f64 {
+    hue.rem_euclid(360.0)
 }
 
 /// Light and dark schemes from a seed, as Material's TonalSpot (2021 spec)
@@ -323,8 +339,10 @@ pub(super) fn tonal_spot(seed: Hct, dark: bool) -> Scheme {
     let k = c / 36.0;
     let palette = |letter: u8| match letter {
         b'P' => (h, c),
-        b'S' => (h, (16.0 * k).min(32.0)),
-        b'T' => (h + 60.0, (24.0 * k).min(40.0)),
+        // Secondary turns a little off the seed, as Material's Vibrant
+        // scheme does, so it reads as a partner colour, not a paler copy.
+        b'S' => (sanitize(h + secondary_turn(h)), (20.0 * k).min(32.0)),
+        b'T' => (sanitize(h + 60.0), (28.0 * k).min(40.0)),
         b'N' => (h, (c / 6.0).min(6.0)),
         b'V' => (h, (c * 2.0 / 9.0).min(8.0)),
         _ => (25.0, 84.0),
@@ -362,6 +380,9 @@ pub(super) fn tonal_spot(seed: Hct, dark: bool) -> Scheme {
         secondary_container: role(7),
         on_secondary_container: role(8),
         tertiary: role(9),
+        on_tertiary: role(10),
+        tertiary_container: role(11),
+        on_tertiary_container: role(12),
         surface: role(15),
         on_surface: role(16),
         on_surface_variant: role(18),
@@ -491,6 +512,12 @@ pub(super) fn role(seed: Rgb, dark: bool, role: &str) -> Option<String> {
         "on-primary" => s.on_primary,
         "primary-container" => s.primary_container,
         "on-primary-container" => s.on_primary_container,
+        "secondary-container" => s.secondary_container,
+        "on-secondary-container" => s.on_secondary_container,
+        "tertiary" => s.tertiary,
+        "on-tertiary" => s.on_tertiary,
+        "tertiary-container" => s.tertiary_container,
+        "on-tertiary-container" => s.on_tertiary_container,
         _ => return None,
     }))
 }
@@ -545,15 +572,15 @@ mod tests {
 
     #[test]
     fn tonal_spot_palettes_follow_android_rules() {
-        // A seed with chroma 36 gives TonalSpot 2021 exactly: secondary 16, tertiary 24 at +60°.
+        // A seed with chroma 36: TonalSpot surfaces, a Vibrant-turned secondary (20 at +18°) and tertiary 28 at +60°.
         let seed = Hct { hue: 250.0, chroma: 36.0, tone: 40.0 };
         let light = tonal_spot(seed, false);
         assert_eq!(light.surface, solve(250.0, 6.0, 98.0));
         assert_eq!(light.surface_low, solve(250.0, 7.5, 96.0));
         assert_eq!(light.surface_high, solve(250.0, 9.0, 92.0));
         assert_eq!(light.primary_container, solve(250.0, 36.0, 90.0));
-        assert_eq!(light.secondary_container, solve(250.0, 16.0, 90.0));
-        assert_eq!(light.tertiary, solve(310.0, 24.0, 40.0));
+        assert_eq!(light.secondary_container, solve(268.0, 20.0, 90.0));
+        assert_eq!(light.tertiary, solve(310.0, 28.0, 40.0));
         assert_eq!(light.outline_variant, solve(250.0, 8.0, 80.0));
         let dark = tonal_spot(seed, true);
         assert_eq!(dark.surface, solve(250.0, 6.0, 6.0));
@@ -561,17 +588,17 @@ mod tests {
         assert_eq!(dark.on_surface_variant, solve(250.0, 8.0, 80.0));
         // High chroma: secondary at most 32, tertiary 40, neutral 6, variant 8, light containers 36.
         let vivid = tonal_spot(Hct { hue: 30.0, chroma: 100.0, tone: 50.0 }, false);
-        assert_eq!(vivid.secondary_container, solve(30.0, 32.0, 90.0));
+        assert_eq!(vivid.secondary_container, solve(48.0, 32.0, 90.0));
         assert_eq!(vivid.tertiary, solve(90.0, 40.0, 40.0));
         assert_eq!(vivid.surface, solve(30.0, 6.0, 98.0));
         assert_eq!(vivid.outline_variant, solve(30.0, 8.0, 80.0));
         assert_eq!(vivid.primary_container, solve(30.0, 36.0, 90.0));
-        // Low chroma scales: C/6 neutral, 2C/9 neutral variant, 16C/36 secondary.
+        // Low chroma scales: C/6 neutral, 2C/9 neutral variant, 20C/36 secondary.
         let soft = tonal_spot(Hct { hue: 120.0, chroma: 18.0, tone: 40.0 }, false);
         assert_eq!(soft.surface, solve(120.0, 3.0, 98.0));
         assert_eq!(soft.outline_variant, solve(120.0, 4.0, 80.0));
-        assert_eq!(soft.secondary_container, solve(120.0, 8.0, 90.0));
-        assert_eq!(soft.tertiary, solve(180.0, 12.0, 40.0));
+        assert_eq!(soft.secondary_container, solve(132.0, 10.0, 90.0));
+        assert_eq!(soft.tertiary, solve(180.0, 14.0, 40.0));
     }
 
     #[test]
