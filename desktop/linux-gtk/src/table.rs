@@ -206,9 +206,12 @@ impl Model {
                 }
             });
         }
-        Table { widget: slide, frame, layout, cells: found_cells }
+        Table { widget: slide, frame, gutter: std::cell::Cell::new(true), layout, cells: found_cells }
     }
 }
+
+/// Room beside a narrow table for its copy button.
+const GUTTER: i32 = 48;
 
 /// The table in an overlay with a copy button at its top-right corner,
 /// shown while the pointer is over the table: Copy as Markdown or as image.
@@ -396,6 +399,9 @@ pub(super) struct Table {
     pub widget: gtk::ScrolledWindow,
     /// What is mounted in the note: the table with its hover copy button.
     pub frame: gtk::Overlay,
+    /// Whether a narrow table's copy button sits beside it (not in Live,
+    /// whose table has its own edit button there).
+    pub gutter: std::cell::Cell<bool>,
     layout: Rc<Layout>,
     /// Each cell and its text length in characters, in `search_text` order.
     cells: Vec<(gtk::Box, usize)>,
@@ -430,7 +436,13 @@ impl Table {
     }
 
     pub(super) fn resize(&self, width: i32) {
-        self.widget.set_width_request(width.max(180).min(self.natural_width()));
+        let table = width.max(180).min(self.natural_width());
+        self.widget.set_width_request(table);
+        // A table narrower than the column keeps its copy button in a
+        // gutter beside it, off its header; a full-width one overlays it.
+        let gutter = self.gutter.get() && table + GUTTER <= width;
+        self.widget.set_halign(if gutter { gtk::Align::Start } else { gtk::Align::Fill });
+        self.frame.set_size_request(if gutter { table + GUTTER } else { -1 }, -1);
         self.layout.apply(width, false);
     }
 
