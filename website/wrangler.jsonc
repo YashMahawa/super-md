@@ -1,0 +1,7 @@
+{
+  "name": "reze-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": ".", "html_handling": "drop-trailing-slash", "not_found_handling": "none" },
+  "routes": [{ "pattern": "reze.agichaos.dev", "custom_domain": true }],
+  "workers_dev": false
+}
