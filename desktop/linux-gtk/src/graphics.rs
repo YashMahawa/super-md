@@ -196,16 +196,16 @@ impl GraphicsPreview {
         let mut remaining = Vec::with_capacity(pending.len());
         for item in pending {
             let found = match &item.content {
-                Graphic::Formula(formula, original) => typeset.get(formula).map(|entry| (formula.display, original, entry)),
+                Graphic::Formula(formula, original) => typeset.get(formula).map(|entry| (formula.display, original, entry, formula.tex.clone())),
                 _ => None,
             };
-            let Some((display, original, (texture, rise))) = found else {
+            let Some((display, original, (texture, rise), tex)) = found else {
                 remaining.push(item);
                 continue;
             };
             let ink = crate::formula_texture::ink_at(&self.buffer.iter_at_mark(&item.start), base);
             let tinted = (!display).then(|| texture.tinted(&ink, &base)).flatten();
-            if let Some(position) = self.insert(&item.start, &item.end, tinted.as_ref().unwrap_or(texture), display, *rise, true) {
+            if let Some(position) = self.insert(&item.start, &item.end, tinted.as_ref().unwrap_or(texture), display, *rise, true, display.then(|| (tex, base, self.font_scale))) {
                 if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
                     reader.retain_formula_source(position, original.clone());
                 }
@@ -655,7 +655,7 @@ impl GraphicsPreview {
                                     / f64::from(visual.intrinsic_height().max(1));
                                 let height = (logical_width / aspect).min(preview.max_height.get()).round().max(1.0);
                                 visual.resize_picture(((height * aspect).round() as i32).max(1), height as i32);
-                                if let Some(at) = preview.insert(&start, &end, &visual, true, 0, false) {
+                                if let Some(at) = preview.insert(&start, &end, &visual, true, 0, false, None) {
                                     if trace {
                                         eprintln!(
                                             "Painted picture {}x{} in {:.2} ms (queued {:.2} ms)",
@@ -765,7 +765,8 @@ impl GraphicsPreview {
             let ink = crate::formula_texture::ink_at(&self.buffer.iter_at_mark(start), base);
             let tinted = (!*display).then(|| texture.tinted(&ink, &base)).flatten();
             let texture = tinted.as_ref().unwrap_or(texture);
-            if let Some(position) = self.insert(start, end, texture, *display, *rise, true) {
+            let wrap = display.then(|| snippets.get(*index).map(|snippet| (snippet.tex.clone(), base, self.font_scale))).flatten();
+            if let Some(position) = self.insert(start, end, texture, *display, *rise, true, wrap) {
                 if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
                     reader.retain_formula_source(position, original.clone());
                 }
@@ -784,6 +785,7 @@ impl GraphicsPreview {
         centered: bool,
         rise: i32,
         scroll: bool,
+        wrap: Option<(String, gdk::RGBA, f64)>,
     ) -> Option<gtk::TextIter> {
         let mut start = self.buffer.iter_at_mark(start);
         let mut end = self.buffer.iter_at_mark(end);
@@ -798,7 +800,7 @@ impl GraphicsPreview {
                 .and_then(|view| view.downcast::<crate::decorations::ReaderView>().ok());
             match reader.filter(|_| centered && scroll) {
                 Some(reader) => {
-                    reader.mount_display_formula(&mut start, texture.upcast_ref());
+                    reader.mount_display_formula(&mut start, texture.upcast_ref(), wrap);
                 }
                 None => self.buffer.insert_paintable(&mut start, texture),
             }
@@ -878,7 +880,7 @@ impl GraphicsPreview {
     }
 }
 
-const MATH_SCALE: f64 = 1.19;
+pub(super) const MATH_SCALE: f64 = 1.19;
 
 /// Typeset formulas a page keeps for its next render.
 const TYPESET_KEPT: usize = 600;
@@ -1026,6 +1028,24 @@ pub(crate) fn diagram_tree(svg: &str) -> Option<usvg::Tree> {
         return None;
     }
     SVG_OPTIONS.with(|options| usvg::Tree::from_str(svg, options)).ok()
+}
+
+/// A display formula's SVG drawn at the reading `scale`, as
+/// `formula_paintables` does but without its height cap: a formula broken
+/// onto several lines is as tall as it needs to be, never shrunk.
+pub(super) fn display_paintable(svg: &str, width: f64, height: f64, color: &gdk::RGBA, scale: f64) -> Option<crate::formula_texture::FormulaTexture> {
+    let ink = format!("#{:02x}{:02x}{:02x}", (color.red() * 255.0) as u8, (color.green() * 255.0) as u8, (color.blue() * 255.0) as u8);
+    let svg = svg.replace("#000000", &ink);
+    let tree = usvg::Tree::from_str(&svg, &local_svg_options()).ok()?;
+    let scale = scale * MATH_SCALE;
+    // `width`/`height` in points, as `formula_paintables` measures them.
+    let (width, height) = (width * scale, height * scale);
+    let vector = crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height);
+    let monochrome = svg.matches('#').count() == svg.matches(ink.as_str()).count();
+    vector.keep_source(svg.into());
+    let paintable = crate::formula_texture::FormulaTexture::vector(vector);
+    paintable.set_monochrome(monochrome);
+    Some(paintable)
 }
 
 fn local_svg_options() -> usvg::Options<'static> {

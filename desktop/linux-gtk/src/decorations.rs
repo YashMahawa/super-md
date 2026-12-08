@@ -48,6 +48,8 @@ struct DisplayFormula {
     holder: gtk::Box,
     paintable: gdk::Paintable,
     scroller: Option<gtk::ScrolledWindow>,
+    /// TeX, ink and reading scale, to break the formula onto lines.
+    wrap: Option<(String, gdk::RGBA, f64)>,
 }
 
 impl DisplayFormula {
@@ -60,6 +62,9 @@ impl DisplayFormula {
             }
             let picture = display_picture(&self.paintable);
             self.scroller = wide.then(|| view.display_scroller(&picture));
+            if let (Some(scroller), Some((tex, color, scale))) = (&self.scroller, &self.wrap) {
+                crate::math_wrap::attach(scroller, crate::math_wrap::Source::new(tex.clone(), *color, *scale, self.paintable.clone()));
+            }
             match &self.scroller {
                 Some(scroller) => self.holder.append(scroller),
                 None => self.holder.append(&picture),
@@ -1435,6 +1440,7 @@ impl ReaderView {
         &self,
         position: &mut gtk::TextIter,
         paintable: &gdk::Paintable,
+        wrap: Option<(String, gdk::RGBA, f64)>,
     ) -> gtk::TextIter {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let buffer = self.buffer();
@@ -1443,6 +1449,7 @@ impl ReaderView {
             holder: gtk::Box::new(gtk::Orientation::Vertical, 0),
             paintable: paintable.clone(),
             scroller: None,
+            wrap,
         };
         formula.fit(self, self.imp().column_width.get());
         self.add_child_at_anchor(&formula.holder, &anchor);
@@ -1495,6 +1502,12 @@ pub(super) fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
             Err(child) => Some(child),
         })
         .and_then(|picture| picture.downcast::<gtk::Picture>().ok());
+    // Too wide for the column: broken onto lines when it reads well.
+    if let (Some(picture), Some(drawing)) = (&picture, crate::math_wrap::choose(scroller, column)) {
+        if picture.paintable().as_ref() != Some(&drawing) {
+            picture.set_paintable(Some(&drawing));
+        }
+    }
     let natural = picture
         .as_ref()
         .and_then(|picture| picture.paintable())
@@ -1551,7 +1564,7 @@ mod wide_block_tests {
         let bytes = glib::Bytes::from_owned(vec![0u8; 1200 * 40 * 4]);
         let texture = gdk::MemoryTexture::new(1200, 40, gdk::MemoryFormat::R8g8b8a8, &bytes, 1200 * 4);
         let mut at = view.buffer().iter_at_line(1).unwrap();
-        view.mount_display_formula(&mut at, texture.upcast_ref());
+        view.mount_display_formula(&mut at, texture.upcast_ref(), None);
         let scroller = view.imp_display_math().pop().expect("a scroller");
         settle(|| scroller.hadjustment().upper() >= 1200.0);
         assert!(scroller.width() <= 320, "capped at the column: {}", scroller.width());

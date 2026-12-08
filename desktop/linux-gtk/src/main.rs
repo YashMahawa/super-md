@@ -30,6 +30,7 @@ mod momentum;
 mod note_folders;
 mod live;
 mod math_break;
+mod math_wrap;
 mod python_cell;
 mod quick_switcher;
 mod seed;

@@ -1083,7 +1083,20 @@ impl Projection {
         let scroller = view
             .as_ref()
             .filter(|_| element.display() && matches!(element, LiveElement::Formula(_)))
-            .map(|view| display_scroller(view, &self.buffer, &visual.glyph, &slot));
+            .map(|view| {
+                let scroller = display_scroller(view, &self.buffer, &visual.glyph, &slot);
+                if let LiveElement::Formula(snippet) = element {
+                    let source = crate::math_wrap::Source::new(
+                        snippet.tex.clone(),
+                        view.color(),
+                        self.size.get() / crate::fonts::DEFAULT_SIZE,
+                        visual.glyph.clone().upcast(),
+                    );
+                    crate::math_wrap::attach(&scroller, source);
+                    crate::decorations::fit_display_formula(&scroller, view.width() - view.left_margin() - view.right_margin());
+                }
+                scroller
+            });
         let mark = self.replace_range(source, element, |start| {
             let position = start.offset();
             match (&scroller, &view) {

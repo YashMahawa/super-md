@@ -346,6 +346,14 @@ fn run() -> Result<()> {
         serde_json::to_writer(io::stdout().lock(), &images)?;
         return Ok(());
     }
+    if command == "formula-wrap-json" {
+        let mut input = String::new();
+        io::stdin().take(262_145).read_to_string(&mut input)?;
+        if input.len() > 262_144 { bail!("Formula batch exceeds 256 KiB"); }
+        let items: Vec<(String, f64)> = serde_json::from_str(&input)?;
+        serde_json::to_writer(io::stdout().lock(), &smd_core::reader_plan::wrapped_formula_images(&items)?)?;
+        return Ok(());
+    }
     if matches!(command, "formula-images-json" | "formula-images-partial-json") {
         let mut input = String::new();
         io::stdin().take(524_289).read_to_string(&mut input)?;

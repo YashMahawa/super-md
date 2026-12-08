@@ -48,6 +48,7 @@ impl Job {
 
 struct Waiting {
     engine: PathBuf,
+    command: &'static str,
     input: String,
     owner: glib::WeakRef<gtk::Widget>,
     completed: Box<dyn FnOnce(Images)>,
@@ -73,15 +74,28 @@ pub(super) fn start(
     owner: &impl IsA<gtk::Widget>,
     completed: impl FnOnce(Images) + 'static,
 ) -> Job {
-    let state = Rc::new(State::default());
     let Ok(input) = serde_json::to_string(formulas) else {
         glib::idle_add_local_once(move || completed(None));
-        return Job(state);
+        return Job(Rc::new(State::default()));
     };
+    start_command(engine, "formula-images-partial-json", input, owner, completed)
+}
+
+/// Queue an engine `command` reading `input` on stdin and answering with
+/// formula images, as [`start`] does.
+pub(super) fn start_command(
+    engine: &Path,
+    command: &'static str,
+    input: String,
+    owner: &impl IsA<gtk::Widget>,
+    completed: impl FnOnce(Images) + 'static,
+) -> Job {
+    let state = Rc::new(State::default());
     let turned_back = QUEUE.with(|queue| {
         let mut queue = queue.borrow_mut();
         queue.push_back(Waiting {
             engine: engine.to_owned(),
+            command,
             input,
             owner: owner.upcast_ref::<gtk::Widget>().downgrade(),
             completed: Box::new(completed),
@@ -139,13 +153,14 @@ fn pump() {
 fn run(job: Waiting) {
     let Waiting {
         engine,
+        command,
         input,
         completed,
         state,
         ..
     } = job;
     let worker = gio::Subprocess::newv(
-        &[engine.as_os_str(), OsStr::new("formula-images-partial-json")],
+        &[engine.as_os_str(), OsStr::new(command)],
         gio::SubprocessFlags::STDIN_PIPE
             | gio::SubprocessFlags::STDOUT_PIPE
             | gio::SubprocessFlags::STDERR_SILENCE,

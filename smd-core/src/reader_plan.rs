@@ -174,33 +174,44 @@ pub fn reader_formulas(source: &str) -> Result<FormulaDocument> {
 }
 
 pub fn formula_images(snippets: &[MathSnippet]) -> Result<Vec<FormulaImage>> {
-    if snippets.is_empty()
-        || snippets.len() > 500
-        || snippets.iter().any(|part| part.tex.len() > 8_192)
-    {
+    let items: Vec<_> = snippets.iter().map(|part| (part, None)).collect();
+    typeset_formulas(&items)
+}
+
+/// Typst source for one formula; `width` (points) lays a display formula
+/// out to that width, broken at top-level relations and operators like
+/// the PDF (`smd-wide-math` in document.typ). A formula whose widest
+/// unbreakable run is still wider keeps its one-line layout, wider than
+/// `width`, so the reader scrolls it sideways instead.
+fn formula_expression(part: &MathSnippet, width: Option<f64>) -> Result<String> {
+    let tex = crate::math_compatibility::operator_spacing(&crate::math_compatibility::spaced_cases(&crate::math_compatibility::centred_asterisks(&crate::math_compatibility::ordinary_bars(&crate::math_compatibility::script_primes(&crate::math_compatibility::grouped_commas(&crate::math_compatibility::text_edge_spaces(&part.tex))))))).into_owned();
+    let math = mitex::convert_math(&tex, None)
+        .map_err(|error| anyhow::anyhow!("LaTeX conversion failed: {error}"))?;
+    let gap = if part.display { " " } else { "" };
+    let expression = format!("${gap}{}{gap}$", crate::compatible_math(&math));
+    let source = serde_json::to_string(&expression)?;
+    Ok(match width {
+        Some(width) if part.display => format!(
+            "#context {{ let eq = eval({source}, scope: smd-math-scope); let m = eq.body; if smd-math-min-width(m) > {width:.2}pt {{ eq }} else {{ block(width: {width:.2}pt, align(center, math.equation(block: false, math.display(m)))) }} }}"
+        ),
+        _ => {
+            let marker = if part.display { "" } else { crate::typesetter::FORMULA_BASELINE_MARKER };
+            format!("{marker}#eval({source}, scope: smd-math-scope)")
+        }
+    })
+}
+
+fn typeset_formulas(items: &[(&MathSnippet, Option<f64>)]) -> Result<Vec<FormulaImage>> {
+    if items.is_empty() || items.len() > 500 || items.iter().any(|(part, _)| part.tex.len() > 8_192) {
         bail!("Native formula complexity exceeds the preview budget");
     }
-    let expressions = snippets
+    let expressions = items
         .iter()
-        .map(|part| {
-            let tex = crate::math_compatibility::operator_spacing(&crate::math_compatibility::spaced_cases(&crate::math_compatibility::centred_asterisks(&crate::math_compatibility::ordinary_bars(&crate::math_compatibility::script_primes(&crate::math_compatibility::grouped_commas(&crate::math_compatibility::text_edge_spaces(&part.tex))))))).into_owned();
-            let math = mitex::convert_math(&tex, None)
-                .map_err(|error| anyhow::anyhow!("LaTeX conversion failed: {error}"))?;
-            let gap = if part.display { " " } else { "" };
-            let expression = format!("${gap}{}{gap}$", crate::compatible_math(&math));
-            let marker = if part.display {
-                ""
-            } else {
-                crate::typesetter::FORMULA_BASELINE_MARKER
-            };
-            Ok(format!(
-                "{marker}#eval({}, scope: smd-math-scope)",
-                serde_json::to_string(&expression)?
-            ))
-        })
+        .map(|(part, width)| formula_expression(part, *width))
         .collect::<Result<Vec<_>>>()?;
     let document = format!(
-        "#import \"/mitex/standard.typ\": scope as mitex-scope\n#let smd-math-scope = mitex-scope + (sect: sym.inter,)\n#set page(width: auto, height: auto, margin: (x: 0.5pt, y: 1pt), fill: none)\n#set text(font: (\"New Computer Modern\", \"Libertinus Serif\"), size: 18pt, top-edge: \"bounds\", bottom-edge: \"bounds\")\n#show math.equation.where(block: false): set text(top-edge: \"bounds\", bottom-edge: \"bounds\")\n{}",
+        "#import \"/mitex/standard.typ\": scope as mitex-scope\n#let smd-math-scope = mitex-scope + (sect: sym.inter,)\n#set page(width: auto, height: auto, margin: (x: 0.5pt, y: 1pt), fill: none)\n#set text(font: (\"New Computer Modern\", \"Libertinus Serif\"), size: 18pt, top-edge: \"bounds\", bottom-edge: \"bounds\")\n#show math.equation.where(block: false): set text(top-edge: \"bounds\", bottom-edge: \"bounds\")\n{}\n{}",
+        if items.iter().any(|(_, width)| width.is_some()) { MATH_BREAKING } else { "" },
         expressions.join("\n#pagebreak()\n"),
     );
     let images = crate::typesetter::math_svg_pages(document)?;
@@ -210,6 +221,46 @@ pub fn formula_images(snippets: &[MathSnippet]) -> Result<Vec<FormulaImage>> {
         bail!("Native formula image output exceeds the preview budget");
     }
     Ok(images)
+}
+
+/// The PDF's break points (document.typ): Typst breaks inline maths after
+/// these top-level relations and operators, never inside a fraction, root
+/// or matrix; the widest run between them is the narrowest a formula wraps.
+const MATH_BREAKING: &str = r#"#let smd-break-ops = "+−-×·÷±∓∗⋅=≠<>≤≥≪≫≈≡∼≃≅∝≔→←↔⇒⇐⇔↦⟶⟹∈∉∋⊂⊃⊆⊇∪∩∧∨⊕⊗∘∖"
+#let smd-math-min-width(body) = {
+  let style(items) = math.equation(block: false, math.display(items.join()))
+  let children = if body.has("children") { body.children } else { (body,) }
+  let widest = 0pt
+  let run = ()
+  for child in children {
+    run.push(child)
+    if repr(child.func()) == "symbol" and child.text in smd-break-ops {
+      widest = calc.max(widest, measure(style(run)).width)
+      run = ()
+    }
+  }
+  if run.len() > 0 { widest = calc.max(widest, measure(style(run)).width) }
+  widest
+}"#;
+
+/// Display formulas laid out to a width in points (see `formula_expression`);
+/// `None` for one that failed to typeset.
+pub fn wrapped_formula_images(items: &[(String, f64)]) -> Result<Vec<Option<FormulaImage>>> {
+    if items.is_empty() || items.len() > 32 {
+        bail!("Wrapped formula batch must contain between 1 and 32 formulas");
+    }
+    let snippets: Vec<_> = items.iter().map(|(tex, _)| MathSnippet { tex: tex.clone(), display: true }).collect();
+    let all: Vec<_> = snippets.iter().zip(items).map(|(snippet, (_, width))| (snippet, Some(width.clamp(40.0, 4000.0)))).collect();
+    if let Ok(images) = typeset_formulas(&all) {
+        return Ok(images.into_iter().map(Some).collect());
+    }
+    Ok(snippets
+        .iter()
+        .zip(items)
+        .map(|(snippet, (_, width))| {
+            typeset_formulas(&[(snippet, Some(width.clamp(40.0, 4000.0)))]).ok().and_then(|mut images| images.pop())
+        })
+        .collect())
 }
 
 pub fn formula_images_partial(snippets: &[MathSnippet]) -> Result<Vec<Option<FormulaImage>>> {
@@ -245,6 +296,20 @@ pub fn formula_images_partial(snippets: &[MathSnippet]) -> Result<Vec<Option<For
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wide_display_maths_breaks_at_operators_and_unbreakable_maths_stays_one_line() {
+        let terms = (1..=14).map(|i| format!("a_{{{i}}}")).collect::<Vec<_>>().join(" + ");
+        let matrix = format!("\\begin{{pmatrix}} {} \\end{{pmatrix}}", (1..=20).map(|i| i.to_string()).collect::<Vec<_>>().join(" & "));
+        let one_line = formula_images(&[MathSnippet { tex: terms.clone(), display: true }]).unwrap();
+        let images = wrapped_formula_images(&[(terms, 160.0), (matrix, 160.0)]).unwrap();
+        let broken = images[0].as_ref().unwrap();
+        assert!(broken.width <= 162.0, "fits the width: {}", broken.width);
+        assert!(broken.height > 2.5 * one_line[0].height, "several lines: {} vs {}", broken.height, one_line[0].height);
+        let matrix = images[1].as_ref().unwrap();
+        assert!(matrix.width > 200.0, "a matrix keeps its one line: {}", matrix.width);
+    }
+
     use super::*;
 
     #[test]
