@@ -23,6 +23,10 @@ pub struct Colors {
     pub surface: u32,
     pub text: u32,
     pub accent: u32,
+    pub secondary: u32,
+    pub on_secondary: u32,
+    /// Folder chevrons, as GTK paints folder icons.
+    pub tertiary: u32,
 }
 
 struct Row {
@@ -244,7 +248,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                                 if position == model.selected || Some(position) == model.hover {
                                     canvas.pill(
                                         row_rect(position, model.offset),
-                                        model.colors.surface,
+                                        if position == model.selected {
+                                            model.colors.secondary
+                                        } else {
+                                            model.colors.surface
+                                        },
                                         (focus && position == model.selected)
                                             .then_some(model.colors.accent),
                                     );
@@ -279,7 +287,25 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 } else {
                     "›  "
                 };
-                let units: Vec<_> = prefix.encode_utf16().chain(name.encode_utf16()).collect();
+                let ink = if position == model.selected {
+                    model.colors.on_secondary
+                } else {
+                    model.colors.text
+                };
+                let prefix: Vec<u16> = prefix.encode_utf16().collect();
+                let mut size = SIZE::default();
+                GetTextExtentPoint32W(dc, prefix.as_ptr(), prefix.len() as i32, &mut size);
+                SetTextColor(dc, if row.folder && position != model.selected { model.colors.tertiary } else { ink });
+                DrawTextW(
+                    dc,
+                    prefix.as_ptr(),
+                    prefix.len() as i32,
+                    &mut rect.clone(),
+                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                );
+                rect.left += size.cx;
+                let units: Vec<u16> = name.encode_utf16().collect();
+                SetTextColor(dc, ink);
                 DrawTextW(
                     dc,
                     units.as_ptr(),

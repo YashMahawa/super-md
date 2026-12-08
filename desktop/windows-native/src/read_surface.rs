@@ -48,7 +48,7 @@ const SCROLLBAR_MIN: f32 = 48.0;
 const MAX_ANIMATIONS: usize = 4;
 const STEP_FULLSCREEN: &str = include_str!("../../icons/Fullscreen.svg");
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Colors {
     pub background: u32,
     pub text: u32,
@@ -56,6 +56,8 @@ pub struct Colors {
     pub accent: u32,
     pub outline: u32,
     pub callout_surface: u32,
+    /// The palette's pattern or the Lazy Sunday cats behind the text.
+    pub backdrop: crate::accents::Backdrop,
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +99,8 @@ struct Surface {
     typography: Typography,
     factory: ID2D1Factory,
     target: Option<ID2D1DCRenderTarget>,
+    /// The Lazy Sunday picture on the current target, uploaded once.
+    cats: Option<ID2D1Bitmap>,
     bitmaps: HashMap<usize, Bitmap>,
     animations: HashMap<usize, AnimatedBitmap>,
     animation_damage: RECT,
@@ -148,6 +152,7 @@ impl Surface {
             typography: Typography::new()?,
             factory: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
             target: None,
+            cats: None,
             bitmaps: HashMap::new(),
             animations: HashMap::new(),
             animation_damage: RECT::default(),
@@ -658,6 +663,7 @@ impl Surface {
             let anchor = self.anchor();
             if dpi != self.dpi {
                 self.target = None;
+                self.cats = None;
                 self.bitmaps.clear();
                 self.animations.clear();
             }
@@ -699,6 +705,14 @@ impl Surface {
         let height = self.view_height();
         target.BeginDraw();
         target.Clear(Some(&canvas));
+        target.SetTransform(&Matrix3x2 {
+            M11: 1.0,
+            M22: 1.0,
+            M31: -(damage.left as f32) * scale,
+            M32: -(damage.top as f32) * scale,
+            ..Default::default()
+        });
+        self.paint_backdrop(&target, viewport)?;
         target.SetTransform(&Matrix3x2 {
             M11: zoom,
             M22: zoom,
@@ -1110,6 +1124,7 @@ impl Surface {
             self.bitmaps.clear();
             self.animations.clear();
             self.target = None;
+            self.cats = None;
         }
         self.animations
             .retain(|key, _| visible_animations.contains(key));
@@ -1387,6 +1402,116 @@ unsafe fn bitmap(
         );
     }
     Some(bitmap)
+}
+
+impl Surface {
+    /// GTK's reader background: a quiet repeat pattern fixed to the view,
+    /// or the cats picture cover-fitted at the theme's opacity.
+    unsafe fn paint_backdrop(
+        &mut self,
+        target: &ID2D1DCRenderTarget,
+        [width, height]: [f32; 2],
+    ) -> windows::core::Result<()> {
+        use crate::accents::Backdrop;
+        let pattern = |ink: u32, opacity: f32| D2D1_COLOR_F {
+            r: ((ink >> 16) & 255) as f32 / 255.0,
+            g: ((ink >> 8) & 255) as f32 / 255.0,
+            b: (ink & 255) as f32 / 255.0,
+            a: opacity,
+        };
+        match self.colors.backdrop {
+            Backdrop::Plain => {}
+            Backdrop::Grid { ink, opacity, spacing } => {
+                let brush = target.CreateSolidColorBrush(&pattern(ink, opacity), None)?;
+                let mut x = 0.0;
+                while x < width {
+                    target.FillRectangle(&bounds(x, 0.0, 1.0, height), &brush);
+                    x += spacing;
+                }
+                let mut y = 0.0;
+                while y < height {
+                    target.FillRectangle(&bounds(0.0, y, width, 1.0), &brush);
+                    y += spacing;
+                }
+            }
+            Backdrop::Dots { ink, opacity, spacing } => {
+                let brush = target.CreateSolidColorBrush(&pattern(ink, opacity), None)?;
+                let mut y = spacing / 2.0;
+                while y < height + spacing {
+                    let mut x = spacing / 2.0;
+                    while x < width + spacing {
+                        target.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: windows_numerics::Vector2 { X: x, Y: y },
+                                radiusX: 1.5,
+                                radiusY: 1.5,
+                            },
+                            &brush,
+                        );
+                        x += spacing;
+                    }
+                    y += spacing;
+                }
+            }
+            Backdrop::Diagonal { ink, opacity, spacing, angle } => {
+                let brush = target.CreateSolidColorBrush(&pattern(ink, opacity), None)?;
+                // CSS angles: 0deg points up and turns clockwise; stripes
+                // run across that direction, one pixel thick per period.
+                let radians = angle.to_radians();
+                let (dx, dy) = (radians.sin(), -radians.cos());
+                let (tx, ty) = (-dy, dx);
+                let reach = (width * width + height * height).sqrt();
+                let mut k = -(reach / spacing).ceil();
+                while k * spacing <= reach {
+                    let offset = k * spacing + spacing - 0.5;
+                    let (cx, cy) = (dx * offset, dy * offset);
+                    target.DrawLine(
+                        windows_numerics::Vector2 { X: cx - tx * reach, Y: cy - ty * reach },
+                        windows_numerics::Vector2 { X: cx + tx * reach, Y: cy + ty * reach },
+                        &brush,
+                        1.0,
+                        None::<&ID2D1StrokeStyle>,
+                    );
+                    k += 1.0;
+                }
+            }
+            Backdrop::Cats { opacity } => {
+                if self.cats.is_none() {
+                    if let Some(picture) = crate::accents::cats() {
+                        let picture = if picture.width() > 1440 {
+                            let height = picture.height() * 1440 / picture.width();
+                            image::imageops::resize(picture, 1440, height, image::imageops::FilterType::Triangle)
+                        } else {
+                            picture.clone()
+                        };
+                        let (w, h) = picture.dimensions();
+                        let mut bgra = picture.into_raw();
+                        for pixel in bgra.chunks_exact_mut(4) {
+                            let alpha = pixel[3] as u32;
+                            let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(|c| (c as u32 * alpha / 255) as u8);
+                            pixel[0] = b;
+                            pixel[1] = g;
+                            pixel[2] = r;
+                        }
+                        self.cats = upload_bitmap(target, w, h, &bgra);
+                    }
+                }
+                if let Some(cats) = &self.cats {
+                    let size = cats.GetSize();
+                    let fit = (width / size.width).max(height / size.height);
+                    let (w, h) = (size.width * fit, size.height * fit);
+                    target.DrawBitmap(
+                        cats,
+                        Some(&bounds((width - w) / 2.0, (height - h) / 2.0, w, h)),
+                        opacity,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 unsafe fn upload_bitmap(

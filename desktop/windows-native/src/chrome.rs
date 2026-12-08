@@ -78,6 +78,24 @@ impl Canvas {
         Ok(())
     }
 
+    /// Draws an SVG document scaled to fill `rect`.
+    pub unsafe fn svg(&self, rect: RECT, svg: &str) {
+        let Ok(tree) = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()) else {
+            return;
+        };
+        let mut storage = self.image.borrow_mut();
+        let Some(image) = storage.as_mut() else {
+            return;
+        };
+        let (x, y) = self.origin.get();
+        let size = tree.size();
+        let transform = Transform::from_translate((rect.left - x) as f32, (rect.top - y) as f32).pre_scale(
+            (rect.right - rect.left) as f32 / size.width(),
+            (rect.bottom - rect.top) as f32 / size.height(),
+        );
+        resvg::render(&tree, transform, &mut image.as_mut());
+    }
+
     pub unsafe fn pill(&self, rect: RECT, fill: u32, outline: Option<u32>) {
         let radius = (rect.bottom - rect.top).min(rect.right - rect.left).max(0) as f32 * 0.5;
         self.rounded(rect, radius, fill, outline);

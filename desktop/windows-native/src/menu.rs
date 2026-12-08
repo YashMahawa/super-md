@@ -90,7 +90,7 @@ pub unsafe fn show(owner: HWND, anchor: RECT, items: &[Item], style: Style) -> u
     let hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW,
         CLASS,
-        windows_sys::w!("Super MD menu"),
+        windows_sys::w!("Reze menu"),
         WS_POPUP,
         x,
         y,

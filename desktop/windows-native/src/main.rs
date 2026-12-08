@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod accents;
 #[cfg(windows)]
 mod agent;
 #[cfg(any(windows, test))]
@@ -48,7 +50,7 @@ mod read_layout;
 mod read_surface;
 #[cfg(windows)]
 mod session;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 #[allow(dead_code)]
 #[rustfmt::skip]
 #[path = "../../linux-gtk/src/seed.rs"]
@@ -83,5 +85,5 @@ fn main() {
     #[cfg(windows)]
     platform::run();
     #[cfg(not(windows))]
-    eprintln!("This Super MD preview runs on Windows.");
+    eprintln!("This Reze preview runs on Windows.");
 }

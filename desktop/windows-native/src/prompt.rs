@@ -49,7 +49,7 @@ pub unsafe fn show(owner: HWND, message: &str, confirm: bool, style: Style) -> i
     };
     let result = picker::dialog(
         owner,
-        "Super MD",
+        "Reze",
         (320, 135),
         0,
         Some(proc),

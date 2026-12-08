@@ -1,0 +1,62 @@
+{
+ "format": "supermd-theme",
+ "version": 1,
+ "name": "Study desk",
+ "seed": "#794052",
+ "variants": {
+  "light": {
+   "colors": {
+    "surface": "#f0e6d8",
+    "surface-low": "#d9e3d7",
+    "surface-high": "#d5c4ae",
+    "text": "#302c2b",
+    "muted": "#57514c",
+    "outline": "#9b8b79",
+    "primary": "#794052",
+    "on-primary": "#fff2ed",
+    "primary-container": "#e7c9ce",
+    "on-primary-container": "#432b36",
+    "heading": "#70434b",
+    "link": "#365c50",
+    "code-bg": "#f5eddc",
+    "code-text": "#35302a",
+    "code-border": "#ad967a",
+    "callout-tip": "#365f49",
+    "callout-warning": "#7b4c24"
+   },
+   "background": {
+    "pattern": "dots",
+    "color": "#365c50",
+    "opacity": 0.07,
+    "spacing": 22
+   }
+  },
+  "dark": {
+   "colors": {
+    "surface": "#20292d",
+    "surface-low": "#302831",
+    "surface-high": "#48404b",
+    "text": "#eae3d9",
+    "muted": "#c6bdb7",
+    "outline": "#80747d",
+    "primary": "#e7b8a2",
+    "on-primary": "#3a252a",
+    "primary-container": "#54404c",
+    "on-primary-container": "#f0d4df",
+    "heading": "#f1bca6",
+    "link": "#a9cfbf",
+    "code-bg": "#172227",
+    "code-text": "#dce5e1",
+    "code-border": "#58716c",
+    "callout-tip": "#aec8a6",
+    "callout-warning": "#ecc58e"
+   },
+   "background": {
+    "pattern": "dots",
+    "color": "#a9cfbf",
+    "opacity": 0.05,
+    "spacing": 22
+   }
+  }
+ }
+}

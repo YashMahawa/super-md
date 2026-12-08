@@ -92,6 +92,8 @@ pub struct Session {
     #[serde(default = "fullscreen_default")]
     pub fullscreen_theme: Theme,
     pub seed: Option<u32>,
+    /// The theme swatch id, as GTK stores it ("system", "red", "copper"…).
+    pub accent: Option<String>,
     pub zoom: Option<usize>,
     pub center_lock: Option<bool>,
     pub reading: Reading,

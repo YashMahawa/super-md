@@ -55,6 +55,7 @@ fn embed_manifest() {
     }
     println!("cargo:rerun-if-changed=supermd.manifest");
     println!("cargo:rerun-if-changed=supermd.rc");
+    println!("cargo:rerun-if-changed=reze.ico");
     let base = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bin=supermd-windows=/MANIFEST:EMBED");
@@ -70,6 +71,6 @@ fn embed_manifest() {
         .arg(&output)
         .status()
         .unwrap_or_else(|error| panic!("run {compiler}: {error}"));
-    assert!(status.success(), "compile the Windows DPI manifest");
+    assert!(status.success(), "compile the Windows manifest, icon and version resources");
     println!("cargo:rustc-link-arg-bin=supermd-windows={}", output.display());
 }

@@ -267,6 +267,7 @@ unsafe extern "system" fn window_proc(
                 accent: state.colors[2],
                 outline: state.colors[1],
                 callout_surface: state.colors[0],
+                backdrop: crate::accents::Backdrop::Plain,
             },
         );
         if content.is_null() {

@@ -1,4 +1,5 @@
 use crate::{
+    accents::{self, Kind, SWATCHES},
     chrome::Canvas,
     picker,
     session::{Preferences, Reading, Theme},
@@ -23,6 +24,10 @@ const NAV: i32 = 1630;
 const READING: i32 = 1640;
 const WRITING: i32 = 1650;
 const MOTION: i32 = 1660;
+const SWATCH: i32 = 1670;
+/// A swatch's side and the gap after it, in 96-DPI pixels, as GTK.
+const SWATCH_SIDE: i32 = 44;
+const SWATCH_STEP: i32 = 54;
 
 const PAGES: [&str; 6] = [
     "Appearance",
@@ -63,6 +68,8 @@ pub struct Values {
     pub theme: Theme,
     pub fullscreen: Theme,
     pub seed: Option<u32>,
+    /// Index into `accents::SWATCHES`.
+    pub accent: usize,
     pub reading: Reading,
     pub preferences: Preferences,
 }
@@ -73,7 +80,48 @@ pub struct Style {
     pub text: u32,
     pub accent: u32,
     pub on_accent: u32,
+    pub secondary: u32,
+    pub on_secondary: u32,
+    pub dark: bool,
+    /// The Windows accent (0xRRGGBB) the System swatch shows.
+    pub system: Option<u32>,
     pub font: HFONT,
+}
+
+/// COLORREF (0x00BBGGRR) to 0xRRGGBB.
+fn rgb_of(color: u32) -> u32 {
+    (color & 0xff) << 16 | (color & 0xff00) | (color >> 16) & 0xff
+}
+
+/// Swatches per row and rows, for the page width (96-DPI pixels).
+fn swatch_grid(available: i32) -> (i32, i32) {
+    let per_row = (available / SWATCH_STEP).clamp(1, SWATCHES.len() as i32);
+    (per_row, (SWATCHES.len() as i32 + per_row - 1) / per_row)
+}
+
+/// The Lazy Sunday easter egg: one short meow, unless Windows sounds are off.
+unsafe fn meow() {
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let mut scheme = [0u16; 32];
+    let mut size = std::mem::size_of_val(&scheme) as u32;
+    let read = RegGetValueW(
+        HKEY_CURRENT_USER,
+        windows_sys::w!("AppEvents\\Schemes"),
+        null(),
+        RRF_RT_REG_SZ,
+        std::ptr::null_mut(),
+        scheme.as_mut_ptr().cast(),
+        &mut size,
+    );
+    let silent = read == 0 && String::from_utf16_lossy(&scheme).trim_end_matches('\0') == ".None";
+    if !silent {
+        PlaySoundW(
+            accents::MEOW.as_ptr().cast(),
+            std::ptr::null_mut(),
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        );
+    }
 }
 
 struct Dialog {
@@ -153,6 +201,22 @@ impl Layout {
         );
     }
 
+    unsafe fn wrapped(&self, dc: HDC, text: &str, x: i32, y: i32, width: i32) {
+        let mut rect = RECT {
+            left: scale(self.dialog, x),
+            top: scale(self.dialog, y),
+            right: scale(self.dialog, x + width),
+            bottom: scale(self.dialog, y + 64),
+        };
+        DrawTextW(
+            dc,
+            wide(text).as_ptr(),
+            -1,
+            &mut rect,
+            DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS,
+        );
+    }
+
     unsafe fn text(&self, dc: HDC, text: &str, x: i32, y: i32, width: i32) {
         let mut rect = RECT {
             left: scale(self.dialog, x),
@@ -189,7 +253,17 @@ unsafe fn position(hwnd: HWND) {
             );
         }
     }
-    layout.place(SEED, start, 266, 184, 36);
+    let (per_row, rows) = swatch_grid(available);
+    for index in 0..SWATCHES.len() as i32 {
+        layout.place(
+            SWATCH + index,
+            start + (index % per_row) * SWATCH_STEP,
+            272 + (index / per_row) * SWATCH_STEP,
+            SWATCH_SIDE,
+            SWATCH_SIDE,
+        );
+    }
+    layout.place(SEED, start, 272 + rows * SWATCH_STEP + 34, 184, 36);
     for i in 0..METRICS.len() as i32 {
         layout.place(READING + i, start + 240, 80 + 58 * i, 110, 38);
     }
@@ -205,6 +279,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
     state.page.set(page);
     for (page_index, first, count) in [
         (0, WORKSPACE, 9),
+        (0, SWATCH, SWATCHES.len() as i32),
         (1, READING, 3),
         (2, WRITING, 4),
         (3, MOTION, 1),
@@ -323,13 +398,16 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
             button(group + index as i32, label);
         }
     }
+    for (index, (_, label, _)) in SWATCHES.iter().enumerate() {
+        button(SWATCH + index as i32, label);
+    }
     let current = state.values.get();
     let seed = current
         .seed
         .map_or_else(String::new, |value| format!("#{value:06X}"));
     let field = add(SEED, windows_sys::w!("EDIT"), &seed, ES_AUTOHSCROLL as u32);
     SendMessageW(field, EM_LIMITTEXT, 7, 0);
-    SendMessageW(field, 0x1501, 0, windows_sys::w!("Default") as isize);
+    SendMessageW(field, 0x1501, 0, windows_sys::w!("#RRGGBB") as isize);
     for (i, text) in [
         current.reading.size.to_string(),
         current.reading.width.to_string(),
@@ -393,11 +471,22 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             view.text(dc, "Workspace theme", x, 78, width);
             view.text(dc, "Fullscreen theme", x, 155, width);
             view.text(dc, "Theme color", x, 236, width);
+            let (_, rows) = swatch_grid(width + 2);
+            let caption_y = 272 + rows * SWATCH_STEP - 6;
+            let (_, name, kind) = SWATCHES[state.values.get().accent];
+            view.text(dc, &format!("{name} · {}", accents::kind_label(kind)), x, caption_y, width);
             view.text(
                 dc,
-                "Use #RRGGBB or leave blank for the default.",
+                "Custom color: #RRGGBB",
+                x + 196,
+                caption_y + 36,
+                width - 196,
+            );
+            view.wrapped(
+                dc,
+                "System uses your desktop accent when available; otherwise Reze red. Multicolor palettes also tint the paper and add a quiet background pattern.",
                 x,
-                307,
+                caption_y + 82,
                 width,
             );
         }
@@ -421,13 +510,23 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
                 view.text(dc, keys, x + 212, y, 106);
             }
         }
-        5 => view.text(
-            dc,
-            concat!("Super MD ", env!("CARGO_PKG_VERSION")),
-            x,
-            67,
-            width,
-        ),
+        5 => {
+            let mark = if state.style.dark {
+                include_str!("../reze-mark-dark.svg")
+            } else {
+                include_str!("../reze-mark.svg")
+            };
+            let side = scale(hwnd, 72);
+            let rect = RECT {
+                left: scale(hwnd, x) - side / 8,
+                top: scale(hwnd, 60),
+                right: scale(hwnd, x) - side / 8 + side,
+                bottom: scale(hwnd, 60) + side,
+            };
+            let _ = state.chrome.paint(dc, rect, state.style.background, |canvas| canvas.svg(rect, mark));
+            view.text(dc, concat!("Reze ", env!("CARGO_PKG_VERSION")), x, 140, width);
+            view.text(dc, "Formerly Super MD. Your notes and settings carry over.", x, 170, width);
+        }
         _ => {}
     }
     if state.invalid.get() == Some(page) {
@@ -471,6 +570,32 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             let item = &*(l as *const DRAWITEMSTRUCT);
             let id = item.CtlID as i32;
             let values = state.values.get();
+            if (SWATCH..SWATCH + SWATCHES.len() as i32).contains(&id) {
+                let index = (id - SWATCH) as usize;
+                let mut svg = accents::swatch_svg(
+                    index,
+                    index == values.accent,
+                    values.seed,
+                    style.system,
+                    style.dark,
+                    rgb_of(style.card),
+                    rgb_of(style.text),
+                );
+                if item.itemState & ODS_FOCUS != 0 {
+                    let radius = if index == values.accent { 15 } else { 22 };
+                    svg = svg.replace(
+                        "</svg>",
+                        &format!(
+                            r##"<rect x="1.5" y="1.5" width="41" height="41" rx="{radius}" fill="none" stroke="#{:06x}" stroke-width="2"/></svg>"##,
+                            rgb_of(style.accent)
+                        ),
+                    );
+                }
+                let _ = state.chrome.paint(item.hDC, item.rcItem, style.background, |canvas| {
+                    canvas.svg(item.rcItem, &svg);
+                });
+                return 1;
+            }
             let navigation = (NAV..NAV + PAGES.len() as i32).contains(&id);
             let selected = match id {
                 WORKSPACE..=1603 => OPTIONS[(id - WORKSPACE) as usize].0 == values.theme,
@@ -478,15 +603,19 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 IDOK => true,
                 _ => navigation && (id - NAV) as usize == state.page.get(),
             };
-            let fill = if selected {
+            let fill = if id == IDOK {
                 style.accent
+            } else if selected {
+                style.secondary
             } else if navigation {
                 style.background
             } else {
                 style.card
             };
-            let text = if selected {
+            let text = if id == IDOK {
                 style.on_accent
+            } else if selected {
+                style.on_secondary
             } else {
                 style.text
             };
@@ -521,12 +650,46 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             SelectObject(item.hDC, previous);
             return 1;
         }
+        WM_COMMAND if (w & 0xffff) as i32 == SEED && (w >> 16) as u32 == EN_CHANGE => {
+            let mut current = state.values.get();
+            let mut buffer = [0u16; 24];
+            let len = GetDlgItemTextW(hwnd, SEED, buffer.as_mut_ptr(), buffer.len() as i32);
+            let text = String::from_utf16_lossy(&buffer[..len as usize]);
+            let hex = text.trim().trim_start_matches('#');
+            if hex.len() == 6 && u32::from_str_radix(hex, 16).is_ok() && current.accent != accents::CUSTOM {
+                current.accent = accents::CUSTOM;
+                current.seed = u32::from_str_radix(hex, 16).ok();
+                state.values.set(current);
+                for index in 0..SWATCHES.len() as i32 {
+                    InvalidateRect(GetDlgItem(hwnd, SWATCH + index), null(), 0);
+                }
+                InvalidateRect(hwnd, null(), 0);
+            }
+        }
         WM_COMMAND if w >> 16 == 0 => {
             let id = (w & 0xffff) as i32;
             let mut current = state.values.get();
             match id {
                 WORKSPACE..=1603 => current.theme = OPTIONS[(id - WORKSPACE) as usize].0,
                 STUDY..=1607 => current.fullscreen = OPTIONS[(id - STUDY) as usize].0,
+                _ if (SWATCH..SWATCH + SWATCHES.len() as i32).contains(&id) => {
+                    let index = (id - SWATCH) as usize;
+                    let previous = current.accent;
+                    current.accent = index;
+                    state.values.set(current);
+                    for index in 0..SWATCHES.len() as i32 {
+                        InvalidateRect(GetDlgItem(hwnd, SWATCH + index), null(), 0);
+                    }
+                    InvalidateRect(hwnd, null(), 0);
+                    match SWATCHES[index].2 {
+                        Kind::Custom => {
+                            SetFocus(GetDlgItem(hwnd, SEED));
+                        }
+                        Kind::Cat if previous != index => meow(),
+                        _ => {}
+                    }
+                    return 1;
+                }
                 _ if (NAV..NAV + PAGES.len() as i32).contains(&id) => {
                     change_page(hwnd, state, (id - NAV) as usize);
                     return 1;

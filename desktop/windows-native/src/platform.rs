@@ -3,7 +3,7 @@ use crate::{
     export::{self, Format},
     find,
     icons::{Icon, Icons},
-    live, media, menu, picker, presenter, prompt, read_surface, reader, seed,
+    accents, live, media, menu, picker, presenter, prompt, read_surface, reader, seed,
     session::{Mode, Session, Theme},
     settings, sidebar,
     storage::{self, OpenNote},
@@ -23,6 +23,7 @@ use std::sync::{
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::{Dwm::*, Gdi::*};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
@@ -213,32 +214,48 @@ struct Palette {
     accent: u32,
     on_accent: u32,
     outline: u32,
+    /// Material secondary-container and its ink: chosen rows, the active
+    /// tab, tonal buttons, as GTK and Android paint them.
+    secondary: u32,
+    on_secondary: u32,
+    tertiary: u32,
+    backdrop: accents::Backdrop,
 }
 
-fn palette(dark: bool) -> Palette {
-    if dark {
-        Palette {
-            canvas: rgb(28, 26, 32),
-            tabs: rgb(25, 23, 29),
-            surface: rgb(44, 41, 50),
-            surface_low: from_rgb(0x1d1b20),
-            text: rgb(232, 226, 239),
-            accent: rgb(211, 188, 255),
-            on_accent: rgb(55, 33, 93),
-            outline: from_rgb(0x49454e),
-        }
-    } else {
-        Palette {
-            canvas: rgb(250, 247, 253),
-            tabs: rgb(245, 239, 251),
-            surface: rgb(238, 231, 247),
-            surface_low: from_rgb(0xe5d7f6),
-            text: rgb(30, 26, 39),
-            accent: rgb(102, 71, 156),
-            on_accent: rgb(255, 255, 255),
-            outline: from_rgb(0xa59fa9),
-        }
+/// GDI colours from Material roles (0xRRGGBB) for one swatch.
+fn palette_from(roles: accents::Roles) -> Palette {
+    let s = roles.scheme;
+    Palette {
+        canvas: from_rgb(s.surface),
+        tabs: from_rgb(s.surface),
+        surface: from_rgb(s.surface_high),
+        surface_low: from_rgb(s.surface_low),
+        text: from_rgb(s.on_surface),
+        accent: from_rgb(s.primary),
+        on_accent: from_rgb(s.on_primary),
+        outline: from_rgb(s.outline_variant),
+        secondary: from_rgb(s.secondary_container),
+        on_secondary: from_rgb(s.on_secondary_container),
+        tertiary: from_rgb(s.tertiary),
+        backdrop: roles.backdrop,
     }
+}
+
+/// The Windows accent colour (0xRRGGBB), when the desktop sets one.
+unsafe fn system_accent() -> Option<u32> {
+    let mut value = 0u32;
+    let mut size = 4u32;
+    let status = RegGetValueW(
+        HKEY_CURRENT_USER,
+        windows_sys::w!("Software\\Microsoft\\Windows\\DWM"),
+        windows_sys::w!("AccentColor"),
+        RRF_RT_REG_DWORD,
+        null_mut(),
+        (&mut value as *mut u32).cast(),
+        &mut size,
+    );
+    // Stored as 0xAABBGGRR.
+    (status == 0).then(|| (value & 0xff) << 16 | (value & 0xff00) | (value >> 16) & 0xff)
 }
 
 fn from_rgb(value: u32) -> u32 {
@@ -761,7 +778,7 @@ impl Window {
                             canvas.rounded(
                                 *rect,
                                 self.scale(hwnd, 18) as f32,
-                                colors.surface,
+                                colors.secondary,
                                 focused.then_some(colors.accent),
                             );
                         }
@@ -790,6 +807,7 @@ impl Window {
                 right: close.left - padding,
                 ..rect
             };
+            SetTextColor(hdc, if index == active { colors.on_secondary } else { colors.text });
             draw_tab_label(hdc, &names[index], name, DT_LEFT | DT_END_ELLIPSIS);
             if !self.draw_tab_icon(hwnd, hdc, Icon::Close, close, active == index) {
                 draw_tab_label(hdc, &[0x00d7, 0], close, DT_CENTER);
@@ -882,7 +900,9 @@ impl Window {
         let tonal = matches!(id, ZOOM_RESET | FULLSCREEN) || locked;
         let color = if prominent {
             colors.accent
-        } else if tonal || item.itemState & ODS_FOCUS != 0 {
+        } else if tonal {
+            colors.secondary
+        } else if item.itemState & ODS_FOCUS != 0 {
             colors.surface
         } else {
             background
@@ -926,6 +946,8 @@ impl Window {
         SetBkMode(item.hDC, TRANSPARENT as i32);
         let ink = if prominent {
             colors.on_accent
+        } else if tonal {
+            colors.on_secondary
         } else {
             colors.text
         };
@@ -1063,6 +1085,20 @@ impl Window {
         });
     }
 
+    unsafe fn dark_scheme(&self) -> bool {
+        let session = self.session.borrow();
+        let theme = if self.fullscreen.get().is_some() {
+            session.fullscreen_theme
+        } else {
+            session.theme.unwrap_or_default()
+        };
+        match theme {
+            Theme::System => system_dark(),
+            Theme::Light => false,
+            Theme::Dark | Theme::Black => true,
+        }
+    }
+
     fn colors(&self) -> Palette {
         self.palette.get()
     }
@@ -1077,6 +1113,7 @@ impl Window {
             theme: session.theme.unwrap_or_default(),
             fullscreen: session.fullscreen_theme,
             seed: session.seed,
+            accent: accents::index(session.accent.as_deref(), session.seed),
             reading: session.reading.normalized(),
             preferences: session.preferences,
         };
@@ -1091,6 +1128,10 @@ impl Window {
                 text: colors.text,
                 accent: colors.accent,
                 on_accent: colors.on_accent,
+                secondary: colors.secondary,
+                on_secondary: colors.on_secondary,
+                dark: self.dark_scheme(),
+                system: system_accent(),
                 font: self.font.get(),
             },
         ) {
@@ -1098,6 +1139,7 @@ impl Window {
             session.theme = Some(appearance.theme);
             session.fullscreen_theme = appearance.fullscreen;
             session.seed = appearance.seed;
+            session.accent = Some(accents::SWATCHES[appearance.accent].0.to_owned());
             session.reading = appearance.reading;
             session.preferences = appearance.preferences;
             drop(session);
@@ -1139,8 +1181,8 @@ impl Window {
             0,
         ) != 0
             && contrast.dwFlags & HCF_HIGHCONTRASTON != 0;
-        let scheme = match (theme, session.seed) {
-            (Theme::Black, _) => Palette {
+        let scheme = match theme {
+            Theme::Black => Palette {
                 canvas: from_rgb(0x080808),
                 tabs: from_rgb(0x0c0c0c),
                 surface: from_rgb(0x1c1c1c),
@@ -1149,21 +1191,17 @@ impl Window {
                 accent: from_rgb(0xd4d4d4),
                 on_accent: from_rgb(0x151515),
                 outline: from_rgb(0x454545),
+                secondary: from_rgb(0x2b2b2b),
+                on_secondary: from_rgb(0xe5e5e5),
+                tertiary: from_rgb(0xbdbdbd),
+                backdrop: accents::Backdrop::Plain,
             },
-            (_, Some(seed_rgb)) => {
-                let scheme = seed::colors(seed_rgb, dark_theme);
-                Palette {
-                    canvas: from_rgb(scheme.surface),
-                    tabs: from_rgb(scheme.surface),
-                    surface: from_rgb(scheme.surface_high),
-                    surface_low: from_rgb(scheme.surface_low),
-                    text: from_rgb(scheme.on_surface),
-                    accent: from_rgb(scheme.primary),
-                    on_accent: from_rgb(scheme.on_primary),
-                    outline: from_rgb(scheme.outline_variant),
-                }
-            }
-            (_, None) => palette(dark_theme),
+            _ => palette_from(accents::roles(
+                accents::index(session.accent.as_deref(), session.seed),
+                session.seed,
+                system_accent(),
+                dark_theme,
+            )),
         };
         self.palette.set(if high_contrast {
             Palette {
@@ -1175,6 +1213,10 @@ impl Window {
                 accent: GetSysColor(COLOR_HIGHLIGHT),
                 on_accent: GetSysColor(COLOR_HIGHLIGHTTEXT),
                 outline: GetSysColor(COLOR_WINDOWTEXT),
+                secondary: GetSysColor(COLOR_HIGHLIGHT),
+                on_secondary: GetSysColor(COLOR_HIGHLIGHTTEXT),
+                tertiary: GetSysColor(COLOR_HOTLIGHT),
+                backdrop: accents::Backdrop::Plain,
             }
         } else {
             scheme
@@ -1266,6 +1308,9 @@ impl Window {
             surface: colors.surface,
             text: colors.text,
             accent: colors.accent,
+            secondary: colors.secondary,
+            on_secondary: colors.on_secondary,
+            tertiary: colors.tertiary,
         }
     }
 
@@ -1692,7 +1737,7 @@ impl Window {
             return;
         }
         if action == 1 {
-            let Some(path) = file_dialog(parent, true, "Super MD skill ZIP\0*.zip\0\0", "zip")
+            let Some(path) = file_dialog(parent, true, "Reze skill ZIP\0*.zip\0\0", "zip")
             else {
                 return;
             };
@@ -1722,7 +1767,7 @@ impl Window {
         let Some(runtime) = agent::runtime() else {
             message(
                 parent,
-                "The shared Super MD agent CLI is missing beside this app.",
+                "The shared Reze agent CLI is missing beside this app.",
                 MB_OK | MB_ICONERROR,
             );
             return;
@@ -2533,6 +2578,7 @@ impl Window {
             accent: colors.accent,
             outline: colors.outline,
             callout_surface: colors.canvas,
+            backdrop: colors.backdrop,
         }
     }
 
@@ -2784,7 +2830,7 @@ impl Window {
     }
 
     unsafe fn title(&self, parent: HWND) {
-        let title = format!("{} · Super MD", label(&self.document.borrow()));
+        let title = format!("{} · Reze", label(&self.document.borrow()));
         SetWindowTextW(parent, wide(&title).as_ptr());
     }
 
@@ -2960,7 +3006,7 @@ fn wide(text: &str) -> Vec<u16> {
 
 unsafe fn message(parent: HWND, text: &str, style: u32) -> i32 {
     let window = (GetWindowLongPtrW(parent, GWLP_USERDATA) as *const Window).as_ref();
-    let colors = window.map_or_else(|| palette(false), Window::colors);
+    let colors = window.map_or_else(|| palette_from(accents::roles(accents::SYSTEM, None, None, false)), Window::colors);
     let font = window.map_or(null_mut(), |window| window.font.get());
     prompt::show(
         parent,
@@ -2981,7 +3027,7 @@ unsafe fn choose_file(parent: HWND, save: bool) -> Option<PathBuf> {
     file_dialog(
         parent,
         save,
-        "Super MD notes\0*.md;*.fmd;*.smd;*.markdown\0All files\0*.*\0\0",
+        "Reze notes\0*.md;*.fmd;*.smd;*.markdown\0All files\0*.*\0\0",
         "md",
     )
 }
@@ -3646,7 +3692,7 @@ pub fn run() {
         document: RefCell::new(Document::default()),
         populating: Cell::new(false),
         font: Cell::new(null_mut()),
-        palette: Cell::new(palette(false)),
+        palette: Cell::new(palette_from(accents::roles(accents::SYSTEM, None, None, false))),
         exporting: Cell::new(false),
         cloud: RefCell::new(None),
         export_result: Arc::new(Mutex::new(None)),
@@ -3658,6 +3704,7 @@ pub fn run() {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hIcon: LoadImageW(instance, 1 as *const u16, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE) as HICON,
             lpszClassName: class.as_ptr(),
             ..std::mem::zeroed()
         };
@@ -3667,7 +3714,7 @@ pub fn run() {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("Super MD").as_ptr(),
+            wide("Reze").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -3680,6 +3727,15 @@ pub fn run() {
         );
         if hwnd.is_null() {
             return;
+        }
+        // The Reze icon at this monitor's exact title bar and taskbar sizes.
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let side = GetSystemMetricsForDpi(metric, dpi);
+            let icon = LoadImageW(instance, 1 as *const u16, IMAGE_ICON, side, side, 0);
+            if !icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, kind as usize, icon as isize);
+            }
         }
         window.refresh_tabs(hwnd);
         for path in restored.into_iter().take(24).filter(|path| path.is_file()) {
