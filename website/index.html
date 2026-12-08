@@ -310,7 +310,7 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
   <div class="band" data-band>
     <div class="band-text">
       <p class="band-line">One file carries the whole note.</p>
-      <p class="band-more">A portable .smd holds the Markdown with its images, diagrams and other assets in one compressed file, so a note travels as a single attachment and opens ready to edit. Plain .md stays plain.</p>
+      <p class="band-more">Notes are plain .md with images beside them. To share one, export a .reze: the note and its assets in a single file that opens ready to edit, and unpacks back to .md and its images in one step.</p>
     </div>
     <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Show file formats" data-ui><span></span></button>
     <div class="band-media"><img class="t-light" src="/assets/media/source-light-1440.webp?v=24e72913" srcset="/assets/media/source-light-960.webp?v=febff7fc 960w, /assets/media/source-light-1440.webp?v=24e72913 1440w" sizes="(min-width: 1100px) 50vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Source mode showing the plain Markdown of the note"><img class="t-dark" src="/assets/media/source-dark-1440.webp?v=9218c09d" srcset="/assets/media/source-dark-960.webp?v=8f35dca2 960w, /assets/media/source-dark-1440.webp?v=9218c09d 1440w" sizes="(min-width: 1100px) 50vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt=""></div>
@@ -326,7 +326,7 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
   </div>
   <div class="exchange">
     <p class="call-line">Then export a note.</p>
-    <div class="call"><pre><code>super-md engine export fourier-series.smd fourier-series.pdf</code></pre><button class="copy" type="button" data-copy="super-md engine export fourier-series.smd fourier-series.pdf">Copy</button></div>
+    <div class="call"><pre><code>super-md engine export fourier-series.md fourier-series.pdf</code></pre><button class="copy" type="button" data-copy="super-md engine export fourier-series.md fourier-series.pdf">Copy</button></div>
     <p class="response">A vector PDF, typeset offline by the built-in Typst engine. The Export dialog does the same with page size, margins and fonts.</p>
   </div>
   <div class="exchange">
@@ -463,15 +463,15 @@ sudo dnf install super-md</code></pre><button class="copy" type="button" data-co
     </details>
     <details name="faq">
       <summary>Is Reze the app that was called Super MD?</summary>
-      <p>Yes. Super MD was renamed Reze in December 2026. Your notes, .smd files, settings and installed apps keep working, and updates continue as before.</p>
+      <p>Yes. Super MD was renamed Reze in December 2026. Your notes, older .smd files, settings and installed apps keep working, and updates continue as before.</p>
     </details>
     <details name="faq">
-      <summary>What is a .smd file?</summary>
-      <p>A portable note: the Markdown with its images, diagrams and other assets in one compressed file, so a note with figures travels as a single attachment and stays fully editable. The format is documented in the repository.</p>
+      <summary>What is a .reze file?</summary>
+      <p>A note and its images packed into one file, for sending or archiving. It stays editable. Everyday notes are plain .md; you never need .reze.</p>
     </details>
     <details name="faq">
-      <summary>Can I turn a .smd back into ordinary Markdown?</summary>
-      <p>Yes, in one step. Export it as Markdown to get the .md with its images in a folder beside it, or choose ZIP export to get the note and every asset in a single archive. The command line can unpack a .smd too.</p>
+      <summary>How do I get plain Markdown back?</summary>
+      <p>Unpack it in the app, from the command line or through your agent: you get the .md with its images in a folder beside it. Packing works the other way. Older .smd files open the same way.</p>
     </details>
   </div>
 </section>
