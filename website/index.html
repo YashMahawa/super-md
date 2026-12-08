@@ -3,27 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Super MD: native Markdown study notes with LaTeX, light on memory</title>
-<meta name="description" content="Super MD is a free, open-source Markdown note-taking app with LaTeX, diagrams, step cards and offline PDF export. Its interface is native on each OS (GTK4 on Linux, Jetpack Compose on Android) in Material 3 Expressive, so it opens fast and stays light. A lightweight Obsidian alternative.">
-<link rel="canonical" href="https://supermd.vercel.app/">
+<title>Reze — fast native Markdown notes</title>
+<meta name="description" content="Reze — fast native Markdown notes. Reze (formerly Super MD) is a free, open-source Markdown note-taking app with LaTeX, diagrams, step cards and offline PDF export. Its interface is native on each OS (GTK4 on Linux, Jetpack Compose on Android) in Material 3 Expressive, so it opens fast and stays light. A lightweight Obsidian alternative.">
+<link rel="canonical" href="https://reze.agichaos.dev/">
 <meta name="theme-color" content="#1c1a18" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f4f3f1" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="/assets/brand-mark.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Super MD">
-<meta property="og:url" content="https://supermd.vercel.app/">
-<meta property="og:title" content="Super MD: native Markdown study notes, light on memory">
-<meta property="og:description" content="LaTeX, diagrams, step cards and offline PDF in a Markdown app with a native interface per OS. Material 3 Expressive. Free and open source.">
-<meta property="og:image" content="https://supermd.vercel.app/assets/og.png">
+<meta property="og:site_name" content="Reze — fast native Markdown notes">
+<meta property="og:url" content="https://reze.agichaos.dev/">
+<meta property="og:title" content="Reze — fast native Markdown notes">
+<meta property="og:description" content="Reze is a free, open-source Markdown notes app: LaTeX, diagrams, step cards and offline PDF in a Markdown app with a native interface per OS. Material 3 Expressive. Free and open source.">
+<meta property="og:image" content="https://reze.agichaos.dev/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Super MD showing a Fourier series note with typeset equations">
+<meta property="og:image:alt" content="Reze — fast native Markdown notes: the Reze logo beside a Fourier series note">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Super MD: native Markdown study notes, light on memory">
-<meta name="twitter:description" content="LaTeX, diagrams, step cards and offline PDF in a Markdown app with a native interface per OS.">
-<meta name="twitter:image" content="https://supermd.vercel.app/assets/og.png">
+<meta name="twitter:title" content="Reze — fast native Markdown notes">
+<meta name="twitter:description" content="Reze, a free Markdown notes app: LaTeX, diagrams, step cards and offline PDF in a Markdown app with a native interface per OS.">
+<meta name="twitter:image" content="https://reze.agichaos.dev/assets/og.png">
 <link rel="preload" href="/assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" as="image" href="/assets/media/read-light-1440.webp" imagesrcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w" imagesizes="(min-width: 1100px) 62vw, 100vw" fetchpriority="high">
 <link rel="stylesheet" href="/styles.css">
@@ -38,20 +39,23 @@
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
-  "name": "Super MD",
-  "url": "https://supermd.vercel.app/",
+  "name": "Reze",
+  "alternateName": ["Reze — fast native Markdown notes", "Reze Markdown notes", "Super MD"],
+  "slogan": "Reze — fast native Markdown notes",
+  "url": "https://reze.agichaos.dev/",
   "applicationCategory": "ProductivityApplication",
   "applicationSubCategory": "Markdown editor and note-taking app",
   "operatingSystem": "Linux, Android, macOS, Windows",
-  "description": "A Markdown note-taking app for study notes with LaTeX, diagrams, step cards and offline PDF export, with a native interface on each operating system.",
+  "description": "Reze — fast native Markdown notes. A Markdown note-taking app for study notes with LaTeX, diagrams, step cards and offline PDF export, with a native interface on each operating system.",
   "license": "https://opensource.org/licenses/MIT",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "downloadUrl": "https://github.com/YashMahawa/super-md/releases",
+  "downloadUrl": "https://github.com/YashMahawa/reze/releases",
   "softwareVersion": "0.7.0-beta",
-  "screenshot": "https://supermd.vercel.app/assets/media/read-light-1440.webp",
+  "image": "https://reze.agichaos.dev/assets/og.png",
+  "screenshot": "https://reze.agichaos.dev/assets/media/read-light-1440.webp",
   "author": { "@type": "Person", "name": "Yash Mahawa", "url": "https://github.com/YashMahawa" },
-  "codeRepository": "https://github.com/YashMahawa/super-md"
+  "codeRepository": "https://github.com/YashMahawa/reze"
 }
 </script>
 </head>
@@ -59,7 +63,7 @@
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="bar">
-  <a class="wordmark" href="/" aria-label="Super MD home"><img src="/assets/brand-mark.svg" width="28" height="28" alt=""> Super MD</a>
+  <a class="wordmark" href="/" aria-label="Reze, fast native Markdown notes: home"><img src="/assets/brand-mark.svg" width="28" height="28" alt=""> Reze</a>
   <nav aria-label="Sections">
     <a href="#speed">Benchmarks</a>
     <a href="#agents">Agents</a>
@@ -78,15 +82,15 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="hero-copy">
     <h1 id="hero-title">Light, native study notes</h1>
-    <p class="lead">Super MD is a Markdown note-taking app for LaTeX, diagrams and step-by-step explanations. Its interface is written natively for each system, GTK4 on Linux and Jetpack Compose on Android, in Material 3 Expressive.</p>
+    <p class="lead">Reze is a fast, native Markdown note-taking app for LaTeX, diagrams and step-by-step explanations. Its interface is written natively for each system, GTK4 on Linux and Jetpack Compose on Android, in Material 3 Expressive.</p>
     <p class="hero-note">With a 241 KB maths note open: 73 MB of memory against Obsidian’s 462 MB. <a href="#speed">See the benchmark</a>.</p>
     <div class="actions">
       <a class="btn" href="#install" data-install-cta>Install for Linux</a>
-      <a class="link" href="https://github.com/YashMahawa/super-md">Source on GitHub <span aria-hidden="true">→</span></a>
+      <a class="link" href="https://github.com/YashMahawa/reze">Source on GitHub <span aria-hidden="true">→</span></a>
     </div>
   </div>
 
-  <figure class="hero-stage" data-ui aria-label="Super MD showing a Fourier series note">
+  <figure class="hero-stage" data-ui aria-label="Reze showing a Fourier series note">
     <div class="mode-bar" role="tablist" aria-label="Editing mode">
       <span class="mode-pill" aria-hidden="true"></span>
       <button role="tab" type="button" data-mode="live" aria-selected="false">Live</button>
@@ -95,12 +99,12 @@
       <button role="tab" type="button" data-mode="dark" aria-selected="false">Read, dark</button>
     </div>
     <div class="shots">
-      <img class="shot is-on" data-shot="read" src="/assets/media/read-light-1440.webp" srcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" alt="Super MD in Read mode: a Fourier series note with a callout, typeset equations and a contents outline">
+      <img class="shot is-on" data-shot="read" src="/assets/media/read-light-1440.webp" srcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" alt="Reze in Read mode: a Fourier series note with a callout, typeset equations and a contents outline">
       <img class="shot" data-shot="live" src="/assets/media/live-light-1440.webp" srcset="/assets/media/live-light-960.webp 960w, /assets/media/live-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Live mode: the equation under the caret shows its LaTeX source while the rest stays typeset">
       <img class="shot" data-shot="source" src="/assets/media/source-light-1440.webp" srcset="/assets/media/source-light-960.webp 960w, /assets/media/source-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Source mode: the Markdown with syntax-highlighted LaTeX and line numbers">
       <img class="shot" data-shot="dark" src="/assets/media/read-dark-1440.webp" srcset="/assets/media/read-dark-960.webp 960w, /assets/media/read-dark-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="The same note in the dark theme">
     </div>
-    <figcaption>Real captures of Super MD for Linux (GTK4 preview build). Choose a mode above.</figcaption>
+    <figcaption>Real captures of Reze for Linux (GTK4 preview build). Choose a mode above.</figcaption>
   </figure>
 </section>
 
@@ -123,16 +127,16 @@
   <div class="bench-figure">
     <p class="bench-num" aria-live="polite"><span data-bench-value>–</span><span class="bench-unit" data-bench-unit></span></p>
     <div class="bench-bars" aria-hidden="true">
-      <div class="bench-row is-us"><span class="bench-name">Super MD</span><span class="bench-track"><span class="bench-bar" data-bench-bar="supermd"></span></span><span class="bench-val" data-bench-val="supermd"></span></div>
+      <div class="bench-row is-us"><span class="bench-name">Reze</span><span class="bench-track"><span class="bench-bar" data-bench-bar="supermd"></span></span><span class="bench-val" data-bench-val="supermd"></span></div>
       <div class="bench-row"><span class="bench-name">Obsidian</span><span class="bench-track"><span class="bench-bar" data-bench-bar="obsidian"></span></span><span class="bench-val" data-bench-val="obsidian"></span></div>
     </div>
     <p class="bench-explain" data-bench-explain></p>
   </div>
   <div class="bench-table-wrap">
   <table class="bench-table">
-    <caption data-bench-caption>Median of 5 runs per app and note. Intel Core i3-1315U, 16 GB RAM, Arch Linux, headless Wayland at 1920×1080. Super MD for Linux, commit adf2b986; Obsidian 1.15.1 in Reading view. Fresh profiles, same note.</caption>
+    <caption data-bench-caption>Median of 5 runs per app and note. Intel Core i3-1315U, 16 GB RAM, Arch Linux, headless Wayland at 1920×1080. Reze for Linux, commit adf2b986; Obsidian 1.15.1 in Reading view. Fresh profiles, same note.</caption>
     <!-- bench:table -->
-    <thead><tr><td></td><th scope="colgroup" colspan="2">Small note</th><th scope="colgroup" colspan="2">Medium note</th><th scope="colgroup" colspan="2">Large note</th></tr><tr><th scope="col">Median</th><th scope="col">Super MD</th><th scope="col">Obsidian</th><th scope="col">Super MD</th><th scope="col">Obsidian</th><th scope="col">Super MD</th><th scope="col">Obsidian</th></tr></thead>
+    <thead><tr><td></td><th scope="colgroup" colspan="2">Small note</th><th scope="colgroup" colspan="2">Medium note</th><th scope="colgroup" colspan="2">Large note</th></tr><tr><th scope="col">Median</th><th scope="col">Reze</th><th scope="col">Obsidian</th><th scope="col">Reze</th><th scope="col">Obsidian</th><th scope="col">Reze</th><th scope="col">Obsidian</th></tr></thead>
     <tbody>
       <tr><th scope="row">Memory (PSS)</th><td>50 MB</td><td>402 MB</td><td>56 MB</td><td>413 MB</td><td>73 MB</td><td>462 MB</td></tr>
       <tr><th scope="row">Note fully drawn</th><td>0.37 s</td><td>1.07 s</td><td>0.52 s</td><td>1.30 s</td><td>0.65 s</td><td>1.38 s</td></tr>
@@ -145,7 +149,7 @@
     <!-- /bench:table -->
   </table>
   </div>
-  <p class="bench-foot">Obsidian won one comparison: scroll CPU on the small note (1.7 % against 2.1 %). That note fits on one screen, so neither app had anything to scroll. Scrolling is measured as CPU use, not frame rate. Every raw run, the note generator and the script are public: <a href="https://github.com/YashMahawa/super-md/blob/main/benchmarks/README.md">read the method and run it yourself</a>.</p>
+  <p class="bench-foot">Obsidian won one comparison: scroll CPU on the small note (1.7 % against 2.1 %). That note fits on one screen, so neither app had anything to scroll. Scrolling is measured as CPU use, not frame rate. Every raw run, the note generator and the script are public: <a href="https://github.com/YashMahawa/reze/blob/main/benchmarks/README.md">read the method and run it yourself</a>.</p>
 </section>
 
 <section class="agents" id="agents" aria-labelledby="agents-title">
@@ -172,7 +176,7 @@
       </div>
     </div>
     <ol class="agents-beats">
-      <li data-beat="note"><h3>You are revising</h3><p>The Fourier coefficients table is open in Super MD. Nothing is selected or copied.</p></li>
+      <li data-beat="note"><h3>You are revising</h3><p>The Fourier coefficients table is open in Reze. Nothing is selected or copied.</p></li>
       <li data-beat="voice"><h3>You ask out loud</h3><p>Talk to your assistant the way you would ask a friend sitting next to you.</p></li>
       <li data-beat="context"><h3>It already has the note</h3><p>Over MCP the agent reads the open tab, including edits you have not saved, and can look at a picture of the note as it appears on your screen. On Android and in the 0.6 desktop app it also knows your selection.</p></li>
       <li data-beat="answer"><h3>The answer fits your page</h3><p>It explains the exact row you were looking at, in your notation.</p></li>
@@ -185,8 +189,8 @@
     </figure>
     <div class="cloud-copy">
       <h3>Local, or from the web in one click</h3>
-      <p>Desktop agents such as Claude Code, Codex, Cursor and Gemini CLI connect over local MCP; Settings adds Super MD to each of them. For claude.ai or ChatGPT on the web, <b>Get a link</b> opens a free Cloudflare quick tunnel from your computer, protected by a private token. Agent access is off until you turn it on.</p>
-      <p class="fine">The conversation above is an illustration; the before and after notes are real captures of an agent edit sent through Super MD’s MCP server. Voice depends on your assistant app.</p>
+      <p>Desktop agents such as Claude Code, Codex, Cursor and Gemini CLI connect over local MCP; Settings adds Reze to each of them. For claude.ai or ChatGPT on the web, <b>Get a link</b> opens a free Cloudflare quick tunnel from your computer, protected by a private token. Agent access is off until you turn it on.</p>
+      <p class="fine">The conversation above is an illustration; the before and after notes are real captures of an agent edit sent through Reze’s MCP server. Voice depends on your assistant app.</p>
     </div>
   </div>
 </section>
@@ -213,7 +217,7 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
 ![Partial sums](assets/partial-sums.gif)
 ````</code></pre>
   </div>
-  <figure class="deck" data-ui data-deck aria-roledescription="carousel" aria-label="A step card in Super MD">
+  <figure class="deck" data-ui data-deck aria-roledescription="carousel" aria-label="A step card in Reze">
     <div class="deck-frames" aria-live="polite">
       <img class="deck-frame is-on" src="/assets/media/step1-1050.webp" srcset="/assets/media/step1-700.webp 700w, /assets/media/step1-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="Step 1 of 5, One term: a single sine wave and its equation">
       <img class="deck-frame" src="/assets/media/step2-1050.webp" srcset="/assets/media/step2-700.webp 700w, /assets/media/step2-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="Step 2 of 5, Three terms: the first and third harmonics with the formula">
@@ -226,7 +230,7 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
       <span class="deck-pos"><span class="deck-count" data-deck-count>1 / 5</span><span class="deck-dots" aria-hidden="true"><i class="is-on"></i><i></i><i></i><i></i><i></i></span></span>
       <button type="button" class="btn" data-deck-next>Next</button>
     </div>
-    <figcaption>Real captures of the step card in Super MD for Linux.</figcaption>
+    <figcaption>Real captures of the step card in Reze for Linux.</figcaption>
   </figure>
 </section>
 
@@ -273,7 +277,7 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
   <h2 id="how-title">From install to PDF</h2>
   <div class="exchange">
     <p class="call-line">First, install it.</p>
-    <div class="call"><pre><code data-cmd-linux>curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh</code></pre><button class="copy" type="button" data-copy="curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh">Copy</button></div>
+    <div class="call"><pre><code data-cmd-linux>curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh</code></pre><button class="copy" type="button" data-copy="curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh">Copy</button></div>
     <p class="response">It adds the signed apt, dnf or pacman repository on Debian, Ubuntu, Fedora and Arch, or an AppImage elsewhere, and offers to set up your AI agents.</p>
   </div>
   <div class="exchange">
@@ -291,7 +295,7 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
 <section class="platforms" id="platforms" aria-labelledby="platforms-title">
   <div class="platforms-head">
     <h2 id="platforms-title">One native app per system</h2>
-    <a class="btn" href="https://github.com/YashMahawa/super-md/releases">All releases</a>
+    <a class="btn" href="https://github.com/YashMahawa/reze/releases">All releases</a>
   </div>
   <div class="tabs" data-tabs>
     <div class="tab-list" role="tablist" aria-label="Platform">
@@ -318,12 +322,12 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
       </div>
     </div>
     <div class="tab-panel" role="tabpanel" id="panel-mac" aria-labelledby="tab-mac" hidden>
-      <div class="row"><b>Today</b><span>Super MD 0.6.34: Qt Quick interface with a web-based note view. DMG for Apple silicon and Intel.</span></div>
+      <div class="row"><b>Today</b><span>0.6.34 (released as Super MD): Qt Quick interface with a web-based note view. DMG for Apple silicon and Intel.</span></div>
       <div class="row"><b>Next</b><span>A native macOS interface is being written. It will use the same Rust core as Linux.</span></div>
       <div class="row"><b>Signing</b><span>Ad-hoc signed, not notarized: allow it once in System Settings.</span></div>
     </div>
     <div class="tab-panel" role="tabpanel" id="panel-win" aria-labelledby="tab-win" hidden>
-      <div class="row"><b>Today</b><span>Super MD 0.6.34: Qt Quick interface with a web-based note view. x64 installer.</span></div>
+      <div class="row"><b>Today</b><span>0.6.34 (released as Super MD): Qt Quick interface with a web-based note view. x64 installer.</span></div>
       <div class="row"><b>Next</b><span>A native Windows interface is being written on the same Rust core.</span></div>
       <div class="row"><b>Signing</b><span>The installer is not code-signed yet; SmartScreen may ask once.</span></div>
     </div>
@@ -331,7 +335,7 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
 </section>
 
 <section class="install" id="install" aria-labelledby="install-title">
-  <h2 id="install-title" class="install-line">Install Super MD on
+  <h2 id="install-title" class="install-line">Install Reze on
     <label class="visually-hidden" for="os-pick">Operating system</label>
     <select id="os-pick" data-os-pick>
       <option value="linux">Linux</option>
@@ -345,38 +349,38 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
   </h2>
   <div class="install-body" data-install-body>
     <div class="install-panel" data-os="linux">
-      <div class="call"><pre><code>curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh</code></pre><button class="copy" type="button" data-copy="curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh">Copy</button></div>
-      <p>Uses your package manager where Super MD has a signed repository, otherwise an AppImage in <span class="path">~/.local</span>. Remove it with <span class="path">… | sh -s -- --uninstall</span>.</p>
+      <div class="call"><pre><code>curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh</code></pre><button class="copy" type="button" data-copy="curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh">Copy</button></div>
+      <p>Uses your package manager where Reze has a signed repository, otherwise an AppImage in <span class="path">~/.local</span>. Remove it with <span class="path">… | sh -s -- --uninstall</span>.</p>
     </div>
     <div class="install-panel" data-os="arch" hidden>
-      <div class="call"><pre><code>curl -fsSLo super-md.asc https://yashmahawa.github.io/super-md/super-md.asc
+      <div class="call"><pre><code>curl -fsSLo super-md.asc https://yashmahawa.github.io/reze/super-md.asc
 sudo pacman-key --add super-md.asc
 sudo pacman-key --lsign-key 7F2F4DE0749FCB6CF258F571E10363086D934BF4
-printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/super-md/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/reze/arch/$arch\n' | sudo tee -a /etc/pacman.conf
 sudo pacman -Syu super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
       <p>The repository and packages are signed with key 7F2F 4DE0 749F CB6C F258 F571 E103 6308 6D93 4BF4.</p>
     </div>
     <div class="install-panel" data-os="debian" hidden>
-      <div class="call"><pre><code>sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/super-md/apt/super-md-archive-keyring.gpg
-sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/super-md/apt/super-md.sources
+      <div class="call"><pre><code>sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/reze/apt/super-md-archive-keyring.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/reze/apt/super-md.sources
 sudo apt update && sudo apt install super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
       <p>Debian 13, Ubuntu 25.04 and newer. Older releases lack GTK 4.14.</p>
     </div>
     <div class="install-panel" data-os="fedora" hidden>
-      <div class="call"><pre><code>sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/super-md/rpm/super-md.repo
+      <div class="call"><pre><code>sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/reze/rpm/super-md.repo
 sudo dnf install super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
       <p>Fedora 41 and newer. dnf asks once to import the signing key.</p>
     </div>
     <div class="install-panel" data-os="android" hidden>
-      <p><a class="btn" href="https://github.com/YashMahawa/super-md/releases/download/v0.6.34/Super-MD-0.6.34-arm64-release.apk">Download the APK</a></p>
-      <p>Version 0.6.34 for Android 8 and newer on ARM64. Want the newest build? Get the <a href="https://github.com/YashMahawa/super-md/releases/download/v0.7.0-beta.3/Super-MD-0.7.0-beta.3-arm64-release.apk">0.7.0 beta APK</a>. Android asks you to allow the install once.</p>
+      <p><a class="btn" href="https://github.com/YashMahawa/reze/releases/download/v0.6.34/Super-MD-0.6.34-arm64-release.apk">Download the APK</a></p>
+      <p>Version 0.6.34 for Android 8 and newer on ARM64. Want the newest build? Get the <a href="https://github.com/YashMahawa/reze/releases/download/v0.7.0-beta.3/Super-MD-0.7.0-beta.3-arm64-release.apk">0.7.0 beta APK</a>. Android asks you to allow the install once.</p>
     </div>
     <div class="install-panel" data-os="mac" hidden>
-      <p><a class="btn" href="https://github.com/YashMahawa/super-md/releases/download/v0.6.34/Super-MD_0.6.34_aarch64.dmg">Apple silicon DMG</a> <a class="link" href="https://github.com/YashMahawa/super-md/releases/download/v0.6.34/Super-MD_0.6.34_x64.dmg">Intel DMG <span aria-hidden="true">→</span></a></p>
+      <p><a class="btn" href="https://github.com/YashMahawa/reze/releases/download/v0.6.34/Super-MD_0.6.34_aarch64.dmg">Apple silicon DMG</a> <a class="link" href="https://github.com/YashMahawa/reze/releases/download/v0.6.34/Super-MD_0.6.34_x64.dmg">Intel DMG <span aria-hidden="true">→</span></a></p>
       <p>Version 0.6.34 (Qt). The native macOS app is in progress.</p>
     </div>
     <div class="install-panel" data-os="windows" hidden>
-      <p><a class="btn" href="https://github.com/YashMahawa/super-md/releases/download/v0.6.34/Super-MD_0.6.34_x64-setup.exe">Download the installer</a></p>
+      <p><a class="btn" href="https://github.com/YashMahawa/reze/releases/download/v0.6.34/Super-MD_0.6.34_x64-setup.exe">Download the installer</a></p>
       <p>Version 0.6.34 (Qt) for 64-bit Windows. The native Windows app is in progress.</p>
     </div>
   </div>
@@ -387,7 +391,7 @@ sudo dnf install super-md</code></pre><button class="copy" type="button" data-co
   <div class="faq-list">
     <details name="faq" open>
       <summary>Is it free?</summary>
-      <p>Yes. Super MD is open source under the MIT licence, with no account or subscription. Update checks can be turned off.</p>
+      <p>Yes. Reze is open source under the MIT licence, with no account or subscription. Update checks can be turned off.</p>
     </details>
     <details name="faq">
       <summary>Can it replace Obsidian for me?</summary>
@@ -403,7 +407,7 @@ sudo dnf install super-md</code></pre><button class="copy" type="button" data-co
     </details>
     <details name="faq">
       <summary>What about macOS and Windows?</summary>
-      <p>Today they run Super MD 0.6.34, which has a Qt interface and a web-based note view. Native interfaces for both are being written on the same Rust core as the Linux app.</p>
+      <p>Today they run 0.6.34, released as Super MD, which has a Qt interface and a web-based note view. Native interfaces for both are being written on the same Rust core as the Linux app.</p>
     </details>
     <details name="faq">
       <summary>Do my notes leave my computer?</summary>
@@ -412,6 +416,10 @@ sudo dnf install super-md</code></pre><button class="copy" type="button" data-co
     <details name="faq">
       <summary>Which Linux distributions work?</summary>
       <p>Any x86-64 distribution with GTK 4.14 and Pango 1.56 or newer: Debian 13, Ubuntu 25.04, Fedora 41, Arch and their successors. Ubuntu 24.04 and Debian 12 are too old for the native app; use the 0.6.34 AppImage there.</p>
+    </details>
+    <details name="faq">
+      <summary>Is Reze the app that was called Super MD?</summary>
+      <p>Yes. Super MD was renamed Reze in December 2026. Your notes, .smd files, settings and installed apps keep working, and updates continue as before.</p>
     </details>
     <details name="faq">
       <summary>What is a .smd file?</summary>
@@ -424,9 +432,9 @@ sudo dnf install super-md</code></pre><button class="copy" type="button" data-co
 
 <footer class="foot">
   <div class="tile t-statement"><p>Native study notes, written for each system and kept small on purpose.</p><small>MIT licence · Manrope under the SIL Open Font License</small></div>
-  <nav class="tile t-nav" aria-label="Footer"><a href="https://github.com/YashMahawa/super-md">GitHub</a><a href="https://github.com/YashMahawa/super-md/releases">Releases</a><a href="https://github.com/YashMahawa/super-md/blob/main/docs/AUTHORING.md">Authoring guide</a><a href="https://github.com/YashMahawa/super-md/issues">Report a problem</a></nav>
+  <nav class="tile t-nav" aria-label="Footer"><a href="https://github.com/YashMahawa/reze">GitHub</a><a href="https://github.com/YashMahawa/reze/releases">Releases</a><a href="https://github.com/YashMahawa/reze/blob/main/docs/AUTHORING.md">Authoring guide</a><a href="https://github.com/YashMahawa/reze/issues">Report a problem</a></nav>
   <div class="tile t-version"><p>Linux and Android 0.7.0 beta<br>Stable 0.6.34 for Android, macOS, Windows</p></div>
-  <div class="tile t-word" aria-hidden="true">Super MD</div>
+  <div class="tile t-word" aria-hidden="true">Reze</div>
   <a class="tile t-cta" href="#install"><span>Install it</span><svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true"><path d="M12 44 44 12M20 12h24v24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
 </footer>
 

@@ -28,7 +28,7 @@
     "paint_frac": 0.01
   },
   "runs": 5,
-  "method": "https://github.com/YashMahawa/super-md/blob/main/benchmarks/README.md",
+  "method": "https://github.com/YashMahawa/reze/blob/main/benchmarks/README.md",
   "notes": [
     "small",
     "medium",

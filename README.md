@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://supermd.vercel.app">Website</a> ·
+  <a href="https://reze.agichaos.dev">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#benchmarks-vs-obsidian">Benchmarks</a> ·
   <a href="docs/AUTHORING.md">Authoring guide</a> ·
@@ -108,23 +108,23 @@ private token; no account is needed. Agent access is off until you turn it on.
 ### Linux
 
 ```sh
-curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh
+curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh
 ```
 
 The installer adds the signed package repository for your distribution, or
 installs an AppImage in `~/.local` elsewhere. Uninstall with
-`curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh -s -- --uninstall`.
+`curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh -s -- --uninstall`.
 
-The native Linux app ([0.7.0 beta](https://github.com/YashMahawa/super-md/releases/tag/v0.7.0-beta.3), x86-64) needs GTK 4.14 and Pango 1.56:
+The native Linux app ([0.7.0 beta](https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.3), x86-64) needs GTK 4.14 and Pango 1.56:
 Debian 13, Ubuntu 25.04, Fedora 41, Arch, or newer. On older systems use the
-0.6.34 AppImage from [Releases](https://github.com/YashMahawa/super-md/releases).
+0.6.34 AppImage from [Releases](https://github.com/YashMahawa/reze/releases).
 
 <details>
 <summary>Debian and Ubuntu (apt)</summary>
 
 ```sh
-sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/super-md/apt/super-md-archive-keyring.gpg
-sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/super-md/apt/super-md.sources
+sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/reze/apt/super-md-archive-keyring.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/reze/apt/super-md.sources
 sudo apt update && sudo apt install super-md
 ```
 
@@ -134,7 +134,7 @@ sudo apt update && sudo apt install super-md
 <summary>Fedora (dnf)</summary>
 
 ```sh
-sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/super-md/rpm/super-md.repo
+sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/reze/rpm/super-md.repo
 sudo dnf install super-md
 ```
 
@@ -144,10 +144,10 @@ sudo dnf install super-md
 <summary>Arch Linux (pacman)</summary>
 
 ```sh
-curl -fsSLo super-md.asc https://yashmahawa.github.io/super-md/super-md.asc
+curl -fsSLo super-md.asc https://yashmahawa.github.io/reze/super-md.asc
 sudo pacman-key --add super-md.asc
 sudo pacman-key --lsign-key 7F2F4DE0749FCB6CF258F571E10363086D934BF4
-printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/super-md/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/reze/arch/$arch\n' | sudo tee -a /etc/pacman.conf
 sudo pacman -Syu super-md
 ```
 
@@ -160,9 +160,9 @@ AppImage and tarball, is in [packaging/linux](packaging/linux/README.md).
 ### Android
 
 Download `Super-MD-0.6.34-arm64-release.apk` from the
-[0.6.34 release](https://github.com/YashMahawa/super-md/releases/tag/v0.6.34),
+[0.6.34 release](https://github.com/YashMahawa/reze/releases/tag/v0.6.34),
 or try the newest build,
-[`Super-MD-0.7.0-beta.3-arm64-release.apk`](https://github.com/YashMahawa/super-md/releases/tag/v0.7.0-beta.3).
+[`Super-MD-0.7.0-beta.3-arm64-release.apk`](https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.3).
 Android 8 or newer, ARM64.
 
 <img src="docs/assets/readme/android-reading.webp" width="240" alt="Super MD on Android: reading view with a callout, equations and a table">
@@ -171,7 +171,7 @@ Android 8 or newer, ARM64.
 
 Native apps for both are being written on the same Rust core as Linux. Until
 they ship, use **Super MD 0.6.34** (Qt interface with a web-based note view)
-from the [0.6.34 release](https://github.com/YashMahawa/super-md/releases/tag/v0.6.34):
+from the [0.6.34 release](https://github.com/YashMahawa/reze/releases/tag/v0.6.34):
 `Super-MD_0.6.34_aarch64.dmg` (Apple silicon), `Super-MD_0.6.34_x64.dmg`
 (Intel) or `Super-MD_0.6.34_x64-setup.exe` (Windows x64). macOS builds are
 ad-hoc signed, not notarized; the Windows installer is not code-signed yet.
@@ -285,7 +285,7 @@ and the [skill installation guide](docs/skills/INSTALL.md).
 <summary>Install only the Linux CLI</summary>
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/YashMahawa/super-md/main/scripts/install-cli.py | python3
+curl -fsSL https://raw.githubusercontent.com/YashMahawa/reze/main/scripts/install-cli.py | python3
 ```
 
 Installs or updates the executable in `~/.local/bin` with checksum
@@ -337,7 +337,7 @@ Use Ctrl on Linux and Windows and Command on macOS.
 </details>
 
 Bug reports and pull requests are welcome on
-[GitHub issues](https://github.com/YashMahawa/super-md/issues).
+[GitHub issues](https://github.com/YashMahawa/reze/issues).
 
 ## License
 

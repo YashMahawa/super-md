@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://supermd.vercel.app/sitemap.xml
+Sitemap: https://reze.agichaos.dev/sitemap.xml
