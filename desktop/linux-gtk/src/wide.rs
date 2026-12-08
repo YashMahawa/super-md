@@ -1,8 +1,10 @@
-//! Wide blocks (display maths, tables, code): never clipped, shrunk or
-//! wrapped. Each scrolls sideways on its own: a horizontal (or Shift+wheel)
-//! scroll moves just that block while a vertical one still scrolls the
-//! page, Left/Right/Home/End pan the block that is focused (or, in a
-//! read-only view, hovered), and edge fades show there is more.
+//! Wide blocks (display maths that cannot break, tables whose columns
+//! cannot fit): never clipped or shrunk. Code wraps instead, and a display
+//! formula breaks onto lines where it can (`math_wrap`). Each wide block
+//! scrolls sideways on its own: a horizontal (or Shift+wheel) scroll moves
+//! just that block while a vertical one still scrolls the page,
+//! Left/Right/Home/End pan the block that is focused (or, in a read-only
+//! view, hovered), and edge fades show there is more.
 use gtk::{gdk, glib, prelude::*};
 use std::cell::RefCell;
 

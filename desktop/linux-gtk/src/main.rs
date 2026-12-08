@@ -2266,11 +2266,15 @@ fn preview_buffer(
         .collect();
     // Keeps a dash on the line of the word before it, as Chromium does.
     let dash_glue = gtk::TextTag::builder().allow_breaks(false).build();
+    // Code wraps to the column (never scrolls sideways); a wrapped row
+    // hangs two characters in from its line's start, so continuations read
+    // as such. Copying gives the original lines: the wrap is only drawn.
     let code_block = gtk::TextTag::builder()
         .family(reader_layout::MONO)
         .scale(0.88)
-        .wrap_mode(gtk::WrapMode::None)
-        .left_margin(18)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .left_margin(18 + reader_layout::CODE_HANG)
+        .indent(-reader_layout::CODE_HANG)
         .right_margin(18)
         .accumulative_margin(true)
         .build();

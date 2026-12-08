@@ -10,6 +10,9 @@ use gtk::{gdk, pango, prelude::*};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+/// How far a wrapped row of code hangs in from its line's start (about
+/// two characters of the code font).
+pub(super) const CODE_HANG: i32 = 20;
 pub(super) const MONO: &str = "JetBrains Mono, Noto Sans Mono, monospace";
 
 pub(super) struct HeadingStyle {
