@@ -1853,6 +1853,16 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
         assert!(export("![figure](figure.svg)", &options, &assets).unwrap().starts_with(b"%PDF-"));
     }
     #[test]
+    fn line_breaks_between_formulas_in_table_cells_typeset() {
+        // SNS notes §2.2: `$a$<br>$b$` in one cell is two formulas, one per line.
+        let note = "| Kind | Form |\n|---|---|\n| Finite | $y(t) = \\int_{t-T}^t x(\\tau)d\\tau$<br>$y[n] = \\sum_{k=0}^M b_k x[n-k]$ |\n";
+        let typst_src = source(note, &PdfOptions::default(), &HashMap::new()).unwrap();
+        assert!(typst_src.contains("#linebreak()"), "{typst_src}");
+        assert!(!typst_src.contains("<br"), "{typst_src}");
+        export(note, &PdfOptions::default(), &HashMap::new()).unwrap();
+    }
+
+    #[test]
     fn wide_math_in_table_cells_fits_the_column() {
         let formula = (0..35).map(|i| format!("x_{{{i}}}")).collect::<Vec<_>>().join("+");
         let md = format!("| Expression | Meaning |\n|---|---|\n| ${formula}$ | All terms remain visible |\n\n$$ {formula} $$\n");

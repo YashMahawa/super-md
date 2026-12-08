@@ -128,6 +128,11 @@ impl Reader {
             Event::DisplayMath(text) => self.push_math(&text, RunKind::DisplayMath, math_source),
             Event::SoftBreak => self.push(" ", RunKind::Text, None),
             Event::HardBreak => self.push("\n", RunKind::Text, None),
+            // `<br>` is a line break, also inside table cells and between
+            // formulas, where Markdown has no other way to write one.
+            Event::Html(text) | Event::InlineHtml(text) if is_line_break(&text) => {
+                self.push("\n", RunKind::Text, None)
+            }
             Event::Html(text) | Event::InlineHtml(text)
                 if !text.trim_start().starts_with("<!--") =>
             {
@@ -302,6 +307,14 @@ impl Reader {
             _ => {}
         }
     }
+}
+
+/// `<br>`, `<br/>` or `<br />`, in any case.
+pub fn is_line_break(html: &str) -> bool {
+    let tag = html.trim().to_ascii_lowercase();
+    let Some(rest) = tag.strip_prefix("<br") else { return false };
+    let rest = rest.trim_end_matches('>').trim_end_matches('/').trim();
+    rest.is_empty() && tag.ends_with('>')
 }
 
 fn markdown_options() -> Options {
@@ -660,6 +673,23 @@ mod table_math_tests {
         let text: String = blocks.iter().flat_map(|block| &block.runs).filter(|run| run.kind == RunKind::Text).map(|run| run.text.as_str()).collect();
         assert!(!text.contains('$') && !text.contains("vert"), "{text}");
         assert!(text.contains("number then bars"), "{text}");
+    }
+
+    #[test]
+    fn line_breaks_in_table_cells_split_formulas_onto_lines() {
+        // SNS notes §2.2: two formulas in one cell, one per line.
+        let note = "| Kind | Form |\n|---|---|\n| Finite | $y(t) = \\int_{t-T}^t x(\\tau)d\\tau$<br>$y[n] = \\sum_{k=0}^M b_k x[n-k]$ |\n| Text | one<br/>two<BR />three |\n";
+        let blocks = rich_presentation(note);
+        let row = &blocks[1].runs;
+        let kinds: Vec<_> = row.iter().map(|run| (run.kind == RunKind::Math, run.text.as_str())).collect();
+        let math = row.iter().filter(|run| run.kind == RunKind::Math).count();
+        assert_eq!(math, 2, "{kinds:?}");
+        assert!(row.iter().all(|run| !run.text.contains("<br")), "{kinds:?}");
+        assert!(row.iter().any(|run| run.kind == RunKind::Text && run.text == "\n"), "{kinds:?}");
+        let text: String = blocks[2].runs.iter().map(|run| run.text.as_str()).collect();
+        assert!(text.ends_with("one\ntwo\nthree"), "{text:?}");
+        assert!(is_line_break("<br>") && is_line_break("<BR/>") && is_line_break("<br />"));
+        assert!(!is_line_break("<brand>") && !is_line_break("<b>"));
     }
 
     #[test]
