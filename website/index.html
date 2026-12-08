@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reze — fast native Markdown notes</title>
-<meta name="description" content="Reze — fast native Markdown notes. Reze (formerly Super MD) is a free, open-source Markdown note-taking app with LaTeX, diagrams, step cards and offline PDF export. Its interface is native on each OS (GTK4 on Linux, Jetpack Compose on Android) in Material 3 Expressive, so it opens fast and stays light. A lightweight Obsidian alternative.">
+<title>Reze — native Markdown notes, no web engine</title>
+<meta name="description" content="Reze (formerly Super MD) is a free, open-source Markdown notes app with LaTeX, diagrams, step cards and typeset PDF export. Its interface is native on each system, GTK4 on Linux and Jetpack Compose on Android, with no web engine: 73 MB of memory with a 241 KB maths note against Obsidian’s 462 MB.">
 <link rel="canonical" href="https://reze.agichaos.dev/">
 <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f5f5f4" media="(prefers-color-scheme: light)">
@@ -16,17 +16,17 @@
 <meta property="og:site_name" content="Reze — fast native Markdown notes">
 <meta property="og:url" content="https://reze.agichaos.dev/">
 <meta property="og:title" content="Reze — fast native Markdown notes">
-<meta property="og:description" content="Reze is a free, open-source Markdown notes app: LaTeX, diagrams, step cards and offline PDF in a Markdown app with a native interface per OS. Material 3 Expressive. Free and open source.">
+<meta property="og:description" content="Native Markdown notes with LaTeX, diagrams and typeset PDFs. No Electron, no WebView: 73 MB with a 241 KB maths note against Obsidian’s 462 MB. Free and open source.">
 <meta property="og:image" content="https://reze.agichaos.dev/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Reze — fast native Markdown notes: the Reze logo beside a Fourier series note">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Reze — fast native Markdown notes">
-<meta name="twitter:description" content="Reze, a free Markdown notes app: LaTeX, diagrams, step cards and offline PDF in a Markdown app with a native interface per OS.">
+<meta name="twitter:description" content="Native Markdown notes with LaTeX, diagrams and typeset PDFs. No Electron, no WebView: 73 MB against Obsidian’s 462 MB.">
 <meta name="twitter:image" content="https://reze.agichaos.dev/assets/og.png">
 <link rel="preload" href="/assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" as="image" href="/assets/media/read-light-1440.webp" imagesrcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w" imagesizes="(min-width: 1100px) 62vw, 100vw" fetchpriority="high">
+<link rel="preload" as="image" href="/assets/media/read-light-1440.webp" imagesrcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w, /assets/media/read-light-2160.webp 2160w" imagesizes="(min-width: 1100px) 60vw, 100vw" fetchpriority="high" media="(prefers-color-scheme: light)">
 <link rel="stylesheet" href="/styles.css">
 <script>
   (function () {
@@ -67,10 +67,10 @@
   <a class="wordmark" href="/" aria-label="Reze, fast native Markdown notes: home"><img src="/assets/brand-mark.svg" width="28" height="28" alt=""> Reze</a>
   <nav aria-label="Sections">
     <a href="#speed">Benchmarks</a>
+    <a href="#reading">Reading</a>
+    <a href="#pdf">PDF</a>
     <a href="#agents">Agents</a>
-    <a href="#steps">Step cards</a>
     <a href="#platforms">Platforms</a>
-    <a href="#faq">FAQ</a>
   </nav>
   <button class="theme-toggle" type="button" aria-label="Switch to dark theme" data-theme-toggle>
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path class="sun" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10 2.1 2.1m0-14.2-2.1 2.1m-10 10-2.1 2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="moon" d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" fill="currentColor"/></svg>
@@ -82,12 +82,16 @@
 
 <section class="hero" aria-labelledby="hero-title">
   <div class="hero-copy">
-    <h1 id="hero-title">Light, native study notes</h1>
-    <p class="lead">Reze is a fast, native Markdown note-taking app for LaTeX, diagrams and step-by-step explanations. Its interface is written natively for each system, GTK4 on Linux and Jetpack Compose on Android, in Material 3 Expressive.</p>
-    <p class="hero-note">With a 241 KB maths note open: 73 MB of memory against Obsidian’s 462 MB. <a href="#speed">See the benchmark</a>.</p>
+    <h1 id="hero-title">Native notes. No web engine.</h1>
+    <p class="lead">Reze is a Markdown app for notes full of LaTeX, diagrams and step-by-step working. Each system gets its own native interface, GTK4 on Linux and Jetpack Compose on Android, so it starts fast, scrolls without effort and stays small.</p>
+    <div class="proof" data-proof>
+      <p><b><span data-count="73">73</span> MB</b> memory, 241 KB maths note <span class="vs">Obsidian: 462 MB</span></p>
+      <p><b><span data-count="0.65" data-decimals="2">0.65</span> s</b> to draw that note <span class="vs">Obsidian: 1.38 s</span></p>
+      <p><b><span data-count="8.7" data-decimals="1">8.7</span> %</b> CPU while scrolling <span class="vs">Obsidian: 50.6 %</span></p>
+    </div>
     <div class="actions">
       <a class="btn" href="#install" data-install-cta>Install for Linux</a>
-      <a class="link" href="https://github.com/YashMahawa/reze">Source on GitHub <span aria-hidden="true">→</span></a>
+      <a class="link" href="#speed">How we measured <span aria-hidden="true">→</span></a>
     </div>
   </div>
 
@@ -97,19 +101,25 @@
       <button role="tab" type="button" data-mode="live" aria-selected="false">Live</button>
       <button role="tab" type="button" data-mode="source" aria-selected="false">Source</button>
       <button role="tab" type="button" data-mode="read" aria-selected="true">Read</button>
-      <button role="tab" type="button" data-mode="dark" aria-selected="false">Read, dark</button>
+      <button role="tab" type="button" data-mode="split" aria-selected="false">Split</button>
     </div>
-    <div class="shots">
-      <img class="shot is-on" data-shot="read" src="/assets/media/read-light-1440.webp" srcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" alt="Reze in Read mode: a Fourier series note with a callout, typeset equations and a contents outline">
-      <img class="shot" data-shot="live" src="/assets/media/live-light-1440.webp" srcset="/assets/media/live-light-960.webp 960w, /assets/media/live-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Live mode: the equation under the caret shows its LaTeX source while the rest stays typeset">
-      <img class="shot" data-shot="source" src="/assets/media/source-light-1440.webp" srcset="/assets/media/source-light-960.webp 960w, /assets/media/source-light-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Source mode: the Markdown with syntax-highlighted LaTeX and line numbers">
-      <img class="shot" data-shot="dark" src="/assets/media/read-dark-1440.webp" srcset="/assets/media/read-dark-960.webp 960w, /assets/media/read-dark-1440.webp 1440w" sizes="(min-width: 1100px) 62vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="The same note in the dark theme">
+    <div class="shots" data-shots>
+      <div class="shot" data-shot="live"><img class="t-light" src="/assets/media/live-light-1440.webp" srcset="/assets/media/live-light-960.webp 960w, /assets/media/live-light-1440.webp 1440w, /assets/media/live-light-2160.webp 2160w" sizes="(min-width: 1100px) 60vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Live mode: the equation under the caret shows its LaTeX source while the rest of the note stays typeset"><img class="t-dark" src="/assets/media/live-dark-1440.webp" srcset="/assets/media/live-dark-960.webp 960w, /assets/media/live-dark-1440.webp 1440w, /assets/media/live-dark-2160.webp 2160w" sizes="(min-width: 1100px) 60vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt=""></div>
+      <div class="shot" data-shot="source"><img class="t-light" src="/assets/media/source-light-1440.webp" srcset="/assets/media/source-light-960.webp 960w, /assets/media/source-light-1440.webp 1440w, /assets/media/source-light-2160.webp 2160w" sizes="(min-width: 1100px) 60vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Source mode: the Markdown with highlighted LaTeX and line numbers"><img class="t-dark" src="/assets/media/source-dark-1440.webp" srcset="/assets/media/source-dark-960.webp 960w, /assets/media/source-dark-1440.webp 1440w, /assets/media/source-dark-2160.webp 2160w" sizes="(min-width: 1100px) 60vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt=""></div>
+      <div class="shot is-on" data-shot="read"><img class="t-light" src="/assets/media/read-light-1440.webp" srcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w, /assets/media/read-light-2160.webp 2160w" sizes="(min-width: 1100px) 60vw, 100vw" width="1440" height="900" decoding="async" alt="Read mode: a Fourier series note with a callout and typeset equations, beside the folder of notes"><img class="t-dark" src="/assets/media/read-dark-1440.webp" srcset="/assets/media/read-dark-960.webp 960w, /assets/media/read-dark-1440.webp 1440w, /assets/media/read-dark-2160.webp 2160w" sizes="(min-width: 1100px) 60vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt=""></div>
+      <div class="shot" data-shot="split"><img class="t-light" src="/assets/media/split-light-1440.webp" srcset="/assets/media/split-light-960.webp 960w, /assets/media/split-light-1440.webp 1440w, /assets/media/split-light-2160.webp 2160w" sizes="(min-width: 1100px) 60vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Split mode: Markdown source on the left and the typeset page on the right"><img class="t-dark" src="/assets/media/split-dark-1440.webp" srcset="/assets/media/split-dark-960.webp 960w, /assets/media/split-dark-1440.webp 1440w, /assets/media/split-dark-2160.webp 2160w" sizes="(min-width: 1100px) 60vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt=""></div>
     </div>
-    <figcaption>Real captures of Reze for Linux (GTK4 preview build). Choose a mode above.</figcaption>
+    <figcaption class="mode-say" aria-live="polite">
+      <span data-say="live">Live keeps the maths typeset; only the line under the caret shows its LaTeX.</span>
+      <span data-say="source">Source is the plain Markdown, with highlighted LaTeX and line numbers.</span>
+      <span data-say="read" class="is-on">Read is a quiet page for revising, with nothing to edit by accident.</span>
+      <span data-say="split">Split puts the source beside the typeset page and keeps them in step.</span>
+    </figcaption>
   </figure>
 </section>
 
 <section class="speed" id="speed" aria-labelledby="speed-title">
+  <p class="kicker-line">No Electron. No WebView. The system’s own toolkit draws every pixel, and the notes are laid out by native Rust text, maths and vector code.</p>
   <h2 id="speed-title" data-bench-question>How much memory does it take?</h2>
   <div class="bench-controls">
     <div class="metric-switch" role="radiogroup" aria-label="Measurement" data-ui>
@@ -153,42 +163,72 @@
   <p class="bench-foot">Obsidian won one comparison: scroll CPU on the small note (1.7 % against 2.1 %). That note fits on one screen, so neither app had anything to scroll. Scrolling is measured as CPU use, not frame rate. Every raw run, the note generator and the script are public: <a href="https://github.com/YashMahawa/reze/blob/main/benchmarks/README.md">read the method and run it yourself</a>.</p>
 </section>
 
+<section class="reading" id="reading" aria-labelledby="reading-title">
+  <div class="reading-head">
+    <h2 id="reading-title">Made for reading</h2>
+    <p class="statement">Notes are set like a printed page: Manrope for prose, real TeX layout for maths, callouts you can scan. Zoom magnifies the page like a PDF instead of reflowing it, and Read mode cannot change a character.</p>
+  </div>
+  <div class="diagram-demo" data-diagram>
+    <div class="diagram-copy">
+      <h3>Diagrams follow your theme</h3>
+      <p>A figure drawn in black on white turns into light ink on dark paper when you read at night. Coloured strokes keep their colour. The file on disk never changes, and the PDF uses the original.</p>
+      <div class="metric-switch" role="radiogroup" aria-label="Show the diagram as" data-ui>
+        <button type="button" role="radio" aria-checked="false" data-view="file">The SVG file</button>
+        <button type="button" role="radio" aria-checked="true" data-view="light">Light theme</button>
+        <button type="button" role="radio" aria-checked="false" data-view="dark">Dark theme</button>
+      </div>
+    </div>
+    <div class="diagram-views" data-ui>
+      <div class="dview" data-dview="file"><img src="/assets/media/sampling-chain.svg" width="760" height="260" loading="lazy" alt="The original SVG: a sampling chain drawn in dark ink on white"></div>
+      <div class="dview is-on" data-dview="light"><img src="/assets/media/diagram-light-880.webp" srcset="/assets/media/diagram-light-880.webp 880w, /assets/media/diagram-light-1320.webp 1320w" sizes="(min-width: 1100px) 56vw, 100vw" width="1320" height="468" loading="lazy" decoding="async" alt="Reze in the light theme showing the diagram on the page"></div>
+      <div class="dview" data-dview="dark"><img src="/assets/media/diagram-dark-880.webp" srcset="/assets/media/diagram-dark-880.webp 880w, /assets/media/diagram-dark-1320.webp 1320w" sizes="(min-width: 1100px) 56vw, 100vw" width="1320" height="468" loading="lazy" decoding="async" alt="Reze in the dark theme: the same diagram with light ink on dark paper, the blue curve and orange samples unchanged"></div>
+    </div>
+  </div>
+  <div class="theme-demo">
+    <figure class="settings-shot" data-ui>
+      <img class="t-light" src="/assets/media/settings-light-1060.webp" srcset="/assets/media/settings-light-700.webp 700w, /assets/media/settings-light-1060.webp 1060w" sizes="(min-width: 1100px) 46vw, 92vw" width="1060" height="742" loading="lazy" decoding="async" alt="Reze Settings, Appearance: workspace and fullscreen themes, a custom red theme colour with hue and chroma sliders"><img class="t-dark" src="/assets/media/settings-dark-1060.webp" srcset="/assets/media/settings-dark-700.webp 700w, /assets/media/settings-dark-1060.webp 1060w" sizes="(min-width: 1100px) 46vw, 92vw" width="1060" height="742" loading="lazy" decoding="async" alt="">
+      <figcaption>Settings › Appearance in Reze for Linux.</figcaption>
+    </figure>
+    <div class="theme-copy">
+      <h3>Your colour, everywhere</h3>
+      <p>Pick a hue and the whole app follows in Material 3 Expressive: buttons, tabs, selection, links and the maths under the caret. Light, dark and pure black for fullscreen study sessions.</p>
+    </div>
+  </div>
+</section>
+
+<section class="pdf" id="pdf" aria-labelledby="pdf-title">
+  <div class="pdf-copy">
+    <h2 id="pdf-title">PDFs typeset, not printed</h2>
+    <p class="statement">Apps built on a web view print their page to PDF. Reze typesets it with a built-in Typst engine, offline: vector equations, tables that break across pages, nothing clipped at the margin.</p>
+    <ul class="pdf-points">
+      <li>Page size, margins, font, size and spacing</li>
+      <li>Callouts, tables and step cards laid out for paper</li>
+      <li>The same engine from the command line</li>
+    </ul>
+  </div>
+  <div class="pdf-stage" data-ui data-pdf>
+    <img class="pdf-dialog" src="/assets/media/export-light-644.webp" srcset="/assets/media/export-light-430.webp 430w, /assets/media/export-light-644.webp 644w" sizes="(min-width: 1100px) 22vw, 44vw" width="644" height="822" loading="lazy" decoding="async" alt="The Export dialog: PDF, Portable, Markdown and ZIP, with page size, margins, font and spacing">
+    <img class="pdf-page" src="/assets/media/pdf-page-827.webp" srcset="/assets/media/pdf-page-560.webp 560w, /assets/media/pdf-page-827.webp 827w" sizes="(min-width: 1100px) 30vw, 56vw" width="827" height="1169" loading="lazy" decoding="async" alt="Page one of the exported PDF: the Fourier series note with typeset equations, a table of coefficients and callouts">
+  </div>
+</section>
+
 <section class="agents" id="agents" aria-labelledby="agents-title">
   <div class="agents-head">
     <h2 id="agents-title">Ask about the line you are on</h2>
-    <p class="statement">Connect Claude, ChatGPT or any MCP agent. It works with the note you have open, so a doubt takes one question, not a copy-paste and a paragraph of context.</p>
+    <p class="statement">Connect Claude, ChatGPT or any MCP agent. It works with the note you have open, unsaved edits included, so a doubt takes one question, not a copy-paste and a paragraph of context.</p>
   </div>
-  <div class="agents-scroller" data-agents>
-    <div class="agents-stage" data-ui data-step="note" aria-hidden="true">
-      <div class="agent-note">
-        <img class="note-before" src="/assets/media/agent-before-1050.webp" srcset="/assets/media/agent-before-700.webp 700w, /assets/media/agent-before-1050.webp 1050w" sizes="(min-width: 1100px) 46vw, 92vw" width="1050" height="700" loading="lazy" decoding="async" alt="">
-        <img class="note-after" src="/assets/media/agent-after-1050.webp" srcset="/assets/media/agent-after-700.webp 700w, /assets/media/agent-after-1050.webp 1050w" sizes="(min-width: 1100px) 46vw, 92vw" width="1050" height="700" loading="lazy" decoding="async" alt="">
-        <span class="edit-mark"></span>
-        <span class="row-mark"></span>
-      </div>
-      <div class="agent-panel">
-        <div class="voice">
-          <span class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-          <span class="said">“Why is every <em>a</em><sub>k</sub> zero for the square wave?”</span>
-        </div>
-        <div class="ctx-chip"><b>fourier-series.md</b><span>Open tab · unsaved edits included</span></div>
-        <div class="answer"><p>Your table’s square-wave row has <em>a</em><sub>k</sub> = 0. The wave is odd and cos <em>kω</em><sub>0</sub><em>t</em> is even, so the product is odd and integrates to zero over a period. I’ve added that under the table.</p></div>
-        <div class="edit-cue">Edited by your agent · one undo step</div>
-      </div>
+  <div class="agents-demo" data-agents>
+    <figure class="agents-note" data-ui>
+      <img class="t-light" src="/assets/media/read-light-1440.webp" srcset="/assets/media/read-light-960.webp 960w, /assets/media/read-light-1440.webp 1440w" sizes="(min-width: 1100px) 56vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="The Fourier series note open in Reze"><img class="t-dark" src="/assets/media/read-dark-1440.webp" srcset="/assets/media/read-dark-960.webp 960w, /assets/media/read-dark-1440.webp 1440w" sizes="(min-width: 1100px) 56vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="">
+    </figure>
+    <div class="agents-chat" aria-label="An example conversation">
+      <p class="bubble ask">Why is every a<sub>k</sub> zero for the square wave?</p>
+      <p class="chip"><b>signals-showcase.md</b> · open tab, unsaved edits included</p>
+      <p class="bubble reply">Your table has a<sub>k</sub> = 0 in the square-wave row. The wave is odd and cos kω<sub>0</sub>t is even, so their product is odd and integrates to zero over a period. I’ve added that line under the table.</p>
+      <p class="chip edit">Edited by your agent · one undo step</p>
     </div>
-    <ol class="agents-beats">
-      <li data-beat="note"><h3>You are revising</h3><p>The Fourier coefficients table is open in Reze. Nothing is selected or copied.</p></li>
-      <li data-beat="voice"><h3>You ask out loud</h3><p>Talk to your assistant the way you would ask a friend sitting next to you.</p></li>
-      <li data-beat="context"><h3>It already has the note</h3><p>Over MCP the agent reads the open tab, including edits you have not saved, and can look at a picture of the note as it appears on your screen. On Android and in the 0.6 desktop app it also knows your selection.</p></li>
-      <li data-beat="answer"><h3>The answer fits your page</h3><p>It explains the exact row you were looking at, in your notation.</p></li>
-      <li data-beat="edit"><h3>And writes it in</h3><p>The agent’s edit lands in the open note while you watch: no reload, no paste. A revision check stops it from overwriting your typing, and Ctrl+Z takes it back.</p></li>
-    </ol>
   </div>
   <div class="agents-foot">
-    <figure class="settings-shot" data-ui>
-      <img src="/assets/media/cloud-758.webp" width="758" height="718" loading="lazy" decoding="async" alt="Reze Settings, AI agents, Cloud MCP: the Get a link button, the access-token switch and the list of agents to connect">
-      <figcaption>Settings › AI agents in Reze for Linux.</figcaption>
-    </figure>
     <div class="cloud-copy">
       <h3>Local, or from the web</h3>
       <p>Agent access is off until you turn it on. Local agents talk to Reze over your own machine; a web link exists only while you keep it open.</p>
@@ -204,7 +244,7 @@
           <div class="call"><pre><code>super-md agent mcp --quick-tunnel</code></pre><button class="copy" type="button" data-copy="super-md agent mcp --quick-tunnel">Copy</button></div>
         </div>
       </div>
-      <p class="fine">The conversation above is an illustration; the before and after notes are real captures of an agent edit sent through Reze’s MCP server. Voice depends on your assistant app.</p>
+      <p class="fine">The conversation is an illustration; the note is a real capture. Edits from an agent land in the open tab with a revision check, so they never overwrite your typing.</p>
     </div>
   </div>
 </section>
@@ -266,26 +306,15 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
       <p class="band-more">Live, Source, Read and Split modes. Native LaTeX rendering; only the line under the caret shows its source.</p>
     </div>
     <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Show maths while editing" data-ui><span></span></button>
-    <div class="band-media"><video src="/assets/media/modes.mp4" width="1200" height="750" muted loop playsinline preload="none" poster="/assets/media/live-light-960.webp" aria-label="Recording: switching between Live, Source and Read"></video></div>
-  </div>
-  <div class="band is-on" data-band>
-    <div class="band-text">
-      <p class="band-line">PDFs typeset like a book, offline.</p>
-      <p class="band-more">A Typst engine is built in: vector maths, tables that break across pages, paper and font controls. No browser print dialog.</p>
-    </div>
-    <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Show PDF export" data-ui><span></span></button>
-    <div class="band-media band-pair">
-      <img src="/assets/media/export-640.webp" width="640" height="818" loading="lazy" decoding="async" alt="The Export dialog: PDF, Portable, Markdown and ZIP, with page size, margins, font and spacing">
-      <img src="/assets/media/pdf-page-827.webp" srcset="/assets/media/pdf-page-560.webp 560w, /assets/media/pdf-page-827.webp 827w" sizes="(min-width: 1100px) 30vw, 46vw" width="827" height="1170" loading="lazy" decoding="async" alt="The exported PDF page of the Fourier series note">
-    </div>
+    <div class="band-media"><img class="t-light" src="/assets/media/live-light-1440.webp" srcset="/assets/media/live-light-960.webp 960w, /assets/media/live-light-1440.webp 1440w" sizes="(min-width: 1100px) 50vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Live mode: typeset maths around the line being edited"><img class="t-dark" src="/assets/media/live-dark-1440.webp" srcset="/assets/media/live-dark-960.webp 960w, /assets/media/live-dark-1440.webp 1440w" sizes="(min-width: 1100px) 50vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt=""></div>
   </div>
   <div class="band" data-band>
     <div class="band-text">
       <p class="band-line">Diagrams are text you can diff.</p>
-      <p class="band-more">Mermaid flowcharts and SVG render natively and export as vector graphics.</p>
+      <p class="band-more">Mermaid flowcharts render natively, without a browser, and export to PDF as vector graphics.</p>
     </div>
     <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Show diagrams" data-ui><span></span></button>
-    <div class="band-media"><img src="/assets/media/tree-dark-1050.webp" srcset="/assets/media/tree-dark-700.webp 700w, /assets/media/tree-dark-1050.webp 1050w" sizes="(min-width: 1100px) 50vw, 100vw" width="1050" height="715" loading="lazy" decoding="async" alt="A Mermaid flowchart from Fourier series to the Fourier transform, the discrete transform, the Laplace transform and the FFT, in the dark theme"></div>
+    <div class="band-media"><img class="t-light" src="/assets/media/mermaid-light-1176.webp" srcset="/assets/media/mermaid-light-700.webp 700w, /assets/media/mermaid-light-1176.webp 1176w" sizes="(min-width: 1100px) 50vw, 100vw" width="1176" height="583" loading="lazy" decoding="async" alt="A Mermaid flowchart of a sampling pipeline, rendered natively in the note"><img class="t-dark" src="/assets/media/mermaid-dark-1176.webp" srcset="/assets/media/mermaid-dark-700.webp 700w, /assets/media/mermaid-dark-1176.webp 1176w" sizes="(min-width: 1100px) 50vw, 100vw" width="1176" height="583" loading="lazy" decoding="async" alt=""></div>
   </div>
   <div class="band" data-band>
     <div class="band-text">
@@ -293,7 +322,7 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
       <p class="band-more">Plain .md stays plain. A portable .smd packs Markdown and images into one compressed file, and Obsidian export writes ordinary Markdown with the images beside it.</p>
     </div>
     <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Show file formats" data-ui><span></span></button>
-    <div class="band-media"><img src="/assets/media/table-dark-1176.webp" srcset="/assets/media/table-dark-700.webp 700w, /assets/media/table-dark-1176.webp 1176w" sizes="(min-width: 1100px) 50vw, 100vw" width="1176" height="715" loading="lazy" decoding="async" alt="A table with typeset maths, a tip callout and Parseval's theorem in the dark theme"></div>
+    <div class="band-media"><img class="t-light" src="/assets/media/source-light-1440.webp" srcset="/assets/media/source-light-960.webp 960w, /assets/media/source-light-1440.webp 1440w" sizes="(min-width: 1100px) 50vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt="Source mode showing the plain Markdown of the note"><img class="t-dark" src="/assets/media/source-dark-1440.webp" srcset="/assets/media/source-dark-960.webp 960w, /assets/media/source-dark-1440.webp 1440w" sizes="(min-width: 1100px) 50vw, 100vw" width="1440" height="900" loading="lazy" decoding="async" alt=""></div>
   </div>
 </section>
 

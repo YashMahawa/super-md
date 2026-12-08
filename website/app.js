@@ -16,8 +16,8 @@
   });
 
   /* Section entrances: parts rise in turn, once. */
-  const riseTargets = 'h1, h2, .lead, .hero-note, .actions, .hero-stage, .statement, .bench-controls, .bench-figure, .bench-table-wrap, .agents-scroller, .agents-foot > *, .steps-copy > *, .deck, .band, .exchange, .tabs, .install-body, .faq-list > details, .tile';
-  $$('main > section, footer').forEach(section => {
+  const riseTargets = 'h1, h2, .lead, .proof, .actions, .hero-stage, .statement, .kicker-line, .bench-controls, .bench-figure, .bench-table-wrap, .diagram-demo > *, .theme-demo > *, .pdf-points, .agents-demo > figure, .agents-foot > *, .steps-copy > *, .deck, .band, .exchange, .tabs, .install-body, .faq-list > details, .tile';
+  $$('main > section:not(.hero), footer').forEach(section => {
     $$(riseTargets, section).forEach((el, i) => { el.dataset.rise = ''; el.style.setProperty('--i', Math.min(i, 6)); });
   });
   const seen = new IntersectionObserver(entries => {
@@ -25,26 +25,42 @@
   }, { rootMargin: '0px 0px -10% 0px' });
   $$('[data-rise]').forEach(el => seen.observe(el));
 
-  /* Hero: the mode bar switches real captures; it cycles slowly until touched. */
+  /* Hero: the mode bar switches real captures with a circular reveal from the chosen tab. */
   const bar = $('.mode-bar');
   const pill = $('.mode-pill', bar);
   const modeButtons = $$('button', bar);
-  const shots = $$('.shot');
+  const shotsBox = $('[data-shots]');
+  const shots = $$('.shot', shotsBox);
+  const says = $$('[data-say]');
   let modeIndex = modeButtons.findIndex(b => b.getAttribute('aria-selected') === 'true');
   const placePill = () => {
     const b = modeButtons[modeIndex];
     pill.style.setProperty('--pill-x', b.offsetLeft + 'px');
     pill.style.setProperty('--pill-s', (b.offsetWidth / 80).toFixed(3));
   };
+  const visibleImgs = el => $$('img', el).filter(img => getComputedStyle(img).display !== 'none');
   const setMode = i => {
+    if (i === modeIndex) return;
+    const prev = shots.find(s => s.classList.contains('is-on'));
     modeIndex = i;
-    const mode = modeButtons[i].dataset.mode;
+    const btn = modeButtons[i];
+    const mode = btn.dataset.mode;
     modeButtons.forEach((b, j) => b.setAttribute('aria-selected', String(j === i)));
+    const box = shotsBox.getBoundingClientRect(), r = btn.getBoundingClientRect();
+    const ox = ((r.left + r.width / 2 - box.left) / box.width * 100).toFixed(1) + '%';
     shots.forEach(s => {
+      s.classList.toggle('is-prev', false);
+      s.classList.toggle('is-entering', false);
       const on = s.dataset.shot === mode;
-      if (on && s.loading === 'lazy') s.loading = 'eager';
+      if (on) visibleImgs(s).forEach(img => { img.loading = 'eager'; });
       s.classList.toggle('is-on', on);
+      if (on) { s.style.setProperty('--ox', ox); s.style.setProperty('--oy', '0%'); void s.offsetWidth; s.classList.add('is-entering'); }
     });
+    if (prev && prev.dataset.shot !== mode) {
+      prev.classList.add('is-prev');
+      setTimeout(() => prev.classList.toggle('is-prev', false), 900);
+    }
+    says.forEach(x => x.classList.toggle('is-on', x.dataset.say === mode));
     placePill();
   };
   placePill();
@@ -53,7 +69,7 @@
   const heroCycle = () => {
     clearTimeout(heroTimer);
     if (heroTouched || reduce.matches || !heroVisible || document.hidden) return;
-    heroTimer = setTimeout(() => { setMode((modeIndex + 1) % modeButtons.length); heroCycle(); }, 5600);
+    heroTimer = setTimeout(() => { setMode((modeIndex + 1) % modeButtons.length); heroCycle(); }, 4200);
   };
   modeButtons.forEach((b, i) => b.addEventListener('click', () => { heroTouched = true; clearTimeout(heroTimer); setMode(i); }));
   bar.addEventListener('keydown', e => {
@@ -64,13 +80,29 @@
   });
   new IntersectionObserver(([e]) => { heroVisible = e.isIntersecting; heroCycle(); }).observe($('.hero-stage'));
   document.addEventListener('visibilitychange', heroCycle);
-  // Warm the other captures once the page is idle, so the first switch is instant.
-  (window.requestIdleCallback || setTimeout)(() => shots.forEach(s => { s.loading = 'eager'; }), { timeout: 3000 });
+  // Warm the other captures (in the current theme) once the page is idle, so the first switch is instant.
+  const warm = () => shots.forEach(s => visibleImgs(s).forEach(img => { img.loading = 'eager'; }));
+  (window.requestIdleCallback || setTimeout)(warm, { timeout: 3000 });
+
+  /* Count-up for figures. */
+  const countUp = (el, to, decimals, ms = 1100) => {
+    if (reduce.matches) { el.textContent = to.toFixed(decimals); return; }
+    const t0 = performance.now();
+    const tick = now => {
+      const k = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - k, 4);
+      el.textContent = (to * e).toFixed(decimals);
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+  $$('[data-count]').forEach((el, i) => setTimeout(() => countUp(el, parseFloat(el.dataset.count), +(el.dataset.decimals || 0)), 350 + i * 140));
 
   /* Benchmarks, from the results file. */
   const metricButtons = $$('[data-metric]');
   const noteButtons = $$('[data-note]');
-  let bench = null, metricId = 'pss_mb', noteId = 'large';
+  let bench = null, metricId = 'pss_mb', noteId = 'large', speedLive = false;
+  const speed = $('#speed');
+  new IntersectionObserver(([e], o) => { if (e.isIntersecting) { speedLive = true; speed.classList.add('is-live'); showMetric(); o.disconnect(); } }, { threshold: 0.35 }).observe(speed);
   const fmt = (v, d) => v.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
   const showMetric = () => {
     if (!bench) return;
@@ -79,7 +111,13 @@
     metricButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.metric === metricId)));
     noteButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.note === noteId)));
     $('[data-bench-question]').textContent = m.question;
-    $('[data-bench-value]').textContent = fmt(v.supermd, m.decimals);
+    const valEl = $('[data-bench-value]'), num = $('.bench-num');
+    if (speedLive && !reduce.matches) {
+      num.classList.toggle('is-bump', false); void num.offsetWidth; num.classList.add('is-bump');
+      const t0 = performance.now(), to = v.supermd;
+      const tick = now => { const k = Math.min(1, (now - t0) / 700), e = 1 - Math.pow(1 - k, 4); valEl.textContent = fmt(to * e, m.decimals); if (k < 1) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    } else valEl.textContent = fmt(v.supermd, m.decimals);
     $('[data-bench-unit]').textContent = m.unit;
     $('[data-bench-explain]').textContent = m.explain;
     const max = Math.max(v.supermd, v.obsidian) || 1;
@@ -95,19 +133,23 @@
   metricButtons.forEach(b => b.addEventListener('click', () => { metricId = b.dataset.metric; showMetric(); }));
   noteButtons.forEach(b => b.addEventListener('click', () => { noteId = b.dataset.note; showMetric(); }));
 
-  /* Agents: each beat that reaches the middle of the screen drives the stage. */
-  const stage = $('.agents-stage');
-  const beats = $$('[data-beat]');
-  const loadStage = () => $$('img', stage).forEach(img => { img.loading = 'eager'; });
-  const beatObserver = new IntersectionObserver(entries => {
-    for (const e of entries) {
-      if (!e.isIntersecting) continue;
-      beats.forEach(b => b.classList.toggle('is-current', b === e.target));
-      stage.dataset.step = e.target.dataset.beat;
-    }
-  }, { rootMargin: matchMedia('(max-width: 1000px)').matches ? '-78% 0px -20% 0px' : '-45% 0px -45% 0px' });
-  beats.forEach(b => beatObserver.observe(b));
-  new IntersectionObserver(([e], o) => { if (e.isIntersecting) { loadStage(); o.disconnect(); } }, { rootMargin: '600px 0px' }).observe(stage);
+  /* Diagram theming: the file, or how Reze shows it in each theme. Follows the page theme until chosen. */
+  const dButtons = $$('[data-view]'), dViews = $$('[data-dview]');
+  let dChosen = false;
+  const showView = v => {
+    dButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.view === v)));
+    dViews.forEach(d => d.classList.toggle('is-on', d.dataset.dview === v));
+  };
+  dButtons.forEach(b => b.addEventListener('click', () => { dChosen = true; showView(b.dataset.view); }));
+  const followTheme = () => { if (!dChosen) showView(isDark() ? 'dark' : 'light'); };
+  followTheme();
+  toggle.addEventListener('click', followTheme);
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', followTheme);
+
+  /* Arrivals: the PDF slides out of its dialog, the agent conversation plays once. */
+  const arrive = (el, cls, threshold = 0.35) => el && new IntersectionObserver(([e], o) => { if (e.isIntersecting) { el.classList.add(cls); o.disconnect(); } }, { threshold }).observe(el);
+  arrive($('[data-pdf]'), 'is-out');
+  arrive($('.agents-chat'), 'is-in', 0.5);
 
   /* Step deck. */
   const deck = $('[data-deck]');
