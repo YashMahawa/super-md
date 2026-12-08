@@ -1,4 +1,4 @@
-use gtk::{glib, pango, prelude::*};
+use gtk::{gio, glib, pango, prelude::*};
 use smd_document::{Block, MathSnippet, Run, RunKind, BOLD, ITALIC, STRIKE};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -45,6 +45,11 @@ impl Model {
         Self { rows }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn rows(&self) -> &[Vec<Vec<Run>>] {
+        &self.rows
+    }
+
     pub(super) fn logical_size(&self) -> (usize, usize) {
         (
             self.rows.len(),
@@ -53,6 +58,8 @@ impl Model {
     }
 
     pub(super) fn mount(self, view: &gtk::TextView, font_size: f64) -> Table {
+        let markdown = crate::media_copy::table_markdown(&self.rows);
+        let html = crate::media_copy::table_html(&self.rows);
         let grid = gtk::Grid::new();
         grid.add_css_class("native-table");
         grid.set_column_spacing(1);
@@ -181,8 +188,9 @@ impl Model {
             .build();
         slide.add_css_class("native-table-scroll");
         crate::wide::make(&slide);
-        slide.set_margin_top(font_size.round() as i32);
-        slide.set_margin_bottom((font_size * 0.43).round() as i32);
+        let frame = copy_frame(&slide, &grid, markdown, html);
+        frame.set_margin_top(font_size.round() as i32);
+        frame.set_margin_bottom((font_size * 0.43).round() as i32);
         let layout = Rc::new(Layout {
             grid: grid.clone(),
             columns: RefCell::new(columns),
@@ -198,8 +206,79 @@ impl Model {
                 }
             });
         }
-        Table { widget: slide, layout, cells: found_cells }
+        Table { widget: slide, frame, layout, cells: found_cells }
     }
+}
+
+/// The table in an overlay with a copy button at its top-right corner,
+/// shown while the pointer is over the table: Copy as Markdown or as image.
+/// The right-click menu offers the same through `copy_table_at`.
+fn copy_frame(slide: &gtk::ScrolledWindow, grid: &gtk::Grid, markdown: String, html: String) -> gtk::Overlay {
+    let frame = gtk::Overlay::builder().child(slide).css_classes(["native-table-frame"]).build();
+    let actions = gio::SimpleActionGroup::new();
+    let content = Rc::new((markdown, html));
+    for (name, as_image) in [("copy-markdown", false), ("copy-image", true)] {
+        let action = gio::SimpleAction::new(name, None);
+        let (target, table, content) = (frame.downgrade(), grid.downgrade(), content.clone());
+        action.connect_activate(move |_, _| {
+            if let (Some(frame), Some(grid)) = (target.upgrade(), table.upgrade()) {
+                crate::media_copy::copy_table(frame.upcast_ref(), grid.upcast_ref(), &content.0, &content.1, as_image);
+            }
+        });
+        actions.add_action(&action);
+    }
+    frame.insert_action_group("table", Some(&actions));
+    let menu = gio::Menu::new();
+    menu.append(Some(crate::i18n::tr("Copy as Markdown")), Some("table.copy-markdown"));
+    menu.append(Some(crate::i18n::tr("Copy as image")), Some("table.copy-image"));
+    let button = gtk::MenuButton::builder()
+        .icon_name("smd-copy-symbolic")
+        .menu_model(&menu)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Start)
+        .css_classes(["media-copy"])
+        .visible(false)
+        .build();
+    button.set_cursor_from_name(Some("pointer"));
+    button.update_property(&[gtk::accessible::Property::Label(crate::i18n::tr("Copy table"))]);
+    crate::glass::tip(&button, crate::i18n::tr("Copy table"));
+    frame.add_overlay(&button);
+    let motion = gtk::EventControllerMotion::new();
+    let shown = button.downgrade();
+    motion.connect_enter(move |_, _, _| {
+        if let Some(button) = shown.upgrade() {
+            button.set_visible(true);
+        }
+    });
+    let shown = button.downgrade();
+    motion.connect_leave(move |_| {
+        if let Some(button) = shown.upgrade().filter(|button| !button.is_active() && !button.state_flags().intersects(gtk::StateFlags::PRELIGHT | gtk::StateFlags::ACTIVE)) {
+            button.set_visible(false);
+        }
+    });
+    frame.add_controller(motion);
+    let watched = frame.downgrade();
+    button.connect_active_notify(move |button| {
+        if !button.is_active() && !watched.upgrade().is_some_and(|frame| frame.state_flags().contains(gtk::StateFlags::PRELIGHT)) {
+            button.set_visible(false);
+        }
+    });
+    frame
+}
+
+/// Copy the table under widget point (`x`, `y`) of `view`, if any.
+pub(super) fn copy_table_at(view: &gtk::TextView, x: f64, y: f64) -> Option<gtk::Overlay> {
+    let mut node = view.pick(x, y, gtk::PickFlags::DEFAULT);
+    while let Some(widget) = node {
+        if widget.has_css_class("native-table-frame") {
+            return widget.downcast::<gtk::Overlay>().ok();
+        }
+        if widget == *view.upcast_ref::<gtk::Widget>() {
+            return None;
+        }
+        node = widget.parent();
+    }
+    None
 }
 
 #[derive(Default)]
@@ -314,6 +393,8 @@ fn balance(columns: &[Column], room: i32) -> Vec<i32> {
 
 pub(super) struct Table {
     pub widget: gtk::ScrolledWindow,
+    /// What is mounted in the note: the table with its hover copy button.
+    pub frame: gtk::Overlay,
     layout: Rc<Layout>,
     /// Each cell and its text length in characters, in `search_text` order.
     cells: Vec<(gtk::Box, usize)>,

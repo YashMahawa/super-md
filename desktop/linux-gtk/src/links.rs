@@ -323,32 +323,39 @@ pub(super) fn connect_reader(view: &gtk::TextView) {
     });
     view.add_controller(motion);
 
-    let press = std::rc::Rc::new(RefCell::new(None));
+    // A click follows the link it was pressed on. Content moving under
+    // the pointer before release (a scroll still gliding, a picture
+    // loading above) does not cancel it; only a drag that selects text does.
+    let press: std::rc::Rc<RefCell<Option<(String, f64, f64, Option<(i32, i32)>)>>> = std::rc::Rc::new(RefCell::new(None));
     let click = gtk::GestureClick::new();
     click.set_button(gdk::BUTTON_PRIMARY);
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
     let target = view.downgrade();
     let start = press.clone();
     click.connect_pressed(move |_, count, x, y| {
-        let next = target
-            .upgrade()
-            .filter(|_| count == 1)
-            .and_then(|view| link_at_position(&view, x, y));
-        start.replace(next.map(|href| (href, x, y)));
+        let next = target.upgrade().filter(|view| count == 1 && !crate::media_copy::on_button(view, x, y)).and_then(|view| {
+            let href = link_at_position(&view, x, y)?;
+            Some((href, x, y, selection(&view.buffer())))
+        });
+        start.replace(next);
     });
     let target = view.downgrade();
+    let pressed = press.clone();
     click.connect_released(move |gesture, _, x, y| {
-        let Some((destination, was_x, was_y)) = press.take() else {
+        let Some((destination, was_x, was_y, selected)) = pressed.take() else {
             return;
         };
         let Some(view) = target.upgrade() else { return };
-        if (x - was_x).hypot(y - was_y) <= 6.0
-            && !view.buffer().has_selection()
-            && link_at_position(&view, x, y).as_ref() == Some(&destination)
-        {
+        let now = selection(&view.buffer());
+        let dragged = now.is_some() && now != selected;
+        if (x - was_x).hypot(y - was_y) <= 8.0 && !dragged {
             activate(&view, &destination);
             gesture.set_state(gtk::EventSequenceState::Claimed);
         }
+    });
+    let start = press.clone();
+    click.connect_cancel(move |_, _| {
+        start.take();
     });
     view.add_controller(click);
 
@@ -369,6 +376,10 @@ pub(super) fn connect_reader(view: &gtk::TextView) {
         glib::Propagation::Proceed
     });
     view.add_controller(keys);
+}
+
+fn selection(buffer: &gtk::TextBuffer) -> Option<(i32, i32)> {
+    buffer.selection_bounds().map(|(a, b)| (a.offset(), b.offset()))
 }
 
 pub(super) fn activate(view: &gtk::TextView, href: &str) {

@@ -174,7 +174,7 @@ impl Image {
         words.join("\n")
     }
 
-    fn svg_source(&self) -> Option<String> {
+    pub(super) fn svg_source(&self) -> Option<String> {
         match self {
             Self::Svg(svg) => Some(svg.to_string()),
             Self::Embedded(data) => {
@@ -211,6 +211,16 @@ impl Image {
         };
         asset_mime(path.extension()?.to_str()?)?;
         Some(Self::Local(path))
+    }
+
+    /// The file's own bytes and MIME type (not for YouTube cards).
+    pub(super) fn raw_bytes(&self) -> Option<(String, Vec<u8>)> {
+        match self {
+            Self::Svg(svg) => Some(("image/svg+xml".into(), svg.as_bytes().to_vec())),
+            Self::Embedded(data) => image_bytes(data).ok().map(|(mime, bytes)| (mime.to_string(), bytes)),
+            Self::Local(path) => Some((asset_mime(path.extension()?.to_str()?)?.to_string(), read_image(path)?)),
+            Self::YouTube { .. } => None,
+        }
     }
 
     /// A GIF picture (which may animate).

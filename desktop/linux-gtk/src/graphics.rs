@@ -827,6 +827,11 @@ impl GraphicsPreview {
 
     /// `edit(target, occurrence, action)` replaces or removes the note's
     /// own image link; `occurrence` counts earlier pictures of that target.
+    /// The picture drawn by `paintable`: its source and look, for copying.
+    pub(super) fn picture_media(&self, paintable: &gdk::Paintable) -> Option<(Image, Look)> {
+        self.diagrams.borrow().get(paintable).map(|picture| (picture.source.clone(), picture.look))
+    }
+
     pub fn open_diagram(
         &self,
         root: &gtk::Overlay,

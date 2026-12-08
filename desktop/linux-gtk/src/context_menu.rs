@@ -15,9 +15,13 @@ use std::rc::Rc;
 struct Target {
     selection: String,
     link: Option<String>,
+    /// A picture under the pointer, with its copy choices.
+    media: Option<crate::media_copy::Media>,
+    /// A table under the pointer (its frame holds the copy actions).
+    table: Option<gtk::Overlay>,
 }
 
-pub(super) fn attach(view: &gtk::TextView) {
+pub(super) fn attach(view: &gtk::TextView, probe: Option<crate::media_copy::Probe>) {
     let target = Rc::new(RefCell::new(Target::default()));
     let actions = gio::SimpleActionGroup::new();
     let add = |name: &str, run: Box<dyn Fn(&gtk::TextView, &Target)>| {
@@ -56,6 +60,20 @@ pub(super) fn attach(view: &gtk::TextView) {
         launch(view, "https://chatgpt.com/");
         notify(view, tr("Selected text copied. Paste it into ChatGPT, review it, then send."));
     }));
+    for name in ["copy-svg", "copy-png", "copy-image"] {
+        add(name, Box::new(move |view, target| {
+            if let Some(media) = &target.media {
+                crate::media_copy::run(view.upcast_ref(), media, name);
+            }
+        }));
+    }
+    for name in ["copy-markdown", "copy-image"] {
+        add(&format!("table-{name}"), Box::new(move |_, target| {
+            if let Some(frame) = &target.table {
+                let _ = frame.activate_action(&format!("table.{name}"), None);
+            }
+        }));
+    }
     view.insert_action_group("ctx", Some(&actions));
 
     let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
@@ -83,6 +101,8 @@ pub(super) fn attach(view: &gtk::TextView) {
                 .map(|(start, end)| buffer.text(&start, &end, false).to_string())
                 .unwrap_or_default();
             target.link = clicked.as_ref().and_then(crate::links::href_at);
+            target.media = probe.as_ref().and_then(|probe| probe(&view, x, y));
+            target.table = crate::table::copy_table_at(&view, x, y);
         }
         // The spelling checker fills the view's extra menu from its own
         // right-click handler; read it once that has run.
@@ -114,6 +134,19 @@ fn popup(view: &gtk::TextView, target: &Target, x: f64, y: f64) {
             }
         }
     }
+    if let Some(media) = &target.media {
+        let section = gio::Menu::new();
+        for (label, name) in crate::media_copy::choices(media) {
+            section.append(Some(label), Some(&format!("ctx.{name}")));
+        }
+        menu.append_section(None, &section);
+    }
+    if target.table.is_some() {
+        let section = gio::Menu::new();
+        section.append(Some(tr("Copy as Markdown")), Some("ctx.table-copy-markdown"));
+        section.append(Some(tr("Copy as image")), Some("ctx.table-copy-image"));
+        menu.append_section(None, &section);
+    }
     if let Some(href) = &target.link {
         let section = gio::Menu::new();
         let external = href.contains("://") || href.starts_with("mailto:");
@@ -131,7 +164,11 @@ fn popup(view: &gtk::TextView, target: &Target, x: f64, y: f64) {
     if editable {
         clipboard.append(Some(tr("Cut")), Some("clipboard.cut"));
     }
-    clipboard.append(Some(tr("Copy")), Some("clipboard.copy"));
+    // On a picture or table with nothing selected, its own copy choices
+    // replace a Copy that would do nothing.
+    if selected || editable || (target.media.is_none() && target.table.is_none()) {
+        clipboard.append(Some(tr("Copy")), Some("clipboard.copy"));
+    }
     if editable {
         clipboard.append(Some(tr("Paste")), Some("clipboard.paste"));
         clipboard.append(Some(tr("Paste as plain text")), Some("note.paste-plain"));

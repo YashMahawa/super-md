@@ -905,7 +905,7 @@ impl ReaderView {
         let text = model.search_text().into();
         let table = model.mount(self.upcast_ref(), font_size);
         table.resize(self.width() - self.left_margin() - self.right_margin());
-        self.add_child_at_anchor(&table.widget, anchor);
+        self.add_child_at_anchor(&table.frame, anchor);
         self.imp().tables.borrow_mut().push(MountedTable { anchor: anchor.clone(), text, table });
     }
 

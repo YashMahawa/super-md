@@ -25,6 +25,7 @@ mod formula_texture;
 mod graphics;
 mod link_preview;
 mod links;
+mod media_copy;
 mod memory;
 mod momentum;
 mod note_folders;
@@ -771,10 +772,18 @@ impl DocumentWindow {
         diagram_click.set_button(gdk::BUTTON_PRIMARY);
         diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&document);
+        // A press on a copy button is the button's (its grab hides it from
+        // a pick at release).
+        let on_copy = Rc::new(Cell::new(false));
+        let pressed = on_copy.clone();
+        let target = weak.clone();
+        diagram_click.connect_pressed(move |_, _, x, y| {
+            pressed.set(target.upgrade().is_some_and(|document| media_copy::on_button(&document.preview, x, y)));
+        });
         // One click opens the viewer, as in the Qt reader; a drag that
         // selects text cancels the click before it is released.
         diagram_click.connect_released(move |gesture, presses, x, y| {
-            if presses == 1 {
+            if presses == 1 && !on_copy.take() {
                 if let Some(document) = weak.upgrade() {
                     let Some(host) = document.host() else { return };
                     if let Some(graphics) = document.graphics.borrow().as_ref() {
@@ -815,14 +824,27 @@ impl DocumentWindow {
         editing::attach(&document);
         split_sync::attach(&document);
         link_preview::attach(&document);
-        context_menu::attach(&document.editor);
-        context_menu::attach(&document.preview);
+        let probe = media_probe(&document);
+        context_menu::attach(&document.editor, Some(probe.clone()));
+        context_menu::attach(&document.preview, Some(probe.clone()));
+        media_copy::attach_hover(&document.editor, probe.clone());
+        media_copy::attach_hover(&document.preview, probe);
+        let copied = gio::SimpleAction::new("copied", Some(glib::VariantTy::STRING));
+        let target = Rc::downgrade(&document);
+        copied.connect_activate(move |_, parameter| {
+            if let (Some(document), Some(text)) = (target.upgrade(), parameter.and_then(glib::Variant::str)) {
+                if let Some(host) = document.host() {
+                    chrome::brief_toast(&host.root, text);
+                }
+            }
+        });
+        note_actions.add_action(&copied);
         let diagram_click = gtk::GestureClick::new();
         diagram_click.set_button(gdk::BUTTON_PRIMARY);
         diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&document);
         diagram_click.connect_pressed(move |gesture, presses, x, y| {
-            if let Some(document) = weak.upgrade() {
+            if let Some(document) = weak.upgrade().filter(|document| !media_copy::on_button(&document.editor, x, y)) {
                 if let Some(projection) = document.projection.get() {
                     let control = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
                     if presses == 1 && document.mode.get() == Mode::Live {
@@ -1514,6 +1536,42 @@ glib::ControlFlow::Break
         if let Some(preview) = self.graphics.borrow().as_ref() {
             preview.schedule();
         }
+    }
+
+    /// Ctrl+C for the note, whatever has focus: the focused text view's
+    /// selection, else the selection in the views the mode shows (a table
+    /// cell or a code box inside them included), so copying works after a
+    /// click on a toolbar button too. Shows a brief "Copied". `false` when
+    /// nothing in the note is selected or a text field has focus.
+    pub(crate) fn copy_selection(&self, window: &gtk::Window) -> bool {
+        let focus = GtkWindowExt::focus(window);
+        // Text fields (Find, dialogs) copy on their own.
+        if focus.as_ref().is_some_and(|widget| widget.is::<gtk::Text>() || widget.is::<gtk::Editable>()) {
+            return false;
+        }
+        let mut views: Vec<gtk::TextView> = Vec::new();
+        if let Some(view) = focus.and_downcast::<gtk::TextView>() {
+            views.push(view);
+        }
+        let shown: &[&gtk::TextView] = match self.mode.get() {
+            Mode::Read => &[&self.preview],
+            Mode::Live | Mode::Source => &[&self.editor],
+            Mode::Split => &[&self.editor, &self.preview],
+        };
+        for view in shown {
+            views.push((*view).clone());
+            views.extend(text_views_within(view.upcast_ref()));
+        }
+        let Some(view) = views.into_iter().find(|view| {
+            view.is_mapped() && view.buffer().selection_bounds().is_some_and(|(a, b)| a.offset() != b.offset())
+        }) else {
+            return false;
+        };
+        view.emit_copy_clipboard();
+        if let Some(host) = self.host() {
+            chrome::brief_toast(&host.root, tr("Copied"));
+        }
+        true
     }
 
     fn notify(&self, text: &str) {
@@ -2871,6 +2929,37 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     root.set_child(Some(&toolbar));
     window.set_child(Some(&root));
     window.present();
+}
+
+/// Finds the picture under a point of the Read or Live view, for the copy
+/// button and the right-click menu.
+fn media_probe(document: &Rc<DocumentWindow>) -> media_copy::Probe {
+    let weak = Rc::downgrade(document);
+    Rc::new(move |view: &gtk::TextView, x: f64, y: f64| {
+        let document = weak.upgrade()?;
+        let iter = links::iter_at(view, x, y)?;
+        let paintable = iter.paintable()?;
+        let (source, look) = if view == &document.preview {
+            document.graphics.borrow().as_ref()?.picture_media(&paintable)?
+        } else {
+            document.projection.get()?.media_for(&paintable)?
+        };
+        Some(media_copy::Media { source, look, area: view.iter_location(&iter) })
+    })
+}
+
+/// Text views nested in `widget` (table cells, code boxes), depth first.
+fn text_views_within(widget: &gtk::Widget) -> Vec<gtk::TextView> {
+    let mut found = Vec::new();
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(view) = current.downcast_ref::<gtk::TextView>() {
+            found.push(view.clone());
+        }
+        found.extend(text_views_within(&current));
+        child = current.next_sibling();
+    }
+    found
 }
 
 /// Packaged installs (they carry an `install-kind` file beside the app)

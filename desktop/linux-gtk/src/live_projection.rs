@@ -1025,6 +1025,16 @@ impl Projection {
         });
     }
 
+    /// The picture drawn by `target`: its source and look, for copying.
+    pub(super) fn media_for(&self, target: &gdk::Paintable) -> Option<(Image, Look)> {
+        let cached = self.cached.borrow();
+        cached
+            .values()
+            .filter_map(Option::as_ref)
+            .filter(|visual| visual.glyph.upcast_ref::<gdk::Paintable>() == target)
+            .find_map(|visual| visual.media.as_ref().map(|media| (media.source.clone(), media.look)))
+    }
+
     pub(super) fn click_media(
         self: &Rc<Self>,
         root: &gtk::Overlay,
@@ -1139,7 +1149,7 @@ impl Projection {
         table.resize(view.width() - view.left_margin() - view.right_margin());
         let widget = gtk::Overlay::new();
         widget.add_css_class("live-table");
-        widget.set_child(Some(&table.widget));
+        widget.set_child(Some(&table.frame));
         let edit = crate::chrome::action_button("smd-code-symbolic", tr("Edit table Markdown"));
         edit.add_css_class("icon-button");
         edit.add_css_class("table-edit");
