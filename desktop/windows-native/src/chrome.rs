@@ -1,31 +1,20 @@
-use windows::Win32::{
-    Foundation::RECT as DrawRect,
-    Graphics::{
-        Direct2D::{Common::*, *},
-        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-        Gdi::HDC as DrawDc,
-    },
+use resvg::tiny_skia::{self, Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use std::cell::{Cell, RefCell};
+use windows_sys::Win32::{
+    Foundation::RECT,
+    Graphics::Gdi::{StretchDIBits, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, HDC, SRCCOPY},
 };
-use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::HDC};
 
+#[derive(Default)]
 pub struct Canvas {
-    target: ID2D1DCRenderTarget,
-    brush: ID2D1SolidColorBrush,
+    image: RefCell<Option<Pixmap>>,
+    transfer: RefCell<Vec<u8>>,
+    origin: Cell<(i32, i32)>,
 }
 
 impl Canvas {
-    pub unsafe fn new() -> windows::core::Result<Self> {
-        let factory = D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-        let target = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_IGNORE,
-            },
-            ..Default::default()
-        })?;
-        let brush = target.CreateSolidColorBrush(&color(0), None)?;
-        Ok(Self { target, brush })
+    pub fn new() -> windows::core::Result<Self> {
+        Ok(Self::default())
     }
 
     pub unsafe fn paint(
@@ -35,22 +24,58 @@ impl Canvas {
         background: u32,
         draw: impl FnOnce(&Self),
     ) -> windows::core::Result<()> {
-        self.target.BindDC(
-            DrawDc(hdc),
-            &DrawRect {
-                left: rect.left,
-                top: rect.top,
-                right: rect.right,
-                bottom: rect.bottom,
-            },
-        )?;
-        self.target.SetDpi(96.0, 96.0);
-        self.target
-            .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        self.target.BeginDraw();
-        self.target.Clear(Some(&color(background)));
+        let width = (rect.right - rect.left).max(0) as u32;
+        let height = (rect.bottom - rect.top).max(0) as u32;
+        {
+            let mut image = self.image.borrow_mut();
+            if image
+                .as_ref()
+                .is_none_or(|image| image.width() != width || image.height() != height)
+            {
+                *image = Pixmap::new(width, height);
+            }
+            let image = image
+                .as_mut()
+                .ok_or_else(windows::core::Error::from_thread)?;
+            image.fill(color(background));
+        }
+        self.origin.set((rect.left, rect.top));
         draw(self);
-        self.target.EndDraw(None, None)
+        let image = self.image.borrow();
+        let pixels = image.as_ref().unwrap().pixels();
+        let mut transfer = self.transfer.borrow_mut();
+        transfer.clear();
+        transfer.reserve(pixels.len() * 4);
+        for pixel in pixels {
+            transfer.extend_from_slice(&[pixel.blue(), pixel.green(), pixel.red(), 255]);
+        }
+
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = std::mem::size_of_val(&info.bmiHeader) as u32;
+        info.bmiHeader.biWidth = width as i32;
+        info.bmiHeader.biHeight = -(height as i32);
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        let rows = StretchDIBits(
+            hdc,
+            rect.left,
+            rect.top,
+            width as i32,
+            height as i32,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            transfer.as_ptr().cast(),
+            &info,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+        if rows == 0 || rows == -1 {
+            return Err(windows::core::Error::from_thread());
+        }
+        Ok(())
     }
 
     pub unsafe fn pill(&self, rect: RECT, fill: u32, outline: Option<u32>) {
@@ -59,31 +84,97 @@ impl Canvas {
     }
 
     pub unsafe fn rounded(&self, rect: RECT, radius: f32, fill: u32, outline: Option<u32>) {
-        let rounded = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F {
-                left: rect.left as f32,
-                top: rect.top as f32,
-                right: rect.right as f32,
-                bottom: rect.bottom as f32,
-            },
-            radiusX: radius,
-            radiusY: radius,
+        let mut storage = self.image.borrow_mut();
+        let Some(image) = storage.as_mut() else {
+            return;
         };
-        self.brush.SetColor(&color(fill));
-        self.target.FillRoundedRectangle(&rounded, &self.brush);
+        let (x, y) = self.origin.get();
+        let inset = if outline.is_some() { 0.5 } else { 0.0 };
+        let left = (rect.left - x) as f32 + inset;
+        let top = (rect.top - y) as f32 + inset;
+        let right = (rect.right - x) as f32 - inset;
+        let bottom = (rect.bottom - y) as f32 - inset;
+        let max_radius = (right - left).min(bottom - top) * 0.5;
+        if max_radius <= 0.0 {
+            return;
+        }
+        let radius = radius.min(max_radius);
+        let Some(path) = rounded_path(left, top, right, bottom, radius) else {
+            return;
+        };
+        let mut paint = Paint::default();
+        paint.set_color(color(fill));
+        image.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
         if let Some(ink) = outline {
-            self.brush.SetColor(&color(ink));
-            self.target
-                .DrawRoundedRectangle(&rounded, &self.brush, 1.0, None::<&ID2D1StrokeStyle>);
+            paint.set_color(color(ink));
+            image.stroke_path(
+                &path,
+                &paint,
+                &Stroke::default(),
+                Transform::identity(),
+                None,
+            );
         }
     }
 }
 
-fn color(rgb: u32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: (rgb & 255) as f32 / 255.0,
-        g: ((rgb >> 8) & 255) as f32 / 255.0,
-        b: ((rgb >> 16) & 255) as f32 / 255.0,
-        a: 1.0,
-    }
+fn rounded_path(
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    radius: f32,
+) -> Option<tiny_skia::Path> {
+    const CIRCLE_CONTROL: f32 = 0.552_284_8;
+    let control = radius * CIRCLE_CONTROL;
+    let mut path = PathBuilder::new();
+    path.move_to(left + radius, top);
+    path.line_to(right - radius, top);
+    path.cubic_to(
+        right - radius + control,
+        top,
+        right,
+        top + radius - control,
+        right,
+        top + radius,
+    );
+    path.line_to(right, bottom - radius);
+    path.cubic_to(
+        right,
+        bottom - radius + control,
+        right - radius + control,
+        bottom,
+        right - radius,
+        bottom,
+    );
+    path.line_to(left + radius, bottom);
+    path.cubic_to(
+        left + radius - control,
+        bottom,
+        left,
+        bottom - radius + control,
+        left,
+        bottom - radius,
+    );
+    path.line_to(left, top + radius);
+    path.cubic_to(
+        left,
+        top + radius - control,
+        left + radius - control,
+        top,
+        left + radius,
+        top,
+    );
+    path.close();
+    path.finish()
+}
+
+fn color(rgb: u32) -> Color {
+    Color::from_rgba8(rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8, 255)
 }

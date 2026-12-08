@@ -309,7 +309,7 @@ struct Window {
     fullscreen: Cell<Option<WINDOWPLACEMENT>>,
     tooltip: Cell<HWND>,
     buttons: RefCell<Vec<HWND>>,
-    icons: OnceCell<Option<RefCell<Icons>>>,
+    icons: RefCell<Icons>,
     mode: Cell<Mode>,
     document: RefCell<Document>,
     palette: Cell<Palette>,
@@ -809,22 +809,17 @@ impl Window {
         let left = (area.left + area.right - size) / 2;
         let top = (area.top + area.bottom - size) / 2;
         self.icons
-            .get_or_init(|| Icons::new().map(RefCell::new))
-            .as_ref()
-            .is_some_and(|icons| {
-                icons
-                    .borrow_mut()
-                    .draw(
-                        icon,
-                        hdc,
-                        left,
-                        top,
-                        size,
-                        colors.text,
-                        if active { colors.surface } else { colors.tabs },
-                    )
-                    .is_some()
-            })
+            .borrow_mut()
+            .draw(
+                icon,
+                hdc,
+                left,
+                top,
+                size,
+                colors.text,
+                if active { colors.surface } else { colors.tabs },
+            )
+            .is_some()
     }
 
     unsafe fn draw_button(&self, item: &DRAWITEMSTRUCT) {
@@ -979,9 +974,8 @@ impl Window {
                 (rect.left + rect.right - size) / 2
             };
             let top = (rect.top + rect.bottom - size) / 2;
-            let icons = self.icons.get_or_init(|| Icons::new().map(RefCell::new));
-            let Some(icons) = icons else { return false };
-            if icons
+            if self
+                .icons
                 .borrow_mut()
                 .draw(icon, item.hDC, left, top, size, ink, color)
                 .is_none()
@@ -3606,7 +3600,7 @@ pub fn run() {
         fullscreen: Cell::new(None),
         tooltip: Cell::new(null_mut()),
         buttons: RefCell::new(Vec::new()),
-        icons: OnceCell::new(),
+        icons: RefCell::default(),
         mode: Cell::new(Mode::Read),
         document: RefCell::new(Document::default()),
         populating: Cell::new(false),

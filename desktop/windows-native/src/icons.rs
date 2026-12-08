@@ -1,13 +1,9 @@
 use resvg::{tiny_skia, usvg};
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::{
-        Direct2D::{Common::*, *},
-        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-        Gdi::HDC,
-    },
+use windows::Win32::Graphics::Direct2D::{Common::*, *};
+use windows_numerics::Vector2;
+use windows_sys::Win32::Graphics::Gdi::{
+    StretchDIBits, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, HDC, SRCCOPY,
 };
-use windows_numerics::{Matrix3x2, Vector2};
 
 #[derive(Clone, Copy)]
 pub enum Icon {
@@ -67,80 +63,94 @@ impl Icon {
     }
 }
 
+#[derive(Default)]
 pub struct Icons {
-    factory: ID2D1Factory,
-    target: ID2D1DCRenderTarget,
-    geometry: [Option<Vec<ID2D1PathGeometry>>; Icon::Add as usize + 1],
+    glyphs: [Option<Glyph>; Icon::Add as usize + 1],
 }
 
-impl Icons {
-    pub fn new() -> Option<Self> {
-        let factory: ID2D1Factory =
-            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }.ok()?;
-        let properties = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_IGNORE,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-            ..Default::default()
-        };
-        let target = unsafe { factory.CreateDCRenderTarget(&properties) }.ok()?;
+struct Glyph {
+    size: i32,
+    mask: Vec<u8>,
+    colors: (u32, u32),
+    pixels: Vec<u8>,
+}
+
+impl Glyph {
+    fn rasterize(icon: Icon, size: i32) -> Option<Self> {
+        let tree = usvg::Tree::from_str(icon.svg(), &usvg::Options::default()).ok()?;
+        let mut bitmap = tiny_skia::Pixmap::new(size.try_into().ok()?, size.try_into().ok()?)?;
+        let scale = size as f32 / 24.0;
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut bitmap.as_mut(),
+        );
+        let mask: Vec<u8> = bitmap.pixels().iter().map(|pixel| pixel.alpha()).collect();
         Some(Self {
-            factory,
-            target,
-            geometry: Default::default(),
+            size,
+            pixels: vec![0; mask.len() * 4],
+            mask,
+            colors: (0, 0),
         })
     }
 
+    fn composite(&mut self, ink: u32, background: u32) {
+        if self.colors == (ink, background) {
+            return;
+        }
+        self.colors = (ink, background);
+        for (&coverage, pixel) in self.mask.iter().zip(self.pixels.chunks_exact_mut(4)) {
+            let coverage = u32::from(coverage);
+            let channel = |shift: usize| {
+                let ink = (ink >> shift) & 255;
+                let background = (background >> shift) & 255;
+                ((ink * coverage + background * (255 - coverage) + 127) / 255) as u8
+            };
+            pixel.copy_from_slice(&[channel(16), channel(8), channel(0), 255]);
+        }
+    }
+}
+
+impl Icons {
     pub unsafe fn draw(
         &mut self,
         icon: Icon,
-        hdc: windows_sys::Win32::Graphics::Gdi::HDC,
+        hdc: HDC,
         left: i32,
         top: i32,
         size: i32,
         ink: u32,
         background: u32,
     ) -> Option<()> {
-        let slot = &mut self.geometry[icon as usize];
-        if slot.is_none() {
-            *slot = Some(load_geometries(&self.factory, icon.svg())?);
+        let slot = &mut self.glyphs[icon as usize];
+        if slot.as_ref().is_none_or(|glyph| glyph.size != size) {
+            *slot = Glyph::rasterize(icon, size);
         }
-        let geometry = slot.as_ref()?;
-        let rect = RECT {
+        let glyph = slot.as_mut()?;
+        glyph.composite(ink, background);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = std::mem::size_of_val(&info.bmiHeader) as u32;
+        info.bmiHeader.biWidth = size;
+        info.bmiHeader.biHeight = -size;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        let rows = StretchDIBits(
+            hdc,
             left,
             top,
-            right: left + size,
-            bottom: top + size,
-        };
-        self.target.BindDC(HDC(hdc), &rect).ok()?;
-        let brush = self.target.CreateSolidColorBrush(&color(ink), None).ok()?;
-        let scale = size as f32 / 24.0;
-        self.target
-            .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        self.target.BeginDraw();
-        self.target.Clear(Some(&color(background)));
-        self.target.SetTransform(&Matrix3x2 {
-            M11: scale,
-            M22: scale,
-            ..Default::default()
-        });
-        for path in geometry {
-            self.target.FillGeometry(path, &brush, None::<&ID2D1Brush>);
-        }
-        self.target.EndDraw(None, None).ok()
-    }
-}
-
-fn color(value: u32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: (value & 0xff) as f32 / 255.0,
-        g: ((value >> 8) & 0xff) as f32 / 255.0,
-        b: ((value >> 16) & 0xff) as f32 / 255.0,
-        a: 1.0,
+            size,
+            size,
+            0,
+            0,
+            size,
+            size,
+            glyph.pixels.as_ptr().cast(),
+            &info,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+        (rows != 0 && rows != -1).then_some(())
     }
 }
 
