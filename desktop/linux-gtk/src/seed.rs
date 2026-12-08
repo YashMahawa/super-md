@@ -342,8 +342,16 @@ pub(super) fn tonal_spot(seed: Hct, dark: bool) -> Scheme {
             _ => spec[1..].parse().unwrap_or(50.0),
         };
         let (hue, chroma) = palette(letter);
-        // Light primary roles stay as soft as TonalSpot's: the study paper is tinted from them.
+        // Light primary containers stay as soft as TonalSpot's.
         let chroma = if letter == b'P' && tone >= 70.0 && ![0, 4, 19].contains(&index) { chroma.min(36.0) } else { chroma };
+        // Material's 2025 spec lifts the chroma of surface containers a little
+        // (TonalSpot: low x1.25, container x1.4, high x1.5), so panels read as
+        // the same hue as the accent without tinting the reading page.
+        let chroma = if letter == b'N' {
+            chroma * match index { 34 => 1.25, 31 => 1.4, 32 => 1.5, _ => 1.0 }
+        } else {
+            chroma
+        };
         solve(hue, chroma, tone)
     };
     Scheme {
@@ -430,45 +438,6 @@ pub(super) fn contrast(a: Rgb, b: Rgb) -> f64 {
 const WHITE: Rgb = 0xffffff;
 const BLACK: Rgb = 0x000000;
 
-/// Android's `studyLightColors`: light surfaces tinted from the primary
-/// container, the "study paper", with every ink kept at 4.5:1.
-fn study_light(base: Scheme) -> Scheme {
-    let container = if luminance(base.primary_container) < 0.55 {
-        mix(base.primary_container, WHITE, 0.78)
-    } else {
-        base.primary_container
-    };
-    let paper = mix(mix(WHITE, container, 0.88), base.primary, 0.025);
-    let low = mix(mix(WHITE, container, 0.8), base.primary, 0.065);
-    let high = mix(mix(WHITE, container, 0.8), base.primary, 0.23);
-    let surfaces = [paper, low, high];
-    let readable = |color: Rgb, backgrounds: &[Rgb]| -> Rgb {
-        if backgrounds.iter().all(|&bg| contrast(color, bg) >= 4.5) {
-            return color;
-        }
-        let worst = |candidate: Rgb| backgrounds.iter().map(|&bg| contrast(candidate, bg)).fold(f64::MAX, f64::min);
-        // Kotlin's maxBy keeps the first of equals.
-        if worst(0xf9f9f9) > worst(0x111111) { 0xf9f9f9 } else { 0x111111 }
-    };
-    let primary = if contrast(base.primary, paper) >= 3.0 { base.primary } else { mix(base.primary, BLACK, 0.4) };
-    let secondary_container = mix(paper, primary, 0.19);
-    Scheme {
-        primary,
-        surface: paper,
-        surface_low: low,
-        surface_high: high,
-        on_surface: readable(mix(base.on_surface, paper, 0.08), &surfaces),
-        on_surface_variant: readable(base.on_surface_variant, &surfaces),
-        on_primary: readable(base.on_primary, &[primary]),
-        on_primary_container: readable(base.on_primary_container, &[base.primary_container]),
-        secondary_container,
-        on_secondary_container: readable(base.on_secondary_container, &[secondary_container]),
-        outline: readable(base.outline, &surfaces),
-        outline_variant: mix(base.outline_variant, base.on_surface, 0.35),
-        ..base
-    }
-}
-
 /// Android's `keepSeedReadable`: primary and on-primary at 4.5:1 after the
 /// paper tint.
 fn keep_readable(scheme: Scheme, dark: bool) -> Scheme {
@@ -490,13 +459,12 @@ fn keep_readable(scheme: Scheme, dark: bool) -> Scheme {
     Scheme { primary, on_primary, ..scheme }
 }
 
-/// The colours a seed gives on screen (Android's `seedColors`).
+/// The colours a seed gives on screen.
 pub(super) fn colors(seed: Rgb, dark: bool) -> Scheme {
-    let mut scheme = tonal_spot(Hct::of(seed), dark);
-    if !dark {
-        scheme = study_light(scheme);
-    }
-    keep_readable(scheme, dark)
+    // Material 3 TonalSpot as specified: near-neutral surfaces (chroma 6 at
+    // tones 98/96/92 in light, 6/10/17 in dark) and the colour in the
+    // primary roles, so pages stay calm and the accent carries the hue.
+    keep_readable(tonal_spot(Hct::of(seed), dark), dark)
 }
 
 /// A palette role (the names `appearance.rs` uses) as "#rrggbb".
@@ -581,15 +549,15 @@ mod tests {
         let seed = Hct { hue: 250.0, chroma: 36.0, tone: 40.0 };
         let light = tonal_spot(seed, false);
         assert_eq!(light.surface, solve(250.0, 6.0, 98.0));
-        assert_eq!(light.surface_low, solve(250.0, 6.0, 96.0));
-        assert_eq!(light.surface_high, solve(250.0, 6.0, 92.0));
+        assert_eq!(light.surface_low, solve(250.0, 7.5, 96.0));
+        assert_eq!(light.surface_high, solve(250.0, 9.0, 92.0));
         assert_eq!(light.primary_container, solve(250.0, 36.0, 90.0));
         assert_eq!(light.secondary_container, solve(250.0, 16.0, 90.0));
         assert_eq!(light.tertiary, solve(310.0, 24.0, 40.0));
         assert_eq!(light.outline_variant, solve(250.0, 8.0, 80.0));
         let dark = tonal_spot(seed, true);
         assert_eq!(dark.surface, solve(250.0, 6.0, 6.0));
-        assert_eq!(dark.surface_high, solve(250.0, 6.0, 17.0));
+        assert_eq!(dark.surface_high, solve(250.0, 9.0, 17.0));
         assert_eq!(dark.on_surface_variant, solve(250.0, 8.0, 80.0));
         // High chroma: secondary at most 32, tertiary 40, neutral 6, variant 8, light containers 36.
         let vivid = tonal_spot(Hct { hue: 30.0, chroma: 100.0, tone: 50.0 }, false);

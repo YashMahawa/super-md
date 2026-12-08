@@ -52,110 +52,18 @@ const ACCENTS: [(&str, &str); 6] = [
     ("custom", n_("Custom")),
 ];
 
-/// Qt's fixed theme colours (`ui/theme.py` ACCENTS through Material
-/// TonalSpot), generated once with the Qt code: (accent-scheme, role, colour).
-const ACCENT_ROLES: &[(&str, &str, &str)] = &[
-    ("blue-dark", "surface", "#111318"),
-    ("blue-dark", "surface-low", "#191c20"),
-    ("blue-dark", "surface-high", "#282a2f"),
-    ("blue-dark", "primary", "#a8c8ff"),
-    ("blue-dark", "on-primary", "#05305f"),
-    ("blue-dark", "primary-container", "#254777"),
-    ("blue-dark", "on-primary-container", "#d5e3ff"),
-    ("blue-dark", "text", "#e1e2e9"),
-    ("blue-dark", "muted", "#c4c6cf"),
-    ("blue-dark", "outline", "#43474e"),
-    ("blue-light", "surface", "#d4e0fb"),
-    ("blue-light", "surface-low", "#d1ddf6"),
-    ("blue-light", "surface-high", "#c1cfe9"),
-    ("blue-light", "primary", "#3f5f90"),
-    ("blue-light", "on-primary", "#ffffff"),
-    ("blue-light", "primary-container", "#d5e3ff"),
-    ("blue-light", "on-primary-container", "#254777"),
-    ("blue-light", "text", "#282c32"),
-    ("blue-light", "muted", "#43474e"),
-    ("blue-light", "outline", "#9fa1a9"),
-    ("green-dark", "surface", "#0f1512"),
-    ("green-dark", "surface-low", "#171d1a"),
-    ("green-dark", "surface-high", "#252b28"),
-    ("green-dark", "primary", "#8ad6b7"),
-    ("green-dark", "on-primary", "#003828"),
-    ("green-dark", "primary-container", "#00513c"),
-    ("green-dark", "on-primary-container", "#a6f2d2"),
-    ("green-dark", "text", "#dee4df"),
-    ("green-dark", "muted", "#bfc9c2"),
-    ("green-dark", "outline", "#404944"),
-    ("green-light", "surface", "#a9eed1"),
-    ("green-light", "surface-low", "#ade9d0"),
-    ("green-light", "surface-high", "#a0dbc2"),
-    ("green-light", "primary", "#1a6b52"),
-    ("green-light", "on-primary", "#ffffff"),
-    ("green-light", "primary-container", "#a6f2d2"),
-    ("green-light", "on-primary-container", "#00513c"),
-    ("green-light", "text", "#232e29"),
-    ("green-light", "muted", "#404944"),
-    ("green-light", "outline", "#9aa49d"),
-    ("violet-dark", "surface", "#151218"),
-    ("violet-dark", "surface-low", "#1d1b20"),
-    ("violet-dark", "surface-high", "#2c292f"),
-    ("violet-dark", "primary", "#d4bbfc"),
-    ("violet-dark", "on-primary", "#39255c"),
-    ("violet-dark", "primary-container", "#503c74"),
-    ("violet-dark", "on-primary-container", "#ebdcff"),
-    ("violet-dark", "text", "#e7e0e8"),
-    ("violet-dark", "muted", "#cbc4cf"),
-    ("violet-dark", "outline", "#49454e"),
-    ("violet-light", "surface", "#e8dafb"),
-    ("violet-light", "surface-low", "#e5d7f6"),
-    ("violet-light", "surface-high", "#d7c9e9"),
-    ("violet-light", "primary", "#69548d"),
-    ("violet-light", "on-primary", "#ffffff"),
-    ("violet-light", "primary-container", "#ebdcff"),
-    ("violet-light", "on-primary-container", "#503c74"),
-    ("violet-light", "text", "#2d2a32"),
-    ("violet-light", "muted", "#49454e"),
-    ("violet-light", "outline", "#a59fa9"),
-    ("rose-dark", "surface", "#191113"),
-    ("rose-dark", "surface-low", "#22191c"),
-    ("rose-dark", "surface-high", "#31282a"),
-    ("rose-dark", "primary", "#ffb0c9"),
-    ("rose-dark", "on-primary", "#541d33"),
-    ("rose-dark", "primary-container", "#6f3349"),
-    ("rose-dark", "on-primary-container", "#ffd9e2"),
-    ("rose-dark", "text", "#efdfe1"),
-    ("rose-dark", "muted", "#d5c2c6"),
-    ("rose-dark", "outline", "#514347"),
-    ("rose-light", "surface", "#fbd7df"),
-    ("rose-light", "surface-low", "#f7d5dd"),
-    ("rose-light", "surface-high", "#eac5cf"),
-    ("rose-light", "primary", "#8b4a61"),
-    ("rose-light", "on-primary", "#ffffff"),
-    ("rose-light", "primary-container", "#ffd9e2"),
-    ("rose-light", "on-primary-container", "#6f3349"),
-    ("rose-light", "text", "#33282c"),
-    ("rose-light", "muted", "#514347"),
-    ("rose-light", "outline", "#ae9da1"),
-    ("amber-dark", "surface", "#18120b"),
-    ("amber-dark", "surface-low", "#211b13"),
-    ("amber-dark", "surface-high", "#302921"),
-    ("amber-dark", "primary", "#f6bc6f"),
-    ("amber-dark", "on-primary", "#462b00"),
-    ("amber-dark", "primary-container", "#643f00"),
-    ("amber-dark", "on-primary-container", "#ffddb5"),
-    ("amber-dark", "text", "#ede0d4"),
-    ("amber-dark", "muted", "#d3c4b4"),
-    ("amber-dark", "outline", "#4f4539"),
-    ("amber-light", "surface", "#fbdbb5"),
-    ("amber-light", "surface-low", "#f6d8b5"),
-    ("amber-light", "surface-high", "#e7caa4"),
-    ("amber-light", "primary", "#815611"),
-    ("amber-light", "on-primary", "#ffffff"),
-    ("amber-light", "primary-container", "#ffddb5"),
-    ("amber-light", "on-primary-container", "#643f00"),
-    ("amber-light", "text", "#322a20"),
-    ("amber-light", "muted", "#4f4539"),
-    ("amber-light", "outline", "#ac9f90"),
+/// The named accents as Material seeds (the same hues Android offers), so
+/// every accent goes through one TonalSpot scheme.
+const ACCENT_SEEDS: &[(&str, &str)] = &[
+    ("blue", "#386aaf"),
+    ("green", "#386a57"),
+    ("violet", "#7255a5"),
+    ("rose", "#a34569"),
+    ("amber", "#996300"),
 ];
+
+/// Reze red: the accent when neither the settings nor the desktop give one.
+const DEFAULT_SEED: &str = "#c42424";
 
 macro_rules! presets {
     ($($name:literal),+) => { &[$(include_str!(concat!("../../../public/themes/", $name, ".supermd-theme.json"))),+] };
@@ -394,21 +302,26 @@ impl Skin {
                 return Cow::Owned(color);
             }
         }
-        let fixed = || {
-            let key = format!("{accent}-{}", if scheme == "light" { "light" } else { "dark" });
-            ACCENT_ROLES
-                .iter()
-                .find(|(name, known, _)| *name == key && *known == role)
-                .map(|(_, _, color)| *color)
-        };
-        // Qt's fixed theme colour, else the desktop's.
-        Cow::Borrowed(
-            (accent != "system")
-                .then(fixed)
-                .flatten()
-                .or_else(|| system_color(scheme, role))
-                .unwrap_or(if scheme == "light" { light } else { dark }),
-        )
+        // A named accent is a seed too.
+        if let Some(seed) = ACCENT_SEEDS
+            .iter()
+            .find(|(name, _)| *name == accent)
+            .and_then(|(_, hex)| crate::seed::seed_of(hex))
+        {
+            if let Some(color) = crate::seed::role(seed, scheme != "light", role) {
+                return Cow::Owned(color);
+            }
+        }
+        // The desktop's Material palette, else Reze red.
+        if accent == "system" {
+            if let Some(color) = system_color(scheme, role) {
+                return Cow::Borrowed(color);
+            }
+        }
+        crate::seed::seed_of(DEFAULT_SEED)
+            .and_then(|seed| crate::seed::role(seed, scheme != "light", role))
+            .map(Cow::Owned)
+            .unwrap_or(Cow::Borrowed(if scheme == "light" { light } else { dark }))
     }
 
     fn apply(&self) {
