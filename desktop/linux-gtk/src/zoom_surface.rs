@@ -87,12 +87,21 @@ mod imp {
             };
             let surface = self.obj();
             let scale = surface.scale();
-            let (_, space, _) = surface.layout(width, scale);
+            let (_, space, room) = surface.layout(width, scale);
             if let Some(horizontal) = self.horizontal.borrow().as_ref() {
+                // A page that has just grown wider than the pane (opened
+                // magnified, or the pane narrowed) starts at its line starts.
+                let was_wide = horizontal.upper() > horizontal.page_size() + 0.5;
                 let value = self
                     .pending_left
                     .take()
-                    .unwrap_or_else(|| horizontal.value())
+                    .unwrap_or_else(|| {
+                        if space > f64::from(width) && !was_wide {
+                            super::line_starts_pan(room)
+                        } else {
+                            horizontal.value()
+                        }
+                    })
                     .clamp(0.0, (space - f64::from(width)).max(0.0));
                 horizontal.configure(
                     value,
@@ -351,9 +360,15 @@ impl Surface {
         if self.reflows() {
             return 0.0;
         }
-        let (left, space, _) = self.layout(width, scale);
+        let (left, space, room) = self.layout(width, scale);
         let pan = if center_locked() {
-            ((space - f64::from(width)) / 2.0).max(0.0)
+            // Locked, a page that fits is centred; one wider than the pane
+            // keeps its line starts in view rather than clipping both sides.
+            if space > f64::from(width) {
+                line_starts_pan(room).clamp(0.0, space - f64::from(width))
+            } else {
+                ((space - f64::from(width)) / 2.0).max(0.0)
+            }
         } else {
             self.pan().clamp(0.0, (space - f64::from(width)).max(0.0))
         };
@@ -783,6 +798,11 @@ thread_local! {
 /// and horizontal scrolling is ignored.
 pub(super) fn set_center_lock(locked: bool) {
     CENTER_LOCK.with(|cell| cell.set(locked));
+}
+
+/// The pan that puts the reading column's left edge 16 px from the pane's.
+fn line_starts_pan(room: f64) -> f64 {
+    (room - 16.0).max(0.0)
 }
 
 fn center_locked() -> bool {
