@@ -1,15 +1,15 @@
 #!/bin/sh
-# Super MD one-line installer for Linux (x86_64).
+# Reze one-line installer for Linux (x86_64).
 #
 #   curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh
 #   curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh -s -- --uninstall
 #
-# Installs the app with your system's package manager from Super MD's
+# Installs the app with your system's package manager from Reze's
 # signed repositories on GitHub Pages (apt on Debian/Ubuntu, pacman on Arch
 # and derivatives, dnf on Fedora), or else as an AppImage in ~/.local (no
-# root needed). Either way Super MD appears in the app launcher with its
+# root needed). Either way Reze appears in the app launcher with its
 # icon and opens .smd files. Also installs the `super-md` command and the
-# MCP runtime, and can set up the Super MD skill and MCP server in the AI
+# MCP runtime, and can set up the Reze skill and MCP server in the AI
 # agents it finds (Claude Code, Claude Desktop, Codex, Antigravity, Gemini
 # CLI, Cursor). The app keeps those skills up to date.
 #
@@ -19,9 +19,9 @@
 #   --no-agents       do not touch any agent
 #   --yes             answer yes to every question (agents included)
 #   --version V       install this release's AppImage (e.g. 0.7.0-beta.1);
-#                     the default is the latest stable release
+#                     the default is the newest release, betas included
 #   --from DIR        use release files already in DIR (offline/testing)
-#   --uninstall       remove Super MD and what this installer added
+#   --uninstall       remove Reze and what this installer added
 #                     (package, repository configuration and signing key)
 #   --purge           with --uninstall, also delete the MCP runtime and tokens
 #   --remove-user-install
@@ -54,7 +54,7 @@ BIN="$HOME/.local/bin"
 LIB="$HOME/.local/lib/super-md"
 STATE="$DATA/super-md/installer"
 APPIMAGE="$LIB/Super-MD.AppImage"
-# .smd types this installer (or the AppImage) made Super MD the default for.
+# .smd types this installer (or the AppImage) made Reze the default for.
 CLAIMED="$DATA/super-md/desktop-claimed"
 # The line under the shebang of the launcher this installer writes.
 MARKER="# Installed by the Super MD installer"
@@ -148,12 +148,12 @@ fetch_repo_key() {
     have gpg || { note "gpg is missing, so the repository key cannot be checked."; return 1; }
     fingerprint=$(GNUPGHOME="$tmp" gpg --batch --with-colons --import-options show-only --import "$tmp/super-md.asc" 2>/dev/null |
         awk -F: '/^fpr/ { print $10; exit }')
-    [ "$fingerprint" = "$REPO_KEY" ] || { note "The repository key is not Super MD's ($fingerprint); skipping the repository."; return 1; }
+    [ "$fingerprint" = "$REPO_KEY" ] || { note "The repository key is not Reze's ($fingerprint); skipping the repository."; return 1; }
 }
 
 install_apt() {
     exists "$APT_URL/dists/stable/InRelease" || return 1
-    say "Adding the Super MD apt repository"
+    say "Adding the Reze apt repository"
     workdir
     get "$APT_URL/super-md-archive-keyring.gpg" "$tmp/keyring.gpg"
     as_root install -Dm644 "$tmp/keyring.gpg" /usr/share/keyrings/super-md-archive-keyring.gpg
@@ -171,14 +171,14 @@ remove_apt_repo() {
 install_pacman() {
     exists "$ARCH_URL/x86_64/super-md.db" || return 1
     fetch_repo_key || return 1
-    say "Adding the Super MD pacman repository"
+    say "Adding the Reze pacman repository"
     as_root pacman-key --add "$tmp/super-md.asc" >/dev/null 2>&1 || return 1
     # Local signing needs pacman's own key, which a fresh keyring lacks.
     as_root pacman-key --lsign-key "$REPO_KEY" >/dev/null 2>&1 ||
         { as_root pacman-key --init >/dev/null 2>&1 && as_root pacman-key --lsign-key "$REPO_KEY" >/dev/null 2>&1; } ||
         { remove_pacman_repo; return 1; }
     if ! grep -qx '\[super-md\]' "$PACMAN_CONF"; then
-        printf '\n# Super MD (added by install.sh; removed by install.sh --uninstall)\n[super-md]\nSigLevel = Required\nServer = %s/$arch\n' \
+        printf '\n# Reze (added by install.sh; removed by install.sh --uninstall)\n[super-md]\nSigLevel = Required\nServer = %s/$arch\n' \
             "$ARCH_URL" | as_root tee -a "$PACMAN_CONF" >/dev/null
     else
         # The repository moved with the GitHub rename to Reze: point an older
@@ -198,7 +198,7 @@ remove_pacman_repo() {
              /^\[super-md\]$/ { skip = 1; blank = 0; next }
              /^\[/ || /^$/ { skip = 0 }
              skip { next }
-             /^# Super MD \(added by install\.sh/ { blank = 0; next }
+             /^# (Reze|Super MD) \(added by install\.sh/ { blank = 0; next }
              /^$/ { flush(); blank = 1; next }
              { flush(); print }
              END { flush() }' "$PACMAN_CONF" > "$tmp/pacman.conf"
@@ -212,8 +212,8 @@ remove_pacman_repo() {
 install_dnf() {
     exists "$RPM_URL/repodata/repomd.xml" || return 1
     fetch_repo_key || return 1
-    say "Adding the Super MD dnf repository"
-    printf '[super-md]\nname=Super MD\nbaseurl=%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s\nmetadata_expire=6h\n' \
+    say "Adding the Reze dnf repository"
+    printf '[super-md]\nname=Reze\nbaseurl=%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s\nmetadata_expire=6h\n' \
         "$RPM_URL" "$PAGES/super-md.asc" | as_root tee "$YUM_REPO" >/dev/null
     as_root dnf -y install super-md </dev/null || { remove_dnf_repo; return 1; }
 }
@@ -246,19 +246,35 @@ verify_signature() { # SUMS SIG
     fi
     printf '%s' "$UPDATE_KEY" | base64 -d > "$tmp/key.der"
     openssl pkeyutl -verify -pubin -keyform DER -inkey "$tmp/key.der" -rawin \
-        -in "$1" -sigfile "$2" >/dev/null 2>&1 || die "the release signature does not match Super MD's key; nothing was installed"
+        -in "$1" -sigfile "$2" >/dev/null 2>&1 || die "the release signature does not match Reze's key; nothing was installed"
+}
+
+# The newest published release, pre-releases included (GitHub's "latest"
+# skips them, which would install 0.6.34 instead of the 0.7.0 betas). The
+# releases list is newest first and shows no drafts to anonymous callers.
+newest_release() {
+    if [ -z "$from" ] && have curl; then
+        tag=$(curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -H 'Accept: application/vnd.github+json' \
+                "https://api.github.com/repos/$REPO/releases?per_page=20" 2>/dev/null |
+            sed -n 's/^ *"tag_name": *"\(v[0-9][0-9A-Za-z.+~-]*\)",*$/\1/p' | head -n1)
+        if [ -n "$tag" ]; then
+            echo "$RELEASES/download/$tag"
+            return 0
+        fi
+    fi
+    echo "$RELEASES/latest/download"
 }
 
 install_appimage() {
-    [ "$(uname -m)" = x86_64 ] || die "Super MD for Linux is built for x86_64 only"
+    [ "$(uname -m)" = x86_64 ] || die "Reze for Linux is built for x86_64 only"
     have curl || [ -n "$from" ] || die "curl is required"
     workdir
     case "$version" in
-        "") base="$RELEASES/latest/download" ;;
+        "") base=$(newest_release) ;;
         *[!0-9A-Za-z.-]*) die "not a version: $version" ;;
         *) base="$RELEASES/download/v$version" ;;
     esac
-    say "Downloading Super MD${version:+ $version}"
+    say "Downloading Reze${version:+ $version}"
     fetch "$base/SHA256SUMS-linux" "$tmp/SHA256SUMS-linux" ||
         die "no Linux build found at $base (for a pre-release, pass --version, e.g. --version 0.7.0-beta.1)"
     fetch "$base/SHA256SUMS-linux.sig" "$tmp/SHA256SUMS-linux.sig"
@@ -300,7 +316,7 @@ EOF
 
 # The desktop entry, icons and the .smd MIME type from inside the AppImage.
 integrate_desktop() {
-    say "Adding Super MD to your app launcher and file manager"
+    say "Adding Reze to your app launcher and file manager"
     (cd "$tmp" && APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE" --appimage-extract 'usr/share/*' >/dev/null 2>&1) ||
         die "could not read the desktop files from the AppImage"
     share="$tmp/squashfs-root/usr/share"
@@ -391,9 +407,9 @@ refresh_caches() {
 
 # ── File associations ────────────────────────────────────────────────────
 
-# .smd/.fmd open in Super MD unless another app already claims them; for
-# Markdown Super MD is only offered under "Open with", so the current
-# default app (if any) is pinned before Super MD's entry appears.
+# .smd/.fmd open in Reze unless another app already claims them; for
+# Markdown Reze is only offered under "Open with", so the current
+# default app (if any) is pinned before Reze's entry appears.
 pin_markdown_default() {
     have xdg-mime || return 0
     current=$(xdg-mime query default text/markdown 2>/dev/null || true)
@@ -441,7 +457,7 @@ setup_agents() {
         note "No AI agents found. Add them later in Settings › AI agents, or run: super-md agent integrations install --all-detected"
         return 0
     fi
-    if [ "$agents" = ask ] && ! ask "Install the Super MD skill and MCP server into these agents: ${detected% }?"; then
+    if [ "$agents" = ask ] && ! ask "Install the Reze skill and MCP server into these agents: ${detected% }?"; then
         note "Skipped. Settings › AI agents in the app can add them any time."
         return 0
     fi
@@ -450,7 +466,7 @@ setup_agents() {
     super_md agent integrations install --launcher "$(launcher_path)" "$@" >"$STATE/agents.json" ||
         { note "Some agents could not be set up:"; cat "$STATE/agents.json" >&2; return 0; }
     for client in $detected; do note "Added to $client"; done
-    note "Restart the agents to pick up Super MD. The app keeps their skill up to date."
+    note "Restart the agents to pick up Reze. The app keeps their skill up to date."
 }
 
 # ── Install / uninstall ──────────────────────────────────────────────────
@@ -471,10 +487,10 @@ do_install() {
     else
         method=appimage
         if system_installed; then
-            say "Super MD is also installed system-wide by your package manager."
+            say "Reze is also installed system-wide by your package manager."
             if [ "$assume_yes" = 0 ] && ask "Keep only the system package (skip the AppImage, move any user copy aside)?"; then
                 migrate_user_install
-                say "Super MD is installed (system package)."
+                say "Reze is installed (system package)."
                 return 0
             fi
             note "The AppImage in ~/.local will run instead of the system package. To undo:"
@@ -485,7 +501,7 @@ do_install() {
     claim_smd_if_free
     setup_runtime
     setup_agents
-    say "Super MD is installed ($method)."
+    say "Reze is installed ($method)."
     case ":$PATH:" in
         *":$BIN:"*) ;;
         *) [ "$method" = appimage ] && note "Add $BIN to your PATH to use the super-md command." ;;
@@ -497,22 +513,22 @@ do_install() {
 do_uninstall() {
     method=$(cat "$STATE/method" 2>/dev/null || echo "")
     if [ -f "$CONFIG/super-md/agent-integrations.json" ]; then
-        say "Removing Super MD from your AI agents"
+        say "Removing Reze from your AI agents"
         super_md agent integrations uninstall >/dev/null 2>&1 || note "Could not reach the super-md command; agent configs were left as they are."
     fi
     # Repositories are removed even when this HOME has no record of them.
     if [ "$method" = apt ] || [ -f /etc/apt/sources.list.d/super-md.sources ]; then
-        say "Removing the package and the Super MD apt repository"
+        say "Removing the package and the Reze apt repository"
         if dpkg -s super-md >/dev/null 2>&1; then as_root env DEBIAN_FRONTEND=noninteractive apt-get remove -y super-md </dev/null || true; fi
         remove_apt_repo || true
     fi
     if [ "$method" = pacman ] || grep -qx '\[super-md\]' "$PACMAN_CONF" 2>/dev/null; then
-        say "Removing the package and the Super MD pacman repository"
+        say "Removing the package and the Reze pacman repository"
         if pacman -Q super-md >/dev/null 2>&1; then as_root pacman -Rns --noconfirm super-md </dev/null || true; fi
         remove_pacman_repo || true
     fi
     if [ "$method" = dnf ] || [ -f "$YUM_REPO" ]; then
-        say "Removing the package and the Super MD dnf repository"
+        say "Removing the package and the Reze dnf repository"
         if rpm -q super-md >/dev/null 2>&1; then as_root dnf -y remove super-md </dev/null || true; fi
         remove_dnf_repo || true
     fi
@@ -527,7 +543,7 @@ do_uninstall() {
         "$DATA/mime/packages/$APP_ID.xml" "$DATA/super-md/desktop-integration"
     rm -f "$DATA"/icons/hicolor/*/apps/$APP_ID.*
     rmdir "$LIB" 2>/dev/null || true
-    # Forget Super MD as the .smd default only where it was set by us.
+    # Forget Reze as the .smd default only where it was set by us.
     if [ -f "$CLAIMED" ] && [ -f "$CONFIG/mimeapps.list" ]; then
         while read -r type; do
             sed -i "/^$(printf '%s' "$type" | sed 's|[/.]|\\&|g')=$APP_ID\.desktop;\{0,1\}\$/d" "$CONFIG/mimeapps.list"
@@ -541,16 +557,16 @@ do_uninstall() {
         note "Kept your notes, settings and the MCP runtime (add --purge to remove the runtime and tokens)."
     fi
     rm -rf "$STATE"
-    say "Super MD is uninstalled."
+    say "Reze is uninstalled."
 }
 
 case "$action" in
     uninstall) do_uninstall ;;
     remove-user-install)
-        if [ -z "$(user_install_files)" ]; then say "There is no user install of Super MD in ~/.local."
+        if [ -z "$(user_install_files)" ]; then say "There is no user install of Reze in ~/.local."
         else
             migrate_user_install
-            system_installed || note "No system package of Super MD was found: rerun this installer to get one."
+            system_installed || note "No system package of Reze was found: rerun this installer to get one."
         fi ;;
     *) do_install ;;
 esac
