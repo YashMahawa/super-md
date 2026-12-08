@@ -191,28 +191,18 @@
     const marks = $$('.mark', ask);
     const play = $('[data-ask-play]', ask);
     const question = 'How fast do a square wave’s harmonics fade?';
-    const answer = 'Like one over k. Your table gives b k equals four over k pi, for odd k. And your exam shortcut says why: a square wave jumps, and a jump means one over k.';
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     let run = 0;
-    const synth = 'speechSynthesis' in window ? window.speechSynthesis : null;
-    const voices = () => {
-      const all = synth ? synth.getVoices().filter((v) => /^en(-|_|$)/i.test(v.lang)) : [];
-      const good = (v) => /natural|neural|online|google|siri|enhanced|premium|samantha|daniel|aria|jenny|guy|sonia|ryan|serena|karen|moira/i.test(v.name);
-      const ranked = [...all.filter(good), ...all.filter((v) => !good(v))];
-      const male = ranked.find((v) => /male|daniel|guy|ryan|david|mark|uk english male|fred|alex/i.test(v.name) && !/female/i.test(v.name));
-      const female = ranked.find((v) => /female|samantha|aria|jenny|sonia|serena|karen|moira|zira|us english$/i.test(v.name) && v !== male);
-      const first = male || ranked[0];
-      const second = female || ranked.find((v) => v !== first) || first;
-      return [first, second];
-    };
-    const say = (text, voice, rate, pitch) => new Promise((resolve) => {
-      if (!synth || !voice) { resolve(); return; }
-      const u = new SpeechSynthesisUtterance(text);
-      u.voice = voice; u.lang = voice.lang; u.rate = rate; u.pitch = pitch;
-      const done = () => resolve();
-      u.onend = done; u.onerror = done;
-      setTimeout(done, 12000);
-      synth.speak(u);
+    const clips = { ask: new Audio(play.dataset.voiceAsk), answer: new Audio(play.dataset.voiceAnswer) };
+    Object.values(clips).forEach((c) => { c.preload = 'none'; });
+    const say = (name) => new Promise((resolve) => {
+      const clip = clips[name];
+      let settled = false;
+      const done = () => { if (!settled) { settled = true; resolve(); } };
+      clip.currentTime = 0;
+      clip.onended = done; clip.onerror = done;
+      clip.play().catch(done);
+      setTimeout(done, 20000);
     });
     const reset = () => {
       [you, agent, ...tools, ...marks].forEach((el) => el.classList.remove('is-shown', 'is-done', 'is-busy', 'is-speaking'));
@@ -222,10 +212,9 @@
       const id = ++run;
       const alive = () => id === run;
       reset();
-      const [v1, v2] = spoken ? voices() : [];
       await wait(120);
       show(you);
-      if (spoken) { you.classList.add('is-speaking'); await say(question, v1, 1.02, 1); you.classList.remove('is-speaking'); }
+      if (spoken) { you.classList.add('is-speaking'); await say('ask'); you.classList.remove('is-speaking'); }
       else await wait(1100);
       for (const [i, li] of tools.entries()) {
         if (!alive()) return;
@@ -238,22 +227,16 @@
       if (!alive()) return;
       await wait(250);
       show(agent);
-      if (spoken) { agent.classList.add('is-speaking'); await say(answer, v2, 1, 1.05); agent.classList.remove('is-speaking'); }
+      if (spoken) { agent.classList.add('is-speaking'); await say('answer'); agent.classList.remove('is-speaking'); }
       if (alive()) { play.setAttribute('aria-pressed', 'false'); }
     };
     const finalState = () => { [you, agent, ...tools, ...marks].forEach((el) => el.classList.add('is-shown')); tools.forEach((li) => li.classList.add('is-done')); };
     if (reduce.matches) finalState();
     else arriveDo(ask, () => sequence(false), 0.45);
-    if (!synth) $('span', play).textContent = 'Replay';
     play.addEventListener('click', () => {
-      if (synth) synth.cancel();
+      Object.values(clips).forEach((c) => { c.pause(); c.preload = 'auto'; });
       play.setAttribute('aria-pressed', 'true');
-      if (synth && !synth.getVoices().length) {
-        let started = false;
-        const go = () => { if (!started) { started = true; sequence(true); } };
-        synth.addEventListener('voiceschanged', go, { once: true });
-        setTimeout(go, 700);
-      } else sequence(Boolean(synth));
+      sequence(true);
     });
   }
 
