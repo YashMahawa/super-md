@@ -3,7 +3,7 @@ use crate::{
     export::{self, Format},
     find,
     icons::{Icon, Icons},
-    live, media, menu, picker, presenter, read_surface, reader, seed,
+    live, media, menu, picker, presenter, prompt, read_surface, reader, seed,
     session::{Mode, Session, Theme},
     settings, sidebar,
     storage::{self, OpenNote},
@@ -1722,9 +1722,19 @@ impl Window {
             return;
         }
         let colors = self.colors();
-        if let Some(chosen) =
-            crate::repair::choose(hwnd, &text, &changes, colors.canvas, colors.text)
-        {
+        if let Some(chosen) = crate::repair::choose(
+            hwnd,
+            &text,
+            &changes,
+            prompt::Style {
+                background: colors.canvas,
+                surface: colors.surface,
+                text: colors.text,
+                accent: colors.accent,
+                on_accent: colors.on_accent,
+                font: self.font.get(),
+            },
+        ) {
             if self.source_text() != text {
                 message(
                     hwnd,
@@ -2810,11 +2820,21 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 unsafe fn message(parent: HWND, text: &str, style: u32) -> i32 {
-    MessageBoxW(
+    let window = (GetWindowLongPtrW(parent, GWLP_USERDATA) as *const Window).as_ref();
+    let colors = window.map_or_else(|| palette(false), Window::colors);
+    let font = window.map_or(null_mut(), |window| window.font.get());
+    prompt::show(
         parent,
-        wide(text).as_ptr(),
-        wide("Super MD").as_ptr(),
-        style,
+        text,
+        style & 0x0f == MB_YESNO,
+        prompt::Style {
+            background: colors.canvas,
+            surface: colors.surface,
+            text: colors.text,
+            accent: colors.accent,
+            on_accent: colors.on_accent,
+            font,
+        },
     )
 }
 

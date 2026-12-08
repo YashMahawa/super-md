@@ -34,6 +34,8 @@ mod picker;
 mod platform;
 #[cfg(windows)]
 mod presenter;
+#[cfg(windows)]
+mod prompt;
 #[cfg(any(windows, test))]
 mod projection;
 #[cfg(windows)]

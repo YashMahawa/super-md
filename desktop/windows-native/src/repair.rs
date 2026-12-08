@@ -1,35 +1,51 @@
-use crate::picker;
+use crate::{chrome::Canvas, picker, prompt::Style};
 use smd_document::repair::Repair;
-use std::cell::{Cell, RefCell};
-use std::ptr::null;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{GetStockObject, DEFAULT_GUI_FONT};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use std::{
+    cell::{Cell, RefCell},
+    ptr::null,
+};
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::Gdi::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
+        HiDpi::GetDpiForWindow,
+        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::*,
+    },
+};
 
 const LIST: i32 = 2421;
 const DETAIL: i32 = 2422;
 const SELECT_ALL: i32 = 2423;
 const SELECT_NONE: i32 = 2424;
+const TOGGLE: usize = 2425;
 
 struct Review<'a> {
     repairs: &'a [Repair],
     lines: Vec<usize>,
-    ink: u32,
-    paper: u32,
-    updating: Cell<bool>,
+    style: Style,
+    background: HBRUSH,
+    canvas: Option<Canvas>,
+    checked: RefCell<Vec<bool>>,
     detail: Cell<Option<usize>>,
-    accepted: RefCell<Vec<Repair>>,
+}
+
+impl Drop for Review<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.background);
+        }
+    }
 }
 
 pub unsafe fn choose(
     owner: HWND,
     source: &str,
     repairs: &[Repair],
-    paper: u32,
-    ink: u32,
+    style: Style,
 ) -> Option<Vec<Repair>> {
     let line_ends: Vec<_> = source
         .match_indices('\n')
@@ -41,11 +57,11 @@ pub unsafe fn choose(
             .iter()
             .map(|repair| line_ends.partition_point(|&offset| offset < repair.from) + 1)
             .collect(),
-        ink,
-        paper,
-        updating: Cell::new(true),
+        background: CreateSolidBrush(style.background),
+        canvas: Canvas::new().ok(),
+        style,
+        checked: RefCell::new(vec![true; repairs.len()]),
         detail: Cell::new(None),
-        accepted: RefCell::new(Vec::new()),
     };
     let result = picker::dialog(
         owner,
@@ -55,34 +71,22 @@ pub unsafe fn choose(
         Some(dialog_proc),
         (&state as *const Review<'_>) as isize,
     );
-    (result == IDOK as isize).then(|| state.accepted.into_inner())
+    (result == IDOK as isize).then(|| {
+        repairs
+            .iter()
+            .zip(state.checked.borrow().iter())
+            .filter_map(|(repair, &checked)| checked.then(|| repair.clone()))
+            .collect()
+    })
 }
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-unsafe fn set_checked(list: HWND, index: usize, checked: bool) {
-    let item = LVITEMW {
-        stateMask: LVIS_STATEIMAGEMASK,
-        state: (if checked { 2 } else { 1 }) << 12,
-        ..Default::default()
-    };
-    SendMessageW(
-        list,
-        LVM_SETITEMSTATE,
-        index,
-        (&item as *const LVITEMW) as isize,
-    );
-}
-
-unsafe fn checked(list: HWND, index: usize) -> bool {
-    SendMessageW(list, LVM_GETITEMSTATE, index, LVIS_STATEIMAGEMASK as isize) == (2 << 12)
-}
-
 unsafe fn refresh(dialog: HWND, review: &Review<'_>) {
     let list = GetDlgItem(dialog, LIST);
-    let selected = SendMessageW(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
+    let selected = SendMessageW(list, LB_GETCURSEL, 0, 0);
     let index = (selected >= 0).then_some(selected as usize);
     if review.detail.replace(index) != index {
         let preview = index
@@ -96,8 +100,11 @@ unsafe fn refresh(dialog: HWND, review: &Review<'_>) {
             });
         SetWindowTextW(GetDlgItem(dialog, DETAIL), wide(&preview).as_ptr());
     }
-    let count = (0..review.repairs.len())
-        .filter(|&index| checked(list, index))
+    let count = review
+        .checked
+        .borrow()
+        .iter()
+        .filter(|&&checked| checked)
         .count();
     let apply = GetDlgItem(dialog, IDOK);
     let label = if count == 1 {
@@ -107,31 +114,47 @@ unsafe fn refresh(dialog: HWND, review: &Review<'_>) {
     };
     SetWindowTextW(apply, wide(&label).as_ptr());
     EnableWindow(apply, i32::from(count > 0));
+    InvalidateRect(list, null(), 0);
 }
 
 unsafe fn init(dialog: HWND, review: &Review<'_>) -> bool {
-    let classes = INITCOMMONCONTROLSEX {
-        dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-        dwICC: ICC_LISTVIEW_CLASSES,
-    };
-    InitCommonControlsEx(&classes);
-    let mut rect = Default::default();
+    let mut rect = RECT::default();
     GetClientRect(dialog, &mut rect);
-    let width = rect.right - 32;
-    let list_height = (rect.bottom - 124) / 2;
-    let bottom = rect.bottom - 44;
-    let detail_top = 50 + list_height;
+    let scale = |value| value * GetDpiForWindow(dialog).max(96) as i32 / 96;
+    let margin = scale(16);
+    let width = rect.right - 2 * margin;
+    let list_height = (rect.bottom - scale(124)) / 2;
+    let bottom = rect.bottom - scale(52);
+    let detail_top = scale(59) + list_height;
     let instance = GetModuleHandleW(null());
     for (id, class, title, style, x, y, w, h) in [
-        (SELECT_ALL, "BUTTON", "Select all", 0, 16, 12, 95, 26),
-        (SELECT_NONE, "BUTTON", "Select none", 0, 120, 12, 95, 26),
+        (
+            SELECT_ALL,
+            "BUTTON",
+            "Select all",
+            BS_OWNERDRAW as u32,
+            margin,
+            scale(12),
+            scale(95),
+            scale(32),
+        ),
+        (
+            SELECT_NONE,
+            "BUTTON",
+            "Select none",
+            BS_OWNERDRAW as u32,
+            scale(120),
+            scale(12),
+            scale(108),
+            scale(32),
+        ),
         (
             LIST,
-            "SysListView32",
+            "LISTBOX",
             "",
-            LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS,
-            16,
-            42,
+            (LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED) as u32,
+            margin,
+            scale(50),
             width,
             list_height,
         ),
@@ -139,39 +162,35 @@ unsafe fn init(dialog: HWND, review: &Review<'_>) -> bool {
             DETAIL,
             "EDIT",
             "",
-            (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32 | WS_VSCROLL,
-            16,
+            (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+            margin,
             detail_top,
             width,
-            (bottom - detail_top - 8).max(32),
+            (bottom - detail_top - scale(10)).max(scale(32)),
         ),
         (
             IDOK,
             "BUTTON",
             "Apply repairs",
-            BS_DEFPUSHBUTTON as u32,
-            rect.right - 247,
+            BS_OWNERDRAW as u32,
+            rect.right - scale(247),
             bottom,
-            136,
-            28,
+            scale(136),
+            scale(36),
         ),
         (
             IDCANCEL,
             "BUTTON",
             "Cancel",
-            0,
-            rect.right - 103,
+            BS_OWNERDRAW as u32,
+            rect.right - scale(103),
             bottom,
-            87,
-            28,
+            scale(87),
+            scale(36),
         ),
     ] {
         let control = CreateWindowExW(
-            if matches!(id, LIST | DETAIL) {
-                WS_EX_CLIENTEDGE
-            } else {
-                0
-            },
+            0,
             wide(class).as_ptr(),
             wide(title).as_ptr(),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
@@ -187,77 +206,167 @@ unsafe fn init(dialog: HWND, review: &Review<'_>) -> bool {
         if control.is_null() {
             return false;
         }
-        SendMessageW(
-            control,
-            WM_SETFONT,
-            GetStockObject(DEFAULT_GUI_FONT) as usize,
-            1,
-        );
+        SendMessageW(control, WM_SETFONT, review.style.font as usize, 1);
     }
     let list = GetDlgItem(dialog, LIST);
-    SendMessageW(
-        list,
-        LVM_SETEXTENDEDLISTVIEWSTYLE,
-        0,
-        (LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT) as isize,
-    );
-    SendMessageW(list, LVM_SETBKCOLOR, 0, review.paper as isize);
-    SendMessageW(list, LVM_SETTEXTBKCOLOR, 0, review.paper as isize);
-    SendMessageW(list, LVM_SETTEXTCOLOR, 0, review.ink as isize);
-    let column = LVCOLUMNW {
-        mask: LVCF_WIDTH,
-        cx: width - GetSystemMetrics(SM_CXVSCROLL) - 4,
-        ..Default::default()
-    };
-    SendMessageW(
-        list,
-        LVM_INSERTCOLUMNW,
-        0,
-        (&column as *const LVCOLUMNW) as isize,
-    );
+    SendMessageW(list, LB_SETITEMHEIGHT, 0, scale(34) as isize);
+    SetWindowSubclass(list, Some(picker::list_proc), 1, 0);
+    SetWindowSubclass(list, Some(list_proc), 2, 0);
     for (index, repair) in review.repairs.iter().enumerate() {
-        let mut label = wide(&format!(
+        let label = wide(&format!(
             "Line {}  ·  {}",
             review.lines[index], repair.reason
         ));
-        let item = LVITEMW {
-            mask: LVIF_TEXT,
-            iItem: index as i32,
-            pszText: label.as_mut_ptr(),
-            ..Default::default()
-        };
-        if SendMessageW(list, LVM_INSERTITEMW, 0, (&item as *const LVITEMW) as isize) < 0 {
+        if SendMessageW(list, LB_ADDSTRING, 0, label.as_ptr() as isize) < 0 {
             return false;
         }
     }
-    set_checked(list, usize::MAX, true);
-    let focus = LVITEMW {
-        stateMask: LVIS_FOCUSED | LVIS_SELECTED,
-        state: LVIS_FOCUSED | LVIS_SELECTED,
-        ..Default::default()
-    };
-    SendMessageW(
-        list,
-        LVM_SETITEMSTATE,
-        0,
-        (&focus as *const LVITEMW) as isize,
-    );
-    review.updating.set(false);
+    SendMessageW(list, LB_SETCURSEL, 0, 0);
     refresh(dialog, review);
     SendMessageW(dialog, DM_SETDEFID, IDOK as usize, 0);
     SetFocus(list);
     true
 }
 
-unsafe extern "system" fn dialog_proc(
-    dialog: HWND,
+unsafe extern "system" fn list_proc(
+    hwnd: HWND,
     msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> isize {
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(list_proc), id);
+    }
+    let toggle = if msg == WM_KEYDOWN && w == 32 {
+        SendMessageW(hwnd, LB_GETCURSEL, 0, 0)
+    } else if msg == WM_LBUTTONDBLCLK
+        || (msg == WM_LBUTTONUP
+            && (l as i16 as i32) < 39 * GetDpiForWindow(hwnd).max(96) as i32 / 96)
+    {
+        let hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, l);
+        if hit >> 16 == 0 {
+            hit & 0xffff
+        } else {
+            -1
+        }
+    } else {
+        -1
+    };
+    if toggle >= 0 {
+        PostMessageW(GetParent(hwnd), WM_COMMAND, TOGGLE, toggle);
+        return 0;
+    }
+    DefSubclassProc(hwnd, msg, w, l)
+}
+
+unsafe fn draw(review: &Review<'_>, item: &DRAWITEMSTRUCT) {
+    let style = &review.style;
+    let list = item.CtlID as i32 == LIST;
+    let active = item.itemState & ODS_DISABLED == 0;
+    let selected = item.itemState & ODS_SELECTED != 0;
+    let focused = item.itemState & ODS_FOCUS != 0;
+    let checked = list
+        && review
+            .checked
+            .borrow()
+            .get(item.itemID as usize)
+            .copied()
+            .unwrap_or(false);
+    let primary = item.CtlID as i32 == IDOK && active;
+    let scale = |value| value * GetDpiForWindow(item.hwndItem).max(96) as i32 / 96;
+    let area = item.rcItem;
+    if let Some(canvas) = &review.canvas {
+        let _ = canvas.paint(item.hDC, area, style.background, |canvas| {
+            let rect = RECT {
+                left: 1,
+                top: 1,
+                right: area.right - area.left - 1,
+                bottom: area.bottom - area.top - 1,
+            };
+            if !list || selected {
+                canvas.pill(
+                    rect,
+                    if primary { style.accent } else { style.surface },
+                    focused.then_some(style.accent),
+                );
+            }
+            if list {
+                let inset = (area.bottom - area.top - scale(18)) / 2;
+                let mark = RECT {
+                    left: scale(10),
+                    top: inset,
+                    right: scale(28),
+                    bottom: inset + scale(18),
+                };
+                canvas.pill(
+                    mark,
+                    if checked {
+                        style.accent
+                    } else {
+                        style.background
+                    },
+                    Some(style.accent),
+                );
+            }
+        });
+    }
+    let old = SelectObject(item.hDC, style.font);
+    SetBkMode(item.hDC, TRANSPARENT as i32);
+    if checked {
+        let mut rect = RECT {
+            left: area.left + scale(10),
+            right: area.left + scale(28),
+            ..area
+        };
+        SetTextColor(item.hDC, style.on_accent);
+        DrawTextW(
+            item.hDC,
+            [0x2713].as_ptr(),
+            1,
+            &mut rect,
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+        );
+    }
+    SetTextColor(item.hDC, if primary { style.on_accent } else { style.text });
+    let mut rect = area;
+    let label = if list {
+        let index = item.itemID as usize;
+        rect.left += scale(41);
+        rect.right -= scale(8);
+        review.repairs.get(index).map_or_else(Vec::new, |repair| {
+            wide(&format!(
+                "Line {}  ·  {}",
+                review.lines[index], repair.reason
+            ))
+        })
+    } else {
+        let mut label = [0u16; 60];
+        let count =
+            GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32).max(0) as usize;
+        label[..=count].to_vec()
+    };
+    if !label.is_empty() {
+        DrawTextW(
+            item.hDC,
+            label.as_ptr(),
+            -1,
+            &mut rect,
+            DT_SINGLELINE
+                | DT_VCENTER
+                | DT_END_ELLIPSIS
+                | DT_NOPREFIX
+                | if list { DT_LEFT } else { DT_CENTER },
+        );
+    }
+    SelectObject(item.hDC, old);
+}
+
+unsafe extern "system" fn dialog_proc(dialog: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
     if msg == WM_INITDIALOG {
-        let review = &*(lparam as *const Review<'_>);
-        SetWindowLongPtrW(dialog, GWLP_USERDATA, lparam);
+        let review = &*(l as *const Review<'_>);
+        SetWindowLongPtrW(dialog, GWLP_USERDATA, l);
         if !init(dialog, review) {
             EndDialog(dialog, 0);
         }
@@ -267,34 +376,26 @@ unsafe extern "system" fn dialog_proc(
     else {
         return 0;
     };
-    match (msg, (wparam & 0xffff) as i32) {
-        (WM_NOTIFY, LIST) if lparam != 0 => {
-            let notice = &*(lparam as *const NMHDR);
-            if notice.code == LVN_ITEMCHANGED && !review.updating.get() {
-                refresh(dialog, review);
-            }
-            return 0;
+    match (msg, (w & 0xffff) as i32) {
+        (WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX, _) => {
+            SetBkColor(w as HDC, review.style.background);
+            SetTextColor(w as HDC, review.style.text);
+            return review.background as isize;
         }
+        (WM_DRAWITEM, _) if l != 0 => draw(review, &*(l as *const DRAWITEMSTRUCT)),
+        (WM_COMMAND, LIST) => refresh(dialog, review),
         (WM_COMMAND, id @ (SELECT_ALL | SELECT_NONE)) => {
-            review.updating.set(true);
-            set_checked(GetDlgItem(dialog, LIST), usize::MAX, id == SELECT_ALL);
-            review.updating.set(false);
+            review.checked.borrow_mut().fill(id == SELECT_ALL);
             refresh(dialog, review);
         }
-        (WM_COMMAND, IDOK) => {
-            let list = GetDlgItem(dialog, LIST);
-            let mut accepted = review.accepted.borrow_mut();
-            accepted.extend(
-                review
-                    .repairs
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| checked(list, *index))
-                    .map(|(_, repair)| repair.clone()),
-            );
-            if !accepted.is_empty() {
-                EndDialog(dialog, IDOK as isize);
+        (WM_COMMAND, id) if id as usize == TOGGLE => {
+            if let Some(checked) = review.checked.borrow_mut().get_mut(l as usize) {
+                *checked = !*checked;
             }
+            refresh(dialog, review);
+        }
+        (WM_COMMAND, IDOK) if review.checked.borrow().iter().any(|checked| *checked) => {
+            EndDialog(dialog, IDOK as isize);
         }
         (WM_COMMAND, IDCANCEL) | (WM_CLOSE, _) => {
             EndDialog(dialog, 0);

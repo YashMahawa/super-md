@@ -220,7 +220,7 @@ unsafe extern "system" fn query_proc(
     DefSubclassProc(query, msg, wparam, lparam)
 }
 
-unsafe extern "system" fn list_proc(
+pub(crate) unsafe extern "system" fn list_proc(
     hwnd: HWND,
     msg: u32,
     w: WPARAM,

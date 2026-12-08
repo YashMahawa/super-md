@@ -197,7 +197,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             SelectObject(hdc, previous);
             EndPaint(hwnd, &paint);
         }
-        WM_MOUSEMOVE | WM_LBUTTONDOWN => {
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => {
             let point = POINT {
                 x: l as i16 as i32,
                 y: (l >> 16) as i16 as i32,
@@ -207,7 +207,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let hit = (PtInRect(&area, point) != 0 && point.y >= menu.padding)
                 .then(|| ((point.y - menu.padding) / menu.row) as usize)
                 .filter(|&index| index < menu.items.len());
-            if msg == WM_LBUTTONDOWN {
+            if msg == WM_LBUTTONUP || (msg == WM_LBUTTONDOWN && hit.is_none()) {
                 menu.result.set(Some(command(hit)));
             } else if menu.selected.get() != hit {
                 select(hit);
