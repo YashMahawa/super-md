@@ -1,5 +1,5 @@
 Types: deb
-URIs: https://yashmahawa.github.io/super-md/apt
+URIs: https://yashmahawa.github.io/reze/apt
 Suites: stable
 Components: main
 Architectures: amd64

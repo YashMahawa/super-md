@@ -1,8 +1,8 @@
 #!/bin/sh
 # Super MD one-line installer for Linux (x86_64).
 #
-#   curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh
-#   curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh -s -- --uninstall
+#   curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh
+#   curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh -s -- --uninstall
 #
 # Installs the app with your system's package manager from Super MD's
 # signed repositories on GitHub Pages (apt on Debian/Ubuntu, pacman on Arch
@@ -31,11 +31,11 @@
 #   --help
 set -eu
 
-REPO="YashMahawa/super-md"
+REPO="YashMahawa/reze"
 RELEASES="https://github.com/$REPO/releases"
 # SUPERMD_TEST_PAGES / SUPERMD_TEST_REPO_KEY let CI install from a local
 # copy of the repositories (file://…) signed with a throwaway key.
-PAGES="${SUPERMD_TEST_PAGES:-https://yashmahawa.github.io/super-md}"
+PAGES="${SUPERMD_TEST_PAGES:-https://yashmahawa.github.io/reze}"
 APT_URL="$PAGES/apt"
 ARCH_URL="$PAGES/arch"
 RPM_URL="$PAGES/rpm/fedora/x86_64"
@@ -180,6 +180,12 @@ install_pacman() {
     if ! grep -qx '\[super-md\]' "$PACMAN_CONF"; then
         printf '\n# Super MD (added by install.sh; removed by install.sh --uninstall)\n[super-md]\nSigLevel = Required\nServer = %s/$arch\n' \
             "$ARCH_URL" | as_root tee -a "$PACMAN_CONF" >/dev/null
+    else
+        # The repository moved with the GitHub rename to Reze: point an older
+        # entry (…github.io/super-md/arch) at the new address.
+        workdir
+        sed 's#^Server = https://yashmahawa\.github\.io/super-md/arch/#Server = '"$ARCH_URL"'/#' "$PACMAN_CONF" > "$tmp/pacman.conf"
+        cmp -s "$tmp/pacman.conf" "$PACMAN_CONF" || as_root cp "$tmp/pacman.conf" "$PACMAN_CONF"
     fi
     as_root pacman -Sy --needed --noconfirm super-md </dev/null || { remove_pacman_repo; return 1; }
 }
