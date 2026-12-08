@@ -1,4 +1,4 @@
-use smd_document::{live_spans, LiveStyle};
+use smd_document::{live_layout, LiveDecoration, LiveStyle};
 use std::ffi::c_void;
 use std::ops::Range;
 use std::ptr::null_mut;
@@ -31,7 +31,19 @@ impl Projection {
         ink: u32,
     ) -> Option<Self> {
         let mut markers = Vec::new();
-        let spans = live_spans(text);
+        let (spans, decorations) = live_layout(text, true);
+        let mut bullets = std::collections::HashSet::new();
+        let mut callouts = Vec::new();
+        for decoration in decorations {
+            match decoration {
+                // Rich Edit still displays the source's list markers.
+                LiveDecoration::Bullet(range, _) => {
+                    bullets.insert(range.start);
+                }
+                LiveDecoration::Callout(range, kind) => callouts.push((range, kind)),
+                _ => {}
+            }
+        }
         let offsets = edited_offsets(text);
         let end = offsets[text.len()];
         let line_starts: Vec<i32> = [0]
@@ -60,6 +72,9 @@ impl Projection {
                     continue;
                 }
                 if span.style == LiveStyle::Marker {
+                    if bullets.contains(&span.bytes.end) {
+                        continue;
+                    }
                     let mut offset = start;
                     for part in text[span.bytes].split_inclusive('\n') {
                         let visible = part.trim_end_matches('\n').encode_utf16().count() as i32;
@@ -72,6 +87,14 @@ impl Projection {
                     }
                     continue;
                 }
+                let accent = if span.style == LiveStyle::CalloutTitle {
+                    callouts
+                        .iter()
+                        .find(|(range, _)| range.contains(&span.bytes.start))
+                        .map_or(accent, |(_, kind)| callout_accent(kind, accent, ink))
+                } else {
+                    accent
+                };
                 if let Some(format) = format_span(span.style, accent) {
                     apply(
                         edit,
@@ -144,12 +167,12 @@ fn format_span(kind: LiveStyle, accent: u32) -> Option<CHARFORMAT2W> {
             );
             size(&mut style, [540, 405, 315, 270, 225, 180][index]);
         }
-        LiveStyle::Bold | LiveStyle::CalloutTitle => {
-            face(&mut style, "Super MD Manrope 700");
-            if kind == LiveStyle::CalloutTitle {
-                style.Base.dwMask |= CFM_COLOR;
-                style.Base.crTextColor = COLORREF(accent);
-            }
+        LiveStyle::Bold => face(&mut style, "Super MD Manrope 700"),
+        LiveStyle::CalloutTitle => {
+            face(&mut style, "Super MD Manrope 800");
+            size(&mut style, 240);
+            style.Base.dwMask |= CFM_COLOR;
+            style.Base.crTextColor = COLORREF(accent);
         }
         LiveStyle::Italic => {
             style.Base.dwMask = CFM_ITALIC;
@@ -171,6 +194,24 @@ fn format_span(kind: LiveStyle, accent: u32) -> Option<CHARFORMAT2W> {
         _ => return None,
     }
     Some(style)
+}
+
+fn callout_accent(kind: &str, fallback: u32, ink: u32) -> u32 {
+    use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+    let channels = |rgb: u32| (rgb & 255) + ((rgb >> 8) & 255) + ((rgb >> 16) & 255);
+    let channel = |shift: u32| ((fallback >> shift) & 255_u32) as f32 / 255.0;
+    let accent = crate::callout::accent(
+        kind,
+        channels(ink) < 382,
+        D2D1_COLOR_F {
+            r: channel(0),
+            g: channel(8),
+            b: channel(16),
+            a: 1.0,
+        },
+    );
+    let scaled = |value: f32| (value * 255.0).round() as u32;
+    scaled(accent.r) | scaled(accent.g) << 8 | scaled(accent.b) << 16
 }
 
 fn size(style: &mut CHARFORMAT2W, twips: i32) {
