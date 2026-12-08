@@ -47,6 +47,7 @@ pub struct Colors {
     pub surface: u32,
     pub accent: u32,
     pub outline: u32,
+    pub callout_surface: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -262,7 +263,8 @@ impl Surface {
         let column = ((width - 48.0) * 0.90)
             .max(240.0)
             .min((width - 16.0).max(1.0));
-        ((width - column) / 2.0, column)
+        let left = ((width - column) / 2.0).floor();
+        (left, (width - 2.0 * left).max(1.0))
     }
 
     fn block_width(&self, tile: &Tile, left: f32, width: f32) -> (f32, f32) {
@@ -736,12 +738,16 @@ impl Surface {
                                 left + 0.5,
                                 start + 0.5,
                                 width - 1.0,
-                                (end - start - 2.0).max(1.0),
+                                (end - start - 1.0).max(1.0),
                             ),
                             radiusX: 14.0,
                             radiusY: 14.0,
                         };
-                        target.FillRoundedRectangle(&shape, &surface);
+                        accent.SetColor(&D2D1_COLOR_F {
+                            a: 0.985,
+                            ..ink(self.colors.callout_surface)
+                        });
+                        target.FillRoundedRectangle(&shape, &accent);
                         accent.SetColor(&D2D1_COLOR_F {
                             a: 0.08,
                             ..callout_ink
@@ -758,8 +764,20 @@ impl Surface {
                             None::<&ID2D1StrokeStyle>,
                         );
                         accent.SetColor(&callout_ink);
+                        let bar = bounds(left, start + 12.0, 4.0, (end - start - 24.0).max(1.0));
+                        target.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: bar,
+                                radiusX: 2.0,
+                                radiusY: 4.0,
+                            },
+                            &accent,
+                        );
                         target.FillRectangle(
-                            &bounds(left, start + 12.0, 4.0, (end - start - 24.0).max(1.0)),
+                            &D2D_RECT_F {
+                                right: bar.left + 2.0,
+                                ..bar
+                            },
                             &accent,
                         );
                     }
@@ -884,12 +902,15 @@ impl Surface {
                     if let Some(paths) = self.callout_icons.get(svg) {
                         let mut transform = Matrix3x2::default();
                         target.GetTransform(&mut transform);
-                        let density = 18.0 / 24.0;
+                        let size = 1.15 * 0.89 * 18.0;
+                        let density = size / 24.0;
                         target.SetTransform(&Matrix3x2 {
                             M11: transform.M11 * density,
                             M22: transform.M22 * density,
-                            M31: transform.M31 + (x - 25.0) * transform.M11,
-                            M32: transform.M32 + (y + 3.0) * transform.M22,
+                            M31: transform.M31
+                                + (x - (1.65_f32 * 0.89 * 18.0).round()) * transform.M11,
+                            M32: transform.M32
+                                + (y + (line.height - size) * 0.5 + 0.5) * transform.M22,
                             ..Default::default()
                         });
                         for path in paths {

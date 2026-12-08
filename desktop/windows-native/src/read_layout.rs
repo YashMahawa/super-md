@@ -282,14 +282,14 @@ impl Typography {
         columns: Option<&[f32]>,
     ) -> windows::core::Result<Tile> {
         let style = Style::for_block(block);
-        let depth = block.list_depth.max(block.quote_depth).min(8);
-        let indent = f32::from(depth.saturating_sub(u8::from(callout))) * 18.0 * zoom
-            + if callout { 17.0 * zoom } else { 0.0 };
+        let quoted = callout || block.quote_depth > 0;
+        let indent =
+            (f32::from(block.list_depth.min(8)) * 18.0 + if quoted { 23.0 } else { 0.0 }) * zoom;
         let table = columns.is_some();
         let code = block.kind == BlockKind::Code;
         let padding = if code || table { 12.0 * zoom } else { 0.0 };
         let width =
-            (width - indent - padding * 2.0 - if callout { 14.0 * zoom } else { 0.0 }).max(1.0);
+            (width - indent - padding * 2.0 - if quoted { 20.0 * zoom } else { 0.0 }).max(1.0);
         let mut y = spacing.above * zoom;
         let mut lines = Vec::new();
         let mut scroll_width = 0.0_f32;
@@ -326,13 +326,15 @@ impl Typography {
                 let (title, body) = callout_parts(fragments);
                 let title_style = Style {
                     size: style.size * 0.89,
-                    weight: 700,
+                    weight: 800,
                     ..style
                 };
-                let mut line = self.line(&title, title_style, width - 26.0 * zoom, zoom, false)?;
-                line.x = indent + 26.0 * zoom;
+                let title_indent = (1.65 * 0.89 * BODY_EM).round() * zoom;
+                let mut line = self.line(&title, title_style, width - title_indent, zoom, false)?;
+                line.x = indent + title_indent;
                 line.y = y;
-                y += line.height + if body.is_empty() { 0.0 } else { 8.0 * zoom };
+                let gap = (0.55 * 0.89 * BODY_EM).round() * zoom;
+                y += line.height + if body.is_empty() { 0.0 } else { gap };
                 lines.push(line);
                 fragments = body;
             }

@@ -1066,7 +1066,7 @@ impl Window {
                     text: from_rgb(scheme.on_surface),
                     accent: from_rgb(scheme.primary),
                     on_accent: from_rgb(scheme.on_primary),
-                    outline: from_rgb(scheme.outline),
+                    outline: from_rgb(scheme.outline_variant),
                 }
             }
             (_, None) => palette(dark_theme),
@@ -2408,6 +2408,7 @@ impl Window {
             surface: colors.surface,
             accent: colors.accent,
             outline: colors.outline,
+            callout_surface: colors.canvas,
         }
     }
 
