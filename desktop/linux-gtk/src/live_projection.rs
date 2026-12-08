@@ -555,6 +555,11 @@ impl Projection {
                     && self.active.get()
             })
         else {
+            // Shown but not sized yet (a zoomed page is allocated a frame
+            // later): try again, or Live stays raw until the next edit.
+            if self.view.upgrade().is_some_and(|view| view.is_mapped()) {
+                self.schedule();
+            }
             return;
         };
         if self.rebuild.get() {
