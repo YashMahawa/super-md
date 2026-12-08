@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} note · aperte e recenti per prime",
  "{words} words · {characters} characters · {minutes} min read": "{words} parole · {characters} caratteri · {minutes} min di lettura",
  "“Summarise the note I have open in Reze.”": "«Riassumi la nota che ho aperta in Reze.»",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ scegli · Invio apre · Ctrl+Maiusc+F cerca dentro le note"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ scegli · Invio apre · Ctrl+Maiusc+F cerca dentro le note",
+ "Break long equations onto lines": "Spezza le equazioni lunghe su più righe",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "Disattivato: un'equazione più larga della pagina scorre di lato (frecce sinistra e destra quando ha il focus). Attivato: viene spezzata in righe che entrano.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "Disattivato: lo zoom ingrandisce la pagina come un PDF. Attivato: uno zoom sotto il 100% reimpagina la pagina alla larghezza maggiore quando si ferma.",
+ "Re-fit the page when zoomed out": "Riadatta la pagina quando rimpicciolisci"
 }

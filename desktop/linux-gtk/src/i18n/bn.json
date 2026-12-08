@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total}টি নোট · খোলা ও সাম্প্রতিক আগে",
  "{words} words · {characters} characters · {minutes} min read": "{words} শব্দ · {characters} অক্ষর · {minutes} মিনিট পড়া",
  "“Summarise the note I have open in Reze.”": "“Reze-এ আমার খোলা নোটটির সারাংশ দাও।”",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ বেছে নিন · Enter খোলে · Ctrl+Shift+F নোটের ভেতরে খোঁজে"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ বেছে নিন · Enter খোলে · Ctrl+Shift+F নোটের ভেতরে খোঁজে",
+ "Break long equations onto lines": "দীর্ঘ সমীকরণ লাইনে ভাঙুন",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "বন্ধ: পৃষ্ঠার চেয়ে চওড়া সমীকরণ পাশে স্ক্রোল হয় (ফোকাসে থাকলে বাম ও ডান তীর)। চালু: এটি মানানসই লাইনে ভাঙা হয়।",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "বন্ধ: জুম পৃষ্ঠাটিকে PDF-এর মতো বড় করে। চালু: 100%-এর নিচে জুম থামলে পৃষ্ঠাটি প্রশস্ত প্রস্থে আবার সাজানো হয়।",
+ "Re-fit the page when zoomed out": "ছোট করলে পৃষ্ঠা আবার মানানসই করুন"
 }

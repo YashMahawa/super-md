@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} 篇笔记 · 已打开和最近的在前",
  "{words} words · {characters} characters · {minutes} min read": "{words} 词 · {characters} 字符 · 约 {minutes} 分钟阅读",
  "“Summarise the note I have open in Reze.”": "“总结我在 Reze 中打开的笔记。”",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ 选择 · Enter 打开 · Ctrl+Shift+F 搜索笔记内容"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ 选择 · Enter 打开 · Ctrl+Shift+F 搜索笔记内容",
+ "Break long equations onto lines": "将长公式拆分成多行",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "关闭：比页面宽的公式可横向滚动（获得焦点时使用左右方向键）。开启：拆分成适合宽度的多行。",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "关闭：缩放像 PDF 一样放大页面。开启：低于 100% 的缩放停止后，按更宽的宽度重新排版页面。",
+ "Re-fit the page when zoomed out": "缩小时重新适配页面"
 }

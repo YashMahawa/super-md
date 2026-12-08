@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} Notizen · geöffnete und zuletzt verwendete zuerst",
  "{words} words · {characters} characters · {minutes} min read": "{words} Wörter · {characters} Zeichen · {minutes} Min. Lesezeit",
  "“Summarise the note I have open in Reze.”": "„Fasse die Notiz zusammen, die ich in Reze geöffnet habe.“",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ wählen · Eingabe öffnet · Strg+Umschalt+F sucht in Notizen"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ wählen · Eingabe öffnet · Strg+Umschalt+F sucht in Notizen",
+ "Break long equations onto lines": "Lange Gleichungen auf Zeilen umbrechen",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "Aus: Eine Gleichung, die breiter als die Seite ist, scrollt seitlich (Links- und Rechtspfeil, wenn fokussiert). Ein: Sie wird auf passende Zeilen umbrochen.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "Aus: Zoom vergrößert die Seite wie ein PDF. Ein: Ein Zoom unter 100 % ordnet die Seite nach dem Anhalten in der größeren Breite neu an.",
+ "Re-fit the page when zoomed out": "Seite beim Verkleinern neu einpassen"
 }

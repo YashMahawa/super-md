@@ -86,7 +86,7 @@ fn points(column: i32, scale: f64) -> u32 {
 /// broken layout when one fits, else the one-line formula (which scrolls).
 pub(super) fn choose(scroller: &gtk::ScrolledWindow, column: i32) -> Option<gdk::Paintable> {
     let source = source(scroller)?;
-    if column <= 0 || source.original.intrinsic_width() <= column {
+    if !crate::zoom::breaks_equations() || column <= 0 || source.original.intrinsic_width() <= column {
         source.shown.replace(None);
         return Some(source.original.clone());
     }

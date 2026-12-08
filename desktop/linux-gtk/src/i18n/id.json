@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} catatan · terbuka dan terbaru lebih dulu",
  "{words} words · {characters} characters · {minutes} min read": "{words} kata · {characters} karakter · {minutes} menit baca",
  "“Summarise the note I have open in Reze.”": "“Ringkas catatan yang sedang terbuka di Reze.”",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ pilih · Enter membuka · Ctrl+Shift+F mencari di dalam catatan"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ pilih · Enter membuka · Ctrl+Shift+F mencari di dalam catatan",
+ "Break long equations onto lines": "Pecah persamaan panjang menjadi beberapa baris",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "Mati: persamaan yang lebih lebar dari halaman bergulir ke samping (panah Kiri dan Kanan saat difokuskan). Nyala: persamaan dipecah menjadi baris yang muat.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "Mati: zoom memperbesar halaman seperti PDF. Nyala: zoom di bawah 100% menata ulang halaman pada lebar yang lebih besar setelah berhenti.",
+ "Re-fit the page when zoomed out": "Sesuaikan ulang halaman saat diperkecil"
 }

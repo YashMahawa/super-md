@@ -398,6 +398,7 @@ impl ReadingFont {
             false,
         );
         reading.append(&layout);
+        reading.append(&crate::zoom::controls());
         let draft = self.clone();
         family.connect_chosen(move |name| {
             draft.current.borrow_mut().family = Some(name.to_owned());

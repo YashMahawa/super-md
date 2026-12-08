@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "Notatki: {total} · najpierw otwarte i ostatnie",
  "{words} words · {characters} characters · {minutes} min read": "Słowa: {words} · znaki: {characters} · czytanie: {minutes} min",
  "“Summarise the note I have open in Reze.”": "„Podsumuj notatkę, którą mam otwartą w Reze.”",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ wybór · Enter otwiera · Ctrl+Shift+F szuka w notatkach"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ wybór · Enter otwiera · Ctrl+Shift+F szuka w notatkach",
+ "Break long equations onto lines": "Dziel długie równania na wiersze",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "Wyłączone: równanie szersze niż strona przewija się w bok (strzałki w lewo i w prawo, gdy jest aktywne). Włączone: jest dzielone na mieszczące się wiersze.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "Wyłączone: powiększenie skaluje stronę jak PDF. Włączone: powiększenie poniżej 100% po zatrzymaniu ponownie układa stronę na większej szerokości.",
+ "Re-fit the page when zoomed out": "Dopasuj stronę ponownie po pomniejszeniu"
 }

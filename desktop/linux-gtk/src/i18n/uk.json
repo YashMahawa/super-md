@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "Нотаток: {total} · спершу відкриті й нещодавні",
  "{words} words · {characters} characters · {minutes} min read": "Слів: {words} · символів: {characters} · читання {minutes} хв",
  "“Summarise the note I have open in Reze.”": "«Стисло перекажи нотатку, відкриту в мене в Reze».",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ вибір · Enter відкриває · Ctrl+Shift+F шукає всередині нотаток"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ вибір · Enter відкриває · Ctrl+Shift+F шукає всередині нотаток",
+ "Break long equations onto lines": "Розбивати довгі формули на рядки",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "Вимк.: формула, ширша за сторінку, прокручується вбік (стрілки ліворуч і праворуч у фокусі). Увімк.: її розбито на рядки, що вміщуються.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "Вимк.: масштаб збільшує сторінку, як у PDF. Увімк.: після зупинки масштабу нижче 100% сторінка перекомпоновується за більшою шириною.",
+ "Re-fit the page when zoomed out": "Перекомпоновувати сторінку при зменшенні"
 }

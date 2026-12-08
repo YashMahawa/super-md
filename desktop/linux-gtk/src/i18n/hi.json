@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} नोट · खुले और हाल के पहले",
  "{words} words · {characters} characters · {minutes} min read": "{words} शब्द · {characters} अक्षर · {minutes} मिनट पढ़ने का समय",
  "“Summarise the note I have open in Reze.”": "“Reze में मेरा खुला नोट सारांशित करो।”",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ चुनें · Enter खोलता है · Ctrl+Shift+F नोट्स के अंदर खोजता है"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ चुनें · Enter खोलता है · Ctrl+Shift+F नोट्स के अंदर खोजता है",
+ "Break long equations onto lines": "लंबे समीकरणों को पंक्तियों में तोड़ें",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "बंद: पृष्ठ से चौड़ा समीकरण बगल में स्क्रॉल होता है (फ़ोकस होने पर बाएँ और दाएँ तीर)। चालू: इसे फ़िट होने वाली पंक्तियों में तोड़ा जाता है।",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "बंद: ज़ूम पृष्ठ को PDF की तरह बड़ा करता है। चालू: 100% से कम ज़ूम रुकने पर पृष्ठ को चौड़ी चौड़ाई पर फिर से व्यवस्थित करता है।",
+ "Re-fit the page when zoomed out": "ज़ूम आउट करने पर पृष्ठ फिर से फ़िट करें"
 }

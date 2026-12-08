@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "노트 {total}개 · 열린 노트와 최근 노트 먼저",
  "{words} words · {characters} characters · {minutes} min read": "{words}단어 · {characters}자 · {minutes}분 읽기",
  "“Summarise the note I have open in Reze.”": "“Reze에 열려 있는 노트를 요약해 줘.”",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ 선택 · Enter 열기 · Ctrl+Shift+F 노트 내용 검색"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ 선택 · Enter 열기 · Ctrl+Shift+F 노트 내용 검색",
+ "Break long equations onto lines": "긴 수식을 여러 줄로 나누기",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "끔: 페이지보다 넓은 수식은 옆으로 스크롤됩니다(포커스 시 왼쪽·오른쪽 화살표). 켬: 맞는 줄로 나눕니다.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "끔: 확대/축소가 PDF처럼 페이지를 확대합니다. 켬: 100% 미만으로 축소가 멈추면 넓어진 폭에 맞춰 페이지를 다시 배치합니다.",
+ "Re-fit the page when zoomed out": "축소 시 페이지 다시 맞추기"
 }

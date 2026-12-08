@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} ノート · 開いているものと最近のものが先頭",
  "{words} words · {characters} characters · {minutes} min read": "{words} 語 · {characters} 文字 · 約 {minutes} 分で読めます",
  "“Summarise the note I have open in Reze.”": "「Reze で開いているノートを要約して。」",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ 選択 · Enter で開く · Ctrl+Shift+F でノートの中身を検索"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ 選択 · Enter で開く · Ctrl+Shift+F でノートの中身を検索",
+ "Break long equations onto lines": "長い数式を複数行に分割",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "オフ: ページより幅の広い数式は横にスクロールします(フォーカス時は左右の矢印キー)。オン: 収まる行に分割されます。",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "オフ: ズームはPDFのようにページを拡大します。オン: 100%未満のズームが止まると、広い幅でページを再レイアウトします。",
+ "Re-fit the page when zoomed out": "縮小時にページを再レイアウト"
 }

@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} 則筆記 · 已開啟與最近的在前",
  "{words} words · {characters} characters · {minutes} min read": "{words} 詞 · {characters} 字元 · 約 {minutes} 分鐘閱讀",
  "“Summarise the note I have open in Reze.”": "「摘要我在 Reze 中開啟的筆記。」",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ 選擇 · Enter 開啟 · Ctrl+Shift+F 搜尋筆記內容"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ 選擇 · Enter 開啟 · Ctrl+Shift+F 搜尋筆記內容",
+ "Break long equations onto lines": "將長公式拆成多行",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "關閉：比頁面寬的公式可橫向捲動（取得焦點時使用左右方向鍵）。開啟：拆成適合寬度的多行。",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "關閉：縮放像 PDF 一樣放大頁面。開啟：低於 100% 的縮放停止後，依較寬的寬度重新排版頁面。",
+ "Re-fit the page when zoomed out": "縮小時重新適配頁面"
 }

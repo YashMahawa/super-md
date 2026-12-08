@@ -295,6 +295,19 @@ impl Surface {
     /// at 100% and above it is magnified like a PDF.
     fn settle(&self) {
         self.imp().settle.take();
+        if !crate::zoom::zoom_out_reflows() {
+            // Pure magnification: back to the pane-width layout if the
+            // setting was just turned off.
+            if self.imp().layout_scale.get() > 0.0 {
+                self.imp().layout_scale.set(0.0);
+                self.queue_allocate();
+            }
+            return;
+        }
+        self.relayout_for_zoom();
+    }
+
+    fn relayout_for_zoom(&self) {
         if self.reflows() || self.imp().glide.get().is_some() {
             return;
         }
@@ -797,10 +810,21 @@ mod reflow_tests {
     use super::Surface;
     use gtk::subclass::prelude::ObjectSubclassIsExt;
 
-    /// Below 100% a settled zoom lays the page out at the wider width (so
-    /// wide blocks re-fit); at 100% and above it is magnified as laid out.
+    /// Zoom is pure magnification: a settled zoom-out keeps the layout.
     #[gtk::test]
-    fn a_settled_zoom_out_lays_the_page_out_wider() {
+    fn a_settled_zoom_out_keeps_the_layout() {
+        let view = crate::decorations::ReaderView::new();
+        let pane = gtk::ScrolledWindow::builder().child(&view).build();
+        let surface = Surface::new(&pane, &pane, &view);
+        surface.imp().scale.set(Some(0.5));
+        surface.settle();
+        assert_eq!(surface.laid_out(800), 800);
+    }
+
+    /// Opted in, below 100% a settled zoom lays the page out at the wider
+    /// width (so wide blocks re-fit); at 100% and above it is magnified.
+    #[gtk::test]
+    fn an_opted_in_zoom_out_lays_the_page_out_wider() {
         let view = crate::decorations::ReaderView::new();
         let pane = gtk::ScrolledWindow::builder().child(&view).build();
         let surface = Surface::new(&pane, &pane, &view);
@@ -808,11 +832,11 @@ mod reflow_tests {
         surface.imp().scale.set(Some(0.5));
         // Mid-gesture the old layout holds.
         assert_eq!(surface.laid_out(800), 800);
-        surface.settle();
+        surface.relayout_for_zoom();
         assert_eq!(surface.laid_out(800), 1600);
         assert_eq!(surface.column(800).1, 1600.0);
         surface.imp().scale.set(Some(1.5));
-        surface.settle();
+        surface.relayout_for_zoom();
         assert_eq!(surface.laid_out(800), 800);
     }
 }

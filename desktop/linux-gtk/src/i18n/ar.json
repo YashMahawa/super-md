@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "الملاحظات: {total} · المفتوحة والأخيرة أولًا",
  "{words} words · {characters} characters · {minutes} min read": "{words} كلمة · {characters} حرفًا · {minutes} دقيقة قراءة",
  "“Summarise the note I have open in Reze.”": "«لخّص الملاحظة المفتوحة لديّ في Reze.»",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ للاختيار · Enter للفتح · Ctrl+Shift+F للبحث داخل الملاحظات"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ للاختيار · Enter للفتح · Ctrl+Shift+F للبحث داخل الملاحظات",
+ "Break long equations onto lines": "تقسيم المعادلات الطويلة على أسطر",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "إيقاف: المعادلة الأعرض من الصفحة تُمرَّر أفقيًا (بالسهمين يمين ويسار عند التركيز). تشغيل: تُقسَّم على أسطر تناسب الصفحة.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "إيقاف: التكبير يكبّر الصفحة مثل ملف PDF. تشغيل: التصغير إلى أقل من 100% يعيد تخطيط الصفحة بالعرض الأوسع بعد توقفه.",
+ "Re-fit the page when zoomed out": "إعادة ملاءمة الصفحة عند التصغير"
 }

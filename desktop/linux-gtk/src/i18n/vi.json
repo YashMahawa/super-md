@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} ghi chú · đang mở và gần đây trước",
  "{words} words · {characters} characters · {minutes} min read": "{words} từ · {characters} ký tự · {minutes} phút đọc",
  "“Summarise the note I have open in Reze.”": "“Tóm tắt ghi chú tôi đang mở trong Reze.”",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ chọn · Enter mở · Ctrl+Shift+F tìm bên trong ghi chú"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ chọn · Enter mở · Ctrl+Shift+F tìm bên trong ghi chú",
+ "Break long equations onto lines": "Ngắt phương trình dài thành nhiều dòng",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "Tắt: phương trình rộng hơn trang cuộn ngang (phím mũi tên Trái và Phải khi được chọn). Bật: phương trình được ngắt thành các dòng vừa trang.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "Tắt: thu phóng phóng to trang như PDF. Bật: khi thu phóng dưới 100% dừng lại, trang được dàn lại theo chiều rộng lớn hơn.",
+ "Re-fit the page when zoomed out": "Căn lại trang khi thu nhỏ"
 }

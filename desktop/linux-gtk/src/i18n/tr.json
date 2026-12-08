@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} not · önce açık ve son kullanılanlar",
  "{words} words · {characters} characters · {minutes} min read": "{words} sözcük · {characters} karakter · {minutes} dk okuma",
  "“Summarise the note I have open in Reze.”": "“Reze'de açık olan notu özetle.”",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ seç · Enter açar · Ctrl+Shift+F notların içinde arar"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ seç · Enter açar · Ctrl+Shift+F notların içinde arar",
+ "Break long equations onto lines": "Uzun denklemleri satırlara böl",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "Kapalı: sayfadan geniş bir denklem yana kayar (odaklıyken Sol ve Sağ ok tuşları). Açık: sığan satırlara bölünür.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "Kapalı: yakınlaştırma sayfayı PDF gibi büyütür. Açık: %100'ün altındaki yakınlaştırma durunca sayfa daha geniş genişlikte yeniden düzenlenir.",
+ "Re-fit the page when zoomed out": "Uzaklaştırınca sayfayı yeniden sığdır"
 }

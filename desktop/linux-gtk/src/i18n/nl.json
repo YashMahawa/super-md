@@ -678,5 +678,9 @@
  "{total} notes · open and recent first": "{total} notities · open en recente eerst",
  "{words} words · {characters} characters · {minutes} min read": "{words} woorden · {characters} tekens · {minutes} min lezen",
  "“Summarise the note I have open in Reze.”": "‘Vat de notitie samen die ik in Reze open heb.’",
- "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ kiezen · Enter opent · Ctrl+Shift+F zoekt in notities"
+ "↑↓ choose · Enter opens · Ctrl+Shift+F searches inside notes": "↑↓ kiezen · Enter opent · Ctrl+Shift+F zoekt in notities",
+ "Break long equations onto lines": "Lange vergelijkingen over regels verdelen",
+ "Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.": "Uit: een vergelijking die breder is dan de pagina scrolt zijwaarts (pijl-links en pijl-rechts met focus). Aan: hij wordt verdeeld over regels die passen.",
+ "Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.": "Uit: zoom vergroot de pagina zoals een pdf. Aan: een zoom onder 100% deelt de pagina na het stoppen opnieuw in op de grotere breedte.",
+ "Re-fit the page when zoomed out": "Pagina opnieuw passend maken bij uitzoomen"
 }
