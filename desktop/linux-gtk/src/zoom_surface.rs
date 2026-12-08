@@ -158,18 +158,29 @@ mod imp {
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let surface = self.obj();
-            if let Some(child) = self.child.borrow().as_ref().filter(|child| child.should_layout()) {
-                surface.snapshot_child(child, snapshot);
-            }
+            // Draw the scrollbars and pill first, into their own node, and
+            // put them over the page afterwards. Drawing the page can lay out
+            // more text and move the scroll range, which re-queues the
+            // scrollbar thumb's allocation; drawing the thumb after that
+            // ("Trying to snapshot GtkGizmo … without a current allocation")
+            // left it unallocated mid-scroll. Drawn first, it uses this
+            // frame's allocation and moves on the next frame.
+            let overlay = gtk::Snapshot::new();
             for bar in [self.vbar.borrow().clone(), self.hbar.borrow().clone()].into_iter().flatten() {
                 if bar.should_layout() {
-                    surface.snapshot_child(&bar, snapshot);
+                    surface.snapshot_child(&bar, &overlay);
                 }
             }
             if let Some((pill, _, _)) = self.pill.borrow().as_ref() {
                 if pill.should_layout() {
-                    surface.snapshot_child(pill, snapshot);
+                    surface.snapshot_child(pill, &overlay);
                 }
+            }
+            if let Some(child) = self.child.borrow().as_ref().filter(|child| child.should_layout()) {
+                surface.snapshot_child(child, snapshot);
+            }
+            if let Some(node) = overlay.to_node() {
+                snapshot.append_node(node);
             }
         }
     }
