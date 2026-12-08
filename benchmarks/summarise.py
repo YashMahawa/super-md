@@ -112,7 +112,7 @@ def main() -> None:
             "system": res["system"],
             "settings": res["settings"],
             "runs": res["settings"]["runs"],
-            "method": "https://github.com/YashMahawa/super-md/blob/main/benchmarks/README.md",
+            "method": "https://github.com/YashMahawa/reze/blob/main/benchmarks/README.md",
             "notes": notes,
             "metrics": [
                 {"id": mid, "label": label, "unit": unit, "decimals": dec, "question": q,

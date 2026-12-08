@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const RELEASES_BASE = "https://github.com/YashMahawa/super-md/releases";
+const RELEASES_BASE = "https://github.com/YashMahawa/reze/releases";
 const ALLOWED_LATEST_RELEASE_URLS = new Set([
   RELEASES_BASE,
   `${RELEASES_BASE}/latest`,
@@ -84,7 +84,7 @@ export function validateReadmeReleaseLinks(markdown, { allowedPinnedUrls = DEFAU
   const downloadSection = nextHeading ? afterHeading.slice(0, nextHeading.index) : afterHeading;
   const downloadUrls = extractRepoReleaseUrls(downloadSection);
   if (!downloadUrls.includes(`${RELEASES_BASE}/latest`)) {
-    throw new Error("README ## Download section must route downloads through https://github.com/YashMahawa/super-md/releases/latest");
+    throw new Error("README ## Download section must route downloads through https://github.com/YashMahawa/reze/releases/latest");
   }
   for (const url of downloadUrls) {
     if (!ALLOWED_LATEST_RELEASE_URLS.has(url)) {

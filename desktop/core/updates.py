@@ -24,8 +24,8 @@ if __package__ and "." in __package__:
 else:
     from documents import atomic_json
 
-REPO = "https://github.com/YashMahawa/super-md"
-API = "https://api.github.com/repos/YashMahawa/super-md/releases/latest"
+REPO = "https://github.com/YashMahawa/reze"
+API = "https://api.github.com/repos/YashMahawa/reze/releases/latest"
 
 def version(value):
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", value)
@@ -34,7 +34,7 @@ def version(value):
 
 def asset_url(value):
     url = urllib.parse.urlsplit(value)
-    if url.scheme != "https" or url.netloc != "github.com" or not url.path.startswith("/YashMahawa/super-md/releases/download/") or url.query or url.fragment:
+    if url.scheme != "https" or url.netloc != "github.com" or not url.path.startswith("/YashMahawa/reze/releases/download/") or url.query or url.fragment:
         raise ValueError("Update asset is not from the official repository")
     return value
 

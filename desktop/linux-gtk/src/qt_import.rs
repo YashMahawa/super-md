@@ -72,7 +72,7 @@ pub(super) fn run() {
         }
         file.set_boolean("Import", "QtSettings", true);
     });
-    let config = glib::user_config_dir().join("super-md");
+    let config = crate::app_dirs::config();
     let theme = config.join("native-gtk-theme.json");
     if !theme.exists() {
         // "system" follows the desktop, whose colours GTK reads as dark.
@@ -133,7 +133,7 @@ fn import_writing(qt: Option<Value>) {
 /// GTK appearance file (which keeps any custom theme already chosen).
 fn import_appearance(qt: Option<Value>) {
     if let Some(qt) = qt {
-        let path = glib::user_config_dir().join("super-md/native-gtk-theme.json");
+        let path = crate::app_dirs::config().join("native-gtk-theme.json");
         let saved = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())

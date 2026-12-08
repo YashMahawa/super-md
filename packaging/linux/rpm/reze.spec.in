@@ -5,7 +5,7 @@
 # The tarball and release tag use the upstream (SemVer) version.
 %global upstream_version @UPSTREAM_VERSION@
 
-Name:           super-md
+Name:           reze
 Version:        @VERSION@
 Release:        1%{?dist}
 Summary:        @SUMMARY@
@@ -13,6 +13,9 @@ License:        MIT AND OFL-1.1 AND Apache-2.0
 URL:            @URL@
 Source0:        @SOURCE@
 ExclusiveArch:  x86_64
+# Super MD was renamed Reze: this package takes over from it.
+Provides:       super-md = %{version}-%{release}
+Obsoletes:      super-md < %{version}-%{release}
 
 Requires:       gtk4 >= 4.14
 Requires:       pango >= 1.56
@@ -28,29 +31,35 @@ BuildRequires:  libappstream-glib
 @DESCRIPTION@
 
 %prep
-%setup -q -n super-md-%{upstream_version}
+%setup -q -n reze-%{upstream_version}
 
 %build
 
 %install
 mkdir -p %{buildroot}%{_prefix}
 cp -a usr/. %{buildroot}%{_prefix}/
-echo rpm > %{buildroot}%{_prefix}/lib/super-md/install-kind
+echo rpm > %{buildroot}%{_prefix}/lib/reze/install-kind
 # The licences are listed with %%license below.
-rm -rf %{buildroot}%{_datadir}/licenses/super-md
+rm -rf %{buildroot}%{_datadir}/licenses/reze
 
 %check
+desktop-file-validate %{buildroot}%{_datadir}/applications/dev.agichaos.Reze.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/dev.supermd.SuperMD.desktop
-appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/dev.supermd.SuperMD.metainfo.xml
+appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/dev.agichaos.Reze.metainfo.xml
 
 %files
-%license usr/share/licenses/super-md/*
+%license usr/share/licenses/reze/*
+%{_bindir}/reze
+%{_bindir}/reze-agent
 %{_bindir}/super-md
-%{_prefix}/lib/super-md/
+%{_bindir}/super-md-agent
+%{_prefix}/lib/reze/
+%{_datadir}/applications/dev.agichaos.Reze.desktop
 %{_datadir}/applications/dev.supermd.SuperMD.desktop
-%{_datadir}/mime/packages/dev.supermd.SuperMD.xml
-%{_metainfodir}/dev.supermd.SuperMD.metainfo.xml
-%{_datadir}/icons/hicolor/*/apps/dev.supermd.SuperMD.*
+%{_datadir}/mime/packages/dev.agichaos.Reze.xml
+%{_metainfodir}/dev.agichaos.Reze.metainfo.xml
+%{_datadir}/icons/hicolor/*/apps/dev.agichaos.Reze.*
+%{_datadir}/icons/hicolor/symbolic/apps/dev.agichaos.Reze-symbolic.svg
 
 %changelog
 * @DATE@ Yash Mahawar <yashmahawar4338@gmail.com> - @VERSION@-1

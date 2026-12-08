@@ -72,8 +72,8 @@ RecentNotes {objectName:"recent";anchors.fill:parent;model:["/notes/Study.md"];o
         geometries=[]
         for name in ('brand-mark.svg','brand-mark-fixed.svg','brand-mark-themed.svg'):
             svg=ET.parse(root/name).getroot()
-            geometries.append([path.attrib['d'] for path in svg.findall('{http://www.w3.org/2000/svg}path')])
-        self.assertEqual(len(geometries[0]),2)  # the S and the Markdown arrow
+            geometries.append([path.attrib['d'] for path in svg.iter('{http://www.w3.org/2000/svg}path')])
+        self.assertEqual(len(geometries[0]),1)  # the linked-notes R
         self.assertEqual(geometries[0],geometries[1])
         self.assertEqual(geometries[1],geometries[2])
 

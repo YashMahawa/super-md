@@ -33,7 +33,7 @@ class UpdateTest(unittest.TestCase):
         for flag in ('draft','prerelease'):
             fixture=self.fixture();fixture[flag]=True
             self.assertIsNone(updates.release_info(fixture,'1.0.0','linux','x86_64'))
-        for url in ('http://github.com/YashMahawa/super-md/releases/download/v1/x',updates.REPO+'.evil/releases/download/v1/x','https://github.com/attacker/super-md/releases/download/v1/x','https://github.com@evil.test/YashMahawa/super-md/releases/download/v1/x'):
+        for url in ('http://github.com/YashMahawa/reze/releases/download/v1/x',updates.REPO+'.evil/releases/download/v1/x','https://github.com/attacker/super-md/releases/download/v1/x','https://github.com@evil.test/YashMahawa/reze/releases/download/v1/x'):
             with self.assertRaises(ValueError):updates.asset_url(url)
     def test_update_failures_are_classified_without_internal_details(self):
         self.assertIn('certificate',updates.check_failure(ssl.SSLCertVerificationError('bad cert')).lower())
@@ -43,7 +43,7 @@ class UpdateTest(unittest.TestCase):
     def test_release_requests_use_verified_context_on_the_same_proxy_aware_opener(self):
         opener=Mock();opener.open.return_value='response'
         with patch('updates.urllib.request.build_opener',return_value=opener) as build:
-            self.assertEqual(updates.response('https://api.github.com/repos/YashMahawa/super-md/releases/latest'),'response')
+            self.assertEqual(updates.response('https://api.github.com/repos/YashMahawa/reze/releases/latest'),'response')
         handlers=build.call_args.args
         self.assertTrue(any(isinstance(handler,updates.SafeRedirect) for handler in handlers))
         https=next(handler for handler in handlers if isinstance(handler,updates.urllib.request.HTTPSHandler))

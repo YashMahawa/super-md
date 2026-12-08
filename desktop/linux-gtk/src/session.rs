@@ -29,7 +29,7 @@ thread_local! {
 }
 
 fn config(name: &str) -> PathBuf {
-    glib::user_config_dir().join("super-md").join(name)
+    crate::app_dirs::config().join(name)
 }
 
 fn settings() -> glib::KeyFile {

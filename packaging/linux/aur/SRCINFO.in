@@ -1,4 +1,4 @@
-pkgbase = super-md-bin
+pkgbase = reze-bin
 	pkgdesc = @SUMMARY@
 	pkgver = @VERSION@
 	pkgrel = 1
@@ -21,11 +21,15 @@ pkgbase = super-md-bin
 	optdepends = python: AI agent tools and MCP server (Python 3.10+)
 	optdepends = curl: in-app update checks
 	optdepends = cloudflared: Cloud MCP over a Cloudflare tunnel
+	provides = reze
 	provides = super-md
+	conflicts = reze
 	conflicts = super-md
+	conflicts = super-md-bin
+	replaces = super-md-bin
 	options = !strip
 	options = !debug
-	source = super-md-@UPSTREAM_VERSION@-x86_64.tar.gz::@SOURCE@
+	source = reze-@UPSTREAM_VERSION@-x86_64.tar.gz::@SOURCE@
 	sha256sums = @SHA256@
 
-pkgname = super-md-bin
+pkgname = reze-bin

@@ -172,7 +172,7 @@ struct Font {
 pub(super) const SOURCE_SCALE: f64 = 0.8;
 
 pub(super) fn settings_path() -> PathBuf {
-    glib::user_config_dir().join("super-md/native-gtk.ini")
+    crate::app_dirs::config().join("native-gtk.ini")
 }
 
 /// Change a few keys in the GTK settings file, keeping everything else.

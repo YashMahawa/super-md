@@ -284,7 +284,7 @@ impl Skin {
     }
 
     pub(super) fn install(display: &gdk::Display) {
-        let path = glib::user_config_dir().join("super-md/native-gtk-theme.json");
+        let path = crate::app_dirs::config().join("native-gtk-theme.json");
         let value = std::fs::read(&path)
             .ok()
             .filter(|bytes| bytes.len() <= LIMIT + 256)
@@ -746,7 +746,7 @@ impl Skin {
             let (owner, report) = (parent.clone(), notify.clone());
             guide.connect_clicked(move |button| {
                 // The reference ships inside the app and opens as a note tab.
-                let path = glib::user_cache_dir().join("super-md/Theme authoring guide.md");
+                let path = crate::app_dirs::cache().join("Theme authoring guide.md");
                 let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, THEME_GUIDE));
                 let app = owner.as_ref().and_then(glib::WeakRef::upgrade).and_then(|window| window.application());
                 match (written, app) {
@@ -765,7 +765,7 @@ impl Skin {
                 return;
             };
             let dialog = gtk::FileDialog::builder()
-                .title(tr("Import Super MD theme"))
+                .title(tr("Import Reze theme"))
                 .modal(true)
                 .build();
             let reference = skin.clone();
@@ -966,7 +966,7 @@ fn artwork_style(theme: &Value, art: &Value, surface: &str) -> Option<(String, f
     }
     let mut hash = DefaultHasher::new();
     image.hash(&mut hash);
-    let directory = glib::user_cache_dir().join("super-md/native-gtk-artwork");
+    let directory = crate::app_dirs::cache().join("native-gtk-artwork");
     let file = directory.join(format!("{:016x}.png", hash.finish()));
     if !file.is_file() {
         let texture = crate::assets::Image::Embedded(Arc::from(image)).texture(

@@ -294,7 +294,7 @@ class BackgroundTests(unittest.TestCase):
                 installer.write_bytes(b"verified-installer")
                 release = {
                     "version": "9.9.9",
-                    "asset": {"name": installer.name, "size": installer.stat().st_size, "url": f"https://github.com/YashMahawa/super-md/releases/download/v9.9.9/{installer.name}"},
+                    "asset": {"name": installer.name, "size": installer.stat().st_size, "url": f"https://github.com/YashMahawa/reze/releases/download/v9.9.9/{installer.name}"},
                     "sha256": hashlib.sha256(installer.read_bytes()).hexdigest(),
                 }
                 studio.update_info, studio.update_path = release, str(installer)

@@ -18,7 +18,7 @@ fn path() -> PathBuf {
     if cfg!(test) {
         return std::env::temp_dir().join(format!("supermd-test-recent-{}.json", std::process::id()));
     }
-    glib::user_config_dir().join("super-md/native-gtk-recent.json")
+    crate::app_dirs::config().join("native-gtk-recent.json")
 }
 
 /// A scratch file that is not a note someone opened: an editor's or a

@@ -5,8 +5,8 @@
     package.py appimage  --out dist [--tool T] AppImage (needs appimagetool)
     package.py tarball   --out dist            portable .tar.gz (AUR, COPR, Flatpak)
     package.py rpm-spec  --out dist            Fedora spec for the tarball
-    package.py pkgbuild  --out dist            AUR PKGBUILD + .SRCINFO (super-md-bin) and the
-                                               pacman-repository PKGBUILD (super-md, arch/)
+    package.py pkgbuild  --out dist            AUR PKGBUILD + .SRCINFO (reze-bin) and the
+                                               pacman-repository PKGBUILD (reze, arch/)
     package.py flatpak   --out dist            Flatpak manifest for the tarball
     package.py sums      --dir dist [--key K]  SHA256SUMS-linux (+ Ed25519 .sig)
     package.py apt-repo  --debs dist --repo R --key-id ID
@@ -15,7 +15,7 @@
                                                add .pkg.tar.zst to a signed pacman repository
     package.py rpm-repo  --rpms dist --repo R --key-id ID
                                                add .rpm to a signed dnf repository
-    package.py repo-key  --key-id ID --out super-md.asc
+    package.py repo-key  --key-id ID --out reze.asc
                                                export the repositories' public key
 
 Repositories keep the newest --keep (3) versions. Signing uses the GPG
@@ -46,13 +46,13 @@ import stage as staging  # noqa: E402
 HERE = Path(__file__).resolve().parent
 ROOT = staging.ROOT
 APP_ID = staging.APP_ID
-REPO = "YashMahawa/super-md"
+REPO = "YashMahawa/reze"
 HOMEPAGE = f"https://github.com/{REPO}"
-PAGES = "https://yashmahawa.github.io/super-md"
+PAGES = "https://yashmahawa.github.io/reze"
 MAINTAINER = "Yash Mahawar <yashmahawar4338@gmail.com>"
-SUMMARY = "Markdown and portable .smd study-notes editor"
+SUMMARY = "Reze — fast native Markdown notes (formerly Super MD)"
 DESCRIPTION = (
-    "Super MD writes, reads and typesets Markdown and portable .smd study notes "
+    "Reze writes, reads and typesets Markdown and portable .smd study notes "
     "with maths, diagrams and slides. It includes an MCP server and skill so AI "
     "agents (Claude, Codex, Gemini, Cursor…) can work with the notes you have open."
 )
@@ -121,7 +121,11 @@ def build_deb(args) -> Path:
         debian = root / "DEBIAN"
         debian.mkdir()
         control = "\n".join([
-            "Package: super-md",
+            "Package: reze",
+            # Super MD was renamed Reze: this package takes over from it.
+            "Provides: super-md",
+            "Replaces: super-md",
+            "Breaks: super-md",
             f"Version: {staging.deb_version(ver)}",
             "Architecture: amd64",
             f"Maintainer: {MAINTAINER}",
@@ -144,7 +148,7 @@ def build_deb(args) -> Path:
                 path.chmod(0o755 if path.is_dir() or os.access(path, os.X_OK) else 0o644)
         # The file name keeps the Cargo form ("~" is not safe in GitHub asset
         # names); the control Version above is what apt compares.
-        out = args.out / f"super-md_{ver}_amd64.deb"
+        out = args.out / f"reze_{ver}_amd64.deb"
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", str(root), str(out)], check=True)
     return out
 
@@ -163,11 +167,11 @@ def wrap(text: str, width: int = 72) -> list[str]:
 # ── AppImage ────────────────────────────────────────────────────────────
 
 APPRUN = """#!/bin/sh
-# Super MD AppImage entry: the same `super-md` command as the packages,
-# so `Super-MD.AppImage agent mcp` runs the agent tools.
+# Reze AppImage entry: the same `reze` command as the packages,
+# so `Reze.AppImage agent mcp` runs the agent tools.
 here=$(dirname -- "$(readlink -f -- "$0")")
 export APPDIR="${APPDIR:-$here}"
-exec "$here/usr/lib/super-md/super-md" "$@"
+exec "$here/usr/lib/reze/reze" "$@"
 """
 
 
@@ -177,9 +181,9 @@ def build_appimage(args) -> Path:
     tool = args.tool or shutil.which("appimagetool")
     if not tool:
         sys.exit("appimagetool is required (see packaging/linux/README.md)")
-    out = args.out / f"Super-MD-{ver}-x86_64.AppImage"
+    out = args.out / f"Reze-{ver}-x86_64.AppImage"
     with tempfile.TemporaryDirectory(dir=args.out) as work:
-        appdir = staging.stage(Path(work) / "Super_MD.AppDir", "appimage", gtk, engine)
+        appdir = staging.stage(Path(work) / "Reze.AppDir", "appimage", gtk, engine)
         (appdir / "AppRun").write_text(APPRUN)
         (appdir / "AppRun").chmod(0o755)
         shutil.copyfile(appdir / f"usr/share/applications/{APP_ID}.desktop", appdir / f"{APP_ID}.desktop")
@@ -197,7 +201,7 @@ def build_appimage(args) -> Path:
 # ── Tarball, spec, PKGBUILD, Flatpak ────────────────────────────────────
 
 def tarball_name(ver: str) -> str:
-    return f"super-md-{ver}-x86_64.tar.gz"
+    return f"reze-{ver}-x86_64.tar.gz"
 
 
 def build_tarball(args) -> Path:
@@ -206,7 +210,7 @@ def build_tarball(args) -> Path:
     out = args.out / tarball_name(ver)
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or None
     with tempfile.TemporaryDirectory(dir=args.out) as work:
-        top = Path(work) / f"super-md-{ver}"
+        top = Path(work) / f"reze-{ver}"
         staging.stage(top, "tarball", gtk, engine)
 
         def normalise(info: tarfile.TarInfo) -> tarfile.TarInfo:
@@ -246,28 +250,30 @@ def render(template: str, **values: str) -> str:
 
 def build_rpm_spec(args) -> Path:
     ver = version()
-    out = args.out / "super-md.spec"
+    out = args.out / "reze.spec"
     import datetime
     when = datetime.datetime.fromtimestamp(int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or
                                            datetime.datetime.now().timestamp(), datetime.timezone.utc)
-    out.write_text(render("rpm/super-md.spec.in", VERSION=staging.rpm_version(ver), UPSTREAM_VERSION=ver, URL=HOMEPAGE, DATE=when.strftime("%a %b %d %Y"),
+    out.write_text(render("rpm/reze.spec.in", VERSION=staging.rpm_version(ver), UPSTREAM_VERSION=ver, URL=HOMEPAGE, DATE=when.strftime("%a %b %d %Y"),
                           SOURCE=release_url(ver, tarball_name(ver)), SUMMARY=SUMMARY,
                           DESCRIPTION="\n".join(wrap(DESCRIPTION))))
     return out
 
 
 def build_pkgbuild(args) -> Path:
-    """The AUR's super-md-bin (PKGBUILD + .SRCINFO, downloads the release
-    tarball) and arch/PKGBUILD for Super MD's own pacman repository (package
-    super-md, built by CI next to a copy of the tarball)."""
+    """The AUR's reze-bin (PKGBUILD + .SRCINFO, downloads the release
+    tarball) and arch/PKGBUILD for Reze's own pacman repository (package
+    reze, built by CI next to a copy of the tarball)."""
     ver = version()
     sha = tarball_sha(args, ver)
     common = dict(VERSION=staging.arch_version(ver), UPSTREAM_VERSION=ver, URL=HOMEPAGE,
                   SOURCE=release_url(ver, tarball_name(ver)), SHA256=sha, SUMMARY=SUMMARY, MAINTAINER=MAINTAINER)
-    aur = dict(common, PKGNAME="super-md-bin", PROVIDES="'super-md'", CONFLICTS="'super-md'", INSTALL_KIND="arch",
+    aur = dict(common, PKGNAME="reze-bin", PROVIDES="'reze' 'super-md'", CONFLICTS="'reze' 'super-md' 'super-md-bin'",
+               REPLACES="'super-md-bin'", INSTALL_KIND="arch",
                PURPOSE="AUR package: updated by an AUR helper.")
-    repo = dict(common, PKGNAME="super-md", PROVIDES="", CONFLICTS="'super-md-bin'", INSTALL_KIND="pacman",
-                PURPOSE="Super MD's pacman repository (https://yashmahawa.github.io/super-md/arch): updated by pacman -Syu.")
+    repo = dict(common, PKGNAME="reze", PROVIDES="'super-md'", CONFLICTS="'reze-bin' 'super-md' 'super-md-bin'",
+                REPLACES="'super-md'", INSTALL_KIND="pacman",
+                PURPOSE="Reze's pacman repository (https://yashmahawa.github.io/reze/arch): updated by pacman -Syu.")
     folder = args.out / "aur"
     folder.mkdir(exist_ok=True)
     (folder / "PKGBUILD").write_text(render("aur/PKGBUILD.in", **aur))
@@ -280,7 +286,7 @@ def build_pkgbuild(args) -> Path:
 def build_flatpak(args) -> Path:
     ver = version()
     out = args.out / f"{APP_ID}.yml"
-    out.write_text(render("flatpak/dev.supermd.SuperMD.yml.in", VERSION=ver,
+    out.write_text(render("flatpak/dev.agichaos.Reze.yml.in", VERSION=ver,
                           SOURCE=release_url(ver, tarball_name(ver)), SHA256=tarball_sha(args, ver)))
     return out
 
@@ -327,11 +333,11 @@ def deb_fields(deb: Path) -> str:
 
 def build_apt_repo(args) -> Path:
     repo: Path = args.repo
-    pool = repo / "pool/main/s/super-md"
+    pool = repo / "pool/main/r/reze"
     pool.mkdir(parents=True, exist_ok=True)
-    for deb in sorted(args.debs.glob("super-md_*_amd64.deb")):
+    for deb in sorted(args.debs.glob("reze_*_amd64.deb")):
         shutil.copy2(deb, pool / deb.name)
-    debs = sorted(pool.glob("super-md_*_amd64.deb"), key=lambda p: version_key(p.name))
+    debs = sorted(pool.glob("reze_*_amd64.deb"), key=lambda p: version_key(p.name))
     for old in debs[: -args.keep]:
         old.unlink()
     debs = debs[-args.keep:]
@@ -361,7 +367,7 @@ def build_apt_repo(args) -> Path:
     files = [p for p in sorted(dist.rglob("*")) if p.is_file() and p.name not in ("Release", "InRelease", "Release.gpg")]
     import email.utils
     lines = [
-        "Origin: Super MD", "Label: Super MD", "Suite: stable", "Codename: stable",
+        "Origin: Reze", "Label: Reze", "Suite: stable", "Codename: stable",
         "Architectures: amd64", "Components: main", f"Description: {SUMMARY}",
         f"Date: {email.utils.formatdate(usegmt=True)}",
         "SHA256:",
@@ -376,25 +382,25 @@ def build_apt_repo(args) -> Path:
         gpg += ["--pinentry-mode", "loopback", "--passphrase-file", str(args.passphrase_file)]
     subprocess.run([*gpg, "--clearsign", "--output", str(dist / "InRelease"), str(release)], check=True)
     subprocess.run([*gpg, "--armor", "--detach-sign", "--output", str(dist / "Release.gpg"), str(release)], check=True)
-    subprocess.run(["gpg", "--batch", "--yes", "--export", "--output", str(repo / "super-md-archive-keyring.gpg"), args.key_id],
+    subprocess.run(["gpg", "--batch", "--yes", "--export", "--output", str(repo / "reze-archive-keyring.gpg"), args.key_id],
                    check=True)
-    (repo / "super-md.sources").write_text(
+    (repo / "reze.sources").write_text(
         "Types: deb\n"
         f"URIs: {args.url}\n"
         "Suites: stable\nComponents: main\nArchitectures: amd64\n"
-        "Signed-By: /usr/share/keyrings/super-md-archive-keyring.gpg\n"
+        "Signed-By: /usr/share/keyrings/reze-archive-keyring.gpg\n"
     )
     return repo
 
 
 # ── Signed pacman and dnf repositories (served from GitHub Pages) ───────
 
-PACMAN_PACKAGE = re.compile(r"super-md-(\d+\.\d+\.\d+(?:[A-Za-z][0-9A-Za-z.]*)?)-(\d+)-x86_64\.pkg\.tar\.zst$")
-RPM_PACKAGE = re.compile(r"super-md-(\d+\.\d+\.\d+(?:~[0-9A-Za-z.]+)?)-(\d+)\.[^.]+\.x86_64\.rpm$")
+PACMAN_PACKAGE = re.compile(r"reze-(\d+\.\d+\.\d+(?:[A-Za-z][0-9A-Za-z.]*)?)-(\d+)-x86_64\.pkg\.tar\.zst$")
+RPM_PACKAGE = re.compile(r"reze-(\d+\.\d+\.\d+(?:~[0-9A-Za-z.]+)?)-(\d+)\.[^.]+\.x86_64\.rpm$")
 
 
 def pacman_key(name: str) -> tuple:
-    """Order super-md-<pkgver>-<pkgrel>-x86_64.pkg.tar.zst like vercmp (0.7.0beta.1 < 0.7.0)."""
+    """Order reze-<pkgver>-<pkgrel>-x86_64.pkg.tar.zst like vercmp (0.7.0beta.1 < 0.7.0)."""
     match = PACMAN_PACKAGE.match(name)
     if not match:
         return (0,)
@@ -406,7 +412,7 @@ def pacman_key(name: str) -> tuple:
 
 
 def rpm_key(name: str) -> tuple:
-    """Order super-md-<version>-<release>.<dist>.x86_64.rpm like rpm (0.7.0~beta.1 < 0.7.0)."""
+    """Order reze-<version>-<release>.<dist>.x86_64.rpm like rpm (0.7.0~beta.1 < 0.7.0)."""
     match = RPM_PACKAGE.match(name)
     if not match:
         return (0,)
@@ -476,9 +482,9 @@ def build_rpm_repo(args) -> Path:
     repomd = repo / "repodata/repomd.xml"
     subprocess.run([*gpg_command(args), "--armor", "--detach-sign", "--output", str(repomd) + ".asc", str(repomd)],
                    check=True)
-    (args.repo_file or repo.parent.parent / "super-md.repo").write_text(
-        "[super-md]\n"
-        "name=Super MD\n"
+    (args.repo_file or repo.parent.parent / "reze.repo").write_text(
+        "[reze]\n"
+        "name=Reze\n"
         f"baseurl={args.url}\n"
         "enabled=1\n"
         "gpgcheck=1\n"
@@ -495,8 +501,8 @@ def build_repo_key(args) -> Path:
 
 
 def version_key(name: str) -> tuple:
-    """Sort super-md_<cargo version>_amd64.deb by version, betas before their release."""
-    match = re.match(r"super-md_([^_]+)_amd64\.deb$", name)
+    """Sort reze_<cargo version>_amd64.deb by version, betas before their release."""
+    match = re.match(r"reze_([^_]+)_amd64\.deb$", name)
     try:
         return (1, staging.version_key(match.group(1).replace("~", "-", 1))) if match else (0,)
     except ValueError:
@@ -534,17 +540,17 @@ def main(argv: list[str]) -> int:
     apt.add_argument("--key-id", required=True, help="GPG key that signs the repository")
     apt.add_argument("--passphrase-file", type=Path)
     apt.add_argument("--keep", type=int, default=3, help="versions to keep in the pool")
-    apt.add_argument("--url", default="https://yashmahawa.github.io/super-md/apt")
+    apt.add_argument("--url", default="https://yashmahawa.github.io/reze/apt")
     pacman = command("pacman-repo", out=False)
-    pacman.add_argument("--pkgs", type=Path, default=ROOT / "dist/linux", help="folder with super-md-*.pkg.tar.zst")
+    pacman.add_argument("--pkgs", type=Path, default=ROOT / "dist/linux", help="folder with reze-*.pkg.tar.zst")
     pacman.add_argument("--repo", type=Path, required=True, help="the arch/x86_64/ folder of the Pages site")
-    pacman.add_argument("--name", default="super-md", help="repository name ([super-md] in pacman.conf)")
+    pacman.add_argument("--name", default="reze", help="repository name ([reze] in pacman.conf)")
     rpm = command("rpm-repo", out=False)
-    rpm.add_argument("--rpms", type=Path, default=ROOT / "dist/linux", help="folder with super-md-*.x86_64.rpm")
+    rpm.add_argument("--rpms", type=Path, default=ROOT / "dist/linux", help="folder with reze-*.x86_64.rpm")
     rpm.add_argument("--repo", type=Path, required=True, help="the rpm/fedora/x86_64/ folder of the Pages site")
-    rpm.add_argument("--repo-file", type=Path, help="where to write super-md.repo (default: rpm/super-md.repo)")
+    rpm.add_argument("--repo-file", type=Path, help="where to write reze.repo (default: rpm/reze.repo)")
     rpm.add_argument("--url", default=f"{PAGES}/rpm/fedora/x86_64")
-    rpm.add_argument("--key-url", default=f"{PAGES}/super-md.asc")
+    rpm.add_argument("--key-url", default=f"{PAGES}/reze.asc")
     for sub in (pacman, rpm):
         sub.add_argument("--key-id", required=True, help="GPG key that signs the packages and metadata")
         sub.add_argument("--passphrase-file", type=Path)

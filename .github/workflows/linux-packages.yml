@@ -103,7 +103,7 @@ jobs:
           export CARGO_TARGET_DIR="$PWD/target" SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           for kind in tarball deb rpm-spec pkgbuild flatpak; do python3 packaging/linux/package.py "$kind" --out dist/linux; done
           python3 packaging/linux/package.py appimage --out dist/linux --tool "$RUNNER_TEMP/appimagetool"
-          desktop-file-validate packaging/linux/files/dev.supermd.SuperMD.desktop 2>&1 | grep -v '@EXEC@' || true
+          desktop-file-validate packaging/linux/files/dev.agichaos.Reze.desktop 2>&1 | grep -v '@EXEC@' || true
           ls -la dist/linux
       - uses: actions/upload-artifact@v4
         with:
@@ -125,8 +125,8 @@ jobs:
       - name: Build the RPM and source RPM from the release tarball
         run: |
           mkdir -p ~/rpmbuild/SOURCES
-          cp dist/super-md-*-x86_64.tar.gz ~/rpmbuild/SOURCES/
-          rpmbuild -ba dist/super-md.spec
+          cp dist/reze-*-x86_64.tar.gz ~/rpmbuild/SOURCES/
+          rpmbuild -ba dist/reze.spec
           mkdir -p rpm && cp ~/rpmbuild/RPMS/x86_64/*.rpm ~/rpmbuild/SRPMS/*.rpm rpm/
       - uses: actions/upload-artifact@v4
         with:
@@ -143,16 +143,16 @@ jobs:
         with:
           name: linux-packages
           path: dist
-      - name: makepkg the repository package (super-md) and the AUR package (super-md-bin)
+      - name: makepkg the repository package (reze) and the AUR package (reze-bin)
         run: |
           useradd -m builder
           mkdir -p /home/builder/arch /home/builder/aur
-          cp dist/arch/PKGBUILD dist/super-md-*-x86_64.tar.gz /home/builder/arch/
-          cp -r dist/aur/. dist/super-md-*-x86_64.tar.gz /home/builder/aur/
+          cp dist/arch/PKGBUILD dist/reze-*-x86_64.tar.gz /home/builder/arch/
+          cp -r dist/aur/. dist/reze-*-x86_64.tar.gz /home/builder/aur/
           chown -R builder /home/builder
           su builder -c 'cd ~/aur && makepkg --printsrcinfo | diff - .SRCINFO && makepkg --noconfirm --nodeps'
           su builder -c 'cd ~/arch && makepkg --noconfirm --nodeps'
-          mkdir arch && cp /home/builder/arch/super-md-*-x86_64.pkg.tar.zst arch/
+          mkdir arch && cp /home/builder/arch/reze-*-x86_64.pkg.tar.zst arch/
           ls -la arch
       - uses: actions/upload-artifact@v4
         with:
@@ -181,39 +181,39 @@ jobs:
       - name: Sign a local apt repository with a throwaway key
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --passphrase '' --quick-gen-key "Super MD CI test key <ci@invalid>" ed25519 sign 1d
+          gpg --batch --passphrase '' --quick-gen-key "Reze CI test key <ci@invalid>" ed25519 sign 1d
           key=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
           echo "REPO_KEY=$key" >> "$GITHUB_ENV"
           python3 packaging/linux/package.py apt-repo --debs dist --repo "$RUNNER_TEMP/site/apt" --key-id "$key" \
             --url "file://$RUNNER_TEMP/site/apt"
-          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$RUNNER_TEMP/site/super-md.asc"
+          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$RUNNER_TEMP/site/reze.asc"
       - name: Install from the signed apt repository by hand
         run: |
-          install -Dm644 "$RUNNER_TEMP/site/apt/super-md-archive-keyring.gpg" /usr/share/keyrings/super-md-archive-keyring.gpg
-          cp "$RUNNER_TEMP/site/apt/super-md.sources" /etc/apt/sources.list.d/
+          install -Dm644 "$RUNNER_TEMP/site/apt/reze-archive-keyring.gpg" /usr/share/keyrings/reze-archive-keyring.gpg
+          cp "$RUNNER_TEMP/site/apt/reze.sources" /etc/apt/sources.list.d/
           apt-get update
-          apt-get install -y super-md
+          apt-get install -y reze
       - run: sh packaging/linux/check-installed.sh
       - run: sh packaging/linux/check-desktop.sh system
       - name: Remove it again
         run: |
-          apt-get remove -y super-md
-          rm /etc/apt/sources.list.d/super-md.sources /usr/share/keyrings/super-md-archive-keyring.gpg
+          apt-get remove -y reze
+          rm /etc/apt/sources.list.d/reze.sources /usr/share/keyrings/reze-archive-keyring.gpg
       - name: One-line installer (apt repository), then --uninstall
         run: |
           export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
-          # An earlier AppImage install and a foreign super-md link must not shadow the package.
+          # An earlier AppImage install and a foreign super-md link (Super MD era) must not shadow the package.
           sh packaging/linux/check-user-migration.sh plant
           sh packaging/linux/install.sh --yes --no-agents
           sh packaging/linux/check-user-migration.sh verify
-          test "$(cat "$HOME/.local/share/super-md/installer/method")" = apt
-          dpkg -s super-md >/dev/null
+          test "$(cat "$HOME/.local/share/reze/installer/method")" = apt
+          dpkg -s reze >/dev/null
           sh packaging/linux/check-desktop.sh system
           sh packaging/linux/install.sh --uninstall
-          ! dpkg -s super-md >/dev/null 2>&1
-          test ! -e /etc/apt/sources.list.d/super-md.sources
-          test ! -e /usr/share/keyrings/super-md-archive-keyring.gpg
+          ! dpkg -s reze >/dev/null 2>&1
+          test ! -e /etc/apt/sources.list.d/reze.sources
+          test ! -e /usr/share/keyrings/reze-archive-keyring.gpg
           ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
 
   test-arch:
@@ -232,51 +232,51 @@ jobs:
       - name: Sign a local pacman repository with a throwaway key
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --passphrase '' --quick-gen-key "Super MD CI test key <ci@invalid>" ed25519 sign 1d
+          gpg --batch --passphrase '' --quick-gen-key "Reze CI test key <ci@invalid>" ed25519 sign 1d
           key=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
           echo "REPO_KEY=$key" >> "$GITHUB_ENV"
           python3 packaging/linux/package.py pacman-repo --pkgs arch --repo "$RUNNER_TEMP/site/arch/x86_64" --key-id "$key"
-          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$RUNNER_TEMP/site/super-md.asc"
+          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$RUNNER_TEMP/site/reze.asc"
           ls -la "$RUNNER_TEMP/site/arch/x86_64"
           cp /etc/pacman.conf "$RUNNER_TEMP/pacman.conf.orig"
       - name: Install from the signed pacman repository by hand (SigLevel = Required)
         run: |
           pacman-key --init
-          pacman-key --add "$RUNNER_TEMP/site/super-md.asc"
+          pacman-key --add "$RUNNER_TEMP/site/reze.asc"
           pacman-key --lsign-key "$REPO_KEY"
-          printf '\n[super-md]\nSigLevel = Required\nServer = file://%s/arch/$arch\n' "$RUNNER_TEMP/site" >> /etc/pacman.conf
-          pacman -Sy --noconfirm super-md
-          test "$(cat /usr/lib/super-md/install-kind)" = pacman
+          printf '\n[reze]\nSigLevel = Required\nServer = file://%s/arch/$arch\n' "$RUNNER_TEMP/site" >> /etc/pacman.conf
+          pacman -Sy --noconfirm reze
+          test "$(cat /usr/lib/reze/install-kind)" = pacman
       - run: sh packaging/linux/check-installed.sh
       - run: sh packaging/linux/check-desktop.sh system
       - name: A tampered database is refused
         run: |
-          db="$RUNNER_TEMP/site/arch/x86_64/super-md.db"
+          db="$RUNNER_TEMP/site/arch/x86_64/reze.db"
           cp "$db" "$RUNNER_TEMP/db.orig"
           printf 'tampered' >> "$db"
           if pacman -Syy; then echo "pacman accepted a tampered database"; exit 1; fi
           cp "$RUNNER_TEMP/db.orig" "$db"
       - name: Remove it again
         run: |
-          pacman -Rns --noconfirm super-md
+          pacman -Rns --noconfirm reze
           cp "$RUNNER_TEMP/pacman.conf.orig" /etc/pacman.conf
           pacman-key --delete "$REPO_KEY"
       - name: One-line installer (pacman repository), then --uninstall
         run: |
           export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
-          # An earlier AppImage install and a foreign super-md link must not shadow the package.
+          # An earlier AppImage install and a foreign super-md link (Super MD era) must not shadow the package.
           sh packaging/linux/check-user-migration.sh plant
           sh packaging/linux/install.sh --yes --no-agents
           sh packaging/linux/check-user-migration.sh verify
-          test "$(cat "$HOME/.local/share/super-md/installer/method")" = pacman
+          test "$(cat "$HOME/.local/share/reze/installer/method")" = pacman
           grep -A2 -x '\[super-md\]' /etc/pacman.conf
           grep -A2 -x '\[super-md\]' /etc/pacman.conf | grep -qx 'SigLevel = Required'
           pacman-key --list-keys "$REPO_KEY" >/dev/null
-          pacman -Q super-md
+          pacman -Q reze
           sh packaging/linux/check-desktop.sh system
           sh packaging/linux/install.sh --uninstall
-          ! pacman -Q super-md 2>/dev/null
+          ! pacman -Q reze 2>/dev/null
           cmp /etc/pacman.conf "$RUNNER_TEMP/pacman.conf.orig"
           ! pacman-key --list-keys "$REPO_KEY" >/dev/null 2>&1
           ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
@@ -302,47 +302,47 @@ jobs:
       - name: Sign a local dnf repository with a throwaway key
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg" && mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --passphrase '' --quick-gen-key "Super MD CI test key <ci@invalid>" ed25519 sign 1d
+          gpg --batch --passphrase '' --quick-gen-key "Reze CI test key <ci@invalid>" ed25519 sign 1d
           key=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
           echo "REPO_KEY=$key" >> "$GITHUB_ENV"
           site="$RUNNER_TEMP/site"
           python3 packaging/linux/package.py rpm-repo --rpms rpm --repo "$site/rpm/fedora/x86_64" --key-id "$key" \
-            --url "file://$site/rpm/fedora/x86_64" --key-url "file://$site/super-md.asc"
-          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$site/super-md.asc"
+            --url "file://$site/rpm/fedora/x86_64" --key-url "file://$site/reze.asc"
+          python3 packaging/linux/package.py repo-key --key-id "$key" --out "$site/reze.asc"
           ls -la "$site/rpm/fedora/x86_64" "$site/rpm/fedora/x86_64/repodata"
-          cat "$site/rpm/super-md.repo"
+          cat "$site/rpm/reze.repo"
       - name: Install from the signed dnf repository by hand (gpgcheck=1, repo_gpgcheck=1)
         run: |
-          cp "$RUNNER_TEMP/site/rpm/super-md.repo" /etc/yum.repos.d/super-md.repo
-          dnf -y install super-md
-          rpm -q super-md
+          cp "$RUNNER_TEMP/site/rpm/reze.repo" /etc/yum.repos.d/reze.repo
+          dnf -y install reze
+          rpm -q reze
           # dnf installed it with gpgcheck=1; the package carries our signature.
-          rpm -Kv "$(ls "$RUNNER_TEMP"/site/rpm/fedora/x86_64/super-md-*.x86_64.rpm | head -n1)" | tee /dev/stderr |
+          rpm -Kv "$(ls "$RUNNER_TEMP"/site/rpm/fedora/x86_64/reze-*.x86_64.rpm | head -n1)" | tee /dev/stderr |
             grep -Eqi 'signature.*: OK' 
       - run: sh packaging/linux/check-installed.sh
       - run: sh packaging/linux/check-desktop.sh system
       - name: Remove it again
         run: |
-          dnf -y remove super-md
-          rm /etc/yum.repos.d/super-md.repo
+          dnf -y remove reze
+          rm /etc/yum.repos.d/reze.repo
           rpmkeys --delete "$REPO_KEY" 2>/dev/null || rpm -e --allmatches "gpg-pubkey-$(printf '%s' "$REPO_KEY" | tail -c 8 | tr A-F a-f)"
       - name: One-line installer (dnf repository), then --uninstall
         run: |
           export SUPERMD_TEST_PAGES="file://$RUNNER_TEMP/site" SUPERMD_TEST_REPO_KEY="$REPO_KEY" SUPERMD_CHECK_DEFAULT=1
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
-          # An earlier AppImage install and a foreign super-md link must not shadow the package.
+          # An earlier AppImage install and a foreign super-md link (Super MD era) must not shadow the package.
           sh packaging/linux/check-user-migration.sh plant
           sh packaging/linux/install.sh --yes --no-agents
           sh packaging/linux/check-user-migration.sh verify
-          test "$(cat "$HOME/.local/share/super-md/installer/method")" = dnf
-          grep -qx 'gpgcheck=1' /etc/yum.repos.d/super-md.repo
-          grep -qx 'repo_gpgcheck=1' /etc/yum.repos.d/super-md.repo
-          rpm -q super-md
+          test "$(cat "$HOME/.local/share/reze/installer/method")" = dnf
+          grep -qx 'gpgcheck=1' /etc/yum.repos.d/reze.repo
+          grep -qx 'repo_gpgcheck=1' /etc/yum.repos.d/reze.repo
+          rpm -q reze
           sh packaging/linux/check-desktop.sh system
           sh packaging/linux/install.sh --uninstall
-          ! rpm -q super-md
-          test ! -e /etc/yum.repos.d/super-md.repo
-          ! { rpmkeys --list 2>/dev/null; rpm -q gpg-pubkey --qf '%{SUMMARY}\n' 2>/dev/null; } | grep -qi 'super md ci test key'
+          ! rpm -q reze
+          test ! -e /etc/yum.repos.d/reze.repo
+          ! { rpmkeys --list 2>/dev/null; rpm -q gpg-pubkey --qf '%{SUMMARY}\n' 2>/dev/null; } | grep -qi 'reze ci test key'
           ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
 
   test-appimage:
@@ -367,49 +367,49 @@ jobs:
           python3 packaging/linux/package.py sums --dir dist --key "$RUNNER_TEMP/test.pem" --public "$SUPERMD_TEST_RELEASE_KEY"
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME/.codex"
           sh packaging/linux/install.sh --from dist --appimage --agents
-          "$HOME/.local/bin/super-md" --version
+          "$HOME/.local/bin/reze" --version
           grep -q super-md "$HOME/.codex/config.toml"
           sh packaging/linux/check-desktop.sh user
-          grep -qx "Exec=$HOME/.local/bin/super-md %F" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          grep -qx "Exec=$HOME/.local/bin/reze %F" "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
           # The AppImage's first start refreshes the entry but keeps the installer's wrapper.
-          APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 "$HOME/.local/bin/super-md" || true
-          grep -q "$HOME/.local/lib/super-md/Super-MD.AppImage" "$HOME/.local/share/super-md/desktop-integration"
-          grep -qx "Exec=$HOME/.local/bin/super-md %F" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 "$HOME/.local/bin/reze" || true
+          grep -q "$HOME/.local/lib/reze/Reze.AppImage" "$HOME/.local/share/reze/desktop-integration"
+          grep -qx "Exec=$HOME/.local/bin/reze %F" "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
           sh packaging/linux/install.sh --uninstall --purge
-          test ! -e "$HOME/.local/bin/super-md"
-          test ! -e "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
-          test ! -e "$HOME/.local/share/mime/packages/dev.supermd.SuperMD.xml"
-          ! ls "$HOME"/.local/share/icons/hicolor/*/apps/dev.supermd.SuperMD.* 2>/dev/null
+          test ! -e "$HOME/.local/bin/reze"
+          test ! -e "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
+          test ! -e "$HOME/.local/share/mime/packages/dev.agichaos.Reze.xml"
+          ! ls "$HOME"/.local/share/icons/hicolor/*/apps/dev.agichaos.Reze.* 2>/dev/null
           ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
           ! grep -q super-md "$HOME/.codex/config.toml"
       - name: A downloaded AppImage integrates itself on first start, and after an update
         run: |
           export HOME="$RUNNER_TEMP/home-appimage" APPIMAGE_EXTRACT_AND_RUN=1
-          image="$HOME/Applications/Super MD.AppImage"
-          mkdir -p "$HOME/Applications" && cp dist/Super-MD-*-x86_64.AppImage "$image" && chmod 755 "$image"
+          image="$HOME/Applications/Reze.AppImage"
+          mkdir -p "$HOME/Applications" && cp dist/Reze-*-x86_64.AppImage "$image" && chmod 755 "$image"
           timeout 60 "$image" || true
           sh packaging/linux/check-desktop.sh user
-          grep -qx "Exec=\"$image\" %F" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          grep -qx "Exec=\"$image\" %F" "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
           # A self-update replaces the file in place: the next start refreshes the entry.
-          echo "$image 0.0.1" > "$HOME/.local/share/super-md/desktop-integration"
-          rm "$HOME/.local/share/icons/hicolor/256x256/apps/dev.supermd.SuperMD.png"
+          echo "$image 0.0.1" > "$HOME/.local/share/reze/desktop-integration"
+          rm "$HOME/.local/share/icons/hicolor/256x256/apps/dev.agichaos.Reze.png"
           timeout 60 "$image" || true
-          test -f "$HOME/.local/share/icons/hicolor/256x256/apps/dev.supermd.SuperMD.png"
-          grep -qx "$image $("$image" --version)" "$HOME/.local/share/super-md/desktop-integration"
+          test -f "$HOME/.local/share/icons/hicolor/256x256/apps/dev.agichaos.Reze.png"
+          grep -qx "$image $("$image" --version)" "$HOME/.local/share/reze/desktop-integration"
           "$image" desktop-integration --remove
-          test ! -e "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
+          test ! -e "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
           ! grep -q supermd "$HOME/.config/mimeapps.list" 2>/dev/null
       - name: An unpacked tarball integrates itself too
         run: |
           export HOME="$RUNNER_TEMP/home-tarball"
-          mkdir -p "$HOME/opt" && tar -xzf dist/super-md-*-x86_64.tar.gz -C "$HOME/opt"
-          app=$(ls -d "$HOME"/opt/super-md-*)
-          "$app/usr/bin/super-md" desktop-integration
+          mkdir -p "$HOME/opt" && tar -xzf dist/reze-*-x86_64.tar.gz -C "$HOME/opt"
+          app=$(ls -d "$HOME"/opt/reze-*)
+          "$app/usr/bin/reze" desktop-integration
           sh packaging/linux/check-desktop.sh user
-          grep -qx "TryExec=$app/usr/lib/super-md/super-md" "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
-          "$app/usr/bin/super-md" desktop-integration --remove
-          test ! -e "$HOME/.local/share/applications/dev.supermd.SuperMD.desktop"
-          timeout 60 "$app/usr/bin/super-md" || true
+          grep -qx "TryExec=$app/usr/lib/reze/reze" "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
+          "$app/usr/bin/reze" desktop-integration --remove
+          test ! -e "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
+          timeout 60 "$app/usr/bin/reze" || true
           sh packaging/linux/check-desktop.sh user
 
   publish:
@@ -474,7 +474,7 @@ jobs:
         run: |
           python3 packaging/linux/package.py apt-repo --debs dist --repo site/apt --key-id "$REPO_KEY" \
             --passphrase-file "$RUNNER_TEMP/passphrase"
-          python3 packaging/linux/package.py repo-key --key-id "$REPO_KEY" --out site/super-md.asc
+          python3 packaging/linux/package.py repo-key --key-id "$REPO_KEY" --out site/reze.asc
           # The containers below start their own gpg-agent on the same keyring.
           gpgconf --kill gpg-agent
       - name: Update the signed pacman repository (repo-add in Arch)
@@ -504,6 +504,6 @@ jobs:
           include-hidden-files: true
           path: |
             dist/aur
-            dist/super-md.spec
-            dist/dev.supermd.SuperMD.yml
+            dist/reze.spec
+            dist/dev.agichaos.Reze.yml
             rpm/*.src.rpm

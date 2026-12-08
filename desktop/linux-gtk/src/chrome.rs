@@ -30,7 +30,7 @@ pub(super) struct Header {
 
 pub(super) fn load_icons(display: &gdk::Display) {
     gio::resources_register_include!("supermd-icons.gresource")
-        .expect("could not register the bundled Super MD icons");
+        .expect("could not register the bundled Reze icons");
     let theme = gtk::IconTheme::for_display(display);
     theme.add_resource_path("/dev/supermd/icons");
 }

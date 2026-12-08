@@ -148,12 +148,14 @@ def client(key: str) -> Client:
 
 
 def default_launcher() -> str:
-    """The stable `super-md` command to put in MCP configs (not resolved, so
-    an AppImage swapped in place by an update keeps working)."""
-    found = shutil.which("super-md")
-    if found:
-        return str(Path(found).absolute())
-    raise IntegrationError("The super-md command is not on PATH; pass --launcher")
+    """The stable `reze` command (Super MD's `super-md` before the rename) to
+    put in MCP configs (not resolved, so an AppImage swapped in place by an
+    update keeps working)."""
+    for command in ("reze", "super-md"):
+        found = shutil.which(command)
+        if found:
+            return str(Path(found).absolute())
+    raise IntegrationError("The reze command is not on PATH; pass --launcher")
 
 
 def server_entry(launcher: str) -> dict[str, Any]:

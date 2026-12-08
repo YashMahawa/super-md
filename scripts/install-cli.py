@@ -7,7 +7,7 @@ if platform.system()!='Linux' or platform.machine() not in ('x86_64','amd64'):
     raise SystemExit('Use the Windows or macOS desktop installer; their CLI and MCP server are included. See README.md.')
 def fetch(url):
     return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Super-MD-CLI-installer'}),timeout=60)
-with fetch('https://api.github.com/repos/YashMahawa/super-md/releases/latest') as response:release=json.load(response)
+with fetch('https://api.github.com/repos/YashMahawa/reze/releases/latest') as response:release=json.load(response)
 asset=next(x for x in release['assets'] if x['name'].endswith('_amd64.AppImage'))
 checksums=next(x for x in release['assets'] if x['name']=='SHA256SUMS')
 with fetch(checksums['browser_download_url']) as response:

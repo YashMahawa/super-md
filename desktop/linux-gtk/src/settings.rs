@@ -96,14 +96,14 @@ fn about() -> gtk::Box {
     row.add_css_class("appearance-row");
     row.append(
         &gtk::Label::builder()
-            .label(trf!("Super MD {version} (native GTK)", version = env!("CARGO_PKG_VERSION")))
+            .label(trf!("Reze {version} (native GTK)", version = env!("CARGO_PKG_VERSION")))
             .xalign(0.0)
             .css_classes(["settings-strong"])
             .build(),
     );
     row.append(&note("© Yash Mahawar · MIT License"));
     row.append(&note(tr(
-        "Rendered natively with GTK 4 and the Super MD Typst engine: no web view. Preferences are kept in ~/.config/super-md.",
+        "Rendered natively with GTK 4 and the Reze Typst engine: no web view. Preferences are kept in ~/.config/reze.",
     )));
     info.append(&row);
     section.append(&info);
@@ -257,7 +257,7 @@ pub(super) fn language_page() -> gtk::Widget {
     let index = crate::i18n::LANGUAGES.iter().position(|language| language.code == saved).map_or(0, |index| index + 1);
     field.set_selected(index as u32);
     row.append(field.widget());
-    let restart = note(tr("Restart Super MD to apply."));
+    let restart = note(tr("Restart Reze to apply."));
     restart.add_css_class("settings-strong");
     restart.set_visible(crate::i18n::resolve(&saved).code != crate::i18n::current().code);
     row.append(&restart);

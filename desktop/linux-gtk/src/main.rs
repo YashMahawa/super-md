@@ -1,5 +1,6 @@
 #[macro_use]
 mod i18n;
+mod app_dirs;
 mod agent_bridge;
 mod agent_clients;
 mod agent_setup;
@@ -2889,7 +2890,7 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     let title = folder
         .basename()
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Super MD".into());
+        .unwrap_or_else(|| "Reze".into());
     let window = chrome::window(app, &title, 600, 640);
     let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let header = chrome::header(&title);
@@ -2970,13 +2971,15 @@ fn application_id() -> &'static str {
         .ok()
         .is_some_and(|exe| exe.with_file_name("install-kind").is_file());
     if packaged {
-        "dev.supermd.SuperMD"
+        "dev.agichaos.Reze"
     } else {
-        "dev.supermd.LinuxPreview"
+        "dev.agichaos.RezePreview"
     }
 }
 
 fn main() -> glib::ExitCode {
+    // Super MD's settings folders become Reze's before anything reads them.
+    app_dirs::migrate();
     memory::tune_allocator();
     memory::skip_software_vulkan();
     let app = gtk::Application::builder()

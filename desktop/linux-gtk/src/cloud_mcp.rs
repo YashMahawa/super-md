@@ -161,7 +161,7 @@ pub(crate) fn valid_hostname(host: &str) -> bool {
 
 fn private_dir() -> std::io::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    let dir = glib::user_data_dir().join("super-md/cloud-mcp");
+    let dir = crate::app_dirs::data().join("cloud-mcp");
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     Ok(dir)
@@ -231,7 +231,7 @@ fn cloudflared_candidates() -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> =
         std::env::split_paths(&search).filter(|dir| !dir.as_os_str().is_empty()).map(|dir| dir.join("cloudflared")).collect();
     found.push(glib::home_dir().join(".local/bin/cloudflared"));
-    found.push(glib::user_data_dir().join("super-md/bin/cloudflared"));
+    found.push(crate::app_dirs::data().join("bin/cloudflared"));
     found
 }
 
@@ -309,7 +309,7 @@ fn on_line(generation: u64, source: Source, line: &str) {
     if source == Source::Server && line.contains("setting up the MCP runtime") {
         set_status(Status::Starting(tr("Setting up the MCP runtime (first time only)…").to_owned(), None));
     }
-    if lower.contains("error") || lower.contains(" err ") || line.starts_with("Super MD MCP server:") || line.starts_with("super-md:") {
+    if lower.contains("error") || lower.contains(" err ") || line.starts_with("Super MD MCP server:") || line.starts_with("super-md:") || line.starts_with("reze:") {
         let clean = line.split_once(" ERR ").map_or(line, |(_, rest)| rest).trim();
         STATE.with(|state| state.borrow_mut().last_error = clean.chars().take(240).collect());
     }
@@ -350,7 +350,7 @@ fn on_exit(generation: u64, source: Source) {
     }
     let detail = STATE.with(|state| state.borrow().last_error.clone());
     let message = match source {
-        Source::Server => tr("The Super MD MCP server stopped."),
+        Source::Server => tr("The Reze MCP server stopped."),
         Source::Tunnel => tr("cloudflared stopped."),
     };
     stop_processes();
@@ -440,7 +440,7 @@ pub(crate) fn start() {
     });
     set_status(Status::Starting(tr("Checking cloudflared…").to_owned(), Some(0.05)));
     let Some(launcher) = crate::agent_clients::launcher() else {
-        return fail(tr("The super-md command was not found. Install Super MD with its command-line tools first.").to_owned());
+        return fail(tr("The reze command was not found. Install Reze with its command-line tools first.").to_owned());
     };
     let mode = mode();
     if mode == Mode::Named && (!valid_hostname(&hostname()) || !has_tunnel_token()) {

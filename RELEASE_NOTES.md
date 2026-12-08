@@ -1,4 +1,4 @@
-**Beta, not a stable release.** This is the third beta of Super MD 0.7: the native Linux app and the Android app. v0.6.34 stays the latest stable release, and nothing on the stable channel updates to this beta by itself. Betas can have rough edges: keep a backup of notes you care about, and please report problems in [Issues](https://github.com/YashMahawa/super-md/issues).
+**Beta, not a stable release.** This is the third beta of Super MD 0.7: the native Linux app and the Android app. v0.6.34 stays the latest stable release, and nothing on the stable channel updates to this beta by itself. Betas can have rough edges: keep a backup of notes you care about, and please report problems in [Issues](https://github.com/YashMahawa/reze/issues).
 
 ## What's new since beta 2
 
@@ -47,33 +47,33 @@ Install `Super-MD-0.7.0-beta.3-arm64-release.apk` below over 0.6.34 (it is signe
 **One line, any distribution** (uses your package manager where Super MD has a repository, otherwise the AppImage):
 
 ```sh
-curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh
+curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh
 ```
 
-On Debian, Ubuntu, Arch and Fedora this installs from the repositories, which carry this beta. Elsewhere it installs the latest *stable* AppImage; add `-s -- --version 0.7.0-beta.3` for this beta. Uninstall with `curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh -s -- --uninstall` (add `--purge` to remove the MCP runtime and tokens too).
+On Debian, Ubuntu, Arch and Fedora this installs from the repositories, which carry this beta. Elsewhere it installs the latest *stable* AppImage; add `-s -- --version 0.7.0-beta.3` for this beta. Uninstall with `curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh -s -- --uninstall` (add `--purge` to remove the MCP runtime and tokens too).
 
 **Debian 13, Ubuntu 25.04 and newer (apt):**
 
 ```sh
-sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/super-md/apt/super-md-archive-keyring.gpg
-sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/super-md/apt/super-md.sources
+sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/reze/apt/super-md-archive-keyring.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/reze/apt/super-md.sources
 sudo apt update && sudo apt install super-md
 ```
 
 **Arch Linux and derivatives (pacman):**
 
 ```sh
-curl -fsSLo super-md.asc https://yashmahawa.github.io/super-md/super-md.asc
+curl -fsSLo super-md.asc https://yashmahawa.github.io/reze/super-md.asc
 sudo pacman-key --add super-md.asc
 sudo pacman-key --lsign-key 7F2F4DE0749FCB6CF258F571E10363086D934BF4
-printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/super-md/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/reze/arch/$arch\n' | sudo tee -a /etc/pacman.conf
 sudo pacman -Syu super-md
 ```
 
 **Fedora 41, 42 and rawhide (dnf):**
 
 ```sh
-sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/super-md/rpm/super-md.repo
+sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/reze/rpm/super-md.repo
 sudo dnf install super-md
 ```
 
@@ -93,7 +93,7 @@ dnf asks once to import the key; check it matches the fingerprint above.
 
 ## Native GTK app (from beta 1)
 
-See the [beta 1 notes](https://github.com/YashMahawa/super-md/releases/tag/v0.7.0-beta.1) for the full feature list: Live, Source and Read modes with native LaTeX, Mermaid and SVG, Obsidian-style writing, tabs and quick switcher, 20 languages, export to `.smd`, Markdown and PDF, and AI agent integration.
+See the [beta 1 notes](https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.1) for the full feature list: Live, Source and Read modes with native LaTeX, Mermaid and SVG, Obsidian-style writing, tabs and quick switcher, 20 languages, export to `.smd`, Markdown and PDF, and AI agent integration.
 
 ## Known limits
 

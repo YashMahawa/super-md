@@ -1,5 +1,3 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Super MD">
-  <rect x="2" y="2" width="60" height="60" rx="18" fill="#16181d"/>
-  <path fill="none" stroke="#f4f4f1" stroke-width="7" stroke-linecap="round" d="M34.5 18.6A9.8 9.3 0 1 0 25.3 32.4A9.8 9.3 0 1 1 16 47"/>
-  <path fill="none" stroke="#f4f4f1" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M46.5 16V48.5M39.5 41.5L46.5 48.5L53.5 41.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="512" height="512" role="img" aria-label="Reze"><title>Reze</title><rect width="140" height="140" rx="32" fill="#FBF3E4"/>
+<g transform="translate(2,0)"><path d="M40 26 V114 M40 26 L92 46 L40 70 M40 70 L96 114" fill="none" stroke="#1A1A1A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="40" cy="26" r="10" fill="#1A1A1A"/><circle cx="40" cy="70" r="10" fill="#1A1A1A"/><circle cx="40" cy="114" r="10" fill="#1A1A1A"/><circle cx="96" cy="114" r="10" fill="#1A1A1A"/><circle cx="92" cy="46" r="13" fill="#D2402A"/></g>
 </svg>

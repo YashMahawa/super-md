@@ -5,15 +5,18 @@
 
 Produces DIR/usr/… exactly as it is installed under /usr:
 
-    usr/bin/super-md                       → ../lib/super-md/super-md
-    usr/lib/super-md/                      app, engine, launchers, font, VERSION,
+    usr/bin/reze                           → ../lib/reze/reze
+    usr/bin/reze-agent                     → ../lib/reze/reze-agent
+    usr/bin/super-md, super-md-agent       the same, under Reze's former name
+    usr/lib/reze/                          app, engine, launchers, font, VERSION,
                                            install-kind, agent/ (Python agent
                                            tools, skill, hash-pinned MCP lock)
-    usr/share/applications/dev.supermd.SuperMD.desktop
-    usr/share/metainfo/dev.supermd.SuperMD.metainfo.xml
-    usr/share/mime/packages/dev.supermd.SuperMD.xml
-    usr/share/icons/hicolor/*/apps/dev.supermd.SuperMD.{png,svg}
-    usr/share/licenses/super-md/…
+    usr/share/applications/dev.agichaos.Reze.desktop
+    usr/share/applications/dev.supermd.SuperMD.desktop   hidden alias (old ID)
+    usr/share/metainfo/dev.agichaos.Reze.metainfo.xml
+    usr/share/mime/packages/dev.agichaos.Reze.xml
+    usr/share/icons/hicolor/*/apps/dev.agichaos.Reze{.png,.svg,-symbolic.svg}
+    usr/share/licenses/reze/…
 
 `--kind` (deb, rpm, arch, flatpak, appimage, tarball) is written to
 install-kind; the in-app updater uses it to decide who installs updates.
@@ -32,7 +35,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = Path(__file__).resolve().parent / "files"
-APP_ID = "dev.supermd.SuperMD"
+APP_ID = "dev.agichaos.Reze"
+# Super MD's ID before the rename; its desktop entry stays as a hidden alias.
+OLD_APP_ID = "dev.supermd.SuperMD"
 KINDS = ("deb", "rpm", "arch", "flatpak", "appimage", "tarball")
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 AGENT_ENTRY_POINTS = ("agent_cli", "mcp_server", "agent_integrations", "install_skill", "agent_live_cli")
@@ -127,27 +132,33 @@ def agent_modules() -> list[Path]:
 
 
 def render_icons(destination: Path) -> None:
+    """The Reze app icon: the full logo, and from 48 px down the version with
+    thicker strokes that stays legible; plus the symbolic (monochrome) icon."""
     svg = ROOT / "public/brand-mark-fixed.svg"
+    small = ROOT / "public/brand-mark-small.svg"
     scalable = destination / "scalable/apps" / f"{APP_ID}.svg"
     scalable.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(svg, scalable)
+    symbolic = destination / "symbolic/apps" / f"{APP_ID}-symbolic.svg"
+    symbolic.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(FILES / f"{APP_ID}-symbolic.svg", symbolic)
     for size in ICON_SIZES:
         target = destination / f"{size}x{size}/apps/{APP_ID}.png"
         target.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["rsvg-convert", f"--width={size}", f"--height={size}", "--keep-aspect-ratio",
-                        "--output", str(target), str(svg)], check=True)
+                        "--output", str(target), str(small if size <= 48 else svg)], check=True)
 
 
-def stage(out: Path, kind: str, gtk: Path, engine: Path, exec_name: str = "super-md") -> Path:
+def stage(out: Path, kind: str, gtk: Path, engine: Path, exec_name: str = "reze") -> Path:
     ver = version()
     usr = out / "usr"
-    lib = usr / "lib/super-md"
+    lib = usr / "lib/reze"
     if out.exists():
         shutil.rmtree(out)
     lib.mkdir(parents=True)
     shutil.copy2(gtk, lib / "supermd-linux")
     shutil.copy2(engine, lib / "smd-engine")
-    for name in ("super-md", "super-md-agent"):
+    for name in ("reze", "reze-agent"):
         shutil.copy2(FILES / name, lib / name)
         (lib / name).chmod(0o755)
     shutil.copyfile(ROOT / "smd-core/fonts/Manrope.ttf", lib / "Manrope.ttf")
@@ -165,12 +176,18 @@ def stage(out: Path, kind: str, gtk: Path, engine: Path, exec_name: str = "super
 
     bin_dir = usr / "bin"
     bin_dir.mkdir()
-    (bin_dir / "super-md").symlink_to("../lib/super-md/super-md")
+    for name in ("reze", "reze-agent"):
+        (bin_dir / name).symlink_to(f"../lib/reze/{name}")
+    # Super MD's command names keep working for one release after the rename.
+    (bin_dir / "super-md").symlink_to("../lib/reze/reze")
+    (bin_dir / "super-md-agent").symlink_to("../lib/reze/reze-agent")
 
     share = usr / "share"
     desktop = (FILES / f"{APP_ID}.desktop").read_text().replace("@EXEC@", exec_name).replace("@TRYEXEC@", exec_name)
     (share / "applications").mkdir(parents=True)
     (share / f"applications/{APP_ID}.desktop").write_text(desktop)
+    alias = (FILES / f"{OLD_APP_ID}.desktop").read_text().replace("@EXEC@", exec_name).replace("@TRYEXEC@", exec_name)
+    (share / f"applications/{OLD_APP_ID}.desktop").write_text(alias)
     (share / "mime/packages").mkdir(parents=True)
     shutil.copyfile(FILES / f"{APP_ID}.xml", share / f"mime/packages/{APP_ID}.xml")
     (share / "metainfo").mkdir(parents=True)
@@ -180,7 +197,7 @@ def stage(out: Path, kind: str, gtk: Path, engine: Path, exec_name: str = "super
     (share / f"metainfo/{APP_ID}.metainfo.xml").write_text(metainfo.replace("@DATE@", date.strftime("%Y-%m-%d")))
     render_icons(share / "icons/hicolor")
 
-    licenses = share / "licenses/super-md"
+    licenses = share / "licenses/reze"
     licenses.mkdir(parents=True)
     for source in (ROOT / "LICENSE", ROOT / "smd-core/fonts/OFL.txt",
                    ROOT / "desktop/licenses/Material-Symbols-Apache-2.0.txt",
@@ -197,7 +214,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--kind", choices=KINDS, required=True)
     parser.add_argument("--gtk", type=Path, default=target / "supermd-linux")
     parser.add_argument("--engine", type=Path, default=target / "smd-engine")
-    parser.add_argument("--exec", dest="exec_name", default="super-md",
+    parser.add_argument("--exec", dest="exec_name", default="reze",
                         help="Exec= command in the desktop entry (an absolute path for per-user installs)")
     parser.add_argument("--print-version", action="store_true")
     args = parser.parse_args(argv)

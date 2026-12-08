@@ -243,7 +243,7 @@ thread_local! {
 }
 
 fn expanded_path() -> PathBuf {
-    glib::user_config_dir().join("super-md/native-gtk-folders.json")
+    crate::app_dirs::config().join("native-gtk-folders.json")
 }
 
 fn with_expanded<T>(run: impl FnOnce(&mut Vec<String>) -> T) -> T {

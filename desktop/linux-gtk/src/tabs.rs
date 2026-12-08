@@ -267,7 +267,7 @@ impl Window {
     }
 
     fn new(app: &gtk::Application) -> Rc<Self> {
-        Self::install(chrome::window(app, "Super MD GTK", 1100, 820))
+        Self::install(chrome::window(app, "Reze", 1100, 820))
     }
 
     fn install(window: gtk::ApplicationWindow) -> Rc<Self> {

@@ -1,16 +1,16 @@
 #!/bin/sh
-# Super MD agent tools. Ordinary note commands use the system Python 3.10+.
+# Reze agent tools. Ordinary note commands use the system Python 3.10+.
 # The MCP server needs the official MCP SDK: on first use it is installed,
-# hash-pinned, into a private runtime under ~/.local/share/super-md.
+# hash-pinned, into a private runtime under ~/.local/share/reze.
 # Messages go to stderr only: stdout carries the MCP stdio protocol.
 set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
 agent="$here/agent"
 lock="$agent/requirements.lock"
-data="${XDG_DATA_HOME:-$HOME/.local/share}/super-md"
+data="${XDG_DATA_HOME:-$HOME/.local/share}/reze"
 runtime="$data/agent-runtime"
 
-say() { printf 'super-md: %s\n' "$*" >&2; }
+say() { printf 'reze: %s\n' "$*" >&2; }
 
 find_python() {
     for candidate in ${SUPERMD_PYTHON-} python3 python3.14 python3.13 python3.12 python3.11 python3.10; do

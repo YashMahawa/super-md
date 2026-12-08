@@ -34,22 +34,26 @@ class Templates(unittest.TestCase):
         package.build_pkgbuild(self.args())
         package.build_flatpak(self.args())
         version = stage.version()
-        spec = (self.folder / "super-md.spec").read_text()
+        spec = (self.folder / "reze.spec").read_text()
         self.assertIn(f"Version:        {stage.rpm_version(version)}", spec)
         self.assertIn(f"%global upstream_version {version}", spec)
-        self.assertIn(f"/v{version}/super-md-{version}-x86_64.tar.gz", spec)
+        self.assertIn(f"/v{version}/reze-{version}-x86_64.tar.gz", spec)
         pkgbuild = (self.folder / "aur/PKGBUILD").read_text()
         self.assertIn(f"pkgver={stage.arch_version(version)}", pkgbuild)
         self.assertNotIn("-", stage.arch_version(version), "pkgver may not contain a hyphen")
         self.assertIn(f"_upver={version}", pkgbuild)
         self.assertIn("ab" * 32, (self.folder / "aur/.SRCINFO").read_text())
-        self.assertIn("pkgname=super-md-bin", pkgbuild)
+        self.assertIn("pkgname=reze-bin", pkgbuild)
+        self.assertIn("provides=('reze' 'super-md')", pkgbuild)
+        self.assertIn("replaces=('super-md-bin')", pkgbuild)
         self.assertIn("echo arch >", pkgbuild)
         repo = (self.folder / "arch/PKGBUILD").read_text()
-        self.assertIn("pkgname=super-md\n", repo)
-        self.assertIn("conflicts=('super-md-bin')", repo)
+        self.assertIn("pkgname=reze\n", repo)
+        self.assertIn("conflicts=('reze-bin' 'super-md' 'super-md-bin')", repo)
+        self.assertIn("replaces=('super-md')", repo)
+        self.assertIn("Obsoletes:      super-md <", spec)
         self.assertIn("echo pacman >", repo)
-        self.assertIn("sha256: " + "ab" * 32, (self.folder / "dev.supermd.SuperMD.yml").read_text())
+        self.assertIn("sha256: " + "ab" * 32, (self.folder / "dev.agichaos.Reze.yml").read_text())
 
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_pkgbuild_is_valid_shell_and_matches_srcinfo(self):
@@ -64,28 +68,43 @@ class Templates(unittest.TestCase):
 
 class DesktopIntegration(unittest.TestCase):
     def test_mime_types_and_desktop_entry_agree(self):
-        root = ET.parse(HERE / "files/dev.supermd.SuperMD.xml").getroot()
+        root = ET.parse(HERE / "files/dev.agichaos.Reze.xml").getroot()
         ns = {"m": "http://www.freedesktop.org/standards/shared-mime-info"}
         types = {node.get("type"): [g.get("pattern") for g in node.findall("m:glob", ns)]
                  for node in root.findall("m:mime-type", ns)}
         self.assertEqual(types["application/vnd.supermd.smd"], ["*.smd"])
         self.assertEqual(types["application/vnd.supermd.fmd"], ["*.fmd"])
-        entry = (HERE / "files/dev.supermd.SuperMD.desktop").read_text()
+        entry = (HERE / "files/dev.agichaos.Reze.desktop").read_text()
         mime_line = next(line for line in entry.splitlines() if line.startswith("MimeType="))
         for mime in [*types, "text/markdown"]:
             self.assertIn(mime + ";", mime_line)
-        self.assertIn("StartupWMClass=dev.supermd.SuperMD", entry)
+        self.assertIn("StartupWMClass=dev.agichaos.Reze", entry)
 
     @unittest.skipUnless(shutil.which("desktop-file-validate"), "needs desktop-file-utils")
     def test_desktop_entry_validates(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "dev.supermd.SuperMD.desktop"
-            path.write_text((HERE / "files/dev.supermd.SuperMD.desktop").read_text()
-                            .replace("@EXEC@", "super-md").replace("@TRYEXEC@", "super-md"))
-            result = subprocess.run(["desktop-file-validate", str(path)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertNotIn("error", result.stdout.lower())
-            self.assertNotIn("more than one main category", result.stdout)
+            for name in ("dev.agichaos.Reze.desktop", "dev.supermd.SuperMD.desktop"):
+                path = Path(folder) / name
+                path.write_text((HERE / "files" / name).read_text().replace("@EXEC@", "reze").replace("@TRYEXEC@", "reze"))
+                result = subprocess.run(["desktop-file-validate", str(path)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("error", result.stdout.lower())
+                self.assertNotIn("more than one main category", result.stdout)
+
+    def test_old_id_is_a_hidden_alias_without_file_types(self):
+        alias = (HERE / "files/dev.supermd.SuperMD.desktop").read_text()
+        self.assertIn("NoDisplay=true", alias)
+        self.assertIn("Icon=dev.agichaos.Reze", alias)
+        self.assertNotIn("MimeType=", alias)
+        metainfo = (HERE / "files/dev.agichaos.Reze.metainfo.xml").read_text()
+        self.assertIn("<id>dev.agichaos.Reze</id>", metainfo)
+        self.assertIn("<replaces>\n    <id>dev.supermd.SuperMD</id>", metainfo)
+
+    @unittest.skipUnless(shutil.which("appstreamcli"), "needs appstreamcli")
+    def test_metainfo_validates(self):
+        result = subprocess.run(["appstreamcli", "validate", "--no-net", "--pedantic",
+                                 str(HERE / "files/dev.agichaos.Reze.metainfo.xml")], capture_output=True, text=True)
+        self.assertNotIn("E:", result.stdout, result.stdout)
 
 
 class Installer(unittest.TestCase):
@@ -105,7 +124,7 @@ class Signatures(unittest.TestCase):
             folder = Path(folder)
             release = folder / "release"
             release.mkdir()
-            (release / "Super-MD-1.0.0-x86_64.AppImage").write_bytes(b"\x7fELF test")
+            (release / "Reze-1.0.0-x86_64.AppImage").write_bytes(b"\x7fELF test")
             key = folder / "key.pem"
             subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(key)], check=True)
             public = subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"],
@@ -113,30 +132,30 @@ class Signatures(unittest.TestCase):
             import base64
             args = argparse.Namespace(dir=release, key=str(key), public=base64.b64encode(public).decode())
             sums = package.build_sums(args)
-            self.assertRegex(sums.read_text(), r"^[0-9a-f]{64}  Super-MD-1\.0\.0-x86_64\.AppImage\n$")
-            sums.write_text(sums.read_text().replace("Super", "Duper"))
+            self.assertRegex(sums.read_text(), r"^[0-9a-f]{64}  Reze-1\.0\.0-x86_64\.AppImage\n$")
+            sums.write_text(sums.read_text().replace("Reze", "Rezo"))
             with self.assertRaises(subprocess.CalledProcessError):
                 package.verify_signature(sums, release / "SHA256SUMS-linux.sig", args.public, der=True)
 
 
 class RepositoryVersions(unittest.TestCase):
     def test_pacman_packages_sort_like_vercmp(self):
-        names = ["super-md-0.7.0-1-x86_64.pkg.tar.zst", "super-md-0.7.0beta.10-1-x86_64.pkg.tar.zst",
-                 "super-md-0.6.34-1-x86_64.pkg.tar.zst", "super-md-0.7.0beta.2-1-x86_64.pkg.tar.zst",
-                 "super-md-0.7.0-2-x86_64.pkg.tar.zst", "super-md-0.7.0rc.1-1-x86_64.pkg.tar.zst"]
+        names = ["reze-0.7.0-1-x86_64.pkg.tar.zst", "reze-0.7.0beta.10-1-x86_64.pkg.tar.zst",
+                 "reze-0.6.34-1-x86_64.pkg.tar.zst", "reze-0.7.0beta.2-1-x86_64.pkg.tar.zst",
+                 "reze-0.7.0-2-x86_64.pkg.tar.zst", "reze-0.7.0rc.1-1-x86_64.pkg.tar.zst"]
         self.assertEqual(sorted(names, key=package.pacman_key), [
-            "super-md-0.6.34-1-x86_64.pkg.tar.zst", "super-md-0.7.0beta.2-1-x86_64.pkg.tar.zst",
-            "super-md-0.7.0beta.10-1-x86_64.pkg.tar.zst", "super-md-0.7.0rc.1-1-x86_64.pkg.tar.zst",
-            "super-md-0.7.0-1-x86_64.pkg.tar.zst", "super-md-0.7.0-2-x86_64.pkg.tar.zst"])
-        self.assertIsNone(package.PACMAN_PACKAGE.match("super-md-bin-0.7.0-1-x86_64.pkg.tar.zst"))
+            "reze-0.6.34-1-x86_64.pkg.tar.zst", "reze-0.7.0beta.2-1-x86_64.pkg.tar.zst",
+            "reze-0.7.0beta.10-1-x86_64.pkg.tar.zst", "reze-0.7.0rc.1-1-x86_64.pkg.tar.zst",
+            "reze-0.7.0-1-x86_64.pkg.tar.zst", "reze-0.7.0-2-x86_64.pkg.tar.zst"])
+        self.assertIsNone(package.PACMAN_PACKAGE.match("reze-bin-0.7.0-1-x86_64.pkg.tar.zst"))
 
     def test_rpm_packages_sort_like_rpm(self):
-        names = ["super-md-0.7.0-1.fc42.x86_64.rpm", "super-md-0.7.0~beta.10-1.fc42.x86_64.rpm",
-                 "super-md-0.7.0~beta.2-1.fc42.x86_64.rpm", "super-md-0.6.34-1.fc42.x86_64.rpm"]
+        names = ["reze-0.7.0-1.fc42.x86_64.rpm", "reze-0.7.0~beta.10-1.fc42.x86_64.rpm",
+                 "reze-0.7.0~beta.2-1.fc42.x86_64.rpm", "reze-0.6.34-1.fc42.x86_64.rpm"]
         self.assertEqual(sorted(names, key=package.rpm_key), [
-            "super-md-0.6.34-1.fc42.x86_64.rpm", "super-md-0.7.0~beta.2-1.fc42.x86_64.rpm",
-            "super-md-0.7.0~beta.10-1.fc42.x86_64.rpm", "super-md-0.7.0-1.fc42.x86_64.rpm"])
-        self.assertIsNone(package.RPM_PACKAGE.match("super-md-0.7.0-1.fc42.src.rpm"))
+            "reze-0.6.34-1.fc42.x86_64.rpm", "reze-0.7.0~beta.2-1.fc42.x86_64.rpm",
+            "reze-0.7.0~beta.10-1.fc42.x86_64.rpm", "reze-0.7.0-1.fc42.x86_64.rpm"])
+        self.assertIsNone(package.RPM_PACKAGE.match("reze-0.7.0-1.fc42.src.rpm"))
 
 
 def throwaway_gpg_key(test: unittest.TestCase) -> str:
@@ -160,7 +179,7 @@ class PacmanRepository(unittest.TestCase):
         work = folder / f"build-{version}"
         work.mkdir()
         (work / "PKGBUILD").write_text(
-            f"pkgname=super-md\npkgver={version}\npkgrel=1\npkgdesc=test\narch=(x86_64)\nlicense=(MIT)\n"
+            f"pkgname=reze\npkgver={version}\npkgrel=1\npkgdesc=test\narch=(x86_64)\nlicense=(MIT)\n"
             "options=(!debug)\npackage() { install -Dm644 /dev/null \"$pkgdir/usr/share/super-md-test\"; }\n")
         env = dict(os.environ, PKGDEST=str(folder / "pkgs"), PACKAGER="Test <test@invalid>")
         subprocess.run(["makepkg", "--nodeps", "--noconfirm", "--clean"], cwd=work, check=True, env=env,
@@ -176,45 +195,47 @@ class PacmanRepository(unittest.TestCase):
         for version in ("0.7.0beta.1", "0.7.0beta.2", "0.7.0rc.1", "0.7.0"):
             pkgs = self.build(folder, version)
             package.build_pacman_repo(argparse.Namespace(pkgs=pkgs, repo=repo, key_id=key, passphrase_file=None,
-                                                         keep=3, name="super-md"))
+                                                         keep=3, name="reze"))
         names = sorted(p.name for p in repo.iterdir())
-        self.assertNotIn("super-md-0.7.0beta.1-1-x86_64.pkg.tar.zst", names)
+        self.assertNotIn("reze-0.7.0beta.1-1-x86_64.pkg.tar.zst", names)
         for version in ("0.7.0beta.2", "0.7.0rc.1", "0.7.0"):
-            self.assertIn(f"super-md-{version}-1-x86_64.pkg.tar.zst", names)
-            self.assertIn(f"super-md-{version}-1-x86_64.pkg.tar.zst.sig", names)
-        for name in ("super-md.db", "super-md.db.sig", "super-md.files", "super-md.files.sig"):
+            self.assertIn(f"reze-{version}-1-x86_64.pkg.tar.zst", names)
+            self.assertIn(f"reze-{version}-1-x86_64.pkg.tar.zst.sig", names)
+        for name in ("reze.db", "reze.db.sig", "reze.files", "reze.files.sig"):
             self.assertFalse((repo / name).is_symlink(), name)
             self.assertTrue((repo / name).is_file(), name)
-        subprocess.run(["gpg", "--verify", str(repo / "super-md.db.sig"), str(repo / "super-md.db")],
+        subprocess.run(["gpg", "--verify", str(repo / "reze.db.sig"), str(repo / "reze.db")],
                        check=True, capture_output=True)
-        listing = subprocess.run(["bsdtar", "-tf", str(repo / "super-md.db")], check=True, capture_output=True,
+        listing = subprocess.run(["bsdtar", "-tf", str(repo / "reze.db")], check=True, capture_output=True,
                                  text=True).stdout
-        self.assertIn("super-md-0.7.0-1/desc", listing)
+        self.assertIn("reze-0.7.0-1/desc", listing)
         self.assertNotIn("rc.1", listing)
 
 
 class Launcher(unittest.TestCase):
-    """files/super-md desktop-integration, as the AppImage and tarball run it."""
+    """files/reze desktop-integration, as the AppImage and tarball run it."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
-        lib = self.root / "app/usr/lib/super-md"
+        lib = self.root / "app/usr/lib/reze"
         share = self.root / "app/usr/share"
         lib.mkdir(parents=True)
-        shutil.copy2(HERE / "files/super-md", lib / "super-md")
+        shutil.copy2(HERE / "files/reze", lib / "reze")
         (lib / "VERSION").write_text("9.9.9\n")
         (lib / "install-kind").write_text("tarball\n")
         (lib / "supermd-linux").write_text("#!/bin/sh\nexit 0\n")
         (lib / "supermd-linux").chmod(0o755)
         (share / "applications").mkdir(parents=True)
+        (share / "applications/dev.agichaos.Reze.desktop").write_text(
+            (HERE / "files/dev.agichaos.Reze.desktop").read_text().replace("@EXEC@", "reze").replace("@TRYEXEC@", "reze"))
         (share / "applications/dev.supermd.SuperMD.desktop").write_text(
-            (HERE / "files/dev.supermd.SuperMD.desktop").read_text().replace("@EXEC@", "super-md").replace("@TRYEXEC@", "super-md"))
+            (HERE / "files/dev.supermd.SuperMD.desktop").read_text().replace("@EXEC@", "reze").replace("@TRYEXEC@", "reze"))
         (share / "mime/packages").mkdir(parents=True)
-        shutil.copy2(HERE / "files/dev.supermd.SuperMD.xml", share / "mime/packages")
+        shutil.copy2(HERE / "files/dev.agichaos.Reze.xml", share / "mime/packages")
         for size in ("scalable", "48x48"):
             (share / f"icons/hicolor/{size}/apps").mkdir(parents=True)
-            (share / f"icons/hicolor/{size}/apps/dev.supermd.SuperMD.{'svg' if size == 'scalable' else 'png'}").write_text("x")
+            (share / f"icons/hicolor/{size}/apps/dev.agichaos.Reze.{'svg' if size == 'scalable' else 'png'}").write_text("x")
         # A stand-in xdg-mime that keeps to this folder.
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
@@ -224,19 +245,20 @@ class Launcher(unittest.TestCase):
             'default) mkdir -p "$XDG_CONFIG_HOME"; echo "$3=$2;" >> "$list" ;; esac\n')
         (bin_dir / "xdg-mime").chmod(0o755)
         self.data, self.config = self.root / "data", self.root / "config"
+        self.cache = self.root / "cache"
         self.env = {"HOME": str(self.root / "home"), "XDG_DATA_HOME": str(self.data), "XDG_CONFIG_HOME": str(self.config),
-                    "PATH": f"{bin_dir}:/usr/bin:/bin"}
-        self.launcher = self.root / "app/usr/lib/super-md/super-md"
+                    "XDG_CACHE_HOME": str(self.cache), "PATH": f"{bin_dir}:/usr/bin:/bin"}
+        self.launcher = self.root / "app/usr/lib/reze/reze"
 
     def run_launcher(self, *args, **env):
         return subprocess.run([str(self.launcher), *args], env={**self.env, **env}, check=True,
                               capture_output=True, text=True)
 
     def entry(self) -> str:
-        return (self.data / "applications/dev.supermd.SuperMD.desktop").read_text()
+        return (self.data / "applications/dev.agichaos.Reze.desktop").read_text()
 
     def test_launcher_is_posix_shell(self):
-        subprocess.run(["sh", "-n", str(HERE / "files/super-md")], check=True)
+        subprocess.run(["sh", "-n", str(HERE / "files/reze")], check=True)
 
     def test_first_start_integrates_and_remove_cleans_up(self):
         self.run_launcher()  # a GUI start of a tarball copy
@@ -244,18 +266,18 @@ class Launcher(unittest.TestCase):
         self.assertIn(f"Exec={self.launcher} %F\n", entry)
         self.assertIn(f"TryExec={self.launcher}\n", entry)
         self.assertIn(f"X-SuperMD-Source={self.launcher}\n", entry)
-        self.assertTrue((self.data / "mime/packages/dev.supermd.SuperMD.xml").is_file())
-        self.assertTrue((self.data / "icons/hicolor/48x48/apps/dev.supermd.SuperMD.png").is_file())
-        self.assertIn("application/vnd.supermd.smd=dev.supermd.SuperMD.desktop;", (self.config / "mimeapps.list").read_text())
-        self.assertEqual((self.data / "super-md/desktop-integration").read_text(), f"{self.launcher} 9.9.9\n")
+        self.assertTrue((self.data / "mime/packages/dev.agichaos.Reze.xml").is_file())
+        self.assertTrue((self.data / "icons/hicolor/48x48/apps/dev.agichaos.Reze.png").is_file())
+        self.assertIn("application/vnd.supermd.smd=dev.agichaos.Reze.desktop;", (self.config / "mimeapps.list").read_text())
+        self.assertEqual((self.data / "reze/desktop-integration").read_text(), f"{self.launcher} 9.9.9\n")
         if shutil.which("desktop-file-validate"):
-            result = subprocess.run(["desktop-file-validate", str(self.data / "applications/dev.supermd.SuperMD.desktop")],
+            result = subprocess.run(["desktop-file-validate", str(self.data / "applications/dev.agichaos.Reze.desktop")],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.run_launcher("desktop-integration", "--remove")
-        self.assertFalse((self.data / "applications/dev.supermd.SuperMD.desktop").exists())
-        self.assertFalse((self.data / "mime/packages/dev.supermd.SuperMD.xml").exists())
-        self.assertFalse(list(self.data.glob("icons/hicolor/*/apps/dev.supermd.SuperMD.*")))
+        self.assertFalse((self.data / "applications/dev.agichaos.Reze.desktop").exists())
+        self.assertFalse((self.data / "mime/packages/dev.agichaos.Reze.xml").exists())
+        self.assertFalse(list(self.data.glob("icons/hicolor/*/apps/dev.agichaos.Reze.*")))
         self.assertNotIn("supermd", (self.config / "mimeapps.list").read_text())
 
     def test_an_existing_default_is_left_alone(self):
@@ -263,7 +285,7 @@ class Launcher(unittest.TestCase):
         (self.config / "mimeapps.list").write_text("application/vnd.supermd.smd=other.desktop;\n")
         self.run_launcher("desktop-integration")
         self.assertEqual((self.config / "mimeapps.list").read_text(), "application/vnd.supermd.smd=other.desktop;\n"
-                         "application/vnd.supermd.fmd=dev.supermd.SuperMD.desktop;\n")
+                         "application/vnd.supermd.fmd=dev.agichaos.Reze.desktop;\n")
 
     def test_appimage_keeps_the_installer_wrapper_and_quotes_paths(self):
         image = self.root / "My Apps/Super MD.AppImage"
@@ -273,16 +295,16 @@ class Launcher(unittest.TestCase):
         self.assertIn(f'Exec="{image}" %F\n', self.entry())
         # The installer's entry for the same AppImage keeps its wrapper as Exec.
         wrapper = "/home/u/.local/bin/super-md"
-        path = self.data / "applications/dev.supermd.SuperMD.desktop"
+        path = self.data / "applications/dev.agichaos.Reze.desktop"
         path.write_text(self.entry().replace(f'Exec="{image}" %F', f"Exec={wrapper} %F").replace(f"TryExec={image}", f"TryExec={wrapper}"))
-        (self.data / "super-md/desktop-integration").write_text(f"{image} 0.0.1\n")  # after a self-update
+        (self.data / "reze/desktop-integration").write_text(f"{image} 0.0.1\n")  # after a self-update
         self.run_launcher("desktop-integration", "--if-needed", APPIMAGE=str(image))
         self.assertIn(f"Exec={wrapper} %F\n", self.entry())
-        self.assertEqual((self.data / "super-md/desktop-integration").read_text(), f"{image} 9.9.9\n")
+        self.assertEqual((self.data / "reze/desktop-integration").read_text(), f"{image} 9.9.9\n")
 
     def test_remove_user_install_moves_the_home_copy_aside(self):
         home = Path(self.env["HOME"])
-        image = home / ".local/lib/super-md/Super-MD.AppImage"
+        image = home / ".local/lib/reze/Reze.AppImage"
         image.parent.mkdir(parents=True)
         image.write_text("")
         self.run_launcher("desktop-integration", APPIMAGE=str(image))
@@ -290,10 +312,66 @@ class Launcher(unittest.TestCase):
         out = self.run_launcher("remove-user-install").stdout
         self.assertIn("Moved the user install", out)
         self.assertFalse(image.exists())
-        self.assertFalse((self.data / "applications/dev.supermd.SuperMD.desktop").exists())
-        [backup] = sorted((self.data / "super-md").glob("old-user-install-*"))
-        self.assertTrue((backup / ".local/lib/super-md/Super-MD.AppImage").exists())
+        self.assertFalse((self.data / "applications/dev.agichaos.Reze.desktop").exists())
+        [backup] = sorted((self.data / "reze").glob("old-user-install-*"))
+        self.assertTrue((backup / ".local/lib/reze/Reze.AppImage").exists())
         self.assertIn("no user install", self.run_launcher("remove-user-install").stdout)
+
+    def test_super_md_folders_move_to_reze_and_stay_reachable(self):
+        for base in (self.config, self.data, self.cache):
+            (base / "super-md/sub").mkdir(parents=True)
+            (base / "super-md/sub/note.json").write_text(base.name)
+        self.run_launcher("--version")
+        for base in (self.config, self.data, self.cache):
+            self.assertEqual((base / "reze/sub/note.json").read_text(), base.name)
+            self.assertTrue((base / "super-md").is_symlink())
+            self.assertEqual(os.readlink(base / "super-md"), "reze")
+            # Older tools that still use the old path read and write the same files.
+            self.assertEqual((base / "super-md/sub/note.json").read_text(), base.name)
+        self.run_launcher("--version")  # a second start changes nothing
+        self.assertEqual(os.readlink(self.config / "super-md"), "reze")
+
+    def test_both_folders_merge_without_losing_anything(self):
+        (self.config / "super-md").mkdir(parents=True)
+        (self.config / "reze").mkdir(parents=True)
+        (self.config / "super-md/native-gtk.ini").write_text("old settings")
+        (self.config / "super-md/recent.json").write_text("old recent")
+        (self.config / "reze/recent.json").write_text("new recent")
+        self.run_launcher("--version")
+        self.assertEqual((self.config / "reze/native-gtk.ini").read_text(), "old settings")
+        self.assertEqual((self.config / "reze/recent.json").read_text(), "new recent")
+        [leftovers] = (self.config / "reze").glob("super-md-leftovers-*")
+        self.assertEqual((leftovers / "recent.json").read_text(), "old recent")
+        self.assertEqual(os.readlink(self.config / "super-md"), "reze")
+
+    def test_a_fresh_start_links_the_old_name(self):
+        self.config.mkdir()
+        self.run_launcher("--version")
+        self.assertTrue((self.config / "reze").is_dir())
+        self.assertEqual(os.readlink(self.config / "super-md"), "reze")
+
+    def test_old_desktop_files_are_migrated(self):
+        # A Super MD tarball or AppImage integrated itself under the old ID.
+        (self.data / "applications").mkdir(parents=True)
+        (self.data / "mime/packages").mkdir(parents=True)
+        (self.data / "icons/hicolor/48x48/apps").mkdir(parents=True)
+        (self.data / "applications/dev.supermd.SuperMD.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Super MD\nExec=x\nMimeType=application/vnd.supermd.smd;\n"
+            f"X-SuperMD-Source={self.launcher}\n")
+        (self.data / "mime/packages/dev.supermd.SuperMD.xml").write_text("<mime-info/>")
+        (self.data / "icons/hicolor/48x48/apps/dev.supermd.SuperMD.png").write_text("x")
+        self.config.mkdir()
+        (self.config / "mimeapps.list").write_text("[Default Applications]\napplication/vnd.supermd.smd=dev.supermd.SuperMD.desktop;\n")
+        self.run_launcher()
+        alias = (self.data / "applications/dev.supermd.SuperMD.desktop").read_text()
+        self.assertIn("NoDisplay=true", alias)
+        self.assertNotIn("MimeType=", alias)
+        self.assertIn(f"Exec={self.launcher} %F", alias)
+        self.assertFalse((self.data / "mime/packages/dev.supermd.SuperMD.xml").exists())
+        self.assertFalse((self.data / "icons/hicolor/48x48/apps/dev.supermd.SuperMD.png").exists())
+        self.assertIn("application/vnd.supermd.smd=dev.agichaos.Reze.desktop;", (self.config / "mimeapps.list").read_text())
+        self.run_launcher("desktop-integration", "--remove")
+        self.assertFalse((self.data / "applications/dev.supermd.SuperMD.desktop").exists())
 
     def test_opt_out_and_agent_commands_do_not_integrate(self):
         self.run_launcher(SUPERMD_NO_DESKTOP_INTEGRATION="1")
@@ -320,15 +398,17 @@ class InstallerHome(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         share = self.root / "share"
         (share / "applications").mkdir(parents=True)
+        (share / "applications/dev.agichaos.Reze.desktop").write_text(
+            (HERE / "files/dev.agichaos.Reze.desktop").read_text().replace("@EXEC@", "reze").replace("@TRYEXEC@", "reze"))
         (share / "applications/dev.supermd.SuperMD.desktop").write_text(
-            (HERE / "files/dev.supermd.SuperMD.desktop").read_text().replace("@EXEC@", "super-md").replace("@TRYEXEC@", "super-md"))
+            (HERE / "files/dev.supermd.SuperMD.desktop").read_text().replace("@EXEC@", "reze").replace("@TRYEXEC@", "reze"))
         (share / "mime/packages").mkdir(parents=True)
-        shutil.copy2(HERE / "files/dev.supermd.SuperMD.xml", share / "mime/packages")
+        shutil.copy2(HERE / "files/dev.agichaos.Reze.xml", share / "mime/packages")
         (share / "icons/hicolor/48x48/apps").mkdir(parents=True)
-        (share / "icons/hicolor/48x48/apps/dev.supermd.SuperMD.png").write_text("x")
+        (share / "icons/hicolor/48x48/apps/dev.agichaos.Reze.png").write_text("x")
         release = self.root / "release"
         release.mkdir()
-        image = release / "Super-MD-9.9.9-x86_64.AppImage"
+        image = release / "Reze-9.9.9-x86_64.AppImage"
         image.write_text(FAKE_APPIMAGE.replace("@SHARE@", str(share)))
         image.chmod(0o755)
         key = self.root / "key.pem"
@@ -356,24 +436,24 @@ class InstallerHome(unittest.TestCase):
         return result.stderr
 
     def backups(self) -> list[Path]:
-        return sorted(self.data.glob("super-md/old-user-install-*"))
+        return sorted(self.data.glob("reze/old-user-install-*"))
 
     def test_a_foreign_launcher_link_is_moved_aside_not_written_through(self):
         other = self.root / "qt/super-md"
         other.parent.mkdir()
         other.write_text("#!/bin/sh\nexec qt-app\n")
         self.bin.mkdir(parents=True)
-        (self.bin / "super-md").symlink_to(other)
+        (self.bin / "reze").symlink_to(other)
         log = self.install()
         self.assertEqual(other.read_text(), "#!/bin/sh\nexec qt-app\n", "wrote through the link")
-        launcher = self.bin / "super-md"
+        launcher = self.bin / "reze"
         self.assertFalse(launcher.is_symlink())
-        self.assertIn("# Installed by the Super MD installer", launcher.read_text())
+        self.assertIn("# Installed by the Reze installer", launcher.read_text())
         [backup] = self.backups()
-        self.assertEqual((backup / ".local/bin/super-md").readlink(), other)
+        self.assertEqual((backup / ".local/bin/reze").readlink(), other)
         self.assertIn("not written by this installer", log)
         # The desktop files are replaced through a rename too.
-        entry = self.data / "applications/dev.supermd.SuperMD.desktop"
+        entry = self.data / "applications/dev.agichaos.Reze.desktop"
         self.assertFalse(entry.is_symlink())
         self.assertIn(f"TryExec={launcher}", entry.read_text())
         # --uninstall removes our launcher but leaves anyone else's alone.
@@ -383,17 +463,56 @@ class InstallerHome(unittest.TestCase):
         self.assertIn("did not write it", self.install("--uninstall"))
         self.assertTrue(launcher.exists())
 
+    def test_a_super_md_appimage_install_becomes_reze(self):
+        # What the Super MD installer left in ~/.local before the rename.
+        old_lib = self.home / ".local/lib/super-md"
+        old_lib.mkdir(parents=True)
+        (old_lib / "Super-MD.AppImage").write_text("old")
+        self.bin.mkdir(parents=True)
+        (self.bin / "super-md").write_text(f"#!/bin/sh\n# Installed by the Super MD installer; runs the AppImage.\nexec {old_lib}/Super-MD.AppImage\n")
+        (self.data / "applications").mkdir(parents=True)
+        (self.data / "applications/dev.supermd.SuperMD.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Super MD\nExec={self.bin}/super-md %F\nX-SuperMD-Source={old_lib}/Super-MD.AppImage\n")
+        (self.data / "super-md/agent-runtime").mkdir(parents=True)
+        (self.data / "super-md/agent-runtime/marker").write_text("runtime")
+        config = self.home / ".config/super-md"
+        config.mkdir(parents=True)
+        (config / "native-gtk.ini").write_text("[Session]\n")
+        self.install()
+        # Settings and data moved, old paths still lead there.
+        self.assertEqual((self.home / ".config/reze/native-gtk.ini").read_text(), "[Session]\n")
+        self.assertEqual(os.readlink(self.home / ".config/super-md"), "reze")
+        self.assertEqual((self.data / "reze/agent-runtime/marker").read_text(), "runtime")
+        self.assertEqual(os.readlink(self.data / "super-md"), "reze")
+        # The new launcher, and the old command kept as the same launcher.
+        for name in ("reze", "super-md"):
+            text = (self.bin / name).read_text()
+            self.assertIn("# Installed by the Reze installer", text)
+            self.assertIn(".local/lib/reze/Reze.AppImage", text)
+        self.assertFalse(old_lib.exists())
+        self.assertTrue((self.home / ".local/lib/reze/Reze.AppImage").exists())
+        alias = (self.data / "applications/dev.supermd.SuperMD.desktop").read_text()
+        self.assertIn("NoDisplay=true", alias)
+        self.assertIn(f"TryExec={self.bin}/reze", alias)
+        self.assertIn(f"TryExec={self.bin}/reze", (self.data / "applications/dev.agichaos.Reze.desktop").read_text())
+        # Uninstalling removes both commands and both entries, keeps the data.
+        self.install("--uninstall")
+        for path in (self.bin / "reze", self.bin / "super-md", self.data / "applications/dev.supermd.SuperMD.desktop",
+                     self.data / "applications/dev.agichaos.Reze.desktop"):
+            self.assertFalse(path.exists(), path)
+        self.assertEqual((self.home / ".config/reze/native-gtk.ini").read_text(), "[Session]\n")
+
     def test_a_user_install_shadowing_the_package_is_moved_aside(self):
         self.install()
-        user_files = [self.bin / "super-md", self.home / ".local/lib/super-md/Super-MD.AppImage",
-                      self.data / "applications/dev.supermd.SuperMD.desktop",
-                      self.data / "mime/packages/dev.supermd.SuperMD.xml",
-                      self.data / "icons/hicolor/48x48/apps/dev.supermd.SuperMD.png"]
+        user_files = [self.bin / "reze", self.home / ".local/lib/reze/Reze.AppImage",
+                      self.data / "applications/dev.agichaos.Reze.desktop",
+                      self.data / "mime/packages/dev.agichaos.Reze.xml",
+                      self.data / "icons/hicolor/48x48/apps/dev.agichaos.Reze.png"]
         for path in user_files:
             self.assertTrue(path.exists(), path)
         # A system package arrives: the installer warns about the AppImage...
-        (self.system / "usr/lib/super-md").mkdir(parents=True)
-        (self.system / "usr/lib/super-md/install-kind").write_text("pacman\n")
+        (self.system / "usr/lib/reze").mkdir(parents=True)
+        (self.system / "usr/lib/reze/install-kind").write_text("pacman\n")
         self.assertIn("also installed system-wide", self.install("--yes"))
         # ...and moves the user install aside, keeping each file.
         log = self.install("--remove-user-install")
@@ -403,19 +522,19 @@ class InstallerHome(unittest.TestCase):
         [backup] = self.backups()
         for path in user_files:
             self.assertTrue((backup / path.relative_to(self.home)).exists(), path)
-        self.assertFalse((self.home / ".local/lib/super-md").exists())
+        self.assertFalse((self.home / ".local/lib/reze").exists())
         self.assertIn("no user install", self.install("--remove-user-install"))
 
 
 class AptVersions(unittest.TestCase):
     def test_pool_keeps_the_newest_versions(self):
-        names = ["super-md_0.6.9_amd64.deb", "super-md_0.6.34_amd64.deb", "super-md_0.7.0_amd64.deb"]
-        self.assertEqual(sorted(names, key=package.version_key)[-1], "super-md_0.7.0_amd64.deb")
-        self.assertEqual(sorted(names, key=package.version_key)[0], "super-md_0.6.9_amd64.deb")
+        names = ["reze_0.6.9_amd64.deb", "reze_0.6.34_amd64.deb", "reze_0.7.0_amd64.deb"]
+        self.assertEqual(sorted(names, key=package.version_key)[-1], "reze_0.7.0_amd64.deb")
+        self.assertEqual(sorted(names, key=package.version_key)[0], "reze_0.6.9_amd64.deb")
 
     def test_pool_orders_betas_before_their_release(self):
         order = ["0.6.34", "0.7.0-beta.1", "0.7.0-beta.2", "0.7.0-beta.10", "0.7.0-rc.1", "0.7.0", "0.7.1"]
-        names = [f"super-md_{v}_amd64.deb" for v in order]
+        names = [f"reze_{v}_amd64.deb" for v in order]
         self.assertEqual(sorted(reversed(names), key=package.version_key), names)
 
 

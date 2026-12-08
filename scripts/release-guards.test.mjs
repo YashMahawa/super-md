@@ -80,10 +80,10 @@ test("repository README routes installer downloads through the latest GitHub Rel
 test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned binary links, and invalid latest-download paths", () => {
   const valid = [
     "# Super MD",
-    "[Walkthrough](https://github.com/YashMahawa/super-md/releases/download/v0.5.1/super-md-demo.mp4)",
+    "[Walkthrough](https://github.com/YashMahawa/reze/releases/download/v0.5.1/super-md-demo.mp4)",
     "## Download",
-    "Get installers from the [latest GitHub Release](https://github.com/YashMahawa/super-md/releases/latest).",
-    "Checksums: [SHA256SUMS](https://github.com/YashMahawa/super-md/releases/latest/download/SHA256SUMS).",
+    "Get installers from the [latest GitHub Release](https://github.com/YashMahawa/reze/releases/latest).",
+    "Checksums: [SHA256SUMS](https://github.com/YashMahawa/reze/releases/latest/download/SHA256SUMS).",
   ].join("\n");
   assert.equal(validateReadmeReleaseLinks(valid), true);
   assert.equal(validateReadmeReleaseLinks(valid.replace(/\n/g, "\r\n")), true);
@@ -92,8 +92,8 @@ test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned
     () =>
       validateReadmeReleaseLinks(
         valid.replace(
-          "https://github.com/YashMahawa/super-md/releases/latest",
-          "https://github.com/YashMahawa/super-md/releases/tag/v0.6.6",
+          "https://github.com/YashMahawa/reze/releases/latest",
+          "https://github.com/YashMahawa/reze/releases/tag/v0.6.6",
         ),
       ),
     /Stale or unsupported hardcoded GitHub Release URL/,
@@ -101,21 +101,21 @@ test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        `${valid}\n| Linux | [AppImage](https://github.com/YashMahawa/super-md/releases/download/v0.6.6/Super-MD_0.6.6_amd64.AppImage) |`,
+        `${valid}\n| Linux | [AppImage](https://github.com/YashMahawa/reze/releases/download/v0.6.6/Super-MD_0.6.6_amd64.AppImage) |`,
       ),
     /Stale or unsupported hardcoded GitHub Release URL/,
   );
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        `${valid}\n| Linux | [AppImage](https://github.com/YashMahawa/super-md/releases/latest/download/Super-MD_amd64.AppImage) |`,
+        `${valid}\n| Linux | [AppImage](https://github.com/YashMahawa/reze/releases/latest/download/Super-MD_amd64.AppImage) |`,
       ),
     /Stale or unsupported hardcoded GitHub Release URL/,
   );
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        `${valid}\n| Windows | [Installer](/YashMahawa/super-md/releases/download/v0.6.6/Super-MD_0.6.6_x64-setup.exe) |`,
+        `${valid}\n| Windows | [Installer](/YashMahawa/reze/releases/download/v0.6.6/Super-MD_0.6.6_x64-setup.exe) |`,
       ),
     /relative release link/,
   );
@@ -130,14 +130,14 @@ test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        "# Super MD\n## Download\nSee [checksums](https://github.com/YashMahawa/super-md/releases/latest/download/SHA256SUMS).",
+        "# Super MD\n## Download\nSee [checksums](https://github.com/YashMahawa/reze/releases/latest/download/SHA256SUMS).",
       ),
     /must route downloads through https:\/\/github\.com\/YashMahawa\/super-md\/releases\/latest/,
   );
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        `${valid}\n[Walkthrough](https://github.com/YashMahawa/super-md/releases/download/v0.5.1/super-md-demo.mp4)`,
+        `${valid}\n[Walkthrough](https://github.com/YashMahawa/reze/releases/download/v0.5.1/super-md-demo.mp4)`,
       ),
     /must not pin a release tag or asset URL/,
   );

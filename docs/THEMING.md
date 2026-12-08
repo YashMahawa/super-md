@@ -255,4 +255,4 @@ The result contains either `theme` (canonical, default-filled JSON) or `error`. 
 
 ## Release separation
 
-Theme support is delivered separately from the [0.5.2 reliability release](https://github.com/YashMahawa/super-md/releases/tag/v0.5.2), whose tested installers remain available. Use Reset to built-in first if a theme feels wrong. Android normally prevents installing an older version over a newer one; do not uninstall to experiment with rollback unless your notes and recovery data are safely backed up.
+Theme support is delivered separately from the [0.5.2 reliability release](https://github.com/YashMahawa/reze/releases/tag/v0.5.2), whose tested installers remain available. Use Reset to built-in first if a theme feels wrong. Android normally prevents installing an older version over a newer one; do not uninstall to experiment with rollback unless your notes and recovery data are safely backed up.
