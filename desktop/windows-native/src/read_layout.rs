@@ -9,11 +9,23 @@ pub struct Typography {
     fonts: Option<IDWriteFontCollection>,
     loader: Option<IDWriteInMemoryFontFileLoader>,
     rendering: Option<IDWriteRenderingParams>,
+    features: IDWriteTypography,
 }
 
 impl Typography {
     pub unsafe fn new() -> windows::core::Result<Self> {
         let factory = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_ISOLATED)?;
+        let features = factory.CreateTypography()?;
+        for tag in [
+            DWRITE_FONT_FEATURE_TAG_KERNING,
+            DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES,
+            DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES,
+        ] {
+            features.AddFontFeature(DWRITE_FONT_FEATURE {
+                nameTag: tag,
+                parameter: 1,
+            })?;
+        }
         let rendering = factory
             .CreateCustomRenderingParams(
                 2.2,
@@ -28,6 +40,7 @@ impl Typography {
             fonts: None,
             loader: None,
             rendering,
+            features,
         };
         typography.fonts = typography.bundled_fonts().ok();
         Ok(typography)
@@ -159,6 +172,15 @@ impl Typography {
         let layout = self
             .factory
             .CreateTextLayout(&text, &format, width.max(1.0), 1_000_000.0)?;
+        if !text.is_empty() {
+            layout.SetTypography(
+                &self.features,
+                DWRITE_TEXT_RANGE {
+                    startPosition: 0,
+                    length: text.len() as u32,
+                },
+            )?;
+        }
         for (run, range) in spans {
             if range.length == 0 {
                 continue;
