@@ -1,12 +1,13 @@
 <p align="center">
-  <img src="public/brand-mark-fixed.svg" width="72" height="72" alt="Super MD">
+  <img src="docs/assets/reze-logo.svg" width="112" height="112" alt="Reze logo">
 </p>
 
-<h1 align="center">Super MD: native Markdown study notes</h1>
+<h1 align="center">Reze</h1>
 
 <p align="center">
-  A Markdown note-taking app for LaTeX, diagrams and step-by-step explanations.<br>
-  Native on each system, light on memory. Free and open source.
+  Fast native Markdown notes for LaTeX, diagrams and step-by-step explanations.<br>
+  Native on each system, light on memory. Free and open source.<br>
+  <sub>Reze was previously named Super MD.</sub>
 </p>
 
 <p align="center">
@@ -20,10 +21,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/read-dark.webp">
-  <img src="docs/assets/readme/read-light.webp" width="100%" alt="Super MD for Linux showing a Fourier series note with a callout, typeset equations and a contents outline">
+  <img src="docs/assets/readme/read-light.webp" width="100%" alt="Reze for Linux showing a Fourier series note with a callout, typeset equations and a contents outline">
 </picture>
 
-Super MD opens ordinary Markdown files and folders and renders the maths,
+Reze opens ordinary Markdown files and folders and renders the maths,
 tables, diagrams and images in them natively. On Linux the interface is GTK4,
 written in Rust; on Android it is Jetpack Compose. Both follow Material 3
 Expressive. There is no bundled browser engine behind the Linux app, which is
@@ -35,12 +36,12 @@ and its images in one portable `.smd` file, and export a typeset PDF offline.
 
 ## Benchmarks vs Obsidian
 
-With the same 241 KB maths note open, Super MD for Linux uses **73 MB** of memory
+With the same 241 KB maths note open, Reze for Linux uses **73 MB** of memory
 against Obsidian's **462 MB**. It draws the note in **0.65 s** against **1.38 s**,
 and uses **8.7 %** of a core while scrolling against **50.6 %**. Idle, it wakes
 about once every two seconds; Obsidian wakes about 26 times a second.
 
-| Large note (241 KB), median of 5 runs | Super MD | Obsidian 1.15.1 |
+| Large note (241 KB), median of 5 runs | Reze | Obsidian 1.15.1 |
 |---|---:|---:|
 | Memory, PSS over every process | 73 MB | 462 MB |
 | Launch until the note is fully drawn | 0.65 s | 1.38 s |
@@ -50,8 +51,8 @@ about once every two seconds; Obsidian wakes about 26 times a second.
 | Wakeups per second while idle | 0.5 | 25.7 |
 
 Measured on an Intel Core i3-1315U with 16 GB of RAM, running Arch Linux on a
-headless Wayland desktop. Super MD was built from commit `adf2b986`. Both apps
-ran full-screen at 1920×1080 with the same note, Super MD in Read mode and
+headless Wayland desktop. Reze was built from commit `adf2b986`. Both apps
+ran full-screen at 1920×1080 with the same note, Reze in Read mode and
 Obsidian in Reading view, each with a fresh profile. Obsidian won only on the
 small note's scroll CPU, where neither app had anything to scroll. Scrolling is
 measured as CPU use, not frame rate.
@@ -77,7 +78,7 @@ in [`benchmarks/`](benchmarks/README.md). The script can run on your own machine
 
 ### Step cards
 
-<img src="docs/assets/readme/step-card.webp" width="100%" alt="A step card in Super MD showing step 3 of 5, an animated GIF of square-wave partial sums">
+<img src="docs/assets/readme/step-card.webp" width="100%" alt="A step card in Reze showing step 3 of 5, an animated GIF of square-wave partial sums">
 
 A ```` ```smd-steps ```` block becomes a deck you move through with the arrow
 keys. Each step can hold maths, an image or GIF, code, a table or a Mermaid
@@ -98,7 +99,7 @@ step without reloading. The agent sees the open tabs and their full text,
 including unsaved edits, and can ask for a picture of the note as it is on your
 screen. On Android and in the 0.6 desktop app it also sees your selection.
 
-Local agents connect over loopback MCP, and Settings → AI agents adds Super MD
+Local agents connect over loopback MCP, and Settings → AI agents adds Reze
 to Claude Code, Claude Desktop, Codex, Cursor and Gemini CLI. For claude.ai or
 ChatGPT on the web, **Get a link** opens a free Cloudflare quick tunnel with a
 private token; no account is needed. Agent access is off until you turn it on.
@@ -165,12 +166,12 @@ or try the newest build,
 [`Super-MD-0.7.0-beta.3-arm64-release.apk`](https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.3).
 Android 8 or newer, ARM64.
 
-<img src="docs/assets/readme/android-reading.webp" width="240" alt="Super MD on Android: reading view with a callout, equations and a table">
+<img src="docs/assets/readme/android-reading.webp" width="240" alt="Reze on Android: reading view with a callout, equations and a table">
 
 ### macOS and Windows
 
 Native apps for both are being written on the same Rust core as Linux. Until
-they ship, use **Super MD 0.6.34** (Qt interface with a web-based note view)
+they ship, use **Reze 0.6.34** (Qt interface with a web-based note view)
 from the [0.6.34 release](https://github.com/YashMahawa/reze/releases/tag/v0.6.34):
 `Super-MD_0.6.34_aarch64.dmg` (Apple silicon), `Super-MD_0.6.34_x64.dmg`
 (Intel) or `Super-MD_0.6.34_x64-setup.exe` (Windows x64). macOS builds are
@@ -207,7 +208,7 @@ super-md engine export notes.smd notes.pdf
 
 ## Make it your own
 
-Themes in Super MD 0.6 (desktop and Android) can change the whole workspace,
+Themes in Reze 0.6 (desktop and Android) can change the whole workspace,
 not just an accent colour: separate reader, sidebar and toolbar artwork,
 coordinated light and dark palettes, and independent styles for code, output,
 tables and callouts.
@@ -237,7 +238,7 @@ the [theme authoring guide](docs/THEMING.md) to an AI.
 The installation includes the CLI and MCP server; a separate Python install is
 unnecessary. Linux uses `super-md`, Windows uses `super-md-cli.exe` in the
 installation directory, and macOS uses
-`/Applications/Super MD.app/Contents/MacOS/super-md`.
+`/Applications/Reze.app/Contents/MacOS/super-md`.
 
 Publish the MCP server for claude.ai or ChatGPT on a free Cloudflare quick
 tunnel (or press **Get a link** in Settings → AI agents):
@@ -341,7 +342,7 @@ Bug reports and pull requests are welcome on
 
 ## License
 
-Super MD's original code is available under the [MIT License](LICENSE).
+Reze's original code is available under the [MIT License](LICENSE).
 Bundled libraries, fonts and icons keep their own licences and notices. See
 [desktop distribution notices](desktop/NOTICE.md) and
 [third-party UI licences](public/third-party-ui-licenses.txt).
