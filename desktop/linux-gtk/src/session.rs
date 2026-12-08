@@ -648,7 +648,13 @@ pub(super) fn carry_position(document: &Rc<DocumentWindow>, change: impl FnOnce(
         frames.set(frames.get() + 1);
         // Live and Read hold their page back (transparent) until the first
         // projection or formulas land: anchor in that settled text.
-        if !view.is_mapped() || view.buffer().char_count() == 0 || (view.opacity() < 1.0 && frames.get() < 60) {
+        // Nor while Live is rewriting its text: GTK's line layouts are in flux.
+        let settling = document.projection.get().is_some_and(|projection| projection.settling());
+        if !view.is_mapped()
+            || view.buffer().char_count() == 0
+            || (view.opacity() < 1.0 && frames.get() < 60)
+            || (settling && frames.get() < 120)
+        {
             return if frames.get() < 240 { glib::ControlFlow::Continue } else { glib::ControlFlow::Break };
         }
         let Some(anchor) = anchor.as_ref() else {

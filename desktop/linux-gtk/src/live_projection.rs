@@ -119,6 +119,11 @@ pub(super) struct Projection {
 }
 
 impl Projection {
+    /// Whether Live is rewriting its text or has a rewrite queued.
+    pub(super) fn settling(&self) -> bool {
+        self.active.get() && (self.applying.get() || self.pending.borrow().is_some())
+    }
+
     pub(super) fn is_active(&self) -> bool {
         self.active.get()
     }
@@ -352,6 +357,7 @@ impl Projection {
             }
             self.reset_buffer(&view);
             view.set_buffer(Some(&self.buffer));
+            flush_displays(&view);
             self.styling.set_mode(true, true);
             // Raw `$…$` source would show for the parse and formula round
             // trip; keep the page blank (its themed paper) until the first
@@ -373,6 +379,8 @@ impl Projection {
                 timer.remove();
             }
             view.set_buffer(Some(&self.source));
+            // Before `clear` frees the Live text's lines.
+            flush_displays(&view);
             view.set_opacity(1.0);
             self.clear();
         }
@@ -1504,4 +1512,14 @@ mod tests {
 enum LiveRender {
     Raster(gtk::gdk::Texture),
     Vector(resvg::usvg::Tree, (f64, f64)),
+}
+
+/// Drop every line layout GTK keeps for `view`. A buffer swap leaves some
+/// behind (lines GTK measured but never laid out), and once the old text
+/// is freed a later lookup reads freed lines: a crash. A change of default
+/// style is the one public way to empty that cache.
+fn flush_displays(view: &gtk::TextView) {
+    let pixels = view.pixels_above_lines();
+    view.set_pixels_above_lines(pixels + 1);
+    view.set_pixels_above_lines(pixels);
 }
