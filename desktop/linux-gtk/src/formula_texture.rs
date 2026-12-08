@@ -63,7 +63,7 @@ mod imp {
 
         fn snapshot(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
             let (top, bottom) = self.bleed.get();
-            if top > 0.0 || bottom > 0.0 {
+            if top != 0.0 || bottom != 0.0 {
                 let reported = f64::from(self.intrinsic_height().max(1));
                 let ratio = height / reported;
                 let snap = snapshot.downcast_ref::<gtk::Snapshot>().unwrap();
@@ -193,10 +193,11 @@ impl FormulaTexture {
         self.imp().monochrome.set(monochrome);
     }
 
-    /// Let an inline formula overhang its line by `top`/`bottom` pixels.
+    /// Let an inline formula overhang its line by `top`/`bottom` pixels;
+    /// a negative value pads its box instead, keeping air around it.
     pub(super) fn set_bleed(&self, top: f64, bottom: f64) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        self.imp().bleed.set((top.max(0.0), bottom.max(0.0)));
+        self.imp().bleed.set((top, bottom));
     }
 
     /// Draw as a note picture (rounded, outlined).

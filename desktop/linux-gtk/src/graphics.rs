@@ -938,8 +938,19 @@ pub(super) fn formula_paintables(
                 // integrals) grow their line; only a hair may reach into the
                 // leading. A larger allowance let neighbouring fractions overlap.
                 let limit = if bleed { 0.05 * em } else { 0.0 };
-                let top = (above - 1.0 * em).clamp(0.0, limit);
-                let bottom = (below - 0.38 * em).clamp(0.0, limit);
+                let mut top = (above - 1.0 * em).clamp(0.0, limit);
+                let mut bottom = (below - 0.38 * em).clamp(0.0, limit);
+                // A formula taller than the text (a fraction, an integral)
+                // keeps a little air on the side it grows: two such lines in
+                // a row would otherwise touch (about 2 px each side at 100%,
+                // so 4 px between them). Ordinary lines are left alone.
+                let air = 0.13 * em;
+                if above - 1.0 * em > limit + 0.5 {
+                    top = -air;
+                }
+                if below - 0.38 * em > limit + 0.5 {
+                    bottom = -air;
+                }
                 paintable.set_bleed(top, bottom);
                 ((lift + bottom) * 2.0).round() as i32 * (pango::SCALE / 2)
             });
