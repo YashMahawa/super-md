@@ -54,6 +54,7 @@ impl Canvas {
     }
 
     pub unsafe fn pill(&self, rect: RECT, fill: u32, outline: Option<u32>) {
+        let radius = (rect.bottom - rect.top).min(rect.right - rect.left).max(0) as f32 * 0.5;
         let rounded = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
                 left: rect.left as f32,
@@ -61,8 +62,8 @@ impl Canvas {
                 right: rect.right as f32,
                 bottom: rect.bottom as f32,
             },
-            radiusX: (rect.bottom - rect.top) as f32 * 0.5,
-            radiusY: (rect.bottom - rect.top) as f32 * 0.5,
+            radiusX: radius,
+            radiusY: radius,
         };
         self.brush.SetColor(&color(fill));
         self.target.FillRoundedRectangle(&rounded, &self.brush);

@@ -2530,7 +2530,7 @@ unsafe fn chrome_font(hwnd: HWND) -> HFONT {
             1,
             0,
             0,
-            0,
+            CLEARTYPE_QUALITY as u32,
             0,
             wide(crate::fonts::CHROME).as_ptr(),
     )

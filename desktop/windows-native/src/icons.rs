@@ -85,6 +85,8 @@ impl Icons {
         self.target.BindDC(HDC(hdc), &rect).ok()?;
         let brush = self.target.CreateSolidColorBrush(&color(ink), None).ok()?;
         let scale = size as f32 / 24.0;
+        self.target
+            .SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         self.target.BeginDraw();
         self.target.Clear(Some(&color(background)));
         self.target.SetTransform(&Matrix3x2 {

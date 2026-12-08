@@ -499,6 +499,7 @@ impl Surface {
                 dpiY: self.dpi,
                 ..Default::default()
             })?;
+        target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         if let Some(rendering) = self.typography.rendering() {
             target.SetTextRenderingParams(rendering);
