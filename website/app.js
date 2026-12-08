@@ -220,25 +220,16 @@
     const finalState = () => { [you, agent, ...tools, ...marks].forEach((el) => el.classList.add('is-shown')); tools.forEach((li) => li.classList.add('is-done')); };
     if (reduce.matches) finalState();
     else {
-      /* Speak on arrival. Browsers allow sound only after the visitor has
-         clicked or pressed a key on the page; when they refuse, the demo
-         runs silently and the first click or key press here speaks it. */
-      arriveDo(ask, () => { Object.values(clips).forEach((c) => { c.preload = 'auto'; }); play.setAttribute('aria-pressed', 'true'); sequence(true); }, 0.45);
+      /* On arrival the demo plays silently. Voices play only when the
+         visitor presses the play button; leaving the section stops them. */
+      arriveDo(ask, () => { sequence(false); }, 0.45);
       new IntersectionObserver(([e]) => {
         inView = e.isIntersecting;
         if (!inView && play.getAttribute('aria-pressed') === 'true') { run++; hush(); finalState(); play.setAttribute('aria-pressed', 'false'); }
       }, { threshold: 0.2 }).observe(ask);
-      const unlock = (event) => {
-        if (voiced || !blocked || !inView || play.contains(event.target)) return;
-        blocked = false; ask.classList.remove('is-muted');
-        window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true);
-        play.setAttribute('aria-pressed', 'true'); sequence(true);
-      };
-      window.addEventListener('pointerdown', unlock, true);
-      window.addEventListener('keydown', unlock, true);
     }
     play.addEventListener('click', () => {
-      if (play.getAttribute('aria-pressed') === 'true' && voiced) { run++; hush(); finalState(); play.setAttribute('aria-pressed', 'false'); return; }
+      if (play.getAttribute('aria-pressed') === 'true') { run++; hush(); finalState(); play.setAttribute('aria-pressed', 'false'); return; }
       blocked = false; ask.classList.remove('is-muted');
       Object.values(clips).forEach((c) => { c.pause(); c.preload = 'auto'; });
       play.setAttribute('aria-pressed', 'true');
