@@ -3027,7 +3027,7 @@ unsafe fn choose_file(parent: HWND, save: bool) -> Option<PathBuf> {
     file_dialog(
         parent,
         save,
-        "Reze notes\0*.md;*.fmd;*.smd;*.markdown\0All files\0*.*\0\0",
+        "Reze notes\0*.md;*.reze;*.fmd;*.smd;*.markdown\0All files\0*.*\0\0",
         "md",
     )
 }
