@@ -1384,3 +1384,30 @@ popover scrolledwindow > scrollbar:hover slider { background-color: alpha(@smd_a
 .wide-block:focus-visible { outline: 2px solid alpha(@smd_accent, .7); outline-offset: 2px; }
 .wide-block scrollbar.horizontal slider { min-height: 4px; }
 .code-scroll-text, .code-scroll-text text { background: transparent; color: @smd_text; }
+
+/* Theme colour swatches: round, and the chosen one springs into a rounded
+   square (Material 3 Expressive shape morph). */
+.accent-swatches, .accent-swatches flowboxchild { background: transparent; padding: 0; }
+.supermd-window button.accent-swatch {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 5px;
+  border: none;
+  border-radius: 100px;
+  background: none;
+  box-shadow: 0 0 0 0 alpha(@smd_text, 0);
+  transition: border-radius 460ms cubic-bezier(.34, 1.56, .64, 1), box-shadow 360ms cubic-bezier(.34, 1.56, .64, 1), transform 260ms cubic-bezier(.34, 1.56, .64, 1);
+}
+.supermd-window button.accent-swatch:hover { border-radius: 30px; box-shadow: 0 0 0 2px alpha(@smd_text, .25); }
+.supermd-window button.accent-swatch:active { transform: scale(.9); }
+.supermd-window button.accent-swatch.chosen { border-radius: 15px; box-shadow: 0 0 0 2px @smd_surface_high, 0 0 0 4px @smd_text; }
+.supermd-window button.accent-swatch.cat.chosen { animation: cat-wiggle 680ms cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes cat-wiggle {
+  0% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-10deg) scale(1.1); }
+  55% { transform: rotate(8deg) scale(1.05); }
+  80% { transform: rotate(-3deg) scale(1); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+.accent-caption { margin-top: 2px; }
