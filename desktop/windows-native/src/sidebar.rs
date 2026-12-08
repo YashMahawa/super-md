@@ -1,6 +1,6 @@
 use crate::{chrome::Canvas, workspace::Entry};
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::HashSet,
     path::PathBuf,
     ptr::{null, null_mut},
@@ -35,7 +35,7 @@ struct Row {
 struct Drawer {
     colors: Colors,
     font: HFONT,
-    canvas: Option<Canvas>,
+    canvas: OnceCell<Option<Canvas>>,
     rows: Vec<Row>,
     open: HashSet<usize>,
     visible: Vec<usize>,
@@ -185,7 +185,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         let drawer = Drawer {
             colors,
             font,
-            canvas: Canvas::new().ok(),
+            canvas: OnceCell::new(),
             rows: Vec::new(),
             open: HashSet::new(),
             visible: Vec::new(),
@@ -233,22 +233,26 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let dc = BeginPaint(hwnd, &mut paint);
             let end = (model.offset + page + 1).min(model.visible.len());
             let focus = GetFocus() == hwnd;
-            let painted = model.canvas.as_ref().is_some_and(|canvas| {
-                canvas
-                    .paint(dc, area, model.colors.background, |canvas| {
-                        for position in model.offset..end {
-                            if position == model.selected || Some(position) == model.hover {
-                                canvas.pill(
-                                    row_rect(position, model.offset),
-                                    model.colors.surface,
-                                    (focus && position == model.selected)
-                                        .then_some(model.colors.accent),
-                                );
+            let painted = model
+                .canvas
+                .get_or_init(|| Canvas::new().ok())
+                .as_ref()
+                .is_some_and(|canvas| {
+                    canvas
+                        .paint(dc, area, model.colors.background, |canvas| {
+                            for position in model.offset..end {
+                                if position == model.selected || Some(position) == model.hover {
+                                    canvas.pill(
+                                        row_rect(position, model.offset),
+                                        model.colors.surface,
+                                        (focus && position == model.selected)
+                                            .then_some(model.colors.accent),
+                                    );
+                                }
                             }
-                        }
-                    })
-                    .is_ok()
-            });
+                        })
+                        .is_ok()
+                });
             if !painted {
                 let brush = CreateSolidBrush(model.colors.background);
                 FillRect(dc, &area, brush);

@@ -116,6 +116,7 @@ struct Surface {
     step_controls: BTreeMap<usize, crate::projection::StepControl>,
     zoom: f32,
     center_lock: bool,
+    center_media: bool,
     horizontal_pan: f32,
     dpi: f32,
     viewport: [f32; 2],
@@ -162,6 +163,7 @@ impl Surface {
             step_controls: BTreeMap::new(),
             zoom: 1.0,
             center_lock: true,
+            center_media: false,
             horizontal_pan: 0.0,
             dpi: 96.0,
             viewport: [0.0; 2],
@@ -220,8 +222,20 @@ impl Surface {
                 .clamp(-self.pan_limit(), self.pan_limit())
     }
 
+    fn view_y_origin(&self) -> f32 {
+        if self.center_media {
+            let height = self.offsets.last().copied().unwrap_or(0.0) + 22.0;
+            (self.viewport[1] - height * self.zoom).max(0.0) * 0.5
+        } else {
+            0.0
+        }
+    }
+
     fn page_point(&self, x: f32, y: f32) -> (f32, f32) {
-        ((x - self.view_x_origin()) / self.zoom, y / self.zoom)
+        (
+            (x - self.view_x_origin()) / self.zoom,
+            (y - self.view_y_origin()) / self.zoom,
+        )
     }
 
     fn pan(&mut self, distance: f32) {
@@ -648,6 +662,7 @@ impl Surface {
         let mut animation_damage = RECT::default();
         let mut motion = None;
         let origin = self.view_x_origin();
+        let y_origin = self.view_y_origin();
         let zoom = self.zoom;
         let height = self.view_height();
         target.BeginDraw();
@@ -656,7 +671,7 @@ impl Surface {
             M11: zoom,
             M22: zoom,
             M31: origin - damage.left as f32 * scale,
-            M32: -(damage.top as f32) * scale,
+            M32: y_origin - damage.top as f32 * scale,
             ..Default::default()
         });
         if !self.step_controls.is_empty() && !self.callout_icons.contains_key(STEP_FULLSCREEN) {
@@ -913,8 +928,9 @@ impl Surface {
                                 let damage = RECT {
                                     left: ((dest.left.max(left) * zoom + origin).max(0.0) / scale)
                                         .floor() as i32,
-                                    top: (dest.top.max(clip.top).max(0.0) * zoom / scale).floor()
-                                        as i32,
+                                    top: ((dest.top.max(clip.top).max(0.0) * zoom + y_origin)
+                                        / scale)
+                                        .floor() as i32,
                                     right: ((dest.right.min(left + width) * zoom + origin)
                                         .min(self.viewport[0])
                                         / scale)
@@ -1406,6 +1422,12 @@ pub unsafe fn request(hwnd: HWND, preview: Preview, anchor: Anchor) {
         surface.loading = true;
         surface.pending = false;
         surface.worker.request(preview);
+    }
+}
+
+pub unsafe fn center_media(hwnd: HWND) {
+    if let Some(state) = state(hwnd) {
+        state.borrow_mut().center_media = true;
     }
 }
 

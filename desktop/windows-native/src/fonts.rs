@@ -17,10 +17,17 @@ pub struct Bundled(Vec<HANDLE>);
 
 impl Bundled {
     pub fn register() -> Self {
+        Self::load([READING_FACES[0], READING_FACES[1]])
+    }
+
+    pub fn editor() -> Self {
+        Self::load([READING_FACES[3], READING_FACES[4], JETBRAINS_MONO])
+    }
+
+    fn load<const N: usize>(faces: [&[u8]; N]) -> Self {
         Self(
-            READING_FACES
+            faces
                 .into_iter()
-                .chain([JETBRAINS_MONO])
                 .map(|bytes| {
                     let mut count = 0;
                     // GDI copies the resource into the current process.

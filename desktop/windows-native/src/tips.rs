@@ -1,6 +1,6 @@
 use crate::chrome::Canvas;
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -16,7 +16,7 @@ struct Tip {
     surface: u32,
     ink: u32,
     font: HFONT,
-    canvas: Option<Canvas>,
+    canvas: OnceCell<Option<Canvas>>,
 }
 
 pub unsafe fn create(owner: HWND, instance: HINSTANCE) -> HWND {
@@ -96,7 +96,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 surface: 0,
                 ink: 0,
                 font: null_mut(),
-                canvas: Canvas::new().ok(),
+                canvas: OnceCell::new(),
             };
             SetWindowLongPtrW(
                 hwnd,
@@ -121,13 +121,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let model = model.borrow();
                 let mut area = RECT::default();
                 GetClientRect(hwnd, &mut area);
-                let painted = model.canvas.as_ref().is_some_and(|canvas| {
-                    canvas
-                        .paint(dc, area, model.surface, |canvas| {
-                            canvas.pill(area, model.surface, None)
-                        })
-                        .is_ok()
-                });
+                let painted = model
+                    .canvas
+                    .get_or_init(|| Canvas::new().ok())
+                    .as_ref()
+                    .is_some_and(|canvas| {
+                        canvas
+                            .paint(dc, area, model.surface, |canvas| {
+                                canvas.pill(area, model.surface, None)
+                            })
+                            .is_ok()
+                    });
                 if !painted {
                     let brush = CreateSolidBrush(model.surface);
                     FillRect(dc, &area, brush);

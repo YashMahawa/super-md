@@ -264,6 +264,7 @@ impl Document {
 struct Window {
     source: Cell<HWND>,
     source_loaded: Cell<bool>,
+    editor_fonts: OnceCell<crate::fonts::Bundled>,
     live: RefCell<Option<live::Projection>>,
     live_needs_parse: Cell<bool>,
     tabs: Cell<HWND>,
@@ -414,6 +415,26 @@ impl Window {
         self.tree.set(tree);
         self.tabs.set(tabs);
         let reader = read_surface::create(parent, RENDERED as i32, self.reader_colors());
+        if reader.is_null() {
+            return false;
+        }
+        self.reader.set(reader);
+        self.apply_zoom();
+        self.apply_theme(parent);
+        true
+    }
+
+    unsafe fn create_editor(&self, parent: HWND) -> bool {
+        let library = windows_sys::w!("Msftedit.dll");
+        if GetModuleHandleW(library).is_null()
+            && LoadLibraryExW(library, null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32).is_null()
+        {
+            return false;
+        }
+        self.editor_fonts.get_or_init(crate::fonts::Bundled::editor);
+        let instance = GetWindowLongPtrW(parent, GWLP_HINSTANCE) as HINSTANCE;
+        let mut bounds = RECT::default();
+        GetClientRect(self.reader.get(), &mut bounds);
         let source = CreateWindowExW(
             0,
             wide("RICHEDIT50W").as_ptr(),
@@ -421,22 +442,22 @@ impl Window {
             WS_CHILD | WS_TABSTOP | (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
             0,
             0,
-            0,
-            0,
+            bounds.right.max(1),
+            bounds.bottom.max(1),
             parent,
             EDIT as HMENU,
             instance,
             null(),
         );
-        if reader.is_null() || source.is_null() {
+        if source.is_null() {
             return false;
         }
-        self.reader.set(reader);
-        self.source.set(source);
         // Rich Edit keeps source offsets intact while Live styles syntax ranges.
         if SendMessageW(source, EM_SETTEXTMODE, TM_RICHTEXT | TM_MULTILEVELUNDO, 0) != 0 {
+            DestroyWindow(source);
             return false;
         }
+        self.source.set(source);
         SendMessageW(source, WM_SETFONT, self.font.get() as usize, 1);
         SetWindowSubclass(
             self.source.get(),
@@ -452,8 +473,9 @@ impl Window {
             ENM_CHANGE | 0x0008_0000,
         );
         SendMessageW(source, EM_EXLIMITTEXT, 0, i32::MAX as isize);
-        self.apply_zoom();
-        self.apply_theme(parent);
+        SendMessageW(source, EM_SETBKGNDCOLOR, 0, self.colors().canvas as isize);
+        SendMessageW(source, EM_SETZOOM, self.zoom.get(), 100);
+        self.style_editor(self.mode.get());
         true
     }
 
@@ -547,7 +569,11 @@ impl Window {
             ShowWindow(button, chrome_visibility);
         }
         let source = self.source.get();
-        let anchor = visible_character(source);
+        let anchor = if source.is_null() {
+            0
+        } else {
+            visible_character(source)
+        };
         let mode = self.mode.get();
         let show_tree =
             !fullscreen && self.sidebar_open.get() && self.session.borrow().workspace.is_some();
@@ -579,8 +605,19 @@ impl Window {
         } else {
             section
         };
-        MoveWindow(self.source.get(), sidebar, top, source_width, height, 1);
         MoveWindow(self.reader.get(), rx, top, rw, height, 1);
+        ShowWindow(
+            self.reader.get(),
+            if matches!(mode, Mode::Live | Mode::Source) {
+                SW_HIDE
+            } else {
+                SW_SHOW
+            },
+        );
+        if source.is_null() {
+            return;
+        }
+        MoveWindow(source, sidebar, top, source_width, height, 1);
         let mut rect = RECT::default();
         GetClientRect(source, &mut rect);
         let width = rect.right;
@@ -601,14 +638,6 @@ impl Window {
         ShowWindow(
             self.source.get(),
             if mode == Mode::Read { SW_HIDE } else { SW_SHOW },
-        );
-        ShowWindow(
-            self.reader.get(),
-            if matches!(mode, Mode::Live | Mode::Source) {
-                SW_HIDE
-            } else {
-                SW_SHOW
-            },
         );
         if visible_character(source) != anchor {
             restore_character(source, anchor);
@@ -1262,13 +1291,23 @@ impl Window {
         self.populating.set(false);
     }
 
-    unsafe fn load_editor(&self) {
+    unsafe fn load_editor(&self) -> bool {
+        let parent = GetParent(self.reader.get());
+        if self.source.get().is_null() && !self.create_editor(parent) {
+            message(
+                parent,
+                "Windows could not start the note editor.",
+                MB_OK | MB_ICONERROR,
+            );
+            return false;
+        }
         if !self.source_loaded.get() {
             let text = wide(self.document.borrow().text());
             self.set_editor_text(text.as_ptr());
             self.source_loaded.set(true);
             restore_character(self.source.get(), self.document.borrow().source_anchor);
         }
+        true
     }
 
     unsafe fn select(&self, parent: HWND, requested: usize) {
@@ -1849,7 +1888,9 @@ impl Window {
     }
 
     unsafe fn apply_edit(&self, text: &str, edit: Edit) {
-        self.load_editor();
+        if !self.load_editor() {
+            return;
+        }
         let hwnd = self.source.get();
         let start = editor::char_to_utf16(text, edit.start);
         let end = editor::char_to_utf16(text, edit.end);
@@ -2232,6 +2273,9 @@ impl Window {
 
     unsafe fn style_editor(&self, mode: Mode) {
         let source = self.source.get();
+        if source.is_null() {
+            return;
+        }
         let anchor = visible_character(source);
         let format = CharFormat::source(self.colors().text, mode);
         let populating = self.populating.replace(true);
@@ -2280,9 +2324,11 @@ impl Window {
     }
 
     unsafe fn show_mode(&self, parent: HWND, mode: Mode) {
-        if mode != Mode::Read {
-            self.load_editor();
-        }
+        let mode = if mode != Mode::Read && !self.load_editor() {
+            Mode::Read
+        } else {
+            mode
+        };
         let previous = self.mode.replace(mode);
         if previous == Mode::Live && mode != Mode::Live {
             let populating = self.populating.replace(true);
@@ -2458,9 +2504,11 @@ impl Window {
 
     unsafe fn apply_zoom(&self) {
         let source = self.source.get();
-        let anchor = visible_character(source);
-        SendMessageW(source, EM_SETZOOM, self.zoom.get(), 100);
-        restore_character(source, anchor);
+        if !source.is_null() {
+            let anchor = visible_character(source);
+            SendMessageW(source, EM_SETZOOM, self.zoom.get(), 100);
+            restore_character(source, anchor);
+        }
         read_surface::zoom(
             self.reader.get(),
             self.zoom.get(),
@@ -3374,6 +3422,7 @@ pub fn run() {
     let window = Box::new(Window {
         source: Cell::new(null_mut()),
         source_loaded: Cell::new(false),
+        editor_fonts: OnceCell::new(),
         live: RefCell::new(None),
         live_needs_parse: Cell::new(false),
         tabs: Cell::new(null_mut()),
@@ -3408,20 +3457,6 @@ pub fn run() {
         export_result: Arc::new(Mutex::new(None)),
     });
     unsafe {
-        if LoadLibraryExW(
-            wide("Msftedit.dll").as_ptr(),
-            null_mut(),
-            LOAD_LIBRARY_SEARCH_SYSTEM32,
-        )
-        .is_null()
-        {
-            message(
-                null_mut(),
-                "Windows could not start the Rich Edit control.",
-                MB_OK | MB_ICONERROR,
-            );
-            return;
-        }
         let instance = GetModuleHandleW(null());
         let class = wide("SuperMdNativeWindow");
         let registered = WNDCLASSW {

@@ -300,7 +300,7 @@ impl Typography {
                 zoom,
                 true,
             )?);
-            lines[0].x = indent + padding;
+            lines[0].x = indent + padding + ((width - lines[0].width) * 0.5).max(0.0);
             lines[0].y = y;
             y += lines[0].height;
             scroll_width = lines[0].width + padding * 2.0;

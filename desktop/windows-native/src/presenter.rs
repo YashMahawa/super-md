@@ -12,6 +12,7 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWi
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CONTENT: i32 = 2010;
+const VIEWER_TITLE: i32 = 2015;
 const PREVIOUS: i32 = 2011;
 const NEXT: i32 = 2012;
 const ZOOM_OUT: i32 = 2013;
@@ -30,6 +31,15 @@ struct Presentation {
     bar_visible: Cell<bool>,
     chrome: Option<Canvas>,
     label: std::cell::RefCell<String>,
+    bar_background: HBRUSH,
+}
+
+impl Drop for Presentation {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.bar_background);
+        }
+    }
 }
 
 pub unsafe fn open(
@@ -66,6 +76,7 @@ pub unsafe fn open_at(
         bar_visible: Cell::new(true),
         chrome: Canvas::new().ok(),
         label: std::cell::RefCell::new(String::new()),
+        bar_background: CreateSolidBrush(colors[0]),
     };
     picker::dialog(
         parent,
@@ -92,6 +103,9 @@ impl Presentation {
             self.deck.steps.len()
         );
         SetWindowTextW(hwnd, wide(&title).as_ptr());
+        if self.media_only {
+            SetWindowTextW(GetDlgItem(hwnd, VIEWER_TITLE), wide(&title).as_ptr());
+        }
         self.label.replace(title);
         InvalidateRect(hwnd, null(), 0);
         let content = GetDlgItem(hwnd, CONTENT);
@@ -100,11 +114,15 @@ impl Presentation {
         } else {
             ""
         };
-        let markdown = format!(
-            "# {}\n\n{intro}\n\n{}",
-            step.label.replace('\n', " "),
-            step.body
-        );
+        let markdown = if self.media_only {
+            step.body.clone()
+        } else {
+            format!(
+                "# {}\n\n{intro}\n\n{}",
+                step.label.replace('\n', " "),
+                step.body
+            )
+        };
         read_surface::clear(content);
         read_surface::request(
             content,
@@ -141,14 +159,35 @@ unsafe fn layout(hwnd: HWND, state: &Presentation) {
     } else {
         0
     };
+    let content_top = if state.media_only { 0 } else { bar_height };
     MoveWindow(
         GetDlgItem(hwnd, CONTENT),
         0,
-        bar_height,
+        content_top,
         rect.right,
-        (rect.bottom - bar_height).max(0),
+        (rect.bottom - content_top).max(0),
         1,
     );
+    if state.media_only {
+        let title = GetDlgItem(hwnd, VIEWER_TITLE);
+        SetWindowPos(
+            title,
+            HWND_TOP,
+            0,
+            0,
+            rect.right,
+            bar_height,
+            SWP_NOACTIVATE,
+        );
+        ShowWindow(
+            title,
+            if state.bar_visible.get() {
+                SW_SHOWNA
+            } else {
+                SW_HIDE
+            },
+        );
+    }
     for (index, id) in NAVIGATION.into_iter().enumerate() {
         let button = GetDlgItem(hwnd, id);
         MoveWindow(
@@ -158,6 +197,15 @@ unsafe fn layout(hwnd: HWND, state: &Presentation) {
             scale(hwnd, 42),
             scale(hwnd, 38),
             1,
+        );
+        SetWindowPos(
+            button,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
         );
         ShowWindow(
             button,
@@ -224,6 +272,29 @@ unsafe extern "system" fn window_proc(
             return 1;
         }
         ShowWindow(content, SW_SHOW);
+        if state.media_only {
+            read_surface::center_media(content);
+            let title = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                null(),
+                WS_CHILD | 0x0200, // SS_CENTERIMAGE
+                0,
+                0,
+                0,
+                0,
+                hwnd,
+                VIEWER_TITLE as HMENU,
+                instance,
+                null(),
+            );
+            SendMessageW(
+                title,
+                WM_SETFONT,
+                GetStockObject(DEFAULT_GUI_FONT) as usize,
+                1,
+            );
+        }
         SetWindowSubclass(content, Some(content_proc), 1, 0);
         for (id, label) in [
             (PREVIOUS, "Previous"),
@@ -307,6 +378,11 @@ unsafe extern "system" fn window_proc(
                     SetFocus(GetDlgItem(hwnd, CONTENT));
                 }
             }
+        }
+        (WM_CTLCOLORSTATIC, _) if lparam as HWND == GetDlgItem(hwnd, VIEWER_TITLE) => {
+            SetBkColor(wparam as HDC, state.colors[0]);
+            SetTextColor(wparam as HDC, state.colors[1]);
+            return state.bar_background as isize;
         }
         (WM_ERASEBKGND, _) => return 1,
         (WM_PAINT, _) => {
