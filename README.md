@@ -84,6 +84,10 @@ A ```` ```smd-steps ```` block becomes a deck you move through with the arrow
 keys. Each step can hold maths, an image or GIF, code, a table or a Mermaid
 diagram. See the [showcase note](docs/assets/showcase/fourier-series.md).
 
+### Live, Source, Read and Split
+
+<img src="docs/assets/readme/modes.gif" width="100%" alt="Switching between Live, Source, Split and Read on a Fourier series note: Live shows the LaTeX under the caret, Source shows Markdown, Split shows both, Read is fully typeset">
+
 ### Live mode
 
 <img src="docs/assets/readme/live-mode.webp" width="100%" alt="Live mode: the equation under the caret shows its LaTeX source while the rest of the note stays typeset">
@@ -213,21 +217,28 @@ not just an accent colour: separate reader, sidebar and toolbar artwork,
 coordinated light and dark palettes, and independent styles for code, output,
 tables and callouts.
 
+<img src="docs/assets/readme/palettes.gif" width="100%" alt="Settings, Appearance: choosing the Blueprint, Copper, Plum linen, Study desk and Lazy Sunday swatches recolours the whole app">
+
+Theme colour offers four single colours (Material 3 like Android: a main colour,
+a partner for tabs and selection, a third for highlights), four multicolour
+palettes that tint the paper and ink apart with a quiet background pattern, and
+Lazy Sunday, for cat people.
+
 <table>
   <tr>
-    <td width="33%"><strong>Thor · Comic doodles</strong><br>Slate reading paper, burgundy chrome and warm brass.</td>
-    <td width="33%"><strong>Spider-Man · Web of ink</strong><br>Painted artwork, navy surfaces and dusty rose controls.</td>
-    <td width="33%"><strong>Doom · Illustrated</strong><br>Silver-sage paper, emerald actions and antique gold.</td>
+    <td width="33%"><strong>Blueprint</strong> · dark</td>
+    <td width="33%"><strong>Copper</strong> · light</td>
+    <td width="33%"><strong>Lazy Sunday</strong> · light</td>
   </tr>
   <tr>
-    <td><a href="docs/media/themes/thor-comic-dark.png"><img src="docs/media/themes/thor-comic-dark.png" width="100%" alt="Thor comic doodles custom theme with dark slate reading area and burgundy sidebar"></a></td>
-    <td><a href="docs/media/themes/spider-man-ink-dark.png"><img src="docs/media/themes/spider-man-ink-dark.png" width="100%" alt="Spider-Man custom theme with painted reader artwork, navy paper and rose controls"></a></td>
-    <td><a href="docs/media/themes/doom-illustrated-light.png"><img src="docs/media/themes/doom-illustrated-light.png" width="100%" alt="Doctor Doom custom theme with faded illustrations, light sage paper and emerald buttons"></a></td>
+    <td><img src="docs/assets/readme/palette-blueprint-dark.webp" width="100%" alt="The Blueprint palette in dark mode: navy paper with a faint grid"></td>
+    <td><img src="docs/assets/readme/palette-copper-light.webp" width="100%" alt="The Copper palette in light mode: warm paper with a copper grid"></td>
+    <td><img src="docs/assets/readme/palette-lazy-sunday-light.webp" width="100%" alt="The Lazy Sunday palette: sleepy cats drawn behind the note"></td>
   </tr>
 </table>
 
-These are real captures of user-configured themes. Character examples are
-unofficial visual demonstrations, not bundled licensed artwork; see
+Custom themes go further: separate reader, sidebar and toolbar artwork and
+styles for code, tables and callouts; see
 [artwork credits](docs/media/themes/ARTWORK.md). Start from
 [Study desk](public/themes/study-desk.supermd-theme.json) or
 [Lazy Sunday cats](public/themes/lazy-sunday-cats.supermd-theme.json), or give
