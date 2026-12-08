@@ -457,11 +457,11 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
 .p-ghost { stroke-width: 2; stroke-opacity: 0.32; }
 .p-note { fill: none; stroke: currentColor; stroke-width: 1.5; }
 .p-lab, .t-lab { fill: currentColor; font: 500 15px/1 Manrope, system-ui, sans-serif; }
-.t-node { fill: var(--bg); stroke: currentColor; stroke-opacity: 0.4; stroke-width: 1.5; }
+.t-node { fill: var(--field); stroke: currentColor; stroke-opacity: 0.4; stroke-width: 1.5; }
 .t-root { fill: var(--accent); stroke: none; }
 .t-root-lab { fill: var(--accent-ink); }
-.deck-frame .eq { margin-top: 16px; font-size: clamp(1.25rem, 1rem + 0.8vw, 1.6rem); overflow-x: auto; }
-.deck-frame mi { font-style: italic; }
+.deck-frame .eq { margin-top: 16px; font-size: clamp(1.1rem, 0.95rem + 0.6vw, 1.4rem); overflow-x: auto; }
+.deck-frame .katex-display { margin: 0; }
 
 /* Agents: two ways to connect, as real commands. */
 .connect { display: grid; gap: 16px; }
