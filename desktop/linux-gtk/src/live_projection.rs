@@ -458,6 +458,11 @@ impl Projection {
         (source - shift).clamp(0, max_view)
     }
 
+    /// Whether `buffer` is this projection's view (the editor is in Live).
+    pub(super) fn shows(&self, buffer: &gtk::TextBuffer) -> bool {
+        &self.buffer == buffer
+    }
+
     pub(super) fn to_source(&self, position: i32) -> i32 {
         let max_source = self.source.char_count();
         let mut shift = 0;
@@ -1154,6 +1159,7 @@ impl Projection {
         model: crate::table::Model,
     ) {
         let table = model.mount(view, self.size.get());
+        table.gutter.set(false);
         table.resize(view.width() - view.left_margin() - view.right_margin());
         let widget = gtk::Overlay::new();
         widget.add_css_class("live-table");

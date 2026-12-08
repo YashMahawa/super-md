@@ -27,6 +27,8 @@ pub(super) type Probe = Rc<dyn Fn(&gtk::TextView, f64, f64) -> Option<Media>>;
 pub(super) fn choices(media: &Media) -> Vec<(&'static str, &'static str)> {
     if media.source.is_vector() && media.source.svg_source().is_some() {
         vec![(tr("Copy as SVG"), "copy-svg"), (tr("Copy as PNG"), "copy-png")]
+    } else if media.source.is_gif() {
+        vec![(tr("Copy GIF"), "copy-image")]
     } else if media.source.raw_bytes().is_some() {
         vec![(tr("Copy image"), "copy-image")]
     } else {
@@ -45,9 +47,57 @@ pub(super) fn run(widget: &gtk::Widget, media: &Media, action: &str) {
     confirm(widget, copied);
 }
 
+/// Copy `text` (code, a formula's TeX) and confirm.
+pub(super) fn copy_text(widget: &gtk::Widget, text: &str) {
+    widget.clipboard().set_text(text);
+    confirm(widget, true);
+}
+
+/// Copy a formula (or any paintable) as a PNG at twice its size on the
+/// page colour.
+pub(super) fn copy_paintable(widget: &gtk::Widget, paintable: &gdk::Paintable) {
+    let paper = crate::appearance::Skin::media_look(false).paper;
+    let (width, height) = (paintable.intrinsic_width().max(1), paintable.intrinsic_height().max(1));
+    let (w, h) = (width as f32 * 2.0, height as f32 * 2.0);
+    let snapshot = gtk::Snapshot::new();
+    let color = gdk::RGBA::new(f32::from(paper[0]) / 255.0, f32::from(paper[1]) / 255.0, f32::from(paper[2]) / 255.0, 1.0);
+    snapshot.append_color(&color, &graphene::Rect::new(0.0, 0.0, w, h));
+    paintable.snapshot(&snapshot, f64::from(w), f64::from(h));
+    let texture = snapshot
+        .to_node()
+        .and_then(|node| Some(widget.native()?.renderer()?.render_texture(node, Some(&graphene::Rect::new(0.0, 0.0, w, h)))));
+    if let Some(texture) = &texture {
+        widget.clipboard().set_texture(texture);
+    }
+    confirm(widget, texture.is_some());
+}
+
+/// Finds the picture `graphics` drew under a point of its view.
+pub(super) fn graphics_probe(graphics: std::rc::Weak<crate::graphics::GraphicsPreview>) -> Probe {
+    Rc::new(move |view: &gtk::TextView, x: f64, y: f64| {
+        let graphics = graphics.upgrade()?;
+        let iter = crate::links::iter_at(view, x, y)?;
+        let (source, look) = graphics.picture_media(&iter.paintable()?)?;
+        Some(Media { source, look, area: view.iter_location(&iter) })
+    })
+}
+
 fn confirm(widget: &gtk::Widget, copied: bool) {
     let message = if copied { tr("Copied") } else { tr("Could not copy this.") };
-    let _ = widget.activate_action("note.copied", Some(&message.to_variant()));
+    if widget.activate_action("note.copied", Some(&message.to_variant())).is_err() {
+        // Outside a note (the picture viewer): the window's own overlay.
+        let mut overlay = None;
+        let mut current = Some(widget.clone());
+        while let Some(node) = current {
+            if let Some(found) = node.downcast_ref::<gtk::Overlay>() {
+                overlay = Some(found.clone());
+            }
+            current = node.parent();
+        }
+        if let Some(root) = overlay {
+            crate::chrome::brief_toast(&root, message);
+        }
+    }
 }
 
 fn copy_svg(widget: &gtk::Widget, media: &Media) -> bool {
@@ -187,11 +237,22 @@ pub(super) fn attach_hover(view: &gtk::TextView, probe: Probe) {
     button.add_controller(press);
     button.connect_clicked(move |button| {
         let Some(media) = current.borrow().clone() else { return };
-        let options = choices(&media);
-        if let [(_, action)] = options.as_slice() {
+        if let [(_, action)] = choices(&media).as_slice() {
             run(button.upcast_ref(), &media, action);
             return;
         }
+        popup_choices(button.upcast_ref(), &media, None);
+    });
+}
+
+/// A menu of `media`'s copy choices on `anchor` (at `point` in it, or below it).
+pub(super) fn popup_choices(anchor: &gtk::Widget, media: &Media, point: Option<(f64, f64)>) {
+    {
+        let options = choices(media);
+        if options.is_empty() {
+            return;
+        }
+        let button = anchor;
         let menu = gio::Menu::new();
         let actions = gio::SimpleActionGroup::new();
         for (label, name) in options {
@@ -210,20 +271,27 @@ pub(super) fn attach_hover(view: &gtk::TextView, probe: Probe) {
         popover.add_css_class("note-context-menu");
         popover.set_has_arrow(false);
         popover.set_parent(button);
+        if let Some((x, y)) = point {
+            popover.set_halign(gtk::Align::Start);
+            popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        }
         crate::glass::frost(&popover, 19.0, "surface-low");
-        popover.connect_closed(|popover| {
+        crate::glass::fit_menu_height(&popover);
+        let hover = button.has_css_class("media-copy");
+        popover.connect_closed(move |popover| {
             let popover = popover.clone();
             glib::idle_add_local_once(move || {
                 let button = popover.parent();
                 popover.unparent();
-                // The pointer went to the menu, so hide the button unless it is back on it.
-                if let Some(button) = button.filter(|button| !button.state_flags().contains(gtk::StateFlags::PRELIGHT)) {
+                // The pointer went to the menu, so hide the hover button
+                // unless it is back on it.
+                if let Some(button) = button.filter(|button| hover && !button.state_flags().contains(gtk::StateFlags::PRELIGHT)) {
                     button.set_visible(false);
                 }
             });
         });
         popover.popup();
-    });
+    }
 }
 
 /// Whether the pointer is on `button`, pressing it, or in its menu (a

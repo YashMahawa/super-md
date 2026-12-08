@@ -252,6 +252,8 @@ mod imp {
         pub(super) jump_hold: std::cell::Cell<Duration>,
         pub(super) jump_ticking: std::cell::Cell<bool>,
         pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
+        /// Each code block's span (header to end) and source, for copying.
+        pub(super) code_sources: RefCell<Vec<(gtk::TextMark, gtk::TextMark, String)>>,
         pub(super) projection: RefCell<std::rc::Weak<crate::live_projection::Projection>>,
         pub(super) properties: RefCell<Option<gtk::Widget>>,
         pub(super) code: RefCell<Vec<gtk::Widget>>,
@@ -877,6 +879,7 @@ impl ReaderView {
         self.imp().steps.borrow_mut().clear();
         self.imp().display_math.borrow_mut().clear();
         self.imp().copied_math.borrow_mut().clear();
+        self.imp().code_sources.borrow_mut().clear();
         // Drop the edited block's marks while their buffer is still alive.
         self.set_active_block(None);
         self.set_buffer(Some(buffer));
@@ -1155,6 +1158,7 @@ impl ReaderView {
             let body_start = buffer.create_mark(None, &buffer.iter_at_offset(header.offset + 2), true);
             let body_end = buffer.create_mark(None, &buffer.iter_at_offset(header.end), false);
             let header_line = buffer.create_mark(None, &buffer.iter_at_offset(header.offset), true);
+            self.imp().code_sources.borrow_mut().push((header_line.clone(), body_end.clone(), header.source.clone()));
             let lines = header.source.split('\n').count();
             let cell = header.output.and_then(|at| {
                 let mut start = buffer.iter_at_offset(at);
@@ -1502,6 +1506,53 @@ impl ReaderView {
         self.imp().display_math.borrow().iter().filter_map(|formula| formula.scroller.clone()).collect()
     }
 
+    /// The source of the code block at `iter`, header included.
+    pub(super) fn code_source_at(&self, iter: &gtk::TextIter) -> Option<String> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let offset = iter.offset();
+        self.imp().code_sources.borrow().iter().find_map(|(start, end, source)| {
+            (buffer.iter_at_mark(start).offset() <= offset && offset <= buffer.iter_at_mark(end).offset())
+                .then(|| source.clone())
+        })
+    }
+
+    /// The formula at `iter` (or, for a display formula, on its line): its
+    /// TeX without delimiters, and whether it is a display formula.
+    pub(super) fn math_source_near(&self, iter: &gtk::TextIter) -> Option<(String, bool)> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let math = self.imp().copied_math.borrow();
+        let (offset, line) = (iter.offset(), iter.line());
+        let found = math
+            .iter()
+            .map(|(mark, source)| (buffer.iter_at_mark(mark), source))
+            .filter(|(at, _)| at.offset() == offset || at.offset() + 1 == offset || at.line() == line)
+            .min_by_key(|(at, _)| (at.offset() - offset).abs())?;
+        let display = found.1.trim_start().starts_with("$$") || found.1.trim_start().starts_with("\\[");
+        // A neighbour on the same line counts only for a display formula.
+        if !display && (found.0.offset() - offset).abs() > 1 {
+            return None;
+        }
+        Some((strip_math_delimiters(found.1), display))
+    }
+
+    /// The display formula drawn under widget point (`x`, `y`).
+    pub(super) fn formula_paintable_at(&self, x: f64, y: f64) -> Option<gdk::Paintable> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let mut node = self.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(widget) = node {
+            if let Some(formula) = self.imp().display_math.borrow().iter().find(|formula| formula.holder.upcast_ref::<gtk::Widget>() == &widget) {
+                return Some(formula.paintable.clone());
+            }
+            if widget == *self.upcast_ref::<gtk::Widget>() {
+                return None;
+            }
+            node = widget.parent();
+        }
+        None
+    }
+
     pub(super) fn retain_formula_source(&self, position: gtk::TextIter, source: String) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let mark = self.buffer().create_mark(None, &position, false);
@@ -1759,4 +1810,15 @@ mod paging_tests {
         assert_eq!(buffer.selection_bounds().map(|(_, end)| end.offset()), Some(buffer.end_iter().offset()));
         window.destroy();
     }
+}
+
+/// A formula's TeX without `$…$`, `$$…$$`, `\(…\)` or `\[…\]`.
+pub(super) fn strip_math_delimiters(source: &str) -> String {
+    let text = source.trim();
+    for (open, close) in [("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)"), ("$", "$")] {
+        if let Some(inner) = text.strip_prefix(open).and_then(|rest| rest.strip_suffix(close)) {
+            return inner.trim().to_owned();
+        }
+    }
+    text.to_owned()
 }

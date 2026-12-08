@@ -370,6 +370,48 @@ pub fn link_at(source: &str, character: i32) -> Option<String> {
         })
 }
 
+/// What a right-click on character `character` of `source` can copy as a
+/// whole: the code block or the formula it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Copyable {
+    /// A fenced or indented code block's text (without the fences).
+    Code(String),
+    /// A formula's TeX (without its delimiters); `display` for a block.
+    Math { tex: String, display: bool },
+}
+
+pub fn copyable_at(source: &str, character: i32) -> Option<Copyable> {
+    let offset = match usize::try_from(character).ok()? {
+        at if at >= source.chars().count() => source.len(),
+        at => source.char_indices().nth(at)?.0,
+    };
+    let prepared = Prepared::new(source);
+    let mut code: Option<String> = None;
+    for (event, span) in prepared.events() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) if span.contains(&offset) || span.end == offset => {
+                code = Some(String::new());
+            }
+            Event::Text(text) if code.is_some() => code.as_mut().unwrap().push_str(&text),
+            Event::End(TagEnd::CodeBlock) if code.is_some() => {
+                let mut text = code.take().unwrap();
+                if text.ends_with('\n') {
+                    text.pop();
+                }
+                return Some(Copyable::Code(text));
+            }
+            Event::InlineMath(tex) if span.contains(&offset) => {
+                return Some(Copyable::Math { tex: tex.trim().to_owned(), display: false });
+            }
+            Event::DisplayMath(tex) if span.contains(&offset) || span.end == offset => {
+                return Some(Copyable::Math { tex: tex.trim().to_owned(), display: true });
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Markdown as the parser should read it: a backslash goes where GFM or the
 /// wikilink extension would misread the note, and event ranges map back to
 /// the untouched source.
@@ -633,6 +675,21 @@ fn callout_kind(source: &str) -> Option<String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphabetic() || byte == b'-'))
     .then(|| kind.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod copyable_tests {
+    use super::*;
+
+    #[test]
+    fn code_blocks_and_formulas_are_found_under_a_point() {
+        let note = "Text $a+b$ here.\n\n```rust\nfn main() {}\nlet x = 1;\n```\n\n$$\n\\int_0^1 x\\,dx\n$$\n";
+        let at = |needle: &str| note[..note.find(needle).unwrap()].chars().count() as i32;
+        assert_eq!(copyable_at(note, at("fn main")), Some(Copyable::Code("fn main() {}\nlet x = 1;".into())));
+        assert_eq!(copyable_at(note, at("a+b")), Some(Copyable::Math { tex: "a+b".into(), display: false }));
+        assert_eq!(copyable_at(note, at("\\int")), Some(Copyable::Math { tex: "\\int_0^1 x\\,dx".into(), display: true }));
+        assert_eq!(copyable_at(note, at("here")), None);
+    }
 }
 
 #[cfg(test)]

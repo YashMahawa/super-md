@@ -826,8 +826,8 @@ impl DocumentWindow {
         split_sync::attach(&document);
         link_preview::attach(&document);
         let probe = media_probe(&document);
-        context_menu::attach(&document.editor, Some(probe.clone()));
-        context_menu::attach(&document.preview, Some(probe.clone()));
+        context_menu::attach(&document.editor, Some(probe.clone()), Some(block_probe(&document)));
+        context_menu::attach(&document.preview, Some(probe.clone()), None);
         media_copy::attach_hover(&document.editor, probe.clone());
         media_copy::attach_hover(&document.preview, probe);
         let copied = gio::SimpleAction::new("copied", Some(glib::VariantTy::STRING));
@@ -2946,6 +2946,20 @@ fn media_probe(document: &Rc<DocumentWindow>) -> media_copy::Probe {
             document.projection.get()?.media_for(&paintable)?
         };
         Some(media_copy::Media { source, look, area: view.iter_location(&iter) })
+    })
+}
+
+/// Finds the code block or formula under a point of the editor, from the
+/// note's source: through the Live projection, or directly in Source.
+fn block_probe(document: &Rc<DocumentWindow>) -> context_menu::BlockProbe {
+    let weak = Rc::downgrade(document);
+    Rc::new(move |view: &gtk::TextView, iter: &gtk::TextIter| {
+        let document = weak.upgrade()?;
+        let offset = match document.projection.get() {
+            Some(projection) if projection.shows(&view.buffer()) => projection.to_source(iter.offset()),
+            _ => iter.offset(),
+        };
+        smd_document::copyable_at(&document.text(), offset)
     })
 }
 

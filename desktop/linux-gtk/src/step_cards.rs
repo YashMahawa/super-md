@@ -101,6 +101,13 @@ impl Body {
             }
         }
         crate::links::connect_reader(&view);
+        // Pictures, tables, code and formulas copy from the right-click
+        // menu, and pictures from a hover button, as in the note.
+        let probe = graphics.as_ref().map(|graphics| crate::media_copy::graphics_probe(Rc::downgrade(graphics)));
+        crate::context_menu::attach(view.upcast_ref(), probe.clone(), None);
+        if let Some(probe) = probe {
+            crate::media_copy::attach_hover(view.upcast_ref(), probe);
+        }
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         let target = view.downgrade();
