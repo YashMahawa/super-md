@@ -643,6 +643,26 @@ mod table_math_tests {
     }
 
     #[test]
+    fn bare_absolute_value_bars_in_table_cells_stay_maths() {
+        // Same fixture as the PDF regression: GTK and Android read these runs.
+        let note = "Before $|t|$ after.\n\n| Expression | Meaning |\n|---|---|\n| $|t|$ | exact case |\n| $\\|t\\|$ | escaped bars |\n| $\\lvert t\\rvert$ | named delimiters |\n| $e^{-a|t|}$ | expression with bars |\n| $2|t|$ | number then bars |\n| $\\vert t\\vert$ | named bars |\n";
+        let blocks = rich_presentation(note);
+        let math: Vec<_> = blocks
+            .iter()
+            .flat_map(|block| block.runs.iter())
+            .filter(|run| run.kind == RunKind::Math)
+            .map(|run| run.text.as_str())
+            .collect();
+        for expected in ["|t|", "\\lvert t\\rvert", "e^{-a|t|}", "2|t|", "\\vert t\\vert"] {
+            assert!(math.contains(&expected), "{expected} missing from {math:?}");
+        }
+        assert!(math.iter().filter(|tex| **tex == "|t|").count() >= 2, "{math:?}");
+        let text: String = blocks.iter().flat_map(|block| &block.runs).filter(|run| run.kind == RunKind::Text).map(|run| run.text.as_str()).collect();
+        assert!(!text.contains('$') && !text.contains("vert"), "{text}");
+        assert!(text.contains("number then bars"), "{text}");
+    }
+
+    #[test]
     fn pictures_keep_their_link_and_blocks_their_source_start() {
         let note = "Intro\n\n[![Talk](https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg)](https://youtu.be/dQw4w9WgXcQ?t=42)\n\n![Plain](a.png)\n";
         let blocks = rich_presentation(note);

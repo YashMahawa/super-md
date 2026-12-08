@@ -405,7 +405,8 @@ fn run() -> Result<()> {
         let request: ExportRequest = serde_json::from_str(&input)?;
         let assets = request.assets.into_iter().map(|(name,data)| Ok((name,STANDARD.decode(data)?))).collect::<Result<HashMap<_,_>>>()?;
         atomic_write(Path::new(output), &smd_core::export(&request.content, &request.options, &assets)?)?;
-        println!("{}", serde_json::json!({"output": output})); return Ok(());
+        let warnings = smd_core::diagnostics::last_export_warnings();
+        println!("{}", if warnings.is_empty() { serde_json::json!({"output": output}) } else { serde_json::json!({"output": output, "warnings": warnings}) }); return Ok(());
     }
     let path = PathBuf::from(args.get(1).context("Expected note path")?);
     let (markdown, note) = read_note(&path)?;

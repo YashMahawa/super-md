@@ -515,11 +515,46 @@ fn describe_errors(world: &ExportWorld, errors: &[typst::diag::SourceDiagnostic]
     described.join("; ")
 }
 
+thread_local! {
+    static LAST_EXPORT_WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Content the template could not fit at its readable floor (it wraps or
+/// extends into the margin instead of shrinking further), one note per item.
+fn layout_warnings(document: &typst_layout::PagedDocument) -> Vec<String> {
+    use typst::foundations::{Label, Selector, Value};
+    use typst::introspection::Introspector;
+    let Some(label) = Label::new(typst::utils::PicoStr::intern("smd-pdf-overflow")) else { return Vec::new() };
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for item in document.introspector().query(&Selector::Label(label)) {
+        let kind = match item.get_by_name("value") {
+            Ok(Value::Str(kind)) => kind.to_string(),
+            _ => "content".into(),
+        };
+        match counts.iter_mut().find(|(existing, _)| *existing == kind) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((kind, 1)),
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(kind, count)| {
+            let (plural, verb) = if count == 1 { ("", "extends") } else { ("s", "extend") };
+            format!("{count} {kind}{plural} still wider than the page at the minimum readable size {verb} into the margin")
+        })
+        .collect()
+}
+
 fn compile_and_encode(world: ExportWorld) -> Result<Vec<u8>> {
     let _evict = EvictAfterPdf;
-    let document = typst::compile(&world)
+    let document = typst::compile::<typst_layout::PagedDocument>(&world)
         .output
         .map_err(|errors| anyhow!("PDF typesetting failed: {}", describe_errors(&world, &errors)))?;
+    let warnings = layout_warnings(&document);
+    for warning in &warnings {
+        eprintln!("Super MD PDF warning: {warning}");
+    }
+    LAST_EXPORT_WARNINGS.with(|last| *last.borrow_mut() = warnings);
     let pdf = typst_pdf::pdf(&document, &Default::default())
         .map_err(|errors| anyhow!("PDF encoding failed: {errors:?}"))?;
     drop(document);
@@ -638,6 +673,11 @@ pub mod diagnostics {
 
     pub fn system_font_face_load_count() -> usize {
         SYSTEM_FONT_FACE_LOADS.load(Ordering::SeqCst)
+    }
+
+    /// Layout warnings from this thread's most recent PDF export.
+    pub fn last_export_warnings() -> Vec<String> {
+        LAST_EXPORT_WARNINGS.with(|last| last.borrow().clone())
     }
 
     pub fn custom_font_cache_stats() -> CustomFontCacheStats {
