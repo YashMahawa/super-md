@@ -25,7 +25,7 @@ Desktop opens the verified EXE or architecture-specific DMG with normal OS
 approval. On portable Linux builds, Install update extracts the verified AppImage
 without FUSE into a versioned per-user installation and atomically changes the
 stable launcher. It does not start a competing instance, kill windows, or rewrite
-notes. Close and reopen Super MD to use the new version. The old installation is
+notes. Close and reopen Reze to use the new version. The old installation is
 kept for rollback. DEB/RPM installs use the matching release package and the system
 package manager; the updater never replaces system-managed files.
 
@@ -43,7 +43,7 @@ option because their installer already registers the application.
 ### Android Downloads and cleanup
 
 Android stages the verified APK in private app storage and publishes a copy to
-Downloads → Super MD using the system Downloads provider. Android 8–9 asks for
+Downloads → Reze using the system Downloads provider. Android 8–9 asks for
 storage permission for the public copy; refusing it does not prevent a private
 verified installation. Modern Android needs no broad storage permission.
 

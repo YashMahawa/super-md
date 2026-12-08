@@ -19,7 +19,7 @@ updater who installs updates.
 
 ### Rename from Super MD
 
-The app was called Super MD (package `super-md`, app ID `dev.supermd.SuperMD`,
+Until 0.7.0 beta.4 the app was called Super MD (package `super-md`, app ID `dev.supermd.SuperMD`,
 command `super-md`). Reze keeps it working for one release:
 
 - the `reze` package declares `Provides`/`Replaces`/`Breaks` (deb),
@@ -34,9 +34,17 @@ command `super-md`). Reze keeps it working for one release:
   under the old name; when both exist, what `reze` lacks is moved over and the
   rest is kept in `reze/super-md-leftovers-DATE`;
 - `mimeapps.list` defaults for the old entry follow it to the new one;
-- `install.sh` replaces the old repository entries (they pointed at
-  `yashmahawa.github.io/super-md`, which no longer exists), the old AppImage
-  under `~/.local/lib/super-md` and its desktop files;
+- the Pages repositories keep answering Super MD's entries for one release:
+  apt lists a transitional `super-md` package that depends on `reze`, pacman
+  serves the same database as `[super-md]` too, dnf's `Obsoletes` swaps the
+  package, and `super-md.asc` / `apt/super-md-archive-keyring.gpg` stay (same
+  key, fingerprint `7F2F 4DE0 749F CB6C F258 F571 E103 6308 6D93 4BF4`);
+- the release carries a `Super-MD-<version>-x86_64.AppImage` copy so Super MD
+  AppImages can update themselves into Reze;
+- `install.sh` replaces the old repository entries (`super-md.sources`,
+  `super-md.repo`, `[super-md]` and the old keyring), the old AppImage under
+  `~/.local/lib/super-md` and its desktop files; `--uninstall` removes both
+  names;
 - the `.smd`/`.fmd` MIME types (`application/vnd.supermd.*`) are unchanged.
 
 ## Install

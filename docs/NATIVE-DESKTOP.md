@@ -55,7 +55,7 @@ different contents are preserved, and exports cannot overwrite the open note.
 Open a folder from the launcher or show the folder sidebar within a note.
 Both keep a shared list of recently opened notes and let you pin entries.
 Ctrl+N or Ctrl+Shift+N opens a separate window.
-Drag tabs to change their order or drop one onto a different Super MD window.
+Drag tabs to change their order or drop one onto a different Reze window.
 Right-click a tab and choose Move to new window to give it its own window.
 Edits and undo history move with the tab.
 In Read and the Split preview, click an inline Markdown link to go to a
@@ -78,7 +78,7 @@ Ctrl++ and Ctrl+- change zoom and Ctrl+0 resets the current tab while keeping
 the default reading size.
 
 The Appearance pane offers light, dark, and black palettes, the bundled presets,
-and import for Super MD theme JSON files. GTK applies palette colors and reader,
+and import for Reze theme JSON files. GTK applies palette colors and reader,
 sidebar, and toolbar artwork. Images and diagrams have separate appearance
 settings that also apply in the diagram viewer. Settings blur the document and
 chrome behind the panel inside the application window.
@@ -180,7 +180,7 @@ The entry point also prefers the laptop's Qt screen before showing the window.
 
 ## System integration
 
-Super MD opens as an ordinary resizable window. Tiling/floating placement belongs
+Reze opens as an ordinary resizable window. Tiling/floating placement belongs
 to the desktop compositor; do not install a forced-floating application rule.
 Study fullscreen is explicit (Fullscreen / F11), Esc exits, and a maximized
 window returns maximized. The default file manager remains unchanged.
@@ -189,8 +189,8 @@ Linux uses Qt's bundled XDG desktop portal theme for system file/folder pickers.
 Folder selection checks for FileChooser portal v3+ asynchronously and reports
 an unavailable system picker instead of opening an in-app folder browser.
 Windows/macOS use the native Qt platform picker. The desktop entry supports
-`inode/directory`; passing a local directory to `super-md` opens its sidebar.
-Windows installs an Open folder with Super MD context-menu action. macOS handles
+`inode/directory`; passing a local directory to `reze` opens its sidebar.
+Windows installs an Open folder with Reze context-menu action. macOS handles
 native file-open events and declares folder support to Launch Services.
 Reference: https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html
 

@@ -270,8 +270,8 @@ jobs:
           sh packaging/linux/install.sh --yes --no-agents
           sh packaging/linux/check-user-migration.sh verify
           test "$(cat "$HOME/.local/share/reze/installer/method")" = pacman
-          grep -A2 -x '\[super-md\]' /etc/pacman.conf
-          grep -A2 -x '\[super-md\]' /etc/pacman.conf | grep -qx 'SigLevel = Required'
+          grep -A2 -x '\[reze\]' /etc/pacman.conf
+          grep -A2 -x '\[reze\]' /etc/pacman.conf | grep -qx 'SigLevel = Required'
           pacman-key --list-keys "$REPO_KEY" >/dev/null
           pacman -Q reze
           sh packaging/linux/check-desktop.sh system
@@ -446,6 +446,9 @@ jobs:
           printf '%s\n' "$SUPERMD_UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update.pem"
           mkdir release
           cp dist/*.AppImage dist/*.deb dist/*.tar.gz rpm/*.rpm arch/*.pkg.tar.zst release/
+          # Super MD 0.7.0 betas update their AppImage from this name: keep it for
+          # the first release after the rename, then drop these two lines.
+          for image in release/Reze-*-x86_64.AppImage; do cp "$image" "release/Super-MD-${image#release/Reze-}"; done
           python3 packaging/linux/package.py sums --dir release --key "$RUNNER_TEMP/update.pem"
           rm -f "$RUNNER_TEMP/update.pem"
       - name: Upload to the GitHub release
@@ -475,6 +478,9 @@ jobs:
           python3 packaging/linux/package.py apt-repo --debs dist --repo site/apt --key-id "$REPO_KEY" \
             --passphrase-file "$RUNNER_TEMP/passphrase"
           python3 packaging/linux/package.py repo-key --key-id "$REPO_KEY" --out site/reze.asc
+          # Super MD's key paths (same key) stay served for setups made before the rename.
+          cp site/reze.asc site/super-md.asc
+          cp site/apt/reze-archive-keyring.gpg site/apt/super-md-archive-keyring.gpg
           # The containers below start their own gpg-agent on the same keyring.
           gpgconf --kill gpg-agent
       - name: Update the signed pacman repository (repo-add in Arch)

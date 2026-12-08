@@ -13,8 +13,8 @@ import {
 } from "./release-guards.mjs";
 const guardScript = fileURLToPath(new URL("./release-guards.mjs", import.meta.url));
 const linuxNames = (v, rpm = v.replace("-", "."), pacman = v.replace("-", "")) => [
-  `Super-MD-${v}-x86_64.AppImage`, `super-md_${v}_amd64.deb`, `super-md-${rpm}-1.fc42.x86_64.rpm`,
-  `super-md-${pacman}-1-x86_64.pkg.tar.zst`, `super-md-${v}-x86_64.tar.gz`, "SHA256SUMS-linux", "SHA256SUMS-linux.sig",
+  `Reze-${v}-x86_64.AppImage`, `reze_${v}_amd64.deb`, `reze-${rpm}-1.fc42.x86_64.rpm`,
+  `reze-${pacman}-1-x86_64.pkg.tar.zst`, `reze-${v}-x86_64.tar.gz`, "SHA256SUMS-linux", "SHA256SUMS-linux.sig",
 ];
 const uploaded = (names) => names.map((name) => ({ name, size: 100_000, state: "uploaded" }));
 test("stable and dotted pre-release tags are accepted; malformed ones are not", () => {
@@ -66,7 +66,7 @@ test("a release needs every Linux package and, when asked, the Android release A
     assert.throws(() => validateAssets(tag, [{ ...linux[0], state: "new" }, ...linux.slice(1)]));
     assert.throws(() => validateAssets(tag, [{ ...linux[0], size: 0 }, ...linux.slice(1)]));
     assert.throws(() => validateAssets(tag, linux, { android: true }), /Android/);
-    const apk = { name: `Super-MD-${version}-arm64-release.apk`, size: 30_000_000, state: "uploaded" };
+    const apk = { name: `Reze-${version}-arm64-release.apk`, size: 30_000_000, state: "uploaded" };
     assert.equal(validateAssets(tag, [...linux, apk], { android: true }), true);
     assert.throws(() => validateAssets(tag, [...linux, { ...apk, name: "app-debug.apk" }], { android: true }));
   }
@@ -79,7 +79,7 @@ test("repository README routes installer downloads through the latest GitHub Rel
 });
 test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned binary links, and invalid latest-download paths", () => {
   const valid = [
-    "# Super MD",
+    "# Reze",
     "[Walkthrough](https://github.com/YashMahawa/reze/releases/download/v0.5.1/super-md-demo.mp4)",
     "## Download",
     "Get installers from the [latest GitHub Release](https://github.com/YashMahawa/reze/releases/latest).",
@@ -120,7 +120,7 @@ test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned
     /relative release link/,
   );
   assert.throws(
-    () => validateReadmeReleaseLinks(`${valid}\nGet **Super MD 0.6.6** now.`),
+    () => validateReadmeReleaseLinks(`${valid}\nGet **Reze 0.6.6** now.`),
     /must not hardcode release version 0\.6\.6/,
   );
   assert.throws(
@@ -130,9 +130,9 @@ test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        "# Super MD\n## Download\nSee [checksums](https://github.com/YashMahawa/reze/releases/latest/download/SHA256SUMS).",
+        "# Reze\n## Download\nSee [checksums](https://github.com/YashMahawa/reze/releases/latest/download/SHA256SUMS).",
       ),
-    /must route downloads through https:\/\/github\.com\/YashMahawa\/super-md\/releases\/latest/,
+    /must route downloads through https:\/\/github\.com\/YashMahawa\/reze\/releases\/latest/,
   );
   assert.throws(
     () =>

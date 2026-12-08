@@ -30,15 +30,15 @@ export function expectedAssets(version, { android = false } = {}) {
   const rpm = `(?:${escape(version.replace("-", "~"))}|${escape(version.replace("-", "."))})`;
   const pacman = escape(version.replace("-", ""));
   const roles = {
-    "Linux AppImage": new RegExp(`^Super-MD-${escape(version)}-x86_64\\.AppImage$`),
-    "Linux Debian package": new RegExp(`^super-md_${escape(version)}_amd64\\.deb$`),
-    "Linux RPM package": new RegExp(`^super-md-${rpm}-\\d+\\.[a-z0-9]+\\.x86_64\\.rpm$`),
-    "Linux pacman package": new RegExp(`^super-md-${pacman}-\\d+-x86_64\\.pkg\\.tar\\.zst$`),
-    "Linux tarball": new RegExp(`^super-md-${escape(version)}-x86_64\\.tar\\.gz$`),
+    "Linux AppImage": new RegExp(`^Reze-${escape(version)}-x86_64\\.AppImage$`),
+    "Linux Debian package": new RegExp(`^reze_${escape(version)}_amd64\\.deb$`),
+    "Linux RPM package": new RegExp(`^reze-${rpm}-\\d+\\.[a-z0-9]+\\.x86_64\\.rpm$`),
+    "Linux pacman package": new RegExp(`^reze-${pacman}-\\d+-x86_64\\.pkg\\.tar\\.zst$`),
+    "Linux tarball": new RegExp(`^reze-${escape(version)}-x86_64\\.tar\\.gz$`),
     "Linux checksums": /^SHA256SUMS-linux$/,
     "Linux checksum signature": /^SHA256SUMS-linux\.sig$/,
   };
-  if (android) roles["Android arm64 release APK"] = new RegExp(`^Super-MD-${escape(version)}-arm64-release\\.apk$`);
+  if (android) roles["Android arm64 release APK"] = new RegExp(`^Reze-${escape(version)}-arm64-release\\.apk$`);
   return roles;
 }
 export function validateAssets(tag, assets, options = {}) {
@@ -55,7 +55,7 @@ export function validateAssets(tag, assets, options = {}) {
 
 function extractRepoReleaseUrls(text) {
   const urls = [];
-  for (const match of text.matchAll(/https?:\/\/github\.com\/YashMahawa\/super-md\/releases(?:\/[^\s)"'>`]*)?/gi)) {
+  for (const match of text.matchAll(/https?:\/\/github\.com\/YashMahawa\/(?:reze|super-md)\/releases(?:\/[^\s)"'>`]*)?/gi)) {
     urls.push(match[0].replace(/[.,;:]+$/, ""));
   }
   return urls;
@@ -65,7 +65,7 @@ export function validateReadmeReleaseLinks(markdown, { allowedPinnedUrls = DEFAU
   if (typeof markdown !== "string" || markdown.length === 0) {
     throw new Error("README content must be a non-empty string");
   }
-  const relativeMatch = /(?:href\s*=\s*["']|\]\(\s*<?)((?:\/YashMahawa\/super-md)?\/?(?:\.\.\/)*releases(?:\/[^\s)"'>`]*)?)/i.exec(markdown);
+  const relativeMatch = /(?:href\s*=\s*["']|\]\(\s*<?)((?:\/YashMahawa\/(?:reze|super-md))?\/?(?:\.\.\/)*releases(?:\/[^\s)"'>`]*)?)/i.exec(markdown);
   if (relativeMatch) {
     throw new Error(`Use canonical latest GitHub Release URL instead of relative release link: ${relativeMatch[1]}`);
   }

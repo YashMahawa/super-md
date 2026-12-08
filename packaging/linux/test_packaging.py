@@ -166,7 +166,7 @@ def throwaway_gpg_key(test: unittest.TestCase) -> str:
     patcher = unittest.mock.patch.dict("os.environ", {"GNUPGHOME": str(home)})
     patcher.start()
     test.addCleanup(patcher.stop)
-    subprocess.run(["gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Super MD test <test@invalid>",
+    subprocess.run(["gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Reze test <test@invalid>",
                     "ed25519", "sign", "1d"], check=True, capture_output=True)
     listing = subprocess.run(["gpg", "--list-keys", "--with-colons"], check=True, capture_output=True, text=True).stdout
     return next(line.split(":")[9] for line in listing.splitlines() if line.startswith("fpr"))
@@ -180,7 +180,7 @@ class PacmanRepository(unittest.TestCase):
         work.mkdir()
         (work / "PKGBUILD").write_text(
             f"pkgname=reze\npkgver={version}\npkgrel=1\npkgdesc=test\narch=(x86_64)\nlicense=(MIT)\n"
-            "options=(!debug)\npackage() { install -Dm644 /dev/null \"$pkgdir/usr/share/super-md-test\"; }\n")
+            "options=(!debug)\npackage() { install -Dm644 /dev/null \"$pkgdir/usr/share/reze-test\"; }\n")
         env = dict(os.environ, PKGDEST=str(folder / "pkgs"), PACKAGER="Test <test@invalid>")
         subprocess.run(["makepkg", "--nodeps", "--noconfirm", "--clean"], cwd=work, check=True, env=env,
                        capture_output=True)
@@ -195,7 +195,7 @@ class PacmanRepository(unittest.TestCase):
         for version in ("0.7.0beta.1", "0.7.0beta.2", "0.7.0rc.1", "0.7.0"):
             pkgs = self.build(folder, version)
             package.build_pacman_repo(argparse.Namespace(pkgs=pkgs, repo=repo, key_id=key, passphrase_file=None,
-                                                         keep=3, name="reze"))
+                                                         keep=3, name="reze", alias=["super-md"]))
         names = sorted(p.name for p in repo.iterdir())
         self.assertNotIn("reze-0.7.0beta.1-1-x86_64.pkg.tar.zst", names)
         for version in ("0.7.0beta.2", "0.7.0rc.1", "0.7.0"):
@@ -210,6 +210,40 @@ class PacmanRepository(unittest.TestCase):
                                  text=True).stdout
         self.assertIn("reze-0.7.0-1/desc", listing)
         self.assertNotIn("rc.1", listing)
+        # A pacman.conf still naming [super-md] reads the same signed database.
+        self.assertEqual((repo / "super-md.db").read_bytes(), (repo / "reze.db").read_bytes())
+        subprocess.run(["gpg", "--verify", str(repo / "super-md.db.sig"), str(repo / "super-md.db")],
+                       check=True, capture_output=True)
+
+
+@unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("gpg"), "needs dpkg-deb and gpg")
+class AptRepository(unittest.TestCase):
+    def test_signed_repository_with_a_transitional_super_md_package(self):
+        key = throwaway_gpg_key(self)
+        folder = Path(tempfile.mkdtemp(dir=Path.home() / ".cache"))
+        self.addCleanup(shutil.rmtree, folder)
+        root = folder / "root"
+        (root / "DEBIAN").mkdir(parents=True)
+        (root / "DEBIAN/control").write_text("Package: reze\nVersion: 0.7.0~beta.4\nArchitecture: amd64\n"
+                                             "Maintainer: T <t@invalid>\nDescription: test\n")
+        (folder / "debs").mkdir()
+        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root),
+                        str(folder / "debs/reze_0.7.0-beta.4_amd64.deb")], check=True, capture_output=True)
+        repo = folder / "site/apt"
+        package.build_apt_repo(argparse.Namespace(debs=folder / "debs", repo=repo, key_id=key, passphrase_file=None,
+                                                  keep=3, url="file:///x", transitional=True))
+        packages = (repo / "dists/stable/main/binary-amd64/Packages").read_text()
+        self.assertIn("Package: reze\nVersion: 0.7.0~beta.4", packages)
+        self.assertIn("Package: super-md\nVersion: 0.7.0~beta.4", packages)
+        self.assertIn("Depends: reze (>= 0.7.0~beta.4)", packages)
+        self.assertTrue((repo / "pool/main/r/reze/super-md_0.7.0-beta.4_all.deb").is_file())
+        self.assertTrue((repo / "reze-archive-keyring.gpg").is_file())
+        self.assertIn("reze-archive-keyring.gpg", (repo / "reze.sources").read_text())
+        subprocess.run(["gpg", "--verify", str(repo / "dists/stable/InRelease")], check=True, capture_output=True)
+        # Without the transitional package (a release later) only reze is listed.
+        package.build_apt_repo(argparse.Namespace(debs=folder / "debs", repo=repo, key_id=key, passphrase_file=None,
+                                                  keep=3, url="file:///x", transitional=False))
+        self.assertNotIn("super-md", (repo / "dists/stable/main/binary-amd64/Packages").read_text())
 
 
 class Launcher(unittest.TestCase):

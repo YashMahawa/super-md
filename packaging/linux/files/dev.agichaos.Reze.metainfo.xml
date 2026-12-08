@@ -25,7 +25,7 @@
   <replaces>
     <id>dev.supermd.SuperMD</id>
   </replaces>
-  <url type="homepage">https://reze.agichaos.dev/</url>
+  <url type="homepage">https://reze.vexlor.dev/</url>
   <url type="vcs-browser">https://github.com/YashMahawa/reze</url>
   <url type="bugtracker">https://github.com/YashMahawa/reze/issues</url>
   <provides>

@@ -19,7 +19,7 @@
 #   --no-agents       do not touch any agent
 #   --yes             answer yes to every question (agents included)
 #   --version V       install this release's AppImage (e.g. 0.7.0-beta.1);
-#                     the default is the latest stable release
+#                     the default is the newest release, betas included
 #   --from DIR        use release files already in DIR (offline/testing)
 #   --uninstall       remove Reze and what this installer added
 #                     (package, repository configuration and signing key)
@@ -194,7 +194,7 @@ install_apt() {
     workdir
     get "$APT_URL/reze-archive-keyring.gpg" "$tmp/keyring.gpg"
     as_root install -Dm644 "$tmp/keyring.gpg" /usr/share/keyrings/reze-archive-keyring.gpg
-    # Super MD's repository entry points at an address that no longer exists.
+    # Reze's repository entry replaces Super MD's.
     as_root rm -f "$OLD_APT_SOURCES" "$OLD_APT_KEYRING"
     printf 'Types: deb\nURIs: %s\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /usr/share/keyrings/reze-archive-keyring.gpg\n' \
         "$APT_URL" | as_root tee /etc/apt/sources.list.d/reze.sources >/dev/null
@@ -218,7 +218,7 @@ install_pacman() {
     as_root pacman-key --lsign-key "$REPO_KEY" >/dev/null 2>&1 ||
         { as_root pacman-key --init >/dev/null 2>&1 && as_root pacman-key --lsign-key "$REPO_KEY" >/dev/null 2>&1; } ||
         { remove_pacman_repo; return 1; }
-    # Super MD's [super-md] section points at an address that no longer exists.
+    # Reze's [reze] section replaces Super MD's [super-md].
     remove_pacman_section super-md
     if ! grep -qx '\[reze\]' "$PACMAN_CONF"; then
         printf '\n# Reze (added by install.sh; removed by install.sh --uninstall)\n[reze]\nSigLevel = Required\nServer = %s/$arch\n' \
@@ -256,7 +256,7 @@ install_dnf() {
     exists "$RPM_URL/repodata/repomd.xml" || return 1
     fetch_repo_key || return 1
     say "Adding the Reze dnf repository"
-    # Super MD's repository file points at an address that no longer exists.
+    # Reze's repository file replaces Super MD's.
     as_root rm -f "$OLD_YUM_REPO"
     printf '[reze]\nname=Reze\nbaseurl=%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s\nmetadata_expire=6h\n' \
         "$RPM_URL" "$PAGES/reze.asc" | as_root tee "$YUM_REPO" >/dev/null
@@ -295,12 +295,28 @@ verify_signature() { # SUMS SIG
         -in "$1" -sigfile "$2" >/dev/null 2>&1 || die "the release signature does not match Reze's key; nothing was installed"
 }
 
+# The newest published release, pre-releases included (GitHub's "latest"
+# skips them, which would install 0.6.34 instead of the 0.7.0 betas). The
+# releases list is newest first and shows no drafts to anonymous callers.
+newest_release() {
+    if [ -z "$from" ] && have curl; then
+        tag=$(curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -H 'Accept: application/vnd.github+json' \
+                "https://api.github.com/repos/$REPO/releases?per_page=20" 2>/dev/null |
+            sed -n 's/^ *"tag_name": *"\(v[0-9][0-9A-Za-z.+~-]*\)",*$/\1/p' | head -n1)
+        if [ -n "$tag" ]; then
+            echo "$RELEASES/download/$tag"
+            return 0
+        fi
+    fi
+    echo "$RELEASES/latest/download"
+}
+
 install_appimage() {
     [ "$(uname -m)" = x86_64 ] || die "Reze for Linux is built for x86_64 only"
     have curl || [ -n "$from" ] || die "curl is required"
     workdir
     case "$version" in
-        "") base="$RELEASES/latest/download" ;;
+        "") base=$(newest_release) ;;
         *[!0-9A-Za-z.-]*) die "not a version: $version" ;;
         *) base="$RELEASES/download/v$version" ;;
     esac

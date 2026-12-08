@@ -1,6 +1,6 @@
-# Super MD CLI and MCP interface
+# Reze CLI and MCP interface
 
-For an agent-ready workflow, use [the Super MD skill](skills/super-md/SKILL.md).
+For an agent-ready workflow, use [the Reze skill](skills/super-md/SKILL.md).
 Settings → AI agents → **Save setup instructions** includes this skill with the
 connection details for that installation, on desktop and Android. Keep that
 export private because a configured cloud connector URL grants access.
@@ -28,19 +28,19 @@ Qt, WebEngine, the browser, or scientific packages. Run it with Python 3.11 or
 newer and an explicit allowed root:
 
 ```sh
-super-md agent --root /path/to/notes inspect chapter.smd
-super-md agent --root /path/to/notes read chapter.smd --limit 4000
-super-md agent --root /path/to/notes read chapter.smd --heading 2
-super-md agent --root /path/to/notes read chapter.smd --heading "7.4"
-super-md agent --root /path/to/notes read chapter.smd --view source
-super-md agent --root /path/to/notes search chapter.smd "assumption" --limit 25
-super-md agent --root /path/to/notes search chapter.smd "assumption" --offset 1400 --whole-word
-super-md agent --root /path/to/notes search chapter.smd 'assumpt[a-z]+' --regex --case-sensitive
-super-md agent --root /path/to/notes assets chapter.smd
-super-md agent --root /path/to/notes replace-asset chapter.smd ASSET_ID 'replacement image.svg' --revision SHA256
-super-md agent --root /path/to/notes export chapter.md smd portable.smd
-super-md agent --root /path/to/notes export chapter.md pdf print.pdf --options-json '{"pageSize":"letter","margin":18}'
-super-md agent --root /path/to/notes export chapter.smd obsidian chapter-obsidian.zip
+reze agent --root /path/to/notes inspect chapter.smd
+reze agent --root /path/to/notes read chapter.smd --limit 4000
+reze agent --root /path/to/notes read chapter.smd --heading 2
+reze agent --root /path/to/notes read chapter.smd --heading "7.4"
+reze agent --root /path/to/notes read chapter.smd --view source
+reze agent --root /path/to/notes search chapter.smd "assumption" --limit 25
+reze agent --root /path/to/notes search chapter.smd "assumption" --offset 1400 --whole-word
+reze agent --root /path/to/notes search chapter.smd 'assumpt[a-z]+' --regex --case-sensitive
+reze agent --root /path/to/notes assets chapter.smd
+reze agent --root /path/to/notes replace-asset chapter.smd ASSET_ID 'replacement image.svg' --revision SHA256
+reze agent --root /path/to/notes export chapter.md smd portable.smd
+reze agent --root /path/to/notes export chapter.md pdf print.pdf --options-json '{"pageSize":"letter","margin":18}'
+reze agent --root /path/to/notes export chapter.smd obsidian chapter-obsidian.zip
 ```
 
 `inspect` includes the first bounded outline page. `read --heading` accepts its
@@ -48,7 +48,7 @@ super-md agent --root /path/to/notes export chapter.smd obsidian chapter-obsidia
 as `7.4`. A selected read includes nested headings up to the next heading at
 the same or higher level; use its `next_offset` to page through that section.
 
-For a source checkout without the packaged launcher, replace `super-md agent`
+For a source checkout without the packaged launcher, replace `reze agent`
 with `python desktop/agent_cli.py`.
 
 Success and failure both return one JSON object on stdout. Image extraction
@@ -77,8 +77,8 @@ extract operation.
 Create-only operations never replace a file:
 
 ```sh
-printf '# Meeting\n\nNotes\n' | super-md agent --root /path/to/notes create meeting.smd --stdin
-super-md agent --root /path/to/notes create draft.md --content-file seed.md
+printf '# Meeting\n\nNotes\n' | reze agent --root /path/to/notes create meeting.smd --stdin
+reze agent --root /path/to/notes create draft.md --content-file seed.md
 ```
 
 Patch operations require the current SHA-256 revision from `inspect` or `read`.
@@ -99,8 +99,8 @@ For quick edits, keep only the revision and small outline/search results in the
 agent context, then send a narrow patch:
 
 ```sh
-revision=$(super-md agent --root /path/to/notes inspect chapter.smd | jq -r '.result.revision')
-super-md agent --root /path/to/notes patch chapter.smd --revision "$revision" \
+revision=$(reze agent --root /path/to/notes inspect chapter.smd | jq -r '.result.revision')
+reze agent --root /path/to/notes patch chapter.smd --revision "$revision" \
   --operations-json '[{"type":"replace","old":"draft phrase","new":"final phrase"}]'
 ```
 
@@ -118,14 +118,14 @@ remain compatible with the portable SMD format.
 
 The `export` command writes a new file inside an allowed root and never replaces
 an existing output. `obsidian` writes a ZIP of one plain `.md` and an `assets/`
-folder: step cards become collapsible `[!example]-` callouts, Super MD diagram,
+folder: step cards become collapsible `[!example]-` callouts, Reze diagram,
 tree and chart blocks become SVG images (their source kept in an HTML comment),
 and maths, Mermaid, callouts, wikilinks and frontmatter stay as Obsidian reads
 them. Links to other `.smd` notes point at `.md`. PDF export uses the native `smd-engine` and accepts the
 desktop page controls: `pageSize`, `margin`, `fontSize`, `lineHeight`,
 `paragraphSpacing`, `fontFamily`, `pageNumbers`, `themed`, and `themeAccent`.
 The engine is found automatically beside the installed launchers (the install
-folder, `/usr/lib/super-md`, the AppImage's `$APPDIR`), from `SUPERMD_ENGINE` or
+folder, `/usr/lib/reze`, the AppImage's `$APPDIR`), from `SUPERMD_ENGINE` or
 on `PATH`; `--engine` overrides it. Its fonts are built in; `--font-dir` (or a
 `fonts` folder beside the engine) adds bounded TTF/OTF assets. Local images are
 loaded only from inside the note's folder. Mermaid diagrams and `smd-chart`
@@ -145,12 +145,12 @@ The MCP server uses the official Python SDK v2 stable Streamable HTTP and stdio
 transports. Local desktop hosts should use stdio, with each workspace passed as
 an explicit root in the host's MCP server command. On Windows, use the
 packaged `super-md-cli.exe` console launcher so MCP can access stdin/stdout;
-on Linux and macOS, use `super-md` (inside `Super MD.app/Contents/MacOS` on
+on Linux and macOS, use `reze` (inside `Reze.app/Contents/MacOS` on
 macOS). Example command and args:
 
 ```json
 {
-  "command": "/path/to/super-md",
+  "command": "/path/to/reze",
   "args": [
     "agent",
     "mcp",
@@ -270,7 +270,7 @@ worker. Token contents are never accepted on the command line or printed.
 ## Remote and cloud use
 
 For live desktop and Android notes, open **Settings → AI agents**, create a
-pairing on your chosen Super MD relay, enable access, and copy the MCP connector
+pairing on your chosen Reze relay, enable access, and copy the MCP connector
 URL to your AI client. Both Streamable HTTP and legacy SSE use that same URL.
 Use the exported pairing file to join another trusted device; its own device
 key is generated locally. `list_devices` reports online devices and their open
@@ -332,11 +332,11 @@ For an export no larger than 3 MiB, `resources/read` returns Markdown as text
 and PDF/SMD as a binary resource blob. Larger exports must use the returned
 HTTPS `download.url`; it streams in 512 KiB chunks, supports at most four active
 downloads across the relay, and is capped at 128 MiB. The private URL expires
-after ten minutes and works only while the paired Super MD device remains
+after ten minutes and works only while the paired Reze device remains
 connected. The relay stores no export contents; it reads bounded chunks from
 the device as needed. Do not place base64 export bytes in model text. The
 native CLI can instead create and SHA-256-verify a new local file with
-`super-md agent live --sessions-dir "$SESSIONS" download JOB_ID OUTPUT`; it
+`reze agent live --sessions-dir "$SESSIONS" download JOB_ID OUTPUT`; it
 refuses to overwrite an existing destination. Choose SMD when embedded images
 must travel with the export. Markdown keeps ordinary asset references. PDF
 preparation resolves defined reference-style images through the same asset
