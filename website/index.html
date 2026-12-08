@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reze — native Markdown notes, no web engine</title>
-<meta name="description" content="Reze (formerly Super MD) is a free, open-source Markdown notes app with LaTeX, diagrams, step cards and typeset PDF export. Its interface is native on each system, GTK4 on Linux and Jetpack Compose on Android, with no web engine: 73 MB of memory with a 241 KB maths note against Obsidian’s 462 MB.">
+<meta name="description" content="Reze (formerly Super MD) is a free, open-source Markdown notes app with LaTeX, diagrams, step cards and typeset PDF export. Its interface is native on each system, GTK4 on Linux and Jetpack Compose on Android, with no web engine: it uses 84% less memory than Obsidian and opens notes 53% quicker.">
 <link rel="canonical" href="https://reze.agichaos.dev/">
 <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f5f5f4" media="(prefers-color-scheme: light)">
@@ -83,11 +83,11 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="hero-copy">
     <h1 id="hero-title">Native notes. No web engine.</h1>
-    <p class="lead">Reze is a Markdown app for notes full of LaTeX, diagrams and step-by-step working. Each system gets its own native interface, GTK4 on Linux and Jetpack Compose on Android, so it starts fast, scrolls without effort and stays small.</p>
+    <p class="lead">Reze, formerly Super MD, is a Markdown app for notes full of LaTeX, diagrams and step-by-step working. Each system gets its own native interface, GTK4 on Linux and Jetpack Compose on Android, so it starts fast, scrolls without effort and stays small.</p>
     <div class="proof" data-proof>
-      <p><b><span data-count="73">73</span> MB</b> memory, 241 KB maths note <span class="vs">Obsidian: 462 MB</span></p>
-      <p><b><span data-count="0.65" data-decimals="2">0.65</span> s</b> to draw that note <span class="vs">Obsidian: 1.38 s</span></p>
-      <p><b><span data-count="8.7" data-decimals="1">8.7</span> %</b> CPU while scrolling <span class="vs">Obsidian: 50.6 %</span></p>
+      <p><b><span data-count="84">84</span>%</b> less memory than Obsidian</p>
+      <p><b><span data-count="53">53</span>%</b> quicker to open a note</p>
+      <p><b><span data-count="83">83</span>%</b> less CPU while scrolling</p>
     </div>
     <div class="actions">
       <a class="btn" href="#install" data-install-cta>Install for Linux</a>
@@ -120,47 +120,14 @@
 
 <section class="speed" id="speed" aria-labelledby="speed-title">
   <p class="kicker-line">No Electron. No WebView. The system’s own toolkit draws every pixel, and the notes are laid out by native Rust text, maths and vector code.</p>
-  <h2 id="speed-title" data-bench-question>How much memory does it take?</h2>
-  <div class="bench-controls">
-    <div class="metric-switch" role="radiogroup" aria-label="Measurement" data-ui>
-      <button type="button" role="radio" aria-checked="true" data-metric="pss_mb">Memory</button>
-      <button type="button" role="radio" aria-checked="false" data-metric="ready_ms">Note fully drawn</button>
-      <button type="button" role="radio" aria-checked="false" data-metric="first_paint_ms">First paint</button>
-      <button type="button" role="radio" aria-checked="false" data-metric="scroll_cpu_pct">CPU while scrolling</button>
-      <button type="button" role="radio" aria-checked="false" data-metric="idle_wakeups_s">Idle wakeups</button>
-    </div>
-    <div class="metric-switch note-switch" role="radiogroup" aria-label="Test note" data-ui>
-      <button type="button" role="radio" aria-checked="false" data-note="small">Small note</button>
-      <button type="button" role="radio" aria-checked="false" data-note="medium">35 KB note</button>
-      <button type="button" role="radio" aria-checked="true" data-note="large">241 KB note</button>
-    </div>
-  </div>
-  <div class="bench-figure">
-    <p class="bench-num" aria-live="polite"><span data-bench-value>–</span><span class="bench-unit" data-bench-unit></span></p>
-    <div class="bench-bars" aria-hidden="true">
-      <div class="bench-row is-us"><span class="bench-name">Reze</span><span class="bench-track"><span class="bench-bar" data-bench-bar="supermd"></span></span><span class="bench-val" data-bench-val="supermd"></span></div>
-      <div class="bench-row"><span class="bench-name">Obsidian</span><span class="bench-track"><span class="bench-bar" data-bench-bar="obsidian"></span></span><span class="bench-val" data-bench-val="obsidian"></span></div>
-    </div>
-    <p class="bench-explain" data-bench-explain></p>
-  </div>
-  <div class="bench-table-wrap">
-  <table class="bench-table">
-    <caption data-bench-caption>Median of 5 runs per app and note. Intel Core i3-1315U, 16 GB RAM, Arch Linux, headless Wayland at 1920×1080. Reze for Linux, commit adf2b986; Obsidian 1.15.1 in Reading view. Fresh profiles, same note.</caption>
-    <!-- bench:table -->
-    <thead><tr><td></td><th scope="colgroup" colspan="2">Small note</th><th scope="colgroup" colspan="2">Medium note</th><th scope="colgroup" colspan="2">Large note</th></tr><tr><th scope="col">Median</th><th scope="col">Reze</th><th scope="col">Obsidian</th><th scope="col">Reze</th><th scope="col">Obsidian</th><th scope="col">Reze</th><th scope="col">Obsidian</th></tr></thead>
-    <tbody>
-      <tr><th scope="row">Memory (PSS)</th><td>50 MB</td><td>402 MB</td><td>56 MB</td><td>413 MB</td><td>73 MB</td><td>462 MB</td></tr>
-      <tr><th scope="row">Note fully drawn</th><td>0.37 s</td><td>1.07 s</td><td>0.52 s</td><td>1.30 s</td><td>0.65 s</td><td>1.38 s</td></tr>
-      <tr><th scope="row">First paint</th><td>0.37 s</td><td>0.72 s</td><td>0.46 s</td><td>0.70 s</td><td>0.58 s</td><td>0.80 s</td></tr>
-      <tr><th scope="row">CPU while scrolling</th><td>2.1 %</td><td>1.7 %</td><td>7.4 %</td><td>52.3 %</td><td>8.7 %</td><td>50.6 %</td></tr>
-      <tr><th scope="row">CPU while idle</th><td>0.0 %</td><td>0.6 %</td><td>0.0 %</td><td>0.9 %</td><td>0.0 %</td><td>1.2 %</td></tr>
-      <tr><th scope="row">Idle wakeups</th><td>0.4 /s</td><td>21.0 /s</td><td>0.5 /s</td><td>26.8 /s</td><td>0.5 /s</td><td>25.7 /s</td></tr>
-      <tr><th scope="row">Memory (RSS)</th><td>88 MB</td><td>887 MB</td><td>98 MB</td><td>923 MB</td><td>115 MB</td><td>973 MB</td></tr>
-    </tbody>
-    <!-- /bench:table -->
-  </table>
-  </div>
-  <p class="bench-foot">Obsidian won one comparison: scroll CPU on the small note (1.7 % against 2.1 %). That note fits on one screen, so neither app had anything to scroll. Scrolling is measured as CPU use, not frame rate. Every raw run, the note generator and the script are public: <a href="https://github.com/YashMahawa/reze/blob/main/benchmarks/README.md">read the method and run it yourself</a>.</p>
+  <h2 id="speed-title">Lighter and quicker than Obsidian</h2>
+  <ul class="gains">
+    <li><strong>84%</strong><span>less memory</span></li>
+    <li><strong>53%</strong><span>quicker to open a note</span></li>
+    <li><strong>83%</strong><span>less CPU while scrolling</span></li>
+    <li><strong>98%</strong><span>fewer wakeups when idle</span></li>
+  </ul>
+  <p class="bench-foot">Reze for Linux against Obsidian 1.15.1, both opening the same 241 KB note, median of 5 runs on an Intel Core i3 laptop. <a href="https://github.com/YashMahawa/reze/blob/main/benchmarks/README.md">Method, raw runs and the script</a>.</p>
 </section>
 
 <section class="reading" id="reading" aria-labelledby="reading-title">
@@ -512,7 +479,7 @@ sudo dnf install super-md</code></pre><button class="copy" type="button" data-co
 </main>
 
 <footer class="foot">
-  <div class="tile t-statement"><p>Native study notes, written for each system and kept small on purpose.</p><small>MIT licence · Manrope under the SIL Open Font License</small></div>
+  <div class="tile t-statement"><p>Native study notes, written for each system and kept small on purpose.</p><small>Formerly Super MD · MIT licence · Manrope under the SIL Open Font License</small></div>
   <nav class="tile t-nav" aria-label="Footer"><a href="https://github.com/YashMahawa/reze">GitHub</a><a href="https://github.com/YashMahawa/reze/releases">Releases</a><a href="https://github.com/YashMahawa/reze/blob/main/docs/AUTHORING.md">Authoring guide</a><a href="https://github.com/YashMahawa/reze/issues">Report a problem</a></nav>
   <div class="tile t-version"><p>Linux and Android 0.7.0 beta<br>Stable 0.6.34 for Android, macOS, Windows</p></div>
   <div class="tile t-word" aria-hidden="true">Reze</div>

@@ -16,7 +16,7 @@
   });
 
   /* Section entrances: parts rise in turn, once. */
-  const riseTargets = 'h1, h2, .lead, .proof, .actions, .hero-stage, .statement, .kicker-line, .bench-controls, .bench-figure, .bench-table-wrap, .diagram-demo > *, .theme-demo > *, .pdf-points, .agents-demo > figure, .agents-foot > *, .steps-copy > *, .deck, .band, .exchange, .tabs, .install-body, .faq-list > details, .tile';
+  const riseTargets = 'h1, h2, .lead, .proof, .actions, .hero-stage, .statement, .kicker-line, .gains > li, .diagram-demo > *, .theme-demo > *, .pdf-points, .agents-demo > figure, .agents-foot > *, .steps-copy > *, .deck, .band, .exchange, .tabs, .install-body, .faq-list > details, .tile';
   $$('main > section:not(.hero), footer').forEach(section => {
     $$(riseTargets, section).forEach((el, i) => { el.dataset.rise = ''; el.style.setProperty('--i', Math.min(i, 6)); });
   });
@@ -97,41 +97,19 @@
   };
   $$('[data-count]').forEach((el, i) => setTimeout(() => countUp(el, parseFloat(el.dataset.count), +(el.dataset.decimals || 0)), 350 + i * 140));
 
-  /* Benchmarks, from the results file. */
-  const metricButtons = $$('[data-metric]');
-  const noteButtons = $$('[data-note]');
-  let bench = null, metricId = 'pss_mb', noteId = 'large', speedLive = false;
+  /* Benchmarks: count the percentages up once, when the section arrives. */
   const speed = $('#speed');
-  new IntersectionObserver(([e], o) => { if (e.isIntersecting) { speedLive = true; speed.classList.add('is-live'); showMetric(); o.disconnect(); } }, { threshold: 0.35 }).observe(speed);
-  const fmt = (v, d) => v.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
-  const showMetric = () => {
-    if (!bench) return;
-    const m = bench.metrics.find(x => x.id === metricId);
-    const v = m.values[noteId];
-    metricButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.metric === metricId)));
-    noteButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.note === noteId)));
-    $('[data-bench-question]').textContent = m.question;
-    const valEl = $('[data-bench-value]'), num = $('.bench-num');
-    if (speedLive && !reduce.matches) {
-      num.classList.toggle('is-bump', false); void num.offsetWidth; num.classList.add('is-bump');
-      const t0 = performance.now(), to = v.supermd;
-      const tick = now => { const k = Math.min(1, (now - t0) / 700), e = 1 - Math.pow(1 - k, 4); valEl.textContent = fmt(to * e, m.decimals); if (k < 1) requestAnimationFrame(tick); };
+  new IntersectionObserver(([e], o) => {
+    if (!e.isIntersecting) return;
+    o.disconnect(); speed.classList.add('is-live');
+    if (reduce.matches) return;
+    $$('.gains strong').forEach((el, i) => {
+      const to = parseInt(el.textContent, 10), t0 = performance.now() + i * 90;
+      el.textContent = '0%';
+      const tick = now => { const k = Math.max(0, Math.min(1, (now - t0) / 900)), e = 1 - Math.pow(1 - k, 4); el.textContent = Math.round(to * e) + '%'; if (k < 1) requestAnimationFrame(tick); };
       requestAnimationFrame(tick);
-    } else valEl.textContent = fmt(v.supermd, m.decimals);
-    $('[data-bench-unit]').textContent = m.unit;
-    $('[data-bench-explain]').textContent = m.explain;
-    const max = Math.max(v.supermd, v.obsidian) || 1;
-    for (const app of ['supermd', 'obsidian']) {
-      $(`[data-bench-bar="${app}"]`).style.setProperty('--w', (v[app] / max).toFixed(4));
-      $(`[data-bench-val="${app}"]`).textContent = `${fmt(v[app], m.decimals)} ${m.unit}`;
-    }
-  };
-  fetch('/data/benchmarks.json').then(r => r.json()).then(data => {
-    if (data.status !== 'results') return;
-    bench = data; showMetric();
-  }).catch(() => {});
-  metricButtons.forEach(b => b.addEventListener('click', () => { metricId = b.dataset.metric; showMetric(); }));
-  noteButtons.forEach(b => b.addEventListener('click', () => { noteId = b.dataset.note; showMetric(); }));
+    });
+  }, { threshold: 0.35 }).observe(speed);
 
   /* Diagram theming: the file, or how Reze shows it in each theme. Follows the page theme until chosen. */
   const dButtons = $$('[data-view]'), dViews = $$('[data-dview]');
@@ -182,8 +160,8 @@
   palChips.forEach((chip) => chip.tabIndex = chip.getAttribute('aria-checked') === 'true' ? 0 : -1);
   palChips.forEach((chip) => chip.addEventListener('click', () => palChips.forEach((c) => c.tabIndex = c === chip ? 0 : -1)));
 
-  /* Agents: you ask, it reads your note, it answers. Plays silently when it
-     scrolls into view; the button replays it spoken by two browser voices. */
+  /* Agents: you ask, it reads your note, it answers. Speaks when it
+     scrolls into view (Gemini voices); the button replays or stops it. */
   const ask = $('[data-ask]');
   if (ask) {
     const you = $('.you', ask), agent = $('.agent', ask);
@@ -195,15 +173,22 @@
     let run = 0;
     const clips = { ask: new Audio(play.dataset.voiceAsk), answer: new Audio(play.dataset.voiceAnswer) };
     Object.values(clips).forEach((c) => { c.preload = 'none'; });
+    let blocked = false, voiced = false, inView = false;
     const say = (name) => new Promise((resolve) => {
       const clip = clips[name];
       let settled = false;
       const done = () => { if (!settled) { settled = true; resolve(); } };
       clip.currentTime = 0;
       clip.onended = done; clip.onerror = done;
-      clip.play().catch(done);
+      clip.play().then(() => { voiced = true; }).catch((error) => {
+        if (error && error.name === 'NotAllowedError') blocked = true;
+        done();
+      });
       setTimeout(done, 20000);
     });
+    const label = $('span', play);
+    new MutationObserver(() => { label.textContent = play.getAttribute('aria-pressed') === 'true' ? 'Stop voices' : (voiced ? 'Play again' : 'Play it with voices'); }).observe(play, { attributes: true, attributeFilter: ['aria-pressed'] });
+    const hush = () => { Object.values(clips).forEach((c) => { c.pause(); if (c.onended) c.onended(); }); [you, agent].forEach((el) => el.classList.remove('is-speaking')); };
     const reset = () => {
       [you, agent, ...tools, ...marks].forEach((el) => el.classList.remove('is-shown', 'is-done', 'is-busy', 'is-speaking'));
     };
@@ -214,8 +199,10 @@
       reset();
       await wait(120);
       show(you);
-      if (spoken) { you.classList.add('is-speaking'); await say('ask'); you.classList.remove('is-speaking'); }
-      else await wait(1100);
+      if (spoken) {
+        you.classList.add('is-speaking'); await say('ask'); you.classList.remove('is-speaking');
+        if (blocked) { spoken = false; play.setAttribute('aria-pressed', 'false'); ask.classList.add('is-muted'); await wait(700); }
+      } else await wait(1100);
       for (const [i, li] of tools.entries()) {
         if (!alive()) return;
         show(li); li.classList.add('is-busy');
@@ -232,8 +219,27 @@
     };
     const finalState = () => { [you, agent, ...tools, ...marks].forEach((el) => el.classList.add('is-shown')); tools.forEach((li) => li.classList.add('is-done')); };
     if (reduce.matches) finalState();
-    else arriveDo(ask, () => sequence(false), 0.45);
+    else {
+      /* Speak on arrival. Browsers allow sound only after the visitor has
+         clicked or pressed a key on the page; when they refuse, the demo
+         runs silently and the first click or key press here speaks it. */
+      arriveDo(ask, () => { Object.values(clips).forEach((c) => { c.preload = 'auto'; }); play.setAttribute('aria-pressed', 'true'); sequence(true); }, 0.45);
+      new IntersectionObserver(([e]) => {
+        inView = e.isIntersecting;
+        if (!inView && play.getAttribute('aria-pressed') === 'true') { run++; hush(); finalState(); play.setAttribute('aria-pressed', 'false'); }
+      }, { threshold: 0.2 }).observe(ask);
+      const unlock = (event) => {
+        if (voiced || !blocked || !inView || play.contains(event.target)) return;
+        blocked = false; ask.classList.remove('is-muted');
+        window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true);
+        play.setAttribute('aria-pressed', 'true'); sequence(true);
+      };
+      window.addEventListener('pointerdown', unlock, true);
+      window.addEventListener('keydown', unlock, true);
+    }
     play.addEventListener('click', () => {
+      if (play.getAttribute('aria-pressed') === 'true' && voiced) { run++; hush(); finalState(); play.setAttribute('aria-pressed', 'false'); return; }
+      blocked = false; ask.classList.remove('is-muted');
       Object.values(clips).forEach((c) => { c.pause(); c.preload = 'auto'; });
       play.setAttribute('aria-pressed', 'true');
       sequence(true);
