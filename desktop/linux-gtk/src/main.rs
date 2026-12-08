@@ -164,6 +164,7 @@ impl DocumentWindow {
             note::Format::open(file)?
         };
         let editor = text_view(true);
+        memory::report_frames(&editor);
         let source = editor.buffer();
         source.set_enable_undo(false);
         source.set_text(&text);

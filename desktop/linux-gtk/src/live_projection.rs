@@ -17,7 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BUDGET: u32 = 8 * 1024 * 1024;
+/// Typeset formulas: their kept SVGs (about 11 KB each), parsed trees and
+/// rasters. A long maths note (ECE, ~830 formulas) fits, so scrolling back
+/// never typesets again; past it, what was seen longest ago goes first.
+const BUDGET: u32 = 12 * 1024 * 1024;
 const MEDIA_BUDGET: u32 = 16 * 1024 * 1024;
 const MAX_BATCH: usize = 24;
 const FIND_MARKS: [&str; 2] = ["live-find-start", "live-find-end"];
@@ -40,6 +43,32 @@ struct Visual {
     glyph: FormulaTexture,
     rise: i32,
     media: Option<Media>,
+    /// The `Projection::generation` it was last near the viewport in.
+    seen: Cell<u64>,
+}
+
+impl Visual {
+    /// Memory it holds: its bitmap, or its vector's raster, parsed tree and
+    /// SVG, plus a diagram's source.
+    fn cost(&self) -> usize {
+        let source = match self.media.as_ref().map(|media| &media.source) {
+            Some(Image::Svg(svg)) => svg.len(),
+            _ => 0,
+        };
+        self.glyph.cost() + source + 256
+    }
+}
+
+/// Counts for `SUPERMD_DEBUG_MEMORY`: what the cache dropped and what had
+/// to be typeset or decoded again because of it.
+#[derive(Default)]
+struct CacheStats {
+    evicted: u64,
+    formulas: u64,
+    media: u64,
+    again: u64,
+    /// Hashes of everything decoded so far (only while debugging).
+    decoded: HashSet<u64>,
 }
 
 struct Placement {
@@ -62,6 +91,10 @@ pub(super) struct Projection {
     styling: Rc<LiveEditor>,
     placements: RefCell<Vec<Placement>>,
     cached: RefCell<HashMap<LiveElement, Option<Visual>>>,
+    /// Bumped on every refresh; off-screen entries least recently near
+    /// the viewport are evicted first.
+    generation: Cell<u64>,
+    stats: RefCell<CacheStats>,
     /// Paper the cache was drawn for: it survives mode switches, not themes.
     cached_paper: Cell<Option<gdk::RGBA>>,
     rise_tags: RefCell<HashMap<i32, gtk::TextTag>>,
@@ -171,6 +204,8 @@ impl Projection {
             styling,
             placements: RefCell::new(Vec::new()),
             cached: RefCell::new(HashMap::new()),
+            generation: Cell::new(0),
+            stats: RefCell::new(CacheStats::default()),
             rise_tags: RefCell::new(HashMap::new()),
             display,
             elements: RefCell::new(Vec::new()),
@@ -597,12 +632,18 @@ impl Projection {
         let mut known = HashSet::new();
         let mut order: Vec<_> = desired.into_values().collect();
         order.sort_unstable_by_key(|(range, _)| range.start);
-        if self.bytes(true) > MEDIA_BUDGET || self.bytes(false) > BUDGET {
-            let nearby_keys: HashSet<_> = nearby_elements.map(|(_, element)| element).collect();
-            self.cached
-                .borrow_mut()
-                .retain(|key, _| nearby_keys.contains(key));
+        let generation = self.generation.get() + 1;
+        self.generation.set(generation);
+        let nearby_keys: HashSet<_> = nearby_elements.map(|(_, element)| element).collect();
+        {
+            let cached = self.cached.borrow();
+            for key in &nearby_keys {
+                if let Some(Some(visual)) = cached.get(*key) {
+                    visual.seen.set(generation);
+                }
+            }
         }
+        self.evict(&nearby_keys);
         for (range, element) in order {
             if occupied.contains(&range.start) {
                 continue;
@@ -737,10 +778,14 @@ impl Projection {
                     glyph,
                     rise,
                     media: None,
+                    seen: Cell::new(editor.generation.get()),
                 });
-                cached.insert(LiveElement::Formula(key), value);
+                let element = LiveElement::Formula(key);
+                editor.note_decoded(&element, false);
+                cached.insert(element, value);
             }
             drop(cached);
+            editor.report();
             editor.schedule();
         });
         self.worker.replace(Some(process));
@@ -752,9 +797,97 @@ impl Projection {
             .values()
             .filter_map(Option::as_ref)
             .filter(|visual| visual.media.is_some() == media)
-            .filter_map(|visual| visual.glyph.bitmap())
-            .map(|texture| texture.width() as u32 * texture.height() as u32 * 4)
-            .sum()
+            .map(Visual::cost)
+            .sum::<usize>()
+            .min(u32::MAX as usize) as u32
+    }
+
+    /// Bring formulas and media each under their budget by dropping the
+    /// entries away from the viewport that were near it longest ago; what
+    /// was seen recently stays, so scrolling back does not decode again.
+    fn evict(&self, nearby: &HashSet<&LiveElement>) {
+        let mut evicted = 0;
+        for (media, budget) in [(false, BUDGET), (true, MEDIA_BUDGET)] {
+            let budget = budget as usize;
+            let mut cached = self.cached.borrow_mut();
+            let mut total = 0;
+            for visual in cached.values().filter_map(Option::as_ref) {
+                if visual.media.is_some() == media {
+                    total += visual.cost();
+                }
+            }
+            if total <= budget {
+                continue;
+            }
+            let mut oldest: Vec<(u64, LiveElement)> = cached
+                .iter()
+                .filter(|(key, _)| !nearby.contains(key))
+                .filter_map(|(key, visual)| Some((key, visual.as_ref()?)))
+                .filter(|(_, visual)| visual.media.is_some() == media)
+                .map(|(key, visual)| (visual.seen.get(), key.clone()))
+                .collect();
+            oldest.sort_unstable_by_key(|(seen, _)| *seen);
+            // First what can come back without typesetting or decoding
+            // again: rasters and parsed trees (kept SVGs re-parse).
+            for (_, key) in &oldest {
+                if total <= budget {
+                    break;
+                }
+                if let Some(Some(visual)) = cached.get(key) {
+                    total = total.saturating_sub(visual.glyph.release());
+                }
+            }
+            // Then whole entries, oldest first.
+            for (_, key) in oldest {
+                if total <= budget {
+                    break;
+                }
+                if let Some(Some(visual)) = cached.remove(&key) {
+                    total = total.saturating_sub(visual.cost());
+                }
+                evicted += 1;
+            }
+        }
+        if evicted > 0 {
+            self.stats.borrow_mut().evicted += evicted;
+            self.report();
+        }
+    }
+
+    /// Count a typeset formula or decoded picture (`SUPERMD_DEBUG_MEMORY`).
+    fn note_decoded(&self, element: &LiveElement, media: bool) {
+        if !crate::memory::debugging() {
+            return;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        element.hash(&mut hasher);
+        let mut stats = self.stats.borrow_mut();
+        if media {
+            stats.media += 1;
+        } else {
+            stats.formulas += 1;
+        }
+        if !stats.decoded.insert(hasher.finish()) {
+            stats.again += 1;
+        }
+    }
+
+    fn report(&self) {
+        if !crate::memory::debugging() {
+            return;
+        }
+        let stats = self.stats.borrow();
+        eprintln!(
+            "live-cache: entries {} formulas {} KB media {} KB | evicted {} decoded {} formulas {} media, {} again",
+            self.cached.borrow().len(),
+            self.bytes(false) / 1024,
+            self.bytes(true) / 1024,
+            stats.evicted,
+            stats.formulas,
+            stats.media,
+            stats.again,
+        );
     }
 
     fn request_media(self: &Rc<Self>, view: &gtk::TextView, batch: Vec<LiveElement>) {
@@ -874,9 +1007,13 @@ impl Projection {
                             },
                             rise: 0,
                             media: Some(media),
+                            seen: Cell::new(editor.generation.get()),
                         });
+                        editor.note_decoded(&element, true);
                         cached.insert(element, visual);
                     }
+                    drop(cached);
+                    editor.report();
                 }
                 editor.schedule();
             }
@@ -1295,6 +1432,7 @@ mod tests {
             glyph: FormulaTexture::new(glyph.upcast(), 1.0),
             rise: 0,
             media: None,
+            seen: Cell::new(0),
         };
         projected.applying.set(true);
         for (range, element) in smd_document::live_elements(original) {

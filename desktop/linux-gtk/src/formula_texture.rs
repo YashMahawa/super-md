@@ -223,6 +223,20 @@ impl FormulaTexture {
         self.imp().image.borrow().clone()
     }
 
+    /// Release a vector's raster and re-parsable tree (see
+    /// `VectorTexture::release`); bitmaps stay.
+    pub(super) fn release(&self) -> usize {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().vector.borrow().as_ref().map_or(0, VectorTexture::release)
+    }
+
+    /// Memory this drawing holds (bitmap, or vector raster, tree and SVG).
+    pub(super) fn cost(&self) -> usize {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let image = self.imp().image.borrow().as_ref().map_or(0, raster_bytes);
+        image + self.imp().vector.borrow().as_ref().map_or(0, VectorTexture::cost)
+    }
+
     pub(super) fn discard_bitmap(&self) -> u32 {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let texture = self.imp().image.take();
@@ -575,6 +589,8 @@ mod vector_imp {
         /// The raster is an alpha mask of a one-colour drawing (most
         /// formulas): a quarter of the memory, filled with this colour.
         pub(super) ink: Cell<Option<gdk::RGBA>>,
+        /// Estimated heap size of the parsed tree (see `tree_bytes`).
+        pub(super) tree_bytes: Cell<usize>,
     }
 
     #[glib::object_subclass]
@@ -669,6 +685,36 @@ pub(super) fn cache_stats() -> (usize, usize, usize) {
     })
 }
 
+/// A parsed SVG's heap size, roughly: every node, path segment and point,
+/// and embedded images. usvg keeps resolved styles and transforms per node,
+/// so a node is a few hundred bytes before its geometry.
+fn tree_bytes(tree: &usvg::Tree) -> usize {
+    fn group(group: &usvg::Group) -> usize {
+        group
+            .children()
+            .iter()
+            .map(|node| match node {
+                usvg::Node::Group(inner) => 320 + group_bytes(inner),
+                usvg::Node::Path(path) => 360 + path.data().len() + path.data().points().len() * 8,
+                usvg::Node::Image(image) => {
+                    320 + match image.kind() {
+                        usvg::ImageKind::JPEG(data)
+                        | usvg::ImageKind::PNG(data)
+                        | usvg::ImageKind::GIF(data)
+                        | usvg::ImageKind::WEBP(data) => data.len(),
+                        usvg::ImageKind::SVG(inner) => tree_bytes(inner),
+                    }
+                }
+                usvg::Node::Text(text) => 480 + group_bytes(text.flattened()),
+            })
+            .sum()
+    }
+    fn group_bytes(inner: &usvg::Group) -> usize {
+        group(inner)
+    }
+    512 + group(tree.root())
+}
+
 fn forget(texture: &VectorTexture) {
     let key = key(texture);
     let _ = CACHE.try_with(|cache| {
@@ -692,9 +738,46 @@ impl VectorTexture {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let paintable: Self = glib::Object::new();
         let tree = std::rc::Rc::try_unwrap(tree).unwrap_or_else(|shared| (*shared).clone());
+        paintable.imp().tree_bytes.set(tree_bytes(&tree));
         paintable.imp().tree.replace(Some(std::sync::Arc::new(tree)));
         paintable.imp().size.set((width.max(1.0), height.max(1.0)));
         paintable
+    }
+
+    /// Memory this drawing holds: its raster, its parsed tree and the SVG
+    /// kept to parse it again.
+    pub(super) fn cost(&self) -> usize {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let imp = self.imp();
+        imp.image.borrow().as_ref().map_or(0, |(raster, _)| raster_bytes(raster))
+            + if imp.tree.borrow().is_some() { imp.tree_bytes.get() } else { 0 }
+            + imp.source.borrow().as_ref().map_or(0, |svg| svg.len())
+    }
+
+    /// Drop the raster and (when the SVG is kept to parse it again) the
+    /// parsed tree, unless the last frame still draws them. Returns the
+    /// bytes freed; the drawing comes back on its next draw.
+    pub(super) fn release(&self) -> usize {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        if on_screen(self) {
+            return 0;
+        }
+        let imp = self.imp();
+        let mut freed = 0;
+        if let Some((raster, _)) = imp.image.take() {
+            let size = raster_bytes(&raster);
+            release(size);
+            freed += size;
+        }
+        if imp.source.borrow().is_some() && imp.tree.take().is_some() {
+            freed += imp.tree_bytes.get();
+        }
+        CACHE.with(|cache| {
+            if let Some(entry) = cache.borrow_mut().entries.get_mut(&key(self)) {
+                entry.bytes = 0;
+            }
+        });
+        freed
     }
 
     /// Keep the formula's SVG so its parsed tree can be dropped while far
@@ -736,6 +819,7 @@ impl VectorTexture {
             None => {
                 let svg = imp.source.borrow().clone()?;
                 let tree = std::sync::Arc::new(usvg::Tree::from_str(&svg, &formula_options()).ok()?);
+                imp.tree_bytes.set(tree_bytes(&tree));
                 imp.tree.replace(Some(tree.clone()));
                 tree
             }
