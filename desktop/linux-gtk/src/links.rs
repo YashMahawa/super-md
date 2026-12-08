@@ -214,6 +214,49 @@ pub(super) fn iter_at(view: &gtk::TextView, x: f64, y: f64) -> Option<gtk::TextI
     view.iter_at_position(x, y).map(|(iter, _)| iter)
 }
 
+/// Where something dropped at widget point (`x`, `y`) lands: the text
+/// under it, or the nearest place in the text. Below the last line it is
+/// the end of the note; in a side margin, the start or end of the line
+/// beside it. `None` only while the view has no size.
+pub(super) fn drop_position(view: &gtk::TextView, x: f64, y: f64) -> Option<gtk::TextIter> {
+    if view.width() <= 0 || view.height() <= 0 {
+        return None;
+    }
+    let buffer = view.buffer();
+    let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+    let end = buffer.end_iter();
+    let (last_top, last_height) = view.line_yrange(&end);
+    if y >= last_top.saturating_add(last_height) {
+        return Some(end);
+    }
+    let y = y.max(0);
+    // The text column, in buffer coordinates.
+    let visible = view.visible_rect();
+    let left = visible.x() + view.left_margin();
+    let right = (visible.x() + visible.width() - view.right_margin() - 1).max(left);
+    let column = x.clamp(left, right);
+    if let Some(iter) = view.iter_at_location(column, y) {
+        return Some(iter);
+    }
+    if let Some((iter, _)) = view.iter_at_position(column, y) {
+        return Some(iter);
+    }
+    // Past the end of a (display) line, or on an empty one: the line's
+    // start found from the left edge, moved to its end when right of it.
+    let start = view
+        .iter_at_location(left, y)
+        .or_else(|| view.iter_at_position(left, y).map(|(iter, _)| iter));
+    match start {
+        Some(mut iter) => {
+            if column > left && !iter.ends_line() {
+                view.forward_display_line_end(&mut iter);
+            }
+            Some(iter)
+        }
+        None => Some(view.line_at_y(y).0),
+    }
+}
+
 fn link_at_position(view: &gtk::TextView, x: f64, y: f64) -> Option<String> {
     view.buffer().tag_table().lookup(LINK_INDEX)?;
     href(&iter_at(view, x, y)?)
@@ -358,6 +401,40 @@ mod tests {
         let blank = view.iter_location(&buffer.iter_at_line(1).unwrap());
         let (_, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, blank.y() + blank.height() / 2);
         assert!(!over_text(&view, f64::from(x), f64::from(y)), "on a blank line");
+        window.close();
+    }
+
+    /// A drop that misses the text still lands nearby: at the end of the
+    /// note below the last line, at a line's end right of it and at its
+    /// start in the left margin.
+    #[gtk::test]
+    fn drops_beside_or_below_the_text_land_at_the_nearest_place() {
+        let view = gtk::TextView::builder().left_margin(40).right_margin(40).build();
+        assert!(drop_position(&view, 10.0, 10.0).is_none(), "an unsized view");
+        view.buffer().set_text("Short line\n\nAnother short line");
+        let window = gtk::Window::builder().default_width(700).default_height(400).child(&view).build();
+        window.present();
+        let context = gtk::glib::MainContext::default();
+        for _ in 0..20 {
+            while context.iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        assert!(view.is_mapped() && view.height() > 0);
+        let buffer = view.buffer();
+        let at = |x: f64, line: i32| {
+            let place = view.iter_location(&buffer.iter_at_line(line).unwrap());
+            let (_, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, place.y() + place.height() / 2);
+            drop_position(&view, x, f64::from(y)).map(|iter| iter.offset())
+        };
+        let below = drop_position(&view, 300.0, f64::from(view.height() - 4)).map(|iter| iter.offset());
+        assert_eq!(below, Some(buffer.end_iter().offset()), "below the last line");
+        assert_eq!(at(690.0, 0), Some(10), "right margin: the line's end");
+        assert_eq!(at(400.0, 0), Some(10), "past a short line: its end");
+        assert_eq!(at(4.0, 2), Some(12), "left margin: the line's start");
+        assert_eq!(at(690.0, 1), Some(11), "beside a blank line");
+        let inside = view.iter_location(&buffer.iter_at_offset(3));
+        let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, inside.x() + 1, inside.y() + inside.height() / 2);
+        assert_eq!(drop_position(&view, f64::from(x), f64::from(y)).map(|iter| iter.offset()), Some(3), "over text");
         window.close();
     }
 

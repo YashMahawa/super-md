@@ -117,16 +117,9 @@ pub(super) fn attach(document: &Rc<DocumentWindow>) -> Rc<Editing> {
             return false;
         }
         let view = &document.editor;
-        // A drop below the last line or in the side margin still lands at the
-        // nearest text position, as long as the view has a size.
-        let nearest = || {
-            if view.width() <= 0 || view.height() <= 0 {
-                return None;
-            }
-            let (bx, by) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
-            view.iter_at_location(bx.max(0), by.max(0))
-        };
-        if let Some(iter) = crate::links::iter_at(view, x, y).or_else(nearest) {
+        // A drop below the last line or in a side margin lands at the
+        // nearest place in the text.
+        if let Some(iter) = crate::links::drop_position(view, x, y) {
             view.buffer().place_cursor(&iter);
         }
         insert_files(&document, files.files());
