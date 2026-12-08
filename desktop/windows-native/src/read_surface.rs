@@ -260,6 +260,16 @@ impl Surface {
         ((width - column) / 2.0, column)
     }
 
+    fn block_width(&self, tile: &Tile, left: f32, width: f32) -> (f32, f32) {
+        if self.zoom >= 1.0 || tile.overflow == 0.0 {
+            return (width, tile.overflow);
+        }
+        let content = width + tile.overflow;
+        let edge = (self.viewport[0] - 12.0 - self.view_x_origin()) / self.zoom;
+        let visible = (edge - left).clamp(width, content);
+        (visible, content - visible)
+    }
+
     fn rebuild_offsets(&mut self) {
         self.offsets.clear();
         let mut y = 22.0;
@@ -748,6 +758,7 @@ impl Surface {
                     }
                 }
             }
+            let (width, overflow) = self.block_width(tile, left, width);
             let clip = bounds(left, y, width, tile.height);
             target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
             let horizontal = self
@@ -755,7 +766,7 @@ impl Surface {
                 .get(&self.group(index))
                 .copied()
                 .unwrap_or(0.0)
-                .min(tile.overflow);
+                .min(overflow);
             if block.kind == BlockKind::Code && !tile.diagram {
                 target.FillRectangle(&clip, &surface);
             }
@@ -957,12 +968,12 @@ impl Surface {
                     }
                 }
             }
-            if tile.overflow > 0.0 && self.active_wide == Some(self.group(index)) {
+            if overflow > 0.0 && self.active_wide == Some(self.group(index)) {
                 let center = self.arrow_y(index, tile);
                 if horizontal > 0.0 {
                     arrow(&target, &text, &surface, left + 10.0, center, -1.0);
                 }
-                if horizontal < tile.overflow {
+                if horizontal < overflow {
                     arrow(&target, &text, &surface, left + width - 10.0, center, 1.0);
                 }
             }
@@ -1080,6 +1091,7 @@ impl Surface {
         let tile = self.tiles.get(&index)?;
         let block = self.blocks.get(index)?;
         let (left, width) = self.column();
+        let (width, overflow) = self.block_width(tile, left, width);
         if !(left..left + width).contains(&x) {
             return None;
         }
@@ -1090,7 +1102,7 @@ impl Surface {
                 .get(&self.group(index))
                 .copied()
                 .unwrap_or(0.0)
-                .min(tile.overflow);
+                .min(overflow);
         let slot = tile.lines.iter().find_map(|line| {
             line.graphics.iter().find_map(|graphic| {
                 let left = line.x + graphic.x;
@@ -1119,13 +1131,14 @@ impl Surface {
     unsafe fn text_at(&self, x: f32, y: f32) -> Option<(usize, u32)> {
         let index = self.block_at((y + self.scroll).max(0.0));
         let tile = self.tiles.get(&index)?;
-        let (left, _) = self.column();
+        let (left, width) = self.column();
+        let (_, overflow) = self.block_width(tile, left, width);
         let horizontal = self
             .horizontal
             .get(&self.group(index))
             .copied()
             .unwrap_or(0.0)
-            .min(tile.overflow);
+            .min(overflow);
         let x = x - left + horizontal;
         let y = y + self.scroll - self.offsets[index];
         let line = tile.lines.iter().min_by(|a, b| {
@@ -1182,18 +1195,20 @@ impl Surface {
 
     fn arrow_hit(&self, index: usize, x: f32, y: f32) -> Option<f32> {
         let tile = self.tiles.get(&index)?;
-        if tile.overflow <= 0.0 || (self.arrow_y(index, tile) - y).abs() > 10.0 {
+        let (left, width) = self.column();
+        let (width, overflow) = self.block_width(tile, left, width);
+        if overflow <= 0.0 || (self.arrow_y(index, tile) - y).abs() > 10.0 {
             return None;
         }
-        let (left, width) = self.column();
         let position = self
             .horizontal
             .get(&self.group(index))
             .copied()
-            .unwrap_or(0.0);
+            .unwrap_or(0.0)
+            .min(overflow);
         if position > 0.0 && (left..=left + 20.0).contains(&x) {
             Some(-width * 0.7)
-        } else if position < tile.overflow && (left + width - 20.0..=left + width).contains(&x) {
+        } else if position < overflow && (left + width - 20.0..=left + width).contains(&x) {
             Some(width * 0.7)
         } else {
             None
@@ -1201,10 +1216,11 @@ impl Surface {
     }
 
     fn select_wide(&mut self, index: usize) -> bool {
+        let (left, width) = self.column();
         self.active_wide = self
             .tiles
             .get(&index)
-            .filter(|tile| tile.overflow > 0.0)
+            .filter(|tile| self.block_width(tile, left, width).1 > 0.0)
             .map(|_| self.group(index));
         self.active_wide.is_some()
     }
@@ -1213,11 +1229,12 @@ impl Surface {
         let Some(group) = self.active_wide else {
             return false;
         };
+        let (left, width) = self.column();
         let extent = self
             .tiles
             .iter()
             .filter(|(index, _)| self.group(**index) == group)
-            .map(|(_, tile)| tile.overflow)
+            .map(|(_, tile)| self.block_width(tile, left, width).1)
             .fold(0.0, f32::max);
         let position = self.horizontal.entry(group).or_default();
         *position = (*position + amount).clamp(0.0, extent);
