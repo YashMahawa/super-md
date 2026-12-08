@@ -30,6 +30,9 @@ pub enum Icon {
     Close,
     FindPrevious,
     FindNext,
+    MatchCase,
+    WholeWord,
+    Regex,
     Add,
 }
 
@@ -56,6 +59,9 @@ impl Icon {
             Self::Close => include_str!("../../icons/X.svg"),
             Self::FindPrevious => include_str!("../../icons/FindPrevious.svg"),
             Self::FindNext => include_str!("../../icons/FindNext.svg"),
+            Self::MatchCase => include_str!("../../icons/MatchCase.svg"),
+            Self::WholeWord => include_str!("../../icons/WholeWord.svg"),
+            Self::Regex => include_str!("../../icons/Regex.svg"),
             Self::Add => include_str!("../../icons/Plus.svg"),
         }
     }

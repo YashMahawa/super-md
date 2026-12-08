@@ -1541,13 +1541,14 @@ pub unsafe fn select_all(hwnd: HWND) {
     InvalidateRect(hwnd, null(), 0);
 }
 
-pub unsafe fn find_matches(hwnd: HWND, query: &str) -> Vec<(usize, Range<u32>)> {
+pub unsafe fn find_matches(
+    hwnd: HWND,
+    search: &crate::find::Search,
+    loose: bool,
+) -> Vec<(usize, Range<u32>)> {
     let Some(state) = state(hwnd) else {
         return Vec::new();
     };
-    if query.is_empty() {
-        return Vec::new();
-    }
     state
         .borrow()
         .blocks
@@ -1555,7 +1556,8 @@ pub unsafe fn find_matches(hwnd: HWND, query: &str) -> Vec<(usize, Range<u32>)> 
         .enumerate()
         .flat_map(|(index, block)| {
             let text: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-            crate::find::matches(&text, query)
+            search
+                .matches(&text, loose)
                 .into_iter()
                 .map(move |range| (index, range))
         })

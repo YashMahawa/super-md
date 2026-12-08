@@ -95,6 +95,9 @@ const FIND_STATUS: usize = 145;
 const FIND_PREVIOUS: usize = 146;
 const FIND_NEXT: usize = 147;
 const FIND_CLOSE: usize = 148;
+const FIND_CASE: usize = 151;
+const FIND_WORD: usize = 152;
+const FIND_REGEX: usize = 153;
 pub const FIND_DOCUMENT_READY: u32 = WM_APP + 4;
 pub const READER_MENU: u32 = WM_APP + 5;
 pub const READER_MEDIA: u32 = WM_APP + 6;
@@ -105,6 +108,9 @@ const FIND_ACTIONS: &[(usize, &str)] = &[
     (FIND_STATUS, "Match count"),
     (FIND_PREVIOUS, "Previous match"),
     (FIND_NEXT, "Next match"),
+    (FIND_CASE, "Match case"),
+    (FIND_WORD, "Match whole word"),
+    (FIND_REGEX, "Regular expression"),
     (FIND_CLOSE, "Close find"),
 ];
 
@@ -297,6 +303,7 @@ struct Window {
     sidebar_open: Cell<bool>,
     find_active: Cell<bool>,
     find_index: Cell<usize>,
+    find_options: Cell<find::Options>,
     find_status: RefCell<String>,
     find_background: Cell<HBRUSH>,
     fullscreen: Cell<Option<WINDOWPLACEMENT>>,
@@ -516,16 +523,20 @@ impl Window {
             field,
             left,
             find_y,
-            (right - left - self.scale(parent, 238)).max(0),
+            (right - left - self.scale(parent, 392)).max(0),
             find_h,
             1,
         );
         ShowWindow(field, if find_open { SW_SHOWNA } else { SW_HIDE });
-        for ((id, _), (offset, size)) in
-            FIND_ACTIONS
-                .iter()
-                .zip([(228, 96), (129, 40), (86, 40), (43, 40)])
-        {
+        for ((id, _), (offset, size)) in FIND_ACTIONS.iter().zip([
+            (385, 116),
+            (263, 36),
+            (220, 36),
+            (177, 36),
+            (134, 36),
+            (91, 36),
+            (48, 36),
+        ]) {
             let button = GetDlgItem(parent, *id as i32);
             MoveWindow(
                 button,
@@ -834,6 +845,9 @@ impl Window {
             }
             FIND_PREVIOUS => "↑",
             FIND_NEXT => "↓",
+            FIND_CASE => "Match case",
+            FIND_WORD => "Match whole word",
+            FIND_REGEX => "Regular expression",
             FIND_CLOSE => "×",
             _ => {
                 let Some(&(_, name)) = TOOLBAR.iter().find(|&&(command, _)| command == id) else {
@@ -851,7 +865,14 @@ impl Window {
             self.draw_zoom(item, colors);
             return;
         }
-        let prominent = active || id == EXPORT_MENU;
+        let options = self.find_options.get();
+        let enabled = match id {
+            FIND_CASE => options.case,
+            FIND_WORD => options.word,
+            FIND_REGEX => options.regex,
+            _ => false,
+        };
+        let prominent = active || enabled || id == EXPORT_MENU;
         let background = if FIND_ACTIONS.iter().any(|&(command, _)| command == id) {
             colors.canvas
         } else {
@@ -918,6 +939,9 @@ impl Window {
             SHARE => Some(Icon::Share),
             MORE => Some(Icon::More),
             FIND_CLOSE => Some(Icon::Close),
+            FIND_CASE => Some(Icon::MatchCase),
+            FIND_WORD => Some(Icon::WholeWord),
+            FIND_REGEX => Some(Icon::Regex),
             FIND_PREVIOUS => Some(Icon::FindPrevious),
             FIND_NEXT => Some(Icon::FindNext),
             CENTER_LOCK => Some(if self.session.borrow().center_lock.unwrap_or(true) {
@@ -1436,13 +1460,26 @@ impl Window {
         let in_reader = self.mode.get() == Mode::Read;
         let mut reader_matches = Vec::new();
         let mut source_matches = Vec::new();
-        let count = if in_reader {
-            reader_matches = read_surface::find_matches(self.reader.get(), &query);
-            reader_matches.len()
-        } else {
-            source_matches = find::matches(&self.source_text(), &query);
-            source_matches.len()
-        };
+        let search =
+            (!query.trim().is_empty()).then(|| find::Search::new(&query, self.find_options.get()));
+        let mut loose = false;
+        if let Some(Ok(search)) = &search {
+            if in_reader {
+                reader_matches = read_surface::find_matches(self.reader.get(), search, false);
+                if reader_matches.is_empty() && !self.find_options.get().regex {
+                    reader_matches = read_surface::find_matches(self.reader.get(), search, true);
+                    loose = !reader_matches.is_empty();
+                }
+            } else {
+                let source = self.source_text();
+                source_matches = search.matches(&source, false);
+                if source_matches.is_empty() && !self.find_options.get().regex {
+                    source_matches = search.matches(&source, true);
+                    loose = !source_matches.is_empty();
+                }
+            }
+        }
+        let count = reader_matches.len() + source_matches.len();
         let index = if count == 0 || movement == 0 {
             0
         } else {
@@ -1457,12 +1494,16 @@ impl Window {
             SendMessageW(source, EM_SCROLLCARET, 0, 0);
             self.highlight_reader();
         }
-        self.find_status.replace(if count != 0 {
+        self.find_status.replace(if loose {
+            format!("{} / {count} close", index + 1)
+        } else if count != 0 {
             format!("{} / {count}", index + 1)
-        } else if query.is_empty() {
-            String::new()
+        } else if search.as_ref().is_some_and(Result::is_err) {
+            "Invalid pattern".into()
+        } else if search.is_some() {
+            "No matches".into()
         } else {
-            "0 matches".into()
+            String::new()
         });
         InvalidateRect(GetDlgItem(parent, FIND_STATUS as i32), null(), 0);
     }
@@ -3262,6 +3303,17 @@ unsafe extern "system" fn window_proc(
         WM_COMMAND => match (wparam & 0xffff, wparam >> 16) {
             (FIND, 0) => window.open_find(hwnd),
             (FIND_CLOSE, 0) => window.close_find(hwnd),
+            (id @ (FIND_CASE | FIND_WORD | FIND_REGEX), 0) => {
+                let mut options = window.find_options.get();
+                match id {
+                    FIND_CASE => options.case = !options.case,
+                    FIND_WORD => options.word = !options.word,
+                    _ => options.regex = !options.regex,
+                }
+                window.find_options.set(options);
+                InvalidateRect(GetDlgItem(hwnd, id as i32), null(), 0);
+                window.update_find(hwnd, 0);
+            }
             (FIND_NEXT, 0) => window.update_find(hwnd, 1),
             (FIND_PREVIOUS, 0) => window.update_find(hwnd, -1),
             (FIND_ENTRY, notification) if notification == EN_CHANGE as usize => {
@@ -3548,6 +3600,7 @@ pub fn run() {
         sidebar_open: Cell::new(sidebar_open),
         find_active: Cell::new(false),
         find_index: Cell::new(0),
+        find_options: Cell::new(find::Options::default()),
         find_status: RefCell::new(String::new()),
         find_background: Cell::new(null_mut()),
         fullscreen: Cell::new(None),

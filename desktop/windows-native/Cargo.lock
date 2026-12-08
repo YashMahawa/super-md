@@ -757,6 +757,7 @@ dependencies = [
  "flate2",
  "image",
  "percent-encoding",
+ "regex",
  "resvg",
  "roxmltree 0.21.2",
  "serde",
