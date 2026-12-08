@@ -8,6 +8,7 @@ const ALLOWED_LATEST_RELEASE_URLS = new Set([
   `${RELEASES_BASE}/latest`,
   `${RELEASES_BASE}/latest/download/SHA256SUMS`,
 ]);
+const RELEASE_PAGE = new RegExp(`^${RELEASES_BASE.replace(/[.]/g, "\\.")}/tag/v\\d+\\.\\d+\\.\\d+(?:-(?:alpha|beta|rc)\\.\\d+)?$`);
 const DEFAULT_ALLOWED_PINNED_RELEASE_URLS = new Set([
   `${RELEASES_BASE}/download/v0.5.1/super-md-demo.mp4`,
 ]);
@@ -71,29 +72,28 @@ export function validateReadmeReleaseLinks(markdown, { allowedPinnedUrls = DEFAU
   }
   const allowedPinned = new Set(allowedPinnedUrls);
   for (const url of extractRepoReleaseUrls(markdown)) {
-    if (!ALLOWED_LATEST_RELEASE_URLS.has(url) && !allowedPinned.has(url)) {
+    if (!ALLOWED_LATEST_RELEASE_URLS.has(url) && !allowedPinned.has(url) && !RELEASE_PAGE.test(url)) {
       throw new Error(`Stale or unsupported hardcoded GitHub Release URL in README: ${url}`);
     }
   }
-  const headingMatch = /^## Download[ \t]*\r?$/m.exec(markdown);
+  // Pre-releases are never "latest", so the install section may link a
+  // release's page (releases/tag/vX.Y.Z[-beta.N]); asset downloads stay
+  // unpinned (only latest/download/SHA256SUMS).
+  const headingMatch = /^## (?:Download|Install)[ \t]*\r?$/m.exec(markdown);
   if (!headingMatch) {
-    throw new Error("README.md is missing the ## Download section");
+    throw new Error("README.md is missing the ## Install (or ## Download) section");
   }
   const afterHeading = markdown.slice(headingMatch.index + headingMatch[0].length);
   const nextHeading = /^## [^\r\n]+/m.exec(afterHeading);
   const downloadSection = nextHeading ? afterHeading.slice(0, nextHeading.index) : afterHeading;
   const downloadUrls = extractRepoReleaseUrls(downloadSection);
-  if (!downloadUrls.includes(`${RELEASES_BASE}/latest`)) {
-    throw new Error("README ## Download section must route downloads through https://github.com/YashMahawa/reze/releases/latest");
+  if (!downloadUrls.some((url) => url === RELEASES_BASE || url === `${RELEASES_BASE}/latest` || RELEASE_PAGE.test(url))) {
+    throw new Error(`README ## Install section must link ${RELEASES_BASE}, its /latest or a release page`);
   }
   for (const url of downloadUrls) {
-    if (!ALLOWED_LATEST_RELEASE_URLS.has(url)) {
-      throw new Error(`README ## Download section must not pin a release tag or asset URL: ${url}`);
+    if (!ALLOWED_LATEST_RELEASE_URLS.has(url) && !RELEASE_PAGE.test(url)) {
+      throw new Error(`README ## Install section must not pin a release asset URL: ${url}`);
     }
-  }
-  const versionMatch = /(?:^|[^0-9.])(v?\d+\.\d+\.\d+)(?![0-9.])/m.exec(downloadSection);
-  if (versionMatch) {
-    throw new Error(`README ## Download section must not hardcode release version ${versionMatch[1]}`);
   }
   return true;
 }

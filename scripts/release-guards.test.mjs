@@ -88,12 +88,20 @@ test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned
   assert.equal(validateReadmeReleaseLinks(valid), true);
   assert.equal(validateReadmeReleaseLinks(valid.replace(/\n/g, "\r\n")), true);
 
+  // A release page is fine (pre-releases are never "latest"); a tag-like path that is not one is not.
+  assert.equal(
+    validateReadmeReleaseLinks(
+      valid.replace("https://github.com/YashMahawa/reze/releases/latest", "https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.4"),
+    ),
+    true,
+  );
+  assert.equal(validateReadmeReleaseLinks(valid.replace("## Download", "## Install")), true);
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
         valid.replace(
           "https://github.com/YashMahawa/reze/releases/latest",
-          "https://github.com/YashMahawa/reze/releases/tag/v0.6.6",
+          "https://github.com/YashMahawa/reze/releases/tag/nightly",
         ),
       ),
     /Stale or unsupported hardcoded GitHub Release URL/,
@@ -120,25 +128,17 @@ test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned
     /relative release link/,
   );
   assert.throws(
-    () => validateReadmeReleaseLinks(`${valid}\nGet **Reze 0.6.6** now.`),
-    /must not hardcode release version 0\.6\.6/,
-  );
-  assert.throws(
-    () => validateReadmeReleaseLinks(`${valid}\n\`Super-MD_0.6.34_amd64.AppImage\``),
-    /must not hardcode release version 0\.6\.34/,
-  );
-  assert.throws(
     () =>
       validateReadmeReleaseLinks(
         "# Reze\n## Download\nSee [checksums](https://github.com/YashMahawa/reze/releases/latest/download/SHA256SUMS).",
       ),
-    /must route downloads through https:\/\/github\.com\/YashMahawa\/reze\/releases\/latest/,
+    /must link https:\/\/github\.com\/YashMahawa\/reze\/releases, its \/latest or a release page/,
   );
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
         `${valid}\n[Walkthrough](https://github.com/YashMahawa/reze/releases/download/v0.5.1/super-md-demo.mp4)`,
       ),
-    /must not pin a release tag or asset URL/,
+    /must not pin a release asset URL/,
   );
 });
