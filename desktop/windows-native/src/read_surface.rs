@@ -122,6 +122,7 @@ struct Surface {
     viewport: [f32; 2],
     scroll: f32,
     scrollbar_activity: Option<Instant>,
+    fade_scrollbar: bool,
     scrollbar_drag: Option<f32>,
     restore: Anchor,
     wheel: f32,
@@ -169,6 +170,7 @@ impl Surface {
             viewport: [0.0; 2],
             scroll: 0.0,
             scrollbar_activity: None,
+            fade_scrollbar: system_motion_enabled(),
             scrollbar_drag: None,
             restore: Anchor::default(),
             wheel: 0.0,
@@ -1050,7 +1052,14 @@ impl Surface {
         }
         self.scrollbar_activity.map_or(0.0, |activity| {
             let elapsed = now.saturating_duration_since(activity).as_millis() as f32;
-            (1.0 - (elapsed - SCROLLBAR_HOLD_MS as f32) / SCROLLBAR_FADE_MS as f32).clamp(0.0, 1.0)
+            if self.fade_scrollbar {
+                (1.0 - (elapsed - SCROLLBAR_HOLD_MS as f32) / SCROLLBAR_FADE_MS as f32)
+                    .clamp(0.0, 1.0)
+            } else if elapsed < SCROLLBAR_HOLD_MS as f32 {
+                1.0
+            } else {
+                0.0
+            }
         })
     }
 
@@ -1298,16 +1307,20 @@ unsafe fn upload_bitmap(
 }
 
 unsafe fn animation_enabled(hwnd: HWND) -> bool {
-    let mut enabled = 1i32;
     IsWindowVisible(hwnd) != 0
         && GetForegroundWindow() == GetAncestor(hwnd, GA_ROOT)
-        && (SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            (&mut enabled as *mut i32).cast(),
-            0,
-        ) == 0
-            || enabled != 0)
+        && system_motion_enabled()
+}
+
+unsafe fn system_motion_enabled() -> bool {
+    let mut enabled = 1i32;
+    SystemParametersInfoW(
+        SPI_GETCLIENTAREAANIMATION,
+        0,
+        (&mut enabled as *mut i32).cast(),
+        0,
+    ) == 0
+        || enabled != 0
 }
 
 pub fn is_diagram(block: &Block) -> bool {
@@ -1450,7 +1463,9 @@ pub unsafe fn center_media(hwnd: HWND) {
 
 pub unsafe fn theme(hwnd: HWND, colors: Colors) {
     if let Some(state) = state(hwnd) {
-        state.borrow_mut().colors = colors;
+        let mut surface = state.borrow_mut();
+        surface.colors = colors;
+        surface.fade_scrollbar = system_motion_enabled();
     }
     InvalidateRect(hwnd, null(), 0);
 }
