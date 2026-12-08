@@ -287,7 +287,22 @@ mod imp {
             self.obj().watch_selection();
         }
     }
-    impl WidgetImpl for ReaderView {}
+    impl WidgetImpl for ReaderView {
+        /// The reading margins are not a minimum: they are fitted to the
+        /// pane (`chrome::set_reading_margins`) once it is resized. Counted
+        /// in, a pane that narrows (Split as the sidebar opens) can't shrink
+        /// the page, which stays laid out at the old width, clipped.
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let (minimum, natural, baseline, natural_baseline) = self.parent_measure(orientation, for_size);
+            if orientation != gtk::Orientation::Horizontal {
+                return (minimum, natural, baseline, natural_baseline);
+            }
+            let view = self.obj();
+            let margins = (view.left_margin() + view.right_margin() - 16).max(0);
+            let minimum = (minimum - margins).max(0);
+            (minimum, natural.max(minimum), baseline, natural_baseline)
+        }
+    }
     impl TextViewImpl for ReaderView {
         /// Page Up/Down are done here: GTK's own page step maps the caret
         /// through a line's cached layout after moving it, and the reader
