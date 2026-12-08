@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://supermd.vercel.app">Website</a> ·
   <a href="#install">Install</a> ·
-  <a href="#benchmarks-vs-obsidian-coming-soon">Benchmarks</a> ·
+  <a href="#benchmarks-vs-obsidian">Benchmarks</a> ·
   <a href="docs/AUTHORING.md">Authoring guide</a> ·
   <a href="#build-and-contribute">Build from source</a> ·
   <a href="LICENSE">MIT License</a>
@@ -33,25 +33,37 @@ apps such as Obsidian.
 No vault, import step, account or note database: write in `.md`, carry a note
 and its images in one portable `.smd` file, and export a typeset PDF offline.
 
-## Benchmarks vs Obsidian: coming soon
+## Benchmarks vs Obsidian
 
-Super MD is lightweight and native. We are measuring it against Obsidian on
-the same public, generated notes before quoting any figures:
+With the same 241 KB maths note open, Super MD for Linux uses **73 MB** of memory
+against Obsidian's **462 MB**. It draws the note in **0.65 s** against **1.38 s**,
+and uses **8.7 %** of a core while scrolling against **50.6 %**. Idle, it wakes
+about once every two seconds; Obsidian wakes about 26 times a second.
 
-- **Memory**: RAM summed over every process of each app, Electron helpers included.
-- **Startup**: launch until a large maths note is fully drawn.
-- **Scrolling**: CPU use and smoothness while the wheel scrolls the note.
+| Large note (241 KB), median of 5 runs | Super MD | Obsidian 1.15.1 |
+|---|---:|---:|
+| Memory, PSS over every process | 73 MB | 462 MB |
+| Launch until the note is fully drawn | 0.65 s | 1.38 s |
+| Launch until first paint | 0.58 s | 0.80 s |
+| CPU while scrolling (one core = 100 %) | 8.7 % | 50.6 % |
+| CPU while idle | 0.0 % | 1.2 % |
+| Wakeups per second while idle | 0.5 | 25.7 |
 
-The note generator, the script and the method are in
-[`benchmarks/`](benchmarks/README.md), so anyone can run the comparison on their
-own machine. Results will be published there and on the
-[website](https://supermd.vercel.app).
+Measured on an Intel Core i3-1315U with 16 GB of RAM, running Arch Linux on a
+headless Wayland desktop. Super MD was built from commit `adf2b986`. Both apps
+ran full-screen at 1920×1080 with the same note, Super MD in Read mode and
+Obsidian in Reading view, each with a fresh profile. Obsidian won only on the
+small note's scroll CPU, where neither app had anything to scroll. Scrolling is
+measured as CPU use, not frame rate.
+
+The small and medium notes, the script, every raw run and the known limits are
+in [`benchmarks/`](benchmarks/README.md). The script can run on your own machine.
 
 ## Why it's different
 
 - **Native, not a web page in a window.** The Linux app draws text, LaTeX,
   tables and SVG with GTK4 and Rust. Android uses Jetpack Compose. Fewer
-  processes and smooth scrolling on modest laptops.
+  processes, a fraction of the memory and smooth scrolling on modest laptops.
 - **Built for studying.** Step cards turn a derivation into slides; callouts,
   outlines and a focus-friendly reader keep long notes navigable.
 - **Maths stays typeset while you write.** Live mode shows the LaTeX source

@@ -79,7 +79,7 @@
   <div class="hero-copy">
     <h1 id="hero-title">Light, native study notes</h1>
     <p class="lead">Super MD is a Markdown note-taking app for LaTeX, diagrams and step-by-step explanations. Its interface is written natively for each system, GTK4 on Linux and Jetpack Compose on Android, in Material 3 Expressive.</p>
-    <p class="hero-note">Lightweight and native: no bundled browser engine behind the Linux app.</p>
+    <p class="hero-note">With a 241 KB maths note open: 73 MB of memory against Obsidian’s 462 MB. <a href="#speed">See the benchmark</a>.</p>
     <div class="actions">
       <a class="btn" href="#install" data-install-cta>Install for Linux</a>
       <a class="link" href="https://github.com/YashMahawa/super-md">Source on GitHub <span aria-hidden="true">→</span></a>
@@ -105,14 +105,47 @@
 </section>
 
 <section class="speed" id="speed" aria-labelledby="speed-title">
-  <h2 id="speed-title">Benchmarks against Obsidian, coming soon</h2>
-  <p class="statement">We are measuring both apps on the same public, generated notes with a script anyone can run. Results will appear here once the run is finished.</p>
-  <dl class="measures">
-    <div><dt>Memory</dt><dd>RAM summed over every process of each app, Electron helpers included, with a long maths note open.</dd></div>
-    <div><dt>Startup</dt><dd>Time from launching the app until a large note with equations, tables and diagrams is fully drawn.</dd></div>
-    <div><dt>Scrolling</dt><dd>How hard each app works, and how smoothly it keeps up, while the mouse wheel scrolls the note.</dd></div>
-  </dl>
-  <p class="bench-foot">The note generator, the script and the method are already public: <a href="https://github.com/YashMahawa/super-md/blob/main/benchmarks/README.md">read how it works</a>.</p>
+  <h2 id="speed-title" data-bench-question>How much memory does it take?</h2>
+  <div class="bench-controls">
+    <div class="metric-switch" role="radiogroup" aria-label="Measurement" data-ui>
+      <button type="button" role="radio" aria-checked="true" data-metric="pss_mb">Memory</button>
+      <button type="button" role="radio" aria-checked="false" data-metric="ready_ms">Note fully drawn</button>
+      <button type="button" role="radio" aria-checked="false" data-metric="first_paint_ms">First paint</button>
+      <button type="button" role="radio" aria-checked="false" data-metric="scroll_cpu_pct">CPU while scrolling</button>
+      <button type="button" role="radio" aria-checked="false" data-metric="idle_wakeups_s">Idle wakeups</button>
+    </div>
+    <div class="metric-switch note-switch" role="radiogroup" aria-label="Test note" data-ui>
+      <button type="button" role="radio" aria-checked="false" data-note="small">Small note</button>
+      <button type="button" role="radio" aria-checked="false" data-note="medium">35 KB note</button>
+      <button type="button" role="radio" aria-checked="true" data-note="large">241 KB note</button>
+    </div>
+  </div>
+  <div class="bench-figure">
+    <p class="bench-num" aria-live="polite"><span data-bench-value>–</span><span class="bench-unit" data-bench-unit></span></p>
+    <div class="bench-bars" aria-hidden="true">
+      <div class="bench-row is-us"><span class="bench-name">Super MD</span><span class="bench-track"><span class="bench-bar" data-bench-bar="supermd"></span></span><span class="bench-val" data-bench-val="supermd"></span></div>
+      <div class="bench-row"><span class="bench-name">Obsidian</span><span class="bench-track"><span class="bench-bar" data-bench-bar="obsidian"></span></span><span class="bench-val" data-bench-val="obsidian"></span></div>
+    </div>
+    <p class="bench-explain" data-bench-explain></p>
+  </div>
+  <div class="bench-table-wrap">
+  <table class="bench-table">
+    <caption data-bench-caption>Median of 5 runs per app and note. Intel Core i3-1315U, 16 GB RAM, Arch Linux, headless Wayland at 1920×1080. Super MD for Linux, commit adf2b986; Obsidian 1.15.1 in Reading view. Fresh profiles, same note.</caption>
+    <!-- bench:table -->
+    <thead><tr><td></td><th scope="colgroup" colspan="2">Small note</th><th scope="colgroup" colspan="2">Medium note</th><th scope="colgroup" colspan="2">Large note</th></tr><tr><th scope="col">Median</th><th scope="col">Super MD</th><th scope="col">Obsidian</th><th scope="col">Super MD</th><th scope="col">Obsidian</th><th scope="col">Super MD</th><th scope="col">Obsidian</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Memory (PSS)</th><td>50 MB</td><td>402 MB</td><td>56 MB</td><td>413 MB</td><td>73 MB</td><td>462 MB</td></tr>
+      <tr><th scope="row">Note fully drawn</th><td>0.37 s</td><td>1.07 s</td><td>0.52 s</td><td>1.30 s</td><td>0.65 s</td><td>1.38 s</td></tr>
+      <tr><th scope="row">First paint</th><td>0.37 s</td><td>0.72 s</td><td>0.46 s</td><td>0.70 s</td><td>0.58 s</td><td>0.80 s</td></tr>
+      <tr><th scope="row">CPU while scrolling</th><td>2.1 %</td><td>1.7 %</td><td>7.4 %</td><td>52.3 %</td><td>8.7 %</td><td>50.6 %</td></tr>
+      <tr><th scope="row">CPU while idle</th><td>0.0 %</td><td>0.6 %</td><td>0.0 %</td><td>0.9 %</td><td>0.0 %</td><td>1.2 %</td></tr>
+      <tr><th scope="row">Idle wakeups</th><td>0.4 /s</td><td>21.0 /s</td><td>0.5 /s</td><td>26.8 /s</td><td>0.5 /s</td><td>25.7 /s</td></tr>
+      <tr><th scope="row">Memory (RSS)</th><td>88 MB</td><td>887 MB</td><td>98 MB</td><td>923 MB</td><td>115 MB</td><td>973 MB</td></tr>
+    </tbody>
+    <!-- /bench:table -->
+  </table>
+  </div>
+  <p class="bench-foot">Obsidian won one comparison: scroll CPU on the small note (1.7 % against 2.1 %). That note fits on one screen, so neither app had anything to scroll. Scrolling is measured as CPU use, not frame rate. Every raw run, the note generator and the script are public: <a href="https://github.com/YashMahawa/super-md/blob/main/benchmarks/README.md">read the method and run it yourself</a>.</p>
 </section>
 
 <section class="agents" id="agents" aria-labelledby="agents-title">
@@ -365,8 +398,8 @@ sudo dnf install super-md</code></pre><button class="copy" type="button" data-co
       <p>The Linux app draws its interface with GTK4 and its notes with native text, maths and vector rendering in Rust. There is no bundled browser engine to start, so there are no renderer, GPU and utility processes to keep in memory.</p>
     </details>
     <details name="faq">
-      <summary>How will you compare it with Obsidian?</summary>
-      <p>A script in the repository starts each app with an isolated profile on a headless Wayland desktop, opens the same generated note and reads memory and CPU from /proc for every process of the app. It reports the median of five runs, and you can run it yourself. The results will be published here.</p>
+      <summary>How were the numbers measured?</summary>
+      <p>A script in the repository starts each app with an isolated profile on a headless Wayland desktop, opens the same generated note and reads memory and CPU from /proc for every process of the app. It reports the median of five runs, and every run is published. You can run it yourself.</p>
     </details>
     <details name="faq">
       <summary>What about macOS and Windows?</summary>

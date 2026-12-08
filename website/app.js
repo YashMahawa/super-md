@@ -16,7 +16,7 @@
   });
 
   /* Section entrances: parts rise in turn, once. */
-  const riseTargets = 'h1, h2, .lead, .hero-note, .actions, .hero-stage, .statement, .measures > div, .agents-scroller, .agents-foot > *, .steps-copy > *, .deck, .band, .exchange, .tabs, .install-body, .faq-list > details, .tile';
+  const riseTargets = 'h1, h2, .lead, .hero-note, .actions, .hero-stage, .statement, .bench-controls, .bench-figure, .bench-table-wrap, .agents-scroller, .agents-foot > *, .steps-copy > *, .deck, .band, .exchange, .tabs, .install-body, .faq-list > details, .tile';
   $$('main > section, footer').forEach(section => {
     $$(riseTargets, section).forEach((el, i) => { el.dataset.rise = ''; el.style.setProperty('--i', Math.min(i, 6)); });
   });
@@ -66,6 +66,34 @@
   document.addEventListener('visibilitychange', heroCycle);
   // Warm the other captures once the page is idle, so the first switch is instant.
   (window.requestIdleCallback || setTimeout)(() => shots.forEach(s => { s.loading = 'eager'; }), { timeout: 3000 });
+
+  /* Benchmarks, from the results file. */
+  const metricButtons = $$('[data-metric]');
+  const noteButtons = $$('[data-note]');
+  let bench = null, metricId = 'pss_mb', noteId = 'large';
+  const fmt = (v, d) => v.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const showMetric = () => {
+    if (!bench) return;
+    const m = bench.metrics.find(x => x.id === metricId);
+    const v = m.values[noteId];
+    metricButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.metric === metricId)));
+    noteButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.note === noteId)));
+    $('[data-bench-question]').textContent = m.question;
+    $('[data-bench-value]').textContent = fmt(v.supermd, m.decimals);
+    $('[data-bench-unit]').textContent = m.unit;
+    $('[data-bench-explain]').textContent = m.explain;
+    const max = Math.max(v.supermd, v.obsidian) || 1;
+    for (const app of ['supermd', 'obsidian']) {
+      $(`[data-bench-bar="${app}"]`).style.setProperty('--w', (v[app] / max).toFixed(4));
+      $(`[data-bench-val="${app}"]`).textContent = `${fmt(v[app], m.decimals)} ${m.unit}`;
+    }
+  };
+  fetch('/data/benchmarks.json').then(r => r.json()).then(data => {
+    if (data.status !== 'results') return;
+    bench = data; showMetric();
+  }).catch(() => {});
+  metricButtons.forEach(b => b.addEventListener('click', () => { metricId = b.dataset.metric; showMetric(); }));
+  noteButtons.forEach(b => b.addEventListener('click', () => { noteId = b.dataset.note; showMetric(); }));
 
   /* Agents: each beat that reaches the middle of the screen drives the stage. */
   const stage = $('.agents-stage');
