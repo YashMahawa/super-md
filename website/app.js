@@ -149,7 +149,113 @@
   /* Arrivals: the PDF slides out of its dialog, the agent conversation plays once. */
   const arrive = (el, cls, threshold = 0.35) => el && new IntersectionObserver(([e], o) => { if (e.isIntersecting) { el.classList.add(cls); o.disconnect(); } }, { threshold }).observe(el);
   arrive($('[data-pdf]'), 'is-out');
-  arrive($('.agents-chat'), 'is-in', 0.5);
+
+  const arriveDo = (el, fn, threshold = 0.35) => el && new IntersectionObserver(([e], o) => { if (e.isIntersecting) { fn(); o.disconnect(); } }, { threshold }).observe(el);
+
+  /* Palettes: chips swap the preview with a reveal from the pressed chip. */
+  const palChips = $$('[data-pal]');
+  const palFrame = $('[data-pal-frame]');
+  palChips.forEach((chip) => chip.addEventListener('click', () => {
+    const next = $(`[data-pal-view="${chip.dataset.pal}"]`, palFrame);
+    const current = $('.pal-view.is-on', palFrame);
+    if (!next || next === current) return;
+    palChips.forEach((c) => c.setAttribute('aria-checked', String(c === chip)));
+    const frame = palFrame.getBoundingClientRect();
+    const box = chip.getBoundingClientRect();
+    const x = Math.min(Math.max(((box.left + box.width / 2 - frame.left) / frame.width) * 100, 0), 100);
+    const y = Math.min(Math.max(((box.top + box.height / 2 - frame.top) / frame.height) * 100, 0), 100);
+    next.style.setProperty('--ox', `${x}%`);
+    next.style.setProperty('--oy', `${y}%`);
+    $$('img', next).forEach((img) => { img.loading = 'eager'; });
+    $$('.pal-view.is-prev', palFrame).forEach((v) => v.classList.remove('is-prev'));
+    if (current) { current.classList.remove('is-on'); current.classList.add('is-prev'); }
+    next.classList.add('is-on');
+    if (chip.dataset.pal === 'lazy-sunday') { const meow = new Audio(chip.dataset.meow); meow.volume = 0.6; meow.play().catch(() => {}); }
+  }));
+  palChips.forEach((chip, i) => chip.addEventListener('keydown', (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const to = palChips[(i + step + palChips.length) % palChips.length];
+    to.focus(); to.click();
+  }));
+  palChips.forEach((chip) => chip.tabIndex = chip.getAttribute('aria-checked') === 'true' ? 0 : -1);
+  palChips.forEach((chip) => chip.addEventListener('click', () => palChips.forEach((c) => c.tabIndex = c === chip ? 0 : -1)));
+
+  /* Agents: you ask, it reads your note, it answers. Plays silently when it
+     scrolls into view; the button replays it spoken by two browser voices. */
+  const ask = $('[data-ask]');
+  if (ask) {
+    const you = $('.you', ask), agent = $('.agent', ask);
+    const tools = $$('.ask-tools li', ask);
+    const marks = $$('.mark', ask);
+    const play = $('[data-ask-play]', ask);
+    const question = 'How fast do a square wave’s harmonics fade?';
+    const answer = 'Like one over k. Your table gives b k equals four over k pi, for odd k. And your exam shortcut says why: a square wave jumps, and a jump means one over k.';
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let run = 0;
+    const synth = 'speechSynthesis' in window ? window.speechSynthesis : null;
+    const voices = () => {
+      const all = synth ? synth.getVoices().filter((v) => /^en(-|_|$)/i.test(v.lang)) : [];
+      const good = (v) => /natural|neural|online|google|siri|enhanced|premium|samantha|daniel|aria|jenny|guy|sonia|ryan|serena|karen|moira/i.test(v.name);
+      const ranked = [...all.filter(good), ...all.filter((v) => !good(v))];
+      const male = ranked.find((v) => /male|daniel|guy|ryan|david|mark|uk english male|fred|alex/i.test(v.name) && !/female/i.test(v.name));
+      const female = ranked.find((v) => /female|samantha|aria|jenny|sonia|serena|karen|moira|zira|us english$/i.test(v.name) && v !== male);
+      const first = male || ranked[0];
+      const second = female || ranked.find((v) => v !== first) || first;
+      return [first, second];
+    };
+    const say = (text, voice, rate, pitch) => new Promise((resolve) => {
+      if (!synth || !voice) { resolve(); return; }
+      const u = new SpeechSynthesisUtterance(text);
+      u.voice = voice; u.lang = voice.lang; u.rate = rate; u.pitch = pitch;
+      const done = () => resolve();
+      u.onend = done; u.onerror = done;
+      setTimeout(done, 12000);
+      synth.speak(u);
+    });
+    const reset = () => {
+      [you, agent, ...tools, ...marks].forEach((el) => el.classList.remove('is-shown', 'is-done', 'is-busy', 'is-speaking'));
+    };
+    const show = (el) => el.classList.add('is-shown');
+    const sequence = async (spoken) => {
+      const id = ++run;
+      const alive = () => id === run;
+      reset();
+      const [v1, v2] = spoken ? voices() : [];
+      await wait(120);
+      show(you);
+      if (spoken) { you.classList.add('is-speaking'); await say(question, v1, 1.02, 1); you.classList.remove('is-speaking'); }
+      else await wait(1100);
+      for (const [i, li] of tools.entries()) {
+        if (!alive()) return;
+        show(li); li.classList.add('is-busy');
+        await wait(spoken ? 520 : 420);
+        li.classList.remove('is-busy'); li.classList.add('is-done');
+        if (i === 1) show(marks[0]);
+        if (i === 2) show(marks[1]);
+      }
+      if (!alive()) return;
+      await wait(250);
+      show(agent);
+      if (spoken) { agent.classList.add('is-speaking'); await say(answer, v2, 1, 1.05); agent.classList.remove('is-speaking'); }
+      if (alive()) { play.setAttribute('aria-pressed', 'false'); }
+    };
+    const finalState = () => { [you, agent, ...tools, ...marks].forEach((el) => el.classList.add('is-shown')); tools.forEach((li) => li.classList.add('is-done')); };
+    if (reduce.matches) finalState();
+    else arriveDo(ask, () => sequence(false), 0.45);
+    if (!synth) $('span', play).textContent = 'Replay';
+    play.addEventListener('click', () => {
+      if (synth) synth.cancel();
+      play.setAttribute('aria-pressed', 'true');
+      if (synth && !synth.getVoices().length) {
+        let started = false;
+        const go = () => { if (!started) { started = true; sequence(true); } };
+        synth.addEventListener('voiceschanged', go, { once: true });
+        setTimeout(go, 700);
+      } else sequence(Boolean(synth));
+    });
+  }
 
   /* Step deck. */
   const deck = $('[data-deck]');
