@@ -344,8 +344,11 @@ impl Typography {
         let style = Style::for_block(block, self.reading);
         let em = self.reading.size as f32;
         let quoted = callout || block.quote_depth > 0;
+        // As on GTK: a list item's marker hangs in its own column (1.5 em),
+        // so wrapped lines line up with the item's text, not the bullet.
+        let hang = (1.5 * em).round();
         let indent =
-            (f32::from(block.list_depth.min(8)) * 18.0 + if quoted { 23.0 } else { 0.0 }) * zoom;
+            (f32::from(block.list_depth.min(8)) * hang + if quoted { 23.0 } else { 0.0 }) * zoom;
         let table = columns.is_some();
         let code = block.kind == BlockKind::Code;
         let padding = if code {
@@ -527,6 +530,31 @@ impl Typography {
             scroll_width = lines[0].width + padding * 2.0;
         } else {
             let mut fragments = fragments(block, pictures);
+            let mut marker_line = None;
+            if let Some((marker, cut)) = list_marker(block) {
+                if let Some(first) = fragments.first_mut() {
+                    let bullet = marker.chars().count() == 1;
+                    let marker_style = Style {
+                        size: if bullet { style.size * 1.4 } else { style.size },
+                        ..style
+                    };
+                    let part = Fragment {
+                        start: 0,
+                        text: marker,
+                        run: first.run,
+                        picture: None,
+                        reserve: None,
+                        media_slot: None,
+                        rejected: false,
+                    };
+                    let mut line = self.line(&[part], marker_style, hang * zoom, zoom, true)?;
+                    line.x = indent - hang * zoom;
+                    marker_line = Some(line);
+                    first.start += first.text[..cut].encode_utf16().count() as u32;
+                    first.text = &first.text[cut..];
+                }
+            }
+            let text_from = lines.len();
             if block.callout_start.is_some() {
                 let (title, body) = callout_parts(fragments);
                 let title_style = Style {
@@ -579,6 +607,13 @@ impl Typography {
                 line.y = y;
                 y += line.height;
                 lines.push(line);
+            }
+            // The marker sits on the first text line's baseline.
+            if let Some(mut marker) = marker_line {
+                if let Some(first) = lines.get(text_from) {
+                    marker.y = first.y + first_baseline(&first.layout) - first_baseline(&marker.layout);
+                    lines.insert(text_from, marker);
+                }
             }
         }
         let body_bottom = y;
@@ -1059,6 +1094,48 @@ impl<'a> Fragment<'a> {
             rejected: false,
         }
     }
+}
+
+/// A list item's marker, by depth as GTK draws it (•, ◦, ▪) or its number,
+/// and how many bytes of the first run it replaces.
+fn list_marker(block: &Block) -> Option<(&'static str, usize)> {
+    if block.list_depth == 0 {
+        return None;
+    }
+    let first = block.runs.first()?.text.as_str();
+    if first.starts_with("• ") {
+        let bullet = match block.list_depth {
+            0 | 1 => "•",
+            2 => "◦",
+            _ => "▪",
+        };
+        return Some((bullet, "• ".len()));
+    }
+    let digits = first.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 && digits < 4 && (first[digits..].starts_with(". ") || first[digits..].starts_with(") ")) {
+        // Numbers come from a fixed table so the marker can borrow 'static.
+        const NUMBERS: [&str; 100] = [
+            "0.", "1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.", "10.", "11.", "12.", "13.", "14.", "15.", "16.", "17.", "18.", "19.",
+            "20.", "21.", "22.", "23.", "24.", "25.", "26.", "27.", "28.", "29.", "30.", "31.", "32.", "33.", "34.", "35.", "36.", "37.", "38.", "39.",
+            "40.", "41.", "42.", "43.", "44.", "45.", "46.", "47.", "48.", "49.", "50.", "51.", "52.", "53.", "54.", "55.", "56.", "57.", "58.", "59.",
+            "60.", "61.", "62.", "63.", "64.", "65.", "66.", "67.", "68.", "69.", "70.", "71.", "72.", "73.", "74.", "75.", "76.", "77.", "78.", "79.",
+            "80.", "81.", "82.", "83.", "84.", "85.", "86.", "87.", "88.", "89.", "90.", "91.", "92.", "93.", "94.", "95.", "96.", "97.", "98.", "99.",
+        ];
+        let number: usize = first[..digits].parse().ok()?;
+        return NUMBERS.get(number).map(|marker| (*marker, digits + 2));
+    }
+    None
+}
+
+/// The first line's baseline in a text layout, from its top.
+unsafe fn first_baseline(layout: &IDWriteTextLayout) -> f32 {
+    let mut count = 0;
+    let _ = layout.GetLineMetrics(None, &mut count);
+    let mut rows = vec![DWRITE_LINE_METRICS::default(); count.max(1) as usize];
+    if layout.GetLineMetrics(Some(&mut rows), &mut count).is_err() {
+        return 0.0;
+    }
+    rows[0].baseline
 }
 
 fn fragments<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<Fragment<'a>> {
