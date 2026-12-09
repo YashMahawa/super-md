@@ -220,7 +220,6 @@ class CompactChromeAndSheetsTest {
         var mode by mutableStateOf("live")
         var wide by mutableStateOf(false)
         var centerLock by mutableStateOf(true)
-        var contentsClicks = 0
         var fullscreenClicks = 0
         var undoClicks = 0
         var redoClicks = 0
@@ -258,7 +257,6 @@ class CompactChromeAndSheetsTest {
                             actualMode = mode,
                             centerLock = centerLock,
                             readerReady = true,
-                            onShowContents = { contentsClicks++ },
                             onSelectMode = { mode = it },
                             onUndo = { undoClicks++ },
                             onRedo = { redoClicks++ },
@@ -273,7 +271,8 @@ class CompactChromeAndSheetsTest {
         // Editing modes on compact (Live, Source) show Undo & Redo
         for (editMode in listOf("live", "editor")) {
             composeRule.runOnIdle { mode = editMode; wide = false }
-            composeRule.onNodeWithContentDescription("Show contents").assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            // Contents moved to the drawer (Folder | Contents tabs), as on Linux.
+            composeRule.onAllNodes(hasContentDescription("Show contents")).also { assertEquals(0, it.fetchSemanticsNodes().size) }
             composeRule.onNodeWithContentDescription("Undo (Ctrl+Z)").assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
             composeRule.onNodeWithContentDescription("Redo (Ctrl+Y)").assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
             composeRule.onAllNodes(hasContentDescription("Fullscreen study")).also { assertEquals(0, it.fetchSemanticsNodes().size) }
@@ -311,8 +310,6 @@ class CompactChromeAndSheetsTest {
 
         composeRule.onNodeWithContentDescription("Fullscreen study").performClick()
         assertEquals(1, fullscreenClicks)
-        composeRule.onNodeWithContentDescription("Show contents").performClick()
-        assertEquals(1, contentsClicks)
     }
 
     @Test
@@ -336,7 +333,6 @@ class CompactChromeAndSheetsTest {
                             actualMode = "reader",
                             centerLock = true,
                             readerReady = true,
-                            onShowContents = { contentsShown = true },
                             onSelectMode = {},
                             onUndo = {},
                             onRedo = {},
@@ -360,9 +356,8 @@ class CompactChromeAndSheetsTest {
             }
         }
 
-        // 1 tap on Show contents opens the ModalBottomSheet
-        composeRule.onNodeWithContentDescription("Show contents").performClick()
-        assertTrue(contentsShown)
+        // The sheet (fullscreen's Contents button) opens in one step
+        composeRule.runOnIdle { contentsShown = true }
         composeRule.onNodeWithText("Contents").assertIsDisplayed()
 
         // Multi-root starts collapsed
