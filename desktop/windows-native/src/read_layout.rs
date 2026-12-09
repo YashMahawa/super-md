@@ -847,6 +847,45 @@ struct SelectionSpan {
 }
 
 impl Line {
+    /// A highlight no taller than the text: rows grown by a tall inline
+    /// formula keep their highlight on the text's own box, as GTK's.
+    pub unsafe fn hug(&self, rect: &DWRITE_HIT_TEST_METRICS) -> DWRITE_HIT_TEST_METRICS {
+        let mut out = *rect;
+        let mut size = 0.0;
+        if self
+            .layout
+            .GetFontSize(rect.textPosition, &mut size, None)
+            .is_err()
+        {
+            return out;
+        }
+        if size <= 0.0 || rect.height <= size * 1.6 {
+            return out;
+        }
+        let mut count = 0;
+        let _ = self.layout.GetLineMetrics(None, &mut count);
+        let mut rows = vec![DWRITE_LINE_METRICS::default(); count as usize];
+        if self
+            .layout
+            .GetLineMetrics(Some(&mut rows), &mut count)
+            .is_err()
+        {
+            return out;
+        }
+        let mut top = 0.0;
+        for row in &rows {
+            if (top - rect.top).abs() < 0.5 || top + row.height > rect.top + rect.height * 0.5 {
+                let baseline = top + row.baseline;
+                let ascent = size * 1.02;
+                out.top = baseline - ascent;
+                out.height = ascent + size * 0.32;
+                break;
+            }
+            top += row.height;
+        }
+        out
+    }
+
     /// Boxes behind inline code, one per row it spans. Built from caret
     /// positions, which every DirectWrite (Wine's too) reports.
     pub unsafe fn pill_rects(&self) -> Vec<[f32; 4]> {

@@ -38,6 +38,11 @@ use windows_sys::Win32::{
 
 const CLASS: *const u16 = windows_sys::w!("SuperMD.Reader");
 const BITMAP_LIMIT: usize = 16 * 1024 * 1024;
+/// Typeset formulas and pictures kept off screen, so scrolling back never
+/// typesets twice; the farthest go first past this.
+const PICTURE_BUDGET: usize = 24 * 1024 * 1024;
+/// Screens prepared ahead in the scroll direction (behind: a third).
+const AHEAD: f32 = 1.5;
 const VISUAL_BATCH: usize = 24;
 const ANIMATION_TIMER: usize = 1;
 const SCROLLBAR_TIMER: usize = 2;
@@ -108,6 +113,11 @@ struct Surface {
     gpu: Option<ID2D1HwndRenderTarget>,
     /// Where a wheel or key scroll is gliding to.
     glide: Option<f32>,
+    /// Which way reading is going: +1 down, -1 up.
+    heading: f32,
+    last_scroll: f32,
+    /// Presenter: grow the slide to fill the screen once it is laid out.
+    fit: bool,
     /// The last frame of a glide.
     glide_frame: Option<Instant>,
     /// The Lazy Sunday picture on the current target, uploaded once.
@@ -170,6 +180,9 @@ impl Surface {
             gpu: None,
             glide: None,
             glide_frame: None,
+            heading: 1.0,
+            last_scroll: 0.0,
+            fit: false,
             cats: None,
             bitmaps: HashMap::new(),
             animations: HashMap::new(),
@@ -287,6 +300,20 @@ impl Surface {
             self.horizontal_pan =
                 (self.horizontal_pan + distance).clamp(-self.pan_limit(), self.pan_limit());
         }
+    }
+
+    /// Blocks to prepare: `behind` screens back, more ahead the way the
+    /// reader is going, so formulas are ready before they scroll in.
+    fn ahead(&self, behind: f32) -> Range<usize> {
+        let view = self.view_height();
+        let (up, down) = if self.heading < 0.0 {
+            (view * AHEAD, view * behind)
+        } else {
+            (view * behind, view * AHEAD)
+        };
+        let start = self.block_at(self.scroll - up);
+        let end = (self.block_at(self.scroll + view + down) + 1).min(self.blocks.len());
+        start..end
     }
 
     fn range(&self, extra: f32) -> Range<usize> {
@@ -581,9 +608,9 @@ impl Surface {
             self.rebuild_offsets();
             self.restore(anchor);
         }
-        let keep = self.range(self.view_height() * 0.55);
+        let keep = self.ahead(0.55);
         self.tiles.retain(|index, _| keep.contains(index));
-        self.pictures.retain(|index, _| keep.contains(index));
+        self.trim_pictures();
         let visible = self.range(0.0);
         let onscreen: HashSet<_> = visible
             .clone()
@@ -597,11 +624,83 @@ impl Surface {
         self.request_visuals(visible);
     }
 
+    /// Keep typeset pictures within budget, dropping the farthest first.
+    fn trim_pictures(&mut self) {
+        let bytes = |pictures: &reader::Pictures| {
+            pictures
+                .images
+                .values()
+                .map(|p| p.png.len() + 256)
+                .sum::<usize>()
+        };
+        let mut total: usize = self.pictures.values().map(bytes).sum();
+        if total <= PICTURE_BUDGET {
+            return;
+        }
+        let visible = self.range(0.0);
+        let centre = (visible.start + visible.end) / 2;
+        let mut far: Vec<usize> = self
+            .pictures
+            .keys()
+            .copied()
+            .filter(|index| !visible.contains(index))
+            .collect();
+        far.sort_by_key(|index| std::cmp::Reverse(index.abs_diff(centre)));
+        for index in far {
+            if total <= PICTURE_BUDGET {
+                break;
+            }
+            if let Some(pictures) = self.pictures.remove(&index) {
+                total -= bytes(&pictures);
+                self.tiles.remove(&index);
+            }
+        }
+    }
+
+    /// Presenter slides grow to fill the screen, capped, once every block
+    /// and picture is laid out; a slide taller than the screen scrolls.
+    fn fit_slide(&mut self) {
+        if !self.fit || self.loading || self.pending || self.blocks.is_empty() {
+            return;
+        }
+        if self.tiles.len() < self.blocks.len()
+            || (0..self.blocks.len()).any(|index| {
+                reader::has_visuals(&self.blocks[index]) && !self.pictures.contains_key(&index)
+            })
+        {
+            return;
+        }
+        self.fit = false;
+        let content = *self.offsets.last().unwrap_or(&0.0);
+        if content <= 0.0 {
+            return;
+        }
+        let (_, column) = self.column();
+        let centre = column / 2.0;
+        let extent = self
+            .tiles
+            .values()
+            .flat_map(|tile| tile.lines.iter())
+            .map(|line| {
+                (line.x - centre)
+                    .abs()
+                    .max((line.x + line.width - centre).abs())
+            })
+            .fold(1.0_f32, f32::max);
+        let tall = self.viewport[1] * 0.92 / content;
+        let wide = (self.viewport[0] / 2.0 - 24.0) / extent;
+        let zoom = tall.min(wide).clamp(1.0, 1.6);
+        if zoom > 1.01 {
+            self.zoom = zoom;
+            self.scroll = 0.0;
+        }
+    }
+
     fn request_visuals(&mut self, visible: Range<usize>) {
         if self.pending || self.loading {
             return;
         }
-        let mut missing = self.range(self.view_height() * 0.35).filter(|index| {
+        let mut missing = self.ahead(0.35).filter(|index| {
             reader::has_visuals(&self.blocks[*index]) && !self.pictures.contains_key(index)
         });
         let first = visible
@@ -611,7 +710,7 @@ impl Surface {
             })
             .or_else(|| missing.next());
         if let Some(first) = first {
-            let end = (first + VISUAL_BATCH).min(self.range(self.view_height() * 0.35).end);
+            let end = (first + VISUAL_BATCH).min(self.ahead(0.35).end);
             self.worker.paint(first..end);
             self.pending = true;
         }
@@ -619,7 +718,7 @@ impl Surface {
 
     fn accept_visuals(&mut self, visuals: reader::Visuals) {
         self.pending = false;
-        let keep = self.range(self.view_height() * 0.55);
+        let keep = self.ahead(0.55);
         for (index, pictures) in visuals {
             if !keep.contains(&index) {
                 continue;
@@ -786,7 +885,12 @@ impl Surface {
         self.viewport = viewport;
         self.advance_glide(Instant::now());
         self.scroll = self.scroll.min(self.max_scroll());
+        if (self.scroll - self.last_scroll).abs() > 0.5 {
+            self.heading = (self.scroll - self.last_scroll).signum();
+            self.last_scroll = self.scroll;
+        }
         self.prepare();
+        self.fit_slide();
         let target = self.target(hwnd, hdc, rect, damage)?;
         // The GPU target is the whole window: draw all of it.
         let damage = if self.gpu.is_some() { rect } else { damage };
@@ -1192,7 +1296,7 @@ impl Surface {
                 {
                     let start = if index == from.0 { from.1 } else { 0 };
                     let end = if index == to.0 { to.1 } else { u32::MAX };
-                    for rect in line.selection_rects(start..end) {
+                    for rect in line.selection_rects(start..end).iter().map(|r| line.hug(r)) {
                         target.FillRectangle(
                             &bounds(x + rect.left, y + rect.top, rect.width, rect.height),
                             &selection,
@@ -1201,7 +1305,11 @@ impl Surface {
                 }
                 if let Some((block, range)) = &self.search {
                     if *block == index {
-                        for rect in line.selection_rects(range.clone()) {
+                        for rect in line
+                            .selection_rects(range.clone())
+                            .iter()
+                            .map(|r| line.hug(r))
+                        {
                             target.FillRectangle(
                                 &bounds(x + rect.left, y + rect.top, rect.width, rect.height),
                                 &selection,
@@ -2206,6 +2314,15 @@ pub unsafe fn request(hwnd: HWND, preview: Preview, anchor: Anchor) {
         surface.loading = true;
         surface.pending = false;
         surface.worker.request(preview);
+    }
+}
+
+/// The next document is a presenter slide: grow it to fill the screen.
+pub unsafe fn fit(hwnd: HWND) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        surface.fit = true;
+        surface.zoom = 1.0;
     }
 }
 

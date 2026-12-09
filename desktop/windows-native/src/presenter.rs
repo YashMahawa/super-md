@@ -124,6 +124,9 @@ impl Presentation {
             )
         };
         read_surface::clear(content);
+        if !self.media_only && self.zoom.get() == 100 {
+            read_surface::fit(content);
+        }
         read_surface::request(
             content,
             reader::Preview {
