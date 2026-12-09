@@ -2,6 +2,7 @@ use anyhow::{bail, Result};
 use roxmltree::{Document, ParsingOptions};
 use serde_json::Value;
 use std::collections::HashSet;
+use crate::VisualPalette;
 
 #[derive(Clone, Debug)]
 pub struct DiagramNode {
@@ -325,6 +326,11 @@ fn xml_escape(input: &str) -> String {
 
 /// Render DiagramSpec to self-contained print SVG matching src/stepPdf.tsx.
 pub fn diagram_svg(diagram: &DiagramSpec) -> String {
+    diagram_svg_with(diagram, &VisualPalette::default())
+}
+
+/// `diagram_svg` in the given colours.
+pub fn diagram_svg_with(diagram: &DiagramSpec, palette: &VisualPalette) -> String {
     let label = xml_escape(diagram.title.as_deref().unwrap_or("Diagram"));
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" role=\"img\" aria-label=\"{label}\" preserveAspectRatio=\"xMidYMid meet\">",
@@ -347,25 +353,32 @@ pub fn diagram_svg(diagram: &DiagramSpec) -> String {
         let y2 = b.y - dy * rb / dist;
         let dash = if edge.dashed { " stroke-dasharray=\"5 7\"" } else { "" };
         out.push_str(&format!(
-            "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"#667085\" stroke-width=\"3\"{dash}/>"
+            "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"{}\" stroke-width=\"3\"{dash}/>",
+            palette.edge
         ));
     }
     for node in &diagram.nodes {
         let opacity = if node.state == "muted" { " opacity=\".4\"" } else { "" };
         let fill = match node.state {
-            "active" => "#ffb367",
-            "visited" => "#153d4b",
-            _ => "#f4f7fb",
+            "active" => &palette.active,
+            "visited" => &palette.visited,
+            _ => &palette.node,
         };
-        let text_fill = if node.state == "visited" { "#f1faff" } else { "#20252d" };
+        let text_fill = match node.state {
+            "active" => &palette.on_active,
+            "visited" => &palette.on_visited,
+            _ => &palette.on_node,
+        };
         out.push_str(&format!("<g transform=\"translate({} {})\"{opacity}>", node.x, node.y));
         if node.shape == "box" {
             out.push_str(&format!(
-                "<rect x=\"-38\" y=\"-28\" width=\"76\" height=\"56\" rx=\"12\" fill=\"{fill}\" stroke=\"#386a57\" stroke-width=\"2.5\"/>"
+                "<rect x=\"-38\" y=\"-28\" width=\"76\" height=\"56\" rx=\"12\" fill=\"{fill}\" stroke=\"{}\" stroke-width=\"2.5\"/>",
+                palette.outline
             ));
         } else {
             out.push_str(&format!(
-                "<circle r=\"29\" fill=\"{fill}\" stroke=\"#386a57\" stroke-width=\"2.5\"/>"
+                "<circle r=\"29\" fill=\"{fill}\" stroke=\"{}\" stroke-width=\"2.5\"/>",
+                palette.outline
             ));
         }
         out.push_str(&format!(
@@ -378,17 +391,22 @@ pub fn diagram_svg(diagram: &DiagramSpec) -> String {
 }
 
 pub fn render_vector_block(lang: &str, code: &str) -> Result<String> {
+    render_vector_block_with(lang, code, &VisualPalette::default())
+}
+
+/// `render_vector_block` in the given colours.
+pub fn render_vector_block_with(lang: &str, code: &str, palette: &VisualPalette) -> Result<String> {
     match lang {
         "svg" => validate_svg(code),
         "smd-tree" => {
             let spec = parse_binary_tree_source(code)
                 .ok_or_else(|| anyhow::anyhow!("Invalid diagram; fix it before exporting."))?;
-            validate_svg(&diagram_svg(&spec))
+            validate_svg(&diagram_svg_with(&spec, palette))
         }
         "smd-diagram" => {
             let spec = parse_diagram_source(code)
                 .ok_or_else(|| anyhow::anyhow!("Invalid diagram; fix it before exporting."))?;
-            validate_svg(&diagram_svg(&spec))
+            validate_svg(&diagram_svg_with(&spec, palette))
         }
         _ => bail!("Unsupported vector block: {lang}"),
     }

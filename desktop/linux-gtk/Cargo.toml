@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 pango = { version = "0.22", features = ["v1_56"] }
-smd-document = { path = "../../smd-core/document", features = ["mermaid"] }
+smd-document = { path = "../../smd-core/document", features = ["mermaid", "visual"] }
 smd-portable = { path = "../../smd-core/portable" }
 serde_json = "1"
 regex = "1"

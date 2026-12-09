@@ -19,8 +19,19 @@ pub enum Graphic {
     Formula(MathSnippet, String),
     Svg(String),
     Mermaid(String),
+    /// An `smd-chart`, `smd-tree` or `smd-diagram` block: (language, source).
+    Visual(String, String),
     Picture(String, String),
     Table(crate::table::Model),
+}
+
+/// The viewer and search title of a chart or tree.
+fn visual_title(kind: &str) -> &'static str {
+    if kind == "smd-chart" {
+        tr("Chart")
+    } else {
+        tr("Diagram")
+    }
 }
 
 pub struct GraphicRange {
@@ -125,6 +136,11 @@ impl GraphicsPreview {
                 let (source, title, raw) = match &item.content {
                     Graphic::Svg(svg) => (Some(Image::Svg(svg.clone().into())), tr("SVG diagram"), String::new()),
                     Graphic::Mermaid(text) => (None, tr("Mermaid diagram"), text.clone()),
+                    Graphic::Visual(kind, text) => (
+                        smd_document::render_visual_block(kind, text).ok().map(|svg| Image::Svg(svg.into())),
+                        visual_title(kind),
+                        String::new(),
+                    ),
                     Graphic::Picture(target, alt) => (
                         Image::resolve_titled(&file, &format, target, alt),
                         if alt.is_empty() { tr("Image") } else { alt.as_str() },
@@ -553,8 +569,14 @@ impl GraphicsPreview {
                 Graphic::Picture(target, _) => Some(target.clone()),
                 _ => None,
             };
-            let themed = matches!(content, Graphic::Mermaid(_));
+            let themed = matches!(content, Graphic::Mermaid(_) | Graphic::Visual(..));
             let (source, title) = match content {
+                Graphic::Visual(kind, text) => (
+                    smd_document::render_visual_block_with(&kind, &text, &crate::appearance::Skin::visual_palette())
+                        .ok()
+                        .map(|svg| Image::Svg(svg.into())),
+                    String::from(visual_title(&kind)),
+                ),
                 Graphic::Svg(svg) => (Some(Image::Svg(svg.into())), String::from(tr("SVG diagram"))),
                 Graphic::Mermaid(text) => (
                     smd_document::mermaid::render_with(&text, &crate::appearance::Skin::media_look(true).mermaid().1)

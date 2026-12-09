@@ -107,6 +107,8 @@ pub fn live_json(source: &str) -> String {
             LiveElement::Diagram { source, mermaid } => json!([start, end, "diagram", &*source, mermaid]),
             LiveElement::Table(_) => json!([start, end, "table"]),
             LiveElement::Steps(source) => json!([start, end, "steps", steps_json(&source)]),
+            // Android's Live draws these as code for now.
+            LiveElement::Visual { .. } => return None,
         })
     }).collect();
     json!({ "spans": spans, "decorations": decorations, "elements": elements }).to_string()

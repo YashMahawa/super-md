@@ -2521,6 +2521,13 @@ fn preview_buffer(
         .then(|| block.runs.iter().map(|run| run.text.as_str()).collect::<String>())
         .filter(|source| step_cards::valid(source));
         let steps = step_source.is_some();
+        // Charts and trees draw as pictures; a broken one stays code.
+        let visual: Option<(String, String)> = (block.kind == BlockKind::Code
+            && matches!(block.language.as_str(), "smd-chart" | "smd-tree" | "smd-diagram"))
+        .then(|| block.runs.iter().map(|run| run.text.as_str()).collect::<String>())
+        .filter(|source| smd_document::render_visual_block(&block.language, source).is_ok())
+        .map(|source| (block.language.clone(), source));
+        let picture = svg || mermaid || visual.is_some();
         if let Some(source) = step_source {
             // `ReaderView::mount_steps` mounts the deck at this placeholder.
             text.push_str("\u{fffc}\n");
@@ -2535,10 +2542,12 @@ fn preview_buffer(
             });
             flow.top = Gap::margin(1.45 * em);
             flow.bottom = Gap::margin(1.45 * em);
-        } else if svg || mermaid {
+        } else if svg || mermaid || visual.is_some() {
             let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
             let label = if svg {
                 "SVG diagram"
+            } else if visual.is_some() {
+                "Diagram"
             } else {
                 "Mermaid diagram"
             };
@@ -2547,7 +2556,9 @@ fn preview_buffer(
             graphics.push(GraphicRange {
                 start,
                 end: offset,
-                content: if svg {
+                content: if let Some((kind, source)) = visual {
+                    Graphic::Visual(kind, source)
+                } else if svg {
                     Graphic::Svg(source)
                 } else {
                     Graphic::Mermaid(source)
@@ -2697,8 +2708,7 @@ fn preview_buffer(
         // A Python cell's output area, mounted inside its code box and empty
         // (a hairline) until the cell runs.
         let cell_output = (block.kind == BlockKind::Code
-            && !svg
-            && !mermaid
+            && !picture
             && !steps
             && matches!(block.language.to_ascii_lowercase().as_str(), "python" | "py"))
         .then(|| {
@@ -2728,7 +2738,7 @@ fn preview_buffer(
             }
         } else if block.kind == BlockKind::Rule {
             ranges.push(((rule_line).clone(), start, offset));
-        } else if block.kind == BlockKind::Code && !svg && !mermaid && !steps {
+        } else if block.kind == BlockKind::Code && !picture && !steps {
             flow.code_box(em, decorations.len());
             let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
             // The body follows the "\u{fffc}\n" summary line.

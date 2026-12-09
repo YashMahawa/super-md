@@ -238,6 +238,37 @@ impl Skin {
         })
     }
 
+    /// Charts and trees in the theme's colours: text and lines from the
+    /// page's ink, nodes and series from the accent roles (as Android).
+    pub(super) fn visual_palette() -> smd_document::VisualPalette {
+        let rgb = |rgba: gdk::RGBA| [rgba.red(), rgba.green(), rgba.blue()].map(|c| (c * 255.0).round() as u8);
+        let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+        let role = |name: &str| hex(rgb(Self::role(name)));
+        let paper = rgb(Self::role("surface"));
+        let text = rgb(Self::role("text"));
+        let mix = |amount: f64| hex([0, 1, 2].map(|i| (f64::from(paper[i]) * (1.0 - amount) + f64::from(text[i]) * amount).round() as u8));
+        let dark = crate::svg_theme::contrast([255.0; 3], paper.map(f64::from)) > crate::svg_theme::contrast([0.0; 3], paper.map(f64::from));
+        let ink = hex(media_ink(paper, rgb(Self::role("primary"))));
+        let tertiary = hex(media_ink(paper, rgb(Self::role("tertiary"))));
+        let error = if dark { "#f2b8b5" } else { "#b3261e" }.to_owned();
+        smd_document::VisualPalette {
+            background: "none".to_owned(),
+            text: hex(text),
+            muted: role("muted"),
+            grid: mix(0.12),
+            line: mix(0.5),
+            edge: mix(0.45),
+            node: role("secondary-container"),
+            outline: ink.clone(),
+            on_node: role("on-secondary-container"),
+            active: role("tertiary-container"),
+            on_active: role("on-tertiary-container"),
+            visited: role("primary"),
+            on_visited: role("on-primary"),
+            series: vec![ink, tertiary, error, role("muted")],
+        }
+    }
+
     /// Ctrl+P "Toggle light and dark theme": the workspace theme becomes
     /// Light when it shows dark (or black), otherwise Dark.
     pub(super) fn toggle_dark(notify: &dyn Fn(&str)) {

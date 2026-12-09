@@ -747,7 +747,7 @@ impl Projection {
                         || defer_media
                             && matches!(
                                 element,
-                                LiveElement::Diagram { .. } | LiveElement::Image { .. }
+                                LiveElement::Diagram { .. } | LiveElement::Visual { .. } | LiveElement::Image { .. }
                             ))
             })
             .map(|(range, element)| (range.start, (range, element)))
@@ -1080,6 +1080,20 @@ impl Projection {
                             )
                         })
                     }
+                    LiveElement::Visual { kind, source } => smd_document::render_visual_block_with(
+                        kind,
+                        source,
+                        &crate::appearance::Skin::visual_palette(),
+                    )
+                    .ok()
+                    .map(|svg| {
+                        let (look, _) = crate::appearance::Skin::media_look(true).mermaid();
+                        PendingMedia::Resolved(Media {
+                            source: Image::Svg(svg.into()),
+                            look,
+                            title: if kind.as_ref() == "smd-chart" { tr("Chart") } else { tr("Diagram") }.into(),
+                        })
+                    }),
                     LiveElement::Formula(_) | LiveElement::Table(_) | LiveElement::Steps(_) => None,
                 };
                 (element, source)

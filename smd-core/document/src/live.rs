@@ -66,13 +66,18 @@ pub enum LiveElement {
     },
     /// A valid `smd-steps` deck: the block's body.
     Steps(Arc<str>),
+    /// A valid `smd-chart`, `smd-tree` or `smd-diagram` block.
+    Visual {
+        kind: Arc<str>,
+        source: Arc<str>,
+    },
 }
 
 impl LiveElement {
     pub fn display(&self) -> bool {
         match self {
             Self::Formula(formula) => formula.display,
-            Self::Diagram { .. } | Self::Table(_) | Self::Steps(_) => true,
+            Self::Diagram { .. } | Self::Table(_) | Self::Steps(_) | Self::Visual { .. } => true,
             Self::Image { display, .. } => *display,
         }
     }
@@ -124,6 +129,19 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
                         continue;
                     }
                     LiveElement::Steps(body.into())
+                } else if matches!(language, "smd-chart" | "smd-tree" | "smd-diagram") {
+                    let body = element_text(&mut events, TagEnd::CodeBlock);
+                    #[cfg(feature = "visual")]
+                    let valid = range.len() <= 480_000 && crate::render_visual_block(language, &body).is_ok();
+                    #[cfg(not(feature = "visual"))]
+                    let valid = false;
+                    if !valid {
+                        continue;
+                    }
+                    LiveElement::Visual {
+                        kind: language.into(),
+                        source: body.into(),
+                    }
                 } else {
                 let mermaid = language.eq_ignore_ascii_case("mermaid");
                 if (!mermaid && !language.eq_ignore_ascii_case("svg")) || range.len() > 1_000_000 {
