@@ -26,6 +26,8 @@ mod fonts;
 mod formulas;
 mod i18n;
 #[cfg(windows)]
+mod pdf_options;
+#[cfg(windows)]
 mod icons;
 #[cfg(windows)]
 mod live;

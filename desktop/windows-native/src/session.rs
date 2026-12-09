@@ -204,6 +204,9 @@ pub struct Session {
     /// Settings › Reading › Import font… (None: Manrope).
     #[serde(default)]
     pub reading_font: Option<PathBuf>,
+    /// The last PDF options (paper, margins, text, spacing, page numbers).
+    #[serde(default)]
+    pub pdf_options: Option<serde_json::Value>,
     /// Where each note was last read (Read's anchor, the editor's first
     /// visible character), for "Continue from the last reading position".
     #[serde(default)]

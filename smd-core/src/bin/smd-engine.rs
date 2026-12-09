@@ -476,10 +476,15 @@ fn run() -> Result<()> {
                 }; assets.insert(source,bytes);
             }
             let mut options = PdfOptions::default();
-            if args.get(3).is_some_and(|option| option == "--theme-accent") {
-                options.themed = true;
-                options.theme_accent = args.get(4).context("Expected a #rrggbb theme accent")?.clone();
+            // `--options JSON`: page size, margins, text and spacing, as the apps' PDF sheet.
+            if let Some(index) = args.iter().position(|arg| arg == "--options") {
+                options = serde_json::from_str(args.get(index + 1).context("Expected PDF options JSON")?)?;
             }
+            if let Some(index) = args.iter().position(|arg| arg == "--theme-accent") {
+                options.themed = true;
+                options.theme_accent = args.get(index + 1).context("Expected a #rrggbb theme accent")?.clone();
+            }
+            options.validate()?;
             atomic_write(Path::new(output),&smd_core::export(&markdown,&options,&assets)?)?;
             println!("{}",serde_json::json!({"output":output}));
         }

@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub enum Format {
-    Pdf { light_accent: Option<String> },
+    Pdf { light_accent: Option<String>, options: Option<String> },
     Obsidian,
     /// One editable .smd file with the note's images inside.
     Portable,
@@ -33,8 +33,11 @@ pub fn run(source: PathBuf, output: PathBuf, format: Format) -> Result<()> {
         .join(format!("export.{}", format.extension()));
     let mut command = Command::new(engine);
     match format {
-        Format::Pdf { light_accent } => {
+        Format::Pdf { light_accent, options } => {
             command.arg("export").arg(source).arg(&generated);
+            if let Some(options) = options {
+                command.arg("--options").arg(options);
+            }
             if let Some(accent) = light_accent {
                 command.arg("--theme-accent").arg(accent);
             }
