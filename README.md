@@ -200,35 +200,39 @@ Reze installs as a new app; see the release notes.
 
 ### Android
 
-Download `Super-MD-0.6.34-arm64-release.apk` from the
-[0.6.34 release](https://github.com/YashMahawa/reze/releases/tag/v0.6.34),
-or try the newest build,
-[`Super-MD-0.7.0-beta.3-arm64-release.apk`](https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.3).
+Download
+[`Reze-0.8.0-beta.1-arm64-release.apk`](https://github.com/YashMahawa/reze/releases/tag/v0.8.0-beta.1).
 Android 8 or newer, ARM64.
 
 <img src="docs/assets/readme/android-reading.webp" width="240" alt="Reze on Android: reading view with a callout, equations and a table">
 
-### macOS and Windows
+### Windows
 
-Native apps for both are being written on the same Rust core as Linux. Until
-they ship, use **Reze 0.6.34** (Qt interface with a web-based note view)
+Download
+[`Reze-0.8.0-beta.1-windows-x64.zip`](https://github.com/YashMahawa/reze/releases/tag/v0.8.0-beta.1),
+unzip it anywhere and run `Reze.exe`. Windows 10 or 11, x64. The app is
+native (Win32 with Direct2D and DirectWrite on the same Rust engine as Linux)
+and is not code-signed yet, so SmartScreen may ask you to confirm.
+
+### macOS
+
+A native macOS app on the same Rust engine is being written. Until it ships,
+the last macOS build is **0.6.34** (Qt interface with a web-based note view)
 from the [0.6.34 release](https://github.com/YashMahawa/reze/releases/tag/v0.6.34):
-`Super-MD_0.6.34_aarch64.dmg` (Apple silicon), `Super-MD_0.6.34_x64.dmg`
-(Intel) or `Super-MD_0.6.34_x64-setup.exe` (Windows x64). macOS builds are
-ad-hoc signed, not notarized; the Windows installer is not code-signed yet.
+`Super-MD_0.6.34_aarch64.dmg` (Apple silicon) or `Super-MD_0.6.34_x64.dmg`
+(Intel), ad-hoc signed and not notarized.
 
-Release checksums are in `SHA256SUMS` on each release. For Linux graphics or
-AppImage problems, see [graphics diagnostics](docs/GRAPHICS-DIAGNOSTICS.md);
-for update behaviour, see [updates](docs/UPDATES.md).
+Release checksums are in `SHA256SUMS` on each release. For update behaviour,
+see [updates](docs/UPDATES.md).
 
 ## Platform status
 
 | Platform | Interface | Version | Status |
 |---|---|---|---|
-| Linux x86-64 | GTK4 + Rust, Material 3 Expressive | 0.7.0 beta | Public beta |
-| Android 8+ ARM64 | Kotlin + Jetpack Compose | 0.6.34 · 0.7.0 beta | Stable · beta |
-| macOS (Apple silicon, Intel) | Qt Quick 0.6.34 today | native app in progress | 0.6.34 stable |
-| Windows x64 | Qt Quick 0.6.34 today | native app in progress | 0.6.34 stable |
+| Linux x86-64 | GTK4 + Rust, Material 3 Expressive | 0.8.0 beta | Public beta |
+| Android 8+ ARM64 | Kotlin + Jetpack Compose | 0.8.0 beta | Public beta |
+| Windows 10/11 x64 | Win32 + Direct2D/DirectWrite + Rust | 0.8.0 beta | Public beta |
+| macOS (Apple silicon, Intel) | Native app in progress (AppKit + Rust) | 0.6.34 (Qt) until then | Legacy |
 
 The interface is available in 20 languages.
 
@@ -343,10 +347,12 @@ verification and a backup of the previous binary. Supports `--dry-run` and
 
 ## Build and contribute
 
-The repository holds the native Linux app (`desktop/linux-gtk`, Rust and GTK4),
-the Android app (`android/`, Kotlin and Compose), the shared Rust core and PDF
-engine (`smd-core/`), and the 0.6 desktop app (Qt Quick with a React/TypeScript
-renderer). Start with the [development guide](docs/DEVELOPMENT.md), the
+Every Reze app is native; there is no web engine. The repository holds the
+Linux app (`desktop/linux-gtk`, Rust and GTK4), the Windows app
+(`desktop/windows-native`, Rust and Win32), the Android app (`android/`, Kotlin
+and Compose) and the shared Rust core and PDF engine (`smd-core/`). The Python
+in `desktop/` is the agent CLI and MCP server, and `agent-relay/` (TypeScript)
+is the small relay server for agent connections. Start with the [development guide](docs/DEVELOPMENT.md), the
 [note format](FORMAT.md) and the [authoring reference](docs/AUTHORING.md).
 Changes to rendering should be checked on Linux and Android; changes to PDF
 preparation should also cover the engine.

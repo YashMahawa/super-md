@@ -5,8 +5,6 @@ test_agent_cloud
 test_agent_documents
 test_agent_exports
 test_agent_integrations
-test_agent_live
-test_agent_preview
 test_agent_stdio
 test_app_integration
 test_atomic_io

@@ -1,25 +1,37 @@
 # Development
 
+Reze is native on every platform. There is no web engine and no Qt app any more.
+
+| Part | Language | Folder |
+| --- | --- | --- |
+| Shared engine: Markdown model, maths, PDF export, portable notes | Rust | `smd-core/` |
+| Linux app (GTK 4) | Rust | `desktop/linux-gtk/` |
+| Windows app (Win32, Direct2D/DirectWrite) | Rust | `desktop/windows-native/` |
+| Android app (Jetpack Compose) | Kotlin + Rust (JNI) | `android/` |
+| Agent CLI and MCP server (`reze agent …`) | Python | `desktop/agent_*.py`, `desktop/mcp_server.py`, `desktop/core/` |
+| Agent relay server | TypeScript | `agent-relay/` |
+| Packaging and release scripts | Python, Node, shell | `packaging/`, `scripts/` |
+
 ## Desktop
 
-Use Node 20+, Rust stable, and Python 3.13. Install the pinned desktop requirements into a virtual environment. Linux needs Qt display/audio/NSS runtime libraries, not WebKitGTK development packages. PDF typesetting is embedded; no external Pandoc or Typst executable is required.
+Use Rust stable. Linux needs the GTK 4 and libadwaita development packages. PDF typesetting is embedded; no external Pandoc or Typst executable is required.
 
 ```sh
-npm ci
-python -m venv desktop/.venv
-desktop/.venv/bin/python -m pip install -r desktop/requirements-build.txt
-npm run build
-npx vitest run
-desktop/.venv/bin/python -m unittest discover -s desktop -p 'test_*.py'
-npm run test:pdf
-cargo build --locked --release --manifest-path smd-core/Cargo.toml --bin smd-engine
-desktop/.venv/bin/python desktop/main.py
-desktop/.venv/bin/python desktop/package.py --bundle-only
+cargo test --release --manifest-path smd-core/Cargo.toml
+cargo build --release --manifest-path smd-core/Cargo.toml --bin smd-engine
+cargo run --release --manifest-path desktop/linux-gtk/Cargo.toml
 ```
 
-On Windows, use the virtual environment's `Scripts` directory in place of `bin`.
+The Windows app cross-builds from Linux with `cargo build --release --target x86_64-pc-windows-gnullvm` in `desktop/windows-native/`.
 
-Desktop Python cells use the interpreter or virtual environment chosen in Settings. NumPy and Matplotlib are needed for plotting cells. Python execution is explicit and local, but is not a security sandbox.
+The agent CLI uses only the standard library; the MCP server needs `desktop/requirements-agent.txt`:
+
+```sh
+python -m venv .venv && .venv/bin/pip install -r desktop/requirements-agent.txt
+cd desktop && ../.venv/bin/python -m unittest $(grep -v '^#' ../.github/agent-test-modules.txt)
+```
+
+Python cells in notes use the interpreter chosen in Settings. NumPy and Matplotlib are needed for plotting cells. Python execution is explicit and local, but is not a security sandbox.
 
 ## Android
 
@@ -40,11 +52,9 @@ CI publication requires distribution signing secrets or a locally signed release
 
 ## Shared components and boundaries
 
-- Qt Quick/QML provides the desktop shell. Compose Material 3 Expressive provides Android controls.
-- The document renderer uses React, TypeScript, CodeMirror, KaTeX, and shared Markdown preparation.
+- GTK 4 (Linux), Win32 with Direct2D/DirectWrite (Windows) and Compose Material 3 Expressive (Android) draw their own interfaces; all three read notes through the Rust engine.
 - Rust / Typst / MiTeX handles typeset PDF export and portable-note operations.
-- GUI export supplies prepared diagrams and already-executed figures. Headless CLI export never runs code implicitly.
-- Desktop controls are independently skinned Qt Quick Controls using Google's Material Color Utilities. They are not a claim that stock Qt implements the entire Expressive specification.
+- Headless CLI export never runs code implicitly.
 - Android has bundled Python 3.13, NumPy, and Matplotlib in a separate app-owned worker. Desktop uses the selected interpreter.
 
 Review [platform parity](PLATFORM-PARITY.md), [gestures and math repair](GESTURES-AND-MATH-REPAIR.md), [large-note performance](LARGE-NOTE-PERFORMANCE.md), and [verification](VERIFICATION.md) when changing shared behavior.

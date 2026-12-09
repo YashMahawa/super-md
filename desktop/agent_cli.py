@@ -41,17 +41,10 @@ def _parser() -> argparse.ArgumentParser:
     tool.add_argument("--arguments-json",default="{}")
     tool.add_argument("--output",help="New PNG output path for image tool results")
     for command in ("inspect", "read", "search", "create", "patch", "assets", "attach", "replace-asset",
-                    "extract", "export", "preview"):
+                    "extract", "export"):
         p = sub.add_parser(command)
         p.add_argument("path", help="Path relative to a configured root, or an absolute path inside one")
-        if command == "preview":
-            p.add_argument("output_path")
-            p.add_argument("--width",type=int,default=1200)
-            p.add_argument("--height",type=int,default=900)
-            p.add_argument("--heading")
-            p.add_argument("--dark",action="store_true")
-            p.add_argument("--snapshot",help=argparse.SUPPRESS)
-        elif command == "read":
+        if command == "read":
             p.add_argument("--offset", type=int, default=0)
             p.add_argument("--limit", type=int, default=12000)
             p.add_argument("--heading", type=_heading_selector,
@@ -117,18 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     # Packaged `super-md agent mcp ...` shares this lightweight entry point
     # without importing Qt; stdio remains reserved for MCP protocol traffic.
-    if argv and argv[0] in ("install-skill", "service"):
+    if argv and argv[0] == "install-skill":
         try:
-            if argv[0] == "install-skill":
-                try:
-                    from .install_skill import main as extension_main
-                except ImportError:
-                    from install_skill import main as extension_main
-            else:
-                try:
-                    from .background_cli import main as extension_main
-                except ImportError:
-                    from background_cli import main as extension_main
+            try:
+                from .install_skill import main as extension_main
+            except ImportError:
+                from install_skill import main as extension_main
             return extension_main(argv[1:])
         except (ValueError, OSError, ImportError) as error:
             _emit({"ok": False, "error": {"type": type(error).__name__, "message": str(error)[:1000]}})
@@ -212,9 +199,6 @@ def main(argv: list[str] | None = None) -> int:
             result=call(args.root,args.tool,json.loads(args.arguments_json),sessions=args.live_sessions_dir,output=args.output)
             _emit({"ok":not result.get("is_error",False),"result":result})
             return 2 if result.get("is_error",False) else 0
-        elif args.command == "preview":
-            from agent_preview import preview
-            result=preview(store,args.path,args.output_path,width=args.width,height=args.height,heading=args.heading,dark=args.dark,snapshot_value=args.snapshot)
         elif args.command == "assets":
             result = store.assets(args.path, offset=args.offset, limit=args.limit)
         elif args.command == "attach":
