@@ -12,12 +12,13 @@ use crate::{
 };
 use smd_document::editing::{self, Edit};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 use windows_sys::Win32::Foundation::*;
@@ -103,6 +104,9 @@ pub const FIND_DOCUMENT_READY: u32 = WM_APP + 4;
 pub const READER_MENU: u32 = WM_APP + 5;
 pub const READER_MEDIA: u32 = WM_APP + 6;
 pub const READER_STEP: u32 = WM_APP + 7;
+/// A Python cell's Run pill (wparam: block index).
+pub const READER_RUN: u32 = WM_APP + 23;
+const CELL_DONE: u32 = WM_APP + 24;
 const READER_COPY: usize = 149;
 const READER_SELECT_ALL: usize = 150;
 const READER_COPY_IMAGE: usize = 160;
@@ -362,6 +366,10 @@ struct Window {
     exporting: Cell<bool>,
     cloud: RefCell<Option<agent::Cloud>>,
     bridge: RefCell<Option<crate::bridge::Bridge>>,
+    /// Python cell output for the open note, and the runs in progress.
+    cells: RefCell<HashMap<u64, crate::python::CellView>>,
+    cell_runs: RefCell<HashMap<u64, Arc<AtomicBool>>>,
+    cells_note: RefCell<Option<PathBuf>>,
     export_result: Arc<Mutex<Option<anyhow::Result<()>>>>,
     populating: Cell<bool>,
     font: Cell<HFONT>,
@@ -2947,8 +2955,51 @@ impl Window {
         }
     }
 
+    /// Run a Python cell, or stop it when it is already running.
+    unsafe fn run_cell(&self, hwnd: HWND, index: usize) {
+        let Some(code) = read_surface::cell_code(self.reader.get(), index) else {
+            return;
+        };
+        let key = crate::python::cell_key(&code);
+        if let Some(stop) = self.cell_runs.borrow().get(&key) {
+            stop.store(true, Ordering::Relaxed);
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.cell_runs.borrow_mut().insert(key, stop.clone());
+        self.cells.borrow_mut().insert(
+            key,
+            crate::python::CellView {
+                text: "Running… (click Run again to stop)".into(),
+                figures: Vec::new(),
+            },
+        );
+        self.render();
+        let folder = self
+            .document
+            .borrow()
+            .path()
+            .and_then(|path| path.parent().map(Path::to_path_buf));
+        let window = hwnd as usize;
+        std::thread::spawn(move || {
+            let result = match crate::python::chosen() {
+                Some(python) => crate::python::run_cell(&python, &code, folder.as_deref(), &stop),
+                None => Err("Python isn't set up yet. Set it up in Settings › Python.".into()),
+            };
+            let done = Box::into_raw(Box::new((key, crate::python::view(result))));
+            if PostMessageW(window as HWND, CELL_DONE, 0, done as isize) == 0 {
+                drop(Box::from_raw(done));
+            }
+        });
+    }
+
     unsafe fn render(&self) {
         let document = self.document.borrow();
+        let note = document.path().map(Path::to_path_buf);
+        if *self.cells_note.borrow() != note {
+            self.cells.borrow_mut().clear();
+            self.cells_note.replace(note);
+        }
         let source = if document.dirty {
             reader::Source::Edited(self.source_text())
         } else if let Some(file) = &document.file {
@@ -2964,6 +3015,7 @@ impl Window {
                 origin: self.media_origin(),
                 palette: self.media_palette(),
                 step_positions: document.step_positions.clone(),
+                cells: Arc::new(self.cells.borrow().clone()),
             },
             document.reader_anchor,
         );
@@ -3597,7 +3649,12 @@ unsafe fn choose_file(parent: HWND, save: bool) -> Option<PathBuf> {
     )
 }
 
-unsafe fn file_dialog(parent: HWND, save: bool, filter: &str, suffix: &str) -> Option<PathBuf> {
+pub(crate) unsafe fn file_dialog(
+    parent: HWND,
+    save: bool,
+    filter: &str,
+    suffix: &str,
+) -> Option<PathBuf> {
     let mut file = vec![0_u16; 32_768];
     let filters = wide(filter);
     let suffix = wide(suffix);
@@ -4320,6 +4377,15 @@ unsafe extern "system" fn window_proc(
         READER_MENU => window.reader_menu(hwnd, lparam),
         READER_MEDIA => window.view_media(hwnd, wparam),
         READER_STEP => window.step_action(hwnd, wparam, lparam),
+        READER_RUN => window.run_cell(hwnd, wparam),
+        CELL_DONE if lparam != 0 => {
+            let (key, view) = *Box::from_raw(lparam as *mut (u64, crate::python::CellView));
+            window.cell_runs.borrow_mut().remove(&key);
+            window.cells.borrow_mut().insert(key, view);
+            if matches!(window.mode.get(), Mode::Read | Mode::Split) {
+                window.render();
+            }
+        }
         WM_CTLCOLOREDIT if lparam as HWND == GetDlgItem(hwnd, FIND_ENTRY as i32) => {
             let colors = window.colors();
             SetTextColor(wparam as HDC, colors.text);
@@ -4686,6 +4752,9 @@ pub fn run() {
         exporting: Cell::new(false),
         cloud: RefCell::new(None),
         bridge: RefCell::new(None),
+        cells: RefCell::new(HashMap::new()),
+        cell_runs: RefCell::new(HashMap::new()),
+        cells_note: RefCell::new(None),
         export_result: Arc::new(Mutex::new(None)),
     });
     unsafe {

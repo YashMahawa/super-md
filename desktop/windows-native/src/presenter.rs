@@ -135,6 +135,7 @@ impl Presentation {
                 origin: self.origin.clone(),
                 palette: self.palette.clone(),
                 step_positions: Default::default(),
+                cells: Default::default(),
             },
             read_surface::Anchor::default(),
         );

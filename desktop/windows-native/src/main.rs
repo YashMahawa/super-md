@@ -42,6 +42,8 @@ mod presenter;
 mod projection;
 #[cfg(windows)]
 mod prompt;
+#[cfg(any(windows, test))]
+mod python;
 #[cfg(windows)]
 mod read_layout;
 #[cfg(windows)]

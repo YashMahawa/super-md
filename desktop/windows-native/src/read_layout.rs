@@ -392,6 +392,10 @@ impl Typography {
                 count,
                 collapsed,
                 source: source.clone(),
+                runnable: matches!(
+                    block.language.to_ascii_lowercase().as_str(),
+                    "python" | "py"
+                ),
             });
             y += height;
             if !collapsed {
@@ -1016,6 +1020,8 @@ pub struct CodeHeader {
     pub collapsed: bool,
     /// The block's source as copied: its lines without the closing newline.
     pub source: String,
+    /// A Python cell: the header has a Run button.
+    pub runnable: bool,
 }
 
 #[derive(Clone)]

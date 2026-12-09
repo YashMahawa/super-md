@@ -32,6 +32,75 @@ pub struct Preview {
     pub palette: smd_document::mermaid::Palette,
     pub text: u32,
     pub step_positions: projection::StepPositions,
+    /// Python cell output by cell key (see python::cell_key).
+    pub cells: Arc<HashMap<u64, crate::python::CellView>>,
+}
+
+/// Put each run cell's output right after its code block, moving the step
+/// controls that follow.
+fn with_cells(
+    blocks: Vec<Block>,
+    controls: BTreeMap<usize, projection::StepControl>,
+    cells: &HashMap<u64, crate::python::CellView>,
+) -> (Vec<Block>, BTreeMap<usize, projection::StepControl>) {
+    if cells.is_empty() {
+        return (blocks, controls);
+    }
+    let mut out = Vec::with_capacity(blocks.len());
+    let mut shifts: Vec<usize> = Vec::new();
+    for block in blocks {
+        let view = (block.kind == BlockKind::Code
+            && matches!(
+                block.language.to_ascii_lowercase().as_str(),
+                "python" | "py"
+            ))
+        .then(|| {
+            let code: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            cells.get(&crate::python::cell_key(&code))
+        })
+        .flatten()
+        .cloned();
+        let source_start = block.source_start;
+        out.push(block);
+        let Some(view) = view else { continue };
+        let original = out.len() - shifts.len();
+        let run = |text: String, kind: RunKind, target: Option<String>| smd_document::Run {
+            text,
+            kind,
+            marks: 0,
+            target,
+            source_syntax: None,
+            link: None,
+        };
+        if !view.text.is_empty() {
+            out.push(Block {
+                kind: BlockKind::Code,
+                language: "output".into(),
+                runs: vec![run(view.text.clone(), RunKind::Text, None)],
+                source_start,
+                ..Default::default()
+            });
+            shifts.push(original);
+        }
+        for figure in &view.figures {
+            out.push(Block {
+                kind: BlockKind::Paragraph,
+                runs: vec![run("Figure".into(), RunKind::Image, Some(figure.clone()))],
+                source_start,
+                ..Default::default()
+            });
+            shifts.push(original);
+        }
+    }
+    let shift = |index: usize| index + shifts.iter().filter(|&&at| at <= index).count();
+    let controls = controls
+        .into_iter()
+        .map(|(index, mut control)| {
+            control.start = shift(control.start);
+            (shift(index), control)
+        })
+        .collect();
+    (out, controls)
 }
 
 type Blocks = Arc<[Block]>;
@@ -118,6 +187,7 @@ impl Worker {
                         let source = preview.source.text();
                         let (blocks, controls) =
                             projection::interactive_blocks(source, &preview.step_positions);
+                        let (blocks, controls) = with_cells(blocks, controls, &preview.cells);
                         let blocks: Blocks = blocks.into();
                         let anchors = projection::caret_anchors(source, &blocks);
                         current = Some((

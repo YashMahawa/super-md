@@ -1185,6 +1185,35 @@ impl Surface {
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
                 text.SetOpacity(1.0);
+                // Python cells: a filled Run pill left of the copy button.
+                if header.runnable {
+                    if let Ok(label) = self.typography.label("Run", em, 700, false) {
+                        let mut size =
+                            windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                        let _ = label.GetMetrics(&mut size);
+                        let (w, h) = run_pill(em, size.width);
+                        let x = left + width - em * 1.0 - em * 2.1 - em * 0.6 - w;
+                        accent.SetColor(&ink(self.colors.accent));
+                        target.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: bounds(x, middle - h / 2.0, w, h),
+                                radiusX: h / 2.0,
+                                radiusY: h / 2.0,
+                            },
+                            &accent,
+                        );
+                        accent.SetColor(&canvas_on(self.colors.accent));
+                        target.DrawTextLayout(
+                            Vector2 {
+                                X: x + (w - size.width) / 2.0,
+                                Y: middle - size.height / 2.0,
+                            },
+                            &label,
+                            &accent,
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        );
+                    }
+                }
                 // A round tonal copy button; a filled check after copying.
                 let button = left + width - em * 1.0 - em * 1.05;
                 let copied = self.copied == Some(index);
@@ -1839,6 +1868,21 @@ impl Surface {
 
     /// A press on a code header: `Some(true)` for copy, `Some(false)` for
     /// the rest of the row, which folds or unfolds the block.
+    /// Whether a page point is on a Python cell's Run pill.
+    fn run_at(&self, index: usize, x: f32, y: f32) -> bool {
+        let Some(header) = self.tiles.get(&index).and_then(|tile| tile.code.as_ref()) else {
+            return false;
+        };
+        let (left, width) = self.column();
+        let y = y + self.scroll - self.offsets[index];
+        let em = header.em;
+        let (w, _) = run_pill(em, em * 1.9);
+        let right = left + width - em * 1.0 - em * 2.1 - em * 0.6;
+        header.runnable
+            && (header.top..header.top + header.height).contains(&y)
+            && (right - w - em * 0.4..right + em * 0.2).contains(&x)
+    }
+
     fn code_at(&self, index: usize, x: f32, y: f32) -> Option<bool> {
         let tile = self.tiles.get(&index)?;
         let header = tile.code.as_ref()?;
@@ -2498,6 +2542,18 @@ pub unsafe fn toast(hwnd: HWND, text: &str) {
     }
 }
 
+/// A Python cell's code, by block index.
+pub unsafe fn cell_code(hwnd: HWND, index: usize) -> Option<String> {
+    let state = state(hwnd)?;
+    let surface = state.borrow();
+    surface
+        .tiles
+        .get(&index)
+        .and_then(|tile| tile.code.as_ref())
+        .filter(|header| header.runnable)
+        .map(|header| header.source.clone())
+}
+
 pub unsafe fn has_selection(hwnd: HWND) -> bool {
     state(hwnd).is_some_and(|state| {
         state
@@ -2833,6 +2889,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     surface.select_wide(index);
                     if let Some(delta) = arrow {
                         surface.horizontal(delta);
+                    } else if surface.run_at(index, x, y) {
+                        PostMessageW(GetParent(hwnd), crate::platform::READER_RUN, index, 0);
                     } else if let Some(copy) = surface.code_at(index, x, y) {
                         if copy {
                             if let Some(header) = surface
@@ -2910,4 +2968,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
     InvalidateRect(hwnd, null(), 0);
     0
+}
+
+/// A Run pill's size for a label `text_width` wide.
+fn run_pill(em: f32, text_width: f32) -> (f32, f32) {
+    (text_width + em * 1.6, em * 1.9)
 }
