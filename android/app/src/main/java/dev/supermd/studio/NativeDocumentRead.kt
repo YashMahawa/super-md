@@ -359,7 +359,7 @@ internal fun NativeDocumentRead(
             state = list,
             // Transparent, so the theme's artwork and pattern show behind the page.
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeHeight + 18.dp, bottom = 64.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = chromeHeight + 18.dp, bottom = 64.dp),
         ) {
             items(items.size, key = { "${readItemOffset(items[it])}:$it" }, contentType = { items[it]::class }) { index ->
                 // Front matter shows as a properties card above the first block (indices stay jump targets).
@@ -426,10 +426,14 @@ private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
         "code" -> ReadCode(block, context)
         "heading" -> {
             val scale = headingScale[(block.level - 1).coerceIn(0, 5)]
-            Paragraph(block.runs, context, context.size * scale, Modifier.padding(top = (context.size * scale * 0.9f).dp, bottom = 6.dp).semantics { heading() },
+            // Headings get room above them, as on the desktop apps, so sections read apart.
+            Paragraph(block.runs, context, context.size * scale, Modifier.padding(top = (context.size * scale * 1.05f).dp, bottom = (context.size * 0.5f).dp).semantics { heading() },
                 weight = if (block.level == 1) FontWeight.ExtraBold else FontWeight.Bold, leading = 1.23f)
         }
-        else -> Segments(block, context, Modifier.padding(start = (block.listDepth.coerceAtMost(6) * 14).dp, bottom = 10.dp))
+        // Paragraphs breathe (about 0.9 em apart); list items sit closer but
+        // still clear of each other, and nested items indent a full step.
+        else -> Segments(block, context, Modifier.padding(start = (block.listDepth.coerceAtMost(6) * 18).dp,
+            bottom = (context.size * if (block.listDepth > 0) 0.6f else 0.9f).dp))
     }
 }
 
@@ -449,7 +453,7 @@ private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Mod
         if (text.any { it.text.isNotBlank() }) out += text
         out
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy((context.size * 0.6f).dp)) {
         pieces.forEach { piece ->
             val only = piece.singleOrNull()
             when (only?.kind) {
@@ -582,7 +586,7 @@ private fun DisplayMath(tex: String, context: ReadContext) {
     val formulas = remember(tex) { listOf(tex to true) }
     val result = readFormulas(formulas, pxPerPt, context.ink.toArgb())
     val sideways = rememberScrollState()
-    Box(Modifier.fillMaxWidth().sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
         val picture = result?.firstOrNull()
         when {
             picture != null -> with(density) {
