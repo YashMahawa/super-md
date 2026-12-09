@@ -248,9 +248,14 @@ impl GraphicsPreview {
     }
 
     fn stale(picture: &Picture) -> bool {
+        // Vectors redraw sharp at any density and are never stale. Without
+        // the brackets a vector's unset density counted as low, so every
+        // drawn diagram asked for a reload and held the two picture slots
+        // that the next placeholder was waiting for.
         !picture.visual.is_vector()
-            && picture.visual.bitmap().is_none()
-            || picture.visual.density() + 0.05 < crate::formula_texture::device_density().min(picture_density_cap())
+            && (picture.visual.bitmap().is_none()
+                || picture.visual.density() + 0.05
+                    < crate::formula_texture::device_density().min(picture_density_cap()))
     }
 
     pub fn schedule(self: &Rc<Self>) {
