@@ -33,6 +33,46 @@ const WRITING: i32 = 1650;
 const MOTION: i32 = 1665;
 /// Settings › Writing › New notes folder.
 const NOTE_FOLDER: i32 = 1730;
+/// Settings › Appearance: theme template and authoring guide, as GTK.
+const THEME_EXPORT: i32 = 1740;
+const THEME_GUIDE_BUTTON: i32 = 1741;
+const THEME_TEMPLATE: &str = r##"{"format":"supermd-theme","version":1,"name":"My theme","accent":"violet","variants":{"light":{"colors":{},"background":{"pattern":"dots","color":"#7255a5","opacity":0.05,"spacing":24,"angle":0}},"dark":{"colors":{},"background":{"pattern":"dots","color":"#d4bbfc","opacity":0.04,"spacing":24,"angle":0}}},"metrics":{"controlRadius":22,"contentRadius":16,"paragraphSpacing":1.2,"codePadding":18,"headingWeight":700,"headingTracking":-0.02,"textTracking":0,"tableBorderWidth":1}}"##;
+const THEME_GUIDE: &str = include_str!("../../../docs/THEMING.md");
+
+unsafe fn export_theme(hwnd: HWND, guide: bool) {
+    let (filter, suffix) = if guide {
+        ("Markdown\0*.md\0\0", "md")
+    } else {
+        ("Reze theme\0*.json\0\0", "json")
+    };
+    let Some(path) = crate::platform::file_dialog(hwnd, true, filter, suffix) else {
+        return;
+    };
+    let text = if guide {
+        THEME_GUIDE.to_owned()
+    } else {
+        // The chosen palette when it is a theme document, else the template.
+        let (id, _, _) = crate::accents::SWATCHES[state_accent(hwnd)];
+        let theme = crate::accents::document(id)
+            .cloned()
+            .unwrap_or_else(|| serde_json::from_str(THEME_TEMPLATE).unwrap_or_default());
+        serde_json::to_string_pretty(&theme).unwrap_or_default() + "\n"
+    };
+    let message = match std::fs::write(&path, text) {
+        Ok(()) => format!("Exported {}", path.file_name().unwrap_or_default().to_string_lossy()),
+        Err(error) => format!("Could not export. {error}"),
+    };
+    let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
+    MessageBoxW(hwnd, wide.as_ptr(), windows_sys::w!("Reze"), MB_OK);
+}
+
+unsafe fn state_accent(hwnd: HWND) -> usize {
+    let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Dialog;
+    if state.is_null() {
+        return 0;
+    }
+    (*state).values.get().accent.min(crate::accents::SWATCHES.len() - 1)
+}
 
 fn note_folder_label() -> String {
     let folder = crate::session::new_note_folder();
@@ -332,6 +372,9 @@ unsafe fn position(hwnd: HWND) {
         );
     }
     layout.place(SEED, start, 272 + rows * SWATCH_STEP + 34, 184, 36);
+    let below = 272 + rows * SWATCH_STEP + 34 + 132;
+    layout.place(THEME_EXPORT, start, below, 236, 38);
+    layout.place(THEME_GUIDE_BUTTON, start + 248, below, 236, 38);
     for i in 0..METRICS.len() as i32 {
         layout.place(READING + i, start + 240, 80 + 58 * i, 110, 38);
     }
@@ -388,6 +431,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (2, WRITING, SWITCHES.len() as i32),
         (3, MOTION, 2),
         (2, NOTE_FOLDER, 1),
+        (0, THEME_EXPORT, 2),
         (PY_PAGE, PY_LIST, PY_COUNT),
     ] {
         let show = if page_index == page {
@@ -599,6 +643,8 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     let folder_label = note_folder_label();
     button(PY_BROWSE, "Choose another Python…");
     button(NOTE_FOLDER, &folder_label);
+    button(THEME_EXPORT, "Export theme template…");
+    button(THEME_GUIDE_BUTTON, "Theme authoring guide…");
     button(PY_INSTALL, "Install Python");
     button(PY_REMOVE_OWN, "Remove Reze's Python");
     let spec = add(PY_SPEC, windows_sys::w!("EDIT"), "", ES_AUTOHSCROLL as u32);
@@ -894,6 +940,10 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 py_buttons(hwnd, state);
                 py_packages(hwnd);
             }
+            return 1;
+        }
+        WM_COMMAND if (w >> 16) == 0 && matches!((w & 0xffff) as i32, THEME_EXPORT | THEME_GUIDE_BUTTON) => {
+            export_theme(hwnd, (w & 0xffff) as i32 == THEME_GUIDE_BUTTON);
             return 1;
         }
         WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == NOTE_FOLDER => {
