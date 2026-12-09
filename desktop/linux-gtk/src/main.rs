@@ -798,7 +798,12 @@ impl DocumentWindow {
                         };
                         if graphics.open_diagram(&host.root, x, y, edit) {
                             gesture.set_state(gtk::EventSequenceState::Claimed);
+                            return;
                         }
+                    }
+                    // A step card's buttons and pictures take it from here.
+                    if step_cards::open_click(&document.preview, x, y) {
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
                     }
                 }
             }
@@ -869,6 +874,8 @@ impl DocumentWindow {
                         .is_some_and(|host| projection.click_media(&host.root, presses, x, y))
                     {
                         gesture.set_state(gtk::EventSequenceState::Claimed);
+                    } else if presses == 1 {
+                        step_cards::open_click(&document.editor, x, y);
                     }
                 }
             }

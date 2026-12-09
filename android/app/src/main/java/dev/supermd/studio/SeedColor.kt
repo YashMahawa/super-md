@@ -215,6 +215,8 @@ internal fun secondaryTurn(hue: Double): Double {
 /** The named accents as seeds, the same hues as Linux; Reze red is the fallback. */
 internal val NAMED_SEEDS = mapOf("red" to "#c42424", "blue" to "#386aaf", "green" to "#386a57", "violet" to "#7255a5", "rose" to "#a34569", "amber" to "#996300")
 internal const val DEFAULT_SEED = "#c42424"
+/** First-run accent: the Reze red palette, not the wallpaper (System stays a choice). */
+internal const val DEFAULT_ACCENT = "red"
 internal fun namedSeed(accent: String): Int? = seedOf(accent) ?: NAMED_SEEDS[accent]?.let(::seedOf)
 
 /** Seed tone moved toward legibility: light primaries against tone 90 surfaces, dark against tone 22. */

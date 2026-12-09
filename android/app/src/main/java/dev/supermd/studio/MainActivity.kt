@@ -30,6 +30,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -527,7 +532,13 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var stepPresentation by remember { mutableStateOf<StepPresentation?>(null) }
     var readingChromeVisible by remember {mutableStateOf(true)}
     LaunchedEffect(state.active.id, state.mode, settings) { if (!state.fullscreen) readingChromeVisible = true }
-    LaunchedEffect(state.fullscreen) { if (state.fullscreen) readingChromeVisible = false }
+    LaunchedEffect(state.fullscreen) { readingChromeVisible = !state.fullscreen }
+    // Fullscreen reveals the toolbar over the page on a tap or a swipe down from the
+    // top edge and hides it 2.2 s later (as the Linux study bar), or on scroll.
+    var chromeRevealTick by remember { mutableStateOf(0) }
+    LaunchedEffect(chromeRevealTick, state.fullscreen) {
+        if (state.fullscreen && readingChromeVisible && chromeRevealTick > 0) { kotlinx.coroutines.delay(2200); if (!menu) readingChromeVisible = false }
+    }
     var chromeHeight by remember { mutableIntStateOf(0) }
     // Every mode is native: Read is Compose over the shared Rust model, Live
     // and Source are Android text editors styled by the same model.
@@ -1033,6 +1044,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     BackHandler(contentsShown || state.fullscreen || drawer.isOpen || state.readerOverlay) {
         if (contentsShown) {
             contentsShown = false
+        } else if (state.fullscreen && readingChromeVisible) {
+            // Back hides the revealed toolbar first, then leaves fullscreen.
+            readingChromeVisible = false
         } else if (drawer.isOpen) {
             if (state.folder != null && state.folderRelative.isNotEmpty() && model.navigateFolderUp()) {
                 Unit
@@ -1260,7 +1274,28 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         images?.let { insertImages.value(it) }
                     }
                 }
-                Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f).onGloballyPositioned { pane ->
+                Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f).then(if (state.fullscreen) Modifier.pointerInput(Unit) {
+                    val edge = 32.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                        var moved = false
+                        var up: PointerInputChange? = null
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val travel = change.position - down.position
+                            if (!moved && travel.getDistance() > viewConfiguration.touchSlop) {
+                                moved = true
+                                // A swipe down from the top edge reveals; any other drag scrolls and hides.
+                                if (down.position.y < edge && travel.y > 0) { readingChromeVisible = true; chromeRevealTick++ }
+                                else if (readingChromeVisible && !menu) readingChromeVisible = false
+                            }
+                            if (!change.pressed) { up = change; break }
+                        }
+                        // A plain tap on the page (not a link, formula or picture) reveals the toolbar.
+                        if (!moved && up != null && !up.isConsumed && !down.isConsumed) { readingChromeVisible = true; chromeRevealTick++ }
+                    }
+                } else Modifier).onGloballyPositioned { pane ->
                     pane.boundsInWindow().let { agentPane.set(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
                 }) {
                     val livePane: @Composable () -> Unit = { key(state.active.id) {

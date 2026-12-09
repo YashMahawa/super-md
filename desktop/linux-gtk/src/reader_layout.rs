@@ -259,8 +259,16 @@ impl Metrics {
     }
 }
 
+/// The fill behind code blocks: a step deeper than the paper, in its tint.
+/// Light paper uses the theme's own raised surface (darkening it by a flat
+/// factor turned tinted paper grey); dark paper is darkened.
 pub(super) fn code_background() -> gdk::RGBA {
     let surface = crate::appearance::Skin::role("surface");
+    let light = 0.2126 * surface.red() + 0.7152 * surface.green() + 0.0722 * surface.blue() > 0.5;
+    if light {
+        let high = crate::appearance::Skin::role("surface-high");
+        return gdk::RGBA::new(high.red(), high.green(), high.blue(), 1.0);
+    }
     gdk::RGBA::new(surface.red() * 0.86, surface.green() * 0.86, surface.blue() * 0.86, 1.0)
 }
 
