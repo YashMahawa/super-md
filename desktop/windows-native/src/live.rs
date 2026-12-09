@@ -20,6 +20,9 @@ pub struct Projection {
     end: i32,
     styled: Range<i32>,
     em: u32,
+    /// Source mode, as GTK's: Live's styling with every Markdown mark shown
+    /// in a faint ink, one font size, nothing hidden.
+    source: bool,
 }
 
 impl Projection {
@@ -31,7 +34,10 @@ impl Projection {
         accent: u32,
         ink: u32,
         em: u32,
+        source: Option<u32>,
     ) -> Option<Self> {
+        let faint = source;
+        let source = faint.is_some();
         let mut markers = Vec::new();
         let (spans, decorations) = live_layout(text, true);
         let mut bullets = std::collections::HashSet::new();
@@ -66,7 +72,7 @@ impl Projection {
         let styled = start..limit;
 
         batch(edit, || {
-            apply(edit, &styled, normal(ink, em));
+            apply(edit, &styled, if source { plain(ink) } else { normal(ink, em) });
             for span in spans {
                 let start = offsets[span.bytes.start];
                 let end = offsets[span.bytes.end];
@@ -74,6 +80,13 @@ impl Projection {
                     continue;
                 }
                 if span.style == LiveStyle::Marker {
+                    if let Some(faint) = faint {
+                        let mut style = CHARFORMAT2W::default();
+                        style.Base.dwMask = CFM_COLOR;
+                        style.Base.crTextColor = COLORREF(faint);
+                        apply(edit, &(start.max(styled.start)..end.min(styled.end)), style);
+                        continue;
+                    }
                     if bullets.contains(&span.bytes.end) {
                         continue;
                     }
@@ -97,7 +110,8 @@ impl Projection {
                 } else {
                     accent
                 };
-                if let Some(format) = format_span(span.style, accent, em) {
+                let format = if source { source_span(span.style, accent) } else { format_span(span.style, accent, em) };
+                if let Some(format) = format {
                     apply(
                         edit,
                         &(start.max(styled.start)..end.min(styled.end)),
@@ -113,6 +127,7 @@ impl Projection {
             end,
             styled,
             em,
+            source,
         })
     }
 
@@ -121,6 +136,9 @@ impl Projection {
     }
 
     pub unsafe fn follow(&mut self, edit: HWND, caret: i32) {
+        if self.source {
+            return;
+        }
         let line = caret_line(&self.line_starts, self.end, caret);
         if line == self.line {
             return;
@@ -141,7 +159,8 @@ impl Projection {
     }
 
     pub unsafe fn clear(&self, edit: HWND, ink: u32) {
-        batch(edit, || apply(edit, &self.styled, normal(ink, self.em)));
+        let style = if self.source { plain(ink) } else { normal(ink, self.em) };
+        batch(edit, || apply(edit, &self.styled, style));
     }
 }
 
@@ -153,6 +172,50 @@ fn normal(ink: u32, em: u32) -> CHARFORMAT2W {
     size(&mut style, (em * 15) as i32);
     face(&mut style, crate::fonts::BODY);
     style
+}
+
+/// Source's reset: effects and colour only, keeping Source's own font and size.
+fn plain(ink: u32) -> CHARFORMAT2W {
+    let mut style = CHARFORMAT2W::default();
+    style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_COLOR;
+    style.Base.crTextColor = COLORREF(ink);
+    style
+}
+
+/// Source's colouring: weight, slant and the accent, never another face or size,
+/// so the text stays on the editor's grid while typing.
+fn source_span(kind: LiveStyle, accent: u32) -> Option<CHARFORMAT2W> {
+    let mut style = CHARFORMAT2W::default();
+    match kind {
+        LiveStyle::Heading(_) | LiveStyle::CalloutTitle => {
+            style.Base.dwMask = CFM_BOLD | CFM_COLOR;
+            style.Base.dwEffects = CFE_BOLD;
+            style.Base.crTextColor = COLORREF(accent);
+        }
+        LiveStyle::Bold => {
+            style.Base.dwMask = CFM_BOLD;
+            style.Base.dwEffects = CFE_BOLD;
+        }
+        LiveStyle::Italic => {
+            style.Base.dwMask = CFM_ITALIC;
+            style.Base.dwEffects = CFE_ITALIC;
+        }
+        LiveStyle::Strike => {
+            style.Base.dwMask = CFM_STRIKEOUT;
+            style.Base.dwEffects = CFE_STRIKEOUT;
+        }
+        LiveStyle::Math | LiveStyle::MathCommand => {
+            style.Base.dwMask = CFM_COLOR;
+            style.Base.crTextColor = COLORREF(accent);
+        }
+        LiveStyle::Link => {
+            style.Base.dwMask = CFM_UNDERLINE | CFM_COLOR;
+            style.Base.dwEffects = CFE_UNDERLINE;
+            style.Base.crTextColor = COLORREF(accent);
+        }
+        _ => return None,
+    }
+    Some(style)
 }
 
 fn format_span(kind: LiveStyle, accent: u32, em: u32) -> Option<CHARFORMAT2W> {

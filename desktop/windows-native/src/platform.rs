@@ -2075,9 +2075,8 @@ impl Window {
                 self.document.borrow_mut().dirty = true;
                 self.refresh_tabs(hwnd);
                 match self.mode.get() {
-                    Mode::Live => self.refresh_live(true),
+                    Mode::Live | Mode::Source => self.refresh_live(true),
                     Mode::Read | Mode::Split => self.render(),
-                    Mode::Source => {}
                 }
                 Ok(json!({
                     "tabId": id,
@@ -2842,7 +2841,7 @@ impl Window {
     }
 
     unsafe fn refresh_live(&self, reparse: bool) {
-        if self.mode.get() != Mode::Live || self.populating.get() || !self.source_loaded.get() {
+        if !matches!(self.mode.get(), Mode::Live | Mode::Source) || self.populating.get() || !self.source_loaded.get() {
             return;
         }
         let source = self.source.get();
@@ -2874,6 +2873,16 @@ impl Window {
                     .sized(read_surface::logical_height(self.reader.get()))
                     .normalized()
                     .size,
+                (self.mode.get() == Mode::Source).then(|| {
+                    // Markdown marks in Source: the text's ink, part way to the page.
+                    let (ink, page) = (self.colors().text, self.colors().surface);
+                    let mix = |shift: u32| {
+                        let a = (ink >> shift) & 255;
+                        let b = (page >> shift) & 255;
+                        ((a * 55 + b * 45) / 100) << shift
+                    };
+                    mix(0) | mix(8) | mix(16)
+                }),
             ));
         } else if let Some(projection) = self.live.borrow_mut().as_mut() {
             projection.follow(source, caret as i32);
@@ -2888,7 +2897,9 @@ impl Window {
             mode
         };
         let previous = self.mode.replace(mode);
-        if previous == Mode::Live && mode != Mode::Live {
+        // Live and Source both colour the editor; switching between them
+        // restyles from scratch.
+        if matches!(previous, Mode::Live | Mode::Source) && mode != previous {
             let populating = self.populating.replace(true);
             if let Some(projection) = self.live.take() {
                 projection.clear(self.source.get(), self.colors().text);
@@ -2905,7 +2916,7 @@ impl Window {
         }
         self.highlight_reader();
         self.layout(parent);
-        if mode == Mode::Live {
+        if matches!(mode, Mode::Live | Mode::Source) {
             self.live_needs_parse.set(true);
             SetTimer(parent, LIVE_TIMER, 75, None);
         }
@@ -4137,7 +4148,7 @@ unsafe extern "system" fn edit_proc(
     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
     if msg == WM_MOUSEWHEEL {
         let window = &*(state as *const Window);
-        if window.mode.get() == Mode::Live {
+        if matches!(window.mode.get(), Mode::Live | Mode::Source) {
             SetTimer(GetParent(hwnd), LIVE_SCROLL_TIMER, 100, None);
         }
     }
@@ -4364,7 +4375,7 @@ unsafe extern "system" fn window_proc(
             let header = &*(lparam as *const NMHDR);
             if header.idFrom == EDIT && header.code == 0x0702 && !window.populating.get() {
                 window.highlight_reader();
-                if window.mode.get() == Mode::Live && !window.live_needs_parse.get() {
+                if matches!(window.mode.get(), Mode::Live | Mode::Source) && !window.live_needs_parse.get() {
                     window.refresh_live(false);
                 }
             }
@@ -4568,7 +4579,7 @@ unsafe extern "system" fn window_proc(
                 if window.mode.get() == Mode::Split {
                     KillTimer(hwnd, 1);
                     SetTimer(hwnd, 1, 140, None);
-                } else if window.mode.get() == Mode::Live {
+                } else if matches!(window.mode.get(), Mode::Live | Mode::Source) {
                     window.live_needs_parse.set(true);
                     KillTimer(hwnd, LIVE_TIMER);
                     SetTimer(hwnd, LIVE_TIMER, 90, None);
