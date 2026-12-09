@@ -110,6 +110,8 @@ internal class StudioSettingsCoordinator(
     }
 
     fun mode(value: String) {
+        // The person chose a mode: keep it for newly opened notes and later sessions.
+        prefs.edit().putBoolean("modeChosen", true).apply()
         val expectedActiveId = readState().active.id
         scope.launch {
             val accepted = performReaderBarrier(expectedActiveId) {
