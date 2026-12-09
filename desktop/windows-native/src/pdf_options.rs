@@ -7,7 +7,7 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
-    UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+    UI::{Controls::{DRAWITEMSTRUCT, ODS_FOCUS}, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
 };
 
 const PAPER: i32 = 1801;
@@ -25,7 +25,10 @@ struct State {
     options: Value,
     background: u32,
     text: u32,
+    /// Export (accent) and Cancel (surface) pills, as Reze's prompts.
+    pills: [(u32, u32); 2],
     brush: HBRUSH,
+    canvas: Option<crate::chrome::Canvas>,
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -33,12 +36,14 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 /// The options to export with, or None when cancelled.
-pub unsafe fn ask(owner: HWND, saved: Option<&Value>, background: u32, text: u32) -> Option<Value> {
+pub unsafe fn ask(owner: HWND, saved: Option<&Value>, background: u32, text: u32, accent: (u32, u32), surface: u32) -> Option<Value> {
     let mut state = State {
         options: saved.cloned().unwrap_or_else(|| json!({})),
         background,
         text,
+        pills: [accent, (surface, text)],
         brush: CreateSolidBrush(background),
+        canvas: crate::chrome::Canvas::new().ok(),
     };
     let result = picker::dialog(owner, crate::i18n::tr("PDF options"), (250, 196), 0, Some(proc_), (&mut state as *mut State) as isize);
     DeleteObject(state.brush);
@@ -99,8 +104,8 @@ unsafe extern "system" fn proc_(dialog: HWND, msg: u32, wparam: WPARAM, lparam: 
             if o["pageNumbers"].as_bool().unwrap_or(true) {
                 SendMessageW(numbers, BM_SETCHECK, 1, 0);
             }
-            add("BUTTON", "Export PDF…", IDOK, BS_DEFPUSHBUTTON as u32 | WS_TABSTOP, 160, 256, 140, 34);
-            add("BUTTON", "Cancel", IDCANCEL, WS_TABSTOP, 310, 256, 100, 34);
+            add("BUTTON", "Export PDF…", IDOK, BS_OWNERDRAW as u32 | WS_TABSTOP, 160, 256, 140, 36);
+            add("BUTTON", "Cancel", IDCANCEL, BS_OWNERDRAW as u32 | WS_TABSTOP, 310, 256, 100, 36);
             1
         }
         WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN if !state.is_null() => {
@@ -108,6 +113,25 @@ unsafe extern "system" fn proc_(dialog: HWND, msg: u32, wparam: WPARAM, lparam: 
             SetBkColor(wparam as HDC, state.background);
             SetTextColor(wparam as HDC, state.text);
             state.brush as isize
+        }
+        WM_DRAWITEM if lparam != 0 && !state.is_null() => {
+            let state = &*state;
+            let item = &*(lparam as *const DRAWITEMSTRUCT);
+            let (fill, ink) = state.pills[usize::from(item.CtlID as i32 != IDOK)];
+            if let Some(canvas) = &state.canvas {
+                let _ = canvas.paint(item.hDC, item.rcItem, state.background, |canvas| {
+                    canvas.pill(item.rcItem, fill, (item.itemState & ODS_FOCUS != 0).then_some(ink));
+                });
+            }
+            let old = SelectObject(item.hDC, SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HFONT);
+            SetBkMode(item.hDC, TRANSPARENT as i32);
+            SetTextColor(item.hDC, ink);
+            let mut label = [0u16; 32];
+            let count = GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32);
+            let mut rect = item.rcItem;
+            DrawTextW(item.hDC, label.as_ptr(), count, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            SelectObject(item.hDC, old);
+            1
         }
         WM_COMMAND => match (wparam & 0xffff) as i32 {
             IDOK if !state.is_null() => {
