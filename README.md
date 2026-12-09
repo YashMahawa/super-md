@@ -253,22 +253,22 @@ not just an accent colour: separate reader, sidebar and toolbar artwork,
 coordinated light and dark palettes, and independent styles for code, output,
 tables and callouts.
 
-<img src="docs/assets/readme/palettes.gif" width="100%" alt="Settings, Appearance: choosing the Blueprint, Copper, Plum linen, Study desk and Lazy Sunday swatches recolours the whole app">
+<img src="docs/assets/readme/settings-appearance.webp" width="100%" alt="Settings, Appearance with the Fuchsia palette chosen: workspace and fullscreen themes and the theme colour swatches">
 
-Theme colour offers four single colours (Material 3 like Android: a main colour,
-a partner for tabs and selection, a third for highlights), four multicolour
-palettes that tint the paper and ink apart with a quiet background pattern, and
-Lazy Sunday, for cat people.
+Theme colour starts on Reze red, a Material 3 palette like Android's (a main
+colour, a partner for tabs and selection, a third for highlights). Multicolour
+palettes such as Fuchsia and Marigold tint the paper and ink apart with a quiet
+background pattern, and Lazy Sunday is for cat people.
 
 <table>
   <tr>
-    <td width="33%"><strong>Blueprint</strong> · dark</td>
-    <td width="33%"><strong>Copper</strong> · light</td>
+    <td width="33%"><strong>Fuchsia</strong> · light</td>
+    <td width="33%"><strong>Marigold</strong> · dark</td>
     <td width="33%"><strong>Lazy Sunday</strong> · light</td>
   </tr>
   <tr>
-    <td><img src="docs/assets/readme/palette-blueprint-dark.webp" width="100%" alt="The Blueprint palette in dark mode: navy paper with a faint grid"></td>
-    <td><img src="docs/assets/readme/palette-copper-light.webp" width="100%" alt="The Copper palette in light mode: warm paper with a copper grid"></td>
+    <td><img src="docs/assets/readme/palette-fuchsia-light.webp" width="100%" alt="The Fuchsia palette in light mode: pink paper with fine diagonal lines"></td>
+    <td><img src="docs/assets/readme/palette-marigold-dark.webp" width="100%" alt="The Marigold palette in dark mode: deep brown paper with orange accents and a faint grid"></td>
     <td><img src="docs/assets/readme/palette-lazy-sunday-light.webp" width="100%" alt="The Lazy Sunday palette: sleepy cats drawn behind the note"></td>
   </tr>
 </table>
@@ -276,7 +276,7 @@ Lazy Sunday, for cat people.
 Custom themes go further: separate reader, sidebar and toolbar artwork and
 styles for code, tables and callouts; see
 [artwork credits](docs/media/themes/ARTWORK.md). Start from
-[Study desk](public/themes/study-desk.supermd-theme.json) or
+[Rose paper](public/themes/rose-paper.supermd-theme.json) or
 [Lazy Sunday cats](public/themes/lazy-sunday-cats.supermd-theme.json), or give
 the [theme authoring guide](docs/THEMING.md) to an AI.
 
