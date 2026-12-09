@@ -94,6 +94,15 @@ pub struct Preferences {
     /// Break wide display equations onto lines (off: they scroll).
     #[serde(default)]
     pub break_equations: bool,
+    /// Settings › Reading › Images / Diagrams (media.rs codes; 2 = Auto).
+    #[serde(default = "auto_look")]
+    pub image_appearance: u8,
+    #[serde(default = "auto_look")]
+    pub svg_appearance: u8,
+}
+
+fn auto_look() -> u8 {
+    crate::media::AUTO
 }
 
 impl Default for Preferences {
@@ -105,6 +114,8 @@ impl Default for Preferences {
             split_sync: true,
             reduce_motion: false,
             break_equations: false,
+            image_appearance: crate::media::AUTO,
+            svg_appearance: crate::media::AUTO,
         }
     }
 }
