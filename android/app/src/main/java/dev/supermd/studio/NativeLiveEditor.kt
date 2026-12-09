@@ -159,9 +159,12 @@ internal class NativeLiveEditor(
         caretLine = line
         val visible = visibleRange() ?: (0 until minOf(editable.length, MARGIN))
         window = maxOf(0, visible.first - MARGIN) until minOf(editable.length, visible.last + MARGIN)
-        // A fresh note is styled whole; later passes only diff the window, so
-        // caret moves and edits touch a few hundred spans at most.
-        val region = if (fresh) 0..editable.length else window
+        // Later passes only diff the window, so caret moves and edits touch a
+        // few hundred spans at most.
+        // A fresh note is styled only around the screen too: styling a long
+        // note whole took a third of a second on the main thread; the rest is
+        // styled as scrolling nears it.
+        val region = if (fresh) 0..editable.length.coerceAtMost(window.last) else window
         val near = { start: Int, end: Int -> end > window.first && start < window.last && end <= editable.length }
         val valid = { start: Int, end: Int -> end > region.first && start < region.last && end <= editable.length }
         val onCaretLine = { start: Int, end: Int -> end >= line.first && start <= line.second }
@@ -295,24 +298,34 @@ internal class NativeLiveEditor(
             it.kind != "steps" && it.end > window.first && it.start < window.last && Pictures.cached(pictureKey(it)) == null
         }
         if (pending.isEmpty()) return
-        pending.sortedBy { it.end <= visible.first || it.start >= visible.last }.filter { it.kind == "formula" }.chunked(16).forEach { batch ->
-            Pictures.formulas(batch.map { it.data.getString(3) to it.data.getBoolean(4) }, pxPerPt, look.ink)
-            restyle(force = true)
+        // Each restyle re-lays out every paragraph whose spans change, so
+        // pictures are drawn first and restyled in few passes: once for what is
+        // on screen, once for the rest of the window.
+        val (onScreen, offScreen) = pending.partition { it.end > visible.first && it.start < visible.last }
+        for (group in listOf(onScreen, offScreen)) {
+            val formulas = group.filter { it.kind == "formula" }
+            if (formulas.isNotEmpty()) Pictures.formulas(formulas.map { it.data.getString(3) to it.data.getBoolean(4) }, pxPerPt, look.ink)
+            group.filter { it.kind != "formula" && it.kind != "steps" }.forEach { element -> drawElement(element) }
+            if (group.isNotEmpty()) restyle(force = true)
         }
-        pending.filter { it.kind != "formula" }.forEach { element ->
-            val drawn = runCatching {
-                if (element.kind == "table") {
-                    val source = tableSource(element)
+    }
+
+    /** Draws one picture, table or diagram off the main thread and caches it. */
+    private suspend fun drawElement(element: Element) {
+        val column = column; val textSize = textSize; val look = look; val density = resources.displayMetrics.density; val pxPerPt = pxPerPt
+        // The editor's text is read here, on the main thread; only drawing moves off it.
+        val table = if (element.kind == "table") tableSource(element) else null
+        val drawn = withContext(Dispatchers.Default) { runCatching {
+                if (table != null) {
+                    val source = table
                     val tex = tableFormulas(source)
                     val maths = tex.zip(Pictures.formulas(tex.map { it to false }, pxPerPt, look.ink)).mapNotNull { (t, d) -> d?.let { t to it } }.toMap()
-                    drawTable(source, column, textSize, look, resources.displayMetrics.density, maths)
+                    drawTable(source, column, textSize, look, density, maths)
                 }
                 else if (element.kind == "diagram") Pictures.vector(element.data.getString(3), element.data.getBoolean(4), look.dark, column)
                 else openAsset(element.data.getString(3))?.let { Pictures.image(it.fingerprint, column, it.mime.contains("svg"), it.open) }
-            }.getOrNull() ?: return@forEach
-            Pictures.store(pictureKey(element), drawn)
-            restyle(force = true)
-        }
+            }.getOrNull() } ?: return
+        Pictures.store(pictureKey(element), drawn)
     }
 
     private class PropertiesTitle(val label: String, val look: LiveLook) : ReplacementSpan(), LiveMark {
@@ -479,7 +492,7 @@ internal class NativeLiveEditor(
 
     private companion object {
         /** Characters with pictures beyond each edge of the screen. */
-        const val MARGIN = 12_000
+        const val MARGIN = 6_000
         // Measuring calls style spans constantly; create each face once.
         val BOLD: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         val ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
