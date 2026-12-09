@@ -1519,6 +1519,7 @@ impl Window {
             .filter_map(|note| Some((note.path()?.to_owned(), note.mode)))
             .chain(active.path().map(|path| (path.to_owned(), self.mode.get())))
             .collect();
+        session.new_note_folder = crate::session::NEW_NOTE_FOLDER.lock().ok().and_then(|folder| folder.clone());
         if session.preferences.restore_positions {
             let current = active.path().map(|path| {
                 let reader = if matches!(self.mode.get(), Mode::Read | Mode::Split) {
@@ -3579,7 +3580,7 @@ impl Window {
     }
 }
 
-unsafe fn choose_workspace(parent: HWND) -> Option<PathBuf> {
+pub(crate) unsafe fn choose_workspace(parent: HWND) -> Option<PathBuf> {
     let mut label = [0u16; 260];
     let mut path = vec![0u16; 32_768];
     let title = wide("Choose a folder for your notes");
@@ -3714,11 +3715,13 @@ unsafe fn message(parent: HWND, text: &str, style: u32) -> i32 {
 }
 
 unsafe fn choose_file(parent: HWND, save: bool) -> Option<PathBuf> {
-    file_dialog(
+    let folder = save.then(crate::session::new_note_folder).flatten();
+    file_dialog_in(
         parent,
         save,
         "Reze notes\0*.md;*.reze;*.fmd;*.smd;*.markdown\0All files\0*.*\0\0",
         "md",
+        folder.as_deref(),
     )
 }
 
@@ -3728,6 +3731,17 @@ pub(crate) unsafe fn file_dialog(
     filter: &str,
     suffix: &str,
 ) -> Option<PathBuf> {
+    file_dialog_in(parent, save, filter, suffix, None)
+}
+
+unsafe fn file_dialog_in(
+    parent: HWND,
+    save: bool,
+    filter: &str,
+    suffix: &str,
+    folder: Option<&Path>,
+) -> Option<PathBuf> {
+    let initial = folder.map(|folder| wide(&folder.to_string_lossy()));
     let mut file = vec![0_u16; 32_768];
     let filters = wide(filter);
     let suffix = wide(suffix);
@@ -3738,6 +3752,7 @@ pub(crate) unsafe fn file_dialog(
         lpstrFile: file.as_mut_ptr(),
         nMaxFile: file.len() as u32,
         lpstrDefExt: suffix.as_ptr(),
+        lpstrInitialDir: initial.as_ref().map_or(null(), |folder| folder.as_ptr()),
         Flags: OFN_EXPLORER
             | OFN_NOCHANGEDIR
             | OFN_PATHMUSTEXIST
@@ -4996,6 +5011,9 @@ pub fn run() {
         .map(PathBuf::from)
         .map(|path| data_folder(&path).join("session.json"));
     let session = Session::read(session_path.as_deref());
+    if let Ok(mut folder) = crate::session::NEW_NOTE_FOLDER.lock() {
+        *folder = session.new_note_folder.clone();
+    }
     let sidebar_open = session.workspace.is_some();
     let restored = if session.preferences.restore_tabs {
         session.paths.clone()
