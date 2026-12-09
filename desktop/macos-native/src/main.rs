@@ -5,6 +5,8 @@
 #[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
+mod math;
+#[cfg(target_os = "macos")]
 mod style;
 
 #[cfg(target_os = "macos")]

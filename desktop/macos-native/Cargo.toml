@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 smd-document = { path = "../../smd-core/document" }
+smd-core = { path = "../../smd-core" }
+resvg = { version = "0.47", default-features = false }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"

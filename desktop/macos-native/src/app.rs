@@ -332,7 +332,14 @@ impl Delegate {
         let source = self.ivars().source.borrow().clone();
         let mode = self.mode();
         let content = match mode {
-            Mode::Read => style::read(&source),
+            Mode::Read => {
+                let window = self.ivars().window.get();
+                let scale = window.map(|w| w.backingScaleFactor()).unwrap_or(2.0);
+                let dark = window
+                    .map(|w| w.effectiveAppearance().name().to_string().contains("Dark"))
+                    .unwrap_or(false);
+                style::read(&source, scale, dark)
+            }
             Mode::Source => style::source(&source),
             Mode::Live => style::live(&source),
         };

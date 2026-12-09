@@ -75,13 +75,23 @@ fn append(target: &NSMutableAttributedString, text: &str, look: &Look) {
 }
 
 /// Read mode: the note as the reader sees it.
-pub fn read(source: &str) -> Retained<NSMutableAttributedString> {
+pub fn read(source: &str, scale: f64, dark: bool) -> Retained<NSMutableAttributedString> {
     let out = NSMutableAttributedString::new();
+    let blocks = smd_document::rich_presentation(source);
+    // Every formula of the note in one engine pass.
+    let snippets: Vec<smd_document::MathSnippet> = blocks
+        .iter()
+        .flat_map(|block| block.runs.iter())
+        .filter(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
+        .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
+        .collect();
+    let mut formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) }.into_iter();
+    let ink_rgb = if dark { [236, 236, 236] } else { [28, 28, 30] };
     let ink = NSColor::textColor();
     let muted = NSColor::secondaryLabelColor();
     let accent = NSColor::controlAccentColor();
     let shade = NSColor::quaternaryLabelColor();
-    for block in smd_document::rich_presentation(source) {
+    for block in blocks {
         let (size, before, after) = match block.kind {
             BlockKind::Heading => (heading_size(block.level), 18.0, 6.0),
             _ => (BODY, 0.0, 10.0),
@@ -103,6 +113,18 @@ pub fn read(source: &str) -> Retained<NSMutableAttributedString> {
                 strike: run.marks & STRIKE != 0,
                 shade: if code && block.kind != BlockKind::Code { Some(shade.clone()) } else { None },
             };
+            if math {
+                if let Some(picture) = formulas.next().flatten().and_then(|image| crate::math::attachment(&image, size, scale, ink_rgb)) {
+                    if run.kind == RunKind::DisplayMath {
+                        append(&out, "\n", &look);
+                    }
+                    out.appendAttributedString(&picture);
+                    if run.kind == RunKind::DisplayMath {
+                        append(&out, "\n", &look);
+                    }
+                    continue;
+                }
+            }
             let text = match run.kind {
                 RunKind::Image => format!("[{}]", run.text),
                 _ => run.text.clone(),
