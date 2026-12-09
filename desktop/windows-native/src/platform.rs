@@ -4964,9 +4964,13 @@ unsafe fn system_dark() -> bool {
         && light == 0
 }
 
+/// Accessibility › Interface text size, in percent (Default … Largest).
+pub(crate) static INTERFACE_SIZE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+
 unsafe fn chrome_font(hwnd: HWND) -> HFONT {
+    let percent = INTERFACE_SIZE.load(std::sync::atomic::Ordering::Relaxed).clamp(100, 150);
     CreateFontW(
-        -((14 * GetDpiForWindow(hwnd).max(96) / 96) as i32),
+        -((14 * percent * GetDpiForWindow(hwnd).max(96) / 9600) as i32),
         0,
         0,
         0,
@@ -5013,6 +5017,10 @@ pub fn run() {
         .map(PathBuf::from)
         .map(|path| data_folder(&path).join("session.json"));
     let session = Session::read(session_path.as_deref());
+    INTERFACE_SIZE.store(
+        [100, 112, 125, 140][usize::from(session.preferences.interface_size.min(3))],
+        std::sync::atomic::Ordering::Relaxed,
+    );
     if let Ok(mut folder) = crate::session::NEW_NOTE_FOLDER.lock() {
         *folder = session.new_note_folder.clone();
     }

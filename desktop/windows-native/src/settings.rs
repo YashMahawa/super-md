@@ -398,6 +398,7 @@ unsafe fn position(hwnd: HWND) {
     layout.place(NOTE_FOLDER, start, 76 + rows * 44 + 12, available.min(460), 38);
     layout.place(MOTION, start, 76, available, 40);
     layout.place(MOTION + 1, start, 125, available, 40);
+    layout.place(MOTION + 2, start + 240, 182, 200, 200);
     layout.place(PY_LIST, start, 118, available, 128);
     layout.place(PY_BROWSE, start, 254, 214, 38);
     layout.place(PY_INSTALL, start + 222, 254, 170, 38);
@@ -429,7 +430,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (0, SWATCH, SWATCHES.len() as i32),
         (1, READING, 6),
         (2, WRITING, SWITCHES.len() as i32),
-        (3, MOTION, 2),
+        (3, MOTION, 3),
         (2, NOTE_FOLDER, 1),
         (0, THEME_EXPORT, 2),
         (PY_PAGE, PY_LIST, PY_COUNT),
@@ -521,6 +522,7 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.svg_appearance = choice(LOOK + 1);
     values.preferences.reduce_motion = checked(MOTION);
     values.preferences.strong_focus = checked(MOTION + 1);
+    values.preferences.interface_size = SendMessageW(GetDlgItem(hwnd, MOTION + 2), CB_GETCURSEL, 0, 0).clamp(0, 3) as u8;
     Ok(values)
 }
 
@@ -628,6 +630,12 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     }
     toggle(MOTION, "Reduce motion", prefs.reduce_motion);
     toggle(MOTION + 1, "Strong focus rings", prefs.strong_focus);
+    let sizes = add(MOTION + 2, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
+    for title in ["Default", "Large", "Larger", "Largest"] {
+        let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        SendMessageW(sizes, CB_ADDSTRING, 0, wide.as_ptr() as isize);
+    }
+    SendMessageW(sizes, CB_SETCURSEL, usize::from(prefs.interface_size.min(3)), 0);
     let speed = add(TOUCHPAD, windows_sys::w!("EDIT"), &prefs.touchpad_speed.to_string(), ES_AUTOHSCROLL as u32);
     SendMessageW(speed, EM_LIMITTEXT, 4, 0);
     for (i, value) in [prefs.image_appearance, prefs.svg_appearance].into_iter().enumerate() {
@@ -729,13 +737,16 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
                 width,
             );
         }
-        3 => view.text(
-            dc,
-            "Also follows the Windows animation setting.",
-            x,
-            174,
-            width,
-        ),
+        3 => {
+            view.text(dc, "Interface text size", x, 185, 234);
+            view.text(
+                dc,
+                "Reduce motion also follows the Windows animation setting. Interface text size applies when Reze restarts.",
+                x,
+                240,
+                width,
+            );
+        }
         PY_PAGE => {
             view.text(
                 dc,
