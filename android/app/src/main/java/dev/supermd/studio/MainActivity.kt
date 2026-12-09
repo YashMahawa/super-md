@@ -1449,6 +1449,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             // Zoom magnifies the laid-out page (PDF-like), it never resizes the text.
                             size = maxOf(16f, state.size) * state.zoom / 100f,
                             zoom = state.readerMagnification / 100f,
+                            centerLock = state.centerLock,
                             onZoom = { model.readerZoom(it * 100f, state.fullscreen) },
                             lineHeight = state.lineHeight,
                             query = nativeQuery,

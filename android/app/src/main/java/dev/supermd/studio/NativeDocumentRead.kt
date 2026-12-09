@@ -250,6 +250,7 @@ internal fun NativeDocumentRead(
     linkedReadingOffset: Int? = null,
     onReadingOffsetChanged: (Int) -> Unit = {},
     zoom: Float = 1f,
+    centerLock: Boolean = true,
     onZoom: (Float) -> Unit = {},
 ) {
     val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
@@ -330,7 +331,7 @@ internal fun NativeDocumentRead(
         ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink, presentSteps, motion)
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight) {
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight, centerLock) {
         LazyColumn(
             state = list,
             // Transparent, so the theme's artwork and pattern show behind the page.

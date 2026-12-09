@@ -71,21 +71,26 @@ internal object PageZoom {
  * sideways when the page is wider than the screen (wide blocks scroll first),
  * and the zoom chip resets to 100%.
  */
-@Composable internal fun ZoomablePage(zoom: Float, onZoom: (Float) -> Unit, list: LazyListState, top: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable BoxScope.() -> Unit) {
+@Composable internal fun ZoomablePage(zoom: Float, onZoom: (Float) -> Unit, list: LazyListState, top: androidx.compose.ui.unit.Dp = 0.dp, centerLock: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val inset = with(androidx.compose.ui.platform.LocalDensity.current) { top.toPx() }
     var scale by remember { mutableFloatStateOf(zoom.coerceIn(PageZoom.MIN, PageZoom.MAX)) }
     var pan by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableFloatStateOf(0f) }
     var pinching by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(zoom) { if (pinching == 0f && abs(zoom - scale) > 0.001f) { scale = zoom.coerceIn(PageZoom.MIN, PageZoom.MAX); pan = pan.coerceIn(0f, PageZoom.maxPan(scale, width)) } }
     val report by rememberUpdatedState(onZoom)
+    val locked by rememberUpdatedState(centerLock)
+    // Centre lock (as on the desktop apps): a magnified page stays centred and
+    // only moves up and down; unlocked, it pans sideways too.
+    fun settle(value: Float) = if (locked) PageZoom.maxPan(scale, width) / 2f else value.coerceIn(0f, PageZoom.maxPan(scale, width))
+    LaunchedEffect(centerLock) { pan = settle(pan) }
+    LaunchedEffect(zoom) { if (pinching == 0f && abs(zoom - scale) > 0.001f) { scale = zoom.coerceIn(PageZoom.MIN, PageZoom.MAX); pan = settle(pan) } }
     val sideways = rememberScrollableState { delta ->
         val before = pan
         pan = (pan - delta).coerceIn(0f, PageZoom.maxPan(scale, width))
         before - pan
     }
     Box(Modifier.fillMaxSize().clipToBounds()
-        .scrollable(sideways, Orientation.Horizontal, enabled = scale > 1f)
+        .scrollable(sideways, Orientation.Horizontal, enabled = scale > 1f && !centerLock)
         .pointerInput(list) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -104,11 +109,12 @@ internal object PageZoom {
                                 pan = PageZoom.panAfter(old, new, pan, focus.x, width)
                                 list.dispatchRawDelta(PageZoom.scrollAfter(old, new, focus.y, inset))
                                 scale = new
+                                pan = settle(pan)
                                 zoomed = true
                             }
                             // Two fingers also drag the page.
                             if (move != Offset.Zero) {
-                                pan = (pan - move.x).coerceIn(0f, PageZoom.maxPan(scale, width))
+                                pan = settle(pan - move.x)
                                 list.dispatchRawDelta(-move.y / scale)
                             }
                         }
