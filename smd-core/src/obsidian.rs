@@ -122,7 +122,7 @@ impl Context<'_, '_> {
             return image;
         }
         let source = source.trim_end().replace("-->", "--&gt;");
-        format!("{image}\n<!-- Super MD {kind} source:\n{source}\n-->\n")
+        format!("{image}\n<!-- Reze {kind} source:\n{source}\n-->\n")
     }
 
     /// Converts a Markdown body (a note or a step).
@@ -462,7 +462,7 @@ mod tests {
     fn steps_become_collapsible_callouts_and_diagrams_svg_with_source() {
         let (text, vault) = export("Intro\n\n````smd-steps\n# Heap\n\nWhy.\n\n## Before\n\n![g](anim.gif)\n\n$$a$$\n\n## After\n\n```smd-tree\n{\"title\":\"T\",\"values\":[\"1\",\"2\"]}\n```\n````\n\n```smd-chart\n{\"title\":\"C\",\"series\":[{\"expression\":\"x\"}]}\n```\n");
         assert!(text.contains("**Heap**\n\nWhy.\n\n> [!example]- Step 1 of 2: Before\n> ![g](assets/anim.gif)\n>\n> $$a$$\n\n> [!example]- Step 2 of 2: After\n> ![T](assets/Lesson--one-tree-1.svg)"), "{text}");
-        assert!(text.contains("<!-- Super MD tree source:"));
+        assert!(text.contains("<!-- Reze tree source:"));
         assert!(text.contains("![C](assets/Lesson--one-chart-2.svg)"), "{text}");
         assert!(!text.contains("```smd-"));
         assert!(vault.files.contains_key("assets/anim.gif"));
