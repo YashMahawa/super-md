@@ -3252,7 +3252,17 @@ impl Window {
             return;
         };
         let t = (start.elapsed().as_secs_f32() / 0.22).min(1.0);
-        let eased = 1.0 - (1.0 - t).powi(3);
+        let springy = {
+            let prefs = self.session.borrow().preferences;
+            prefs.expressive_motion && !prefs.reduce_motion
+        };
+        let eased = if springy && show {
+            // Expressive motion: a small overshoot that settles, as GTK's springs.
+            let (c1, u) = (1.4_f32, t - 1.0);
+            1.0 + (c1 + 1.0) * u.powi(3) + c1 * u.powi(2)
+        } else {
+            1.0 - (1.0 - t).powi(3)
+        };
         let progress = if show { eased } else { 1.0 - eased };
         let height = self.scale(hwnd, 56);
         let mut client = RECT::default();

@@ -123,6 +123,9 @@ pub struct Preferences {
     /// Accessibility › Interface text size: 0 Default … 3 Largest.
     #[serde(default)]
     pub interface_size: u8,
+    /// Accessibility › Expressive motion: springy transitions (on, as GTK).
+    #[serde(default = "on")]
+    pub expressive_motion: bool,
 }
 
 fn hundred() -> u32 {
@@ -175,6 +178,7 @@ impl Default for Preferences {
             grammar_check: true,
             refit_zoom_out: false,
             interface_size: 0,
+            expressive_motion: true,
         }
     }
 }
