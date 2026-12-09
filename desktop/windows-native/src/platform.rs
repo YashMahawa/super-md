@@ -347,6 +347,9 @@ struct Window {
     source_loaded: Cell<bool>,
     editor_fonts: OnceCell<crate::fonts::Bundled>,
     live: RefCell<Option<live::Projection>>,
+    /// Set while Read is shown after Live: Live's styling stays in the hidden
+    /// editor and is reused on the way back if this key (text and look) still matches.
+    live_parked: Cell<Option<u64>>,
     live_needs_parse: Cell<bool>,
     tabs: Cell<HWND>,
     tab_names: RefCell<Vec<Vec<u16>>>,
@@ -3023,6 +3026,23 @@ impl Window {
         restore_character(source, anchor);
     }
 
+    /// What Live's styling depends on: the text, the colours and the text size.
+    unsafe fn live_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.source_text().hash(&mut hasher);
+        let colors = self.colors();
+        (colors.text, colors.accent, colors.surface).hash(&mut hasher);
+        self.session
+            .borrow()
+            .reading
+            .sized(read_surface::logical_height(self.reader.get()))
+            .normalized()
+            .size
+            .hash(&mut hasher);
+        hasher.finish()
+    }
+
     unsafe fn refresh_live(&self, reparse: bool) {
         if !matches!(self.mode.get(), Mode::Live | Mode::Source) || self.populating.get() || !self.source_loaded.get() {
             return;
@@ -3084,9 +3104,26 @@ impl Window {
             self.mode_pop.set(Some(std::time::Instant::now()));
             SetTimer(parent, MODE_TIMER, 8, None);
         }
+        // Live → Read keeps Live's styling in the hidden editor, so going back
+        // to Live with the same text and look needs no new pass (as GTK).
+        let parked = self.live_parked.take();
+        let park = previous == Mode::Live && mode == Mode::Read && self.live.borrow().is_some();
+        let resume = mode == Mode::Live && parked.is_some() && parked == Some(self.live_key());
+        if park {
+            self.live_parked.set(Some(self.live_key()));
+        } else if parked.is_some() && !resume {
+            // Leaving the parked Live for another mode, or the note changed:
+            // finish leaving Live now.
+            let populating = self.populating.replace(true);
+            if let Some(projection) = self.live.take() {
+                projection.clear(self.source.get(), self.colors().text);
+            }
+            self.populating.set(populating);
+            self.style_editor(mode);
+        }
         // Live and Source both colour the editor; switching between them
         // restyles from scratch.
-        if matches!(previous, Mode::Live | Mode::Source) && mode != previous {
+        if matches!(previous, Mode::Live | Mode::Source) && mode != previous && !park {
             let populating = self.populating.replace(true);
             if let Some(projection) = self.live.take() {
                 projection.clear(self.source.get(), self.colors().text);
@@ -3095,7 +3132,7 @@ impl Window {
             KillTimer(parent, LIVE_TIMER);
             KillTimer(parent, LIVE_SCROLL_TIMER);
         }
-        if (previous == Mode::Live) != (mode == Mode::Live) {
+        if !park && parked.is_none() && (previous == Mode::Live) != (mode == Mode::Live) {
             self.style_editor(mode);
         }
         if matches!(mode, Mode::Read | Mode::Split) {
@@ -3103,7 +3140,9 @@ impl Window {
         }
         self.highlight_reader();
         self.layout(parent);
-        if matches!(mode, Mode::Live | Mode::Source) {
+        if resume {
+            self.refresh_live(false);
+        } else if matches!(mode, Mode::Live | Mode::Source) {
             self.live_needs_parse.set(true);
             SetTimer(parent, LIVE_TIMER, 75, None);
         }
@@ -5331,6 +5370,7 @@ pub fn run() {
         source_loaded: Cell::new(false),
         editor_fonts: OnceCell::new(),
         live: RefCell::new(None),
+        live_parked: Cell::new(None),
         live_needs_parse: Cell::new(false),
         bar_seen: Cell::new(None),
         bar_hover: Cell::new(false),
