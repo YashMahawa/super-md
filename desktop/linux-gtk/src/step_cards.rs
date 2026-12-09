@@ -191,11 +191,11 @@ impl Body {
 /// took it (the caller claims the click so it is not handled twice).
 pub(super) fn open_click(view: &gtk::TextView, x: f64, y: f64) -> bool {
     let point = gtk::graphene::Point::new(x as f32, y as f32);
-    if let Some((deck, _)) = crate::context_menu::nested_view(view, x, y, "step-cards") {
-        if let Some(button) = button_at(&deck, view, &point) {
-            button.emit_clicked();
-            return true;
-        }
+    // Any button anchored in the page: a step card's, a code block's
+    // fold row and copy button.
+    if let Some(button) = button_at(view.upcast_ref(), view, &point) {
+        button.emit_clicked();
+        return true;
     }
     if let Some((inner, point)) = crate::context_menu::nested_view(view, x, y, "step-card-view") {
         let _ = inner.activate_action("card.open-at", Some(&(f64::from(point.x()), f64::from(point.y())).to_variant()));
@@ -204,11 +204,11 @@ pub(super) fn open_click(view: &gtk::TextView, x: f64, y: f64) -> bool {
 }
 
 /// The innermost sensitive button in `widget` under `point` (in `view`'s
-/// coordinates), outside any nested text view.
+/// coordinates), including those in a card nested in a card.
 fn button_at(widget: &gtk::Widget, view: &gtk::TextView, point: &gtk::graphene::Point) -> Option<gtk::Button> {
     let mut child = widget.first_child();
     while let Some(current) = child {
-        if current.is_drawable() && !current.is::<gtk::TextView>() && current.compute_bounds(view).is_some_and(|bounds| bounds.contains_point(point)) {
+        if current.is_drawable() && current.compute_bounds(view).is_some_and(|bounds| bounds.contains_point(point)) {
             if let Some(found) = button_at(&current, view, point) {
                 return Some(found);
             }

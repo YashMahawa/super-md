@@ -123,19 +123,7 @@ macro_rules! presets {
     ($($name:literal),+) => { &[$(include_str!(concat!("../../../public/themes/", $name, ".supermd-theme.json"))),+] };
 }
 const PRESETS: &[&str] = presets![
-    "apricot-glow",
-    "avengers-assembly",
-    "avengers-ink",
-    "blueprint",
-    "catnap-paws",
-    "doctor-doom",
-    "gotham-midnight",
-    "ink-dots",
-    "iron-man-reactor",
-    "lazy-sunday-cats",
-    "midnight-paws",
-    "rose-paper",
-    "spider-city"
+    "lazy-sunday-cats"
 ];
 
 const ROLES: &[(&str, &str, &str, &str)] = &[

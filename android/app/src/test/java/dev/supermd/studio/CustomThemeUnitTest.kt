@@ -67,7 +67,7 @@ class CustomThemeUnitTest {
         workspaceKeys.forEach { File(app.filesDir, "workspaces/$it").deleteRecursively() }
     }
 
-    @Test fun bundledThemeCatalogListsAllSixteenPresetsAndIsolatesOverridesAndExports() {
+    @Test fun bundledThemeCatalogListsTheShippedPresetAndIsolatesOverridesAndExports() {
         val catalogFile = sequenceOf(
             "../public/themes/index.json",
             "../../public/themes/index.json",
@@ -79,7 +79,8 @@ class CustomThemeUnitTest {
                 BundledThemePreset(item.getString("id"), item.getString("name"), item.getString("filename"))
             }
         }
-        assertEquals(16, expectedCatalog.size)
+        // Only the Lazy Sunday cats preset ships (600cf175 removed the rest).
+        assertEquals(listOf("lazy-sunday-cats"), expectedCatalog.map { it.id })
         assertEquals(expectedCatalog, BUNDLED_THEMES)
         assertEquals(expectedCatalog, bundledThemes(app.assets))
         val svg = "data:image/svg+xml;base64," + android.util.Base64.encodeToString("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"/>".toByteArray(), android.util.Base64.NO_WRAP)
@@ -141,11 +142,11 @@ class CustomThemeUnitTest {
 
         // Switching to a bundled preset via reader guide pauses external URI observation and clears overrides
         model.readingPreference("patternKind", "dots")
-        val reply = runBlocking { model.applyBundledTheme("study-desk") }
-        assertEquals("Study desk", reply.getString("name"))
+        val reply = runBlocking { model.applyBundledTheme("lazy-sunday-cats") }
+        assertEquals("Lazy Sunday cats", reply.getString("name"))
         assertEquals("preset", model.state.value.activeThemeKind)
-        assertEquals("study-desk", model.state.value.activeThemeId)
-        assertEquals("Study desk", activeThemeName(model))
+        assertEquals("lazy-sunday-cats", model.state.value.activeThemeId)
+        assertEquals("Lazy Sunday cats", activeThemeName(model))
         assertEquals("", model.state.value.patternKind)
         assertFalse(model.isObservingCustomTheme)
         assertEquals("", model.state.value.customThemeSource)

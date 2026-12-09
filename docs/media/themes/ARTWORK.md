@@ -12,7 +12,6 @@ license does not license third-party characters or illustrations.
   The source painting and a redistributable theme containing it are not bundled.
 
 Only use artwork you have permission to distribute when sharing your own theme.
-The plain Study desk example contains no franchise artwork.
 
 Lazy Sunday cats uses an original AI-generated cartoon sheet with preserved
 transparency. Its screenshot was captured from the app after running the shown

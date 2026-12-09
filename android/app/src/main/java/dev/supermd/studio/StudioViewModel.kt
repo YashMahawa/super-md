@@ -1955,6 +1955,9 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 tabs = if (existing != null) state.tabs.map { if (it.id == existing.id) it.copy(uri = note.uri, relative = note.relative ?: it.relative) else it } else state.tabs + note,
                 activeId = if (activate) targetId else state.activeId,
                 pendingHeading = if (activate) jump else state.pendingHeading,
+                // An opened note is read first, unless the person chose a mode
+                // (an empty note's automatic Live is not a choice).
+                mode = if (activate && note.content.isNotEmpty() && !prefs.getBoolean("modeChosen", false)) "reader" else state.mode,
             )
         }
         mutable.value.tabs.firstOrNull { it.id == targetId }?.let(::remember)

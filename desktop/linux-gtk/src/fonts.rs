@@ -160,7 +160,10 @@ thread_local! {
 #[derive(Clone)]
 struct Font {
     family: Option<String>,
+    /// The reading size in pixels: `percent` of the screen's base.
     size: f64,
+    /// Text size as the user sets it, in percent of `screen_base`.
+    percent: f64,
     width: f64,
     line_height: f64,
     touchpad: f64,
@@ -170,6 +173,34 @@ struct Font {
 
 /// Source mode's monospace size relative to the reading size (Qt's editor).
 pub(super) const SOURCE_SCALE: f64 = 0.8;
+
+const MIN_PERCENT: f64 = 50.0;
+const MAX_PERCENT: f64 = 200.0;
+
+/// The reading size at 100 % on a screen 900 logical pixels high: the
+/// owner's look (32 px on a 1080p laptop at 100 % scale) is 100 %.
+const BASE_AT_900: f64 = 80.0 / 3.0;
+
+/// The reading size at 100 %: `BASE_AT_900`, larger on a taller screen (a
+/// 1440p or 4K monitor at its scale), within 0.85–2×. The rest of the UI follows the system
+/// scale; only the reading text adapts (as Windows' `Reading::sized`).
+pub(super) fn screen_base(display: &gtk::gdk::Display) -> f64 {
+    let monitors = display.monitors();
+    // The monitor the app's window is on, else the first.
+    let shown = gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|window| window.downcast::<gtk::Window>().ok())
+        .filter(|window| window.is_active() || window.is_visible())
+        .find_map(|window| window.surface().and_then(|surface| display.monitor_at_surface(&surface)));
+    let height = shown
+        .or_else(|| monitors.item(0).and_downcast::<gtk::gdk::Monitor>())
+        .map_or(900, |monitor| monitor.geometry().height());
+    BASE_AT_900 * screen_factor(height)
+}
+
+fn screen_factor(logical_height: i32) -> f64 {
+    (f64::from(logical_height) / 900.0).clamp(0.85, 2.0)
+}
 
 pub(super) fn settings_path() -> PathBuf {
     crate::app_dirs::config().join("native-gtk.ini")
@@ -216,13 +247,26 @@ impl ReadingFont {
                 .ok()
                 .filter(|family| !family.is_empty())
                 .map(|family| family.to_string()),
-            size: number("FontSize", 6.0..=38.0, DEFAULT_SIZE),
+            size: 0.0,
+            percent: file
+                .double("Reading", "TextPercent")
+                .ok()
+                .filter(|value| (MIN_PERCENT..=MAX_PERCENT).contains(value))
+                // Once: an older build's size in pixels becomes the
+                // percent that gives it on this screen, so nothing jumps.
+                .unwrap_or_else(|| {
+                    let pixels = number("FontSize", 6.0..=38.0, screen_base(display));
+                    (pixels / screen_base(display) * 100.0).round().clamp(MIN_PERCENT, MAX_PERCENT)
+                }),
             width: number("WidthPercent", 50.0..=150.0, 90.0),
             line_height: number("LineHeight", 1.15..=2.2, DEFAULT_LEADING),
             touchpad: crate::momentum::snap_percent(number("TouchpadScrollSpeed", crate::momentum::MIN_PERCENT..=crate::momentum::MAX_PERCENT, 125.0)),
             center_lock: file.boolean("Reading", "CenterLock").unwrap_or(true),
             latex_autofix: file.boolean("Reading", "LatexAutofix").unwrap_or(true),
         };
+        let migrated = file.double("Reading", "TextPercent").is_err();
+        let mut current = current;
+        current.size = screen_base(display) * current.percent / 100.0;
         let fonts = Rc::new(Self {
             current: RefCell::new(current),
             provider: gtk::CssProvider::new(),
@@ -235,7 +279,49 @@ impl ReadingFont {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
         );
         fonts.apply(false);
+        // (Tests never write the real settings file.)
+        if migrated && !cfg!(test) {
+            let _ = fonts.persist();
+        }
+        // A monitor added, removed or rescaled moves the base.
+        let monitors = display.monitors();
+        let weak = Rc::downgrade(&fonts);
+        let watch = move |monitor: &gtk::gdk::Monitor| {
+            let weak = weak.clone();
+            monitor.connect_geometry_notify(move |monitor| {
+                if let (Some(fonts), Some(display)) = (weak.upgrade(), Some(monitor.display())) {
+                    fonts.rebase(&display);
+                }
+            });
+        };
+        for monitor in (0..monitors.n_items()).filter_map(|index| monitors.item(index).and_downcast::<gtk::gdk::Monitor>()) {
+            watch(&monitor);
+        }
+        let weak = Rc::downgrade(&fonts);
+        let target = display.downgrade();
+        monitors.connect_items_changed(move |monitors, position, _, added| {
+            for index in position..position + added {
+                if let Some(monitor) = monitors.item(index).and_downcast::<gtk::gdk::Monitor>() {
+                    watch(&monitor);
+                }
+            }
+            if let (Some(fonts), Some(display)) = (weak.upgrade(), target.upgrade()) {
+                fonts.rebase(&display);
+            }
+        });
         fonts
+    }
+
+    /// Recompute the pixel size for the screen as it is now.
+    fn rebase(&self, display: &gtk::gdk::Display) {
+        let size = {
+            let font = self.current.borrow();
+            screen_base(display) * font.percent / 100.0
+        };
+        if (size - self.current.borrow().size).abs() > 0.01 {
+            self.current.borrow_mut().size = size;
+            self.apply(true);
+        }
     }
 
     /// Repair ChatGPT-style LaTeX and Markdown when pasting (Qt's
@@ -326,7 +412,9 @@ impl ReadingFont {
             "FontFamily",
             font.family.as_deref().unwrap_or(""),
         );
-        file.set_double("Reading", "FontSize", font.size);
+        file.set_double("Reading", "TextPercent", font.percent);
+        // Older builds still read pixels.
+        file.set_double("Reading", "FontSize", font.size.round());
         file.set_double("Reading", "WidthPercent", font.width);
         file.set_double("Reading", "LineHeight", font.line_height);
         file.set_double("Reading", "TouchpadScrollSpeed", font.touchpad);
@@ -376,7 +464,10 @@ impl ReadingFont {
             "TTF and OTF fonts stay private to the app and also appear in PDF export and sharing.",
         )));
         layout.append(&font_row);
-        self.setting_slider(&layout, n_("Text size"), (6.0, 32.0, 1.0), current.size, |font, value| font.size = value, true);
+        self.setting_slider(&layout, n_("Text size"), (MIN_PERCENT, MAX_PERCENT, 5.0), current.percent, |font, value| {
+            font.percent = value;
+            font.size = gtk::gdk::Display::default().map_or(DEFAULT_SIZE, |display| screen_base(&display)) * value / 100.0;
+        }, true);
         self.setting_slider(&layout, n_("Reading width"), (50.0, 150.0, 1.0), current.width, |font, value| font.width = value, false);
         layout.append(&crate::settings::note(tr(
             "Adapts to this window and fullscreen, without a fixed pixel limit.",
@@ -519,8 +610,7 @@ impl ReadingFont {
         scale.update_property(&[gtk::accessible::Property::Label(tr(label))]);
         scale.set_value(initial);
         let suffix = match label {
-            "Text size" => " px",
-            "Reading width" | "Touchpad scroll speed" => "%",
+            "Text size" | "Reading width" | "Touchpad scroll speed" => "%",
             _ => "",
         };
         let digits = if range.2 < 1.0 { 2 } else { 0 };
@@ -544,5 +634,23 @@ impl ReadingFont {
             update(&mut settings.current.borrow_mut(), scale.value());
             settings.apply(resize_math);
         });
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::{screen_factor, BASE_AT_900};
+
+    #[test]
+    fn text_size_follows_the_screen_and_keeps_the_owners_look() {
+        // A laptop keeps the base; a 1080p screen is 1.2×; a 4K monitor at
+        // 100 % stops at 2×; a small screen at 0.85×.
+        assert_eq!(screen_factor(900), 1.0);
+        assert!((screen_factor(1080) - 1.2).abs() < 1e-9);
+        assert_eq!(screen_factor(2160), 2.0);
+        assert_eq!(screen_factor(600), 0.85);
+        // The owner's 32 px on their 1080p laptop migrates to 100 %.
+        let percent = (32.0 / (BASE_AT_900 * screen_factor(1080)) * 100.0).round();
+        assert_eq!(percent, 100.0);
     }
 }

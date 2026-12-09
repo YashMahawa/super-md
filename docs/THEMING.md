@@ -90,8 +90,8 @@ Each variant accepts `colors`, `background` and `artwork`. Colors must be opaque
 The following additional roles require Reze 0.6.3 or newer. Put them inside
 each variant's `colors`, alongside the existing roles—not inside a CSS string or
 an extra `components` object. Desktop and Android use the same names. The
-[Study desk example](../public/themes/study-desk.supermd-theme.json) supplies a
-complete light/dark palette with independent components.
+[Lazy Sunday cats example](../public/themes/lazy-sunday-cats.supermd-theme.json)
+supplies a complete light/dark theme to start from.
 
 | Roles | Scope |
 |---|---|
@@ -193,7 +193,7 @@ After selecting or importing a theme, **Settings → Custom theme → Reading ba
 
 ## Scene artwork, not just repeating patterns
 
-Each variant can carry different artwork for the reading pane, sidebar and toolbar. A composed scene is shown once, not stamped repeatedly. Artwork is optional and off in the built-in appearance. The gallery includes original fan-inspired Avengers, Iron Man, Doctor Doom, Spider City and Gotham examples, as well as monochrome line art. These are not official or endorsed franchise assets.
+Each variant can carry different artwork for the reading pane, sidebar and toolbar. A composed scene is shown once, not stamped repeatedly. Artwork is optional and off in the built-in appearance. The bundled Lazy Sunday cats theme shows original artwork; use only artwork you have permission to share.
 
 ```json
 "artwork": {

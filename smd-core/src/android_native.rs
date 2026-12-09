@@ -280,7 +280,12 @@ pub fn formulas(snippets: &[MathSnippet], px_per_pt: f32, ink: &str) -> Vec<Opti
         .map(|image| {
             let image = image?;
             let svg = image.svg.replace("#000000", ink);
-            let mut raster = rasterize(&svg, px_per_pt, false)?;
+            // Size by the engine's own measure (points), as Linux does: the
+            // SVG's pt units become 4/3 as many CSS pixels in usvg, which set
+            // Android's maths a third larger than the text around it.
+            let tree = tree(&svg, false)?;
+            let scale = px_per_pt * (image.width as f32) / tree.size().width().max(f32::EPSILON);
+            let mut raster = draw(&tree, scale)?;
             raster.baseline = image.baseline.map_or(raster.height as f32, |b| {
                 (b / image.height) as f32 * raster.height as f32
             });
@@ -303,6 +308,7 @@ pub fn svg_fitted(svg: &str, width: f32, density: f32) -> Option<Raster> {
     draw(&tree, scale)
 }
 
+#[cfg(test)]
 fn rasterize(svg: &str, scale: f32, fonts: bool) -> Option<Raster> {
     draw(&tree(svg, fonts)?, scale)
 }
@@ -399,6 +405,16 @@ mod tests {
         assert!(raster.width > 10 && raster.height > 10);
         assert!(raster.baseline > 0.0 && raster.baseline <= raster.height as f32);
         assert_eq!(raster.pixels.len(), (raster.width * raster.height * 4) as usize);
+    }
+
+    #[test]
+    fn formulas_are_sized_by_the_engines_points_like_linux() {
+        // The SVG is in pt; usvg would read it 4/3 larger. Linux sizes a formula
+        // by the engine's width times the scale, and so must Android.
+        let snippets = [MathSnippet { tex: "x".into(), display: false }];
+        let image = crate::reader_plan::formula_images_partial(&snippets).unwrap().pop().flatten().unwrap();
+        let raster = formulas(&snippets, 2.0, "#000000").pop().flatten().unwrap();
+        assert!((raster.width as f64 - image.width * 2.0).abs() <= 1.5, "{} vs {}", raster.width, image.width * 2.0);
     }
 
     #[test]
