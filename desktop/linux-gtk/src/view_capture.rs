@@ -148,7 +148,7 @@ mod tests {
 
     #[gtk::test]
     fn a_shown_view_is_captured_within_the_requested_width() {
-        let label = gtk::Label::new(Some("Super MD agent capture"));
+        let label = gtk::Label::new(Some("Reze agent capture"));
         let window = gtk::Window::builder().default_width(900).default_height(500).child(&label).build();
         window.present();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

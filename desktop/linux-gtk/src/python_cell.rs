@@ -31,7 +31,7 @@ try:
     except ImportError:
         plt = None
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        exec(compile(payload["code"], "<Super MD cell>", "exec"), {"__name__": "__main__"})
+        exec(compile(payload["code"], "<Reze cell>", "exec"), {"__name__": "__main__"})
     if plt is not None:
         for number in plt.get_fignums()[:16]:
             data = io.BytesIO()
@@ -40,7 +40,7 @@ try:
                 images.append("data:image/svg+xml;base64," + base64.b64encode(data.getvalue()).decode())
 except BaseException as error:
     ok = False
-    frames = [frame for frame in traceback.extract_tb(error.__traceback__) if frame.filename == "<Super MD cell>"]
+    frames = [frame for frame in traceback.extract_tb(error.__traceback__) if frame.filename == "<Reze cell>"]
     lines = payload["code"].splitlines()
     for frame in frames:
         text = lines[frame.lineno - 1].strip() if frame.lineno and frame.lineno <= len(lines) else ""
