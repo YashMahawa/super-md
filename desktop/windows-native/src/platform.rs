@@ -1523,6 +1523,9 @@ impl Window {
             .chain(active.path().map(|path| (path.to_owned(), self.mode.get())))
             .collect();
         session.new_note_folder = crate::session::NEW_NOTE_FOLDER.lock().ok().and_then(|folder| folder.clone());
+        if let Some(choice) = crate::fonts::CHOSEN.lock().ok().and_then(|mut chosen| chosen.take()) {
+            session.reading_font = choice;
+        }
         if session.preferences.restore_positions {
             let current = active.path().map(|path| {
                 let reader = if matches!(self.mode.get(), Mode::Read | Mode::Split) {
@@ -3662,7 +3665,7 @@ struct CharFormat {
 impl CharFormat {
     fn source(color: u32, mode: Mode, reading_size: u32) -> Self {
         let family = if mode == Mode::Live {
-            crate::fonts::BODY
+            crate::fonts::body()
         } else {
             "JetBrains Mono"
         };
@@ -5036,6 +5039,7 @@ pub fn run() {
         );
     }
     crate::accents::USE_IMPORTED.store(session.preferences.imported_theme, std::sync::atomic::Ordering::Relaxed);
+    crate::fonts::load_custom(session.reading_font.as_deref());
     INTERFACE_SIZE.store(
         [100, 112, 125, 140][usize::from(session.preferences.interface_size.min(3))],
         std::sync::atomic::Ordering::Relaxed,
