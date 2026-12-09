@@ -40,6 +40,8 @@
     <file alias="smd-reset-symbolic.svg">ArrowClockwise.svg</file>
     <file alias="smd-download-symbolic.svg">DownloadSimple.svg</file>
     <file alias="smd-check-symbolic.svg">Check.svg</file>
+    <file alias="smd-play-symbolic.svg">PlayArrow.svg</file>
+    <file alias="smd-stop-symbolic.svg">Stop.svg</file>
     <file alias="smd-copy-symbolic.symbolic.png">ContentCopy.symbolic.png</file>
     <file alias="smd-palette-symbolic.svg">Palette.svg</file>
     <file alias="smd-book-symbolic.svg">MenuBook.svg</file>

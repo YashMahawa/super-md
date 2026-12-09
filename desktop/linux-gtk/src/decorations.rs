@@ -733,7 +733,13 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
     chevron.set_valign(gtk::Align::Center);
     well.append(&chevron);
     row.append(&well);
-    let name = if language.is_empty() { tr("code").to_owned() } else { language.to_lowercase() };
+    // Reze's own fences show by their Reze names (`smd-tree` → `reze-tree`).
+    let name = if language.is_empty() {
+        tr("code").to_owned()
+    } else {
+        let name = language.to_lowercase();
+        name.strip_prefix("smd-").map_or(name.clone(), |rest| format!("reze-{rest}"))
+    };
     row.append(&gtk::Label::builder().label(name).valign(gtk::Align::Center).css_classes(["code-language"]).build());
     let count = if lines == 1 { tr("1 line").to_owned() } else { trf!("{count} lines", count = lines) };
     row.append(&gtk::Label::builder().label(count.as_str()).valign(gtk::Align::Center).css_classes(["code-lines"]).build());
@@ -796,14 +802,17 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
     header.upcast()
 }
 
-/// The Python cell's Run button: Run, then Stop while it runs.
+/// The Python cell's Run button: a play icon beside Copy, a stop icon
+/// while the cell runs.
 fn run_button(source: &str, area: gtk::Box, folder: Option<std::path::PathBuf>) -> gtk::Button {
+    let icon = gtk::Image::from_icon_name("smd-play-symbolic");
     let run = gtk::Button::builder()
-        .label(tr("Run"))
+        .child(&icon)
         .valign(gtk::Align::Center)
-        .css_classes(["code-copy", "code-run"])
+        .css_classes(["code-copy-icon", "code-run"])
         .build();
     run.set_cursor_from_name(Some("pointer"));
+    run.update_property(&[gtk::accessible::Property::Label(tr("Run"))]);
     crate::glass::tip(&run, tr("Run this Python cell locally"));
     let source = source.to_owned();
     let running: Rc<RefCell<Option<crate::python_cell::Running>>> = Rc::default();
@@ -812,15 +821,20 @@ fn run_button(source: &str, area: gtk::Box, folder: Option<std::path::PathBuf>) 
             active.stop();
             return;
         }
-        button.set_label(tr("Stop"));
+        icon.set_icon_name(Some("smd-stop-symbolic"));
+        button.update_property(&[gtk::accessible::Property::Label(tr("Stop"))]);
+        crate::glass::tip(button, tr("Stop"));
         button.add_css_class("running");
         let weak = button.downgrade();
+        let image = icon.downgrade();
         let output = area.downgrade();
         let slot = running.clone();
         let started = crate::python_cell::run(&source, folder.as_deref(), move |result| {
             slot.borrow_mut().take();
-            if let Some(button) = weak.upgrade() {
-                button.set_label(tr("Run"));
+            if let (Some(button), Some(image)) = (weak.upgrade(), image.upgrade()) {
+                image.set_icon_name(Some("smd-play-symbolic"));
+                button.update_property(&[gtk::accessible::Property::Label(tr("Run"))]);
+                crate::glass::tip(&button, tr("Run this Python cell locally"));
                 button.remove_css_class("running");
             }
             if let Some(area) = output.upgrade() {

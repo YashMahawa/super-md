@@ -540,9 +540,9 @@ expressive-slider { min-height: 44px; }
 }
 .code-header button.code-copy:hover { background: alpha(@smd_accent, 0.24); }
 .code-header button.code-copy:active { border-radius: 0.6em; }
-.code-header button.code-run { background: @smd_accent; color: @smd_on_accent; }
-.code-header button.code-run:hover { background: mix(@smd_accent, @smd_text, .1); }
-.code-header button.code-run.running { background: alpha(@smd_accent, 0.24); color: @smd_text; }
+.code-header button.code-run { color: @smd_accent; }
+.code-header button.code-run image { -gtk-icon-size: 1.45em; }
+.code-header button.code-run.running { background: alpha(@smd_accent, 0.22); }
 /* Hover copy button over pictures and tables: a round tonal icon button
  * on a frosted surface, so it reads over any picture. */
 .supermd-window button.media-copy, .supermd-window .media-copy > button {
@@ -780,6 +780,9 @@ popover.smd-menu .menu-stats { color: @smd_secondary; font-size: 14px; padding: 
 }
 .supermd-window .note-tab.selected { background: @smd_surface_high; }
 .supermd-window .note-tab:hover:not(.selected) { background: mix(@smd_background, @smd_surface_high, .5); }
+/* The whole tab lights on hover, not a half pill inside it. */
+.supermd-window .note-tab.selected:hover { background: mix(@smd_surface_high, @smd_text, .06); }
+.supermd-window .note-tab button.tab-select:hover { background: transparent; }
 /* The whole tab lights on hover, not a half pill inside it. */
 .supermd-window .note-tab.selected:hover { background: mix(@smd_surface_high, @smd_text, .06); }
 .supermd-window .note-tab button.tab-select:hover { background: transparent; }
