@@ -64,6 +64,49 @@ impl Waiting {
 thread_local! {
     static QUEUE: RefCell<VecDeque<Waiting>> = const { RefCell::new(VecDeque::new()) };
     static ACTIVE: Cell<usize> = const { Cell::new(0) };
+    /// The running jobs' owners, to stop a job whose owner has gone.
+    static RUNNING_OWNERS: RefCell<Vec<(glib::WeakRef<gtk::Widget>, Rc<State>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Jobs waiting and engines running, for tests.
+#[cfg(test)]
+pub(super) fn load() -> (usize, usize) {
+    (QUEUE.with(|queue| queue.borrow().len()), ACTIVE.get())
+}
+
+/// Drop work nobody will see: a queued job whose owner is gone completes
+/// with `None` (at idle, never re-entering its caller); a running one is
+/// stopped, freeing its engine for the jobs behind it.
+fn drop_orphans() {
+    let orphans: Vec<Waiting> = QUEUE.with(|queue| {
+        let mut queue = queue.borrow_mut();
+        let (orphans, kept): (VecDeque<_>, VecDeque<_>) =
+            queue.drain(..).partition(|job| job.owner.upgrade().is_none());
+        *queue = kept;
+        orphans.into_iter().collect()
+    });
+    for job in orphans {
+        glib::idle_add_local_once(move || {
+            if !job.state.cancelled.get() {
+                (job.completed)(None);
+            }
+        });
+    }
+    RUNNING_OWNERS.with(|running| {
+        running.borrow_mut().retain(|(owner, state)| {
+            if state.process.borrow().is_none() {
+                return false;
+            }
+            if owner.upgrade().is_none() {
+                state.cancelled.set(true);
+                if let Some(process) = state.process.borrow().as_ref() {
+                    process.force_exit();
+                }
+                return false;
+            }
+            true
+        });
+    });
 }
 
 /// Queue `formulas` for `owner`; `completed` runs once with the images, or
@@ -136,6 +179,7 @@ fn evict(on_screen: &[bool]) -> usize {
 }
 
 fn pump() {
+    drop_orphans();
     while ACTIVE.get() < RUNNING {
         let job = QUEUE.with(|queue| {
             let mut queue = queue.borrow_mut();
@@ -155,9 +199,9 @@ fn run(job: Waiting) {
         engine,
         command,
         input,
+        owner,
         completed,
         state,
-        ..
     } = job;
     let worker = gio::Subprocess::newv(
         &[engine.as_os_str(), OsStr::new(command)],
@@ -171,6 +215,7 @@ fn run(job: Waiting) {
     };
     ACTIVE.set(ACTIVE.get() + 1);
     state.process.replace(Some(worker.clone()));
+    RUNNING_OWNERS.with(|running| running.borrow_mut().push((owner, state.clone())));
     let watchdog = worker.downgrade();
     let timeout = glib::timeout_add_local_once(WATCHDOG, move || {
         if let Some(worker) = watchdog.upgrade() {

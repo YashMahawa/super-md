@@ -1163,7 +1163,10 @@ mod tests {
     /// An engine that fails its first `failures` jobs (as one killed by the
     /// watchdog on a busy machine), then draws a square per formula.
     fn flaky_engine(failures: u32) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("supermd-flaky-engine-{}", std::process::id()));
+        // A folder of its own per call: no other run shares its count.
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("supermd-flaky-engine-{}-{call}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let _ = std::fs::remove_file(dir.join("count"));
         let engine = dir.join("smd-engine");
@@ -1216,7 +1219,11 @@ printf ']'
 
     #[gtk::test]
     fn a_restored_session_of_six_tabs_never_keeps_raw_latex() {
-        std::env::set_var("SUPERMD_ENGINE_PATH", flaky_engine(3));
+        // Earlier tests on this thread may have left typesetting behind.
+        assert!(wait_until(|| crate::formula_job::load() == (0, 0)), "typesetting still busy: {:?}", crate::formula_job::load());
+        let engine = flaky_engine(3);
+        let runs = engine.with_file_name("count");
+        std::env::set_var("SUPERMD_ENGINE_PATH", &engine);
         const FORMULAS: usize = 30;
         let stack = gtk::Stack::new();
         let window = gtk::Window::builder().default_width(700).default_height(500).child(&stack).build();
@@ -1262,8 +1269,10 @@ printf ']'
         // The visible tab typesets first, through the failed jobs.
         assert!(
             wait_until(|| typeset(&tabs[4].1) == FORMULAS),
-            "visible tab kept raw LaTeX: {} of {FORMULAS} typeset",
-            typeset(&tabs[4].1)
+            "visible tab kept raw LaTeX: {} of {FORMULAS} typeset (jobs waiting, running: {:?}; engine runs: {:?})",
+            typeset(&tabs[4].1),
+            crate::formula_job::load(),
+            std::fs::read_to_string(&runs).ok()
         );
         assert!(tabs.iter().enumerate().filter(|(index, _)| *index != 4).all(|(_, tab)| typeset(&tab.1) == 0));
         // Background tabs typeset when they are shown.
