@@ -469,9 +469,12 @@ impl ReadingFont {
             font.size = gtk::gdk::Display::default().map_or(DEFAULT_SIZE, |display| screen_base(&display)) * value / 100.0;
         }, true);
         self.setting_slider(&layout, n_("Reading width"), (50.0, 150.0, 1.0), current.width, |font, value| font.width = value, false);
-        layout.append(&crate::settings::note(tr(
-            "Adapts to this window and fullscreen, without a fixed pixel limit.",
-        )));
+        // The width's note sits in its own row, as the font's does.
+        let width_note = crate::settings::note(tr("Adapts to this window and fullscreen, without a fixed pixel limit."));
+        match layout.last_child().and_downcast::<gtk::Box>() {
+            Some(row) => row.append(&width_note),
+            None => layout.append(&width_note),
+        }
         self.setting_slider(
             &layout,
             n_("Vertical spacing"),
@@ -535,6 +538,8 @@ impl ReadingFont {
             });
         });
         let writing = crate::settings::section();
+        // Every page opens with its heading, as Reading does.
+        writing.append(&crate::settings::heading(tr("Writing")));
         writing.append(&crate::session::writing_controls(root));
         writing.append(&crate::settings::heading(tr("Writing assistance")));
         let assistance = crate::settings::card();
