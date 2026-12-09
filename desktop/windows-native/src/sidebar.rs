@@ -290,7 +290,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let prefix = if !row.folder {
                     "  "
                 } else if model.open.contains(&index) {
-                    "⌄  "
+                    "˅  "
                 } else {
                     "›  "
                 };

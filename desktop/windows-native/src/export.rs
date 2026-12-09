@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 pub enum Format {
     Pdf { light_accent: Option<String> },
     Obsidian,
+    /// One editable .smd file with the note's images inside.
+    Portable,
 }
 
 impl Format {
@@ -15,6 +17,7 @@ impl Format {
         match self {
             Self::Pdf { .. } => "pdf",
             Self::Obsidian => "zip",
+            Self::Portable => "smd",
         }
     }
 }
@@ -38,6 +41,9 @@ pub fn run(source: PathBuf, output: PathBuf, format: Format) -> Result<()> {
         }
         Format::Obsidian => {
             command.arg("obsidian").arg(&generated).arg(source);
+        }
+        Format::Portable => {
+            command.arg("pack").arg(source).arg(&generated);
         }
     }
     let mut log = tempfile::tempfile_in(scratch.path())?;
