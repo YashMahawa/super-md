@@ -2493,7 +2493,7 @@ checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
 
 [[package]]
 name = "smd-core"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "smd-document"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 dependencies = [
  "compiler",
  "pulldown-cmark",
@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "smd-portable"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
