@@ -1240,7 +1240,48 @@ impl Surface {
                     }
                 }
             }
+            if overflow > 0.0 {
+                // GTK's scroll-edge fade: the side with more to scroll toward
+                // fades out over 28 px, growing in over the first 28 px moved.
+                let fade = 28.0_f32;
+                let before = horizontal.min(fade);
+                let after = (overflow - horizontal).min(fade);
+                for (edge, reach, inward) in [(left, before, 1.0_f32), (left + width, after, -1.0)] {
+                    if reach <= 0.5 {
+                        continue;
+                    }
+                    // Stepped strips rather than a gradient brush: identical on
+                    // Windows and drawn the same under Wine.
+                    const STEPS: usize = 14;
+                    let strip = reach / STEPS as f32;
+                    for step in 0..STEPS {
+                        let t = (step as f32 + 0.5) / STEPS as f32;
+                        accent.SetColor(&D2D1_COLOR_F { a: (1.0 - t).powf(1.6), ..canvas });
+                        let x0 = edge + inward * strip * step as f32;
+                        let x1 = x0 + inward * strip;
+                        target.FillRectangle(
+                            &bounds(x0.min(x1), y, strip + 0.25, tile.height),
+                            &accent,
+                        );
+                    }
+                    accent.SetColor(&ink(self.colors.accent));
+                }
+            }
             if overflow > 0.0 && self.active_wide == Some(self.group(index)) {
+                // A 3 px accent bar under the block shows where the view is.
+                let track = y + tile.body_bottom + 3.0;
+                let share = width / (width + overflow);
+                let thumb = width * share;
+                accent.SetColor(&D2D1_COLOR_F { a: 0.85, ..ink(self.colors.accent) });
+                target.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: bounds(left + (width - thumb) * (horizontal / overflow), track, thumb, 3.0),
+                        radiusX: 1.5,
+                        radiusY: 1.5,
+                    },
+                    &accent,
+                );
+                accent.SetColor(&ink(self.colors.accent));
                 let center = self.arrow_y(index, tile);
                 if horizontal > 0.0 {
                     arrow(&target, &text, &surface, left + 10.0, center, -1.0);
