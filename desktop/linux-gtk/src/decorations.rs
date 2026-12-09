@@ -552,49 +552,41 @@ mod imp {
             let mut last = bottom;
             last.forward_to_line_end();
             let end = if end.offset() < last.offset() { end } else { last };
-            let mut guard = 0;
-            while at.offset() < end.offset() && guard < 4000 {
-                guard += 1;
-                let mut line_end = at;
-                if !view.forward_display_line_end(&mut line_end) || line_end.offset() <= at.offset() {
-                    line_end = buffer.end_iter();
-                }
-                let stop = if line_end.offset() < end.offset() { line_end } else { end };
-                let first = view.iter_location(&at);
-                let x0 = first.x();
-                let continues = stop.offset() < end.offset();
-                let x1 = if continues || stop == line_end && !stop.ends_line() {
-                    // To the end of the line's last character (plus a
-                    // space's width where the selection runs on).
-                    let mut back = stop;
-                    back.backward_char();
-                    let rect = view.iter_location(&back);
-                    rect.x() + rect.width() + if continues { 4 } else { 0 }
-                } else {
-                    view.iter_location(&stop).x()
-                };
-                // The line box: the tallest character's rectangle on it.
-                let (mut y0, mut y1) = (first.y(), first.y() + first.height());
-                let mut probe = at;
-                let mut steps = 0;
-                while probe.offset() < stop.offset() && steps < 400 {
-                    let rect = view.iter_location(&probe);
-                    y0 = y0.min(rect.y());
-                    y1 = y1.max(rect.y() + rect.height());
-                    probe.forward_char();
-                    steps += 1;
-                }
+            // Walk the characters: a band grows while they stay on one
+            // display line (either direction, for right-to-left text) and a
+            // new one starts where they wrap below it. Hidden characters (Live's markers)
+            // have no width and are skipped: GTK's display-line steps
+            // count them, which made one band span a wrapped paragraph.
+            let mut band: Option<(i32, i32, i32, i32)> = None;
+            let close = |band: (i32, i32, i32, i32), more: bool, bands: &mut Vec<graphene::Rect>| {
+                let (x0, y0, x1, y1) = band;
+                let x1 = x1 + if more { 4 } else { 0 };
                 if x1 > x0 && y1 > y0 {
                     bands.push(graphene::Rect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32));
                 }
-                at = line_end;
-                if at.offset() < end.offset() && !view.starts_display_line(&at) {
-                    // A hard line end: step over the newline.
-                    at.forward_char();
+            };
+            let mut probe = at;
+            let mut steps = 0;
+            while probe.offset() < end.offset() && steps < 20_000 {
+                steps += 1;
+                let rect = view.iter_location(&probe);
+                let newline = probe.ends_line();
+                if !newline && rect.width() > 0 {
+                    band = Some(match band {
+                        Some((x0, y0, x1, y1)) if rect.y() < y1 && rect.y() + rect.height() > y0 => {
+                            (x0.min(rect.x()), y0.min(rect.y()), x1.max(rect.x() + rect.width()), y1.max(rect.y() + rect.height()))
+                        }
+                        Some(done) => {
+                            close(done, true, &mut bands);
+                            (rect.x(), rect.y(), rect.x() + rect.width(), rect.y() + rect.height())
+                        }
+                        None => (rect.x(), rect.y(), rect.x() + rect.width(), rect.y() + rect.height()),
+                    });
                 }
-                if stop.offset() >= end.offset() {
-                    break;
-                }
+                probe.forward_char();
+            }
+            if let Some(done) = band {
+                close(done, false, &mut bands);
             }
             bands
         }
@@ -1721,6 +1713,37 @@ mod wide_block_tests {
             // The line's range holds 30 px above and below the text.
             assert!(band.y() as i32 >= top + 30 && (band.y() + band.height()) as i32 <= top + height - 30, "{band:?} in {top}+{height}");
             assert!(band.height() > 10.0);
+        }
+        window.destroy();
+    }
+
+    /// Live hides its markers: a wrapped paragraph with hidden text still
+    /// gets one band per display line (GTK's display-line steps ran across
+    /// the wrap, so one band covered the paragraph's bounding box).
+    #[gtk::test]
+    fn a_wrapped_line_with_hidden_markers_gets_a_band_per_display_line() {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let view = ReaderView::new().downcast::<ReaderView>().unwrap();
+        view.set_wrap_mode(gtk::WrapMode::Word);
+        let buffer = view.buffer();
+        let words = "word ".repeat(60);
+        buffer.set_text(&format!("A **bold** {words}\nNext line"));
+        let hidden = buffer.create_tag(None, &[("invisible", &true)]).unwrap();
+        buffer.apply_tag(&hidden, &buffer.iter_at_offset(2), &buffer.iter_at_offset(4));
+        buffer.apply_tag(&hidden, &buffer.iter_at_offset(8), &buffer.iter_at_offset(10));
+        let window = gtk::Window::builder().default_width(400).default_height(600).child(&view).build();
+        window.present();
+        let context = glib::MainContext::default();
+        for _ in 0..50 {
+            while context.iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        buffer.select_range(&buffer.iter_at_offset(0), &buffer.end_iter());
+        let bands = view.imp().selection_bands();
+        assert!(bands.len() >= 3, "{bands:?}");
+        for pair in bands.windows(2) {
+            // Bands never overlap: each is one display line.
+            assert!(pair[0].y() + pair[0].height() <= pair[1].y() + 0.5, "{bands:?}");
         }
         window.destroy();
     }
