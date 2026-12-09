@@ -11,7 +11,7 @@
 //! alive a few seconds after it closes, and the process memory around each
 //! trim.
 use gtk::{glib, prelude::*};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 thread_local! {
@@ -518,4 +518,33 @@ pub(super) fn mode_shown(how: &str) {
             }
         }
     });
+}
+
+/// `SUPERMD_DEBUG_EDIT`: time the steps of a mode switch.
+pub(super) struct Laps {
+    started: Option<std::time::Instant>,
+    last: Cell<Option<std::time::Instant>>,
+    laps: RefCell<Vec<(&'static str, f64)>>,
+}
+
+impl Laps {
+    pub(super) fn start() -> Self {
+        let started = std::env::var_os("SUPERMD_DEBUG_EDIT").map(|_| std::time::Instant::now());
+        Self { started, last: Cell::new(started), laps: RefCell::default() }
+    }
+
+    pub(super) fn mark(&self, name: &'static str) {
+        if let Some(last) = self.last.get() {
+            let now = std::time::Instant::now();
+            self.laps.borrow_mut().push((name, (now - last).as_secs_f64() * 1000.0));
+            self.last.set(Some(now));
+        }
+    }
+
+    pub(super) fn report(&self) {
+        if let Some(started) = self.started {
+            let laps: Vec<String> = self.laps.borrow().iter().filter(|(_, ms)| *ms >= 0.5).map(|(name, ms)| format!("{name} {ms:.1}")).collect();
+            eprintln!("edit: switch work {:.1} ms: {}", started.elapsed().as_secs_f64() * 1000.0, laps.join(", "));
+        }
+    }
 }

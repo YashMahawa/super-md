@@ -404,7 +404,11 @@ impl Projection {
                     }
                 }
                 flush_displays(&view);
-                self.styling.set_mode(true, true);
+                if self.styling.is_paused() {
+                    self.styling.resume();
+                } else {
+                    self.styling.set_mode(true, true);
+                }
                 // GTK measures the remounted lines lazily: hold the place
                 // every frame until they settle, or the first frames show
                 // another part of the note.
@@ -419,6 +423,10 @@ impl Projection {
                 // before that (scrolling schedules one).
                 crate::memory::mode_shown("kept");
                 return;
+            }
+            if self.styling.is_paused() {
+                // Its kept text is gone: style the new text from scratch.
+                self.styling.set_mode(false, false);
             }
             if self.cached_paper.replace(paper) != paper {
                 self.cached.borrow_mut().clear();
@@ -442,14 +450,23 @@ impl Projection {
             });
             self.schedule();
         } else {
+            let lap = crate::memory::Laps::start();
             self.sync_selection();
             self.active.set(false);
             self.clear_find();
-            self.styling.set_mode(false, false);
+            lap.mark("find");
+            // Text that will be kept keeps its styling too (`keep`).
+            if self.rebuild.get() || self.parsed_version.get() != Some(self.source_version.get()) {
+                self.styling.set_mode(false, false);
+            } else {
+                self.styling.pause();
+            }
+            lap.mark("styling");
             if let Some(timer) = self.pending.take() {
                 timer.remove();
             }
             let children = self.anchored_children();
+            lap.mark("children");
             self.kept_place.set(Some(self.scroll_anchor(&view)));
             // Off the view while still mounted, so they go back on their
             // anchors whole.
@@ -459,10 +476,14 @@ impl Projection {
                 }
             }
             view.set_buffer(Some(&self.source));
+            lap.mark("set_buffer");
             // Before `clear` frees the Live text's lines.
             flush_displays(&view);
             view.set_opacity(1.0);
+            lap.mark("flush");
             self.keep(children);
+            lap.mark("keep");
+            lap.report();
         }
     }
 

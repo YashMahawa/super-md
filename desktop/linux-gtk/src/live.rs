@@ -11,6 +11,8 @@ pub(super) struct LiveEditor {
     buffer: gtk::TextBuffer,
     view: glib::WeakRef<gtk::TextView>,
     enabled: Cell<bool>,
+    /// Styled but off the view (`pause`): no restyling until `resume`.
+    paused: Cell<bool>,
     live: Cell<bool>,
     pending: RefCell<Option<glib::SourceId>>,
     /// A mouse button is down (or a double click may follow): the caret's
@@ -59,6 +61,7 @@ impl LiveEditor {
             buffer,
             view: view.downgrade(),
             enabled: Cell::new(false),
+            paused: Cell::new(false),
             live: Cell::new(false),
             pending: RefCell::new(None),
             held: Cell::new(false),
@@ -115,7 +118,7 @@ impl LiveEditor {
         let weak = Rc::downgrade(&editor);
         editor.buffer.connect_mark_set(move |buffer, cursor, mark| {
             if *mark == buffer.get_insert() {
-                if let Some(editor) = weak.upgrade().filter(|editor| editor.live.get() && !editor.held.get()) {
+                if let Some(editor) = weak.upgrade().filter(|editor| editor.live.get() && !editor.paused.get() && !editor.held.get()) {
                     editor.reveal_line(*cursor);
                 }
             }
@@ -144,7 +147,7 @@ impl LiveEditor {
                 if let Some(editor) = later.upgrade() {
                     editor.hold_end.take();
                     editor.held.set(false);
-                    if editor.live.get() {
+                    if editor.live.get() && !editor.paused.get() {
                         editor.reveal_line(editor.buffer.iter_at_mark(&editor.buffer.get_insert()));
                     }
                 }
@@ -159,7 +162,7 @@ impl LiveEditor {
         // left the large heading cut off at the top. Show its whole line.
         let weak = Rc::downgrade(&editor);
         view.connect_move_cursor(move |view, _, _, _| {
-            let Some(editor) = weak.upgrade().filter(|editor| editor.live.get()) else { return };
+            let Some(editor) = weak.upgrade().filter(|editor| editor.live.get() && !editor.paused.get()) else { return };
             let view = view.downgrade();
             glib::idle_add_local_once(move || {
                 let Some(view) = view.upgrade() else { return };
@@ -176,14 +179,48 @@ impl LiveEditor {
         });
         let weak = Rc::downgrade(&editor);
         editor.buffer.connect_changed(move |_| {
-            if let Some(editor) = weak.upgrade().filter(|editor| editor.enabled.get()) {
+            if let Some(editor) = weak.upgrade().filter(|editor| editor.enabled.get() && !editor.paused.get()) {
                 editor.schedule();
             }
         });
         editor
     }
 
+    /// Live's text is put away to be shown again (`Projection::keep`):
+    /// its decorations leave the view, its styling stays, so leaving and
+    /// coming back don't restyle the whole note twice.
+    pub(super) fn pause(&self) {
+        if !self.enabled.get() || self.paused.replace(true) {
+            return;
+        }
+        if let Some(timer) = self.pending.take() {
+            timer.remove();
+        }
+        if self.live.get() {
+            if let Some(view) = self.view.upgrade().and_downcast::<ReaderView>() {
+                view.update_decorations(&self.buffer, Vec::new());
+            }
+        }
+    }
+
+    /// Paused (`pause`).
+    pub(super) fn is_paused(&self) -> bool {
+        self.paused.get()
+    }
+
+    /// Back on the view after `pause`: its decorations again.
+    pub(super) fn resume(&self) {
+        if !self.paused.replace(false) {
+            return;
+        }
+        self.refresh();
+        if self.live.get() {
+            self.reveal_line(self.buffer.iter_at_mark(&self.buffer.get_insert()));
+        }
+    }
+
     pub(super) fn set_mode(&self, enabled: bool, live: bool) {
+        self.paused.set(false);
         let previous_enabled = self.enabled.replace(enabled);
         let previous_live = self.live.replace(live);
         if previous_enabled == enabled && previous_live == live {

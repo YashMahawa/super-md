@@ -1271,13 +1271,17 @@ impl DocumentWindow {
     fn change_mode(&self, mode: Mode) {
         memory::mode_switch(&format!("{:?}", mode));
         self.mode.set(mode);
+        let lap = memory::Laps::start();
         self.update_active_block();
+        lap.mark("active_block");
         let displays_read = matches!(mode, Mode::Read | Mode::Split);
         let displays_source = mode != Mode::Read;
         self.body
             .set_start_child(displays_source.then_some(&self.source_column));
+        lap.mark("start_child");
         self.body
             .set_end_child(displays_read.then_some(&self.read_viewport));
+        lap.mark("children");
         if mode == Mode::Split {
             // Margins sized for the whole window would make the reader's
             // minimum wider than its half, pushing its text off screen.
@@ -1301,6 +1305,7 @@ glib::ControlFlow::Break
         }
         let live = mode == Mode::Live;
         self.editor.set_monospace(!live);
+        lap.mark("monospace");
         if live {
             self.editor.add_css_class("document-live");
             let projection = self.projection.get_or_init(|| {
@@ -1323,13 +1328,30 @@ glib::ControlFlow::Break
                 projection.toggle(false, self.reading_size());
             }
         }
-        self.live.set_mode(displays_source && !live, false);
+        lap.mark("projection");
+        // Source's styling waits, paused, while another mode hides it:
+        // clearing and redoing it on every switch cost a full restyle each
+        // way.
+        if displays_source && !live {
+            if self.live.is_paused() {
+                self.live.resume();
+            } else {
+                self.live.set_mode(true, false);
+            }
+        } else {
+            self.live.pause();
+        }
+        lap.mark("live.set_mode");
         self.live.colour();
+        lap.mark("colour");
         self.source_chrome.set_enabled(displays_source && !live);
+        lap.mark("source_chrome");
         self.spell.set_active(displays_source);
+        lap.mark("spell");
         if let Some(font) = fonts::ReadingFont::get() {
             self.apply_editor_spacing(&font);
         }
+        lap.mark("spacing");
         if displays_read {
             if self.rendered_revision.get() != Some(self.revision.get()) {
                 self.render();
@@ -1339,7 +1361,10 @@ glib::ControlFlow::Break
         } else {
             self.refresh_source_outline();
         }
+        lap.mark("render/outline");
         self.focus_view();
+        lap.mark("focus");
+        lap.report();
     }
 
     /// Keyboard focus on the note itself, so arrows, Page Up/Down and Home
@@ -1393,8 +1418,10 @@ glib::ControlFlow::Break
             .then(|| session::reading_anchor(&self.preview))
             .flatten();
         self.graphics.take();
+        let lap = memory::Laps::start();
         let text = self.text();
         let blocks = smd_document::rich_presentation(&text);
+        lap.mark("parse");
         let size = self.reading_size();
         let properties = frontmatter::parse(&text);
         let (buffer, graphics, decorations, headings, code, anchors) =
@@ -1402,12 +1429,14 @@ glib::ControlFlow::Break
             // (over 80,000 characters) doubles every gap, which reads as
             // empty bands around headings; one rhythm for every note.
             preview_buffer(&blocks, size, properties.is_some(), false);
+        lap.mark("buffer");
         let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
         // The page just rebuilt lays out (and typesets) over a few frames;
         // Split shows the last frame of the old page until the edited
         // block is back in place, so typing never flashes or jumps.
         let cover = edited.and_then(|_| self.cover_reader());
         reader.install(&buffer, decorations);
+        lap.mark("install");
         if let Some(properties) = &properties {
             reader.mount_properties(frontmatter::widget(properties));
         }
@@ -1418,7 +1447,9 @@ glib::ControlFlow::Break
             steps,
             &step_cards::Context { file: self.file.clone(), format: self.format.clone(), size },
         );
+        lap.mark("mount");
         self.outline.install(&text, Some(&buffer), headings);
+        lap.mark("outline");
         let marks = char_anchors(&text, anchors)
             .into_iter()
             .map(|(at, source)| (buffer.create_mark(None, &buffer.iter_at_offset(at), true), source))
@@ -1434,6 +1465,7 @@ glib::ControlFlow::Break
             self.format.clone(),
             size,
         ));
+        lap.mark("anchors+graphics");
         if let (Some(previous), Some(graphics)) = (&previous_graphics, self.graphics.borrow().as_ref()) {
             graphics.carry_formulas(previous);
         }
@@ -1443,7 +1475,9 @@ glib::ControlFlow::Break
                 graphics.reveal_with_formulas();
             }
         }
+        lap.mark("carry");
         self.load_visible_graphics();
+        lap.mark("visible");
         if self.mode.get() == Mode::Split {
             split_sync::align(self);
         }
@@ -1470,6 +1504,8 @@ glib::ControlFlow::Break
                 reader.extend_jump(std::time::Duration::from_millis(1200));
             }
         }
+        lap.mark("rest");
+        lap.report();
         if memory::debugging() {
             eprintln!("memory: Read page built in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         }
