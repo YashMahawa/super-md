@@ -92,7 +92,7 @@ options:{offset:0,limit:80})`; each page contains up to 80 headings with their
 
 In builds with slider-frame and Python-figure indexing, `list_diagrams`/cloud `diagram_action(diagramAction="list")` includes each visual slide frame (`deckTitle`, `stepLabel`, zero-based `stepIndex`, `stepCount`, `activeStep` in `get_context`/`view_current`, readable `preview`, and `assetReference` when backed by an image) as well as cached Matplotlib figures (`diagram:python:<offset>:<index>`). List bounded metadata once, select the frame or figure by these fields, then request `get_diagram_image`/local `document_view(path=TARGET, diagram_id=ID, expected_revision=REV)`/cloud `diagram_action(diagramAction="image")` using that ID and current revision. This does not advance the slider, execute unrun Python cells, or require opening every frame. Text-only steps are reported via `activeStep` and `reading.visibleText` in `get_context`/`view_current` rather than as diagrams. Standalone declarative trees and diagrams are indexed too.
 
-For the live CLI, use `reze agent live --sessions-dir PRIVATE_DIR diagrams TAB --limit 80`; select the returned frame ID, then `reze agent live --sessions-dir PRIVATE_DIR diagram-image TAB FRAME_ID OUTPUT.png --revision REV --width 1600`. Use the existing private discovery directory from setup; never print its credentials. Follow `nextOffset` for long listings. For original SVG instead of raster previews, use the listed `assetReference` with asset source/extract; read declarative frame source using `diagram TAB FRAME_ID --revision REV`. IDs are revision-relative: refresh after edits. On older installations that omit slider frames, inspect only the relevant `smd-steps` block and extract its exact image asset, rather than reading the entire note or repeatedly rendering the viewport.
+For the live CLI, use `reze agent live --sessions-dir PRIVATE_DIR diagrams TAB --limit 80`; select the returned frame ID, then `reze agent live --sessions-dir PRIVATE_DIR diagram-image TAB FRAME_ID OUTPUT.png --revision REV --width 1600`. Use the existing private discovery directory from setup; never print its credentials. Follow `nextOffset` for long listings. For original SVG instead of raster previews, use the listed `assetReference` with asset source/extract; read declarative frame source using `diagram TAB FRAME_ID --revision REV`. IDs are revision-relative: refresh after edits. On older installations that omit slider frames, inspect only the relevant `reze-steps` block and extract its exact image asset, rather than reading the entire note or repeatedly rendering the viewport.
 
 ## Export a whole note or section
 
@@ -139,7 +139,7 @@ Use `document_patch(path, expected_revision, operations)` locally or
 `patch_tab(deviceId, tabId, expectedRevision, operations)` remotely. A new
 Mermaid/SVG diagram is ordinary fenced Markdown: insert or replace its block
 with a narrow patch. Keep the source fence language (`mermaid`, `svg`, or
-`smd-chart`) intact. Exact replacements default to one unique match; explicitly
+`reze-chart`) intact. Exact replacements default to one unique match; explicitly
 use `count:"all"` only for an intended document-wide replacement.
 
 Local reads, searches and source patches can target inactive tabs. The desktop

@@ -30,7 +30,7 @@ private const val WALK_DIR_CONCURRENCY = 4
 private val FENCE_REGEX = Regex("""^[ \t]{0,3}(`{3,}|~{3,})(.*)$""")
 private val INLINE_SVG_OPEN = Regex("""<svg\b[^>]*>""", RegexOption.IGNORE_CASE)
 private val INLINE_SVG_CLOSE = Regex("""</svg\s*>""", RegexOption.IGNORE_CASE)
-private val DIAGRAM_FENCE_LANGS = setOf("svg", "svg+xml", "image/svg+xml", "mermaid", "smd-chart")
+private val DIAGRAM_FENCE_LANGS = setOf("svg", "svg+xml", "image/svg+xml", "mermaid", "smd-chart", "reze-chart")
 
 internal fun isSearchableNoteName(name: String): Boolean {
     if (name.isBlank() || name.startsWith('.')) return false

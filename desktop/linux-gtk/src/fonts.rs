@@ -190,8 +190,9 @@ pub(super) fn screen_base(display: &gtk::gdk::Display) -> f64 {
     let shown = gtk::Window::list_toplevels()
         .into_iter()
         .filter_map(|window| window.downcast::<gtk::Window>().ok())
-        .filter(|window| window.is_active() || window.is_visible())
-        .find_map(|window| window.surface().and_then(|surface| display.monitor_at_surface(&surface)));
+        .filter(|window| window.is_visible())
+        .max_by_key(|window| window.is_active())
+        .and_then(|window| window.surface().and_then(|surface| display.monitor_at_surface(&surface)));
     let height = shown
         .or_else(|| monitors.item(0).and_downcast::<gtk::gdk::Monitor>())
         .map_or(900, |monitor| monitor.geometry().height());
@@ -313,7 +314,7 @@ impl ReadingFont {
     }
 
     /// Recompute the pixel size for the screen as it is now.
-    fn rebase(&self, display: &gtk::gdk::Display) {
+    pub(super) fn rebase(&self, display: &gtk::gdk::Display) {
         let size = {
             let font = self.current.borrow();
             screen_base(display) * font.percent / 100.0
@@ -469,9 +470,12 @@ impl ReadingFont {
             font.size = gtk::gdk::Display::default().map_or(DEFAULT_SIZE, |display| screen_base(&display)) * value / 100.0;
         }, true);
         self.setting_slider(&layout, n_("Reading width"), (50.0, 150.0, 1.0), current.width, |font, value| font.width = value, false);
-        layout.append(&crate::settings::note(tr(
-            "Adapts to this window and fullscreen, without a fixed pixel limit.",
-        )));
+        // The width's note sits in its own row, as the font's does.
+        let width_note = crate::settings::note(tr("Adapts to this window and fullscreen, without a fixed pixel limit."));
+        match layout.last_child().and_downcast::<gtk::Box>() {
+            Some(row) => row.append(&width_note),
+            None => layout.append(&width_note),
+        }
         self.setting_slider(
             &layout,
             n_("Vertical spacing"),
@@ -535,6 +539,8 @@ impl ReadingFont {
             });
         });
         let writing = crate::settings::section();
+        // Every page opens with its heading, as Reading does.
+        writing.append(&crate::settings::heading(tr("Writing")));
         writing.append(&crate::session::writing_controls(root));
         writing.append(&crate::settings::heading(tr("Writing assistance")));
         let assistance = crate::settings::card();

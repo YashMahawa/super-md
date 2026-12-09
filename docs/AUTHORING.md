@@ -140,10 +140,10 @@ Folding is a reading interaction, **not deletion**: PDF export keeps the content
 
 ## Interactive graphs: safe JSON, not arbitrary JavaScript
 
-Use a fenced `smd-chart` block. A multi-color line plot with a parameter slider:
+Use a fenced `reze-chart` block. A multi-color line plot with a parameter slider:
 
 ````md
-```smd-chart
+```reze-chart
 {
   "title": "Frequency and phase",
   "x": { "min": -6.28, "max": 6.28, "steps": 240, "label": "x (radians)" },

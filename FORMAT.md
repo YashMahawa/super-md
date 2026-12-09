@@ -16,7 +16,7 @@ Obsidian-compatible form:
 > This approximation fails near the boundary.
 ```
 
-Super MD form:
+Reze form:
 
 ```markdown
 :::callout warning "Check the assumption"
@@ -29,7 +29,7 @@ Common types include `note`, `tip`, `info`, `warning`, `danger`, `example`, and 
 ## Interactive chart
 
 ````markdown
-```smd-chart
+```reze-chart
 {
   "title": "Damped oscillation",
   "x": { "min": 0, "max": 12, "label": "time" },
@@ -49,8 +49,12 @@ Expressions receive `x`, each slider name, and JavaScript's `Math` object. A ser
 
 ## Step-by-step cards
 
-Use a `smd-steps` fenced block for a walkthrough that is best read one stage at
-a time: an algorithm trace, a derivation, a lab procedure. Super MD shows each
+> Reze 0.7.0-beta.5 renamed the fenced blocks to `reze-steps`, `reze-step-grid`,
+> `reze-tree`, `reze-chart` and `reze-diagram`. The older `smd-` names keep working
+> everywhere, so existing notes need no change.
+
+Use a `reze-steps` fenced block for a walkthrough that is best read one stage at
+a time: an algorithm trace, a derivation, a lab procedure. Reze shows each
 step as a slide-like card with a title, a progress counter, Previous/Next
 buttons and dots. Left/Right (or Page Up/Down, Space, Home and End) move between
 steps while the card is focused; Left/Right also work while the pointer rests on
@@ -63,13 +67,13 @@ The block holds ordinary Markdown. An optional `# Title` comes first, then each
 `## Heading` starts a step and names it. Anything between the title and the
 first step is an introduction shown above the steps. A step body is a full
 Markdown body: paragraphs, lists, tables, code, inline and display maths,
-callouts, images, animated GIFs, Mermaid and the Super MD diagram blocks.
+callouts, images, animated GIFs, Mermaid and the Reze diagram blocks.
 Headings inside fenced code never split steps, and `###` or deeper headings
 stay inside their step. Use a longer outer fence (four backticks) when a step
 contains a fenced block of its own.
 
 `````markdown
-````smd-steps
+````reze-steps
 # Heap insertion
 
 Watch 60 rise to the root.
@@ -105,13 +109,13 @@ step, labelled "Step i of n", with its full Markdown body.
 ### JSON step decks (older notes)
 
 Decks written as JSON keep working unchanged, and render through the same
-cards. Each step has a `label`, plus an `image`, a `diagram` (`smd-diagram` or
-`smd-tree` object), a `chart`, a plain `description` and/or a `markdown`
+cards. Each step has a `label`, plus an `image`, a `diagram` (`reze-diagram` or
+`reze-tree` object), a `chart`, a plain `description` and/or a `markdown`
 string. A JSON deck needs a `title` and 2–40 steps. Prefer the Markdown form for
 new notes.
 
 ````markdown
-```smd-steps
+```reze-steps
 {
   "title": "Heap insertion",
   "steps": [
@@ -125,13 +129,13 @@ new notes.
 
 ## Inline SVG diagrams and binary trees
 
-For diagrams that change over time, Super MD supports **safe declarative SVG** in
-`smd-diagram` blocks. Specify an explicit canvas and nodes with stable `id`,
+For diagrams that change over time, Reze supports **safe declarative SVG** in
+`reze-diagram` blocks. Specify an explicit canvas and nodes with stable `id`,
 `label`, `x`, `y`, optional `state` (`normal`, `active`, `visited`, `muted`), plus
 edges by node ID. The renderer draws native SVG with no executable HTML/JS.
 
 ````markdown
-```smd-diagram
+```reze-diagram
 {"title":"Graph traversal","width":360,"height":180,
  "nodes":[{"id":"A","label":"A","x":180,"y":45,"state":"active"},
           {"id":"B","label":"B","x":90,"y":140},
@@ -142,16 +146,16 @@ edges by node ID. The renderer draws native SVG with no executable HTML/JS.
 
 ### Mixed step cards with interactive 2D graphs
 
-Step decks can display the **same `smd-chart` model** as an inline interactive
+Step decks can display the **same `reze-chart` model** as an inline interactive
 2D graph, complete with panning, zoom, numeric probes, grid controls and its
 own parameter sliders. Add the graph model as a `chart` object on any step.
 The outer Next/Previous/step slider is independent from each graph's controls.
 A graph you have visited stays mounted while exploring other steps, retaining
-its interactive state. Both original `smd-chart` blocks and mixed decks work
+its interactive state. Both original `reze-chart` blocks and mixed decks work
 on desktop and Android.
 
 ````markdown
-```smd-steps
+```reze-steps
 {
   "title":"Understanding waves",
   "steps":[
@@ -172,17 +176,17 @@ on desktop and Android.
 These are built-in safe components, not an arbitrary executable webpage or a
 copy of ChatGPT's private UI renderer. Rendering and interaction stay local.
 
-For **binary trees**, use `smd-tree` to preserve left/right slots without
+For **binary trees**, use `reze-tree` to preserve left/right slots without
 vertical single-child ambiguity. Use `null` for an empty slot. The array uses
 0-based heap indices (left child `2*i+1`, right child `2*i+2`), up to 15 slots.
 
 ````markdown
-```smd-tree
+```reze-tree
 {"title":"Max heap","values":["50","30","40","10","20","35"],"highlight":[5]}
 ```
 ````
 
-Both objects can also be supplied as a `diagram` property on any `smd-steps`
+Both objects can also be supplied as a `diagram` property on any `reze-steps`
 slide, alongside its `label` and `description`. All steps then update a single
 SVG rather than repeatedly constructing an image; use consistent node IDs for
 animated highlighting and position changes.
@@ -216,7 +220,7 @@ picker cannot grant access to siblings.
 SVG files work as Markdown images. A fenced `svg` block also renders as a
 diagram and exports as a vector image. Use self-contained SVG: scripts,
 embedded HTML and external SVG resources are rejected in fenced diagrams.
-Mermaid and `smd-chart` source stays interactive in the app; PDF export captures
+Mermaid and `reze-chart` source stays interactive in the app; PDF export captures
 static diagrams. Animated images export their decoded first frame.
 
 Notes link to each other with ordinary relative Markdown links or
@@ -228,7 +232,7 @@ folder prefix only disambiguates. A YouTube card is an ordinary linked image,
 `[![Title](https://img.youtube.com/vi/ID/hqdefault.jpg)](https://youtu.be/ID)`,
 so other Markdown readers show a thumbnail link.
 
-## Portable Super MD (`.fmd`, version 1)
+## Portable Reze (`.fmd`, version 1)
 
 Choose **Export portable .fmd** to share a note and its images as one file.
 Opening `.fmd` shows only its clean Markdown in Source mode. Its embedded images
@@ -287,7 +291,7 @@ are written out as files. Maths stays as `$…$`/`$$…$$`; Mermaid, callouts
 (`:::callout` becomes `> [!kind]`), wikilinks and YAML frontmatter stay as
 Obsidian reads them, and links to other `.smd` notes point at `.md`. Step
 cards become a run of collapsible callouts (`> [!example]- Step 1 of 3: …`)
-holding each step's Markdown. `smd-tree`, `smd-diagram`, `smd-chart` and SVG
+holding each step's Markdown. `reze-tree`, `reze-diagram`, `reze-chart` and SVG
 blocks become SVG images (a chart at its sliders' starting values), each
 followed by its source in an HTML comment so nothing is lost. Python code
 stays as code and is never run. The original note is unchanged.

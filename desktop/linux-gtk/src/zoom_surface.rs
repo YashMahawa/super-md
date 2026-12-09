@@ -88,6 +88,7 @@ mod imp {
             let surface = self.obj();
             let scale = surface.scale();
             let (_, space, room) = surface.layout(width, scale);
+            surface.offer_wide_room(scale);
             if let Some(horizontal) = self.horizontal.borrow().as_ref() {
                 // A page that has just grown wider than the pane (opened
                 // magnified, or the pane narrowed) starts at its line starts.
@@ -242,6 +243,26 @@ impl Surface {
         imp.horizontal.replace(Some(horizontal));
         surface.install_input();
         surface
+    }
+
+    /// Zoomed out, wide blocks keep their size on screen and show more of
+    /// themselves, into the page's margins (`ReaderView::set_wide_room`):
+    /// the column's width on screen at 100 %, in page pixels, up to the
+    /// page less a gutter each side. Applied after this allocation.
+    fn offer_wide_room(&self, scale: f64) {
+        let Some(reader) = self.imp().view.upgrade().and_downcast::<crate::decorations::ReaderView>() else {
+            return;
+        };
+        let column = reader.column_width();
+        let room = if scale < 0.999 && column > 0 {
+            let room = (f64::from(column) / scale).min(f64::from(reader.width() - 32)) as i32 / 4 * 4;
+            if room > column { room } else { 0 }
+        } else {
+            0
+        };
+        if room != reader.wide_room() {
+            glib::idle_add_local_once(move || reader.set_wide_room(room));
+        }
     }
 
     pub(super) fn scale(&self) -> f64 {

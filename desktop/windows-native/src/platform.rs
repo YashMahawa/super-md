@@ -199,7 +199,7 @@ const INSERTIONS: &[(&str, &str, Option<(usize, usize)>)] = &[
     ("Code block", "```\ncode\n```", Some((4, 8))),
     ("Mermaid diagram", "```mermaid\nflowchart LR\n  A --> B\n```", None),
     ("Table", "| A | B |\n|---|---|\n|   |   |", None),
-    ("Step cards", "```smd-steps\n# Steps\n## First step\nDescribe the first step.\n## Second step\nDescribe the second step.\n```", None),
+    ("Step cards", "```reze-steps\n# Steps\n## First step\nDescribe the first step.\n## Second step\nDescribe the second step.\n```", None),
     ("Horizontal rule", "---", None),
 ];
 const EXPORT_DONE: u32 = WM_APP + 3;

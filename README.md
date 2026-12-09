@@ -82,7 +82,7 @@ in [`benchmarks/`](benchmarks/README.md). The script can run on your own machine
 
 <img src="docs/assets/readme/step-card.webp" width="100%" alt="A step card in Reze showing step 3 of 5, an animated GIF of square-wave partial sums">
 
-A ```` ```smd-steps ```` block becomes a deck you move through with the arrow
+A ```` ```reze-steps ```` block becomes a deck you move through with the arrow
 keys. Each step can hold maths, an image or GIF, code, a table or a Mermaid
 diagram. See the [showcase note](docs/assets/showcase/fourier-series.md).
 

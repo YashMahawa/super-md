@@ -245,7 +245,7 @@ pub fn step_images(markdown: &str) -> Vec<StepImage> {
     while let Some((event, range)) = events.next() {
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-                let language = info.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+                let language = crate::fence_language(info.split_whitespace().next().unwrap_or_default()).to_ascii_lowercase();
                 if language == "smd-steps" || language == "smd-step-grid" {
                     in_deck = 1;
                     deck = None;

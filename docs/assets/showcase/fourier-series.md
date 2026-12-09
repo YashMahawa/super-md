@@ -23,7 +23,7 @@ $$
 
 ## The square wave, step by step
 
-````smd-steps
+````reze-steps
 # Partial sums of a square wave
 
 Add the odd harmonics one at a time and watch the corners appear.

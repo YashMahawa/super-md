@@ -465,7 +465,7 @@ fn diagrams(text: &str) -> Vec<Diagram> {
     for (event, range) in Parser::new_ext(text, Options::all()).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-                let lang = info.split_whitespace().next().unwrap_or("").to_string();
+                let lang = smd_document::fence_language(info.split_whitespace().next().unwrap_or(""));
                 if matches!(lang.as_str(), "svg" | "mermaid" | "smd-chart" | "smd-tree" | "smd-diagram") { open = Some((lang, range.start, String::new())); }
             }
             Event::Text(body) if open.is_some() => open.as_mut().unwrap().2.push_str(&body),

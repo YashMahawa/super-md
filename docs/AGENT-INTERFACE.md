@@ -128,7 +128,7 @@ The engine is found automatically beside the installed launchers (the install
 folder, `/usr/lib/reze`, the AppImage's `$APPDIR`), from `SUPERMD_ENGINE` or
 on `PATH`; `--engine` overrides it. Its fonts are built in; `--font-dir` (or a
 `fonts` folder beside the engine) adds bounded TTF/OTF assets. Local images are
-loaded only from inside the note's folder. Mermaid diagrams and `smd-chart`
+loaded only from inside the note's folder. Mermaid diagrams and `reze-chart`
 blocks are drawn as static snapshots (sliders at their saved values).
 
 ## MCP server
@@ -434,4 +434,4 @@ remain usable without the MCP package.
 
 ## Slider-frame diagram retrieval
 
-Diagram listings include individual visual slider frames, with `deckTitle`, `stepLabel`, zero-based `stepIndex`, `stepCount`, readable previews and image asset references. Use each returned revision-relative frame ID with the existing diagram source/image actions or live CLI `diagram-image`; no slider navigation is needed. Text-only steps are omitted. `smd-tree` and `smd-diagram` blocks are also directly retrievable.
+Diagram listings include individual visual slider frames, with `deckTitle`, `stepLabel`, zero-based `stepIndex`, `stepCount`, readable previews and image asset references. Use each returned revision-relative frame ID with the existing diagram source/image actions or live CLI `diagram-image`; no slider navigation is needed. Text-only steps are omitted. `reze-tree` and `reze-diagram` blocks are also directly retrievable.

@@ -623,7 +623,7 @@ pub fn image_sources(markdown: &str) -> Vec<String> {
                     sources.push(img.src);
                 }
             }
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) if ["smd-steps", "smd-step-grid"].contains(&lang.as_ref()) => {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) if ["smd-steps", "smd-step-grid"].contains(&smd_document::fence_language(&lang).to_ascii_lowercase().as_str()) => {
                 let mut code = String::new();
                 for event in events.by_ref() {
                     if event == Event::End(TagEnd::CodeBlock) { break; }
@@ -1221,7 +1221,7 @@ impl<'a> Renderer<'a> {
                             let info = match kind { CodeBlockKind::Fenced(v) => v.to_string(), _ => String::new() };
                             let braced = parse_braced_fence_language(&info);
                             let lang_token = braced.unwrap_or_else(|| info.split_whitespace().next().unwrap_or(""));
-                            let lang = lang_token.to_ascii_lowercase();
+                            let lang = smd_document::fence_language(lang_token).to_ascii_lowercase();
                             if ["smd-steps", "smd-step-grid"].contains(&lang.as_str()) {
                                 out.push_str(&step_grid::render(&code, self.assets)?);
                                 continue;

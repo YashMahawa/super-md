@@ -527,11 +527,15 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var pendingRenameKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingRenameInput by rememberSaveable { mutableStateOf<String?>(null) }
     var contentsShown by remember {mutableStateOf(false)}
+    // Outside fullscreen the toolbar slides away while reading down and
+    // returns on the first scroll up (as a collapsing app bar does).
+    var scrollHidden by remember { mutableStateOf(false) }
+    var drawerTab by rememberSaveable { mutableIntStateOf(0) }
     // The immersive picture/diagram viewer, over everything else.
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var stepPresentation by remember { mutableStateOf<StepPresentation?>(null) }
     var readingChromeVisible by remember {mutableStateOf(true)}
-    LaunchedEffect(state.active.id, state.mode, settings) { if (!state.fullscreen) readingChromeVisible = true }
+    LaunchedEffect(state.active.id, state.mode, settings) { if (!state.fullscreen) readingChromeVisible = true; scrollHidden = false }
     LaunchedEffect(state.fullscreen) { readingChromeVisible = !state.fullscreen }
     // Fullscreen reveals the toolbar over the page on a tap or a swipe down from the
     // top edge and hides it 2.2 s later (as the Linux study bar), or on scroll.
@@ -1127,14 +1131,20 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         }
         val headings by model.headings.collectAsStateWithLifecycle()
         val imageOverlay by model.imageOverlay.collectAsStateWithLifecycle()
-        val chromeShown = !state.readerOverlay && !imageOverlay && (readingChromeVisible || state.activeConflicted)
+        val chromeShown = !state.readerOverlay && !imageOverlay && (state.activeConflicted ||
+            readingChromeVisible && (state.fullscreen || menu || !scrollHidden))
         val chromeReveal by animateFloatAsState(if(chromeShown) 1f else 0f,
             animationSpec=tween(if(motion) 120 else 0),label="Reading chrome")
+        val jumpToHeading: (OutlineHeading) -> Unit = { heading ->
+            // The page moves under the toolbar; a scroll up brings it back.
+            if (state.fullscreen) readingChromeVisible = false
+            else if (actualMode in listOf("live", "reader")) scrollHidden = true
+            if (nativeRead) nativeHeadingIndex = heading.offset
+            else if (nativeEditor) sourceEditor?.jumpTo(heading.offset)
+        }
         if (contentsShown) {
             ContentsBottomSheet(headings = headings, noteId = state.active.id, motion = motion, onDismiss = { contentsShown = false }) { heading ->
-                if (actualMode in listOf("live", "reader") || state.fullscreen) readingChromeVisible = false
-                if (nativeRead) nativeHeadingIndex = heading.offset
-                else if (nativeEditor) sourceEditor?.jumpTo(heading.offset)
+                jumpToHeading(heading)
                 contentsShown = false
             }
         }
@@ -1147,7 +1157,19 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         LaunchedEffect(drawer.isOpen, state.folder) { if (drawer.isOpen) model.refreshFolderTree() }
         ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen && !state.fullscreen, drawerContent = {
             ModalDrawerSheet(modifier = Modifier.widthIn(max = 340.dp)) {
-                FilesDrawerContent(
+                // Folder and Contents, as in the Linux sidebar.
+                PrimaryTabRow(selectedTabIndex = drawerTab, containerColor = Color.Transparent,
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+                    listOf(R.string.folder, R.string.contents).forEachIndexed { index, label ->
+                        Tab(selected = drawerTab == index, onClick = { drawerTab = index }, text = { Text(stringResource(label)) })
+                    }
+                }
+                if (drawerTab == 1) OutlinePanel(headings, state.active.id,
+                    Modifier.weight(1f).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), motion = motion) { heading ->
+                    jumpToHeading(heading)
+                    scope.launch { drawer.close() }
+                } else FilesDrawerContent(
+                    modifier = Modifier.weight(1f).consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
                     state = state,
                     recent = recent,
                     folderRelative = state.folderRelative,
@@ -1182,6 +1204,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             // Measure chrome even when hidden, but place it in a separate layer.
             // Its visibility must never resize/recreate the editor underneath.
             Box(Modifier.fillMaxSize().imePadding().clipToBounds()) {
+                    // With the toolbar slid away the status bar keeps a solid band, so the
+                    // page never runs under the clock and icons.
+                    if (!state.fullscreen) Box(Modifier.fillMaxWidth().zIndex(1f)
+                        .windowInsetsTopHeight(WindowInsets.statusBarsIgnoringVisibility).background(palette.surfaceContainerLow))
                     Column(Modifier.fillMaxWidth().zIndex(2f).onSizeChanged {chromeHeight=it.height}
                         .graphicsLayer {translationY=-size.height*(1f-chromeReveal);alpha=chromeReveal}
                         .then(if(chromeShown) Modifier else Modifier.clearAndSetSemantics {})
@@ -1228,14 +1254,18 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             },
                             onRename = { renaming = true },
                             onSettings = { settingsSection = null; settings = true },
+                            tabs = if (wide) emptyList() else state.tabs,
+                            activeTab = state.active.id,
+                            onSelectTab = model::select,
+                            onCloseTab = model::requestClose,
+                            onNewTab = model::newNote,
                         )
-                        if(!state.fullscreen) NoteTabs(state.tabs, state.active.id, motion, model::select, model::requestClose, model::reorder, model::newNote)
+                        if(!state.fullscreen && wide) NoteTabs(state.tabs, state.active.id, motion, model::select, model::requestClose, model::reorder, model::newNote)
                         if(!state.fullscreen) StudioModeBar(
                             wide = wide,
                             actualMode = actualMode,
                             centerLock = state.centerLock,
                             readerReady = nativeSurface,
-                            onShowContents = { contentsShown = true },
                             onSelectMode = model::mode,
                             onUndo = { history(false) },
                             onRedo = { history(true) },
@@ -1295,7 +1325,29 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         // A plain tap on the page (not a link, formula or picture) reveals the toolbar.
                         if (!moved && up != null && !up.isConsumed && !down.isConsumed) { readingChromeVisible = true; chromeRevealTick++ }
                     }
-                } else Modifier).onGloballyPositioned { pane ->
+                } else Modifier.pointerInput(Unit) {
+                    // Watches drags without taking them: reading down hides the
+                    // toolbar, the first drag back up shows it again.
+                    val step = 24.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                        var last = down.position
+                        var travel = 0f
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            if (event.changes.size > 1) break
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val delta = change.position - last
+                            last = change.position
+                            if (kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
+                                travel = if (travel * delta.y < 0) delta.y else travel + delta.y
+                                if (travel < -step && !scrollHidden) scrollHidden = true
+                                else if (travel > step && scrollHidden) scrollHidden = false
+                            }
+                            if (!change.pressed) break
+                        }
+                    }
+                }).onGloballyPositioned { pane ->
                     pane.boundsInWindow().let { agentPane.set(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
                 }) {
                     val livePane: @Composable () -> Unit = { key(state.active.id) {
@@ -1390,7 +1442,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         NativeDocumentRead(
                             note = state.active,
                             chromeHeight = (chromeHeight / density.density).dp,
-                            size = maxOf(16f, state.size) * state.zoom / 100f,
+                            // Zoom magnifies the laid-out page (PDF-like), it never resizes the text.
+                            size = maxOf(16f, state.size),
+                            zoom = state.zoom / 100f,
+                            onZoom = { model.readerZoom(it * 100f, state.fullscreen) },
                             lineHeight = state.lineHeight,
                             query = nativeQuery,
                             searchRequest = nativeSearchRequest,
@@ -2120,9 +2175,17 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     onRestoreAccess: (() -> Unit)? = null,
     exportReady: Boolean = readerReady,
     rendererActions: Boolean = true,
+    tabs: List<Note> = emptyList(),
+    activeTab: String = "",
+    onSelectTab: (String) -> Unit = {},
+    onCloseTab: (String) -> Unit = {},
+    onNewTab: () -> Unit = {},
 ) {
     val palette = MaterialTheme.colorScheme
+    var tabMenu by remember { mutableStateOf(false) }
+    // A slim bar: on a phone the open notes are a menu on the title, not a row.
     TopAppBar(
+        expandedHeight = 52.dp,
         windowInsets = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
@@ -2132,14 +2195,35 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     .then(
                         if (onRestoreAccess != null) {
                             Modifier.heightIn(min = 48.dp).clickable(onClick = onRestoreAccess)
+                        } else if (tabs.isNotEmpty() && !fullscreen) {
+                            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable { tabMenu = true }
                         } else {
                             Modifier
                         },
                     ),
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(noteName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(noteName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
+                    if (tabs.size > 1 && !fullscreen) Text("  ${tabs.size}", style = MaterialTheme.typography.labelMedium, color = palette.primary)
+                    if (tabs.isNotEmpty() && !fullscreen) Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(20.dp), tint = palette.onSurfaceVariant)
+                }
                 Text(statusLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceVariant)
+                DropdownMenu(expanded = tabMenu, onDismissRequest = { tabMenu = false }) {
+                    tabs.forEach { note ->
+                        DropdownMenuItem(
+                            text = { Text(note.name + if (note.dirty) " •" else "", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (note.id == activeTab) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { tabMenu = false; onSelectTab(note.id) },
+                            leadingIcon = { Icon(painterResource(R.drawable.symbol_file), null, tint = if (note.id == activeTab) palette.primary else palette.onSurfaceVariant) },
+                            trailingIcon = { IconButton(onClick = { tabMenu = false; onCloseTab(note.id) }) {
+                                Icon(painterResource(R.drawable.symbol_close), stringResource(R.string.close_item, note.name)) } },
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text(stringResource(R.string.new_tab)) }, onClick = { tabMenu = false; onNewTab() },
+                        leadingIcon = { Icon(painterResource(R.drawable.symbol_add), null) })
+                }
             }
         },
         navigationIcon = {
@@ -2159,9 +2243,9 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { onMenuExpandedChange(false) }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.command_palette)) },
                         onClick = { onMenuExpandedChange(false); onCommandPalette() },
-                        leadingIcon = { Icon(painterResource(R.drawable.symbol_search), null) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.reopen_closed_tab)) }, enabled = canReopenClosedTab, onClick = { onMenuExpandedChange(false); onReopenClosedTab() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_undo), null) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.save_as)) }, enabled = !busy, onClick = { onMenuExpandedChange(false); onSaveAs() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_save), null) })
+                        leadingIcon = { Icon(painterResource(R.drawable.symbol_command), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.reopen_closed_tab)) }, enabled = canReopenClosedTab, onClick = { onMenuExpandedChange(false); onReopenClosedTab() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_tab_recent), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.save_as)) }, enabled = !busy, onClick = { onMenuExpandedChange(false); onSaveAs() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_save_as), null) })
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text(stringResource(R.string.new_window)) }, onClick = { onMenuExpandedChange(false); onNewWindow() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_open_window), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.share_note)) }, enabled = exportReady && !busy, onClick = { onMenuExpandedChange(false); onShare() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_share), null) })
@@ -2170,7 +2254,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                         DropdownMenuItem(text = { Text(stringResource(R.string.fix_latex)) }, onClick = { onMenuExpandedChange(false); onFixLatex() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_bug), null) })
                     }
                     DropdownMenuItem(text = { Text(stringResource(R.string.note_statistics)) }, enabled = readerReady,
-                        onClick = { onMenuExpandedChange(false); onNoteStatistics() })
+                        onClick = { onMenuExpandedChange(false); onNoteStatistics() },
+                        leadingIcon = { Icon(painterResource(R.drawable.symbol_text_snippet), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.rename_note)) }, onClick = { onMenuExpandedChange(false); onRename() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_rename), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.settings)) }, onClick = { onMenuExpandedChange(false); onSettings() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_settings), null) })
                 }
@@ -2184,7 +2269,6 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     actualMode: String,
     centerLock: Boolean,
     readerReady: Boolean,
-    onShowContents: () -> Unit,
     onSelectMode: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -2193,9 +2277,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
 ) {
     val palette = MaterialTheme.colorScheme
     val modes = if (wide) listOf("live", "editor", "reader", "split") else listOf("live", "editor", "reader")
-    Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 24.dp else 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        StudyIcon(stringResource(R.string.show_contents), R.drawable.symbol_contents, action = onShowContents)
-        Spacer(Modifier.width(4.dp))
+    // A compact segmented row; Contents lives in the drawer, as on Linux.
+    Row(Modifier.fillMaxWidth().padding(start = if (wide) 24.dp else 12.dp, end = if (wide) 24.dp else 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         // Material 3 Expressive connected button group: the chosen mode is a filled pill.
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
             modes.forEachIndexed { index, mode ->

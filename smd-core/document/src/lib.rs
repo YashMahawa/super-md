@@ -220,11 +220,8 @@ impl Reader {
                 self.flush();
                 self.current.kind = BlockKind::Code;
                 if let CodeBlockKind::Fenced(info) = fence {
-                    self.current.language = info
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned();
+                    self.current.language =
+                        fence_language(info.split_whitespace().next().unwrap_or_default());
                 }
             }
             Tag::BlockQuote(_) => {
@@ -814,5 +811,31 @@ mod tests {
         assert_eq!(blocks[4].runs[0].text, "A\tB");
         assert_eq!(blocks[6].runs[0].target.as_deref(), Some("diagram.svg"));
         assert_eq!(blocks[7].language, "mermaid");
+    }
+}
+
+/// A fence's language with Reze's own names read as the original ones:
+/// `reze-steps`, `reze-tree`, `reze-chart`… are `smd-steps`, `smd-tree`,
+/// `smd-chart`…, so notes may use either. Other languages are unchanged.
+pub fn fence_language(token: &str) -> String {
+    match token.get(..5) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("reze-") => {
+            format!("smd-{}", token[5..].to_ascii_lowercase())
+        }
+        _ => token.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod fence_language_tests {
+    use super::fence_language;
+
+    #[test]
+    fn reze_names_read_as_the_original_ones() {
+        assert_eq!(fence_language("reze-steps"), "smd-steps");
+        assert_eq!(fence_language("Reze-Tree"), "smd-tree");
+        assert_eq!(fence_language("smd-steps"), "smd-steps");
+        assert_eq!(fence_language("Python"), "Python");
+        assert_eq!(fence_language("rez"), "rez");
     }
 }

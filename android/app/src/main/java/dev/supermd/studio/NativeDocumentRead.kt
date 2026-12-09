@@ -241,6 +241,8 @@ internal fun NativeDocumentRead(
     initialReadingOffset: Int = 0,
     linkedReadingOffset: Int? = null,
     onReadingOffsetChanged: (Int) -> Unit = {},
+    zoom: Float = 1f,
+    onZoom: (Float) -> Unit = {},
 ) {
     val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
         value = withContext(Dispatchers.Default) {
@@ -320,7 +322,7 @@ internal fun NativeDocumentRead(
         ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink, presentSteps, motion)
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer {
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list) {
         LazyColumn(
             state = list,
             modifier = Modifier.fillMaxSize().background(palette.surface),
@@ -338,7 +340,7 @@ internal fun NativeDocumentRead(
                 }
             }
         }
-    } }
+    } } }
 }
 
 /** A short note excerpt drawn like Read (maths, lists, quotes), for the link preview card. */
