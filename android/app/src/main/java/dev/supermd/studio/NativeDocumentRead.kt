@@ -467,13 +467,14 @@ private fun Paragraph(
                 picture != null -> {
                     val id = "m$mathIndex"
                     inline[id] = mathContent(picture, density, with(density) { size.sp.toPx() }, if (keepFormulasWhole) Float.MAX_VALUE else columnPx)
-                    appendInlineContent(id, run.text)
+                    // Copying a selection gives the formula's Markdown source, dollars included.
+                    appendInlineContent(id, "$" + run.text + "$")
                 }
                 mathIndex >= 0 && drawn == null -> {
                     val id = "m$mathIndex"
                     val width = size * (run.text.length * .36f).coerceIn(1f, 8f)
                     inline[id] = InlineTextContent(Placeholder(width.sp, size.sp, PlaceholderVerticalAlign.TextCenter)) {}
-                    appendInlineContent(id, run.text)
+                    appendInlineContent(id, "$" + run.text + "$")
                 }
                 run.target != null && run.kind != "math" -> {
                     pushLink(LinkAnnotation.Clickable(run.target, TextLinkStyles(SpanStyle(color = context.accent, textDecoration = TextDecoration.Underline))) { context.openLink(run.target) })
@@ -552,8 +553,14 @@ private fun DisplayMath(tex: String, context: ReadContext) {
         val picture = result?.firstOrNull()
         when {
             picture != null -> with(density) {
-                Image(picture.bitmap.asImageBitmap(), stringResource(R.string.formula_description, tex),
-                    Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
+                // A text holding the picture, so a selection takes the whole
+                // formula with the text around it and copies its $$ source.
+                val description = stringResource(R.string.formula_description, tex)
+                val content = remember(picture) { mapOf("f" to InlineTextContent(Placeholder(picture.bitmap.width.toSp(), picture.bitmap.height.toSp(), PlaceholderVerticalAlign.TextCenter)) {
+                    Image(picture.bitmap.asImageBitmap(), description, Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
+                }) }
+                Text(buildAnnotatedString { appendInlineContent("f", "$$" + tex.trim().replace('\n', ' ') + "$$") }, inlineContent = content,
+                    lineHeight = picture.bitmap.height.toSp(), style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES))
             }
             result == null -> Box(Modifier.size(context.size.dp).semantics { contentDescription = tex })
             else -> Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f),
