@@ -1,6 +1,7 @@
 //! Theme colours as GTK chooses them: a row of swatches (the desktop accent,
-//! four single colours, four multicolour palettes, the Lazy Sunday cats and a
-//! custom seed), each turned into Material 3 roles by the shared seed code.
+//! Reze red, three Material seeds, four multicolour palettes, the Lazy Sunday
+//! cats and a custom seed), each turned into Material 3 roles by the shared
+//! seed code.
 
 use crate::seed;
 use serde_json::Value;
@@ -9,6 +10,8 @@ use std::sync::OnceLock;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     System,
+    /// Reze red: one seed, shown as the palette it makes.
+    Reze,
     Mono,
     Multi,
     Cat,
@@ -18,19 +21,20 @@ pub enum Kind {
 /// Swatch id (as GTK stores it), label and kind, in GTK's order.
 pub const SWATCHES: [(&str, &str, Kind); 11] = [
     ("system", "System accent", Kind::System),
-    ("red", "Reze red", Kind::Mono),
+    ("red", "Reze red", Kind::Reze),
     ("blue", "Blue", Kind::Mono),
     ("green", "Green", Kind::Mono),
     ("violet", "Violet", Kind::Mono),
     ("blueprint", "Blueprint", Kind::Multi),
-    ("copper", "Copper", Kind::Multi),
-    ("plum-linen", "Plum linen", Kind::Multi),
-    ("study-desk", "Study desk", Kind::Multi),
+    ("lagoon", "Lagoon", Kind::Multi),
+    ("fuchsia", "Fuchsia", Kind::Multi),
+    ("marigold", "Marigold", Kind::Multi),
     ("lazy-sunday", "Lazy Sunday", Kind::Cat),
     ("custom", "Custom", Kind::Custom),
 ];
 
 pub const SYSTEM: usize = 0;
+pub const REZE_RED: usize = 1;
 #[allow(dead_code)]
 pub const LAZY_SUNDAY: usize = 9;
 pub const CUSTOM: usize = 10;
@@ -47,9 +51,9 @@ const SEEDS: [(&str, u32); 4] = [
 
 const SOURCES: [(&str, &str); 5] = [
     ("blueprint", include_str!("../../../public/palettes/blueprint.json")),
-    ("copper", include_str!("../../../public/palettes/copper.json")),
-    ("plum-linen", include_str!("../../../public/palettes/plum-linen.json")),
-    ("study-desk", include_str!("../../../public/palettes/study-desk.json")),
+    ("lagoon", include_str!("../../../public/palettes/lagoon.json")),
+    ("fuchsia", include_str!("../../../public/palettes/fuchsia.json")),
+    ("marigold", include_str!("../../../public/palettes/marigold.json")),
     (
         "lazy-sunday",
         include_str!("../../../public/themes/lazy-sunday-cats.supermd-theme.json"),
@@ -73,21 +77,25 @@ fn document(id: &str) -> Option<&'static Value> {
 }
 
 /// The swatch for a stored accent id; a stored seed with no id is Custom.
+/// Reze red on first run and for the retired palettes (Copper, Study desk,
+/// Plum linen), as GTK does.
 pub fn index(accent: Option<&str>, seed: Option<u32>) -> usize {
     match accent {
+        Some("copper" | "plum-linen" | "study-desk") => REZE_RED,
         Some(id) => SWATCHES
             .iter()
             .position(|(name, _, _)| *name == id)
             .unwrap_or(if seed.is_some() { CUSTOM } else { SYSTEM }),
         None if seed.is_some() => CUSTOM,
-        None => SYSTEM,
+        None => REZE_RED,
     }
 }
 
 pub fn kind_label(kind: Kind) -> &'static str {
     match kind {
         Kind::System => "Follows your desktop",
-        Kind::Mono => "Single color",
+        Kind::Reze => "Reze palette",
+        Kind::Mono => "Material palette from one color",
         Kind::Multi => "Multicolor palette",
         Kind::Cat => "Cozy cats behind your notes",
         Kind::Custom => "Your own color",
@@ -174,6 +182,7 @@ pub fn roles(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool)
     let (id, _, kind) = SWATCHES[index.min(SWATCHES.len() - 1)];
     let seed = match kind {
         Kind::System => system.map(seed::near).unwrap_or(DEFAULT_SEED),
+        Kind::Reze => DEFAULT_SEED,
         Kind::Mono => mono_seed(id).unwrap_or(DEFAULT_SEED),
         Kind::Custom => custom.unwrap_or(DEFAULT_SEED),
         Kind::Multi | Kind::Cat => palette_seed(id),
@@ -211,6 +220,10 @@ fn faces(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool) -> 
     let (id, _, kind) = SWATCHES[index];
     match kind {
         Kind::Mono => vec![roles(index, custom, system, dark).scheme.primary],
+        Kind::Reze => {
+            let scheme = roles(index, custom, system, dark).scheme;
+            vec![scheme.primary, scheme.secondary_container, scheme.tertiary, scheme.surface_high]
+        }
         Kind::System => {
             let scheme = roles(index, custom, system, dark).scheme;
             vec![scheme.primary, scheme.primary_container]
@@ -284,6 +297,16 @@ pub fn swatch_svg(
                 r#"<rect width="44" height="44" fill="{}"/><path d="M0 0H44L0 44Z" fill="{}"/>"#,
                 css(*container),
                 css(*primary)
+            );
+        }
+        (Kind::Reze, [primary, secondary, tertiary, surface, ..]) => {
+            // Four tones of one seed, in quarters.
+            body += &format!(
+                r#"<rect width="22" height="22" fill="{}"/><rect x="22" width="22" height="22" fill="{}"/><rect y="22" width="22" height="22" fill="{}"/><rect x="22" y="22" width="22" height="22" fill="{}"/>"#,
+                css(*primary),
+                css(*tertiary),
+                css(*secondary),
+                css(*surface)
             );
         }
         (Kind::Multi, [top, left, right, ..]) => {
@@ -367,9 +390,9 @@ mod tests {
 
     #[test]
     fn palettes_keep_their_paper_and_pattern() {
-        let copper = roles(6, None, None, false);
-        assert_eq!(copper.scheme.surface, 0xeadfd1);
-        assert!(matches!(copper.backdrop, Backdrop::Grid { spacing, .. } if spacing == 28.0));
+        let fuchsia = roles(7, None, None, false);
+        assert_eq!(fuchsia.scheme.surface, 0xfff6fa);
+        assert!(matches!(fuchsia.backdrop, Backdrop::Diagonal { .. }));
         assert!(matches!(roles(LAZY_SUNDAY, None, None, true).backdrop, Backdrop::Cats { .. }));
         assert_eq!(roles(1, None, None, false).backdrop, Backdrop::Plain);
     }
@@ -381,9 +404,10 @@ mod tests {
 
     #[test]
     fn stored_ids_and_legacy_seeds_pick_swatches() {
-        assert_eq!(index(Some("copper"), None), 6);
+        assert_eq!(index(Some("marigold"), None), 8);
+        assert_eq!(index(Some("copper"), None), REZE_RED);
         assert_eq!(index(None, Some(0x123456)), CUSTOM);
-        assert_eq!(index(None, None), SYSTEM);
+        assert_eq!(index(None, None), REZE_RED);
         assert_eq!(index(Some("rose"), None), SYSTEM);
     }
 
