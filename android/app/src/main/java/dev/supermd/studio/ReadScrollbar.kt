@@ -63,7 +63,7 @@ internal fun readProgress(first: Int, offset: Int, firstSize: Int, visible: Int,
     val active = MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxSize().padding(top = top + 8.dp, bottom = 12.dp), contentAlignment = Alignment.TopEnd) {
         val (progress, share) = info ?: return@Box
-        Box(Modifier.fillMaxHeight().width(28.dp)
+        Box(Modifier.fillMaxHeight().width(40.dp)
             .pointerInput(list) {
                 fun jump(y: Float) {
                     val total = list.layoutInfo.totalItemsCount
@@ -79,8 +79,8 @@ internal fun readProgress(first: Int, offset: Int, firstSize: Int, visible: Int,
             }
             .drawBehind {
                 if (shown <= 0f) return@drawBehind
-                val thumb = (size.height * share).coerceAtLeast(40.dp.toPx())
-                val width = (if (dragging) 8.dp else 4.dp).toPx()
+                val thumb = (size.height * share).coerceAtLeast(56.dp.toPx())
+                val width = (if (dragging) 12.dp else 8.dp).toPx()
                 val y = (size.height - thumb) * progress
                 drawRoundRect(
                     (if (dragging) active else color).copy(alpha = (if (dragging) .9f else .45f) * shown),

@@ -447,6 +447,8 @@ private fun Paragraph(
     val pxPerPt = Pictures.mathScale(with(density) { size.sp.toPx() })
     val maths = remember(runs) { runs.filter { it.kind == "math" }.map { it.text to false } }
     val drawn = readFormulas(maths, pxPerPt, context.ink.toArgb())
+    // The widest a formula may be: the window less page margins and a list indent.
+    val columnPx = with(density) { (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 88.dp).toPx() }
     val inline = HashMap<String, InlineTextContent>()
     val text = buildAnnotatedString {
         var math = 0
@@ -463,7 +465,7 @@ private fun Paragraph(
             when {
                 picture != null -> {
                     val id = "m$mathIndex"
-                    inline[id] = mathContent(picture, density, with(density) { size.sp.toPx() })
+                    inline[id] = mathContent(picture, density, with(density) { size.sp.toPx() }, if (keepFormulasWhole) Float.MAX_VALUE else columnPx)
                     appendInlineContent(id, run.text)
                 }
                 mathIndex >= 0 && drawn == null -> {
@@ -523,16 +525,18 @@ private fun Paragraph(
  * formula's depth below the baseline as well as its height above, and the
  * line grows instead of overlapping its neighbours.
  */
-private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density, emPx: Float): InlineTextContent = with(density) {
+private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density, emPx: Float, maxWidthPx: Float = Float.MAX_VALUE): InlineTextContent = with(density) {
+    // A formula wider than the column is drawn smaller to fit, never cut off at the edge.
+    val k = if (maxWidthPx > 0f && picture.bitmap.width > maxWidthPx) maxWidthPx / picture.bitmap.width else 1f
     val middle = 0.34f * emPx
-    val above = picture.baseline - middle
-    val below = picture.bitmap.height - picture.baseline + middle
+    val above = picture.baseline * k - middle
+    val below = (picture.bitmap.height - picture.baseline) * k + middle
     val half = maxOf(above, below) + 0.08f * emPx
-    InlineTextContent(Placeholder(picture.bitmap.width.toSp(), (2 * half).toSp(), PlaceholderVerticalAlign.TextCenter)) {
+    InlineTextContent(Placeholder((picture.bitmap.width * k).toSp(), (2 * half).toSp(), PlaceholderVerticalAlign.TextCenter)) {
         Image(picture.bitmap.asImageBitmap(), null,
             Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
                 .offset { androidx.compose.ui.unit.IntOffset(0, (half - above).roundToInt()) }
-                .requiredSize(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
+                .requiredSize((picture.bitmap.width * k).toDp(), (picture.bitmap.height * k).toDp()))
     }
 }
 
