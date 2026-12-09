@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="code_copied">Copied</string>
+    <string name="table_copied">Table copied as Markdown</string>
     <string name="expand_code">Expand code</string>
     <string name="collapse_code">Collapse code</string>
     <plurals name="code_lines">

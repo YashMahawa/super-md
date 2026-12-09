@@ -58,6 +58,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -668,6 +669,9 @@ private fun CodeContents(block: NativeReadBlock, context: ReadContext, language:
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val toast = androidx.compose.ui.platform.LocalContext.current
     var folded by remember(block) { mutableStateOf(false) }
+    val cell = remember(block.plainText) { CellRun() }
+    val cellScope = rememberCoroutineScope()
+    val failed = stringResource(R.string.python_failed)
     val lines = code.count { it == '\n' } + 1
     val dark = context.dark
     val colours = remember(dark, palette.primary) { CodeColours(palette.primary, if (dark) Color(0xFF8BD5A0) else Color(0xFF1E7A3C),
@@ -675,18 +679,25 @@ private fun CodeContents(block: NativeReadBlock, context: ReadContext, language:
     val highlighted = remember(code, language, colours) { highlightCode(code, language, colours) }
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHigh)) {
         // The header GTK and Windows draw: language, line count, copy, fold.
-        Row(Modifier.fillMaxWidth().background(palette.surfaceContainerHighest).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(palette.surfaceContainerHighest).padding(start = 2.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Collapse on the left, as on the desktop apps.
+            IconButton({ folded = !folded }) {
+                Icon(if (folded) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
+                    stringResource(if (folded) R.string.expand_code else R.string.collapse_code), Modifier.size(20.dp), tint = palette.onSurfaceVariant)
+            }
             Text(language.ifEmpty { "text" }.let { if (it.startsWith("smd-")) "reze-" + it.removePrefix("smd-") else it },
                 color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Text(pluralStringResource(R.plurals.code_lines, lines, lines), Modifier.padding(start = 10.dp).weight(1f),
                 color = palette.onSurfaceVariant, fontSize = 12.sp)
+            // Run is a triangle beside Copy.
+            val runner = context.runPython?.takeIf { language == "python" }
+            if (runner != null) IconButton({ cell.start(cellScope, block.plainText, failed, runner) }, enabled = !cell.running) {
+                if (cell.running) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Rounded.PlayArrow, stringResource(R.string.run), Modifier.size(22.dp), tint = palette.primary)
+            }
             IconButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(code))
                 android.widget.Toast.makeText(toast, R.string.code_copied, android.widget.Toast.LENGTH_SHORT).show() }) {
                 Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_code), Modifier.size(18.dp), tint = palette.onSurfaceVariant)
-            }
-            IconButton({ folded = !folded }) {
-                Icon(if (folded) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
-                    stringResource(if (folded) R.string.expand_code else R.string.collapse_code), Modifier.size(20.dp), tint = palette.onSurfaceVariant)
             }
         }
         if (!folded) Column(Modifier.padding(14.dp, 10.dp, 14.dp, 14.dp)) {
@@ -694,7 +705,7 @@ private fun CodeContents(block: NativeReadBlock, context: ReadContext, language:
         Text(highlighted, Modifier.sidewaysFade(sideways).horizontalScroll(sideways),
             fontFamily = FontFamily.Monospace, fontSize = (context.size * 0.88f).sp, lineHeight = (context.size * 1.4f).sp, softWrap = false,
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
-        context.runPython?.takeIf { language == "python" }?.let { PythonCell(block.plainText, context, it) }
+        context.runPython?.takeIf { language == "python" }?.let { PythonCell(block.plainText, context, cell, it) }
         }
     }
 }
@@ -826,7 +837,20 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
     val headerRows = remember(rows) { rows.takeWhile { it.tableHeader }.size }
     val rule = palette.outlineVariant.copy(alpha = .55f)
     val band = palette.surfaceContainerHighest
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val toast = androidx.compose.ui.platform.LocalContext.current
+    // Double-tap copies the table as Markdown (long-press stays text selection).
+    val markdown = remember(cells) {
+        cells.mapIndexed { index, line ->
+            val row = "| " + List(columns) { c -> line.getOrElse(c) { emptyList() }.joinToString("") { it.text }.replace("|", "\\|").trim() }.joinToString(" | ") + " |"
+            if (index == 0 && rows[0].tableHeader) row + "\n|" + " --- |".repeat(columns) else row
+        }.joinToString("\n")
+    }
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainer)
+        .pointerInput(markdown) { detectTapGestures(onDoubleTap = {
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown))
+            android.widget.Toast.makeText(toast, R.string.table_copied, android.widget.Toast.LENGTH_SHORT).show()
+        }) }
         .let { box -> val sideways = rememberScrollState(); box.sidewaysFade(sideways).horizontalScroll(sideways) }) {
         Layout(modifier = Modifier.drawBehind {
             if (headerRows > 0 && bands.size >= headerRows) drawRect(band, size = androidx.compose.ui.geometry.Size(size.width, bands[headerRows - 1].toFloat()))
@@ -896,20 +920,25 @@ internal fun tableColumnWidths(widest: IntArray, narrowest: IntArray, viewport: 
     return widths
 }
 
+/** A Python cell's run state, shared by the header's Run triangle and the output below. */
+internal class CellRun { var output by mutableStateOf<JSONObject?>(null); var running by mutableStateOf(false) }
+
+private fun CellRun.start(scope: kotlinx.coroutines.CoroutineScope, code: String, failed: String, run: suspend (String) -> JSONObject) {
+    if (running) return
+    running = true
+    scope.launch {
+        output = runCatching { run(code) }.getOrElse { JSONObject().put("stderr", it.message ?: failed) }
+        running = false
+    }
+}
+
 /** Runs a Python cell in the app's Python worker; shows text and SVG figures. */
 @Composable
-private fun PythonCell(code: String, context: ReadContext, run: suspend (String) -> JSONObject) {
-    var output by remember(code) { mutableStateOf<JSONObject?>(null) }
-    var running by remember(code) { mutableStateOf(false) }
+private fun PythonCell(code: String, context: ReadContext, cell: CellRun, run: suspend (String) -> JSONObject) {
+    var output by cell::output
+    var running by cell::running
     val scope = rememberCoroutineScope()
     val failed = stringResource(R.string.python_failed)
-    TextButton(enabled = !running, onClick = {
-        running = true
-        scope.launch {
-            output = runCatching { run(code) }.getOrElse { JSONObject().put("stderr", it.message ?: failed) }
-            running = false
-        }
-    }) { Text(stringResource(if (running) R.string.running else R.string.run)) }
     val result = output ?: return
     val printed = (result.optString("stdout") + result.optString("stderr")).trimEnd()
     if (printed.isNotEmpty()) Text(printed, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
