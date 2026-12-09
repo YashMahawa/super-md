@@ -116,6 +116,8 @@ pub struct Preferences {
     pub strong_focus: bool,
     #[serde(default = "hundred")]
     pub touchpad_speed: u32,
+    #[serde(default = "on")]
+    pub grammar_check: bool,
 }
 
 fn hundred() -> u32 {
@@ -148,6 +150,7 @@ impl Default for Preferences {
             restore_positions: true,
             strong_focus: false,
             touchpad_speed: 100,
+            grammar_check: true,
         }
     }
 }

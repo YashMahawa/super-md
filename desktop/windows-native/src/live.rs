@@ -71,8 +71,26 @@ impl Projection {
             .min(end);
         let styled = start..limit;
 
+        let skip: Vec<Range<usize>> = spans
+            .iter()
+            .filter(|span| matches!(span.style, LiveStyle::Code | LiveStyle::Math | LiveStyle::MathCommand | LiveStyle::Link | LiveStyle::Properties | LiveStyle::Marker))
+            .map(|span| span.bytes.clone())
+            .collect();
         batch(edit, || {
             apply(edit, &styled, if source { plain(ink) } else { normal(ink, em) });
+            if GRAMMAR.load(std::sync::atomic::Ordering::Relaxed) {
+                let mut wave = CHARFORMAT2W::default();
+                wave.Base.dwMask = CFM_UNDERLINE | CFM_UNDERLINETYPE;
+                wave.Base.dwEffects = CFE_UNDERLINE;
+                wave.bUnderlineType = 8;
+                wave.bUnderlineColor = 2;
+                for bytes in grammar_ranges(text, &skip) {
+                    let range = offsets[bytes.start]..offsets[bytes.end];
+                    if overlaps(&range, &styled) {
+                        apply(edit, &(range.start.max(styled.start)..range.end.min(styled.end)), wave);
+                    }
+                }
+            }
             for span in spans {
                 let start = offsets[span.bytes.start];
                 let end = offsets[span.bytes.end];
@@ -166,7 +184,7 @@ impl Projection {
 
 fn normal(ink: u32, em: u32) -> CHARFORMAT2W {
     let mut style = CHARFORMAT2W::default();
-    style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE;
+    style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_UNDERLINETYPE;
     style.Base.dwMask |= CFM_COLOR;
     style.Base.crTextColor = COLORREF(ink);
     size(&mut style, (em * 15) as i32);
@@ -177,7 +195,7 @@ fn normal(ink: u32, em: u32) -> CHARFORMAT2W {
 /// Source's reset: effects and colour only, keeping Source's own font and size.
 fn plain(ink: u32) -> CHARFORMAT2W {
     let mut style = CHARFORMAT2W::default();
-    style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_COLOR;
+    style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_UNDERLINETYPE | CFM_COLOR;
     style.Base.crTextColor = COLORREF(ink);
     style
 }
@@ -388,4 +406,51 @@ fn caret_line(starts: &[i32], end: i32, caret: i32) -> Range<i32> {
             .get(line + 1)
             .copied()
             .unwrap_or_else(|| end.saturating_add(1))
+}
+
+/// Settings › Writing › Grammar check: GTK's English checks, repeated words
+/// and a/an by sound, marked with a wavy underline.
+pub static GRAMMAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+fn grammar_ranges(text: &str, skip: &[Range<usize>]) -> Vec<Range<usize>> {
+    static WORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let word = WORD.get_or_init(|| regex::Regex::new(r"[\p{L}][\p{L}\p{M}'’]*").unwrap());
+    let mut found = Vec::new();
+    let mut previous: Option<(String, usize)> = None;
+    let mut zone = 0;
+    for hit in word.find_iter(text) {
+        let range = hit.range();
+        while zone < skip.len() && skip[zone].end <= range.start {
+            zone += 1;
+        }
+        if skip.get(zone).is_some_and(|area| area.start <= range.start) {
+            previous = None;
+            continue;
+        }
+        let token = text[range.clone()].trim_end_matches(['\'', '’']);
+        if let Some((last, end)) = &previous {
+            let gap = &text[*end..range.start];
+            if gap.chars().all(|c| c == ' ' || c == '\t') {
+                if last.eq_ignore_ascii_case(token) && token.chars().count() > 1 {
+                    found.push(range.start..range.start + token.len());
+                }
+                if last.eq_ignore_ascii_case("a") || last.eq_ignore_ascii_case("an") {
+                    let lower = token.to_ascii_lowercase();
+                    let starts = |prefixes: &[&str]| prefixes.iter().any(|prefix| lower.starts_with(prefix));
+                    let vowel_sound = if lower.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                        !starts(&["one", "once", "uni", "use", "usu", "uti", "eu", "ewe", "ubiq", "uran", "uro"])
+                    } else {
+                        starts(&["hour", "honest", "honor", "honour", "heir"])
+                    };
+                    let wrong = if last.eq_ignore_ascii_case("a") { vowel_sound } else { !vowel_sound };
+                    if wrong && token.chars().count() > 1 {
+                        found.push(*end - last.len()..*end);
+                    }
+                }
+            }
+        }
+        previous = Some((token.to_owned(), range.start + token.len()));
+    }
+    found.sort_by_key(|range| range.start);
+    found
 }
