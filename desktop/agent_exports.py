@@ -239,6 +239,8 @@ def _image_destinations(markdown: str) -> list[str]:
                 language = line[fence.end():].strip()
                 body = []
         elif fence and fence.group(1)[0] == marker[0] and len(fence.group(1)) >= len(marker) and not line[fence.end():].strip():
+            if language.lower().startswith("reze-"):
+                language = "smd-" + language[5:].lower()
             if language in ("smd-steps", "smd-step-grid") and not "\n".join(body).lstrip().startswith("{"):
                 # A Markdown deck: its steps are ordinary Markdown.
                 sources.extend(_image_destinations("\n".join(body)))

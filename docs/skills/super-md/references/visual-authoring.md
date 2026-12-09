@@ -24,14 +24,14 @@ Author explicit, self-contained fills/strokes and legible text rather than relyi
 
 ## Steps and rich content
 
-For 2–3 visual states, prefer static side-by-side panels. For longer visual processes, use smd-steps when the target supports it. Do not put ordinary paragraphs into sliders merely because they have an order. When a visual explanation benefits from adjacent equations, use the renderer's Markdown/LaTeX step body, keeping notation consistent with the visual.
+For 2–3 visual states, prefer static side-by-side panels. For longer visual processes, use reze-steps when the target supports it. Do not put ordinary paragraphs into sliders merely because they have an order. When a visual explanation benefits from adjacent equations, use the renderer's Markdown/LaTeX step body, keeping notation consistent with the visual.
 
 One short process title and one short current-state label are enough. Avoid “Watch ... change”, repeated “before the first assignment”, repeated legends and redundant captions. Place substantial reasoning in readable Markdown beside the visual on wide screens; stack it naturally on portrait phones. Never bake it into small text at the bottom of the SVG.
 
 Preferred step format in current Reze: Markdown inside the fence. An optional `# Title` first, an optional introduction, then one `## Label` heading per step. Each step body is ordinary Markdown: paragraphs, lists, tables, code, inline/display LaTeX, images, animated GIFs, callouts, Mermaid and Reze diagram blocks. `##` inside fenced code does not split steps and `###` stays inside its step; use a four-backtick outer fence when a step contains a fenced block. Up to 60 steps.
 
 ~~~markdown
-````smd-steps
+````reze-steps
 # Centroid update
 
 ## Assigned points

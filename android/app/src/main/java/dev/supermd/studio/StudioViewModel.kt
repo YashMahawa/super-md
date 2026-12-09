@@ -115,7 +115,7 @@ ${'$'}${'$'}
 | Gaussian | ${'$'}e^{-x^2}${'$'} |
 | Circle | ${'$'}\pi r^2${'$'} |
 
-```smd-chart
+```reze-chart
 {"title":"Explore a sine wave","x":{"min":-6.28,"max":6.28},"series":[{"expression":"a * Math.sin(x)"}],"sliders":[{"name":"a","label":"Amplitude","min":0.1,"max":3,"step":0.05,"value":1}]}
 ```
 

@@ -116,7 +116,8 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
                 LiveElement::Table(reader.output.into())
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-                let language = info.split_whitespace().next().unwrap_or_default();
+                let language = crate::fence_language(info.split_whitespace().next().unwrap_or_default());
+                let language = language.as_str();
                 if language.eq_ignore_ascii_case("smd-steps") {
                     let body = element_text(&mut events, TagEnd::CodeBlock);
                     if range.len() > 480_000 || crate::parse_steps(&body).is_none() {
