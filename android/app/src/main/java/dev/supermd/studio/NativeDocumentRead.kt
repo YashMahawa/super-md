@@ -67,6 +67,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
@@ -326,7 +327,8 @@ internal fun NativeDocumentRead(
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight) {
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize().background(palette.surface),
+            // Transparent, so the theme's artwork and pattern show behind the page.
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeHeight + 18.dp, bottom = 64.dp),
         ) {
             items(items.size, key = { "${readItemOffset(items[it])}:$it" }, contentType = { items[it]::class }) { index ->
@@ -341,7 +343,8 @@ internal fun NativeDocumentRead(
                 }
             }
         }
-    } } }
+    } }
+    ReadScrollbar(list, chromeHeight) }
 }
 
 /** A short note excerpt drawn like Read (maths, lists, quotes), for the link preview card. */
@@ -754,14 +757,27 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
     val floor = with(LocalDensity.current) { 64.dp.roundToPx() }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
     val viewport = constraints.maxWidth
+    // Row bottoms from the last layout: the header band and the row rules are
+    // drawn full row height and width, never per cell (cells differ in height).
+    val bands = remember(rows) { mutableListOf<Int>() }
+    val headerRows = remember(rows) { rows.takeWhile { it.tableHeader }.size }
+    val rule = palette.outlineVariant.copy(alpha = .55f)
+    val band = palette.surfaceContainerHighest
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainer)
         .let { box -> val sideways = rememberScrollState(); box.sidewaysFade(sideways).horizontalScroll(sideways) }) {
-        Layout(content = {
+        Layout(modifier = Modifier.drawBehind {
+            if (headerRows > 0 && bands.size >= headerRows) drawRect(band, size = androidx.compose.ui.geometry.Size(size.width, bands[headerRows - 1].toFloat()))
+            val stroke = 1.dp.toPx()
+            for (index in headerRows until bands.size - 1) {
+                val y = bands[index].toFloat()
+                drawLine(rule, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), stroke)
+            }
+        }, content = {
             cells.forEachIndexed { row, line ->
                 repeat(columns) { column ->
                     val header = rows[row].tableHeader
                     // A cell paints only inside itself: no fragments in its neighbours.
-                    Box(Modifier.clipToBounds().background(if (header) palette.surfaceContainerHighest else Color.Transparent).padding(12.dp, 8.dp)) {
+                    Box(Modifier.clipToBounds().padding(12.dp, 8.dp)) {
                         Paragraph(line.getOrElse(column) { emptyList() }, context, context.size * 0.94f, Modifier,
                             weight = if (header) FontWeight.Bold else FontWeight.Normal, leading = 1.4f, keepFormulasWhole = true)
                     }
@@ -784,6 +800,7 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
             val widths = tableColumnWidths(widest, narrowest, viewport)
             val placeables = measurables.mapIndexed { index, m -> m.measure(Constraints.fixedWidth(widths[index % columns])) }
             val heights = placeables.chunked(columns).map { row -> row.maxOf { it.height } }
+            bands.clear(); heights.runningReduce(Int::plus).let(bands::addAll)
             layout(widths.sum(), heights.sum()) {
                 var y = 0
                 placeables.chunked(columns).forEachIndexed { row, line ->

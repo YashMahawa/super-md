@@ -27,6 +27,11 @@ PROVIDERS = {
 }
 
 
+# Pins that keep pure-Python dependencies in step with the older Android
+# builds (matplotlib 3.8 calls pyparsing APIs that 3.2+ warns about).
+CONSTRAINTS = {"pyparsing": "<3.2"}
+
+
 def normalize(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
@@ -195,7 +200,9 @@ def _resolve(requirement, site, home, abi, sdk, done, log):
     have = installed(site).get(key)
     if have and (not wanted.specifier or wanted.specifier.contains(Version(have[1]), prereleases=True)):
         return
-    specifier = wanted.specifier or None
+    from packaging.specifiers import SpecifierSet
+    specifier = wanted.specifier & SpecifierSet(CONSTRAINTS.get(key, "")) if key in CONSTRAINTS else wanted.specifier
+    specifier = specifier or None
     wheel = _chaquopy_wheel(wanted.name, specifier, abi, sdk) or _pypi_wheel(wanted.name, specifier)
     if wheel is None:
         raise LookupError("{} isn't available for Android yet.".format(wanted.name))

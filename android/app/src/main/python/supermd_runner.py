@@ -10,20 +10,35 @@ import traceback
 
 
 def _use_packages(site):
+    """Put the packages on the path and load Chaquopy's native libraries
+    (OpenBLAS, libc++, FreeType…) from chaquopy/lib by path, so extension
+    modules that need them by name find them already loaded."""
     if site not in sys.path:
         sys.path.insert(0, site)
-    # Chaquopy's native libraries (OpenBLAS, libc++, FreeType…) sit in chaquopy/lib;
-    # load them first so extension modules that need them find them by name.
+    import _ctypes
     folder = os.path.join(site, "chaquopy", "lib")
-    pending = sorted(name for name in os.listdir(folder) if name.endswith(".so")) if os.path.isdir(folder) else []
+    pending = []
+    if os.path.isdir(folder):
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            try:
+                with open(path, "rb") as file:
+                    if file.read(4) == b"\x7fELF":
+                        pending.append(path)
+            except OSError:
+                pass
+    errors = {}
     while pending:
         failed = []
-        for name in pending:
+        for path in pending:
             try:
-                ctypes.CDLL(os.path.join(folder, name), mode=ctypes.RTLD_GLOBAL)
-            except Exception:  # Chaquopy's loader raises its own errors too
-                failed.append(name)
+                _ctypes.dlopen(path, os.RTLD_NOW | os.RTLD_GLOBAL)
+            except OSError as error:
+                errors[path] = str(error)
+                failed.append(path)
         if len(failed) == len(pending):
+            for path in failed:
+                print("Couldn't load {}: {}".format(os.path.basename(path), errors[path]), file=sys.stderr)
             break
         pending = failed
 
@@ -35,6 +50,11 @@ def run(code, cache, site):
     stdout, stderr = io.StringIO(), io.StringIO()
     images, ok, missing = [], True, None
     namespace = {"__name__": "__reze__"}
+    # Installed libraries warn about each other's deprecations; only the
+    # cell's own warnings are worth showing.
+    import warnings
+    warnings.filterwarnings("ignore", category=DeprecationWarning)
+    warnings.filterwarnings("ignore", category=PendingDeprecationWarning)
     try:
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             exec(compile(code, "<reze-cell>", "exec"), namespace, namespace)

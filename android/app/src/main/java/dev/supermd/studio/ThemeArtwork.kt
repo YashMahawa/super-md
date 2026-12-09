@@ -57,16 +57,22 @@ private val artworkPictures=android.util.LruCache<String,Picture>(2)
     val opacity=(art?.optDouble("opacity",.06)?:.06).toFloat().coerceIn(0f,.12f)
     val contain=art?.optString("fit")=="contain"
     val position=art?.optString("position","center").orEmpty()
+    // The art keeps the tallest height seen at this width, so the keyboard
+    // covers part of it instead of shrinking and moving it.
+    val tallest=remember{floatArrayOf(0f,0f)}
     return if(picture==null)this else drawWithContent {
+        if(tallest[0]!=size.width){tallest[0]=size.width;tallest[1]=0f}
+        tallest[1]=maxOf(tallest[1],size.height)
+        val height=tallest[1]
         drawIntoCanvas {canvas->
             val native=canvas.nativeCanvas
             val sx=size.width/picture.width
-            val sy=size.height/picture.height
+            val sy=height/picture.height
             val scale=if(contain)minOf(sx,sy)else maxOf(sx,sy)
             val paint=android.graphics.Paint().apply {alpha=(opacity*255).toInt()}
             native.saveLayer(0f,0f,size.width,size.height,paint)
             native.clipRect(0f,0f,size.width,size.height)
-            val x=size.width-picture.width*scale;val y=size.height-picture.height*scale
+            val x=size.width-picture.width*scale;val y=height-picture.height*scale
             native.translate(if(position.contains("left"))0f else if(position.contains("right"))x else x/2,if(position.contains("top"))0f else if(position.contains("bottom"))y else y/2)
             native.scale(scale,scale);native.drawPicture(picture);native.restore()
         }

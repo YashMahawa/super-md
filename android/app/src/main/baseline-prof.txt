@@ -1,0 +1,6 @@
+# Reze's own code, compiled ahead of time on install (Compose and the other
+# AndroidX libraries ship their own profiles). Without it the app runs
+# interpreted and JIT-compiles while opening and scrolling the first note,
+# which costs startup time, scroll frames and battery.
+HSPLdev/supermd/studio/**->**(**)**
+Ldev/supermd/studio/**;
