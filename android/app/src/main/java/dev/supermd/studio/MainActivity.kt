@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.*
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1862,6 +1863,39 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     if (!state.welcomed) WelcomeSetup(state, model) { model.welcomeDone(); open.launch(noteOpenMimeTypes()) }
 }
 
+/**
+ * The snippet without Markdown markers (**, __, `, leading >, #, - ), with the
+ * match range moved to follow, so results read like the note in Read.
+ */
+internal fun plainSnippet(snippet: String, start: Int, end: Int): Triple<String, Int, Int> {
+    val out = StringBuilder(snippet.length)
+    var from = -1; var to = -1
+    var i = 0
+    // Leading block markers (after an optional ellipsis).
+    val lead = Regex("^(…\\s*)?((>\\s*)+(\\[![A-Za-z]+\\][+-]?\\s*)?|#{1,6}\\s+|[-*+]\\s+(\\[[ xX]\\]\\s+)?|\\d+[.)]\\s+)").find(snippet)
+    if (lead != null) {
+        lead.groups[1]?.let { out.append(it.value) }
+        i = lead.range.last + 1
+        if (start < i) from = 0
+        if (end <= i) to = 0
+    }
+    while (i <= snippet.length) {
+        if (i == start && from < 0) from = out.length
+        if (i == end && to < 0) to = out.length
+        if (i == snippet.length) break
+        val two = if (i + 1 < snippet.length) snippet.substring(i, i + 2) else ""
+        val inside = i in start until end
+        when {
+            !inside && (two == "**" || two == "__") -> i += 2
+            !inside && snippet[i] == '`' -> i += 1
+            else -> { out.append(snippet[i]); i++ }
+        }
+    }
+    if (from < 0) from = 0
+    if (to < from) to = from
+    return Triple(out.toString(), from, to.coerceAtMost(out.length))
+}
+
 internal fun buildHighlightedSnippet(
     snippet: String,
     matchStart: Int,
@@ -1875,8 +1909,7 @@ internal fun buildHighlightedSnippet(
         append(snippet.substring(0, safeStart))
         withStyle(
             SpanStyle(
-                color = highlightColor,
-                background = highlightColor.copy(alpha = 0.18f),
+                background = Color(0xFFF6C945).copy(alpha = 0.55f),
                 fontWeight = FontWeight.SemiBold,
             ),
         ) {
@@ -1961,12 +1994,16 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp,
             modifier = Modifier
-                .widthIn(max = 680.dp)
-                .fillMaxWidth(0.95f)
-                .heightIn(max = 580.dp)
+                // Nearly full screen on a phone, above the keyboard: results get
+                // the room GTK's search pane has, instead of a small box.
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(0.96f)
+                .imePadding()
+                .fillMaxHeight(0.92f)
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
@@ -1993,33 +2030,46 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     }
                 },
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val ink = MaterialTheme.colorScheme.onSurface
+            val page = MaterialTheme.colorScheme.surface
+            // Tints made from the theme's own ink and accent, so every theme
+            // (custom ones included) gets the same quiet contrast.
+            val field = ink.copy(alpha = .07f).compositeOver(page)
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
                         Text(stringResource(R.string.search_across_notes), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         Text(
                             stringResource(if (hasFolder) R.string.search_scope_folder else R.string.search_scope_no_folder),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, stringResource(R.string.close)) }
                 }
-                OutlinedTextField(
-                    value = state.query,
-                    onValueChange = { onUpdate(it, state.caseSensitive, state.includeDiagrams) },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.search_placeholder)) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                    trailingIcon = {
-                        if (state.query.isNotEmpty()) {
-                            IconButton(onClick = { onUpdate("", state.caseSensitive, state.includeDiagrams) }) {
-                                Icon(Icons.Rounded.Close, stringResource(R.string.clear_query))
-                            }
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).background(field).padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                        if (state.query.isEmpty()) Text(stringResource(R.string.search_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = state.query,
+                            onValueChange = { onUpdate(it, state.caseSensitive, state.includeDiagrams) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                        )
+                    }
+                    if (state.query.isNotEmpty()) {
+                        IconButton(onClick = { onUpdate("", state.caseSensitive, state.includeDiagrams) }) {
+                            Icon(Icons.Rounded.Close, stringResource(R.string.clear_query), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                )
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2064,44 +2114,55 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.weight(1f, fill = false).testTag("folderSearchResults"),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         items(state.matches.size, key = { state.matches[it].key }) { index ->
                             val match = state.matches[index]
                             val isSelected = index == activeSelectedIndex
-                            val annotatedSnippet = remember(match.snippet, match.matchStart, match.matchEnd, highlightColor) {
-                                buildHighlightedSnippet(match.snippet, match.matchStart, match.matchEnd, highlightColor)
+                            // Grouped by note, as on GTK: the name heads its first match only.
+                            val firstOfFile = index == 0 || state.matches[index - 1].relative != match.relative
+                            if (firstOfFile) {
+                                val count = remember(state.matches, match.relative) { state.matches.count { it.relative == match.relative } }
+                                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = if (index == 0) 4.dp else 14.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Rounded.Description, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Text(match.relative, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    if (match.dirty) Text(stringResource(R.string.edited), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(field).padding(horizontal = 8.dp, vertical = 2.dp))
+                                }
                             }
+                            val annotatedSnippet = remember(match.snippet, match.matchStart, match.matchEnd, highlightColor) {
+                                val (text, from, to) = plainSnippet(match.snippet, match.matchStart, match.matchEnd)
+                                buildHighlightedSnippet(text, from, to, highlightColor)
+                            }
+                            val lastOfFile = index == state.matches.lastIndex || state.matches[index + 1].relative != match.relative
+                            val outer = 18.dp; val inner = 4.dp
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(if (firstOfFile) outer else inner, if (firstOfFile) outer else inner, if (lastOfFile) outer else inner, if (lastOfFile) outer else inner),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = .16f).compositeOver(page) else field,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("folderSearchMatch:$index")
                                     .semantics { selected = isSelected }
                                     .clickable { onSelect(match) },
                             ) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(match.relative, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                        if (match.dirty) {
-                                            Text(stringResource(R.string.edited), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                        }
-                                        Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                                            val lineDescription = stringResource(R.string.line_number_description, match.line)
-                                            Text(
-                                                stringResource(R.string.line_number, match.line),
-                                                modifier = Modifier.semantics { contentDescription = lineDescription }.padding(horizontal = 8.dp, vertical = 2.dp),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            )
-                                        }
-                                    }
+                                // Line number beside the snippet, so each hit is one compact row.
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val lineDescription = stringResource(R.string.line_number_description, match.line)
+                                    Text(
+                                        "${match.line}",
+                                        modifier = Modifier.widthIn(min = 28.dp).semantics { contentDescription = lineDescription }.padding(top = 2.dp),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                    )
                                     Text(
                                         text = annotatedSnippet,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        maxLines = 2,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
