@@ -16,6 +16,8 @@ thread_local! {
 const FADE: f32 = 28.0;
 /// Room under an overflowing block for its scroll indicator.
 const ROOM: i32 = 9;
+/// The ‹ › buttons' size.
+const ARROW: i32 = 28;
 /// The indicator's thickness.
 const BAR: f32 = 3.0;
 /// How long the indicator stays after the last hover, focus or scroll.
@@ -39,6 +41,8 @@ mod imp {
         pub(super) poked: Cell<Option<Instant>>,
         pub(super) held: Cell<bool>,
         pub(super) tick: RefCell<Option<gtk::TickCallbackId>>,
+        /// ‹ and › at the edges that have more, to step sideways by click.
+        pub(super) arrows: RefCell<Option<(gtk::Button, gtk::Button)>>,
     }
 
     #[glib::object_subclass]
@@ -79,6 +83,26 @@ mod imp {
             if let Some(child) = self.obj().first_child() {
                 let room = if self.overflowing.get() { super::ROOM } else { 0 };
                 child.allocate(width, (height - room).max(0), -1, None);
+            }
+            if let (Some((back, forward)), Some(adjustment)) = (self.arrows.borrow().as_ref(), self.adjustment.borrow().as_ref()) {
+                let (value, page, upper) = (adjustment.value(), adjustment.page_size(), adjustment.upper());
+                let overflowing = self.overflowing.get() && page > 0.0;
+                let size = super::ARROW;
+                let y = ((height - if overflowing { super::ROOM } else { 0 } - size) / 2).max(0);
+                for (button, more, x) in [
+                    (back, value > 0.5, value as i32 + 2),
+                    (forward, value < upper - page - 0.5, (value + page) as i32 - size - 2),
+                ] {
+                    let show = overflowing && more;
+                    if button.is_visible() != show {
+                        button.set_visible(show);
+                    }
+                    if show {
+                        button.measure(gtk::Orientation::Horizontal, -1);
+                        let at = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
+                        button.allocate(size, size, -1, Some(at));
+                    }
+                }
             }
         }
 
@@ -127,6 +151,13 @@ mod imp {
                 snapshot.push_rounded_clip(&bar);
                 snapshot.append_color(&gtk::gdk::RGBA::new(color.red(), color.green(), color.blue(), 0.6 * shown), bar.bounds());
                 snapshot.pop();
+            }
+            if let Some((back, forward)) = self.arrows.borrow().as_ref() {
+                for button in [back, forward] {
+                    if button.is_visible() {
+                        fade.snapshot_child(button, snapshot);
+                    }
+                }
             }
         }
     }
@@ -222,6 +253,8 @@ pub(super) fn make(scroller: &gtk::ScrolledWindow) {
         let weak = fade.downgrade();
         adjustment.connect_value_changed(move |_| {
             if let Some(fade) = weak.upgrade() {
+                // The arrows stay at the visible edges.
+                fade.queue_allocate();
                 fade.queue_draw();
                 fade.poke(None);
             }
@@ -232,6 +265,27 @@ pub(super) fn make(scroller: &gtk::ScrolledWindow) {
                 fade.adjustment_changed();
             }
         });
+        // ‹ › step the block sideways (in Read the page passes clicks on:
+        // `step_cards::open_click` finds any anchored button).
+        let arrow = |label: &str, tip: &str, direction: f64| {
+            let button = gtk::Button::with_label(label);
+            button.add_css_class("wide-arrow");
+            button.set_focus_on_click(false);
+            button.set_can_focus(false);
+            button.set_visible(false);
+            crate::glass::tip(&button, tip);
+            button.update_property(&[gtk::accessible::Property::Label(tip)]);
+            let adjustment = adjustment.clone();
+            button.connect_clicked(move |_| {
+                let step = (adjustment.page_size() * 0.8).max(40.0) * direction;
+                adjustment.set_value((adjustment.value() + step).clamp(0.0, adjustment.upper() - adjustment.page_size()));
+            });
+            button.set_parent(&fade);
+            button
+        };
+        let back = arrow("‹", crate::i18n::tr("Scroll left"), -1.0);
+        let forward = arrow("›", crate::i18n::tr("Scroll right"), 1.0);
+        fade.imp().arrows.replace(Some((back, forward)));
         fade.imp().adjustment.replace(Some(adjustment));
         scroller.set_child(Some(&fade));
         // The block's own indicator replaces GTK's scrollbar.

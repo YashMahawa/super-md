@@ -1396,6 +1396,8 @@ popover scrolledwindow > scrollbar:hover slider { background-color: alpha(@smd_a
    which honours reduced motion). */
 .wide-block undershoot, .wide-block overshoot { background: none; box-shadow: none; }
 .wide-block:focus-visible { outline: 2px solid alpha(@smd_accent, .7); outline-offset: 2px; }
+.wide-block button.wide-arrow { min-width: 28px; min-height: 28px; padding: 0; border-radius: 999px; background: alpha(mix(@smd_surface_high, @smd_text, .06), .92); color: @smd_accent; font-size: 20px; font-weight: 700; line-height: 1; box-shadow: 0 1px 3px alpha(black, .18); }
+.wide-block button.wide-arrow:hover { background: mix(@smd_surface_high, @smd_accent, .18); }
 .code-scroll-text, .code-scroll-text text { background: transparent; color: @smd_text; }
 .wide-block > scrollbar.horizontal, .wide-block > scrollbar.horizontal > range > trough { background: none; border: none; box-shadow: none; }
 .wide-block > scrollbar.horizontal slider { min-height: 3px; min-width: 24px; margin: 3px 2px 2px; border: none; border-radius: 3px; background-color: alpha(@smd_accent, .5); }

@@ -483,6 +483,8 @@
  "Run this Python cell locally": "この Python セルをローカルで実行",
  "Save a copy…": "コピーを保存…",
  "Saved": "保存しました",
+ "Scroll left": "左へスクロール",
+ "Scroll right": "右へスクロール",
  "SVG diagram": "SVG 図",
  "Save": "保存",
  "Save as": "名前を付けて保存",
