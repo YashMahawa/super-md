@@ -286,6 +286,14 @@ impl Look {
         let mut downloader = gdk::TextureDownloader::new(&texture);
         downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
         let (bytes, stride) = downloader.download_bytes();
+        // Auto recolours diagrams only: photos and screenshots keep their
+        // own colours (SVGs are drawings, so they always adapt).
+        if self.mode == MediaMode::Auto
+            && !self.vector
+            && !diagram_like(&bytes, texture.width() as usize, texture.height() as usize, stride)
+        {
+            return texture;
+        }
         let mut data = bytes.to_vec();
         let lum = |pixel: &[u8]| {
             (u32::from(pixel[0]) * 54 + u32::from(pixel[1]) * 183 + u32::from(pixel[2]) * 19) / 256
@@ -371,6 +379,69 @@ impl Look {
         )
         .upcast()
     }
+}
+
+/// Whether RGBA pixels read as a diagram: mostly flat paper (light, dark or
+/// transparent), a handful of colours, and almost no grey haze at thumbnail
+/// size, where a screenshot's small text and a photo's detail turn grey.
+fn diagram_like(data: &[u8], width: usize, height: usize, stride: usize) -> bool {
+    if width == 0 || height == 0 || data.len() < (height - 1) * stride + width * 4 {
+        return false;
+    }
+    let lum = |p: &[u8]| (u32::from(p[0]) * 54 + u32::from(p[1]) * 183 + u32::from(p[2]) * 19) / 256;
+    let spread = |p: &[u8]| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap();
+    // Paper and colours from a sparse grid.
+    let (mut samples, mut light, mut dark, mut opaque) = (0_usize, 0_usize, 0_usize, 0_usize);
+    let mut bins = vec![0_u32; 4096];
+    for y in (0..height).step_by((height / 120).max(1)) {
+        for x in (0..width).step_by((width / 120).max(1)) {
+            let p = &data[y * stride + x * 4..][..4];
+            samples += 1;
+            if p[3] < 128 {
+                light += 1;
+                dark += 1;
+                continue;
+            }
+            opaque += 1;
+            if spread(p) <= 24 {
+                let tone = lum(p);
+                light += usize::from(tone >= 225);
+                dark += usize::from(tone < 40);
+            }
+            bins[usize::from(p[0] >> 4) << 8 | usize::from(p[1] >> 4) << 4 | usize::from(p[2] >> 4)] += 1;
+        }
+    }
+    if (light.max(dark) as f64) < 0.6 * samples as f64 {
+        return false;
+    }
+    bins.sort_unstable_by(|a, b| b.cmp(a));
+    if f64::from(bins[..8].iter().sum::<u32>()) < 0.85 * opaque as f64 {
+        return false;
+    }
+    // Box-filter to 160 columns over the paper and measure the grey.
+    let columns = width.min(160);
+    let rows = (height * columns / width).max(1);
+    let backdrop = if light >= dark { 255 } else { 0 };
+    let mut cells = vec![[0_u32; 4]; columns * rows];
+    for y in 0..height {
+        let row = y * rows / height * columns;
+        for x in 0..width {
+            let p = &data[y * stride + x * 4..][..4];
+            let cell = &mut cells[row + x * columns / width];
+            let alpha = u32::from(p[3]);
+            for channel in 0..3 {
+                cell[channel] += (u32::from(p[channel]) * alpha + backdrop * (255 - alpha)) / 255;
+            }
+            cell[3] += 1;
+        }
+    }
+    let grey = cells
+        .iter()
+        .filter(|cell| cell[3] > 0)
+        .map(|cell| [0, 1, 2, 3].map(|i| (cell[i] / cell[3].max(1)).min(255) as u8))
+        .filter(|p| (60..=215).contains(&lum(p)) && spread(p) <= 30)
+        .count();
+    (grey as f64) < 0.066 * (columns * rows) as f64
 }
 
 /// A video's thumbnail from the disk cache (`~/.cache/super-md/youtube`),
@@ -468,4 +539,36 @@ pub(super) fn read_image(path: &Path) -> Option<Vec<u8>> {
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() <= MAX_IMAGE).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::diagram_like;
+
+    fn picture(width: usize, height: usize, paint: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
+        let paint = &paint;
+        (0..height).flat_map(|y| (0..width).flat_map(move |x| paint(x, y))).collect()
+    }
+
+    #[test]
+    fn auto_recolours_drawings_but_not_photos_or_text_screenshots() {
+        // A chart: white paper, a dark axis and one coloured curve.
+        let chart = picture(400, 300, |x, y| match () {
+            _ if x == 40 || y == 260 => [20, 20, 20, 255],
+            _ if (y as f64 - 150.0 - 80.0 * (x as f64 / 40.0).sin()).abs() < 2.0 => [200, 40, 40, 255],
+            _ => [255, 255, 255, 255],
+        });
+        assert!(diagram_like(&chart, 400, 300, 1600));
+        // Lines on a transparent sheet.
+        let sheet = picture(200, 200, |x, _| if x % 50 < 3 { [0, 0, 0, 255] } else { [0, 0, 0, 0] });
+        assert!(diagram_like(&sheet, 200, 200, 800));
+        // A photo: smooth colour everywhere.
+        let photo = picture(300, 200, |x, y| [(x % 256) as u8, (y % 256) as u8, ((x + y) / 3 % 256) as u8, 255]);
+        assert!(!diagram_like(&photo, 300, 200, 1200));
+        // A page of small text on white: grey haze when shrunk.
+        let page = picture(1200, 800, |x, y| {
+            if y % 14 < 9 && x % 7 < 3 && (x / 40 + y / 14) % 5 != 0 { [30, 30, 30, 255] } else { [255, 255, 255, 255] }
+        });
+        assert!(!diagram_like(&page, 1200, 800, 4800));
+    }
 }
