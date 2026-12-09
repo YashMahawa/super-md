@@ -956,6 +956,7 @@ impl Projection {
             })
             .collect();
         let version = self.palette_version.get();
+        let font_scale = self.size.get() / crate::fonts::DEFAULT_SIZE;
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let output = gio::spawn_blocking(move || {
@@ -986,6 +987,13 @@ impl Projection {
                             if let Some(tree) = media.source.vector_tree(media.look) {
                                 // Vector diagrams: fit the box, drawn as GSK paths.
                                 let size = tree.size();
+                                // As in Read: a small diagram never grows past its
+                                // text scale, so its labels don't dwarf the note's.
+                                let mut cap = (f64::from(size.width()) * 1.25 * font_scale).max(100.0);
+                                if size.width() < size.height() {
+                                    cap = cap.min(f64::from(size.width()).max(100.0));
+                                }
+                                let width = if element.display() { width.min(cap) } else { width };
                                 let fit = (width / f64::from(size.width())).min(height / f64::from(size.height()));
                                 let logical = (f64::from(size.width()) * fit, f64::from(size.height()) * fit);
                                 return Some((LiveRender::Vector(tree, logical), media));
