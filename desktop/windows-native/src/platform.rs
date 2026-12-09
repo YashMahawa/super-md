@@ -3638,6 +3638,18 @@ impl Drop for Window {
     }
 }
 
+/// Reze's folder in Local AppData. Super MD (Reze's former name) used
+/// "Super MD Native"; on the first start it is renamed, so settings, tabs
+/// and recent notes carry over.
+fn data_folder(base: &std::path::Path) -> PathBuf {
+    let folder = base.join("Reze");
+    let old = base.join("Super MD Native");
+    if !folder.exists() && old.is_dir() && std::fs::rename(&old, &folder).is_err() {
+        return old;
+    }
+    folder
+}
+
 pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -3645,7 +3657,7 @@ pub fn run() {
     let _ole = (unsafe { OleInitialize(null()) } >= 0).then(|| OleApartment);
     let session_path = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
-        .map(|path| path.join("Super MD Native").join("session.json"));
+        .map(|path| data_folder(&path).join("session.json"));
     let session = Session::read(session_path.as_deref());
     let sidebar_open = session.workspace.is_some();
     let restored = if session.preferences.restore_tabs {
