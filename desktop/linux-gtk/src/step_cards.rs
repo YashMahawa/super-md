@@ -204,11 +204,11 @@ pub(super) fn open_click(view: &gtk::TextView, x: f64, y: f64) -> bool {
 }
 
 /// The innermost sensitive button in `widget` under `point` (in `view`'s
-/// coordinates), outside any nested text view.
+/// coordinates), including those in a card nested in a card.
 fn button_at(widget: &gtk::Widget, view: &gtk::TextView, point: &gtk::graphene::Point) -> Option<gtk::Button> {
     let mut child = widget.first_child();
     while let Some(current) = child {
-        if current.is_drawable() && !current.is::<gtk::TextView>() && current.compute_bounds(view).is_some_and(|bounds| bounds.contains_point(point)) {
+        if current.is_drawable() && current.compute_bounds(view).is_some_and(|bounds| bounds.contains_point(point)) {
             if let Some(found) = button_at(&current, view, point) {
                 return Some(found);
             }
