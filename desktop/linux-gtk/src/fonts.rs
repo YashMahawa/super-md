@@ -190,8 +190,9 @@ pub(super) fn screen_base(display: &gtk::gdk::Display) -> f64 {
     let shown = gtk::Window::list_toplevels()
         .into_iter()
         .filter_map(|window| window.downcast::<gtk::Window>().ok())
-        .filter(|window| window.is_active() || window.is_visible())
-        .find_map(|window| window.surface().and_then(|surface| display.monitor_at_surface(&surface)));
+        .filter(|window| window.is_visible())
+        .max_by_key(|window| window.is_active())
+        .and_then(|window| window.surface().and_then(|surface| display.monitor_at_surface(&surface)));
     let height = shown
         .or_else(|| monitors.item(0).and_downcast::<gtk::gdk::Monitor>())
         .map_or(900, |monitor| monitor.geometry().height());
@@ -313,7 +314,7 @@ impl ReadingFont {
     }
 
     /// Recompute the pixel size for the screen as it is now.
-    fn rebase(&self, display: &gtk::gdk::Display) {
+    pub(super) fn rebase(&self, display: &gtk::gdk::Display) {
         let size = {
             let font = self.current.borrow();
             screen_base(display) * font.percent / 100.0

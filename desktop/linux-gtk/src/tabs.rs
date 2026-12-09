@@ -271,6 +271,23 @@ impl Window {
     }
 
     fn install(window: gtk::ApplicationWindow) -> Rc<Self> {
+        // Moved to another monitor (or made active there): the reading
+        // text follows that screen's size (`fonts::screen_base`).
+        window.connect_realize(|window| {
+            if let Some(surface) = window.surface() {
+                let rebase = |surface: &gdk::Surface| {
+                    if let Some(fonts) = crate::fonts::ReadingFont::get() {
+                        fonts.rebase(&surface.display());
+                    }
+                };
+                surface.connect_enter_monitor(move |surface, _| rebase(surface));
+            }
+        });
+        window.connect_is_active_notify(|window| {
+            if let (true, Some(fonts)) = (window.is_active(), crate::fonts::ReadingFont::get()) {
+                fonts.rebase(&WidgetExt::display(window));
+            }
+        });
         let root = gtk::Overlay::new();
         let headers = gtk::Stack::new();
         headers.set_hhomogeneous(false);
