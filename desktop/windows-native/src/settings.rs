@@ -90,12 +90,16 @@ const METRICS: [&str; 3] = ["Text size (%)", "Reading width (%)", "Vertical spac
 const LOOKS: [&str; 5] = ["Original", "Invert in dark themes", "Auto adapt to theme", "Theme monochrome", "Separate from theme"];
 const LOOK_TITLES: [&str; 2] = ["Images", "Diagrams"];
 const LOOK: i32 = READING + 3;
-const SWITCHES: [&str; 5] = [
+const SWITCHES: [&str; 9] = [
     "Restore previous tabs",
     "Auto-pair brackets and quotes",
     "YouTube links as cards",
     "Follow the source caret in Split",
     "Break wide equations onto lines",
+    "Autosave existing notes",
+    "LaTeX autofix on paste",
+    "Spell check",
+    "Typewriter scrolling",
 ];
 const SHORTCUTS: [(&str, &str); 8] = [
     ("Open note", "Ctrl+O"),
@@ -426,6 +430,10 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.youtube_cards = checked(WRITING + 2);
     values.preferences.split_sync = checked(WRITING + 3);
     values.preferences.break_equations = checked(WRITING + 4);
+    values.preferences.autosave = checked(WRITING + 5);
+    values.preferences.latex_autofix = checked(WRITING + 6);
+    values.preferences.spell_check = checked(WRITING + 7);
+    values.preferences.typewriter = checked(WRITING + 8);
     let choice = |id| SendMessageW(GetDlgItem(hwnd, id), CB_GETCURSEL, 0, 0).clamp(0, LOOKS.len() as isize - 1) as u8;
     values.preferences.image_appearance = choice(LOOK);
     values.preferences.svg_appearance = choice(LOOK + 1);
@@ -523,6 +531,10 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
             prefs.youtube_cards,
             prefs.split_sync,
             prefs.break_equations,
+            prefs.autosave,
+            prefs.latex_autofix,
+            prefs.spell_check,
+            prefs.typewriter,
         ])
         .enumerate()
     {

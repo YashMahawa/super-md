@@ -574,6 +574,7 @@ impl Window {
         }
         self.source.set(source);
         SendMessageW(source, WM_SETFONT, self.font.get() as usize, 1);
+        apply_spell_check(source, self.session.borrow().preferences.spell_check);
         SetWindowSubclass(
             self.source.get(),
             Some(edit_proc),
@@ -1265,6 +1266,7 @@ impl Window {
             );
             crate::media::IMAGE_MODE.store(appearance.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::media::SVG_MODE.store(appearance.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
+            apply_spell_check(self.source.get(), appearance.preferences.spell_check);
             crate::formulas::WRAP_POINTS.store(0, std::sync::atomic::Ordering::Relaxed);
             read_surface::reading(
                 self.reader.get(),
@@ -2564,6 +2566,13 @@ impl Window {
                     .flatten()
                     .map(|html| editing::html_to_markdown(&html))
                     .filter(|text| !text.is_empty())
+            })
+            .map(|text| {
+                if self.session.borrow().preferences.latex_autofix && !editing::in_code(&before) {
+                    smd_document::repair::repair_pasted(&text, &before)
+                } else {
+                    text
+                }
             })
             .or(plain);
         if let Some(replacement) = replacement {
@@ -4135,6 +4144,43 @@ unsafe extern "system" fn zoom_proc(
 }
 
 const BAR_TIMER: usize = 0x5BA2;
+const AUTOSAVE_TIMER: usize = 0x5BA3;
+const EM_LINEFROMCHAR: u32 = 0x00C9;
+
+/// Rich Edit's own spell checking (Windows 8 and later), as GTK's switch.
+unsafe fn apply_spell_check(source: HWND, on: bool) {
+    const EM_SETLANGOPTIONS: u32 = WM_USER + 120;
+    const EM_GETLANGOPTIONS: u32 = WM_USER + 121;
+    const EM_SETEDITSTYLE: u32 = WM_USER + 204;
+    const IMF_SPELLCHECKING: isize = 0x0800;
+    const SES_USECTF: usize = 0x0001_0000;
+    if source.is_null() {
+        return;
+    }
+    if on {
+        SendMessageW(source, EM_SETEDITSTYLE, SES_USECTF, SES_USECTF as isize);
+    }
+    let options = SendMessageW(source, EM_GETLANGOPTIONS, 0, 0);
+    let options = if on { options | IMF_SPELLCHECKING } else { options & !IMF_SPELLCHECKING };
+    SendMessageW(source, EM_SETLANGOPTIONS, 0, options);
+}
+
+/// Typewriter scrolling: keep the caret's line in the middle of the view.
+unsafe fn typewriter(hwnd: HWND) {
+    let Some((.., first, _, _)) = editor_bar(hwnd) else {
+        return;
+    };
+    let caret = SendMessageW(hwnd, EM_LINEFROMCHAR, usize::MAX, 0);
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    let mut bottom = POINTL { x: 4, y: client.bottom - 1 };
+    let at = SendMessageW(hwnd, EM_CHARFROMPOS, 0, &mut bottom as *mut POINTL as isize);
+    let visible = (SendMessageW(hwnd, EM_EXLINEFROMCHAR, 0, at) - first + 1).max(1);
+    let target = (caret - visible / 2).max(0);
+    if target != first {
+        SendMessageW(hwnd, EM_LINESCROLL, 0, target - first);
+    }
+}
 const EM_GETLINECOUNT: u32 = 0x00BA;
 const EM_EXSETSEL_BAR: u32 = WM_USER + 55;
 const EM_SETSCROLLPOS_BAR: u32 = WM_USER + 222;
@@ -4287,6 +4333,9 @@ unsafe fn editor_bar_after(window: &Window, hwnd: HWND, msg: u32) {
     if msg == WM_PAINT {
         paint_editor_bar(window, hwnd);
         return;
+    }
+    if matches!(msg, WM_KEYDOWN | WM_CHAR) && window.session.borrow().preferences.typewriter {
+        typewriter(hwnd);
     }
     if !matches!(
         msg,
@@ -4761,6 +4810,11 @@ unsafe extern "system" fn window_proc(
                     window.document.borrow_mut().dirty = true;
                     window.refresh_tabs(hwnd);
                 }
+                if window.session.borrow().preferences.autosave
+                    && window.document.borrow().file.is_some()
+                {
+                    SetTimer(hwnd, AUTOSAVE_TIMER, 1500, None);
+                }
                 if window.mode.get() == Mode::Split {
                     KillTimer(hwnd, 1);
                     SetTimer(hwnd, 1, 140, None);
@@ -4772,6 +4826,16 @@ unsafe extern "system" fn window_proc(
             }
             _ => {}
         },
+        WM_TIMER if wparam == AUTOSAVE_TIMER => {
+            KillTimer(hwnd, AUTOSAVE_TIMER);
+            let ready = {
+                let doc = window.document.borrow();
+                doc.dirty && doc.file.is_some()
+            };
+            if ready && window.session.borrow().preferences.autosave {
+                window.save(hwnd, false);
+            }
+        }
         WM_TIMER if wparam == LIVE_SCROLL_TIMER => {
             KillTimer(hwnd, LIVE_SCROLL_TIMER);
             if !window.live_needs_parse.get() {

@@ -99,6 +99,20 @@ pub struct Preferences {
     pub image_appearance: u8,
     #[serde(default = "auto_look")]
     pub svg_appearance: u8,
+    /// GTK's Writing settings: autosave existing notes, LaTeX autofix on
+    /// paste and spell check default on; typewriter scrolling off.
+    #[serde(default = "on")]
+    pub autosave: bool,
+    #[serde(default = "on")]
+    pub latex_autofix: bool,
+    #[serde(default = "on")]
+    pub spell_check: bool,
+    #[serde(default)]
+    pub typewriter: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 fn auto_look() -> u8 {
@@ -116,6 +130,10 @@ impl Default for Preferences {
             break_equations: false,
             image_appearance: crate::media::AUTO,
             svg_appearance: crate::media::AUTO,
+            autosave: true,
+            latex_autofix: true,
+            spell_check: true,
+            typewriter: false,
         }
     }
 }
