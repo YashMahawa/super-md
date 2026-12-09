@@ -91,7 +91,7 @@ const LOOKS: [&str; 5] = ["Original", "Invert in dark themes", "Auto adapt to th
 const LOOK_TITLES: [&str; 2] = ["Images", "Diagrams"];
 const LOOK: i32 = READING + 3;
 const TOUCHPAD: i32 = READING + 5;
-const SWITCHES: [&str; 10] = [
+const SWITCHES: [&str; 11] = [
     "Restore previous tabs",
     "Auto-pair brackets and quotes",
     "YouTube links as cards",
@@ -102,6 +102,7 @@ const SWITCHES: [&str; 10] = [
     "Spell check",
     "Typewriter scrolling",
     "Continue from the last reading position",
+    "Grammar check (repeated words, a/an)",
 ];
 const SHORTCUTS: [(&str, &str); 8] = [
     ("Open note", "Ctrl+O"),
@@ -328,7 +329,7 @@ unsafe fn position(hwnd: HWND) {
     }
     layout.place(TOUCHPAD, start + 240, 80 + 58 * 5, 110, 38);
     for i in 0..SWITCHES.len() as i32 {
-        layout.place(WRITING + i, start, 76 + i * 49, available, 40);
+        layout.place(WRITING + i, start, 76 + i * 44, available, 38);
     }
     layout.place(MOTION, start, 76, available, 40);
     layout.place(MOTION + 1, start, 125, available, 40);
@@ -439,6 +440,7 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.spell_check = checked(WRITING + 7);
     values.preferences.typewriter = checked(WRITING + 8);
     values.preferences.restore_positions = checked(WRITING + 9);
+    values.preferences.grammar_check = checked(WRITING + 10);
     let choice = |id| SendMessageW(GetDlgItem(hwnd, id), CB_GETCURSEL, 0, 0).clamp(0, LOOKS.len() as isize - 1) as u8;
     values.preferences.image_appearance = choice(LOOK);
     values.preferences.touchpad_speed = text(TOUCHPAD)
@@ -549,6 +551,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
             prefs.spell_check,
             prefs.typewriter,
             prefs.restore_positions,
+            prefs.grammar_check,
         ])
         .enumerate()
     {

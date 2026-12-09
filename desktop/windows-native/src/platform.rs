@@ -533,6 +533,7 @@ impl Window {
             crate::media::IMAGE_MODE.store(session.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::media::SVG_MODE.store(session.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::chrome::STRONG_FOCUS.store(session.preferences.strong_focus, std::sync::atomic::Ordering::Relaxed);
+            crate::live::GRAMMAR.store(session.preferences.grammar_check, std::sync::atomic::Ordering::Relaxed);
             read_surface::TOUCHPAD_SPEED.store(session.preferences.touchpad_speed, std::sync::atomic::Ordering::Relaxed);
             read_surface::reading(reader, session.reading, session.preferences.reduce_motion);
         }
@@ -1269,6 +1270,7 @@ impl Window {
             crate::media::IMAGE_MODE.store(appearance.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::media::SVG_MODE.store(appearance.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::chrome::STRONG_FOCUS.store(appearance.preferences.strong_focus, std::sync::atomic::Ordering::Relaxed);
+            crate::live::GRAMMAR.store(appearance.preferences.grammar_check, std::sync::atomic::Ordering::Relaxed);
             read_surface::TOUCHPAD_SPEED.store(appearance.preferences.touchpad_speed, std::sync::atomic::Ordering::Relaxed);
             apply_spell_check(self.source.get(), appearance.preferences.spell_check);
             crate::formulas::WRAP_POINTS.store(0, std::sync::atomic::Ordering::Relaxed);
