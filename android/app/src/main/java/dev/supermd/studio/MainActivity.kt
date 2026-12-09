@@ -2243,9 +2243,9 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { onMenuExpandedChange(false) }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.command_palette)) },
                         onClick = { onMenuExpandedChange(false); onCommandPalette() },
-                        leadingIcon = { Icon(painterResource(R.drawable.symbol_search), null) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.reopen_closed_tab)) }, enabled = canReopenClosedTab, onClick = { onMenuExpandedChange(false); onReopenClosedTab() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_undo), null) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.save_as)) }, enabled = !busy, onClick = { onMenuExpandedChange(false); onSaveAs() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_save), null) })
+                        leadingIcon = { Icon(painterResource(R.drawable.symbol_command), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.reopen_closed_tab)) }, enabled = canReopenClosedTab, onClick = { onMenuExpandedChange(false); onReopenClosedTab() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_tab_recent), null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.save_as)) }, enabled = !busy, onClick = { onMenuExpandedChange(false); onSaveAs() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_save_as), null) })
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text(stringResource(R.string.new_window)) }, onClick = { onMenuExpandedChange(false); onNewWindow() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_open_window), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.share_note)) }, enabled = exportReady && !busy, onClick = { onMenuExpandedChange(false); onShare() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_share), null) })
@@ -2254,7 +2254,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                         DropdownMenuItem(text = { Text(stringResource(R.string.fix_latex)) }, onClick = { onMenuExpandedChange(false); onFixLatex() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_bug), null) })
                     }
                     DropdownMenuItem(text = { Text(stringResource(R.string.note_statistics)) }, enabled = readerReady,
-                        onClick = { onMenuExpandedChange(false); onNoteStatistics() })
+                        onClick = { onMenuExpandedChange(false); onNoteStatistics() },
+                        leadingIcon = { Icon(painterResource(R.drawable.symbol_text_snippet), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.rename_note)) }, onClick = { onMenuExpandedChange(false); onRename() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_rename), null) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.settings)) }, onClick = { onMenuExpandedChange(false); onSettings() }, leadingIcon = { Icon(painterResource(R.drawable.symbol_settings), null) })
                 }

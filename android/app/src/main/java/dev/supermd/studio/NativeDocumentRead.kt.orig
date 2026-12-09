@@ -1,0 +1,919 @@
+package dev.supermd.studio
+
+import dev.agichaos.reze.R
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Summarize
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.LocalTextStyle
+import kotlin.math.roundToInt
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.Normalizer
+import java.util.Locale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextDirection
+
+internal data class NativeReadRun(val text: String, val kind: String, val marks: Int, val target: String?, val link: String? = null)
+internal data class NativeReadBlock(
+    val kind: String,
+    val level: Int,
+    val quoteDepth: Int,
+    val listDepth: Int,
+    val runs: List<NativeReadRun>,
+    val language: String = "",
+    val callout: String? = null,
+    val tableHeader: Boolean = false,
+    /** Where the block starts in the note (UTF-16), or -1. */
+    val source: Int = -1,
+) {
+    val plainText get() = runs.joinToString(separator = "") { it.text }
+}
+
+internal fun decodeNativeDocument(payload: String): List<NativeReadBlock> {
+    val blocks = JSONArray(payload)
+    return List(blocks.length()) { index ->
+        val block = blocks.getJSONObject(index)
+        val runs = block.getJSONArray("runs")
+        NativeReadBlock(block.getString("kind"), block.getInt("level"), block.getInt("quoteDepth"), block.getInt("listDepth"),
+            List(runs.length()) { runIndex ->
+                val run = runs.getJSONObject(runIndex)
+                NativeReadRun(run.getString("text"), run.getString("kind"), run.getInt("marks"), run.optString("target").ifEmpty { null }, run.optString("link").ifEmpty { null })
+            },
+            block.optString("language"), block.optString("callout").takeIf { block.has("callout") && !block.isNull("callout") },
+            block.optBoolean("tableHeader"), block.optInt("source", -1))
+    }
+}
+
+/** What one list row shows: a block, a whole table, or a quote/callout box. */
+internal sealed interface ReadItem {
+    data class Single(val block: NativeReadBlock) : ReadItem
+    data class Table(val rows: List<NativeReadBlock>) : ReadItem
+    data class Quote(val blocks: List<NativeReadBlock>, val callout: String?) : ReadItem
+}
+
+/** Groups table rows and quoted blocks so each draws as one box. */
+internal fun readItems(blocks: List<NativeReadBlock>): List<ReadItem> {
+    val items = ArrayList<ReadItem>()
+    var index = 0
+    while (index < blocks.size) {
+        val block = blocks[index]
+        var end = index + 1
+        items += when {
+            block.kind == "tableRow" -> {
+                while (end < blocks.size && blocks[end].kind == "tableRow") end++
+                ReadItem.Table(blocks.subList(index, end))
+            }
+            block.quoteDepth > 0 -> {
+                while (end < blocks.size && blocks[end].quoteDepth > 0) end++
+                ReadItem.Quote(blocks.subList(index, end), block.callout)
+            }
+            else -> ReadItem.Single(block)
+        }
+        index = end
+    }
+    return items
+}
+
+/** A table row's cells: GFM cells are separated by tabs in text runs. */
+internal fun tableCells(row: NativeReadBlock): List<List<NativeReadRun>> {
+    val cells = mutableListOf(mutableListOf<NativeReadRun>())
+    row.runs.forEach { run ->
+        if (run.kind != "text" || '\t' !in run.text) { cells.last() += run; return@forEach }
+        run.text.split('\t').forEachIndexed { part, text ->
+            if (part > 0) cells += mutableListOf<NativeReadRun>()
+            if (text.isNotEmpty()) cells.last() += run.copy(text = text)
+        }
+    }
+    return cells
+}
+
+private val headingPunctuation = Regex("""[^\p{L}\p{N}_\s-]""")
+private val headingSpacing = Regex("""\s+""")
+private val headingScale = floatArrayOf(2f, 1.5f, 1.17f, 1f, 0.83f, 0.67f)
+
+private fun nativeHeadingSlug(title: String): String =
+    Normalizer.normalize(title, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+        .replace(headingPunctuation, "").trim().replace(headingSpacing, "-")
+
+internal fun canOpenNativeAndroidRead(note: Note): Boolean = note.id.isNotEmpty() && note.content.length <= 4_000_000
+
+/** Reading settings and services every block needs. */
+internal data class ReadContext(
+    val size: Float,
+    val lineHeight: Float,
+    val dark: Boolean,
+    val ink: Color,
+    val accent: Color,
+    val openLink: (String) -> Unit,
+    val openAsset: (String) -> ReaderAssetSource?,
+    val runPython: (suspend (String) -> JSONObject)?,
+    val openViewer: ((ViewerRequest) -> Unit)? = null,
+    val peekLink: ((String) -> Unit)? = null,
+    val presentSteps: ((StepPresentation) -> Unit)? = null,
+    val motion: Boolean = true,
+)
+
+@Composable
+internal fun NativeDocumentRead(
+    note: Note,
+    chromeHeight: Dp,
+    size: Float,
+    lineHeight: Float,
+    query: String,
+    searchRequest: Int,
+    searchDirection: Int,
+    jump: Int?,
+    anchor: String?,
+    onJumped: () -> Unit,
+    onOutline: (JSONArray) -> Unit,
+    onLink: (String) -> Unit,
+    dark: Boolean = false,
+    openAsset: (String) -> ReaderAssetSource? = { null },
+    runPython: (suspend (String) -> JSONObject)? = null,
+    span: FloatArray? = null,
+    openViewer: ((ViewerRequest) -> Unit)? = null,
+    peekLink: ((String) -> Unit)? = null,
+    presentSteps: ((StepPresentation) -> Unit)? = null,
+    motion: Boolean = true,
+    initialReadingOffset: Int = 0,
+    linkedReadingOffset: Int? = null,
+    onReadingOffsetChanged: (Int) -> Unit = {},
+) {
+    val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
+        value = withContext(Dispatchers.Default) {
+            try {
+                Result.success(readItems(decodeNativeDocument(NativeRender.document(note.content))))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Result.failure(error)
+            } catch (error: LinkageError) {
+                Result.failure(error)
+            }
+        }
+    }
+    val items = result?.getOrNull()
+    if (items == null) {
+        Box(Modifier.fillMaxSize().padding(top = chromeHeight), contentAlignment = Alignment.Center) {
+            if (result != null) Text(stringResource(R.string.reader_failed))
+        }
+        return
+    }
+    val initialIndex = remember(note.id, items) {
+        itemIndexForOffset(items, initialReadingOffset)
+    }
+    val properties = remember(note.content) { noteProperties(note.content) }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val trackReadingOffset by rememberUpdatedState(onReadingOffsetChanged)
+    var linkedIndex by remember(list) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(linkedReadingOffset, items) {
+        val offset = linkedReadingOffset ?: return@LaunchedEffect
+        val index = itemIndexForOffset(items, offset)
+        if (index != list.firstVisibleItemIndex && index in items.indices) {
+            linkedIndex = index
+            list.scrollToItem(index)
+        }
+    }
+    LaunchedEffect(list, items) {
+        snapshotFlow { list.firstVisibleItemIndex }.collect { index ->
+            val fromLinkedPane = linkedIndex == index
+            linkedIndex = null
+            if (!fromLinkedPane) items.getOrNull(index)?.let(::readItemOffset)?.takeIf { it >= 0 }?.let(trackReadingOffset)
+        }
+    }
+    // The visible rows as fractions of the note, for agents asking what is on screen.
+    if (span != null) LaunchedEffect(list, items) {
+        snapshotFlow { list.firstVisibleItemIndex to (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) }.collect { (first, last) ->
+            span[0] = first / items.size.coerceAtLeast(1).toFloat(); span[1] = (last + 1) / items.size.coerceAtLeast(1).toFloat()
+        }
+    }
+    val headings = remember(items) {
+        items.withIndex().filter { (it.value as? ReadItem.Single)?.block?.kind == "heading" }
+            .map { (index, item) -> index to (item as ReadItem.Single).block }
+    }
+    LaunchedEffect(headings) {
+        onOutline(JSONArray(headings.map { (index, block) ->
+            JSONObject().put("id", "native:$index").put("title", block.plainText).put("level", block.level).put("offset", index)
+        }))
+    }
+    LaunchedEffect(jump, anchor, items) {
+        if (jump == null && anchor == null) return@LaunchedEffect
+        val resolved = jump ?: anchor?.takeIf { it.startsWith("^") }?.let { blockAnchorItem(note.content, it.removePrefix("^"), items) }
+            ?: headings.firstOrNull { nativeHeadingSlug(it.second.plainText) == nativeHeadingSlug(anchor.orEmpty()) }?.first
+        if (resolved != null && resolved in items.indices) list.scrollToItem(resolved)
+        onJumped()
+    }
+    LaunchedEffect(searchRequest, query, items) {
+        if (query.isBlank() || items.isEmpty()) return@LaunchedEffect
+        val start = if (searchRequest == 0) 0 else list.firstVisibleItemIndex + searchDirection
+        val step = items.indices.firstOrNull { offset ->
+            itemText(items[Math.floorMod(start + offset * searchDirection, items.size)]).contains(query, ignoreCase = true)
+        }
+        if (step != null) list.scrollToItem(Math.floorMod(start + step * searchDirection, items.size))
+    }
+    val palette = MaterialTheme.colorScheme
+    val openLink by rememberUpdatedState(onLink)
+    val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython, openAsset, openViewer, peekLink, presentSteps, motion) {
+        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink, presentSteps, motion)
+    }
+    val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer {
+        LazyColumn(
+            state = list,
+            modifier = Modifier.fillMaxSize().background(palette.surface),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeHeight + 18.dp, bottom = 64.dp),
+        ) {
+            items(items.size, key = { "${readItemOffset(items[it])}:$it" }, contentType = { items[it]::class }) { index ->
+                // Front matter shows as a properties card above the first block (indices stay jump targets).
+                Column {
+                    if (index == 0) properties?.let { PropertiesCard(it, context.size) }
+                    when (val item = items[index]) {
+                        is ReadItem.Single -> ReadBlock(item.block, context)
+                        is ReadItem.Table -> ReadTable(item.rows, context)
+                        is ReadItem.Quote -> ReadQuote(item, context)
+                    }
+                }
+            }
+        }
+    } }
+}
+
+/** A short note excerpt drawn like Read (maths, lists, quotes), for the link preview card. */
+@Composable
+internal fun ReadExcerpt(markdown: String, modifier: Modifier = Modifier) {
+    val items by produceState<List<ReadItem>?>(null, markdown) {
+        value = withContext(Dispatchers.Default) {
+            runCatching { readItems(decodeNativeDocument(NativeRender.document(markdown))) }.getOrNull()
+        }
+    }
+    val palette = MaterialTheme.colorScheme
+    val dark = palette.surface.luminance() < 0.5f
+    val context = remember(palette.onSurfaceVariant, palette.primary, dark) {
+        ReadContext(15f, 1.5f, dark, palette.onSurfaceVariant, palette.primary, {}, { null }, null)
+    }
+    val shown = items
+    if (shown == null) Text(markdown, modifier, color = palette.onSurfaceVariant)
+    else Column(modifier) {
+        shown.forEach { item ->
+            when (item) {
+                is ReadItem.Single -> ReadBlock(item.block, context)
+                is ReadItem.Table -> ReadTable(item.rows, context)
+                is ReadItem.Quote -> ReadQuote(item, context)
+            }
+        }
+    }
+}
+
+internal fun itemIndexForOffset(items: List<ReadItem>, offset: Int): Int =
+    items.indexOfLast { readItemOffset(it) in 0..offset }.coerceAtLeast(0)
+
+internal fun readItemOffset(item: ReadItem): Int = when (item) {
+    is ReadItem.Single -> item.block.source
+    is ReadItem.Table -> item.rows.first().source
+    is ReadItem.Quote -> item.blocks.first().source
+}
+
+private fun itemText(item: ReadItem): String = when (item) {
+    is ReadItem.Single -> item.block.plainText
+    is ReadItem.Table -> item.rows.joinToString("\n") { it.plainText }
+    is ReadItem.Quote -> item.blocks.joinToString("\n") { it.plainText }
+}
+
+@Composable
+private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
+    val palette = MaterialTheme.colorScheme
+    when (block.kind) {
+        "rule" -> HorizontalDivider(Modifier.padding(vertical = 16.dp), color = palette.outlineVariant)
+        "code" -> ReadCode(block, context)
+        "heading" -> {
+            val scale = headingScale[(block.level - 1).coerceIn(0, 5)]
+            Paragraph(block.runs, context, context.size * scale, Modifier.padding(top = (context.size * scale * 0.9f).dp, bottom = 6.dp).semantics { heading() },
+                weight = if (block.level == 1) FontWeight.ExtraBold else FontWeight.Bold, leading = 1.23f)
+        }
+        else -> Segments(block, context, Modifier.padding(start = (block.listDepth.coerceAtMost(6) * 14).dp, bottom = 10.dp))
+    }
+}
+
+/** Splits a paragraph at display maths and pictures, which stand on their own lines. */
+@Composable
+private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Modifier) {
+    val pieces = remember(block) {
+        val out = ArrayList<List<NativeReadRun>>()
+        var text = ArrayList<NativeReadRun>()
+        block.runs.forEach { run ->
+            if (run.kind == "displayMath" || run.kind == "image") {
+                if (text.any { it.text.isNotBlank() }) out += text
+                out += listOf(run)
+                text = ArrayList()
+            } else text += run
+        }
+        if (text.any { it.text.isNotBlank() }) out += text
+        out
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        pieces.forEach { piece ->
+            val only = piece.singleOrNull()
+            when (only?.kind) {
+                "displayMath" -> DisplayMath(only.text, context)
+                "image" -> ReadPicture(only.target.orEmpty(), only.text, context, link = only.link)
+                else -> Paragraph(piece, context, context.size, Modifier)
+            }
+        }
+    }
+}
+
+/** Text with inline maths drawn by the shared typesetter, baseline-aligned. */
+@Composable
+private fun Paragraph(
+    runs: List<NativeReadRun>, context: ReadContext, size: Float, modifier: Modifier,
+    weight: FontWeight = FontWeight.Normal, leading: Float = context.lineHeight, keepFormulasWhole: Boolean = false,
+) {
+    val density = LocalDensity.current
+    val pxPerPt = Pictures.mathScale(with(density) { size.sp.toPx() })
+    val maths = remember(runs) { runs.filter { it.kind == "math" }.map { it.text to false } }
+    val drawn = readFormulas(maths, pxPerPt, context.ink.toArgb())
+    val inline = HashMap<String, InlineTextContent>()
+    val text = buildAnnotatedString {
+        var math = 0
+        runs.forEach { run ->
+            val style = SpanStyle(
+                fontWeight = FontWeight.Bold.takeIf { run.marks and 1 != 0 },
+                fontStyle = FontStyle.Italic.takeIf { run.marks and 2 != 0 },
+                textDecoration = TextDecoration.LineThrough.takeIf { run.marks and 4 != 0 },
+                fontFamily = FontFamily.Monospace.takeIf { run.kind == "code" },
+                background = if (run.kind == "code") context.ink.copy(alpha = 0.08f) else Color.Unspecified,
+            )
+            val mathIndex = if (run.kind == "math") math++ else -1
+            val picture = drawn?.getOrNull(mathIndex)
+            when {
+                picture != null -> {
+                    val id = "m$mathIndex"
+                    inline[id] = mathContent(picture, density, with(density) { size.sp.toPx() })
+                    appendInlineContent(id, run.text)
+                }
+                mathIndex >= 0 && drawn == null -> {
+                    val id = "m$mathIndex"
+                    val width = size * (run.text.length * .36f).coerceIn(1f, 8f)
+                    inline[id] = InlineTextContent(Placeholder(width.sp, size.sp, PlaceholderVerticalAlign.TextCenter)) {}
+                    appendInlineContent(id, run.text)
+                }
+                run.target != null && run.kind != "math" -> {
+                    pushLink(LinkAnnotation.Clickable(run.target, TextLinkStyles(SpanStyle(color = context.accent, textDecoration = TextDecoration.Underline))) { context.openLink(run.target) })
+                    withStyle(style) { append(run.text) }
+                    pop()
+                }
+                else -> withStyle(if (run.kind == "math") style.copy(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic) else style) { append(run.text) }
+            }
+        }
+    }
+    // A long press on a link shows its preview card instead of selecting text.
+    var laidOut by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val peek = context.peekLink?.takeIf { runs.any { it.target != null } }?.let { show ->
+        Modifier.pointerInput(text) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val offset = laidOut?.getOffsetForPosition(down.position) ?: return@awaitEachGesture
+                val target = text.getLinkAnnotations(offset, offset).firstNotNullOfOrNull { (it.item as? LinkAnnotation.Clickable)?.tag }
+                    ?: return@awaitEachGesture
+                val released = withTimeoutOrNull((viewConfiguration.longPressTimeoutMillis * 0.8f).toLong()) {
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                    }
+                    true
+                }
+                if (released != null) return@awaitEachGesture
+                show(target)
+                // The rest of this press belongs to the card, not to selection or the link.
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) break
+                }
+            }
+        }
+    } ?: Modifier
+    // Minimum, not fixed, line height: a line holding a tall formula grows.
+    // In a table cell the widest formula sets the cell's least width: a formula
+    // never breaks, and its placeholder's text would otherwise let the cell be
+    // measured narrower than the formula, clipping it.
+    val formulaWidth = if (keepFormulasWhole) with(density) { (drawn?.maxOfOrNull { it?.bitmap?.width ?: 0 } ?: 0).toDp() } else 0.dp
+    Text(text, modifier.widthIn(min = formulaWidth).fillMaxWidth().then(peek), onTextLayout = { laidOut = it }, inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
+        style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES, textDirection = TextDirection.Content, lineBreak = NOTE_LINE_BREAK, hyphens = Hyphens.None))
+}
+
+/**
+ * A formula placeholder centred on the text's middle (about 0.34 em above
+ * the baseline) and padded to be symmetric, so it reserves room for the
+ * formula's depth below the baseline as well as its height above, and the
+ * line grows instead of overlapping its neighbours.
+ */
+private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density, emPx: Float): InlineTextContent = with(density) {
+    val middle = 0.34f * emPx
+    val above = picture.baseline - middle
+    val below = picture.bitmap.height - picture.baseline + middle
+    val half = maxOf(above, below) + 0.08f * emPx
+    InlineTextContent(Placeholder(picture.bitmap.width.toSp(), (2 * half).toSp(), PlaceholderVerticalAlign.TextCenter)) {
+        Image(picture.bitmap.asImageBitmap(), null,
+            Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                .offset { androidx.compose.ui.unit.IntOffset(0, (half - above).roundToInt()) }
+                .requiredSize(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
+    }
+}
+
+@Composable
+private fun DisplayMath(tex: String, context: ReadContext) {
+    val density = LocalDensity.current
+    val pxPerPt = Pictures.mathScale(with(density) { context.size.sp.toPx() })
+    val formulas = remember(tex) { listOf(tex to true) }
+    val result = readFormulas(formulas, pxPerPt, context.ink.toArgb())
+    val sideways = rememberScrollState()
+    Box(Modifier.fillMaxWidth().sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        val picture = result?.firstOrNull()
+        when {
+            picture != null -> with(density) {
+                Image(picture.bitmap.asImageBitmap(), stringResource(R.string.formula_description, tex),
+                    Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
+            }
+            result == null -> Box(Modifier.size(context.size.dp).semantics { contentDescription = tex })
+            else -> Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f),
+                style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr))
+        }
+    }
+}
+
+/**
+ * Pending formulas reserve their place. Keep raw source available only if
+ * the typesetter still fails, and reload when size or theme ink changes.
+ */
+@Composable
+private fun readFormulas(formulas: List<Pair<String, Boolean>>, scale: Float, ink: Int): List<Drawn?>? =
+    key(formulas, scale, ink) {
+        val cached = remember { formulas.map { Pictures.cached(Pictures.mathKey(it.first, it.second, scale, ink)) } }
+        produceState(cached.takeIf { it.none { draw -> draw == null } }) {
+            if (value == null) value = Pictures.formulas(formulas, scale, ink)
+        }.value
+    }
+
+/** A note picture (local, portable or SVG) or a Mermaid diagram, fitted to the column. */
+@Composable
+private fun ReadPicture(source: String, alt: String, context: ReadContext, mermaid: String? = null, link: String? = null, svg: String? = null) {
+    // A YouTube thumbnail inside a link is a video card (when the setting is on).
+    val vector = mermaid ?: svg
+    val video = remember(source, link) { link?.let { MarkdownEditing.youtubeThumbnailId(source) } }
+    if (video != null && link != null) return YouTubeCard(video, alt, link, context)
+    var visible by remember(source, vector) { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 4.dp).onGloballyPositioned {
+        val bounds = it.boundsInWindow()
+        visible = bounds.width > 0f && bounds.height > 0f
+    }) {
+        val width = constraints.maxWidth
+        // Raster pictures are sized like CSS pixels (one per dp, as on Linux), up to the column.
+        var raster by remember(source, vector) { mutableStateOf(false) }
+        val drawn by produceState<Drawn?>(null, source, vector, width, context.dark, mermaid != null) {
+            value = runCatching {
+                if (vector != null) Pictures.vector(vector, mermaid != null, context.dark, width)
+                else context.openAsset(source)?.let { asset ->
+                    raster = !asset.mime.contains("svg")
+                    Pictures.image(asset.fingerprint, width, asset.mime.contains("svg"), asset.open)
+                }
+            }.getOrNull()
+        }
+        // Decode animated frames only when this row intersects the viewport.
+        val moving by produceState<ViewerContent.Moving?>(null, source, width, visible, context.motion) {
+            if (!visible || !context.motion || vector != null || android.os.Build.VERSION.SDK_INT < 28) {
+                value = null
+                return@produceState
+            }
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.openAsset(source)?.takeIf { it.mime == "image/gif" || it.mime == "image/webp" }
+                        ?.let { decodeViewerContent(it.open, it.mime, width) as? ViewerContent.Moving }
+                }.getOrNull()
+            }
+        }
+        val density = LocalDensity.current
+        val title = alt.ifBlank { source.substringAfterLast('/') }
+        val viewerTitle = if (vector != null) stringResource(R.string.viewer_diagram) else title
+        drawn?.let { picture ->
+            val scale = minOf(width.toFloat() / picture.bitmap.width, if (raster) density.density else 1f)
+            // A tap opens the picture or diagram in the immersive viewer, drawn
+            // again at screen resolution so zooming stays sharp.
+            val open = if (link != null) ({ context.openLink(link) }) else context.openViewer?.let { show -> {
+                show(ViewerRequest(viewerTitle) { maxSide ->
+                    if (vector != null) Pictures.viewerVector(vector, mermaid != null, context.dark, maxSide)?.let { ViewerContent.Still(it.bitmap) }
+                    else context.openAsset(source)?.let { asset -> decodeViewerContent(asset.open, asset.mime, maxSide) }
+                })
+            } }
+            with(density) {
+                val frame = Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp))
+                    .then(if (open != null) Modifier.clickable(onClickLabel = stringResource(R.string.viewer_open), onClick = open) else Modifier)
+                    .width((picture.bitmap.width * scale).toDp()).height((picture.bitmap.height * scale).toDp())
+                val animation = moving
+                if (animation != null) {
+                    val ticks = rememberFrameTicks(animation.drawable, visible && context.motion)
+                    androidx.compose.foundation.Canvas(frame.semantics { contentDescription = title }) {
+                        @Suppress("UNUSED_EXPRESSION") ticks
+                        drawIntoCanvas { canvas ->
+                            animation.drawable.setBounds(0, 0, size.width.toInt(), size.height.toInt())
+                            animation.drawable.draw(canvas.nativeCanvas)
+                        }
+                    }
+                } else Image(picture.bitmap.asImageBitmap(), title, frame)
+            }
+        } ?: Text(alt.ifBlank { source }, color = context.ink.copy(alpha = 0.6f), fontSize = (context.size * 0.9f).sp)
+    }
+}
+
+@Composable
+private fun ReadCode(block: NativeReadBlock, context: ReadContext) {
+    val language = block.language.lowercase(Locale.ROOT)
+    if (language == "smd-steps") {
+        ReadStepFence(block.plainText, context) { CodeContents(block, context, language) }
+        return
+    }
+    if (language == "mermaid") return ReadPicture("", stringResource(R.string.diagram_description, block.plainText.trim()), context, mermaid = block.plainText)
+    if (language == "svg" || language == "smd-tree" || language == "smd-diagram") {
+        val svg = produceState<String?>(null, language, block.plainText) {
+            value = withContext(Dispatchers.Default) {
+                val request = JSONObject().put("op", "diagramSvg").put("kind", language).put("text", block.plainText)
+                org.json.JSONTokener(NativeRender.edit(request.toString())).nextValue() as? String
+            }
+        }.value
+        if (svg != null) return ReadPicture("", stringResource(R.string.viewer_diagram), context, svg = svg)
+    }
+    if (language == "smd-chart" && ReadChart(block.plainText, context.size)) return
+    CodeContents(block, context, language)
+}
+
+@Composable
+private fun CodeContents(block: NativeReadBlock, context: ReadContext, language: String) {
+    val palette = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHigh).padding(14.dp)) {
+        if (language.isNotEmpty()) Text(language, color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        val sideways = rememberScrollState()
+        Text(block.plainText.trimEnd('\n'), Modifier.sidewaysFade(sideways).horizontalScroll(sideways).padding(top = 4.dp),
+            fontFamily = FontFamily.Monospace, fontSize = (context.size * 0.88f).sp, lineHeight = (context.size * 1.4f).sp, softWrap = false,
+            style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
+        context.runPython?.takeIf { language == "python" }?.let { PythonCell(block.plainText, context, it) }
+    }
+}
+
+@Composable
+internal fun ReadStepMarkdown(markdown: String, context: ReadContext) {
+    val items by produceState<List<ReadItem>>(emptyList(), markdown) {
+        value = withContext(Dispatchers.Default) {
+            readItems(decodeNativeDocument(NativeRender.document(markdown)))
+        }
+    }
+    items.forEach { item ->
+        when (item) {
+            is ReadItem.Single -> ReadBlock(item.block, context)
+            is ReadItem.Table -> ReadTable(item.rows, context)
+            is ReadItem.Quote -> ReadQuote(item, context)
+        }
+    }
+}
+
+@Composable
+private fun ReadQuote(item: ReadItem.Quote, context: ReadContext) {
+    val palette = MaterialTheme.colorScheme
+    val kind = item.callout?.lowercase(Locale.ROOT)
+    // As on Linux: the page surface with an 8% accent wash, a 36% hairline,
+    // a 4 px accent bar inset 12 px, and the kind's icon before the title.
+    val accent = if (kind == null) palette.outline else calloutColor(kind, context.dark, palette.primary)
+    val shape = RoundedCornerShape(14.dp)
+    Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(shape).background(palette.surface).background(accent.copy(alpha = if (kind == null) 0.05f else 0.08f))
+        .border(1.dp, accent.copy(alpha = if (kind == null) 0.3f else 0.36f), shape)) {
+        Box(Modifier.matchParentSize().padding(vertical = 12.dp).wrapContentWidth(Alignment.Start).width(4.dp)
+            .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(accent.copy(alpha = if (kind == null) 0.5f else 1f)))
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 2.dp)) {
+            item.blocks.forEachIndexed { index, block ->
+                if (index == 0 && kind != null) {
+                    val title = block.plainText.substringBefore('\n')
+                    Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(calloutIcon(kind), null, Modifier.size((context.size * 1.15f).dp), tint = accent)
+                        Text(title.ifBlank { kind.replaceFirstChar { it.titlecase(Locale.ROOT) } }, Modifier.padding(start = 8.dp),
+                            fontWeight = FontWeight.SemiBold, color = accent, fontSize = context.size.sp,
+                            style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
+                    }
+                    val rest = block.runs.dropTitle(title.length)
+                    if (rest.isNotEmpty()) ReadBlock(block.copy(runs = rest), context)
+                } else ReadBlock(block, context)
+            }
+        }
+    }
+}
+
+/** Callout accents shared with Linux (light pages get the deeper shade). */
+internal fun calloutColor(kind: String, dark: Boolean, primary: Color): Color = when (kind) {
+    "tip", "hint", "success", "check", "done" -> if (dark) Color(0xff39aa7a) else Color(0xff1b6948)
+    "warning", "caution", "attention" -> if (dark) Color(0xffd49a3d) else Color(0xff7d520d)
+    "error", "danger", "failure", "fail", "missing", "bug" -> if (dark) Color(0xffdf6f72) else Color(0xffa52b30)
+    "info", "question", "faq", "help" -> if (dark) Color(0xff65a7e6) else Color(0xff245d92)
+    "example", "abstract", "summary", "tldr" -> if (dark) Color(0xffad8be3) else Color(0xff6b3998)
+    else -> primary
+}
+
+private fun calloutIcon(kind: String): androidx.compose.ui.graphics.vector.ImageVector = when (kind) {
+    "tip", "hint" -> Icons.Outlined.Lightbulb
+    "warning", "caution", "attention" -> Icons.Outlined.WarningAmber
+    "error", "danger", "failure", "fail", "missing", "bug" -> Icons.Outlined.ErrorOutline
+    "success", "check", "done" -> Icons.Outlined.CheckCircle
+    "question", "faq", "help" -> Icons.AutoMirrored.Outlined.HelpOutline
+    "answer", "solution" -> Icons.Outlined.TaskAlt
+    "example" -> Icons.AutoMirrored.Outlined.ListAlt
+    "quote", "cite" -> Icons.Outlined.FormatQuote
+    "abstract", "summary", "tldr" -> Icons.Outlined.Summarize
+    else -> Icons.Outlined.Info
+}
+
+private fun List<NativeReadRun>.dropTitle(length: Int): List<NativeReadRun> {
+    var skip = length + 1
+    return mapNotNull { run ->
+        if (skip <= 0) return@mapNotNull run
+        val cut = minOf(skip, run.text.length)
+        skip -= cut
+        run.copy(text = run.text.substring(cut)).takeIf { it.text.isNotEmpty() }
+    }
+}
+
+/** Columns sized to their widest cell (capped), scrolling sideways when wide. */
+@Composable
+private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
+    val palette = MaterialTheme.colorScheme
+    val cells = remember(rows) { rows.map(::tableCells) }
+    val columns = cells.maxOf { it.size }
+    val cap = with(LocalDensity.current) { 300.dp.roundToPx() }
+    val floor = with(LocalDensity.current) { 64.dp.roundToPx() }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    val viewport = constraints.maxWidth
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainer)
+        .let { box -> val sideways = rememberScrollState(); box.sidewaysFade(sideways).horizontalScroll(sideways) }) {
+        Layout(content = {
+            cells.forEachIndexed { row, line ->
+                repeat(columns) { column ->
+                    val header = rows[row].tableHeader
+                    // A cell paints only inside itself: no fragments in its neighbours.
+                    Box(Modifier.clipToBounds().background(if (header) palette.surfaceContainerHighest else Color.Transparent).padding(12.dp, 8.dp)) {
+                        Paragraph(line.getOrElse(column) { emptyList() }, context, context.size * 0.94f, Modifier,
+                            weight = if (header) FontWeight.Bold else FontWeight.Normal, leading = 1.4f, keepFormulasWhole = true)
+                    }
+                }
+            }
+        }) { measurables, constraints ->
+            // The least width a column can take: its longest word or formula.
+            val words = IntArray(columns) { column ->
+                (column until measurables.size step columns).maxOf { measurables[it].minIntrinsicWidth(Constraints.Infinity) }
+            }
+            // Prose is capped so it wraps, but never below a formula's width.
+            val widest = IntArray(columns) { column ->
+                maxOf(words[column], (column until measurables.size step columns).maxOf { measurables[it].maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(cap))
+            }
+            // Adaptive widths: a column may shrink until its longest word or a
+            // quarter of its one-line width (prose wraps to about four lines).
+            val narrowest = IntArray(columns) { column ->
+                maxOf(words[column], minOf(widest[column], maxOf(floor, widest[column] / 4))).coerceAtMost(widest[column])
+            }
+            val widths = tableColumnWidths(widest, narrowest, viewport)
+            val placeables = measurables.mapIndexed { index, m -> m.measure(Constraints.fixedWidth(widths[index % columns])) }
+            val heights = placeables.chunked(columns).map { row -> row.maxOf { it.height } }
+            layout(widths.sum(), heights.sum()) {
+                var y = 0
+                placeables.chunked(columns).forEachIndexed { row, line ->
+                    var x = 0
+                    // placeRelative mirrors the columns in a right-to-left layout.
+                    line.forEachIndexed { column, placeable -> placeable.placeRelative(x, y); x += widths[column] }
+                    y += heights[row]
+                }
+            }
+        }
+    }
+    }
+}
+
+/**
+ * Column widths for a table [viewport] wide: one-line widths when they fit
+ * (the last column takes any rest); otherwise wide columns give up room in
+ * proportion to their slack down to [narrowest]; if even that is too wide,
+ * the narrowest widths, and the table scrolls sideways.
+ */
+internal fun tableColumnWidths(widest: IntArray, narrowest: IntArray, viewport: Int): IntArray {
+    val full = widest.sum()
+    if (full <= viewport || viewport <= 0) return widest.copyOf().also { if (viewport > 0) it[it.lastIndex] += viewport - full }
+    val least = narrowest.sum()
+    if (least >= viewport) return narrowest.copyOf()
+    val slack = (full - least).toDouble()
+    val give = full - viewport
+    val widths = IntArray(widest.size) { widest[it] - ((widest[it] - narrowest[it]) * give / slack).toInt() }
+    widths[widths.lastIndex] += viewport - widths.sum()
+    return widths
+}
+
+/** Runs a Python cell in the app's Python worker; shows text and SVG figures. */
+@Composable
+private fun PythonCell(code: String, context: ReadContext, run: suspend (String) -> JSONObject) {
+    var output by remember(code) { mutableStateOf<JSONObject?>(null) }
+    var running by remember(code) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val failed = stringResource(R.string.python_failed)
+    TextButton(enabled = !running, onClick = {
+        running = true
+        scope.launch {
+            output = runCatching { run(code) }.getOrElse { JSONObject().put("stderr", it.message ?: failed) }
+            running = false
+        }
+    }) { Text(stringResource(if (running) R.string.running else R.string.run)) }
+    val result = output ?: return
+    val printed = (result.optString("stdout") + result.optString("stderr")).trimEnd()
+    if (printed.isNotEmpty()) Text(printed, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+    val figures = result.optJSONArray("images") ?: return
+    for (index in 0 until figures.length()) {
+        val svg = remember(figures, index) {
+            runCatching { String(android.util.Base64.decode(figures.getString(index).substringAfter(','), 0)) }.getOrNull()
+        } ?: continue
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = constraints.maxWidth
+            val drawn by produceState<Drawn?>(null, svg, width) { value = Pictures.vector(svg, false, context.dark, width) }
+            drawn?.let { with(LocalDensity.current) { Image(it.bitmap.asImageBitmap(), stringResource(R.string.figure), Modifier.size(it.bitmap.width.toDp(), it.bitmap.height.toDp())) } }
+        }
+    }
+}
+
+@Composable
+internal fun NativeReadFindDialog(query: String, onQuery: (String) -> Unit, onFind: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.find_in_note)) },
+        text = { OutlinedTextField(query, onQuery, singleLine = true, label = { Text(stringResource(R.string.search_text)) }) },
+        confirmButton = { TextButton(onClick = onFind, enabled = query.isNotBlank()) { Text(stringResource(R.string.find_next)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+/** Strict breaking keeps CJK closing punctuation and small kana off line starts; simple keeps it cheap. */
+private val NOTE_LINE_BREAK = LineBreak(LineBreak.Strategy.Simple, LineBreak.Strictness.Strict, LineBreak.WordBreak.Default)
+
+private val GROWING_LINES = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None, LineHeightStyle.Mode.Minimum)
+
+/** The row holding the `^id` block: the last row that starts at or before the block's offset. */
+internal fun blockAnchorItem(content: String, id: String, items: List<ReadItem>): Int? {
+    val offset = MarkdownEditing.blockOffset(content, id) ?: return null
+    var found: Int? = null
+    items.forEachIndexed { index, item ->
+        val start = when (item) {
+            is ReadItem.Single -> item.block.source
+            is ReadItem.Table -> item.rows.firstOrNull()?.source ?: -1
+            is ReadItem.Quote -> item.blocks.firstOrNull()?.source ?: -1
+        }
+        if (start in 0..offset) found = index
+    }
+    return found
+}
+
+/** A YouTube link as a thumbnail card with a play badge; a tap opens the video. */
+@Composable
+private fun YouTubeCard(id: String, title: String, link: String, context: ReadContext) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val palette = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        val width = constraints.maxWidth
+        val thumbnail by produceState<Drawn?>(null, id, width) { value = YouTubeThumbnails.load(app, id, width) }
+        val density = LocalDensity.current
+        val label = title.ifBlank { "YouTube" }
+        val height = with(density) { (width * 9f / 16f).toDp() }
+        Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHighest)
+            .clickable(onClickLabel = stringResource(R.string.youtube_open), onClick = { context.openLink(link) })
+            .semantics { contentDescription = label }) {
+            thumbnail?.let { Image(it.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+            Box(Modifier.align(Alignment.Center).size(64.dp, 44.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xE6FF0033)), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
+            }
+            if (title.isNotBlank() && title != "YouTube video") Text(title, Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 8.dp), color = Color.White, maxLines = 2,
+                fontSize = (context.size * 0.85f).sp)
+        }
+    }
+}
+
+/**
+ * Fades the edge a sideways-scrolling equation, table or code block can
+ * still scroll toward, so wide content reads as swipeable, not clipped.
+ */
+internal fun Modifier.sidewaysFade(state: androidx.compose.foundation.ScrollState): Modifier =
+    graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val edge = minOf(28.dp.toPx(), size.width / 4)
+            val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+            val back = state.value > 0
+            val forward = state.value < state.maxValue
+            if (if (rtl) forward else back) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), 0f, edge),
+                size = androidx.compose.ui.geometry.Size(edge, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            if (if (rtl) back else forward) drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - edge, size.width),
+                topLeft = androidx.compose.ui.geometry.Offset(size.width - edge, 0f), size = androidx.compose.ui.geometry.Size(edge, size.height),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+        }
