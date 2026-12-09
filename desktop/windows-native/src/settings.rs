@@ -36,6 +36,9 @@ const NOTE_FOLDER: i32 = 1730;
 /// Settings › Appearance: theme template and authoring guide, as GTK.
 const THEME_EXPORT: i32 = 1740;
 const THEME_GUIDE_BUTTON: i32 = 1741;
+/// Settings › About › Check for updates: the Windows ZIP updates by hand,
+/// like GTK's manual installs, from the releases page (betas included).
+const UPDATES: i32 = 1742;
 const THEME_TEMPLATE: &str = r##"{"format":"supermd-theme","version":1,"name":"My theme","accent":"violet","variants":{"light":{"colors":{},"background":{"pattern":"dots","color":"#7255a5","opacity":0.05,"spacing":24,"angle":0}},"dark":{"colors":{},"background":{"pattern":"dots","color":"#d4bbfc","opacity":0.04,"spacing":24,"angle":0}}},"metrics":{"controlRadius":22,"contentRadius":16,"paragraphSpacing":1.2,"codePadding":18,"headingWeight":700,"headingTracking":-0.02,"textTracking":0,"tableBorderWidth":1}}"##;
 const THEME_GUIDE: &str = include_str!("../../../docs/THEMING.md");
 
@@ -374,6 +377,7 @@ unsafe fn position(hwnd: HWND) {
     layout.place(SEED, start, 272 + rows * SWATCH_STEP + 34, 184, 36);
     let below = 272 + rows * SWATCH_STEP + 34 + 132;
     layout.place(THEME_EXPORT, start, below, 236, 38);
+    layout.place(UPDATES, start, 250, 236, 38);
     layout.place(THEME_GUIDE_BUTTON, start + 248, below, 236, 38);
     for i in 0..METRICS.len() as i32 {
         layout.place(READING + i, start + 240, 80 + 58 * i, 110, 38);
@@ -434,6 +438,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (3, MOTION, 4),
         (2, NOTE_FOLDER, 1),
         (0, THEME_EXPORT, 2),
+        (6, UPDATES, 1),
         (PY_PAGE, PY_LIST, PY_COUNT),
     ] {
         let show = if page_index == page {
@@ -655,6 +660,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     button(PY_BROWSE, "Choose another Python…");
     button(NOTE_FOLDER, &folder_label);
     button(THEME_EXPORT, "Export theme template…");
+    button(UPDATES, "Check for updates…");
     button(THEME_GUIDE_BUTTON, "Theme authoring guide…");
     button(PY_INSTALL, "Install Python");
     button(PY_REMOVE_OWN, "Remove Reze's Python");
@@ -811,6 +817,13 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
                 170,
                 width,
             );
+            view.text(
+                dc,
+                "The Windows ZIP updates by hand: download the newest release and replace this folder.",
+                x,
+                212,
+                width,
+            );
         }
         _ => {}
     }
@@ -954,6 +967,17 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 py_buttons(hwnd, state);
                 py_packages(hwnd);
             }
+            return 1;
+        }
+        WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == UPDATES => {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                hwnd,
+                windows_sys::w!("open"),
+                windows_sys::w!("https://github.com/YashMahawa/reze/releases"),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            );
             return 1;
         }
         WM_COMMAND if (w >> 16) == 0 && matches!((w & 0xffff) as i32, THEME_EXPORT | THEME_GUIDE_BUTTON) => {
