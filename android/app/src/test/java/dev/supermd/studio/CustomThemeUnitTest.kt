@@ -67,7 +67,7 @@ class CustomThemeUnitTest {
         workspaceKeys.forEach { File(app.filesDir, "workspaces/$it").deleteRecursively() }
     }
 
-    @Test fun bundledThemeCatalogListsAllSixteenPresetsAndIsolatesOverridesAndExports() {
+    @Test fun bundledThemeCatalogListsTheShippedPresetAndIsolatesOverridesAndExports() {
         val catalogFile = sequenceOf(
             "../public/themes/index.json",
             "../../public/themes/index.json",
@@ -79,7 +79,8 @@ class CustomThemeUnitTest {
                 BundledThemePreset(item.getString("id"), item.getString("name"), item.getString("filename"))
             }
         }
-        assertEquals(16, expectedCatalog.size)
+        // Only the Lazy Sunday cats preset ships (600cf175 removed the rest).
+        assertEquals(listOf("lazy-sunday-cats"), expectedCatalog.map { it.id })
         assertEquals(expectedCatalog, BUNDLED_THEMES)
         assertEquals(expectedCatalog, bundledThemes(app.assets))
         val svg = "data:image/svg+xml;base64," + android.util.Base64.encodeToString("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"/>".toByteArray(), android.util.Base64.NO_WRAP)
