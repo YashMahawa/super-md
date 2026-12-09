@@ -39,6 +39,9 @@ const THEME_GUIDE_BUTTON: i32 = 1741;
 /// Settings › About › Check for updates: the Windows ZIP updates by hand,
 /// like GTK's manual installs, from the releases page (betas included).
 const UPDATES: i32 = 1742;
+/// Settings › AI agents: opens Reze's agent dialog (local and cloud MCP,
+/// Live Agent Access), which the toolbar's agent button also opens.
+const AGENTS_OPEN: i32 = 1743;
 const THEME_TEMPLATE: &str = r##"{"format":"supermd-theme","version":1,"name":"My theme","accent":"violet","variants":{"light":{"colors":{},"background":{"pattern":"dots","color":"#7255a5","opacity":0.05,"spacing":24,"angle":0}},"dark":{"colors":{},"background":{"pattern":"dots","color":"#d4bbfc","opacity":0.04,"spacing":24,"angle":0}}},"metrics":{"controlRadius":22,"contentRadius":16,"paragraphSpacing":1.2,"codePadding":18,"headingWeight":700,"headingTracking":-0.02,"textTracking":0,"tableBorderWidth":1}}"##;
 const THEME_GUIDE: &str = include_str!("../../../docs/THEMING.md");
 
@@ -121,7 +124,7 @@ struct PyPage {
 const SWATCH_SIDE: i32 = 44;
 const SWATCH_STEP: i32 = 54;
 
-const PAGES: [&str; 7] = [
+const PAGES: [&str; 8] = [
     "Appearance",
     "Reading",
     "Writing",
@@ -129,6 +132,7 @@ const PAGES: [&str; 7] = [
     "Python",
     "Keyboard shortcuts",
     "About",
+    "AI agents",
 ];
 
 const OPTIONS: [(Theme, &str); 4] = [
@@ -378,6 +382,7 @@ unsafe fn position(hwnd: HWND) {
     let below = 272 + rows * SWATCH_STEP + 34 + 132;
     layout.place(THEME_EXPORT, start, below, 236, 38);
     layout.place(UPDATES, start, 250, 236, 38);
+    layout.place(AGENTS_OPEN, start, 176, 236, 38);
     layout.place(THEME_GUIDE_BUTTON, start + 248, below, 236, 38);
     for i in 0..METRICS.len() as i32 {
         layout.place(READING + i, start + 240, 80 + 58 * i, 110, 38);
@@ -439,6 +444,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (2, NOTE_FOLDER, 1),
         (0, THEME_EXPORT, 2),
         (6, UPDATES, 1),
+        (7, AGENTS_OPEN, 1),
         (PY_PAGE, PY_LIST, PY_COUNT),
     ] {
         let show = if page_index == page {
@@ -661,6 +667,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     button(NOTE_FOLDER, &folder_label);
     button(THEME_EXPORT, "Export theme template…");
     button(UPDATES, "Check for updates…");
+    button(AGENTS_OPEN, "Connect an agent…");
     button(THEME_GUIDE_BUTTON, "Theme authoring guide…");
     button(PY_INSTALL, "Install Python");
     button(PY_REMOVE_OWN, "Remove Reze's Python");
@@ -784,6 +791,22 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
                 view.text(dc, label, x, y, 208);
                 view.text(dc, keys, x + 212, y, 106);
             }
+        }
+        7 => {
+            view.text(
+                dc,
+                "Agents such as Claude connect to Reze over MCP, locally or through a cloud link.",
+                x,
+                80,
+                width,
+            );
+            view.text(
+                dc,
+                "Live Agent Access lets a connected agent list, read and edit your open tabs while Reze runs.",
+                x,
+                128,
+                width,
+            );
         }
         6 => {
             let mark = if state.style.dark {
@@ -967,6 +990,12 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 py_buttons(hwnd, state);
                 py_packages(hwnd);
             }
+            return 1;
+        }
+        WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == AGENTS_OPEN => {
+            // Close Settings, then open the agent dialog from the main window.
+            PostMessageW(GetWindow(hwnd, GW_OWNER), WM_COMMAND, 128, 0);
+            PostMessageW(hwnd, WM_COMMAND, IDCANCEL as usize, 0);
             return 1;
         }
         WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == UPDATES => {
