@@ -252,11 +252,13 @@ const SWITCHES: [&str; 12] = [
     "Grammar check (repeated words, a/an)",
     "Re-fit the page when zoomed out",
 ];
-const SHORTCUTS: [(&str, &str); 8] = [
+const SHORTCUTS: [(&str, &str); 10] = [
     ("Open note", "Ctrl+O"),
     ("Save note", "Ctrl+S"),
     ("Find in note", "Ctrl+F"),
     ("Quick switcher", "Ctrl+P"),
+    ("Search across notes", "Ctrl+Shift+F"),
+    ("New window", "Ctrl+Shift+N"),
     ("New tab", "Ctrl+N"),
     ("Close tab", "Ctrl+W"),
     ("Reset content zoom", "Ctrl+0"),
@@ -1372,7 +1374,7 @@ unsafe fn py_event(hwnd: HWND, state: &Dialog, event: PyEvent) {
                     .iter()
                     .any(|(installed, _)| installed.eq_ignore_ascii_case(name));
                 let label = if have {
-                    format!("✓ {name}")
+                    format!("• {name}")
                 } else {
                     (*name).to_owned()
                 };

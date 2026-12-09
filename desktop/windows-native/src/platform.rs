@@ -70,6 +70,9 @@ pub const WORKSPACE_OPEN: u32 = WM_APP + 9;
 const PDF: usize = 119;
 const THEMED_PDF: usize = 120;
 const OBSIDIAN: usize = 121;
+const PORTABLE: usize = 175;
+const NEW_WINDOW: usize = 176;
+const SEARCH_FOLDER: usize = 177;
 const WORDS: usize = 122;
 const REPAIR: usize = 123;
 const CLOSE_TAB: usize = 124;
@@ -196,6 +199,9 @@ const PALETTE_COMMANDS: &[(usize, &str)] = &[
     (PDF, "Export PDF"),
     (THEMED_PDF, "Export light Material PDF"),
     (OBSIDIAN, "Export Obsidian ZIP"),
+    (PORTABLE, "Export Reze…"),
+    (NEW_WINDOW, "New window"),
+    (SEARCH_FOLDER, "Search across notes"),
 ];
 const INSERTIONS: &[(&str, &str, Option<(usize, usize)>)] = &[
     ("Heading", "## Heading", Some((3, 10))),
@@ -978,8 +984,8 @@ impl Window {
                 find_status = self.find_status.borrow();
                 &find_status
             }
-            FIND_PREVIOUS => "↑",
-            FIND_NEXT => "↓",
+            FIND_PREVIOUS => "˄",
+            FIND_NEXT => "˅",
             FIND_CASE => "Match case",
             FIND_WORD => "Match whole word",
             FIND_REGEX => "Regular expression",
@@ -1496,6 +1502,53 @@ impl Window {
             .collect()
     }
 
+    /// Every line of the workspace's notes in a picker that matches text
+    /// as typed; the chosen note opens with the match shown, as GTK's search.
+    unsafe fn search_folder(&self, parent: HWND) {
+        let notes = self
+            .session
+            .borrow()
+            .workspace
+            .clone()
+            .map(|root| folder_notes(&root))
+            .unwrap_or_default();
+        if notes.is_empty() {
+            message(parent, "Open a folder to search its notes.", MB_OK);
+            return;
+        }
+        let mut lines: Vec<(usize, String)> = Vec::new();
+        'notes: for (index, path) in notes.iter().enumerate() {
+            let Some(text) = std::fs::metadata(path)
+                .ok()
+                .filter(|meta| meta.len() <= 4 * 1024 * 1024)
+                .and_then(|_| std::fs::read_to_string(path).ok())
+            else {
+                continue;
+            };
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            for line in text.lines().map(str::trim).filter(|line| line.chars().count() > 1) {
+                let snippet: String = line.chars().take(140).collect();
+                lines.push((index, format!("{name}  ·  {snippet}")));
+                if lines.len() >= 50_000 {
+                    break 'notes;
+                }
+            }
+        }
+        let labels: Vec<&str> = lines.iter().map(|(_, label)| label.as_str()).collect();
+        let colors = self.colors();
+        let Some(chosen) = picker::search(parent, &labels, colors.canvas, colors.text) else {
+            return;
+        };
+        let query = picker::last_query();
+        let Some(path) = lines.get(chosen).and_then(|(note, _)| notes.get(*note)) else {
+            return;
+        };
+        self.open(parent, path.clone());
+        let field = GetDlgItem(parent, FIND_ENTRY as i32);
+        SetWindowTextW(field, wide(&query).as_ptr());
+        self.open_find(parent);
+    }
+
     unsafe fn quick_switcher(&self, parent: HWND) {
         let session = self.session.borrow();
         let mut seen = std::collections::HashSet::new();
@@ -1519,10 +1572,13 @@ impl Window {
                     .as_deref()
                     .and_then(|root| folder.strip_prefix(root).ok())
                     .unwrap_or(folder);
-                if folder.as_os_str().is_empty() {
+                // Long-path folders read as plain paths (no \\?\ prefix).
+                let folder = folder.display().to_string();
+                let folder = folder.strip_prefix(r"\\?\").unwrap_or(&folder);
+                if folder.is_empty() {
                     name.into_owned()
                 } else {
-                    format!("{name}   {}", folder.display())
+                    format!("{name}   {folder}")
                 }
             })
             .collect();
@@ -1549,9 +1605,14 @@ impl Window {
             return Ok(());
         };
         let mut session = self.session.borrow_mut();
-        session.paths = self.document_paths();
+        // A second window keeps the first window's tabs for the next start.
+        if !extra_window() {
+            session.paths = self.document_paths();
+        }
         let active = self.document.borrow();
-        session.active = active.path().map(Path::to_owned);
+        if !extra_window() {
+            session.active = active.path().map(Path::to_owned);
+        }
         session.modes = self
             .inactive
             .borrow()
@@ -2280,6 +2341,7 @@ impl Window {
         };
         let format = match command {
             OBSIDIAN => Format::Obsidian,
+            PORTABLE => Format::Portable,
             THEMED_PDF => {
                 let rgb = from_rgb(self.colors().accent);
                 let [_, r, g, b] = rgb.to_be_bytes();
@@ -2294,10 +2356,10 @@ impl Window {
             _ => Format::Pdf { light_accent: None },
         };
         let suffix = format.extension();
-        let filter = if suffix == "pdf" {
-            "PDF document\0*.pdf\0\0"
-        } else {
-            "Obsidian ZIP\0*.zip\0\0"
+        let filter = match suffix {
+            "pdf" => "PDF document\0*.pdf\0\0",
+            "smd" => "Reze note\0*.smd\0\0",
+            _ => "Obsidian ZIP\0*.zip\0\0",
         };
         let Some(output) = file_dialog(hwnd, true, filter, suffix) else {
             return;
@@ -2401,6 +2463,7 @@ impl Window {
                 (PDF, "Export PDF…"),
                 (THEMED_PDF, "Export light Material PDF…"),
                 (OBSIDIAN, "Export Obsidian ZIP…"),
+                (PORTABLE, "Export Reze…"),
             ]
             .into_iter()
             .map(|(id, title)| Item::new(id, title))
@@ -4867,7 +4930,14 @@ unsafe extern "system" fn window_proc(
                 window.show_mode(hwnd, window.mode.get());
             }
             (SEED, 0) => window.show_settings(hwnd),
-            (PDF | THEMED_PDF | OBSIDIAN, 0) => window.begin_export(hwnd, wparam & 0xffff),
+            (PDF | THEMED_PDF | OBSIDIAN | PORTABLE, 0) => window.begin_export(hwnd, wparam & 0xffff),
+            (SEARCH_FOLDER, 0) => window.search_folder(hwnd),
+            (NEW_WINDOW, 0) => {
+                // A second Reze window, as GTK's New window: its own process.
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).arg("--new-window").spawn();
+                }
+            }
             (WORDS, 0) => {
                 let text = window.source_text();
                 let words = text
@@ -4931,6 +5001,7 @@ unsafe extern "system" fn window_proc(
                     &[
                         menu::Item::new(THEMED_PDF, "Save a shareable PDF…"),
                         menu::Item::new(OBSIDIAN, "Save an Obsidian ZIP…"),
+                        menu::Item::new(PORTABLE, "Prepare share copy"),
                     ],
                     menu::Style {
                         background: colors.surface,
@@ -5104,6 +5175,40 @@ pub(crate) unsafe fn ui_font(hwnd: HWND) -> HFONT {
     let font = chrome_font(hwnd);
     fonts.push((dpi, percent, font as usize));
     font
+}
+
+/// Markdown notes under `root`, hidden folders skipped, at most 4000.
+fn folder_notes(root: &Path) -> Vec<PathBuf> {
+    let mut notes = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(path);
+            } else if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "fmd" | "reze"))
+            {
+                notes.push(path);
+                if notes.len() >= 4000 {
+                    return notes;
+                }
+            }
+        }
+    }
+    notes.sort();
+    notes
+}
+
+/// Started from New window: opens empty and leaves the saved tabs alone.
+fn extra_window() -> bool {
+    std::env::args_os().any(|arg| arg == "--new-window")
 }
 
 unsafe fn chrome_font(hwnd: HWND) -> HFONT {
@@ -5285,13 +5390,15 @@ pub fn run() {
             }
         }
         window.refresh_tabs(hwnd);
-        for path in restored.into_iter().take(24).filter(|path| path.is_file()) {
-            window.open(hwnd, path);
+        if !extra_window() {
+            for path in restored.into_iter().take(24).filter(|path| path.is_file()) {
+                window.open(hwnd, path);
+            }
+            if let Some(path) = active.filter(|path| path.is_file()) {
+                window.open(hwnd, path);
+            }
         }
-        if let Some(path) = active.filter(|path| path.is_file()) {
-            window.open(hwnd, path);
-        }
-        if let Some(path) = std::env::args_os().nth(1) {
+        if let Some(path) = std::env::args_os().skip(1).find(|arg| arg != "--new-window") {
             window.open(hwnd, path.into());
         }
         ShowWindow(hwnd, SW_SHOW);
@@ -5334,7 +5441,9 @@ pub fn run() {
                 let command = match event.wParam {
                     9 => NEXT_TAB,
                     79 => OPEN,
+                    70 if GetKeyState(VK_SHIFT as i32) < 0 => SEARCH_FOLDER,
                     70 => FIND,
+                    78 if GetKeyState(VK_SHIFT as i32) < 0 => NEW_WINDOW,
                     78 => NEW_TAB,
                     80 => COMMANDS,
                     83 => SAVE,

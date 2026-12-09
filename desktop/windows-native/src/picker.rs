@@ -23,6 +23,8 @@ struct Model<'a> {
     theme: Theme,
     chrome: Option<Canvas>,
     visible: RefCell<Vec<usize>>,
+    /// Full-text search: plain substring matches, ignoring case.
+    literal: bool,
 }
 
 struct Theme {
@@ -69,6 +71,22 @@ pub unsafe fn choose(owner: HWND, title: &str, initial: &str, choices: &[&str]) 
     choose_model(owner, crate::i18n::tr(title), initial, &choices, None, None)
 }
 
+thread_local! {
+    static LITERAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LAST_QUERY: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// What was typed in the last picker, for showing the match in the note.
+pub fn last_query() -> String {
+    LAST_QUERY.with(|query| query.borrow().clone())
+}
+
+/// Search every line of the workspace's notes, as GTK's Search in folder.
+pub unsafe fn search(owner: HWND, lines: &[&str], background: u32, text: u32) -> Option<usize> {
+    LITERAL.with(|literal| literal.set(true));
+    choose_model(owner, crate::i18n::tr("Search across notes"), "", lines, None, Some(Theme::new(background, text)))
+}
+
 pub unsafe fn quick_switcher(
     owner: HWND,
     choices: &[&str],
@@ -102,6 +120,7 @@ unsafe fn choose_model(
         theme: theme.unwrap_or_else(|| Theme::new(0x00f5eef7, 0x00322834)),
         chrome: Canvas::new().ok(),
         visible: RefCell::new(Vec::new()),
+        literal: LITERAL.with(|literal| literal.replace(false)),
     };
     let result = dialog(
         owner,
@@ -154,6 +173,7 @@ unsafe fn update(dialog: HWND, model: &Model<'_>) {
         .command_start
         .and_then(|_| query.trim_start().strip_prefix('>'));
     let query = command.unwrap_or(&query).trim();
+    LAST_QUERY.with(|last| *last.borrow_mut() = query.to_owned());
     let choices = model.command_start.map_or(0..model.choices.len(), |start| {
         if command.is_some() {
             start..model.choices.len()
@@ -166,7 +186,17 @@ unsafe fn update(dialog: HWND, model: &Model<'_>) {
         .iter()
         .enumerate()
         .filter(|(index, _)| choices.contains(index))
-        .filter_map(|(index, name)| fuzzy_score(query, name).map(|score| (score, index)))
+        .filter_map(|(index, name)| {
+            if model.literal {
+                if query.chars().count() < 2 {
+                    return None;
+                }
+                let lower = name.to_lowercase();
+                let at = lower.find(&query.to_lowercase())?;
+                return Some((-(at.min(10_000) as i64) as _, index));
+            }
+            fuzzy_score(query, name).map(|score| (score, index))
+        })
         .collect();
     ranked.sort_by_key(|&(score, index)| (std::cmp::Reverse(score), index));
     let list = GetDlgItem(dialog, RESULTS);
