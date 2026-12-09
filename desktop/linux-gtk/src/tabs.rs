@@ -766,7 +766,11 @@ impl Window {
         });
         let target = Rc::downgrade(document);
         drag.connect_drag_cancel(move |_, _, reason| {
-            if reason != gdk::DragCancelReason::NoTarget {
+            // Dropped where no tab strip takes it: the tab becomes a window,
+            // as in Chrome. Wayland compositors report a drop over a window
+            // without a target as an error rather than "no target"; only
+            // Escape keeps the tab where it was.
+            if reason == gdk::DragCancelReason::UserCancelled {
                 return false;
             }
             let target = target.clone();
@@ -904,7 +908,8 @@ impl Window {
     }
 
     fn detach_tab(self: &Rc<Self>, id: u64) {
-        if self.movable_tab(id).is_none() {
+        // A window's only tab is already a window of its own.
+        if self.movable_tab(id).is_none() || self.tabs.borrow().len() < 2 {
             return;
         }
         let target = Rc::downgrade(self);
