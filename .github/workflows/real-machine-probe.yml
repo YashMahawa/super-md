@@ -1,0 +1,118 @@
+name: Real machine probe
+
+# Runs the native apps on real Windows and macOS machines (no Wine, no VM
+# translation) and records what a person would see and pay: screenshots of
+# each mode at 1920x1080, startup time and memory. Run it by hand:
+#   gh workflow run real-machine-probe.yml -f note=examples/physics-notes.smd
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: Note to open, relative to the repository
+        default: examples/physics-notes.smd
+        type: string
+      platforms:
+        description: windows, macos or both
+        default: both
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    if: inputs.platforms != 'macos'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/windows-native -> ../../target
+            smd-core -> ../target
+      - name: Build the app and the engine
+        run: |
+          cargo build --locked --release --manifest-path desktop/windows-native/Cargo.toml
+          cargo build --locked --release --manifest-path smd-core/Cargo.toml --bin smd-engine
+      - name: Set the display to 1920x1080
+        shell: pwsh
+        run: |
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public class Display {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra; public int dmFields;
+              public int dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels; public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+            }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string d, int m, ref DEVMODE dm);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int f);
+            public static int Set(int w, int h) {
+              DEVMODE dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              EnumDisplaySettings(null, -1, ref dm); dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x180000;
+              return ChangeDisplaySettings(ref dm, 0);
+            }
+          }
+          '@
+          "ChangeDisplaySettings: $([Display]::Set(1920, 1080))"
+      - name: Run the app on the note, screenshot each mode, measure
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory -Force probe | Out-Null
+          $app = Resolve-Path target\release\Reze.exe -ErrorAction SilentlyContinue
+          if (-not $app) { $app = Get-ChildItem target\release\*.exe | Where-Object Name -notlike 'smd-engine*' | Select-Object -First 1 -ExpandProperty FullName }
+          Copy-Item target\release\smd-engine.exe (Split-Path $app) -ErrorAction SilentlyContinue
+          $note = Resolve-Path "${{ inputs.note }}"
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $process = Start-Process -FilePath $app -ArgumentList "`"$note`"" -PassThru
+          while ($process.MainWindowHandle -eq 0 -and $clock.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 20; $process.Refresh() }
+          $window = $clock.Elapsed.TotalMilliseconds
+          Start-Sleep -Seconds 6
+          function Shot($name) {
+            $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bitmap = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+            $bitmap.Save("probe\$name.png"); $graphics.Dispose(); $bitmap.Dispose()
+          }
+          $shell = New-Object -ComObject WScript.Shell
+          function Mode($words) {
+            $null = $shell.AppActivate($process.Id); Start-Sleep -Milliseconds 300
+            [Windows.Forms.SendKeys]::SendWait('^p'); Start-Sleep -Milliseconds 700
+            [Windows.Forms.SendKeys]::SendWait(">$words"); Start-Sleep -Milliseconds 500
+            [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Seconds 3
+          }
+          Shot 'open'
+          Mode 'read mode'; Shot 'read'
+          Mode 'live mode'; Shot 'live'
+          Mode 'source mode'; Shot 'source'
+          Mode 'read mode'; Start-Sleep -Seconds 2
+          $process.Refresh()
+          $report = [ordered]@{
+            note = "${{ inputs.note }}"
+            windowShownMs = [math]::Round($window)
+            workingSetMB = [math]::Round($process.WorkingSet64 / 1MB, 1)
+            peakWorkingSetMB = [math]::Round($process.PeakWorkingSet64 / 1MB, 1)
+            privateMB = [math]::Round($process.PrivateMemorySize64 / 1MB, 1)
+            os = (Get-CimInstance Win32_OperatingSystem).Caption
+          }
+          $report | ConvertTo-Json | Tee-Object probe\report.json
+          "| Measure | Value |`n|---|---|" + ($report.GetEnumerator() | ForEach-Object { "`n| $($_.Key) | $($_.Value) |" }) >> $env:GITHUB_STEP_SUMMARY
+          Stop-Process -Id $process.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-probe
+          path: probe/
