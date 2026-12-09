@@ -108,23 +108,31 @@ impl Body {
         if let Some(probe) = probe {
             crate::media_copy::attach_hover(view.upcast_ref(), probe);
         }
-        let click = gtk::GestureClick::new();
-        click.set_button(gdk::BUTTON_PRIMARY);
+        // A click on a picture opens the viewer. The note's view gets the
+        // click (its pick stops at the card), so it passes it on here as
+        // `card.open-at`; a card in a card passes it on again.
+        view.add_css_class("step-card-view");
+        let open_at = gio::SimpleAction::new("open-at", Some(glib::VariantTy::new("(dd)").unwrap()));
         let target = view.downgrade();
         let pictures = graphics.as_ref().map(Rc::downgrade);
-        click.connect_released(move |gesture, presses, x, y| {
-            let (Some(view), Some(graphics)) = (target.upgrade(), pictures.as_ref().and_then(Weak::upgrade)) else {
+        open_at.connect_activate(move |_, parameter| {
+            let (Some(view), Some((x, y))) = (target.upgrade(), parameter.and_then(|value| value.get::<(f64, f64)>())) else {
                 return;
             };
-            if presses == 1 {
-                if let Some(root) = outermost_overlay(view.upcast_ref()) {
-                    if graphics.open_diagram(&root, x, y, |_, _, _| {}) {
-                        gesture.set_state(gtk::EventSequenceState::Claimed);
-                    }
-                }
+            let Some(text) = view.downcast_ref::<gtk::TextView>() else { return };
+            if open_click(text, x, y) {
+                return;
+            }
+            if crate::media_copy::on_button(text, x, y) {
+                return;
+            }
+            if let (Some(graphics), Some(root)) = (pictures.as_ref().and_then(Weak::upgrade), outermost_overlay(view.upcast_ref())) {
+                graphics.open_diagram(&root, x, y, |_, _, _| {});
             }
         });
-        view.add_controller(click);
+        let actions = gio::SimpleActionGroup::new();
+        actions.add_action(&open_at);
+        view.insert_action_group("card", Some(&actions));
         // Formulas and pictures load once the step is on screen and laid
         // out (a freshly mapped view has no height yet).
         let weak = graphics.as_ref().map(Rc::downgrade);
@@ -169,7 +177,56 @@ impl Body {
             graphics.schedule();
         }
     }
+
+    fn preload(&self) {
+        if let Some(graphics) = &self.graphics {
+            graphics.preload();
+        }
+    }
 }
+
+/// Passes a click at (`x`, `y`) in `view` on to the step card under it:
+/// GTK's pick stops at the text window, short of anchored widgets, so the
+/// card's buttons and pictures never see it. Returns whether a button
+/// took it (the caller claims the click so it is not handled twice).
+pub(super) fn open_click(view: &gtk::TextView, x: f64, y: f64) -> bool {
+    let point = gtk::graphene::Point::new(x as f32, y as f32);
+    if let Some((deck, _)) = crate::context_menu::nested_view(view, x, y, "step-cards") {
+        if let Some(button) = button_at(&deck, view, &point) {
+            button.emit_clicked();
+            return true;
+        }
+    }
+    if let Some((inner, point)) = crate::context_menu::nested_view(view, x, y, "step-card-view") {
+        let _ = inner.activate_action("card.open-at", Some(&(f64::from(point.x()), f64::from(point.y())).to_variant()));
+    }
+    false
+}
+
+/// The innermost sensitive button in `widget` under `point` (in `view`'s
+/// coordinates), outside any nested text view.
+fn button_at(widget: &gtk::Widget, view: &gtk::TextView, point: &gtk::graphene::Point) -> Option<gtk::Button> {
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if current.is_drawable() && !current.is::<gtk::TextView>() && current.compute_bounds(view).is_some_and(|bounds| bounds.contains_point(point)) {
+            if let Some(found) = button_at(&current, view, point) {
+                return Some(found);
+            }
+            if let Some(button) = current.downcast_ref::<gtk::Button>().filter(|button| button.is_sensitive()) {
+                return Some(button.clone());
+            }
+        }
+        child = current.next_sibling();
+    }
+    None
+}
+
+/// How far a presented step's text grows past the presenter's size: a
+/// caption beside or under a picture stays near body size, so a short one
+/// does not fill the side in display type; text alone grows more.
+const SIDE_CAP: f64 = 1.12;
+const UNDER_CAP: f64 = 1.1;
+const ALONE_CAP: f64 = 1.4;
 
 /// The app's root overlay (where viewers and toasts go): the outermost
 /// overlay above `widget`.
@@ -235,7 +292,9 @@ pub(super) struct Deck {
     presenting: bool,
     /// The deck this presenter mirrors (to hand the step back on exit).
     origin: RefCell<Weak<Deck>>,
-    scroll_watch: RefCell<Option<(glib::WeakRef<gtk::Adjustment>, glib::SignalHandlerId)>>,
+    scroll_watch: RefCell<Option<(glib::WeakRef<gtk::Adjustment>, [glib::SignalHandlerId; 2])>>,
+    /// A visibility check is queued for after the next layout.
+    recheck: Cell<bool>,
     swiped: Cell<bool>,
     swipe: Cell<f64>,
     /// In the presenter: the heading, the step's own scroller and the
@@ -568,6 +627,7 @@ impl Deck {
             presenting,
             origin: RefCell::new(Weak::new()),
             scroll_watch: RefCell::new(None),
+            recheck: Cell::new(false),
             swiped: Cell::new(false),
             swipe: Cell::new(0.0),
             fitting: step_scroller.map(|scroller| (heading, scroller, controls)),
@@ -740,9 +800,11 @@ impl Deck {
         let weak = Rc::downgrade(self);
         self.root.connect_unmap(move |_| {
             if let Some(deck) = weak.upgrade() {
-                if let Some((adjustment, handler)) = deck.scroll_watch.take() {
+                if let Some((adjustment, handlers)) = deck.scroll_watch.take() {
                     if let Some(adjustment) = adjustment.upgrade() {
-                        adjustment.disconnect(handler);
+                        for handler in handlers {
+                            adjustment.disconnect(handler);
+                        }
                     }
                 }
             }
@@ -758,12 +820,37 @@ impl Deck {
         };
         let adjustment = scroller.vadjustment();
         let weak = Rc::downgrade(self);
-        let handler = adjustment.connect_value_changed(move |_| {
+        let moved = adjustment.connect_value_changed(move |_| {
             if let Some(deck) = weak.upgrade() {
-                deck.update_visibility();
+                deck.check_visibility();
             }
         });
-        self.scroll_watch.replace(Some((adjustment.downgrade(), handler)));
+        // A zoom or a jump changes the page's range too.
+        let weak = Rc::downgrade(self);
+        let changed = adjustment.connect_changed(move |_| {
+            if let Some(deck) = weak.upgrade() {
+                deck.check_visibility();
+            }
+        });
+        self.scroll_watch.replace(Some((adjustment.downgrade(), [moved, changed])));
+    }
+
+    /// Check now, and again once the page is laid out: mid-jump or
+    /// mid-zoom the card's bounds are the old layout's, and a card judged
+    /// far away then stayed blank until the next scroll.
+    fn check_visibility(self: &Rc<Self>) {
+        self.update_visibility();
+        if self.recheck.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_full(glib::Priority::DEFAULT_IDLE, move || {
+            if let Some(deck) = weak.upgrade() {
+                deck.recheck.set(false);
+                deck.update_visibility();
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     /// Hide the stage while the card is more than a screen away.
@@ -862,6 +949,17 @@ impl Deck {
         }
         if let Some(Some((_, media, _, _))) = self.inline.get(index) {
             media.schedule();
+        }
+        // The steps either side are typeset and loaded already, so moving
+        // to them never shows a blank or half-drawn step.
+        for near in [index.checked_sub(1), Some(index + 1)].into_iter().flatten().filter(|near| *near < count) {
+            self.bodies[near].borrow().preload();
+            if let Some(media) = self.slides.get(near).and_then(|slide| slide.media.as_ref()) {
+                media.preload();
+            }
+            if let Some(Some((_, media, _, _))) = self.inline.get(near) {
+                media.preload();
+            }
         }
         if self.presenting {
             // The deck's intro opens the presentation; later steps get its
@@ -1052,10 +1150,10 @@ impl Deck {
                 }
                 slide.media_size.set((f64::from(room), media));
                 let height = room - header;
-                (text, height, fit(f64::from(text) * f64::from(height), 0.7, 1.45))
+                (text, height, fit(f64::from(text) * f64::from(height), 0.7, SIDE_CAP))
             }
             Shape::Stacked => {
-                let wanted = fit(f64::from(inner) * f64::from(room) * 0.18, 0.7, 1.15);
+                let wanted = fit(f64::from(inner) * f64::from(room) * 0.18, 0.7, UNDER_CAP);
                 let lines = (chars * 0.5 * wanted / f64::from(inner)).ceil().max(1.0);
                 let caption = ((lines * wanted * 1.6) as i32 + 12).min(room / 2);
                 let media = (room - header - caption - 16).max(room * 55 / 100).min(screen * 60 / 100);
@@ -1072,7 +1170,7 @@ impl Deck {
                 let wide = ["$$", "```", "\n|"].iter().any(|mark| slide.text.contains(mark));
                 let measure = if wide { inner } else { inner.min(1400) };
                 let height = room - header;
-                (measure, height, fit(f64::from(measure) * f64::from(height), 0.8, 1.8))
+                (measure, height, fit(f64::from(measure) * f64::from(height), 0.8, ALONE_CAP))
             }
         };
         slide.ceiling.set(f64::INFINITY);
@@ -1111,6 +1209,8 @@ impl Deck {
         }
         if index == self.current.get() {
             body.schedule();
+        } else if index.abs_diff(self.current.get()) == 1 {
+            body.preload();
         }
         self.bodies[index].replace(body);
     }
@@ -1207,8 +1307,8 @@ impl Deck {
     }
 
     /// Grow step `index`'s text (measured `tall` at its region's width)
-    /// toward the largest size that fits the free height: up to 1.8x the
-    /// presenter's size alone on a slide and 1.45x beside or under a
+    /// toward the largest size that fits the free height: up to `ALONE_CAP` times the
+    /// presenter's size alone on a slide and `SIDE_CAP` or `UNDER_CAP` by a
     /// picture (which may give up to half the room to its caption).
     /// Returns whether it changed the size.
     fn grow(&self, index: usize, tall: i32) -> bool {
@@ -1221,12 +1321,12 @@ impl Deck {
         let header = slide.header.measure(gtk::Orientation::Vertical, -1).1;
         let base = self.context.size * 1.45;
         let (free, cap) = match slide.shape {
-            Shape::TextOnly => (room - header - 8, 1.8),
-            Shape::MediaLeft | Shape::MediaRight => (room - header - 8, 1.45),
+            Shape::TextOnly => (room - header - 8, ALONE_CAP),
+            Shape::MediaLeft | Shape::MediaRight => (room - header - 8, SIDE_CAP),
             Shape::Stacked => {
                 let shown = slide.media.as_ref().map_or(0, |media| media.view.measure(gtk::Orientation::Vertical, slide.text_scroller.width().max(1)).1);
                 let spare = (shown - room / 2).max(0);
-                (room - header - 16 - shown + spare, 1.45)
+                (room - header - 16 - shown + spare, UNDER_CAP)
             }
         };
         let size = slide.size.get();

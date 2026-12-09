@@ -85,6 +85,9 @@ pub struct GraphicsPreview {
     remaining_bytes: Cell<u32>,
     font_scale: f64,
     shown: Cell<bool>,
+    /// Render everything, on screen or not (a step card's next and previous
+    /// steps, so moving to them never waits).
+    whole: Cell<bool>,
     /// Tallest a picture may be drawn (step cards keep pictures shorter).
     max_height: Cell<f64>,
     /// Diagrams may grow this much past their own size (the presenter).
@@ -150,6 +153,7 @@ impl GraphicsPreview {
             remaining_bytes: Cell::new(20 * 1024 * 1024),
             font_scale: font_size / crate::fonts::DEFAULT_SIZE,
             shown: Cell::new(true),
+            whole: Cell::new(false),
             max_height: Cell::new(MAX_PICTURE_HEIGHT),
             picture_scale: Cell::new(1.0),
             typeset: RefCell::new(HashMap::new()),
@@ -261,23 +265,37 @@ impl GraphicsPreview {
         });
     }
 
+    /// Typeset and load everything, whether or not it is on screen.
+    pub fn preload(self: &Rc<Self>) {
+        self.whole.set(true);
+        // An unseen view needs no wait for its first screen.
+        self.shown.set(true);
+        self.schedule();
+    }
+
     fn render_visible(self: &Rc<Self>) {
         let Some(view) = self.view.upgrade() else {
             return;
         };
-        if !view.is_mapped() {
+        let whole = self.whole.get();
+        if !whole && !view.is_mapped() {
             return;
         }
         let viewport = view.visible_rect();
-        if viewport.height() == 0 {
+        if !whole && viewport.height() == 0 {
             return;
         }
-        let (first, _) = view.line_at_y(viewport.y().saturating_sub(viewport.height() / 2).max(0));
-        let (mut last, _) = view.line_at_y(viewport.y() + viewport.height().saturating_mul(2));
+        let (first, mut last) = if whole {
+            (self.buffer.start_iter(), self.buffer.end_iter())
+        } else {
+            let (first, _) = view.line_at_y(viewport.y().saturating_sub(viewport.height() / 2).max(0));
+            let (last, _) = view.line_at_y(viewport.y() + viewport.height().saturating_mul(2));
+            (first, last)
+        };
         // Immediately after a tab maps GTK can report the buffer end before
         // laying out the actual viewport. Bound ahead-of-view decoding.
         let line_limit = first.line() + (viewport.height() / 7).clamp(80, 260);
-        if last.line() > line_limit {
+        if !whole && last.line() > line_limit {
             if let Some(iter) = self.buffer.iter_at_line(line_limit) {
                 last = iter;
             }

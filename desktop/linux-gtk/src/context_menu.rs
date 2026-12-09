@@ -193,15 +193,21 @@ pub(super) fn attach(view: &gtk::TextView, probe: Option<crate::media_copy::Prob
 /// widget point (`x`, `y`), and the point in it. Found by bounds: GTK's
 /// pick stops at the text window, short of anchored widgets.
 fn nested_menu(view: &gtk::TextView, x: f64, y: f64) -> Option<(gtk::Widget, gtk::graphene::Point)> {
-    fn search(widget: &gtk::Widget, view: &gtk::TextView, point: &gtk::graphene::Point) -> Option<(gtk::Widget, gtk::graphene::Point)> {
+    nested_view(view, x, y, "has-context-menu")
+}
+
+/// The outermost view inside `view` carrying css `class` under (`x`, `y`),
+/// with the point in its coordinates.
+pub(super) fn nested_view(view: &gtk::TextView, x: f64, y: f64, class: &str) -> Option<(gtk::Widget, gtk::graphene::Point)> {
+    fn search(widget: &gtk::Widget, view: &gtk::TextView, point: &gtk::graphene::Point, class: &str) -> Option<(gtk::Widget, gtk::graphene::Point)> {
         let mut child = widget.first_child();
         while let Some(current) = child {
             if current.is_drawable() && current.compute_bounds(view).is_some_and(|bounds| bounds.contains_point(point)) {
-                if current.has_css_class("has-context-menu") {
+                if current.has_css_class(class) {
                     let local = view.compute_point(&current, point)?;
                     return Some((current, local));
                 }
-                if let Some(found) = search(&current, view, point) {
+                if let Some(found) = search(&current, view, point, class) {
                     return Some(found);
                 }
             }
@@ -209,7 +215,7 @@ fn nested_menu(view: &gtk::TextView, x: f64, y: f64) -> Option<(gtk::Widget, gtk
         }
         None
     }
-    search(view.upcast_ref(), view, &gtk::graphene::Point::new(x as f32, y as f32))
+    search(view.upcast_ref(), view, &gtk::graphene::Point::new(x as f32, y as f32), class)
 }
 
 fn popup(view: &gtk::TextView, target: &Target, x: f64, y: f64) {
