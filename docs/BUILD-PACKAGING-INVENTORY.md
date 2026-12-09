@@ -62,19 +62,9 @@ wheel filenames, sizes, interpreter and cache-hit evidence, alongside
 `reader-assets-report.json`. Run
 `npm run build:native` to make a native-only reader build while preserving the
 default `npm run build` dev/legacy output; `npm run package:native` builds and
-packages the native desktop app locally. Run
-`node scripts/report-web-assets.mjs dist --verify-native --public-root public`
-for a compact summary or add `--output PATH` to save the full file inventory.
-The verifier requires both native HTML entries, generated legal notices and
-every file from `public/`. It follows static HTML, JS and CSS references,
-lists fonts, bytes, and files the static scan did not reach, and enforces that
-native reader bundles ship `.woff2`-only web fonts within the configured
-reachable reader font byte budget.
-
-This report is an investigation aid, not a pruning manifest. Runtime-generated
-URLs or assets loaded through APIs may not be visible to static tracing. No
-assets, fonts, Python dependencies, Qt resources or installer contents are
-removed based on the report alone. The build-time checksum path streams each
+packages the native desktop app locally.
+The Vite reader-asset report (`scripts/report-web-assets.mjs`) belonged to the
+legacy web reader and has been removed. The build-time checksum path streams each
 installer in 1 MiB blocks to avoid allocating the complete installer in RAM.
 
 ## Optional document-analysis worker experiment

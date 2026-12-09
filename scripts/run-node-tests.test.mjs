@@ -9,13 +9,12 @@ import { discoverNodeScriptTests, runNodeScriptTests } from './run-node-tests.mj
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptsDir, '..');
 
-test('discovers every standalone scripts/*.test.mjs suite including report-web-assets.test.mjs in deterministic order', () => {
+test('discovers every standalone scripts/*.test.mjs suite in deterministic order', () => {
   const discovered = discoverNodeScriptTests(scriptsDir).map(file =>
     path.relative(scriptsDir, file).split(path.sep).join('/'),
   );
   const expected = [
     'release-guards.test.mjs',
-    'report-web-assets.test.mjs',
     'run-node-tests.test.mjs',
   ];
   for (const suite of expected) {

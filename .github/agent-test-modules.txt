@@ -28,3 +28,4 @@ test_python_outputs
 test_python_runtime
 tests.test_mcp_disk_search
 tests.test_subpackage_paths
+tests.test_agent_contract

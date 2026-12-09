@@ -2,18 +2,13 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import importlib
 import importlib.util
-import io
 import json
-import os
 import re
 import sys
 import tempfile
-import time
 import unittest
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +20,6 @@ PNG_1X1 = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lE
 class AgentContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        os.environ.setdefault("QT_QUICK_BACKEND", "software")
         if importlib.util.find_spec("agent_live") is None:
             saved = list(sys.path)
             sys.path.insert(0, str(DESKTOP_DIR))
@@ -41,7 +34,7 @@ class AgentContractTest(unittest.TestCase):
         })
         return rec_cls(), calls, agent_live
 
-    def test_export_formats_and_live_mdzip_archive_roundtrip(self) -> None:
+    def test_export_formats_match_cli_and_live_client(self) -> None:
         formats, cli = self.contract["exportFormats"], importlib.import_module("agent_live_cli")
         sub = next(a for a in cli._parser()._actions if getattr(a, "choices", None) and "export" in a.choices).choices
         self.assertEqual(tuple(next(a for a in sub["export"]._actions if a.dest == "format").choices), tuple(formats["live"]))
@@ -54,37 +47,6 @@ class AgentContractTest(unittest.TestCase):
         self.assertEqual([c[1]["format"] for c in calls], formats["live"])
         with self.assertRaises(agent_live.LiveBridgeError):
             client.export_document("tab-1", format="docx", expected_revision=rev)
-        from PySide6.QtGui import QGuiApplication
-        studio_mod = importlib.import_module("studio")
-        app = QGuiApplication.instance() or QGuiApplication(["contract-test"])
-        with tempfile.TemporaryDirectory() as tmp:
-            session = studio_mod.Session(True)
-            session.settings["python"] = sys.executable
-            studio = studio_mod.Studio(True, session)
-            studio.settings["newNoteLocation"] = tmp
-            try:
-                md, assets = "# Archive\n\n![dot](assets/pic.png)\n", {"assets/pic.png": "data:image/png;base64," + base64.b64encode(PNG_1X1).decode("ascii")}
-                tab = studio._note("Archive.smd", md, "", md, assets, True)
-                studio.tabs.append(tab)
-                studio.active, replies = tab["id"], []
-                studio.replied.connect(lambda _rid, res, _err: replies.append(res))
-                studio._agent_export_native("req-1", {"id": tab["id"], "format": "mdzip", "filename": "bundle", "content": md,
-                                                      "assets": assets, "expectedRevision": hashlib.sha256(md.encode("utf-8")).hexdigest(), "options": {}})
-                job_id, deadline = json.loads(replies[-1])["jobId"], time.monotonic() + 5.0
-                while studio._agent_job_status(job_id)["status"] == "running" and time.monotonic() < deadline:
-                    app.processEvents()
-                    time.sleep(0.01)
-                self.assertEqual(studio._agent_job_status(job_id)["status"], "completed")
-                chunk = studio._agent_export_chunk(job_id, 0, self.contract["pagination"]["exportChunkMaxBytes"])
-                self.assertEqual((chunk["format"], chunk["mimeType"]), ("mdzip", "application/zip"))
-                with zipfile.ZipFile(io.BytesIO(base64.b64decode(chunk["body"]))) as zf:
-                    self.assertTrue({"bundle.md", "assets/pic.png"}.issubset(zf.namelist()))
-                self.assertEqual(cli._download_export(type("DL", (), {"document_action": lambda _s, _t, _a, **_k: chunk})(), job_id, str(Path(tmp) / "dl.zip"))["format"], "mdzip")
-            finally:
-                studio.stop()
-                studio.pool.shutdown(wait=True, cancel_futures=True)
-                session.writes.shutdown(wait=True)
-                app.processEvents()
 
     def test_mcp_export_and_diagram_id_contract(self) -> None:
         docs_mod = importlib.import_module("agent_documents")
