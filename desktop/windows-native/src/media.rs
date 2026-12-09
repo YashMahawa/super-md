@@ -1,6 +1,7 @@
 use crate::formulas::Picture;
 use resvg::{tiny_skia, usvg};
 use smd_document::{mermaid, Block, BlockKind, RunKind};
+use std::sync::atomic::{AtomicU8, Ordering};
 use smd_portable::{Note, MAX_IMAGE};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -63,7 +64,7 @@ pub fn render(
                 let picture = if mime == "image/svg+xml" {
                     themed_svg(&bytes, colors, svg)
                 } else {
-                    raster_picture(&bytes)
+                    raster_picture(&bytes, colors)
                 };
                 if let Some(mut picture) = picture.filter(|picture| picture.png.len() <= remaining)
                 {
@@ -175,12 +176,103 @@ fn themed_svg(
         Some([color.red, color.green, color.blue])
     }
     use std::str::FromStr;
-    let themed = rgb(&colors.background)
-        .zip(rgb(&colors.foreground))
-        .and_then(|(paper, ink)| {
-            crate::svg_theme::adapt(std::str::from_utf8(bytes).ok()?, paper, ink, false)
+    let mode = SVG_MODE.load(Ordering::Relaxed);
+    let pair = rgb(&colors.background).zip(rgb(&colors.foreground));
+    // Auto and Monochrome recolour paint by paint, as GTK does, so labels
+    // keep their contrast; the other modes work on the drawn pixels.
+    if matches!(mode, AUTO | MONOCHROME) {
+        let themed = pair.and_then(|(paper, ink)| {
+            crate::svg_theme::adapt(std::str::from_utf8(bytes).ok()?, paper, ink, mode == MONOCHROME)
         });
-    svg_picture(themed.as_ref().map_or(bytes, |text| text.as_bytes()), svg)
+        return svg_picture(themed.as_ref().map_or(bytes, |text| text.as_bytes()), svg);
+    }
+    let mut picture = svg_picture(bytes, svg)?;
+    if let Some((paper, ink)) = pair {
+        if let Some(png) = adapt_png(&picture.png, mode, true, paper, ink) {
+            picture.png = png;
+        }
+    }
+    Some(picture)
+}
+
+/// Settings › Reading › Images and Diagrams, as GTK's choices.
+pub const ORIGINAL: u8 = 0;
+pub const INVERT: u8 = 1;
+pub const AUTO: u8 = 2;
+pub const MONOCHROME: u8 = 3;
+pub const CONTRAST: u8 = 4;
+pub static IMAGE_MODE: AtomicU8 = AtomicU8::new(AUTO);
+pub static SVG_MODE: AtomicU8 = AtomicU8::new(AUTO);
+
+fn adapt_png(png: &[u8], mode: u8, vector: bool, paper: [u8; 3], ink: [u8; 3]) -> Option<Vec<u8>> {
+    let dark = u32::from(paper[0]) * 54 + u32::from(paper[1]) * 183 + u32::from(paper[2]) * 19 < 128 * 256;
+    if mode == ORIGINAL || mode == INVERT && !dark {
+        return None;
+    }
+    let mut image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgba8();
+    adapt_pixels(&mut image, mode, dark, vector, paper, ink);
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image).write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// GTK's picture look (assets.rs `Look::apply`), on straight RGBA.
+fn adapt_pixels(data: &mut [u8], mode: u8, dark: bool, vector: bool, paper: [u8; 3], ink: [u8; 3]) {
+    let lum = |pixel: &[u8]| (u32::from(pixel[0]) * 54 + u32::from(pixel[1]) * 183 + u32::from(pixel[2]) * 19) / 256;
+    let (mut light, mut darkish) = (0_usize, 0_usize);
+    for pixel in data.chunks_exact(4).step_by(67).filter(|pixel| pixel[3] > 200) {
+        let grayscale = lum(pixel);
+        light += usize::from(grayscale > 180);
+        darkish += usize::from(grayscale < 76);
+    }
+    let source_is_dark_paper = darkish > light * 4 && darkish > data.len() / (4 * 67 * 2);
+    let light_diagram = vector && dark && mode == AUTO && light > darkish * 4 && light > data.len() / (4 * 67 * 2);
+    let minimum_ink = (lum(&paper) + 100).min(180);
+    for pixel in data.chunks_exact_mut(4) {
+        if mode == CONTRAST {
+            for channel in 0..3 {
+                let alpha = u32::from(pixel[3]);
+                let backdrop = if dark { 235 } else { 246 };
+                pixel[channel] = ((u32::from(pixel[channel]) * alpha + backdrop * (255 - alpha)) / 255) as u8;
+            }
+            pixel[3] = 255;
+            continue;
+        }
+        if pixel[3] == 0 {
+            continue;
+        }
+        if mode == INVERT {
+            for channel in &mut pixel[..3] {
+                *channel = !*channel;
+            }
+            continue;
+        }
+        let maximum = *pixel[..3].iter().max().unwrap();
+        let range = maximum - pixel[..3].iter().min().unwrap();
+        let original_ink = light_diagram && lum(pixel) < 135;
+        let blend = if mode == MONOCHROME || original_ink && maximum < 105 && range <= 42 {
+            255
+        } else {
+            u32::from(34_u8.saturating_sub(range)) * 255 / 34
+        };
+        if blend != 0 {
+            let tone = if source_is_dark_paper { lum(pixel) } else { 255 - lum(pixel) };
+            for (channel, value) in pixel[..3].iter_mut().enumerate() {
+                let tinted = (u32::from(ink[channel]) * tone + u32::from(paper[channel]) * (255 - tone)) / 255;
+                *value = ((tinted * blend + u32::from(*value) * (255 - blend)) / 255) as u8;
+            }
+        }
+        if original_ink {
+            let current = lum(pixel);
+            if current < minimum_ink {
+                let amount = minimum_ink - current;
+                for value in &mut pixel[..3] {
+                    let channel = u32::from(*value);
+                    *value = (channel + (255 - channel) * amount / (255 - current)) as u8;
+                }
+            }
+        }
+    }
 }
 
 fn svg_picture(bytes: &[u8], options: &mut Option<usvg::Options<'static>>) -> Option<Picture> {
@@ -219,7 +311,7 @@ fn svg_picture(bytes: &[u8], options: &mut Option<usvg::Options<'static>>) -> Op
     picture(bitmap.encode_png().ok()?, width, height, 1120.0)
 }
 
-fn raster_picture(bytes: &[u8]) -> Option<Picture> {
+fn raster_picture(bytes: &[u8], colors: &mermaid::Palette) -> Option<Picture> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -234,6 +326,26 @@ fn raster_picture(bytes: &[u8]) -> Option<Picture> {
         decoded.thumbnail(2400, 2400)
     } else {
         decoded
+    };
+    let mode = IMAGE_MODE.load(Ordering::Relaxed);
+    let sized = {
+        let rgb = |color: &str| {
+            use std::str::FromStr;
+            svgtypes::Color::from_str(color).ok().map(|c| [c.red, c.green, c.blue])
+        };
+        match rgb(&colors.background).zip(rgb(&colors.foreground)) {
+            Some((paper, ink)) if mode != ORIGINAL => {
+                let dark = u32::from(paper[0]) * 54 + u32::from(paper[1]) * 183 + u32::from(paper[2]) * 19 < 128 * 256;
+                if mode == INVERT && !dark {
+                    sized
+                } else {
+                    let mut pixels = sized.to_rgba8();
+                    adapt_pixels(&mut pixels, mode, dark, false, paper, ink);
+                    image::DynamicImage::ImageRgba8(pixels)
+                }
+            }
+            _ => sized,
+        }
     };
     let mut png = Cursor::new(Vec::new());
     sized.write_to(&mut png, image::ImageFormat::Png).ok()?;

@@ -524,6 +524,8 @@ impl Window {
                 session.preferences.break_equations,
                 std::sync::atomic::Ordering::Relaxed,
             );
+            crate::media::IMAGE_MODE.store(session.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
+            crate::media::SVG_MODE.store(session.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
             read_surface::reading(reader, session.reading, session.preferences.reduce_motion);
         }
         self.apply_zoom();
@@ -1255,6 +1257,8 @@ impl Window {
                 appearance.preferences.break_equations,
                 std::sync::atomic::Ordering::Relaxed,
             );
+            crate::media::IMAGE_MODE.store(appearance.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
+            crate::media::SVG_MODE.store(appearance.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::formulas::WRAP_POINTS.store(0, std::sync::atomic::Ordering::Relaxed);
             read_surface::reading(
                 self.reader.get(),

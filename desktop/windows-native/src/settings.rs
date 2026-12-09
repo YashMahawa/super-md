@@ -86,6 +86,10 @@ const OPTIONS: [(Theme, &str); 4] = [
 ];
 
 const METRICS: [&str; 3] = ["Text size (%)", "Reading width (%)", "Vertical spacing"];
+/// Images and Diagrams appearance, GTK's choices in media.rs code order.
+const LOOKS: [&str; 5] = ["Original", "Invert in dark themes", "Auto adapt to theme", "Theme monochrome", "Separate from theme"];
+const LOOK_TITLES: [&str; 2] = ["Images", "Diagrams"];
+const LOOK: i32 = READING + 3;
 const SWITCHES: [&str; 5] = [
     "Restore previous tabs",
     "Auto-pair brackets and quotes",
@@ -313,6 +317,9 @@ unsafe fn position(hwnd: HWND) {
     for i in 0..METRICS.len() as i32 {
         layout.place(READING + i, start + 240, 80 + 58 * i, 110, 38);
     }
+    for i in 0..LOOK_TITLES.len() as i32 {
+        layout.place(LOOK + i, start + 240, 80 + 58 * (3 + i), 260, 220);
+    }
     for i in 0..SWITCHES.len() as i32 {
         layout.place(WRITING + i, start, 76 + i * 49, available, 40);
     }
@@ -346,7 +353,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
     for (page_index, first, count) in [
         (0, WORKSPACE, 9),
         (0, SWATCH, SWATCHES.len() as i32),
-        (1, READING, 3),
+        (1, READING, 5),
         (2, WRITING, SWITCHES.len() as i32),
         (3, MOTION, 1),
         (PY_PAGE, PY_LIST, PY_COUNT),
@@ -419,6 +426,9 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.youtube_cards = checked(WRITING + 2);
     values.preferences.split_sync = checked(WRITING + 3);
     values.preferences.break_equations = checked(WRITING + 4);
+    let choice = |id| SendMessageW(GetDlgItem(hwnd, id), CB_GETCURSEL, 0, 0).clamp(0, LOOKS.len() as isize - 1) as u8;
+    values.preferences.image_appearance = choice(LOOK);
+    values.preferences.svg_appearance = choice(LOOK + 1);
     values.preferences.reduce_motion = checked(MOTION);
     Ok(values)
 }
@@ -519,6 +529,14 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
         toggle(WRITING + i as i32, title, active);
     }
     toggle(MOTION, "Reduce motion", prefs.reduce_motion);
+    for (i, value) in [prefs.image_appearance, prefs.svg_appearance].into_iter().enumerate() {
+        let combo = add(LOOK + i as i32, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
+        for title in LOOKS {
+            let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+            SendMessageW(combo, CB_ADDSTRING, 0, wide.as_ptr() as isize);
+        }
+        SendMessageW(combo, CB_SETCURSEL, usize::from(value.min(4)), 0);
+    }
     let list_style = (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32 | WS_VSCROLL | WS_BORDER;
     add(PY_LIST, windows_sys::w!("LISTBOX"), "", list_style);
     button(PY_BROWSE, "Choose another Python…");
@@ -595,14 +613,14 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             );
         }
         1 => {
-            for (index, title) in METRICS.iter().enumerate() {
+            for (index, title) in METRICS.iter().chain(LOOK_TITLES.iter()).enumerate() {
                 view.text(dc, title, x, 83 + index as i32 * 58, 234);
             }
             view.text(
                 dc,
-                "Text follows the screen and Windows scaling; width adapts to this window.",
+                "Text follows the screen and Windows scaling; width adapts to this window. Auto recolours pictures and diagrams to the theme.",
                 x,
-                258,
+                374,
                 width,
             );
         }
