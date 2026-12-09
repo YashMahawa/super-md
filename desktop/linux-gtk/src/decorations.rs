@@ -726,7 +726,6 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
         .valign(gtk::Align::Center)
         .halign(gtk::Align::Center)
         .build();
-    chevron.set_hexpand(true);
     chevron.set_halign(gtk::Align::Center);
     chevron.set_valign(gtk::Align::Center);
     well.append(&chevron);
@@ -735,6 +734,9 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
     row.append(&gtk::Label::builder().label(name).valign(gtk::Align::Center).css_classes(["code-language"]).build());
     let count = if lines == 1 { tr("1 line").to_owned() } else { trf!("{count} lines", count = lines) };
     row.append(&gtk::Label::builder().label(count.as_str()).valign(gtk::Align::Center).css_classes(["code-lines"]).build());
+    // The whole row is the collapse target; its content starts at the
+    // left, the caret leading the language chip.
+    row.set_halign(gtk::Align::Start);
     let summary = gtk::Button::builder()
         .child(&row)
         .hexpand(true)

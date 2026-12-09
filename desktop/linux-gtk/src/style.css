@@ -486,14 +486,14 @@ expressive-slider { min-height: 44px; }
 }
 .code-header button.code-summary:hover { background: alpha(@smd_accent, 0.07); }
 .code-header .code-chevron-well {
-  min-width: 1.9em;
-  min-height: 1.9em;
+  min-width: 1.75em;
+  min-height: 1.75em;
   border-radius: 999px;
   background: alpha(@smd_accent, 0.14);
   color: @smd_accent;
 }
 .code-header button.code-summary:hover .code-chevron-well { background: alpha(@smd_accent, 0.22); }
-.code-header button.code-summary image.code-chevron { -gtk-icon-size: 1.4em; color: @smd_accent; }
+.code-header button.code-summary image.code-chevron { -gtk-icon-size: 1.25em; color: @smd_accent; }
 .code-header .code-language {
   padding: 0.12em 0.7em;
   border-radius: 999px;
