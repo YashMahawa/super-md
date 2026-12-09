@@ -279,7 +279,14 @@ internal open class NativeSourceEditor(
         // larger font, spreading heading lines in Live far apart.
         val extra = paint.fontSpacing * (lineSpacing - 1f)
         if (lineSpacingExtra != extra || lineSpacingMultiplier != 1f) setLineSpacing(extra, 1f)
-        if (paddingTop != top || paddingStart != gutter) setPaddingRelative(gutter, top, gutter, gutter)
+        if (paddingTop != top || paddingStart != gutter) {
+            // TextView clips its text at the top padding once scrolled, so the
+            // inset follows the toolbar: when the toolbar hides, the page uses
+            // that space. Scrolling by the change keeps the text where it was.
+            val moved = top - paddingTop
+            setPaddingRelative(gutter, top, gutter, gutter)
+            if (scrollY > 0 && moved != 0) scrollTo(scrollX, (scrollY + moved).coerceAtLeast(0))
+        }
         if (!TextUtils.equals(text, content)) bindText(content)
     }
 

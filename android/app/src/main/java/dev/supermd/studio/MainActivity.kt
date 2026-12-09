@@ -1397,7 +1397,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 // An accent tint that keeps text, maths and code readable under a selection.
                                 editor.highlightColor = palette.primary.copy(alpha = if (dark) .34f else .26f).toArgb()
                                 editor.look = look
-                                editor.bind(state.active.content, palette.onSurface.toArgb(), liveSize, state.lineHeight, chromeHeight + gutter, gutter)
+                                editor.bind(state.active.content, palette.onSurface.toArgb(), liveSize, state.lineHeight, (if (chromeShown) chromeHeight else 0) + gutter, gutter)
                             },
                             onRelease = { editor ->
                                 if (sourceEditor === editor) {
@@ -1432,7 +1432,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 // An accent tint that keeps text, maths and code readable under a selection.
                                 editor.highlightColor = palette.primary.copy(alpha = if (dark) .34f else .26f).toArgb()
                                 editor.bind(state.active.content, palette.onSurface.toArgb(),
-                                    sourceSize, state.lineHeight, chromeHeight + gutter, gutter)
+                                    sourceSize, state.lineHeight, (if (chromeShown) chromeHeight else 0) + gutter, gutter)
                             },
                             onRelease = { editor ->
                                 if (sourceEditor === editor) {
