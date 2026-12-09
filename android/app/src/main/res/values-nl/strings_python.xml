@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Pakketten voor codeblokken</string>
+    <string name="python_intro">Voer Python-codeblokken in je notities uit. Pakketten worden alleen gedownload als je erom vraagt, dus ze nemen geen ruimte in tot je ze nodig hebt.</string>
+    <string name="python_packages">Pakketten</string>
+    <string name="python_package_hint">Pakketnaam, bijv. pandas</string>
+    <string name="python_install">Installeren</string>
+    <string name="python_popular">Populair</string>
+    <string name="python_installed">Geïnstalleerd (%1$d)</string>
+    <string name="python_update">Bijwerken</string>
+    <string name="python_remove">Verwijderen</string>
+    <string name="python_installing">%1$s installeren…</string>
+    <string name="python_updating">%1$s bijwerken…</string>
+    <string name="python_removing">%1$s verwijderen…</string>
+    <string name="python_installed_done">%1$s geïnstalleerd.</string>
+    <string name="python_updated_done">%1$s is up-to-date.</string>
+    <string name="python_removed_done">%1$s verwijderd.</string>
+    <string name="python_install_failed">Kan %1$s niet installeren.</string>
+    <string name="python_show_details">Details tonen</string>
+    <string name="python_hide_details">Details verbergen</string>
+    <string name="python_none_installed">Nog geen pakketten. Gewone Python werkt ook zonder.</string>
+    <string name="python_missing_module">%1$s is niet geïnstalleerd voor deze Python.</string>
+    <string name="python_install_module">%1$s installeren</string>
+</resources>

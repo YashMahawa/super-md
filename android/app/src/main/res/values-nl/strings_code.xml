@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">Gekopieerd</string>
+    <string name="table_copied">Tabel gekopieerd als Markdown</string>
+    <string name="expand_code">Code uitklappen</string>
+    <string name="collapse_code">Code inklappen</string>
+    <plurals name="code_lines">
+        <item quantity="one">%d regel</item>
+        <item quantity="other">%d regels</item>
+    </plurals>
+    <string name="export_done_title">Geëxporteerd</string>
+    <string name="export_open">Openen</string>
+    <string name="export_show_in_files">Tonen in Bestanden</string>
+    <string name="done">Klaar</string>
+    <string name="find_previous">Vorige overeenkomst</string>
+    <string name="find_count">%1$d van %2$d</string>
+    <string name="find_none">Geen overeenkomsten</string>
+    <string name="image_copied">Afbeelding gekopieerd</string>
+    <string name="copy_image">Afbeelding kopiëren</string>
+    <string name="share_image">Afbeelding delen</string>
+    <string name="scroll_left">Naar links scrollen</string>
+    <string name="scroll_right">Naar rechts scrollen</string>
+</resources>

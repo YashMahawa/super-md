@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">已複製</string>
+    <string name="table_copied">已將表格複製為 Markdown</string>
+    <string name="expand_code">展開程式碼</string>
+    <string name="collapse_code">收合程式碼</string>
+    <plurals name="code_lines">
+        <item quantity="other">%d 行</item>
+    </plurals>
+    <string name="export_done_title">已匯出</string>
+    <string name="export_open">開啟</string>
+    <string name="export_show_in_files">在「檔案」中顯示</string>
+    <string name="done">完成</string>
+    <string name="find_previous">上一個相符項目</string>
+    <string name="find_count">第 %1$d 個，共 %2$d 個</string>
+    <string name="find_none">沒有相符項目</string>
+    <string name="image_copied">已複製圖片</string>
+    <string name="copy_image">複製圖片</string>
+    <string name="share_image">分享圖片</string>
+    <string name="scroll_left">向左捲動</string>
+    <string name="scroll_right">向右捲動</string>
+</resources>

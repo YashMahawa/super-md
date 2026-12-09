@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">程式碼區塊用的套件</string>
+    <string name="python_intro">在筆記中執行 Python 程式碼區塊。套件只會在你要求時下載，用到之前不佔空間。</string>
+    <string name="python_packages">套件</string>
+    <string name="python_package_hint">套件名稱，例如 pandas</string>
+    <string name="python_install">安裝</string>
+    <string name="python_popular">熱門</string>
+    <string name="python_installed">已安裝（%1$d）</string>
+    <string name="python_update">更新</string>
+    <string name="python_remove">移除</string>
+    <string name="python_installing">正在安裝 %1$s…</string>
+    <string name="python_updating">正在更新 %1$s…</string>
+    <string name="python_removing">正在移除 %1$s…</string>
+    <string name="python_installed_done">已安裝 %1$s。</string>
+    <string name="python_updated_done">%1$s 已是最新版本。</string>
+    <string name="python_removed_done">已移除 %1$s。</string>
+    <string name="python_install_failed">無法安裝 %1$s。</string>
+    <string name="python_show_details">顯示詳細資料</string>
+    <string name="python_hide_details">隱藏詳細資料</string>
+    <string name="python_none_installed">目前沒有套件。不裝套件也能執行一般 Python。</string>
+    <string name="python_missing_module">這個 Python 尚未安裝 %1$s。</string>
+    <string name="python_install_module">安裝 %1$s</string>
+</resources>

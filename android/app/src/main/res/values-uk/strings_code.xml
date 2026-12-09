@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">Скопійовано</string>
+    <string name="table_copied">Таблицю скопійовано як Markdown</string>
+    <string name="expand_code">Розгорнути код</string>
+    <string name="collapse_code">Згорнути код</string>
+    <plurals name="code_lines">
+        <item quantity="one">%d рядок</item>
+        <item quantity="few">%d рядки</item>
+        <item quantity="many">%d рядків</item>
+        <item quantity="other">%d рядка</item>
+    </plurals>
+    <string name="export_done_title">Експортовано</string>
+    <string name="export_open">Відкрити</string>
+    <string name="export_show_in_files">Показати у «Файлах»</string>
+    <string name="done">Готово</string>
+    <string name="find_previous">Попередній збіг</string>
+    <string name="find_count">%1$d з %2$d</string>
+    <string name="find_none">Немає збігів</string>
+    <string name="image_copied">Зображення скопійовано</string>
+    <string name="copy_image">Копіювати зображення</string>
+    <string name="share_image">Поділитися зображенням</string>
+    <string name="scroll_left">Прокрутити ліворуч</string>
+    <string name="scroll_right">Прокрутити праворуч</string>
+</resources>

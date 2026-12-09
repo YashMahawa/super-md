@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Pakete für Codeblöcke</string>
+    <string name="python_intro">Python-Codeblöcke in deinen Notizen ausführen. Pakete werden nur auf Wunsch heruntergeladen und belegen keinen Platz, bis du sie brauchst.</string>
+    <string name="python_packages">Pakete</string>
+    <string name="python_package_hint">Paketname, z. B. pandas</string>
+    <string name="python_install">Installieren</string>
+    <string name="python_popular">Beliebt</string>
+    <string name="python_installed">Installiert (%1$d)</string>
+    <string name="python_update">Aktualisieren</string>
+    <string name="python_remove">Entfernen</string>
+    <string name="python_installing">%1$s wird installiert…</string>
+    <string name="python_updating">%1$s wird aktualisiert…</string>
+    <string name="python_removing">%1$s wird entfernt…</string>
+    <string name="python_installed_done">%1$s installiert.</string>
+    <string name="python_updated_done">%1$s ist aktuell.</string>
+    <string name="python_removed_done">%1$s entfernt.</string>
+    <string name="python_install_failed">%1$s konnte nicht installiert werden.</string>
+    <string name="python_show_details">Details zeigen</string>
+    <string name="python_hide_details">Details ausblenden</string>
+    <string name="python_none_installed">Noch keine Pakete. Einfaches Python funktioniert auch ohne.</string>
+    <string name="python_missing_module">%1$s ist für dieses Python nicht installiert.</string>
+    <string name="python_install_module">%1$s installieren</string>
+</resources>

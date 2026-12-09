@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">Disalin</string>
+    <string name="table_copied">Tabel disalin sebagai Markdown</string>
+    <string name="expand_code">Bentangkan kode</string>
+    <string name="collapse_code">Ciutkan kode</string>
+    <plurals name="code_lines">
+        <item quantity="other">%d baris</item>
+    </plurals>
+    <string name="export_done_title">Diekspor</string>
+    <string name="export_open">Buka</string>
+    <string name="export_show_in_files">Tampilkan di File</string>
+    <string name="done">Selesai</string>
+    <string name="find_previous">Kecocokan sebelumnya</string>
+    <string name="find_count">%1$d dari %2$d</string>
+    <string name="find_none">Tidak ada kecocokan</string>
+    <string name="image_copied">Gambar disalin</string>
+    <string name="copy_image">Salin gambar</string>
+    <string name="share_image">Bagikan gambar</string>
+    <string name="scroll_left">Gulir ke kiri</string>
+    <string name="scroll_right">Gulir ke kanan</string>
+</resources>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">कॉपी हो गया</string>
+    <string name="table_copied">टेबल Markdown के रूप में कॉपी हुई</string>
+    <string name="expand_code">कोड खोलें</string>
+    <string name="collapse_code">कोड समेटें</string>
+    <plurals name="code_lines">
+        <item quantity="one">%d पंक्ति</item>
+        <item quantity="other">%d पंक्तियाँ</item>
+    </plurals>
+    <string name="export_done_title">एक्सपोर्ट हो गया</string>
+    <string name="export_open">खोलें</string>
+    <string name="export_show_in_files">Files में दिखाएँ</string>
+    <string name="done">हो गया</string>
+    <string name="find_previous">पिछला मिलान</string>
+    <string name="find_count">%2$d में से %1$d</string>
+    <string name="find_none">कोई मिलान नहीं</string>
+    <string name="image_copied">इमेज कॉपी हुई</string>
+    <string name="copy_image">इमेज कॉपी करें</string>
+    <string name="share_image">इमेज शेयर करें</string>
+    <string name="scroll_left">बाएँ स्क्रॉल करें</string>
+    <string name="scroll_right">दाएँ स्क्रॉल करें</string>
+</resources>

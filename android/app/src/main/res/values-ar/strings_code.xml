@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">تم النسخ</string>
+    <string name="table_copied">تم نسخ الجدول بصيغة Markdown</string>
+    <string name="expand_code">توسيع الكود</string>
+    <string name="collapse_code">طي الكود</string>
+    <plurals name="code_lines">
+        <item quantity="zero">%d سطر</item>
+        <item quantity="one">سطر واحد</item>
+        <item quantity="two">سطران</item>
+        <item quantity="few">%d أسطر</item>
+        <item quantity="many">%d سطرًا</item>
+        <item quantity="other">%d سطر</item>
+    </plurals>
+    <string name="export_done_title">تم التصدير</string>
+    <string name="export_open">فتح</string>
+    <string name="export_show_in_files">عرض في الملفات</string>
+    <string name="done">تم</string>
+    <string name="find_previous">التطابق السابق</string>
+    <string name="find_count">%1$d من %2$d</string>
+    <string name="find_none">لا توجد تطابقات</string>
+    <string name="image_copied">تم نسخ الصورة</string>
+    <string name="copy_image">نسخ الصورة</string>
+    <string name="share_image">مشاركة الصورة</string>
+    <string name="scroll_left">التمرير لليسار</string>
+    <string name="scroll_right">التمرير لليمين</string>
+</resources>

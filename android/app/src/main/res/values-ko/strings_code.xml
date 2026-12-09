@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">복사됨</string>
+    <string name="table_copied">표를 Markdown으로 복사했습니다</string>
+    <string name="expand_code">코드 펼치기</string>
+    <string name="collapse_code">코드 접기</string>
+    <plurals name="code_lines">
+        <item quantity="other">%d줄</item>
+    </plurals>
+    <string name="export_done_title">내보냄</string>
+    <string name="export_open">열기</string>
+    <string name="export_show_in_files">파일에서 보기</string>
+    <string name="done">완료</string>
+    <string name="find_previous">이전 결과</string>
+    <string name="find_count">%1$d/%2$d</string>
+    <string name="find_none">결과 없음</string>
+    <string name="image_copied">이미지를 복사했습니다</string>
+    <string name="copy_image">이미지 복사</string>
+    <string name="share_image">이미지 공유</string>
+    <string name="scroll_left">왼쪽으로 스크롤</string>
+    <string name="scroll_right">오른쪽으로 스크롤</string>
+</resources>

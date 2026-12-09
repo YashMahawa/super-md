@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">কোড ব্লকের জন্য প্যাকেজ</string>
+    <string name="python_intro">আপনার নোটে Python কোড ব্লক চালান। প্যাকেজ শুধু আপনি চাইলে ডাউনলোড হয়, তাই প্রয়োজন না হওয়া পর্যন্ত কোনো জায়গা নেয় না।</string>
+    <string name="python_packages">প্যাকেজ</string>
+    <string name="python_package_hint">প্যাকেজের নাম, যেমন pandas</string>
+    <string name="python_install">ইনস্টল করুন</string>
+    <string name="python_popular">জনপ্রিয়</string>
+    <string name="python_installed">ইনস্টল করা (%1$d)</string>
+    <string name="python_update">আপডেট করুন</string>
+    <string name="python_remove">সরান</string>
+    <string name="python_installing">%1$s ইনস্টল হচ্ছে…</string>
+    <string name="python_updating">%1$s আপডেট হচ্ছে…</string>
+    <string name="python_removing">%1$s সরানো হচ্ছে…</string>
+    <string name="python_installed_done">%1$s ইনস্টল হয়েছে।</string>
+    <string name="python_updated_done">%1$s হালনাগাদ আছে।</string>
+    <string name="python_removed_done">%1$s সরানো হয়েছে।</string>
+    <string name="python_install_failed">%1$s ইনস্টল করা যায়নি।</string>
+    <string name="python_show_details">বিস্তারিত দেখান</string>
+    <string name="python_hide_details">বিস্তারিত লুকান</string>
+    <string name="python_none_installed">এখনও কোনো প্যাকেজ নেই। সাধারণ Python এগুলো ছাড়াই চলে।</string>
+    <string name="python_missing_module">%1$s এই Python-এর জন্য ইনস্টল করা নেই।</string>
+    <string name="python_install_module">%1$s ইনস্টল করুন</string>
+</resources>

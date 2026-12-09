@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">Скопировано</string>
+    <string name="table_copied">Таблица скопирована как Markdown</string>
+    <string name="expand_code">Развернуть код</string>
+    <string name="collapse_code">Свернуть код</string>
+    <plurals name="code_lines">
+        <item quantity="one">%d строка</item>
+        <item quantity="few">%d строки</item>
+        <item quantity="many">%d строк</item>
+        <item quantity="other">%d строки</item>
+    </plurals>
+    <string name="export_done_title">Экспортировано</string>
+    <string name="export_open">Открыть</string>
+    <string name="export_show_in_files">Показать в «Файлах»</string>
+    <string name="done">Готово</string>
+    <string name="find_previous">Предыдущее совпадение</string>
+    <string name="find_count">%1$d из %2$d</string>
+    <string name="find_none">Нет совпадений</string>
+    <string name="image_copied">Изображение скопировано</string>
+    <string name="copy_image">Копировать изображение</string>
+    <string name="share_image">Поделиться изображением</string>
+    <string name="scroll_left">Прокрутить влево</string>
+    <string name="scroll_right">Прокрутить вправо</string>
+</resources>

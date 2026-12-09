@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Paquets pour les blocs de code</string>
+    <string name="python_intro">Exécutez les blocs de code Python de vos notes. Les paquets ne sont téléchargés qu\'à votre demande et n\'occupent aucun espace avant d\'être utiles.</string>
+    <string name="python_packages">Paquets</string>
+    <string name="python_package_hint">Nom du paquet, ex. pandas</string>
+    <string name="python_install">Installer</string>
+    <string name="python_popular">Populaires</string>
+    <string name="python_installed">Installés (%1$d)</string>
+    <string name="python_update">Mettre à jour</string>
+    <string name="python_remove">Supprimer</string>
+    <string name="python_installing">Installation de %1$s…</string>
+    <string name="python_updating">Mise à jour de %1$s…</string>
+    <string name="python_removing">Suppression de %1$s…</string>
+    <string name="python_installed_done">%1$s installé.</string>
+    <string name="python_updated_done">%1$s est à jour.</string>
+    <string name="python_removed_done">%1$s supprimé.</string>
+    <string name="python_install_failed">Impossible d\'installer %1$s.</string>
+    <string name="python_show_details">Afficher les détails</string>
+    <string name="python_hide_details">Masquer les détails</string>
+    <string name="python_none_installed">Aucun paquet pour l\'instant. Python fonctionne très bien sans.</string>
+    <string name="python_missing_module">%1$s n\'est pas installé pour ce Python.</string>
+    <string name="python_install_module">Installer %1$s</string>
+</resources>

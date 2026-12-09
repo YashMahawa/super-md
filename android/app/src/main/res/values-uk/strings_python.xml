@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Пакети для блоків коду</string>
+    <string name="python_intro">Запускайте блоки коду Python у нотатках. Пакети завантажуються лише на ваш запит, тож не займають місця, доки не знадобляться.</string>
+    <string name="python_packages">Пакети</string>
+    <string name="python_package_hint">Назва пакета, наприклад pandas</string>
+    <string name="python_install">Установити</string>
+    <string name="python_popular">Популярні</string>
+    <string name="python_installed">Установлено (%1$d)</string>
+    <string name="python_update">Оновити</string>
+    <string name="python_remove">Видалити</string>
+    <string name="python_installing">Установлення %1$s…</string>
+    <string name="python_updating">Оновлення %1$s…</string>
+    <string name="python_removing">Видалення %1$s…</string>
+    <string name="python_installed_done">%1$s установлено.</string>
+    <string name="python_updated_done">%1$s оновлено.</string>
+    <string name="python_removed_done">%1$s видалено.</string>
+    <string name="python_install_failed">Не вдалося встановити %1$s.</string>
+    <string name="python_show_details">Показати подробиці</string>
+    <string name="python_hide_details">Сховати подробиці</string>
+    <string name="python_none_installed">Пакетів поки немає. Звичайний Python працює і без них.</string>
+    <string name="python_missing_module">%1$s не встановлено для цього Python.</string>
+    <string name="python_install_module">Установити %1$s</string>
+</resources>

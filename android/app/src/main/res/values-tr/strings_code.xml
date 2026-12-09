@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">Kopyalandı</string>
+    <string name="table_copied">Tablo Markdown olarak kopyalandı</string>
+    <string name="expand_code">Kodu genişlet</string>
+    <string name="collapse_code">Kodu daralt</string>
+    <plurals name="code_lines">
+        <item quantity="one">%d satır</item>
+        <item quantity="other">%d satır</item>
+    </plurals>
+    <string name="export_done_title">Dışa aktarıldı</string>
+    <string name="export_open">Aç</string>
+    <string name="export_show_in_files">Dosyalar\'da göster</string>
+    <string name="done">Bitti</string>
+    <string name="find_previous">Önceki eşleşme</string>
+    <string name="find_count">%1$d / %2$d</string>
+    <string name="find_none">Eşleşme yok</string>
+    <string name="image_copied">Görsel kopyalandı</string>
+    <string name="copy_image">Görseli kopyala</string>
+    <string name="share_image">Görseli paylaş</string>
+    <string name="scroll_left">Sola kaydır</string>
+    <string name="scroll_right">Sağa kaydır</string>
+</resources>

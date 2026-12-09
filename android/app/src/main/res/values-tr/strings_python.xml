@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Kod blokları için paketler</string>
+    <string name="python_intro">Notlarındaki Python kod bloklarını çalıştır. Paketler yalnızca istediğinde indirilir, bu yüzden gerekene kadar yer kaplamaz.</string>
+    <string name="python_packages">Paketler</string>
+    <string name="python_package_hint">Paket adı, ör. pandas</string>
+    <string name="python_install">Yükle</string>
+    <string name="python_popular">Popüler</string>
+    <string name="python_installed">Yüklü (%1$d)</string>
+    <string name="python_update">Güncelle</string>
+    <string name="python_remove">Kaldır</string>
+    <string name="python_installing">%1$s yükleniyor…</string>
+    <string name="python_updating">%1$s güncelleniyor…</string>
+    <string name="python_removing">%1$s kaldırılıyor…</string>
+    <string name="python_installed_done">%1$s yüklendi.</string>
+    <string name="python_updated_done">%1$s güncel.</string>
+    <string name="python_removed_done">%1$s kaldırıldı.</string>
+    <string name="python_install_failed">%1$s yüklenemedi.</string>
+    <string name="python_show_details">Ayrıntıları göster</string>
+    <string name="python_hide_details">Ayrıntıları gizle</string>
+    <string name="python_none_installed">Henüz paket yok. Sade Python paketsiz de çalışır.</string>
+    <string name="python_missing_module">%1$s bu Python için yüklü değil.</string>
+    <string name="python_install_module">%1$s yükle</string>
+</resources>

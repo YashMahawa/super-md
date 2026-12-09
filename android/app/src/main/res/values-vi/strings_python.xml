@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Gói cho khối mã</string>
+    <string name="python_intro">Chạy các khối mã Python trong ghi chú. Gói chỉ được tải khi bạn yêu cầu nên không chiếm dung lượng cho đến khi cần.</string>
+    <string name="python_packages">Gói</string>
+    <string name="python_package_hint">Tên gói, ví dụ pandas</string>
+    <string name="python_install">Cài đặt</string>
+    <string name="python_popular">Phổ biến</string>
+    <string name="python_installed">Đã cài (%1$d)</string>
+    <string name="python_update">Cập nhật</string>
+    <string name="python_remove">Gỡ</string>
+    <string name="python_installing">Đang cài %1$s…</string>
+    <string name="python_updating">Đang cập nhật %1$s…</string>
+    <string name="python_removing">Đang gỡ %1$s…</string>
+    <string name="python_installed_done">Đã cài %1$s.</string>
+    <string name="python_updated_done">%1$s đã là bản mới nhất.</string>
+    <string name="python_removed_done">Đã gỡ %1$s.</string>
+    <string name="python_install_failed">Không thể cài %1$s.</string>
+    <string name="python_show_details">Hiện chi tiết</string>
+    <string name="python_hide_details">Ẩn chi tiết</string>
+    <string name="python_none_installed">Chưa có gói nào. Python thuần vẫn chạy mà không cần gói.</string>
+    <string name="python_missing_module">%1$s chưa được cài cho Python này.</string>
+    <string name="python_install_module">Cài %1$s</string>
+</resources>

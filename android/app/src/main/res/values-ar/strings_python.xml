@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">حزم لكتل الكود</string>
+    <string name="python_intro">شغّل كتل كود Python في ملاحظاتك. لا تُنزَّل الحزم إلا عند طلبك، لذا لا تشغل أي مساحة حتى تحتاج إليها.</string>
+    <string name="python_packages">الحزم</string>
+    <string name="python_package_hint">اسم الحزمة، مثل pandas</string>
+    <string name="python_install">تثبيت</string>
+    <string name="python_popular">الأكثر شيوعًا</string>
+    <string name="python_installed">المثبّتة (%1$d)</string>
+    <string name="python_update">تحديث</string>
+    <string name="python_remove">إزالة</string>
+    <string name="python_installing">جارٍ تثبيت %1$s…</string>
+    <string name="python_updating">جارٍ تحديث %1$s…</string>
+    <string name="python_removing">جارٍ إزالة %1$s…</string>
+    <string name="python_installed_done">تم تثبيت %1$s.</string>
+    <string name="python_updated_done">%1$s محدَّث.</string>
+    <string name="python_removed_done">تمت إزالة %1$s.</string>
+    <string name="python_install_failed">تعذّر تثبيت %1$s.</string>
+    <string name="python_show_details">عرض التفاصيل</string>
+    <string name="python_hide_details">إخفاء التفاصيل</string>
+    <string name="python_none_installed">لا توجد حزم بعد. يعمل Python العادي بدونها.</string>
+    <string name="python_missing_module">%1$s غير مثبّت لهذا الإصدار من Python.</string>
+    <string name="python_install_module">تثبيت %1$s</string>
+</resources>

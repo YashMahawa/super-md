@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">코드 블록용 패키지</string>
+    <string name="python_intro">노트의 Python 코드 블록을 실행합니다. 패키지는 요청할 때만 다운로드되므로 필요할 때까지 공간을 차지하지 않습니다.</string>
+    <string name="python_packages">패키지</string>
+    <string name="python_package_hint">패키지 이름(예: pandas)</string>
+    <string name="python_install">설치</string>
+    <string name="python_popular">인기</string>
+    <string name="python_installed">설치됨(%1$d)</string>
+    <string name="python_update">업데이트</string>
+    <string name="python_remove">제거</string>
+    <string name="python_installing">%1$s 설치 중…</string>
+    <string name="python_updating">%1$s 업데이트 중…</string>
+    <string name="python_removing">%1$s 제거 중…</string>
+    <string name="python_installed_done">%1$s 설치됨.</string>
+    <string name="python_updated_done">%1$s은(는) 최신 버전입니다.</string>
+    <string name="python_removed_done">%1$s 제거됨.</string>
+    <string name="python_install_failed">%1$s을(를) 설치하지 못했습니다.</string>
+    <string name="python_show_details">세부정보 보기</string>
+    <string name="python_hide_details">세부정보 숨기기</string>
+    <string name="python_none_installed">아직 패키지가 없습니다. 기본 Python은 패키지 없이도 작동합니다.</string>
+    <string name="python_missing_module">이 Python에 %1$s이(가) 설치되어 있지 않습니다.</string>
+    <string name="python_install_module">%1$s 설치</string>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">Đã sao chép</string>
+    <string name="table_copied">Đã sao chép bảng dưới dạng Markdown</string>
+    <string name="expand_code">Mở rộng mã</string>
+    <string name="collapse_code">Thu gọn mã</string>
+    <plurals name="code_lines">
+        <item quantity="other">%d dòng</item>
+    </plurals>
+    <string name="export_done_title">Đã xuất</string>
+    <string name="export_open">Mở</string>
+    <string name="export_show_in_files">Hiện trong Tệp</string>
+    <string name="done">Xong</string>
+    <string name="find_previous">Kết quả trước</string>
+    <string name="find_count">%1$d/%2$d</string>
+    <string name="find_none">Không có kết quả</string>
+    <string name="image_copied">Đã sao chép hình ảnh</string>
+    <string name="copy_image">Sao chép hình ảnh</string>
+    <string name="share_image">Chia sẻ hình ảnh</string>
+    <string name="scroll_left">Cuộn sang trái</string>
+    <string name="scroll_right">Cuộn sang phải</string>
+</resources>

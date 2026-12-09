@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Pacotes para blocos de código</string>
+    <string name="python_intro">Execute blocos de código Python nas suas notas. Os pacotes só são baixados quando você pede, então não ocupam espaço até serem necessários.</string>
+    <string name="python_packages">Pacotes</string>
+    <string name="python_package_hint">Nome do pacote, ex.: pandas</string>
+    <string name="python_install">Instalar</string>
+    <string name="python_popular">Populares</string>
+    <string name="python_installed">Instalados (%1$d)</string>
+    <string name="python_update">Atualizar</string>
+    <string name="python_remove">Remover</string>
+    <string name="python_installing">Instalando %1$s…</string>
+    <string name="python_updating">Atualizando %1$s…</string>
+    <string name="python_removing">Removendo %1$s…</string>
+    <string name="python_installed_done">%1$s instalado.</string>
+    <string name="python_updated_done">%1$s está atualizado.</string>
+    <string name="python_removed_done">%1$s removido.</string>
+    <string name="python_install_failed">Não foi possível instalar %1$s.</string>
+    <string name="python_show_details">Mostrar detalhes</string>
+    <string name="python_hide_details">Ocultar detalhes</string>
+    <string name="python_none_installed">Nenhum pacote ainda. O Python simples funciona sem nenhum.</string>
+    <string name="python_missing_module">%1$s não está instalado para este Python.</string>
+    <string name="python_install_module">Instalar %1$s</string>
+</resources>

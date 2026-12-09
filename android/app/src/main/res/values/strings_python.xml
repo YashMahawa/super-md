@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="python_title">Python</string>
+<resources>
+    <string name="python_title" translatable="false">Python</string>
     <string name="python_section_desc">Packages for code blocks</string>
     <string name="python_intro">Run Python code blocks in your notes. Packages are downloaded only when you ask, so they take no space until you need them.</string>
     <string name="python_packages">Packages</string>
@@ -22,5 +22,5 @@
     <string name="python_none_installed">No packages yet. Plain Python works without any.</string>
     <string name="python_missing_module">%1$s isn\'t installed for this Python.</string>
     <string name="python_install_module">Install %1$s</string>
-    <string name="python_installed_check">✓ %1$s</string>
+    <string name="python_installed_check" translatable="false">✓ %1$s</string>
 </resources>

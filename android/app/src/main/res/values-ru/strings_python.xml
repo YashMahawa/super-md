@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Пакеты для блоков кода</string>
+    <string name="python_intro">Запускайте блоки кода Python в заметках. Пакеты скачиваются только по вашему запросу и не занимают место, пока не понадобятся.</string>
+    <string name="python_packages">Пакеты</string>
+    <string name="python_package_hint">Имя пакета, например pandas</string>
+    <string name="python_install">Установить</string>
+    <string name="python_popular">Популярные</string>
+    <string name="python_installed">Установлено (%1$d)</string>
+    <string name="python_update">Обновить</string>
+    <string name="python_remove">Удалить</string>
+    <string name="python_installing">Установка %1$s…</string>
+    <string name="python_updating">Обновление %1$s…</string>
+    <string name="python_removing">Удаление %1$s…</string>
+    <string name="python_installed_done">%1$s установлен.</string>
+    <string name="python_updated_done">%1$s обновлён.</string>
+    <string name="python_removed_done">%1$s удалён.</string>
+    <string name="python_install_failed">Не удалось установить %1$s.</string>
+    <string name="python_show_details">Показать подробности</string>
+    <string name="python_hide_details">Скрыть подробности</string>
+    <string name="python_none_installed">Пакетов пока нет. Обычный Python работает и без них.</string>
+    <string name="python_missing_module">%1$s не установлен для этого Python.</string>
+    <string name="python_install_module">Установить %1$s</string>
+</resources>

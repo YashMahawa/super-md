@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">コピーしました</string>
+    <string name="table_copied">表を Markdown としてコピーしました</string>
+    <string name="expand_code">コードを展開</string>
+    <string name="collapse_code">コードを折りたたむ</string>
+    <plurals name="code_lines">
+        <item quantity="other">%d 行</item>
+    </plurals>
+    <string name="export_done_title">エクスポートしました</string>
+    <string name="export_open">開く</string>
+    <string name="export_show_in_files">ファイルで表示</string>
+    <string name="done">完了</string>
+    <string name="find_previous">前の一致</string>
+    <string name="find_count">%1$d / %2$d</string>
+    <string name="find_none">一致なし</string>
+    <string name="image_copied">画像をコピーしました</string>
+    <string name="copy_image">画像をコピー</string>
+    <string name="share_image">画像を共有</string>
+    <string name="scroll_left">左にスクロール</string>
+    <string name="scroll_right">右にスクロール</string>
+</resources>

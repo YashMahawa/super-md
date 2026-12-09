@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_section_desc">Paket untuk blok kode</string>
+    <string name="python_intro">Jalankan blok kode Python di catatan Anda. Paket hanya diunduh saat Anda memintanya, jadi tidak memakan ruang sampai dibutuhkan.</string>
+    <string name="python_packages">Paket</string>
+    <string name="python_package_hint">Nama paket, mis. pandas</string>
+    <string name="python_install">Instal</string>
+    <string name="python_popular">Populer</string>
+    <string name="python_installed">Terinstal (%1$d)</string>
+    <string name="python_update">Perbarui</string>
+    <string name="python_remove">Hapus</string>
+    <string name="python_installing">Menginstal %1$s…</string>
+    <string name="python_updating">Memperbarui %1$s…</string>
+    <string name="python_removing">Menghapus %1$s…</string>
+    <string name="python_installed_done">%1$s terinstal.</string>
+    <string name="python_updated_done">%1$s sudah terbaru.</string>
+    <string name="python_removed_done">%1$s dihapus.</string>
+    <string name="python_install_failed">Tidak dapat menginstal %1$s.</string>
+    <string name="python_show_details">Tampilkan detail</string>
+    <string name="python_hide_details">Sembunyikan detail</string>
+    <string name="python_none_installed">Belum ada paket. Python biasa tetap berjalan tanpa paket.</string>
+    <string name="python_missing_module">%1$s belum terinstal untuk Python ini.</string>
+    <string name="python_install_module">Instal %1$s</string>
+</resources>

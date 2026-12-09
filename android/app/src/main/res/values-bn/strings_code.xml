@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">কপি হয়েছে</string>
+    <string name="table_copied">টেবিল Markdown হিসেবে কপি হয়েছে</string>
+    <string name="expand_code">কোড খুলুন</string>
+    <string name="collapse_code">কোড গুটিয়ে নিন</string>
+    <plurals name="code_lines">
+        <item quantity="one">%d লাইন</item>
+        <item quantity="other">%d লাইন</item>
+    </plurals>
+    <string name="export_done_title">এক্সপোর্ট হয়েছে</string>
+    <string name="export_open">খুলুন</string>
+    <string name="export_show_in_files">Files-এ দেখান</string>
+    <string name="done">হয়ে গেছে</string>
+    <string name="find_previous">আগের মিল</string>
+    <string name="find_count">%2$d-এর মধ্যে %1$d</string>
+    <string name="find_none">কোনো মিল নেই</string>
+    <string name="image_copied">ছবি কপি হয়েছে</string>
+    <string name="copy_image">ছবি কপি করুন</string>
+    <string name="share_image">ছবি শেয়ার করুন</string>
+    <string name="scroll_left">বাঁয়ে স্ক্রল করুন</string>
+    <string name="scroll_right">ডানে স্ক্রল করুন</string>
+</resources>

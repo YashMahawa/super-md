@@ -103,6 +103,9 @@ internal class NativeLiveEditor(
 
     /** Lays the note out off the main thread, then styles what is near the screen. */
     private fun schedule(wait: Long) {
+        // Before the first layout there is no screen window to style; the
+        // doOnLayout hook in init schedules the one pass that counts.
+        if (!isLaidOut) return
         val owner = findViewTreeLifecycleOwner() ?: return
         layoutJob?.cancel()
         layoutJob = owner.lifecycleScope.launch {

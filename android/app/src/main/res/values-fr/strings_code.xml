@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">Copié</string>
+    <string name="table_copied">Tableau copié en Markdown</string>
+    <string name="expand_code">Déplier le code</string>
+    <string name="collapse_code">Replier le code</string>
+    <plurals name="code_lines">
+        <item quantity="one">%d ligne</item>
+        <item quantity="other">%d lignes</item>
+    </plurals>
+    <string name="export_done_title">Exporté</string>
+    <string name="export_open">Ouvrir</string>
+    <string name="export_show_in_files">Afficher dans Fichiers</string>
+    <string name="done">OK</string>
+    <string name="find_previous">Résultat précédent</string>
+    <string name="find_count">%1$d sur %2$d</string>
+    <string name="find_none">Aucun résultat</string>
+    <string name="image_copied">Image copiée</string>
+    <string name="copy_image">Copier l\'image</string>
+    <string name="share_image">Partager l\'image</string>
+    <string name="scroll_left">Défiler vers la gauche</string>
+    <string name="scroll_right">Défiler vers la droite</string>
+</resources>
