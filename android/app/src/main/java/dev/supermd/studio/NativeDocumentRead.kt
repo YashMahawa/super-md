@@ -70,6 +70,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -427,7 +429,7 @@ private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Mod
 @Composable
 private fun Paragraph(
     runs: List<NativeReadRun>, context: ReadContext, size: Float, modifier: Modifier,
-    weight: FontWeight = FontWeight.Normal, leading: Float = context.lineHeight,
+    weight: FontWeight = FontWeight.Normal, leading: Float = context.lineHeight, keepFormulasWhole: Boolean = false,
 ) {
     val density = LocalDensity.current
     val pxPerPt = Pictures.mathScale(with(density) { size.sp.toPx() })
@@ -495,7 +497,11 @@ private fun Paragraph(
         }
     } ?: Modifier
     // Minimum, not fixed, line height: a line holding a tall formula grows.
-    Text(text, modifier.fillMaxWidth().then(peek), onTextLayout = { laidOut = it }, inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
+    // In a table cell the widest formula sets the cell's least width: a formula
+    // never breaks, and its placeholder's text would otherwise let the cell be
+    // measured narrower than the formula, clipping it.
+    val formulaWidth = if (keepFormulasWhole) with(density) { (drawn?.maxOfOrNull { it?.bitmap?.width ?: 0 } ?: 0).toDp() } else 0.dp
+    Text(text, modifier.widthIn(min = formulaWidth).fillMaxWidth().then(peek), onTextLayout = { laidOut = it }, inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
         style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES, textDirection = TextDirection.Content, lineBreak = NOTE_LINE_BREAK, hyphens = Hyphens.None))
 }
 
@@ -751,21 +757,26 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
             cells.forEachIndexed { row, line ->
                 repeat(columns) { column ->
                     val header = rows[row].tableHeader
-                    Box(Modifier.background(if (header) palette.surfaceContainerHighest else Color.Transparent).padding(12.dp, 8.dp)) {
+                    // A cell paints only inside itself: no fragments in its neighbours.
+                    Box(Modifier.clipToBounds().background(if (header) palette.surfaceContainerHighest else Color.Transparent).padding(12.dp, 8.dp)) {
                         Paragraph(line.getOrElse(column) { emptyList() }, context, context.size * 0.94f, Modifier,
-                            weight = if (header) FontWeight.Bold else FontWeight.Normal, leading = 1.4f)
+                            weight = if (header) FontWeight.Bold else FontWeight.Normal, leading = 1.4f, keepFormulasWhole = true)
                     }
                 }
             }
         }) { measurables, constraints ->
+            // The least width a column can take: its longest word or formula.
+            val words = IntArray(columns) { column ->
+                (column until measurables.size step columns).maxOf { measurables[it].minIntrinsicWidth(Constraints.Infinity) }
+            }
+            // Prose is capped so it wraps, but never below a formula's width.
             val widest = IntArray(columns) { column ->
-                (column until measurables.size step columns).maxOf { measurables[it].maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(cap)
+                maxOf(words[column], (column until measurables.size step columns).maxOf { measurables[it].maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(cap))
             }
             // Adaptive widths: a column may shrink until its longest word or a
             // quarter of its one-line width (prose wraps to about four lines).
             val narrowest = IntArray(columns) { column ->
-                val word = (column until measurables.size step columns).maxOf { measurables[it].minIntrinsicWidth(Constraints.Infinity) }
-                maxOf(word, minOf(widest[column], maxOf(floor, widest[column] / 4))).coerceAtMost(widest[column])
+                maxOf(words[column], minOf(widest[column], maxOf(floor, widest[column] / 4))).coerceAtMost(widest[column])
             }
             val widths = tableColumnWidths(widest, narrowest, viewport)
             val placeables = measurables.mapIndexed { index, m -> m.measure(Constraints.fixedWidth(widths[index % columns])) }
