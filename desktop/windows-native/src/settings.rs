@@ -423,6 +423,7 @@ impl Layout {
     }
 
     unsafe fn text(&self, dc: HDC, text: &str, x: i32, y: i32, width: i32) {
+        let text = crate::i18n::tr(text);
         let mut rect = RECT {
             left: scale(self.dialog, x),
             top: scale(self.dialog, y),
@@ -502,6 +503,7 @@ unsafe fn position(hwnd: HWND) {
     layout.place(MOTION + 1, start, 125, available, 40);
     layout.place(MOTION + 3, start, 174, available, 40);
     layout.place(MOTION + 2, start + 240, 231, 200, 200);
+    layout.place(MOTION + 4, start + 240, 285, 260, 320);
     layout.place(PY_LIST, start, 118, available, 128);
     layout.place(PY_BROWSE, start, 254, 214, 38);
     layout.place(PY_INSTALL, start + 222, 254, 170, 38);
@@ -533,7 +535,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (0, SWATCH, SWATCHES.len() as i32),
         (1, READING, 6),
         (2, WRITING, SWITCHES.len() as i32),
-        (3, MOTION, 4),
+        (3, MOTION, 5),
         (2, NOTE_FOLDER, 1),
         (0, THEME_EXPORT, 2),
         (0, THEME_IMPORT, 1),
@@ -630,6 +632,8 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.reduce_motion = checked(MOTION);
     values.preferences.strong_focus = checked(MOTION + 1);
     values.preferences.expressive_motion = checked(MOTION + 3);
+    values.preferences.language = SendMessageW(GetDlgItem(hwnd, MOTION + 4), CB_GETCURSEL, 0, 0)
+        .clamp(0, crate::i18n::LANGUAGES.len() as isize) as u8;
     values.preferences.interface_size = SendMessageW(GetDlgItem(hwnd, MOTION + 2), CB_GETCURSEL, 0, 0).clamp(0, 3) as u8;
     Ok(values)
 }
@@ -662,7 +666,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
         let control = CreateWindowExW(
             0,
             class,
-            wide(title).as_ptr(),
+            wide(crate::i18n::tr(title)).as_ptr(),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
             0,
             0,
@@ -739,9 +743,15 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     toggle(MOTION, "Reduce motion", prefs.reduce_motion);
     toggle(MOTION + 1, "Strong focus rings", prefs.strong_focus);
     toggle(MOTION + 3, "Expressive motion", prefs.expressive_motion);
+    let languages = add(MOTION + 4, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
+    for title in std::iter::once("Default").chain(crate::i18n::LANGUAGES.iter().map(|(_, native, _)| *native)) {
+        let wide: Vec<u16> = crate::i18n::tr(title).encode_utf16().chain([0]).collect();
+        SendMessageW(languages, CB_ADDSTRING, 0, wide.as_ptr() as isize);
+    }
+    SendMessageW(languages, CB_SETCURSEL, usize::from(prefs.language), 0);
     let sizes = add(MOTION + 2, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
     for title in ["Default", "Large", "Larger", "Largest"] {
-        let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        let wide: Vec<u16> = crate::i18n::tr(title).encode_utf16().chain([0]).collect();
         SendMessageW(sizes, CB_ADDSTRING, 0, wide.as_ptr() as isize);
     }
     SendMessageW(sizes, CB_SETCURSEL, usize::from(prefs.interface_size.min(3)), 0);
@@ -750,7 +760,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     for (i, value) in [prefs.image_appearance, prefs.svg_appearance].into_iter().enumerate() {
         let combo = add(LOOK + i as i32, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
         for title in LOOKS {
-            let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+            let wide: Vec<u16> = crate::i18n::tr(title).encode_utf16().chain([0]).collect();
             SendMessageW(combo, CB_ADDSTRING, 0, wide.as_ptr() as isize);
         }
         SendMessageW(combo, CB_SETCURSEL, usize::from(value.min(4)), 0);
@@ -863,11 +873,12 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
         }
         3 => {
             view.text(dc, "Interface text size", x, 234, 234);
+            view.text(dc, "Interface language", x, 288, 234);
             view.text(
                 dc,
                 "Reduce motion also follows Windows animations. Interface text size applies on restart.",
                 x,
-                290,
+                340,
                 width,
             );
         }

@@ -24,6 +24,7 @@ mod find;
 mod fonts;
 #[cfg(any(windows, test))]
 mod formulas;
+mod i18n;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]

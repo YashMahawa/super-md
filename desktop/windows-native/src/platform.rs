@@ -389,7 +389,7 @@ impl Window {
             let button = CreateWindowExW(
                 0,
                 wide("BUTTON").as_ptr(),
-                wide(name).as_ptr(),
+                wide(crate::i18n::tr(name)).as_ptr(),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
                 0,
                 0,
@@ -940,7 +940,7 @@ impl Window {
         let id = item.CtlID as usize;
         let zoom;
         let find_status;
-        let label = match id {
+        let label: &str = match id {
             ZOOM_OUT => "−",
             ZOOM_IN => "+",
             ZOOM_RESET => {
@@ -965,6 +965,7 @@ impl Window {
                 name
             }
         };
+        let label = crate::i18n::tr(label);
         let active = matches!(
             (id, self.mode.get()),
             (READ, Mode::Read) | (LIVE, Mode::Live) | (SOURCE, Mode::Source) | (SPLIT, Mode::Split)
@@ -3709,6 +3710,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 unsafe fn message(parent: HWND, text: &str, style: u32) -> i32 {
+    let text = crate::i18n::tr(text);
     let window = (GetWindowLongPtrW(parent, GWLP_USERDATA) as *const Window).as_ref();
     let colors = window.map_or_else(
         || palette_from(accents::roles(accents::SYSTEM, None, None, false)),
@@ -5040,6 +5042,7 @@ pub fn run() {
     }
     crate::accents::USE_IMPORTED.store(session.preferences.imported_theme, std::sync::atomic::Ordering::Relaxed);
     crate::fonts::load_custom(session.reading_font.as_deref());
+    crate::i18n::init(session.preferences.language);
     INTERFACE_SIZE.store(
         [100, 112, 125, 140][usize::from(session.preferences.interface_size.min(3))],
         std::sync::atomic::Ordering::Relaxed,

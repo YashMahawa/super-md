@@ -129,6 +129,9 @@ pub struct Preferences {
     /// Appearance: the imported theme (theme.json) replaces the swatch.
     #[serde(default)]
     pub imported_theme: bool,
+    /// Accessibility › Language: 0 follows Windows, else i18n::LANGUAGES[n-1].
+    #[serde(default)]
+    pub language: u8,
 }
 
 fn hundred() -> u32 {
@@ -183,6 +186,7 @@ impl Default for Preferences {
             interface_size: 0,
             expressive_motion: true,
             imported_theme: false,
+            language: 0,
         }
     }
 }
