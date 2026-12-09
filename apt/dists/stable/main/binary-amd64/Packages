@@ -22,17 +22,41 @@ Size: 23781372
 MD5sum: 8a985d0b6db9afc48961f8703c2e70de
 SHA256: 86ebe7a9cee7cc772648fa7a8be49a6c0fcd1a6c6f72fba5915c75fba0319f05
 
+Package: reze
+Provides: super-md (= 0.8.0~beta.1)
+Replaces: super-md (<< 0.8.0~beta.1)
+Breaks: super-md (<< 0.8.0~beta.1)
+Version: 0.8.0~beta.1
+Architecture: amd64
+Maintainer: Yash Mahawar <yashmahawar4338@gmail.com>
+Installed-Size: 77075
+Depends: libgtk-4-1 (>= 4.14), libpango-1.0-0 (>= 1.56), libglib2.0-0t64 | libglib2.0-0, libcairo2, libgdk-pixbuf-2.0-0, libgraphene-1.0-0, libenchant-2-2, libgcc-s1, libc6 (>= 2.39)
+Recommends: python3 (>= 3.10), python3-venv, curl
+Suggests: cloudflared
+Section: editors
+Priority: optional
+Homepage: https://github.com/YashMahawa/reze
+Description: Reze — fast native Markdown notes (formerly Super MD)
+ Reze writes, reads and typesets Markdown and portable .smd study notes
+ with maths, diagrams and slides. It includes an MCP server and skill so
+ AI agents (Claude, Codex, Gemini, Cursor…) can work with the notes you
+ have open.
+Filename: pool/main/r/reze/reze_0.8.0-beta.1_amd64.deb
+Size: 23786988
+MD5sum: c1d196f3f910c1c6ead09f6ba373cdc3
+SHA256: b5bc99a33a240f97797bc6d84a9c6cfef1b4aded59bb8bd6cd46a8e5ff5cd76b
+
 Package: super-md
-Version: 0.7.0~beta.4
+Version: 0.8.0~beta.1
 Architecture: all
 Maintainer: Yash Mahawar <yashmahawar4338@gmail.com>
-Depends: reze (>= 0.7.0~beta.4)
+Depends: reze (>= 0.8.0~beta.1)
 Section: oldlibs
 Priority: optional
 Homepage: https://github.com/YashMahawa/reze
 Description: transitional package: Super MD is now Reze
  This empty package installs reze and can be removed afterwards.
-Filename: pool/main/r/reze/super-md_0.7.0-beta.4_all.deb
+Filename: pool/main/r/reze/super-md_0.8.0-beta.1_all.deb
 Size: 808
-MD5sum: 8fb7b6af6e17a5fca5bf8b8b265b9fd6
-SHA256: 11f0112bf05b4cc5a1076f2bb09d275c32c1ee16932823bd4f3e35c4e210ad6a
+MD5sum: ebb01a0b0be507a334763eccf6b15d91
+SHA256: 528464bb5bde7a4c6aa792731680762175118838c4005544f4015f811d08246b
