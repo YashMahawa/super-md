@@ -326,6 +326,12 @@ impl Document {
 
 struct Window {
     source: Cell<HWND>,
+    /// The editor's overlay scrollbar (Live and Source), as Read's: when it
+    /// last moved, whether the pointer is over it, the grab while dragged.
+    bar_seen: Cell<Option<std::time::Instant>>,
+    bar_hover: Cell<bool>,
+    bar_drag: Cell<Option<i32>>,
+    bar_line: Cell<isize>,
     source_loaded: Cell<bool>,
     editor_fonts: OnceCell<crate::fonts::Bundled>,
     live: RefCell<Option<live::Projection>>,
@@ -4128,6 +4134,176 @@ unsafe extern "system" fn zoom_proc(
     DefSubclassProc(hwnd, msg, w, l)
 }
 
+const BAR_TIMER: usize = 0x5BA2;
+const EM_GETLINECOUNT: u32 = 0x00BA;
+const EM_EXSETSEL_BAR: u32 = WM_USER + 55;
+const EM_SETSCROLLPOS_BAR: u32 = WM_USER + 222;
+const BAR_HOLD_MS: u32 = 1200;
+
+/// Track and thumb of the editor's overlay scrollbar, in client pixels:
+/// (zone left, thumb top, thumb length, first line, last first line, track).
+unsafe fn editor_bar(hwnd: HWND) -> Option<(i32, i32, i32, isize, isize, i32)> {
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+    let px = |value: i32| value * dpi / 96;
+    let lines = SendMessageW(hwnd, EM_GETLINECOUNT, 0, 0);
+    let first = SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+    let mut bottom = POINTL { x: px(4), y: client.bottom - 1 };
+    let at = SendMessageW(hwnd, EM_CHARFROMPOS, 0, &mut bottom as *mut POINTL as isize);
+    let last = SendMessageW(hwnd, EM_EXLINEFROMCHAR, 0, at);
+    let visible = (last - first + 1).max(1);
+    if lines <= visible || client.bottom < px(80) {
+        return None;
+    }
+    let maximum = (lines - visible).max(1);
+    let inset = px(6);
+    let track = client.bottom - 2 * inset;
+    let length = ((track as isize * visible / lines) as i32).max(px(36)).min(track);
+    let top = inset + ((track - length) as isize * first.min(maximum) / maximum) as i32;
+    Some((client.right - px(16), top, length, first, maximum, track))
+}
+
+unsafe fn invalidate_editor_bar(hwnd: HWND) {
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    client.left = client.right - 16 * GetDpiForWindow(hwnd).max(96) as i32 / 96;
+    InvalidateRect(hwnd, &client, 0);
+}
+
+unsafe fn editor_bar_visible(window: &Window) -> bool {
+    window.bar_drag.get().is_some()
+        || window.bar_hover.get()
+        || window
+            .bar_seen
+            .get()
+            .is_some_and(|seen| seen.elapsed().as_millis() < u128::from(BAR_HOLD_MS))
+}
+
+unsafe fn paint_editor_bar(window: &Window, hwnd: HWND) {
+    if !editor_bar_visible(window) {
+        return;
+    }
+    let Some((zone, top, length, ..)) = editor_bar(hwnd) else {
+        return;
+    };
+    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+    let wide = window.bar_hover.get() || window.bar_drag.get().is_some();
+    let width = (if wide { 10 } else { 6 }) * dpi / 96;
+    let colors = window.colors();
+    let tone = mix(colors.canvas, colors.text, if wide { 55 } else { 42 });
+    let dc = GetDC(hwnd);
+    let brush = CreateSolidBrush(tone);
+    let old_brush = SelectObject(dc, brush as _);
+    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    let left = zone + (16 * dpi / 96 - width) / 2;
+    RoundRect(dc, left, top, left + width + 1, top + length + 1, width, width);
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    DeleteObject(brush as _);
+    ReleaseDC(hwnd, dc);
+}
+
+/// The scrollbar's own mouse handling; `Some` swallows the message.
+unsafe fn editor_bar_message(window: &Window, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    let x = (lparam & 0xffff) as i16 as i32;
+    let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+    match msg {
+        WM_TIMER if wparam == BAR_TIMER => {
+            KillTimer(hwnd, BAR_TIMER);
+            if !editor_bar_visible(window) {
+                invalidate_editor_bar(hwnd);
+            }
+            Some(0)
+        }
+        WM_LBUTTONDOWN => {
+            let (zone, top, length, ..) = editor_bar(hwnd)?;
+            if x < zone {
+                return None;
+            }
+            let grab = if (top..top + length).contains(&y) { y - top } else { length / 2 };
+            window.bar_drag.set(Some(grab));
+            SetCapture(hwnd);
+            editor_bar_drag(window, hwnd, y);
+            Some(0)
+        }
+        WM_MOUSEMOVE => {
+            if window.bar_drag.get().is_some() {
+                editor_bar_drag(window, hwnd, y);
+                return Some(0);
+            }
+            let over = editor_bar(hwnd).is_some_and(|(zone, ..)| x >= zone);
+            if over != window.bar_hover.get() {
+                window.bar_hover.set(over);
+                if !over {
+                    window.bar_seen.set(Some(std::time::Instant::now()));
+                    SetTimer(hwnd, BAR_TIMER, BAR_HOLD_MS, None);
+                }
+                invalidate_editor_bar(hwnd);
+            }
+            over.then_some(0)
+        }
+        WM_LBUTTONUP if window.bar_drag.get().is_some() => {
+            window.bar_drag.set(None);
+            ReleaseCapture();
+            window.bar_seen.set(Some(std::time::Instant::now()));
+            SetTimer(hwnd, BAR_TIMER, BAR_HOLD_MS, None);
+            invalidate_editor_bar(hwnd);
+            Some(0)
+        }
+        WM_SETCURSOR => {
+            let mut point = POINT::default();
+            GetCursorPos(&mut point);
+            ScreenToClient(hwnd, &mut point);
+            let over = window.bar_drag.get().is_some()
+                || editor_bar(hwnd).is_some_and(|(zone, ..)| point.x >= zone);
+            over.then(|| {
+                SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
+                1
+            })
+        }
+        _ => None,
+    }
+}
+
+unsafe fn editor_bar_drag(window: &Window, hwnd: HWND, y: i32) {
+    let Some((_, _, length, first, maximum, track)) = editor_bar(hwnd) else {
+        return;
+    };
+    let grab = window.bar_drag.get().unwrap_or(length / 2);
+    let inset = 6 * GetDpiForWindow(hwnd).max(96) as i32 / 96;
+    let room = (track - length).max(1);
+    let target = ((y - grab - inset).clamp(0, room) as isize * maximum + room as isize / 2) / room as isize;
+    if target != first {
+        SendMessageW(hwnd, EM_LINESCROLL, 0, target - first);
+        SetTimer(GetParent(hwnd), LIVE_SCROLL_TIMER, 100, None);
+    }
+    invalidate_editor_bar(hwnd);
+}
+
+/// After the editor handled a message: draw the thumb over a fresh paint,
+/// and show it for a moment whenever the view moved.
+unsafe fn editor_bar_after(window: &Window, hwnd: HWND, msg: u32) {
+    if msg == WM_PAINT {
+        paint_editor_bar(window, hwnd);
+        return;
+    }
+    if !matches!(
+        msg,
+        WM_MOUSEWHEEL | WM_KEYDOWN | WM_CHAR | WM_VSCROLL | WM_SIZE | WM_MOUSEMOVE | WM_SETTEXT
+            | EM_LINESCROLL | EM_SCROLLCARET | EM_SETSEL | EM_EXSETSEL_BAR | EM_SETSCROLLPOS_BAR | EM_REPLACESEL
+    ) {
+        return;
+    }
+    let first = SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+    if first != window.bar_line.get() {
+        window.bar_line.set(first);
+        window.bar_seen.set(Some(std::time::Instant::now()));
+        SetTimer(hwnd, BAR_TIMER, BAR_HOLD_MS, None);
+        invalidate_editor_bar(hwnd);
+    }
+}
+
 unsafe extern "system" fn edit_proc(
     hwnd: HWND,
     msg: u32,
@@ -4149,7 +4325,12 @@ unsafe extern "system" fn edit_proc(
         }
         return 0;
     }
+    let window = &*(state as *const Window);
+    if let Some(result) = editor_bar_message(window, hwnd, msg, wparam, lparam) {
+        return result;
+    }
     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+    editor_bar_after(window, hwnd, msg);
     if msg == WM_MOUSEWHEEL {
         let window = &*(state as *const Window);
         if matches!(window.mode.get(), Mode::Live | Mode::Source) {
@@ -4726,6 +4907,10 @@ pub fn run() {
         editor_fonts: OnceCell::new(),
         live: RefCell::new(None),
         live_needs_parse: Cell::new(false),
+        bar_seen: Cell::new(None),
+        bar_hover: Cell::new(false),
+        bar_drag: Cell::new(None),
+        bar_line: Cell::new(-1),
         tabs: Cell::new(null_mut()),
         tab_names: RefCell::new(Vec::new()),
         chrome: OnceCell::new(),
