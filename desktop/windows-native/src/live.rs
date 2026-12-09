@@ -188,7 +188,7 @@ fn normal(ink: u32, em: u32) -> CHARFORMAT2W {
     style.Base.dwMask |= CFM_COLOR;
     style.Base.crTextColor = COLORREF(ink);
     size(&mut style, (em * 15) as i32);
-    face(&mut style, crate::fonts::BODY);
+    face(&mut style, crate::fonts::body());
     style
 }
 
@@ -241,7 +241,7 @@ fn format_span(kind: LiveStyle, accent: u32, em: u32) -> Option<CHARFORMAT2W> {
     match kind {
         LiveStyle::Heading(level) => {
             let index = usize::from(level.saturating_sub(1).min(5));
-            face(
+            strong_face(
                 &mut style,
                 if index == 0 {
                     "Super MD Manrope 800"
@@ -254,9 +254,9 @@ fn format_span(kind: LiveStyle, accent: u32, em: u32) -> Option<CHARFORMAT2W> {
                 ([2.0, 1.5, 1.17, 1.0, 0.83, 0.67][index] * em as f32 * 15.0).round() as i32,
             );
         }
-        LiveStyle::Bold => face(&mut style, "Super MD Manrope 700"),
+        LiveStyle::Bold => strong_face(&mut style, "Super MD Manrope 700"),
         LiveStyle::CalloutTitle => {
-            face(&mut style, "Super MD Manrope 800");
+            strong_face(&mut style, "Super MD Manrope 800");
             size(&mut style, (0.89 * em as f32 * 15.0).round() as i32);
             style.Base.dwMask |= CFM_COLOR;
             style.Base.crTextColor = COLORREF(accent);
@@ -304,6 +304,18 @@ fn callout_accent(kind: &str, fallback: u32, ink: u32) -> u32 {
 fn size(style: &mut CHARFORMAT2W, twips: i32) {
     style.Base.dwMask |= CFM_SIZE;
     style.Base.yHeight = twips;
+}
+
+/// A bold Manrope cut, or the imported reading font in bold.
+fn strong_face(style: &mut CHARFORMAT2W, manrope: &str) {
+    match crate::fonts::custom() {
+        Some((family, _, _)) => {
+            face(style, family);
+            style.Base.dwMask |= CFM_BOLD;
+            style.Base.dwEffects |= CFE_BOLD;
+        }
+        None => face(style, manrope),
+    }
 }
 
 fn face(style: &mut CHARFORMAT2W, name: &str) {

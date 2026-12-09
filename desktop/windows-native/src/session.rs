@@ -197,6 +197,9 @@ pub struct Session {
     /// Settings › Writing › New notes folder (None: Downloads, as GTK).
     #[serde(default)]
     pub new_note_folder: Option<PathBuf>,
+    /// Settings › Reading › Import font… (None: Manrope).
+    #[serde(default)]
+    pub reading_font: Option<PathBuf>,
     /// Where each note was last read (Read's anchor, the editor's first
     /// visible character), for "Continue from the last reading position".
     #[serde(default)]

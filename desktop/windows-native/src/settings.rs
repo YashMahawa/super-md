@@ -43,6 +43,49 @@ const UPDATES: i32 = 1742;
 /// Live Agent Access), which the toolbar's agent button also opens.
 const AGENTS_OPEN: i32 = 1743;
 const THEME_IMPORT: i32 = 1744;
+const FONT_IMPORT: i32 = 1745;
+const FONT_DEFAULT: i32 = 1746;
+
+unsafe fn choose_font(hwnd: HWND, import: bool) {
+    let say = |text: &str| {
+        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        MessageBoxW(hwnd, wide.as_ptr(), windows_sys::w!("Reze"), MB_OK);
+    };
+    if !import {
+        if let Ok(mut chosen) = crate::fonts::CHOSEN.lock() {
+            *chosen = Some(None);
+        }
+        say("Reze uses its default font from the next start.");
+        return;
+    }
+    let Some(path) = crate::platform::file_dialog(hwnd, false, "Fonts (TTF, OTF)\0*.ttf;*.otf\0\0", "ttf") else {
+        return;
+    };
+    let bytes = std::fs::metadata(&path)
+        .ok()
+        .filter(|meta| meta.len() <= crate::fonts::FONT_LIMIT)
+        .and_then(|_| std::fs::read(&path).ok());
+    let Some(bytes) = bytes else {
+        say("Choose a TrueType or OpenType font under 20 MB.");
+        return;
+    };
+    let Some(family) = crate::fonts::family_of(&bytes) else {
+        say("This file could not be read as a font.");
+        return;
+    };
+    let Some(folder) = std::env::var_os("LOCALAPPDATA").map(|base| std::path::PathBuf::from(base).join("Reze").join("fonts")) else {
+        return;
+    };
+    let target = folder.join(path.file_name().unwrap_or_default());
+    if std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&target, &bytes)).is_err() {
+        say("Fonts are unavailable.");
+        return;
+    }
+    if let Ok(mut chosen) = crate::fonts::CHOSEN.lock() {
+        *chosen = Some(Some(target));
+    }
+    say(&format!("Imported {family}. Read and Live use it from the next start."));
+}
 
 /// Import a Reze theme: at most 2 MB, checked by the engine's validator
 /// (as GTK does), kept as theme.json in Reze's folder and used until
@@ -439,6 +482,8 @@ unsafe fn position(hwnd: HWND) {
         layout.place(LOOK + i, start + 240, 80 + 58 * (3 + i), 260, 220);
     }
     layout.place(TOUCHPAD, start + 240, 80 + 58 * 5, 110, 38);
+    layout.place(FONT_IMPORT, start, 482, 200, 38);
+    layout.place(FONT_DEFAULT, start + 212, 482, 200, 38);
     for i in 0..SWITCHES.len() as i32 {
         // Two columns so every switch fits above the dialog's buttons.
         let half = (SWITCHES.len() as i32 + 1) / 2;
@@ -492,6 +537,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (2, NOTE_FOLDER, 1),
         (0, THEME_EXPORT, 2),
         (0, THEME_IMPORT, 1),
+        (1, FONT_IMPORT, 2),
         (6, UPDATES, 1),
         (7, AGENTS_OPEN, 1),
         (PY_PAGE, PY_LIST, PY_COUNT),
@@ -716,6 +762,8 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     button(NOTE_FOLDER, &folder_label);
     button(THEME_EXPORT, "Export theme template…");
     button(THEME_IMPORT, "Import theme…");
+    button(FONT_IMPORT, "Import font…");
+    button(FONT_DEFAULT, "Use default font");
     button(UPDATES, "Check for updates…");
     button(AGENTS_OPEN, "Connect an agent…");
     button(THEME_GUIDE_BUTTON, "Theme authoring guide…");
@@ -1050,6 +1098,10 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 py_buttons(hwnd, state);
                 py_packages(hwnd);
             }
+            return 1;
+        }
+        WM_COMMAND if (w >> 16) == 0 && matches!((w & 0xffff) as i32, FONT_IMPORT | FONT_DEFAULT) => {
+            choose_font(hwnd, (w & 0xffff) as i32 == FONT_IMPORT);
             return 1;
         }
         WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == THEME_IMPORT => {

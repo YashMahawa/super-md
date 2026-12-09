@@ -58,6 +58,7 @@ impl Typography {
         for bytes in fonts::READING_FACES
             .into_iter()
             .chain([fonts::JETBRAINS_MONO])
+            .chain(fonts::custom().map(|(_, bytes, _)| bytes))
         {
             let file = loader.CreateInMemoryFontFileReference(
                 &self.factory,
@@ -78,6 +79,8 @@ impl Typography {
     fn family(&self, mono: bool, weight: i32) -> windows::core::PCWSTR {
         if mono {
             w!("JetBrains Mono")
+        } else if let Some((_, _, family)) = fonts::custom().filter(|_| self.fonts.is_some()) {
+            windows::core::PCWSTR(family.as_ptr())
         } else if self.fonts.is_none() {
             w!("Super MD Manrope 400")
         } else {
