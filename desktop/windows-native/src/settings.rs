@@ -30,7 +30,17 @@ const SEED: i32 = 1608;
 const NAV: i32 = 1630;
 const READING: i32 = 1640;
 const WRITING: i32 = 1650;
-const MOTION: i32 = 1660;
+const MOTION: i32 = 1665;
+/// Settings › Writing › New notes folder.
+const NOTE_FOLDER: i32 = 1730;
+
+fn note_folder_label() -> String {
+    let folder = crate::session::new_note_folder();
+    format!(
+        "New notes folder: {}…",
+        folder.as_deref().and_then(|path| path.file_name()).map_or("Downloads".into(), |name| name.to_string_lossy().into_owned())
+    )
+}
 const SWATCH: i32 = 1670;
 /// Settings › Python.
 const PY_LIST: i32 = 1700;
@@ -329,8 +339,19 @@ unsafe fn position(hwnd: HWND) {
     }
     layout.place(TOUCHPAD, start + 240, 80 + 58 * 5, 110, 38);
     for i in 0..SWITCHES.len() as i32 {
-        layout.place(WRITING + i, start, 76 + i * 44, available, 38);
+        // Two columns so every switch fits above the dialog's buttons.
+        let half = (SWITCHES.len() as i32 + 1) / 2;
+        let column = (available - 16) / 2;
+        layout.place(
+            WRITING + i,
+            start + (i / half) * (column + 16),
+            76 + (i % half) * 44,
+            column,
+            38,
+        );
     }
+    let rows = (SWITCHES.len() as i32 + 1) / 2;
+    layout.place(NOTE_FOLDER, start, 76 + rows * 44 + 12, available.min(460), 38);
     layout.place(MOTION, start, 76, available, 40);
     layout.place(MOTION + 1, start, 125, available, 40);
     layout.place(PY_LIST, start, 118, available, 128);
@@ -365,6 +386,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (1, READING, 6),
         (2, WRITING, SWITCHES.len() as i32),
         (3, MOTION, 2),
+        (2, NOTE_FOLDER, 1),
         (PY_PAGE, PY_LIST, PY_COUNT),
     ] {
         let show = if page_index == page {
@@ -571,7 +593,9 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     }
     let list_style = (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32 | WS_VSCROLL | WS_BORDER;
     add(PY_LIST, windows_sys::w!("LISTBOX"), "", list_style);
+    let folder_label = note_folder_label();
     button(PY_BROWSE, "Choose another Python…");
+    button(NOTE_FOLDER, &folder_label);
     button(PY_INSTALL, "Install Python");
     button(PY_REMOVE_OWN, "Remove Reze's Python");
     let spec = add(PY_SPEC, windows_sys::w!("EDIT"), "", ES_AUTOHSCROLL as u32);
@@ -866,6 +890,18 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 let _ = python::choose(&path);
                 py_buttons(hwnd, state);
                 py_packages(hwnd);
+            }
+            return 1;
+        }
+        WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == NOTE_FOLDER => {
+            if let Some(folder) = crate::platform::choose_workspace(hwnd) {
+                if let Ok(mut chosen) = crate::session::NEW_NOTE_FOLDER.lock() {
+                    *chosen = Some(folder);
+                }
+                let label: Vec<u16> = note_folder_label().encode_utf16().chain([0]).collect();
+                let control = GetDlgItem(hwnd, NOTE_FOLDER);
+                SetWindowTextW(control, label.as_ptr());
+                InvalidateRect(control, null(), 1);
             }
             return 1;
         }

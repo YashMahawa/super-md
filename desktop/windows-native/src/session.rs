@@ -124,6 +124,23 @@ fn hundred() -> u32 {
     100
 }
 
+/// The chosen new-notes folder while the app runs (Settings sets it).
+pub static NEW_NOTE_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Where an untitled note is first saved: the chosen folder, or Downloads.
+pub fn new_note_folder() -> Option<PathBuf> {
+    NEW_NOTE_FOLDER
+        .lock()
+        .ok()
+        .and_then(|folder| folder.clone())
+        .filter(|folder| folder.is_dir())
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(|home| PathBuf::from(home).join("Downloads"))
+                .filter(|folder| folder.is_dir())
+        })
+}
+
 fn on() -> bool {
     true
 }
@@ -162,6 +179,9 @@ pub struct Session {
     pub live_agents: bool,
     pub paths: Vec<PathBuf>,
     pub modes: BTreeMap<PathBuf, Mode>,
+    /// Settings › Writing › New notes folder (None: Downloads, as GTK).
+    #[serde(default)]
+    pub new_note_folder: Option<PathBuf>,
     /// Where each note was last read (Read's anchor, the editor's first
     /// visible character), for "Continue from the last reading position".
     #[serde(default)]
