@@ -69,8 +69,8 @@ internal class StudioSettingsCoordinator(
         restorePosition = prefs.getBoolean("restorePosition", true),
         fullDocumentAccessibility = prefs.getBoolean("fullDocumentAccessibility", false),
         startup = prefs.getString("startup", "restore") ?: "restore",
-        imageAppearance = prefs.getString("imageAppearance", "original") ?: "original",
-        svgAppearance = prefs.getString("svgAppearance", "original") ?: "original",
+        imageAppearance = prefs.getString("imageAppearance", "auto") ?: "auto",
+        svgAppearance = prefs.getString("svgAppearance", "auto") ?: "auto",
         imageContrast = prefs.getFloat("imageContrast", 1.25f),
     )
 

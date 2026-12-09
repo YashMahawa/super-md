@@ -2562,15 +2562,12 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     val background=themeAppearance.optJSONObject("background")?:JSONObject()
                     Text(stringResource(R.string.reading_background),Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium)
                     Choice(stringResource(R.string.pattern),background.optString("pattern","none"),listOf("none" to stringResource(R.string.pattern_none),"paws" to stringResource(R.string.pattern_paws),"dots" to stringResource(R.string.pattern_dots),"grid" to stringResource(R.string.pattern_grid),"diagonal" to stringResource(R.string.pattern_diagonal),"gradient" to stringResource(R.string.pattern_gradient))){model.readingPreference("patternKind",it)}
-                    Text(stringResource(R.string.visibility_percent, (background.optDouble("opacity",.06)*100).toInt()))
-                    StudySlider(value=background.optDouble("opacity",.06).toFloat(),onCommit={model.themeBackgroundPreference("patternOpacity",it)},valueRange=0f..0.25f)
+                    StudySlider(label={v->Text(stringResource(R.string.visibility_percent, (v*100).toInt()))},value=background.optDouble("opacity",.06).toFloat(),onCommit={model.themeBackgroundPreference("patternOpacity",it)},valueRange=0f..0.25f)
                     if(background.optString("pattern")=="paws") {
-                        Text(stringResource(R.string.paw_size, background.optInt("size",24)))
-                        StudySlider(value=background.optDouble("size",24.0).toFloat(),onCommit={model.themeBackgroundPreference("patternSize",it)},valueRange=8f..64f)
+                        StudySlider(label={v->Text(stringResource(R.string.paw_size, v.toInt()))},value=background.optDouble("size",24.0).toFloat(),onCommit={model.themeBackgroundPreference("patternSize",it)},valueRange=8f..64f)
                     }
                     if(background.optString("pattern")!="gradient") {
-                        Text(stringResource(R.string.pattern_spacing, background.optInt("spacing",24)))
-                        StudySlider(value=background.optDouble("spacing",24.0).toFloat(),onCommit={model.themeBackgroundPreference("patternSpacing",it)},valueRange=12f..192f)
+                        StudySlider(label={v->Text(stringResource(R.string.pattern_spacing, v.toInt()))},value=background.optDouble("spacing",24.0).toFloat(),onCommit={model.themeBackgroundPreference("patternSpacing",it)},valueRange=12f..192f)
                     }
                     Text(stringResource(R.string.viewing_only),style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick=model::resetThemeBackground){Text(stringResource(R.string.use_theme_background))}
@@ -2584,20 +2581,17 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 Text(stringResource(R.string.full_document_accessibility_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 FontChoice(stringResource(R.string.reading_font), if(state.font=="sans") "Manrope" else state.font, listOf("Manrope" to "Manrope", "roboto" to "Roboto", "noto" to "Noto Sans", "serif" to "Noto Serif", "mono" to "JetBrains Mono", "system" to stringResource(R.string.theme_system))+state.customFonts.map {it to it}) { model.appearance(font = it) }
                 FilledTonalButton(onClick=importFont){Text(stringResource(R.string.import_font))}
-                Text(stringResource(R.string.text_size, state.size.toInt()), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
-                StudySlider(value = state.size, onCommit = { model.appearance(size = it) }, valueRange = 6f..32f)
-                Text(stringResource(R.string.reading_width, state.widthPercent.toInt()),style=MaterialTheme.typography.titleSmall)
-                StudySlider(value=state.widthPercent,onCommit={model.reading(widthPercent=it)},valueRange=50f..150f)
-                Text(stringResource(R.string.vertical_spacing, "%.2f".format(state.lineHeight)),style=MaterialTheme.typography.titleSmall)
-                StudySlider(value=state.lineHeight,onCommit={model.reading(lineHeight=it)},valueRange=1.15f..2.2f)
+                StudySlider(label={v->Text(stringResource(R.string.text_size, v.toInt()), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))},value = state.size, onCommit = { model.appearance(size = it) }, valueRange = 6f..32f)
+                StudySlider(label={v->Text(stringResource(R.string.reading_width, v.toInt()),style=MaterialTheme.typography.titleSmall)},value=state.widthPercent,onCommit={model.reading(widthPercent=it)},valueRange=50f..150f)
+                StudySlider(label={v->Text(stringResource(R.string.vertical_spacing, "%.2f".format(v)),style=MaterialTheme.typography.titleSmall)},value=state.lineHeight,onCommit={model.reading(lineHeight=it)},valueRange=1.15f..2.2f)
                 Text(stringResource(R.string.reading_width_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (section == "Reading & media") SettingsGroup(stringResource(R.string.images_and_diagrams)) {
                 val choices=listOf("original" to stringResource(R.string.image_original),"invert-dark" to stringResource(R.string.image_invert),"auto" to stringResource(R.string.image_auto),"monochrome" to stringResource(R.string.image_monochrome),"contrast" to stringResource(R.string.image_contrast))
-                Choice(stringResource(R.string.image_appearance),state.imageAppearance,choices){model.readingPreference("imageAppearance",it)}
-                Choice(stringResource(R.string.diagram_appearance),state.svgAppearance,choices){model.readingPreference("svgAppearance",it)}
-                Text(stringResource(R.string.separation_strength, "%.2f".format(state.imageContrast)))
-                StudySlider(value=state.imageContrast,onCommit=model::imageContrast,valueRange=1f..2f)
+                // Five long choices read better as menus than as a sideways-scrolling row.
+                DropdownChoice(stringResource(R.string.image_appearance),state.imageAppearance,choices){model.readingPreference("imageAppearance",it)}
+                DropdownChoice(stringResource(R.string.diagram_appearance),state.svgAppearance,choices){model.readingPreference("svgAppearance",it)}
+                StudySlider(label={v->Text(stringResource(R.string.separation_strength, "%.2f".format(v)))},value=state.imageContrast,onCommit=model::imageContrast,valueRange=1f..2f)
                 Text(stringResource(R.string.images_desc),style=MaterialTheme.typography.bodySmall)
             }
             if (section == "Files & startup") SettingsGroup(stringResource(R.string.file_handling)) {
@@ -2920,9 +2914,25 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     }
 }
 
-@Composable internal fun StudySlider(value: Float, valueRange: ClosedFloatingPointRange<Float>, onCommit: (Float) -> Unit) {
+/** A labelled menu of choices (M3 exposed dropdown), for lists too long for a button row. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun DropdownChoice(label: String, value: String, choices: List<Pair<String,String>>, change: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+        OutlinedTextField(choices.find { it.first == value }?.second ?: value, {}, readOnly = true, singleLine = true, label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable))
+        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            choices.forEach { (key, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { open = false; change(key) }) }
+        }
+    }
+}
+
+@Composable internal fun StudySlider(value: Float, valueRange: ClosedFloatingPointRange<Float>, label: (@Composable (Float) -> Unit)? = null, onCommit: (Float) -> Unit) {
     val slider = rememberSliderState(value = value, trackRange = valueRange)
     LaunchedEffect(value) { slider.value = value }
+    // The label follows the thumb while dragging, so the number is always the one shown.
+    label?.invoke(slider.value)
     // Material's gesture state handles every drag frame locally. Persisting
     // preferences and updating the document bridge happen once on release.
     Slider(state = slider, onValueChange = { slider.value = it }, onValueChangeFinished = { onCommit(slider.value) })

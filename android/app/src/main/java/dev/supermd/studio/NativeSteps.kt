@@ -159,7 +159,7 @@ private fun StepDeckContent(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.previous_step))
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (deck.steps.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (deck.steps.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         val firstDot = (pager.currentPage - 4).coerceIn(0, (deck.steps.size - 9).coerceAtLeast(0))
                         repeat(minOf(9, deck.steps.size)) { dot ->
                             val current = firstDot + dot == pager.currentPage
