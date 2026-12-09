@@ -283,6 +283,7 @@ impl Window {
                 surface.connect_enter_monitor(move |surface, _| rebase(surface));
             }
         });
+        window.connect_map(|window| crate::memory::confirm_gpu_stack(window.upcast_ref()));
         window.connect_is_active_notify(|window| {
             if let (true, Some(fonts)) = (window.is_active(), crate::fonts::ReadingFont::get()) {
                 fonts.rebase(&WidgetExt::display(window));

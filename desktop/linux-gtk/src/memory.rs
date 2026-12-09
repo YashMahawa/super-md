@@ -66,29 +66,139 @@ pub(super) fn skip_software_vulkan() {
 /// Load one GPU driver stack, not two. GTK draws with Vulkan, but on a
 /// compositor that shares buffers (dmabuf) GDK also opens EGL to probe
 /// formats, which maps Mesa's GL driver and LLVM: about 70 MB resident that
-/// is never drawn with. With a Vulkan driver for the GPU installed and no
-/// renderer chosen by the person, EGL is left closed. Must run before any
-/// thread starts.
+/// is never drawn with. EGL is left closed only when nothing can make that
+/// cost a person their GPU drawing: no renderer chosen by them
+/// (`GSK_RENDERER`, `GDK_DISABLE`, `GDK_DEBUG`), not opted out
+/// (`REZE_GPU=gl`), no earlier launch that ended up without Vulkan
+/// (`confirm_gpu_stack`), and a hardware Vulkan 1.3 device answering a
+/// probe here. Otherwise GTK may fall back to GL as usual. Must run before
+/// any thread starts.
 pub(super) fn single_gpu_stack() {
     const CHOSEN: [&str; 3] = ["GSK_RENDERER", "GDK_DISABLE", "GDK_DEBUG"];
-    if CHOSEN.iter().any(|name| std::env::var_os(name).is_some()) {
+    if CHOSEN.iter().any(|name| std::env::var_os(name).is_some())
+        || std::env::var("REZE_GPU").is_ok_and(|value| value.eq_ignore_ascii_case("gl"))
+        || no_vulkan_marker().exists()
+    {
         return;
     }
+    if hardware_vulkan() {
+        std::env::set_var("GDK_DISABLE", "egl");
+        EGL_CLOSED.with(|closed| closed.set(true));
+    }
+}
+
+thread_local! {
+    static EGL_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn no_vulkan_marker() -> std::path::PathBuf {
+    crate::app_dirs::cache().join("gpu-without-vulkan")
+}
+
+/// Once a window has drawn: if EGL was closed and GTK did not end up on
+/// Vulkan, remember it, so the next launch keeps GL open (one launch at
+/// most draws without the GPU, and only if the probe was wrong).
+pub(super) fn confirm_gpu_stack(window: &gtk::Window) {
+    if !EGL_CLOSED.with(|closed| closed.get()) {
+        return;
+    }
+    let Some(renderer) = window.native().and_then(|native| native.renderer()) else { return };
+    if !renderer.type_().name().contains("Vulkan") {
+        eprintln!("Reze: GTK is not drawing with Vulkan ({}); GL stays open from the next launch", renderer.type_().name());
+        let marker = no_vulkan_marker();
+        if let Some(folder) = marker.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let _ = std::fs::write(marker, renderer.type_().name());
+    }
+}
+
+/// Whether the Vulkan loader finds a hardware (not CPU) device with
+/// Vulkan 1.3, the version GTK's renderer needs. The instance is destroyed
+/// and the loader closed again.
+fn hardware_vulkan() -> bool {
     let gpu = std::fs::read_dir("/dev/dri").is_ok_and(|entries| {
         entries.flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
     });
-    // A hardware Vulkan driver (not lavapipe, the CPU one).
-    let vulkan = ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d"]
-        .iter()
-        .filter_map(|folder| std::fs::read_dir(folder).ok())
-        .flat_map(|entries| entries.flatten())
-        .any(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.ends_with(".json") && !name.starts_with("lvp")
-        });
-    if gpu && vulkan {
-        std::env::set_var("GDK_DISABLE", "egl");
+    if !gpu {
+        return false;
     }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        type Proc = unsafe extern "C" fn();
+        type GetInstanceProc = unsafe extern "C" fn(*mut libc::c_void, *const libc::c_char) -> Option<Proc>;
+        #[repr(C)]
+        struct InstanceInfo {
+            kind: u32,
+            next: *const libc::c_void,
+            flags: u32,
+            application: *const libc::c_void,
+            layers: u32,
+            layer_names: *const *const libc::c_char,
+            extensions: u32,
+            extension_names: *const *const libc::c_char,
+        }
+        let library = libc::dlopen(c"libvulkan.so.1".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+        if library.is_null() {
+            return false;
+        }
+        let found = (|| {
+            let lookup = libc::dlsym(library, c"vkGetInstanceProcAddr".as_ptr());
+            if lookup.is_null() {
+                return false;
+            }
+            let lookup: GetInstanceProc = std::mem::transmute(lookup);
+            let Some(create) = lookup(std::ptr::null_mut(), c"vkCreateInstance".as_ptr()) else { return false };
+            let create: unsafe extern "C" fn(*const InstanceInfo, *const libc::c_void, *mut *mut libc::c_void) -> i32 = std::mem::transmute(create);
+            let info = InstanceInfo {
+                kind: 1, // VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+                next: std::ptr::null(),
+                flags: 0,
+                application: std::ptr::null(),
+                layers: 0,
+                layer_names: std::ptr::null(),
+                extensions: 0,
+                extension_names: std::ptr::null(),
+            };
+            let mut instance = std::ptr::null_mut();
+            if create(&info, std::ptr::null(), &mut instance) != 0 || instance.is_null() {
+                return false;
+            }
+            let mut found = false;
+            if let (Some(enumerate), Some(properties), Some(destroy)) = (
+                lookup(instance, c"vkEnumeratePhysicalDevices".as_ptr()),
+                lookup(instance, c"vkGetPhysicalDeviceProperties".as_ptr()),
+                lookup(instance, c"vkDestroyInstance".as_ptr()),
+            ) {
+                let enumerate: unsafe extern "C" fn(*mut libc::c_void, *mut u32, *mut *mut libc::c_void) -> i32 = std::mem::transmute(enumerate);
+                let properties: unsafe extern "C" fn(*mut libc::c_void, *mut u32) = std::mem::transmute(properties);
+                let destroy: unsafe extern "C" fn(*mut libc::c_void, *const libc::c_void) = std::mem::transmute(destroy);
+                let mut count = 0u32;
+                if enumerate(instance, &mut count, std::ptr::null_mut()) == 0 && count > 0 {
+                    let mut devices = vec![std::ptr::null_mut(); count as usize];
+                    if enumerate(instance, &mut count, devices.as_mut_ptr()) >= 0 {
+                        for device in devices.into_iter().take(count as usize) {
+                            // VkPhysicalDeviceProperties: apiVersion first,
+                            // deviceType at byte 16 (4 = CPU).
+                            let mut buffer = [0u32; 512];
+                            properties(device, buffer.as_mut_ptr());
+                            let (version, kind) = (buffer[0], buffer[4]);
+                            let (major, minor) = (version >> 22 & 0x7f, version >> 12 & 0x3ff);
+                            if kind != 4 && (major, minor) >= (1, 3) {
+                                found = true;
+                            }
+                        }
+                    }
+                }
+                destroy(instance, std::ptr::null());
+            }
+            found
+        })();
+        libc::dlclose(library);
+        found
+    }
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 /// Show as "reze" in system monitors (the thread name is the process
