@@ -366,7 +366,7 @@ internal fun NativeDocumentRead(
             query.trim(), Color(0xFFF6C945).copy(alpha = if (dark) .45f else .6f), imageAppearance, svgAppearance, palette.surface)
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight, centerLock) {
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight, centerLock) { androidx.compose.runtime.CompositionLocalProvider(LocalFormulaSharpness provides formulaSharpness(zoom)) {
         LazyColumn(
             state = list,
             // Transparent, so the theme's artwork and pattern show behind the page.
@@ -385,7 +385,7 @@ internal fun NativeDocumentRead(
                 }
             }
         }
-    } }
+    } } }
     ReadScrollbar(list, chromeHeight) }
 }
 
@@ -610,7 +610,7 @@ private fun Paragraph(
     // In a table cell the widest formula sets the cell's least width: a formula
     // never breaks, and its placeholder's text would otherwise let the cell be
     // measured narrower than the formula, clipping it.
-    val formulaWidth = if (keepFormulasWhole) with(density) { (drawn?.maxOfOrNull { it?.bitmap?.width ?: 0 } ?: 0).toDp() } else 0.dp
+    val formulaWidth = if (keepFormulasWhole) with(density) { (drawn?.maxOfOrNull { it?.width ?: 0f } ?: 0f).toDp() } else 0.dp
     Text(text, modifier.widthIn(min = formulaWidth).fillMaxWidth().then(peek), onTextLayout = { laidOut = it }, inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
         style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES, textDirection = TextDirection.Content, lineBreak = NOTE_LINE_BREAK, hyphens = Hyphens.None))
 }
@@ -623,16 +623,16 @@ private fun Paragraph(
  */
 private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density, emPx: Float, maxWidthPx: Float = Float.MAX_VALUE): InlineTextContent = with(density) {
     // Last resort only: a single unbreakable piece wider than the whole column.
-    val k = if (maxWidthPx > 0f && picture.bitmap.width > maxWidthPx) maxWidthPx / picture.bitmap.width else 1f
+    val k = if (maxWidthPx > 0f && picture.width > maxWidthPx) maxWidthPx / picture.width else 1f
     val middle = 0.34f * emPx
-    val above = picture.baseline * k - middle
-    val below = (picture.bitmap.height - picture.baseline) * k + middle
+    val above = picture.base * k - middle
+    val below = (picture.height - picture.base) * k + middle
     val half = maxOf(above, below) + 0.08f * emPx
-    InlineTextContent(Placeholder((picture.bitmap.width * k).toSp(), (2 * half).toSp(), PlaceholderVerticalAlign.TextCenter)) {
+    InlineTextContent(Placeholder((picture.width * k).toSp(), (2 * half).toSp(), PlaceholderVerticalAlign.TextCenter)) {
         Image(picture.bitmap.asImageBitmap(), null,
             Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
                 .offset { androidx.compose.ui.unit.IntOffset(0, (half - above).roundToInt()) }
-                .requiredSize((picture.bitmap.width * k).toDp(), (picture.bitmap.height * k).toDp()))
+                .requiredSize((picture.width * k).toDp(), (picture.height * k).toDp()))
     }
 }
 
@@ -647,7 +647,7 @@ private fun DisplayMath(tex: String, context: ReadContext) {
     // formula with nothing to break at).
     val parts = remember(tex) { relationParts(tex) }
     val columnPx = with(density) { (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 56.dp).toPx() }
-    val wide = (result?.firstOrNull()?.bitmap?.width ?: 0) > columnPx
+    val wide = (result?.firstOrNull()?.width ?: 0f) > columnPx
     if (context.breakEquations && wide && parts.size > 1) {
         val pieces = readFormulas(remember(parts) { parts.map { it to true } }, pxPerPt, context.ink.toArgb())
         if (pieces != null && pieces.none { it == null }) {
@@ -676,11 +676,11 @@ private fun DisplayMath(tex: String, context: ReadContext) {
                 // A text holding the picture, so a selection takes the whole
                 // formula with the text around it and copies its $$ source.
                 val description = stringResource(R.string.formula_description, tex)
-                val content = remember(picture) { mapOf("f" to InlineTextContent(Placeholder(picture.bitmap.width.toSp(), picture.bitmap.height.toSp(), PlaceholderVerticalAlign.TextCenter)) {
-                    Image(picture.bitmap.asImageBitmap(), description, Modifier.size(picture.bitmap.width.toDp(), picture.bitmap.height.toDp()))
+                val content = remember(picture) { mapOf("f" to InlineTextContent(Placeholder(picture.width.toSp(), picture.height.toSp(), PlaceholderVerticalAlign.TextCenter)) {
+                    Image(picture.bitmap.asImageBitmap(), description, Modifier.size(picture.width.toDp(), picture.height.toDp()))
                 }) }
                 Text(buildAnnotatedString { appendInlineContent("f", "$$" + tex.trim().replace('\n', ' ') + "$$") }, inlineContent = content,
-                    lineHeight = picture.bitmap.height.toSp(), style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES))
+                    lineHeight = picture.height.toSp(), style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES))
             }
             result == null -> Box(Modifier.size(context.size.dp).semantics { contentDescription = tex })
             else -> Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f),
@@ -709,11 +709,23 @@ private fun DisplayMath(tex: String, context: ReadContext) {
 @Composable
 private fun readFormulas(formulas: List<Pair<String, Boolean>>, scale: Float, ink: Int): List<Drawn?>? =
     key(formulas, scale, ink) {
-        val cached = remember { formulas.map { Pictures.cached(Pictures.mathKey(it.first, it.second, scale, ink)) } }
-        produceState(cached.takeIf { it.none { draw -> draw == null } }) {
-            if (value == null) value = Pictures.formulas(formulas, scale, ink)
-        }.value
+        // Typeset finer once a pinch zoom settles, as GTK re-renders at the
+        // new scale; the old pictures stay up meanwhile, so nothing jumps.
+        val sharp = LocalFormulaSharpness.current
+        fun cachedAt(sharp: Float) = formulas.map { Pictures.cached(Pictures.mathKey(it.first, it.second, scale * sharp, ink))?.let { d -> Drawn(d.bitmap, d.baseline, sharp) } }
+            .takeIf { it.none { draw -> draw == null } }
+        val state = remember { mutableStateOf(cachedAt(sharp) ?: cachedAt(1f)) }
+        LaunchedEffect(sharp) {
+            if (state.value?.firstOrNull { it != null }?.sharp == sharp) return@LaunchedEffect
+            state.value = cachedAt(sharp) ?: Pictures.formulas(formulas, scale * sharp, ink).map { d -> d?.let { Drawn(it.bitmap, it.baseline, sharp) } }
+        }
+        state.value
     }
+
+/** How much finer than the page formulas are typeset: the settled zoom, in half steps. */
+internal val LocalFormulaSharpness = androidx.compose.runtime.compositionLocalOf { 1f }
+
+internal fun formulaSharpness(zoom: Float): Float = if (zoom <= 1.05f) 1f else (kotlin.math.ceil(zoom * 2f) / 2f).coerceAtMost(3f)
 
 /** A note picture (local, portable or SVG) or a Mermaid diagram, fitted to the column. */
 @Composable
