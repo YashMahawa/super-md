@@ -361,11 +361,11 @@ internal fun validateAgentSavePrecheck(
     val context = LocalContext.current
     val custom=remember(state.customTheme){themeDocument(state.customTheme)}
     val colors = remember(context,dark,theme,state.accent,custom) {
-        var base = when { Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context); dark -> darkColorScheme(primary = Color(0xffb2c8ff), secondary = Color(0xffbcc6dc)); else -> lightColorScheme(primary = Color(0xff42669e), onPrimary = Color.White, primaryContainer = Color(0xffd7e3ff), onPrimaryContainer = Color(0xff162c4c), secondary = Color(0xff56647c), surface = Color(0xfff7f9fd), background = Color(0xfff7f9fd), surfaceContainerLow = Color(0xfff0f3fa), surfaceContainerHigh = Color(0xffe5ebf5)) }
+        var base = when { Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context); else -> seedScheme(Hct.of(seedOf(DEFAULT_SEED)!!), dark) }
         val accent=custom?.optString("accent")?:state.accent
         base=accentColors(base,accent,dark)
-        if (!dark) base = studyLightColors(base)
-        if (seedOf(accent) != null) base = keepSeedReadable(base, dark)
+        // Material 3 TonalSpot as on Linux: calm near-neutral pages, the hue in the primary roles.
+        if (namedSeed(accent) != null) base = keepSeedReadable(base, dark)
         if (theme == "black") base = manualAccent("neutral",true).copy(primary=Color(0xffdedede),onPrimary=Color(0xff1a1a1a),primaryContainer=Color(0xff343434),onPrimaryContainer=Color(0xfff0f0f0),background=Color.Black,surface=Color.Black,surfaceContainer=Color(0xff171717),surfaceContainerLow=Color(0xff101010),surfaceContainerHigh=Color(0xff242424))
         customThemeColors(base,custom,theme,dark)
     }

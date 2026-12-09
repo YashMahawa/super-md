@@ -70,12 +70,8 @@ import kotlin.math.roundToInt
 /** Seeds offered as one-tap starting points: the built-in accents, then a few more hues. */
 internal val SUGGESTED_SEEDS = listOf("#386aaf", "#7255a5", "#a34569", "#996300", "#386a57", "#00696e", "#b3261e", "#6750a4", "#5b6300")
 
-/** The colours a seed gives on screen: TonalSpot roles, the study paper tint in light, and 4.5:1 text. */
-internal fun seedColors(seed: Int, dark: Boolean): ColorScheme {
-    var scheme = seedScheme(Hct.of(seed), dark)
-    if (!dark) scheme = studyLightColors(scheme)
-    return keepSeedReadable(scheme, dark)
-}
+/** The colours a seed gives on screen: Material 3 TonalSpot roles (near-neutral surfaces, the hue in the primary roles) and 4.5:1 text. */
+internal fun seedColors(seed: Int, dark: Boolean): ColorScheme = keepSeedReadable(seedScheme(Hct.of(seed), dark), dark)
 
 /** A seed near the current theme's primary, at the tone Material uses for light primaries. */
 internal fun seedNear(color: Color): String = Hct.of(color.toArgb()).let { seedHex(Hct.solve(it.hue, it.chroma.coerceAtLeast(16.0), 40.0)) }
