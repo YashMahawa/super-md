@@ -141,11 +141,11 @@ class CustomThemeUnitTest {
 
         // Switching to a bundled preset via reader guide pauses external URI observation and clears overrides
         model.readingPreference("patternKind", "dots")
-        val reply = runBlocking { model.applyBundledTheme("study-desk") }
-        assertEquals("Study desk", reply.getString("name"))
+        val reply = runBlocking { model.applyBundledTheme("lazy-sunday-cats") }
+        assertEquals("Lazy Sunday cats", reply.getString("name"))
         assertEquals("preset", model.state.value.activeThemeKind)
-        assertEquals("study-desk", model.state.value.activeThemeId)
-        assertEquals("Study desk", activeThemeName(model))
+        assertEquals("lazy-sunday-cats", model.state.value.activeThemeId)
+        assertEquals("Lazy Sunday cats", activeThemeName(model))
         assertEquals("", model.state.value.patternKind)
         assertFalse(model.isObservingCustomTheme)
         assertEquals("", model.state.value.customThemeSource)

@@ -276,7 +276,6 @@ background pattern, and Lazy Sunday is for cat people.
 Custom themes go further: separate reader, sidebar and toolbar artwork and
 styles for code, tables and callouts; see
 [artwork credits](docs/media/themes/ARTWORK.md). Start from
-[Rose paper](public/themes/rose-paper.supermd-theme.json) or
 [Lazy Sunday cats](public/themes/lazy-sunday-cats.supermd-theme.json), or give
 the [theme authoring guide](docs/THEMING.md) to an AI.
 

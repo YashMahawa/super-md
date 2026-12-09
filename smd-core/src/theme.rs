@@ -190,7 +190,7 @@ mod tests {
         for value in ["url(https://example.com)","red","#ffffff;background:red"] {let mut invalid=v.clone();invalid["variants"]["dark"]["colors"]["python-bg"]=serde_json::json!(value);assert!(parse(&invalid.to_string()).is_err());}
     }
     #[test] fn bundled_examples_all_use_the_documented_format() {
-        for input in [include_str!("../../public/themes/copper-grid.supermd-theme.json"),include_str!("../../public/themes/ink-dots.supermd-theme.json"),include_str!("../../public/themes/rose-paper.supermd-theme.json"),include_str!("../../public/themes/catnap-paws.supermd-theme.json"),include_str!("../../public/themes/midnight-paws.supermd-theme.json"),include_str!("../../public/themes/blueprint.supermd-theme.json"),include_str!("../../public/themes/plum-linen.supermd-theme.json"),include_str!("../../public/themes/apricot-glow.supermd-theme.json")] {assert!(!parse(input).unwrap().name.is_empty());}
+        for input in [include_str!("../../public/themes/lazy-sunday-cats.supermd-theme.json")] {assert!(!parse(input).unwrap().name.is_empty());}
     }
     #[test] fn paw_pattern_controls_are_bounded_and_roundtrip() {
         let mut v=sample();
@@ -218,9 +218,9 @@ mod tests {
                 validated.insert(filename.to_string(), theme.name);
             }
         }
-        assert_eq!(validated.len(), 16);
+        assert_eq!(validated.len(), 1);
         let catalog: Vec<CatalogEntry> = serde_json::from_str(&std::fs::read_to_string(dir.join("index.json")).unwrap()).unwrap();
-        assert_eq!(catalog.len(), 16);
+        assert_eq!(catalog.len(), 1);
         assert!(catalog.windows(2).all(|pair| pair[0].id < pair[1].id));
         let catalog_map: BTreeMap<String, String> = catalog.into_iter().map(|entry| {
             assert_eq!(entry.filename, format!("{}.supermd-theme.json", entry.id));
