@@ -1,0 +1,62 @@
+{
+ "format": "supermd-theme",
+ "version": 1,
+ "name": "Marigold",
+ "seed": "#e0610e",
+ "variants": {
+  "light": {
+   "colors": {
+    "surface": "#fffbf3",
+    "surface-low": "#fff3df",
+    "surface-high": "#ffe2b8",
+    "text": "#2a1a05",
+    "heading": "#a64200",
+    "link": "#0060a8",
+    "muted": "#5e4a2e",
+    "outline": "#e2b67a",
+    "primary": "#c25000",
+    "on-primary": "#ffffff",
+    "primary-container": "#ffdcbc",
+    "on-primary-container": "#3a1700",
+    "code-bg": "#fff1db",
+    "code-text": "#2a1a05",
+    "code-border": "#ecc591",
+    "callout-tip": "#0a6249",
+    "callout-warning": "#b91c1c"
+   },
+   "background": {
+    "pattern": "grid",
+    "color": "#e0610e",
+    "opacity": 0.06,
+    "spacing": 28
+   }
+  },
+  "dark": {
+   "colors": {
+    "surface": "#17171c",
+    "surface-low": "#202027",
+    "surface-high": "#2e2d36",
+    "text": "#f5efe6",
+    "heading": "#ffb36b",
+    "link": "#8cc8ff",
+    "muted": "#cfc4b4",
+    "outline": "#55525f",
+    "primary": "#ffa552",
+    "on-primary": "#4a2000",
+    "primary-container": "#7a3600",
+    "on-primary-container": "#ffdcbc",
+    "code-bg": "#121216",
+    "code-text": "#efe7da",
+    "code-border": "#45434f",
+    "callout-tip": "#7fe0c0",
+    "callout-warning": "#ff9e9e"
+   },
+   "background": {
+    "pattern": "grid",
+    "color": "#ffb36b",
+    "opacity": 0.04,
+    "spacing": 28
+   }
+  }
+ }
+}

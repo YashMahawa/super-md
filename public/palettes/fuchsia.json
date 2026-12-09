@@ -1,0 +1,64 @@
+{
+ "format": "supermd-theme",
+ "version": 1,
+ "name": "Fuchsia",
+ "seed": "#c2187a",
+ "variants": {
+  "light": {
+   "colors": {
+    "surface": "#fff6fa",
+    "surface-low": "#fdebf4",
+    "surface-high": "#fad3e7",
+    "text": "#2e0f20",
+    "heading": "#a3106a",
+    "link": "#5b3fd0",
+    "muted": "#6a3f56",
+    "outline": "#d79bbd",
+    "primary": "#c2187a",
+    "on-primary": "#ffffff",
+    "primary-container": "#ffd6eb",
+    "on-primary-container": "#3f0026",
+    "code-bg": "#fcecf4",
+    "code-text": "#2e0f20",
+    "code-border": "#e8b4cf",
+    "callout-tip": "#0a6249",
+    "callout-warning": "#9a3412"
+   },
+   "background": {
+    "pattern": "diagonal",
+    "color": "#c2187a",
+    "opacity": 0.06,
+    "spacing": 18,
+    "angle": 135
+   }
+  },
+  "dark": {
+   "colors": {
+    "surface": "#1f0e18",
+    "surface-low": "#2a1421",
+    "surface-high": "#3d1e31",
+    "text": "#fbe6f1",
+    "heading": "#ff8cca",
+    "link": "#b9a6ff",
+    "muted": "#dcb5c9",
+    "outline": "#6e3d58",
+    "primary": "#ff7ac0",
+    "on-primary": "#5b0038",
+    "primary-container": "#8a0e57",
+    "on-primary-container": "#ffd8ec",
+    "code-bg": "#180a12",
+    "code-text": "#f6dcea",
+    "code-border": "#5e3049",
+    "callout-tip": "#7fe0c0",
+    "callout-warning": "#ffc07a"
+   },
+   "background": {
+    "pattern": "diagonal",
+    "color": "#ff8cca",
+    "opacity": 0.045,
+    "spacing": 18,
+    "angle": 135
+   }
+  }
+ }
+}

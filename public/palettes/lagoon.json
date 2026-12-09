@@ -1,0 +1,62 @@
+{
+ "format": "supermd-theme",
+ "version": 1,
+ "name": "Lagoon",
+ "seed": "#00838f",
+ "variants": {
+  "light": {
+   "colors": {
+    "surface": "#f2fbfb",
+    "surface-low": "#e4f6f6",
+    "surface-high": "#c9eef0",
+    "text": "#0b2a2d",
+    "heading": "#006a73",
+    "link": "#c2185b",
+    "muted": "#3a5a5e",
+    "outline": "#7fb3b8",
+    "primary": "#00838f",
+    "on-primary": "#ffffff",
+    "primary-container": "#b4ecf0",
+    "on-primary-container": "#00363b",
+    "code-bg": "#e6f5f6",
+    "code-text": "#0b2a2d",
+    "code-border": "#9dcfd3",
+    "callout-tip": "#00665a",
+    "callout-warning": "#a8370a"
+   },
+   "background": {
+    "pattern": "dots",
+    "color": "#00838f",
+    "opacity": 0.07,
+    "spacing": 22
+   }
+  },
+  "dark": {
+   "colors": {
+    "surface": "#0d1d20",
+    "surface-low": "#13272b",
+    "surface-high": "#1d383d",
+    "text": "#e2f5f6",
+    "heading": "#5fe0ea",
+    "link": "#ff8fb8",
+    "muted": "#a9cdd1",
+    "outline": "#3e6a70",
+    "primary": "#4fd8e4",
+    "on-primary": "#00363b",
+    "primary-container": "#00525a",
+    "on-primary-container": "#b4f4f9",
+    "code-bg": "#0a171a",
+    "code-text": "#d4eef0",
+    "code-border": "#2f5a60",
+    "callout-tip": "#7ee8d4",
+    "callout-warning": "#ffb58a"
+   },
+   "background": {
+    "pattern": "dots",
+    "color": "#5fe0ea",
+    "opacity": 0.05,
+    "spacing": 22
+   }
+  }
+ }
+}

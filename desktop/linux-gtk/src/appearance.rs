@@ -57,24 +57,27 @@ const CHOICES: [(&str, &str); 4] = [("system", n_("System")), ("light", n_("Ligh
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     System,
+    /// Reze red: one seed, shown as the palette it makes.
+    Reze,
     Mono,
     Multi,
     Cat,
     Custom,
 }
 
-/// The theme colours, in Settings order: the desktop's, four single-colour
-/// seeds, four multicolour palettes, the Lazy Sunday cats and a custom seed.
+/// The theme colours, in Settings order: the desktop's, Reze red, three
+/// Material seeds, four multicolour palettes, the Lazy Sunday cats and a
+/// custom seed.
 const SWATCHES: &[(&str, &str, Kind)] = &[
     ("system", n_("System accent"), Kind::System),
-    ("red", n_("Reze red"), Kind::Mono),
+    ("red", n_("Reze red"), Kind::Reze),
     ("blue", n_("Blue"), Kind::Mono),
     ("green", n_("Green"), Kind::Mono),
     ("violet", n_("Violet"), Kind::Mono),
     ("blueprint", n_("Blueprint"), Kind::Multi),
-    ("copper", n_("Copper"), Kind::Multi),
-    ("plum-linen", n_("Plum linen"), Kind::Multi),
-    ("study-desk", n_("Study desk"), Kind::Multi),
+    ("lagoon", n_("Lagoon"), Kind::Multi),
+    ("fuchsia", n_("Fuchsia"), Kind::Multi),
+    ("marigold", n_("Marigold"), Kind::Multi),
     ("lazy-sunday", n_("Lazy Sunday"), Kind::Cat),
     ("custom", n_("Custom"), Kind::Custom),
 ];
@@ -83,9 +86,9 @@ const SWATCHES: &[(&str, &str, Kind)] = &[
 /// colour the paper, ink and accent apart, with a quiet background pattern.
 const PALETTE_SOURCES: &[(&str, &str)] = &[
     ("blueprint", include_str!("../../../public/palettes/blueprint.json")),
-    ("copper", include_str!("../../../public/palettes/copper.json")),
-    ("plum-linen", include_str!("../../../public/palettes/plum-linen.json")),
-    ("study-desk", include_str!("../../../public/palettes/study-desk.json")),
+    ("lagoon", include_str!("../../../public/palettes/lagoon.json")),
+    ("fuchsia", include_str!("../../../public/palettes/fuchsia.json")),
+    ("marigold", include_str!("../../../public/palettes/marigold.json")),
     ("lazy-sunday", include_str!("../../../public/themes/lazy-sunday-cats.supermd-theme.json")),
 ];
 
@@ -125,17 +128,14 @@ const PRESETS: &[&str] = presets![
     "avengers-ink",
     "blueprint",
     "catnap-paws",
-    "copper-grid",
     "doctor-doom",
     "gotham-midnight",
     "ink-dots",
     "iron-man-reactor",
     "lazy-sunday-cats",
     "midnight-paws",
-    "plum-linen",
     "rose-paper",
-    "spider-city",
-    "study-desk"
+    "spider-city"
 ];
 
 const ROLES: &[(&str, &str, &str, &str)] = &[
@@ -325,8 +325,12 @@ impl Skin {
         }
     }
 
+    /// The chosen accent; Reze red on first run and for retired palettes.
     fn accent(value: &Value) -> &str {
-        value["accent"].as_str().unwrap_or("system")
+        match value["accent"].as_str() {
+            None | Some("copper" | "plum-linen" | "study-desk") => "red",
+            Some(accent) => accent,
+        }
     }
 
     /// The custom theme when one is chosen, else the chosen palette's.
@@ -567,8 +571,8 @@ impl Skin {
                     seed,
                     Rc::new(move |rgb| apply_to.update("accent", json!(crate::seed::hex(rgb)), apply_report.as_ref())),
                     Rc::new(move || {
-                        reset_to.update("accent", json!("system"), reset_report.as_ref());
-                        reset_marks.mark("system");
+                        reset_to.update("accent", json!("red"), reset_report.as_ref());
+                        reset_marks.mark("red");
                         if let Some(revealer) = reset_reveal.upgrade() {
                             revealer.set_reveal_child(false);
                         }
@@ -627,7 +631,7 @@ impl Skin {
         accent_row.append(&swatches.caption);
         accent_row.append(&custom_picker);
         accent_row.append(&crate::settings::note(tr(
-            "System uses your desktop accent when available; otherwise Reze red. Multicolor palettes also tint the paper and add a quiet background pattern.",
+            "Each color tints the whole app, paper included. System follows your desktop accent; multicolor palettes add a quiet background pattern.",
         )));
         theme_card.append(&accent_row);
         let report = notify.clone();
@@ -1307,7 +1311,8 @@ impl Swatches {
             let (_, label, kind) = SWATCHES[index];
             let kind = match kind {
                 Kind::System => tr("Follows your desktop"),
-                Kind::Mono => tr("Single color"),
+                Kind::Reze => tr("Reze palette"),
+                Kind::Mono => tr("Material palette from one color"),
                 Kind::Multi => tr("Multicolor palette"),
                 Kind::Cat => tr("Cozy cats behind your notes"),
                 Kind::Custom => tr("Your own color"),
@@ -1327,6 +1332,7 @@ fn swatch_colors(id: &str, kind: Kind, dark: bool) -> Vec<gdk::RGBA> {
             .unwrap_or_default()
     };
     match kind {
+        Kind::Reze => seeded(DEFAULT_SEED, &["primary", "secondary-container", "tertiary", "surface-high"]),
         Kind::Mono => ACCENT_SEEDS
             .iter()
             .find(|(name, _)| *name == id)
@@ -1398,6 +1404,14 @@ fn draw_swatch(cairo: &gtk::cairo::Context, width: f64, height: f64, id: &str, k
             paint(left);
             cairo.rectangle(0.0, cy, cx, height - cy);
             let _ = cairo.fill();
+        }
+        (Kind::Reze, [primary, secondary, tertiary, surface, ..]) => {
+            // Four tones of one seed, in quarters.
+            for (color, x, y) in [(primary, 0.0, 0.0), (tertiary, cx, 0.0), (secondary, 0.0, cy), (surface, cx, cy)] {
+                paint(color);
+                cairo.rectangle(x, y, cx, cy);
+                let _ = cairo.fill();
+            }
         }
         (Kind::Cat, [fur, face, ..]) => {
             paint(fur);
