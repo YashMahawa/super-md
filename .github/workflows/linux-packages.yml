@@ -446,9 +446,6 @@ jobs:
           printf '%s\n' "$SUPERMD_UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update.pem"
           mkdir release
           cp dist/*.AppImage dist/*.deb dist/*.tar.gz rpm/*.rpm arch/*.pkg.tar.zst release/
-          # Super MD 0.7.0 betas update their AppImage from this name: keep it for
-          # the first release after the rename, then drop these two lines.
-          for image in release/Reze-*-x86_64.AppImage; do cp "$image" "release/Super-MD-${image#release/Reze-}"; done
           python3 packaging/linux/package.py sums --dir release --key "$RUNNER_TEMP/update.pem"
           rm -f "$RUNNER_TEMP/update.pem"
       - name: Upload to the GitHub release
