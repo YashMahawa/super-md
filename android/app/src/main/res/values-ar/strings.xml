@@ -183,7 +183,7 @@
     <string name="export_your_note">صدّر ملاحظتك</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">SMD محمول</string>
+    <string name="format_smd">Reze محمول</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">معادلات متجهية ورسوم بيانية وترقيم صفحات حقيقي. تنضيد محلي على هذا الجهاز.</string>
     <string name="export_zip_description">Markdown جاهز لـ Obsidian مع الصور في ملف ZIP واحد. تصبح أشرطة التمرير أشكالًا ثابتة، والمخططات والرسوم البيانية صور SVG مرتبطة.</string>
@@ -430,7 +430,7 @@
     <string name="could_not_rename">تعذّرت إعادة التسمية: %1$s</string>
     <string name="renamed_to">تمت إعادة التسمية إلى %1$s</string>
     <string name="portable_saved">تم حفظ الملاحظة المحمولة</string>
-    <string name="portable_exported">تم تصدير ‎.smd المحمول</string>
+    <string name="portable_exported">تم تصدير ‎Reze المحمول</string>
     <string name="pdf_exported">تم تصدير PDF</string>
     <string name="could_not_insert_image">تعذّر إدراج الصورة: %1$s</string>
     <string name="unsupported_drop_image">لا يمكن إفلات سوى الصور المدعومة (PNG أو JPEG أو GIF أو WebP أو AVIF أو SVG) في ملاحظة.</string>

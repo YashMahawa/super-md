@@ -83,7 +83,7 @@ private fun renamedRelative(relative:String?,name:String)=relative?.let {val par
 data class FileEntry(val name: String, val uri: String, val directory: Boolean, val relative: String)
 data class OutlineHeading(val id: String, val title: String, val level: Int, val offset: Int)
 private val EMPTY_NOTE = Note(id = "", name = "Reze", content = "", saved = "")
-data class StudioState(val youtubeCards:Boolean=true, val latexAutofix:Boolean=false, val typewriterScroll:Boolean=false, val selectionAssistant:String="chatgpt", val centerLock:Boolean=true, val customTheme:String="", val activeThemeKind:String="builtin", val activeThemeId:String="", val customThemeSource:String="", val savedThemes:List<SavedThemeEntry> = emptyList(), val patternKind:String="", val patternOpacity:Float=-1f, val patternSize:Float=0f, val patternSpacing:Float=0f, val restorePosition:Boolean=true, val fullDocumentAccessibility:Boolean=false, val startup:String="restore", val imageAppearance:String="auto", val svgAppearance:String="auto", val imageContrast:Float=1.25f, val spellCheck:Boolean = false, val grammarCheck:Boolean = false, val accent: String = DEFAULT_ACCENT, val widthPercent: Float = 100f, val lineHeight: Float = 1.65f, val autosave: Boolean = true, val customFonts: List<String> = emptyList(), val readerOverlay: Boolean = false, val editorFocused: Boolean = false, val zoomCommand: Long = 0, val tabs: List<Note> = listOf(Note(name = "Welcome.md", content = sample, saved = sample)), val closedTabs: List<Note> = emptyList(), val activeId: String = "", val mode: String = "reader", val fullscreen: Boolean = false, val normalZoom: Float = 100f, val fullscreenZoom: Float = 100f, val readerScale: Float = 100f, val fullscreenReaderScale: Float = 100f, val theme: String = "system", val fullscreenTheme: String = "system", val motion: Boolean = true, val font: String = "Manrope", val size: Float = 15f, val folder: String? = null, val folderRelative: String = "", val files: List<FileEntry> = emptyList(), val busy: Boolean = false, val message: String? = null, val error: String? = null, val welcomed: Boolean = false, val pdf: String = "{\"pageSize\":\"a4\",\"margin\":14,\"fontSize\":10.5,\"lineHeight\":1.5,\"paragraphSpacing\":0.65,\"fontFamily\":\"Manrope\",\"pageNumbers\":true}", val storageReport: StorageReport? = null, val storageScanning: Boolean = false, val conflictedTabIds: Set<String> = emptySet(), val blockedWriteUris: Set<String> = emptySet(), val pendingCloseNoteId: String? = null, val pendingSaveConflictNoteId: String? = null, val pendingHeading: PendingHeadingJump? = null, val folderAccessPrompt: WorkspaceFolderPrompt? = null) {
+data class StudioState(val exported: ExportedFile? = null, val youtubeCards:Boolean=true, val latexAutofix:Boolean=false, val typewriterScroll:Boolean=false, val selectionAssistant:String="chatgpt", val centerLock:Boolean=true, val customTheme:String="", val activeThemeKind:String="builtin", val activeThemeId:String="", val customThemeSource:String="", val savedThemes:List<SavedThemeEntry> = emptyList(), val patternKind:String="", val patternOpacity:Float=-1f, val patternSize:Float=0f, val patternSpacing:Float=0f, val restorePosition:Boolean=true, val fullDocumentAccessibility:Boolean=false, val startup:String="restore", val imageAppearance:String="auto", val svgAppearance:String="auto", val imageContrast:Float=1.25f, val spellCheck:Boolean = false, val grammarCheck:Boolean = false, val accent: String = DEFAULT_ACCENT, val widthPercent: Float = 100f, val lineHeight: Float = 1.65f, val autosave: Boolean = true, val customFonts: List<String> = emptyList(), val readerOverlay: Boolean = false, val editorFocused: Boolean = false, val zoomCommand: Long = 0, val tabs: List<Note> = listOf(Note(name = "Welcome.md", content = sample, saved = sample)), val closedTabs: List<Note> = emptyList(), val activeId: String = "", val mode: String = "reader", val fullscreen: Boolean = false, val normalZoom: Float = 100f, val fullscreenZoom: Float = 100f, val readerScale: Float = 100f, val fullscreenReaderScale: Float = 100f, val theme: String = "system", val fullscreenTheme: String = "system", val motion: Boolean = true, val font: String = "Manrope", val size: Float = 15f, val folder: String? = null, val folderRelative: String = "", val files: List<FileEntry> = emptyList(), val busy: Boolean = false, val message: String? = null, val error: String? = null, val welcomed: Boolean = false, val pdf: String = "{\"pageSize\":\"a4\",\"margin\":14,\"fontSize\":10.5,\"lineHeight\":1.5,\"paragraphSpacing\":0.65,\"fontFamily\":\"Manrope\",\"pageNumbers\":true}", val storageReport: StorageReport? = null, val storageScanning: Boolean = false, val conflictedTabIds: Set<String> = emptySet(), val blockedWriteUris: Set<String> = emptySet(), val pendingCloseNoteId: String? = null, val pendingSaveConflictNoteId: String? = null, val pendingHeading: PendingHeadingJump? = null, val folderAccessPrompt: WorkspaceFolderPrompt? = null) {
     val active get() = tabs.find { it.id == activeId } ?: tabs.firstOrNull() ?: EMPTY_NOTE
     val zoom get() = if (fullscreen) fullscreenZoom else normalZoom
     /** Read's page magnification (pinch), apart from the text size Live and Source use. */
@@ -991,6 +991,13 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     internal fun setPdfDestination(uri: Uri) { outputUri = uri; pdfDestinationIsNew = true }
     internal fun setPortableDestination(uri: Uri) { portableOutput = uri; portableDestinationIsNew = true }
 
+    fun dismissExported() { mutable.value = mutable.value.copy(exported = null) }
+
+    /** The display name of an exported document, for the "Exported" dialog. */
+    private fun exportName(uri: Uri): String = runCatching {
+        getApplication<Application>().contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: ""
+
     fun prepareShare(format: String): Boolean {
         if (mutable.value.busy || format !in listOf("pdf", "smd", "md", "mdzip")) return false
         val folder = File(getApplication<Application>().cacheDir, "share/${UUID.randomUUID()}").apply { mkdirs() }
@@ -1037,7 +1044,8 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             }
         }
         if (shared != null) finishShare(output.first, companions)
-        else mutable.value = mutable.value.copy(busy = false, message = t(if (noteLocation().isBlank()) R.string.exported_to_downloads else R.string.exported_to_folder, output.second))
+        else mutable.value = mutable.value.copy(busy = false, exported = ExportedFile(output.first.toString(), output.second,
+            if (archive) "application/zip" else "text/markdown", noteLocation().ifBlank { null }))
     }
     private fun finishShare(target: Uri, companions: List<File> = emptyList()): Boolean {
         val file = shareFile ?: return false
@@ -3765,7 +3773,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     } else {
                         portableOutput = null
                         portableDestinationIsNew = false
-                        if (!finishShare(destination)) mutable.value = mutable.value.copy(busy = false, message = t(R.string.portable_exported))
+                        if (!finishShare(destination)) mutable.value = mutable.value.copy(busy = false, exported = ExportedFile(destination.toString(), exportName(destination), "application/octet-stream", null))
                     }
                 }
             } finally {
@@ -3836,7 +3844,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             }
             resolver.openOutputStream(outputTarget, "wt")?.use { stream -> output.inputStream().use { it.copyTo(stream) } } ?: error("Cannot write PDF destination")
             job?.succeed()
-            withContext(Dispatchers.Main) { if (!finishShare(outputTarget)) mutable.value = mutable.value.copy(busy = false, message = t(R.string.pdf_exported)); outputUri = null; pdfDestinationIsNew = false }
+            withContext(Dispatchers.Main) { if (!finishShare(outputTarget)) mutable.value = mutable.value.copy(busy = false, exported = ExportedFile(outputTarget.toString(), exportName(outputTarget), "application/pdf", null)); outputUri = null; pdfDestinationIsNew = false }
         } catch (error: Exception) {
             job?.fail()
             throw error
@@ -3849,3 +3857,6 @@ internal fun imageMarkdown(images: JSONArray): String = (0 until images.length()
     val image = images.getJSONObject(i)
     "![${image.getString("alt").replace("[", "\\[").replace("]", "\\]")}](<${image.getString("source")}>)"
 }
+
+/** A finished export: [folder] is the notes folder it went to, or null for Downloads or a picked file. */
+data class ExportedFile(val uri: String, val name: String, val mime: String, val folder: String?)

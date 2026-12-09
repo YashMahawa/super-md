@@ -178,7 +178,7 @@
     <string name="export_your_note">Ekspor catatan Anda</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">SMD portabel</string>
+    <string name="format_smd">Reze portabel</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Persamaan vektor, grafik, dan penomoran halaman sungguhan. Disusun secara lokal di perangkat ini.</string>
     <string name="export_zip_description">Markdown siap Obsidian beserta gambar dalam satu ZIP. Penggeser menjadi gambar statis; diagram dan grafik menjadi SVG tertaut.</string>
@@ -415,7 +415,7 @@
     <string name="could_not_rename">Tidak dapat mengganti nama: %1$s</string>
     <string name="renamed_to">Nama diganti menjadi %1$s</string>
     <string name="portable_saved">Catatan portabel disimpan</string>
-    <string name="portable_exported">.smd portabel diekspor</string>
+    <string name="portable_exported">Reze portabel diekspor</string>
     <string name="pdf_exported">PDF diekspor</string>
     <string name="could_not_insert_image">Tidak dapat menyisipkan gambar: %1$s</string>
     <string name="unsupported_drop_image">Hanya gambar yang didukung (PNG, JPEG, GIF, WebP, AVIF, SVG) yang dapat dijatuhkan ke catatan.</string>

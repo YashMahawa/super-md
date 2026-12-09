@@ -181,7 +181,7 @@
     <string name="export_your_note">Експорт нотатки</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">Переносний SMD</string>
+    <string name="format_smd">Переносний Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Векторні формули, графіки й справжня розбивка на сторінки. Верстається локально на цьому пристрої.</string>
     <string name="export_zip_description">Markdown для Obsidian і зображення в одному ZIP. Повзунки стають статичними рисунками, діаграми й графіки — пов’язаними SVG.</string>
@@ -424,7 +424,7 @@
     <string name="could_not_rename">Не вдалося перейменувати: %1$s</string>
     <string name="renamed_to">Нова назва: %1$s</string>
     <string name="portable_saved">Переносну нотатку збережено</string>
-    <string name="portable_exported">Переносний .smd експортовано</string>
+    <string name="portable_exported">Переносний Reze експортовано</string>
     <string name="pdf_exported">PDF експортовано</string>
     <string name="could_not_insert_image">Не вдалося вставити зображення: %1$s</string>
     <string name="unsupported_drop_image">У нотатку можна перетягнути лише підтримувані зображення (PNG, JPEG, GIF, WebP, AVIF або SVG).</string>

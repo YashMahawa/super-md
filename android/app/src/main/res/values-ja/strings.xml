@@ -178,7 +178,7 @@
     <string name="export_your_note">ノートをエクスポート</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">ポータブル SMD</string>
+    <string name="format_smd">ポータブル Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">ベクター数式、グラフ、本物のページ割り。この端末上でローカルに組版します。</string>
     <string name="export_zip_description">Obsidian 用の Markdown と画像を 1 つの ZIP に。スライダーは静止画に、図とグラフはリンクされた SVG 画像になります。</string>
@@ -415,7 +415,7 @@
     <string name="could_not_rename">名前を変更できませんでした: %1$s</string>
     <string name="renamed_to">名前を %1$s に変更しました</string>
     <string name="portable_saved">ポータブルノートを保存しました</string>
-    <string name="portable_exported">ポータブル .smd をエクスポートしました</string>
+    <string name="portable_exported">ポータブル Reze をエクスポートしました</string>
     <string name="pdf_exported">PDF をエクスポートしました</string>
     <string name="could_not_insert_image">画像を挿入できませんでした: %1$s</string>
     <string name="unsupported_drop_image">ノートにドロップできるのは対応する画像 (PNG、JPEG、GIF、WebP、AVIF、SVG) のみです。</string>

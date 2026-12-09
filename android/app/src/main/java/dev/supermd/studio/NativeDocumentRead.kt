@@ -26,6 +26,14 @@ import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -222,6 +230,9 @@ internal data class ReadContext(
     val peekLink: ((String) -> Unit)? = null,
     val presentSteps: ((StepPresentation) -> Unit)? = null,
     val motion: Boolean = true,
+    /** Find-in-note text: every occurrence is tinted. */
+    val highlight: String = "",
+    val highlightColor: Color = Color.Unspecified,
 )
 
 @Composable
@@ -236,6 +247,7 @@ internal fun NativeDocumentRead(
     jump: Int?,
     anchor: String?,
     onJumped: () -> Unit,
+    onMatches: (Int, Int) -> Unit = { _, _ -> },
     onOutline: (JSONArray) -> Unit,
     onLink: (String) -> Unit,
     dark: Boolean = false,
@@ -317,18 +329,29 @@ internal fun NativeDocumentRead(
         if (resolved != null && resolved in items.indices) list.scrollToItem(resolved)
         onJumped()
     }
-    LaunchedEffect(searchRequest, query, items) {
-        if (query.isBlank() || items.isEmpty()) return@LaunchedEffect
-        val start = if (searchRequest == 0) 0 else list.firstVisibleItemIndex + searchDirection
-        val step = items.indices.firstOrNull { offset ->
-            itemText(items[Math.floorMod(start + offset * searchDirection, items.size)]).contains(query, ignoreCase = true)
+    // Find in note, as GTK's find bar: every row holding the text, a running
+    // "n of total" count, and next/previous stepping through the rows.
+    val hits = remember(query, items) {
+        if (query.isBlank()) emptyList() else items.indices.mapNotNull { index ->
+            val text = itemText(items[index]); var count = 0; var at = text.indexOf(query, ignoreCase = true)
+            while (at >= 0) { count++; at = text.indexOf(query, at + query.length, ignoreCase = true) }
+            if (count > 0) index to count else null
         }
-        if (step != null) list.scrollToItem(Math.floorMod(start + step * searchDirection, items.size))
+    }
+    var hit by remember(query, items) { androidx.compose.runtime.mutableIntStateOf(-1) }
+    val chromeHeightPx = with(LocalDensity.current) { chromeHeight.roundToPx() }
+    LaunchedEffect(searchRequest, hits) {
+        if (hits.isEmpty()) { onMatches(0, 0); return@LaunchedEffect }
+        hit = if (hit < 0) hits.indexOfFirst { it.first >= list.firstVisibleItemIndex }.let { if (it < 0) 0 else it }
+            else if (searchRequest == 0) hit else Math.floorMod(hit + searchDirection, hits.size)
+        list.animateScrollToItem(hits[hit].first, -(chromeHeightPx + 24))
+        onMatches(hits.take(hit).sumOf { it.second } + 1, hits.sumOf { it.second })
     }
     val palette = MaterialTheme.colorScheme
     val openLink by rememberUpdatedState(onLink)
-    val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython, openAsset, openViewer, peekLink, presentSteps, motion) {
-        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink, presentSteps, motion)
+    val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython, openAsset, openViewer, peekLink, presentSteps, motion, query) {
+        ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink, presentSteps, motion,
+            query.trim(), Color(0xFFF6C945).copy(alpha = if (dark) .45f else .6f))
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight, centerLock) {
@@ -482,6 +505,16 @@ private fun Paragraph(
                     pop()
                 }
                 else -> withStyle(if (run.kind == "math") style.copy(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic) else style) { append(run.text) }
+            }
+        }
+        // Find in note: tint every occurrence of the searched text.
+        val needle = context.highlight
+        if (needle.isNotEmpty()) {
+            val plain = toAnnotatedString().text
+            var at = plain.indexOf(needle, ignoreCase = true)
+            while (at >= 0) {
+                addStyle(SpanStyle(background = context.highlightColor), at, at + needle.length)
+                at = plain.indexOf(needle, at + needle.length, ignoreCase = true)
             }
         }
     }
@@ -984,14 +1017,30 @@ private fun PythonCell(code: String, context: ReadContext, cell: CellRun, run: s
 }
 
 @Composable
-internal fun NativeReadFindDialog(query: String, onQuery: (String) -> Unit, onFind: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.find_in_note)) },
-        text = { OutlinedTextField(query, onQuery, singleLine = true, label = { Text(stringResource(R.string.search_text)) }) },
-        confirmButton = { TextButton(onClick = onFind, enabled = query.isNotBlank()) { Text(stringResource(R.string.find_next)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
-    )
+internal fun NativeReadFindBar(query: String, onQuery: (String) -> Unit, current: Int, total: Int, onStep: (Int) -> Unit, onDismiss: () -> Unit) {
+    // A find bar above the keyboard, as on the desktop apps: it searches as you
+    // type, tints every match, counts them and steps with the arrows or Enter.
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
+    Box(Modifier.fillMaxSize().imePadding().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+        Surface(Modifier.padding(12.dp).fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp, shadowElevation = 6.dp) {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.foundation.text.BasicTextField(query, onQuery, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 16.dp).focusRequester(focus),
+                    singleLine = true, textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onStep(1) }),
+                    decorationBox = { field -> Box { if (query.isEmpty()) Text(stringResource(R.string.find_in_note), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 17.sp); field() } })
+                if (query.isNotBlank()) Text(if (total == 0) stringResource(R.string.find_none) else stringResource(R.string.find_count, current, total),
+                    color = if (total == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                IconButton({ onStep(-1) }, enabled = total > 0) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.find_previous)) }
+                IconButton({ onStep(1) }, enabled = total > 0) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.find_next)) }
+                IconButton(onDismiss) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
+            }
+        }
+    }
 }
 
 /** Strict breaking keeps CJK closing punctuation and small kana off line starts; simple keeps it cheap. */

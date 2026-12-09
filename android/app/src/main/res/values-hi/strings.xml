@@ -179,7 +179,7 @@
     <string name="export_your_note">अपना नोट एक्सपोर्ट करें</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">पोर्टेबल SMD</string>
+    <string name="format_smd">पोर्टेबल Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">वेक्टर समीकरण, प्लॉट और असली पेज विभाजन। इसी डिवाइस पर स्थानीय रूप से टाइपसेट।</string>
     <string name="export_zip_description">Obsidian के लिए तैयार Markdown और चित्र एक ZIP में। स्लाइडर स्थिर चित्र बन जाते हैं; आरेख और चार्ट लिंक की गई SVG छवियाँ बनते हैं।</string>
@@ -418,7 +418,7 @@
     <string name="could_not_rename">नाम नहीं बदला जा सका: %1$s</string>
     <string name="renamed_to">नाम बदलकर %1$s किया गया</string>
     <string name="portable_saved">पोर्टेबल नोट सहेजा गया</string>
-    <string name="portable_exported">पोर्टेबल .smd एक्सपोर्ट हुआ</string>
+    <string name="portable_exported">पोर्टेबल Reze एक्सपोर्ट हुआ</string>
     <string name="pdf_exported">PDF एक्सपोर्ट हुआ</string>
     <string name="could_not_insert_image">चित्र नहीं डाला जा सका: %1$s</string>
     <string name="unsupported_drop_image">नोट में सिर्फ़ समर्थित चित्र (PNG, JPEG, GIF, WebP, AVIF या SVG) डाले जा सकते हैं।</string>

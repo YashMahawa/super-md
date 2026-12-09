@@ -178,7 +178,7 @@
     <string name="export_your_note">Xuất ghi chú của bạn</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">SMD di động</string>
+    <string name="format_smd">Reze di động</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Phương trình vector, đồ thị và phân trang thực. Dàn trang cục bộ trên thiết bị này.</string>
     <string name="export_zip_description">Markdown sẵn dùng cho Obsidian kèm hình ảnh trong một tệp ZIP. Thanh trượt thành hình tĩnh; sơ đồ và đồ thị thành SVG được liên kết.</string>
@@ -415,7 +415,7 @@
     <string name="could_not_rename">Không thể đổi tên: %1$s</string>
     <string name="renamed_to">Đã đổi tên thành %1$s</string>
     <string name="portable_saved">Đã lưu ghi chú di động</string>
-    <string name="portable_exported">Đã xuất .smd di động</string>
+    <string name="portable_exported">Đã xuất Reze di động</string>
     <string name="pdf_exported">Đã xuất PDF</string>
     <string name="could_not_insert_image">Không thể chèn hình ảnh: %1$s</string>
     <string name="unsupported_drop_image">Chỉ có thể thả hình ảnh được hỗ trợ (PNG, JPEG, GIF, WebP, AVIF, SVG) vào ghi chú.</string>

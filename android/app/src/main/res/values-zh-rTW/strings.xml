@@ -178,7 +178,7 @@
     <string name="export_your_note">匯出筆記</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">可攜 SMD</string>
+    <string name="format_smd">可攜 Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">向量公式、圖形和真正的分頁。在這台裝置上本機排版。</string>
     <string name="export_zip_description">適用於 Obsidian 的 Markdown 和圖片打包成一個 ZIP。滑桿會變成靜態圖，圖表會變成連結的 SVG 圖片。</string>
@@ -415,7 +415,7 @@
     <string name="could_not_rename">無法重新命名：%1$s</string>
     <string name="renamed_to">已重新命名為 %1$s</string>
     <string name="portable_saved">已儲存可攜筆記</string>
-    <string name="portable_exported">已匯出可攜 .smd</string>
+    <string name="portable_exported">已匯出可攜 Reze</string>
     <string name="pdf_exported">已匯出 PDF</string>
     <string name="could_not_insert_image">無法插入圖片：%1$s</string>
     <string name="unsupported_drop_image">只能將支援的圖片（PNG、JPEG、GIF、WebP、AVIF 或 SVG）拖放到筆記中。</string>

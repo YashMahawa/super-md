@@ -8,4 +8,11 @@
         <item quantity="one">%d line</item>
         <item quantity="other">%d lines</item>
     </plurals>
+    <string name="export_done_title">Exported</string>
+    <string name="export_open">Open</string>
+    <string name="export_show_in_files">Show in Files</string>
+    <string name="done">Done</string>
+    <string name="find_previous">Previous match</string>
+    <string name="find_count">%1$d of %2$d</string>
+    <string name="find_none">No matches</string>
 </resources>

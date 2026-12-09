@@ -205,7 +205,7 @@
     <string name="export_your_note">Export your note</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">Portable SMD</string>
+    <string name="format_smd">Portable Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Vector equations, plots and real pagination. Typeset locally on this device.</string>
     <string name="export_zip_description">Obsidian-ready Markdown and images in one ZIP. Sliders become static figures; diagrams and charts become linked SVG images.</string>
@@ -465,7 +465,7 @@
     <string name="could_not_rename">Could not rename: %1$s</string>
     <string name="renamed_to">Renamed to %1$s</string>
     <string name="portable_saved">Portable note saved</string>
-    <string name="portable_exported">Portable .smd exported</string>
+    <string name="portable_exported">Portable Reze exported</string>
     <string name="pdf_exported">PDF exported</string>
     <string name="could_not_insert_image">Could not insert image: %1$s</string>
     <string name="unsupported_drop_image">Only supported images (PNG, JPEG, GIF, WebP, AVIF, or SVG) can be dropped into a note.</string>

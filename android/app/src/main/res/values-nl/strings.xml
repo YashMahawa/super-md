@@ -179,7 +179,7 @@
     <string name="export_your_note">Exporteer je notitie</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">Draagbare SMD</string>
+    <string name="format_smd">Draagbare Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Vectorvergelijkingen, grafieken en echte paginering. Lokaal gezet op dit apparaat.</string>
     <string name="export_zip_description">Markdown voor Obsidian en afbeeldingen in één ZIP. Schuifregelaars worden statische figuren; diagrammen en grafieken worden gekoppelde SVG-afbeeldingen.</string>
@@ -418,7 +418,7 @@
     <string name="could_not_rename">Naam kon niet worden gewijzigd: %1$s</string>
     <string name="renamed_to">Naam gewijzigd in %1$s</string>
     <string name="portable_saved">Draagbare notitie opgeslagen</string>
-    <string name="portable_exported">Draagbare .smd geëxporteerd</string>
+    <string name="portable_exported">Draagbare Reze geëxporteerd</string>
     <string name="pdf_exported">PDF geëxporteerd</string>
     <string name="could_not_insert_image">Afbeelding kon niet worden ingevoegd: %1$s</string>
     <string name="unsupported_drop_image">Alleen ondersteunde afbeeldingen (PNG, JPEG, GIF, WebP, AVIF of SVG) kunnen in een notitie worden neergezet.</string>

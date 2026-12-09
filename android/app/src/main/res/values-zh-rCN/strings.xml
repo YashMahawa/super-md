@@ -178,7 +178,7 @@
     <string name="export_your_note">导出笔记</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">便携 SMD</string>
+    <string name="format_smd">便携 Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">矢量公式、绘图和真正的分页。在这台设备上本地排版。</string>
     <string name="export_zip_description">适用于 Obsidian 的 Markdown 和图片打包为一个 ZIP。滑块会变为静态图，图表会变为链接的 SVG 图片。</string>
@@ -415,7 +415,7 @@
     <string name="could_not_rename">无法重命名：%1$s</string>
     <string name="renamed_to">已重命名为 %1$s</string>
     <string name="portable_saved">便携笔记已保存</string>
-    <string name="portable_exported">便携 .smd 已导出</string>
+    <string name="portable_exported">便携 Reze 已导出</string>
     <string name="pdf_exported">PDF 已导出</string>
     <string name="could_not_insert_image">无法插入图片：%1$s</string>
     <string name="unsupported_drop_image">只能将受支持的图片（PNG、JPEG、GIF、WebP、AVIF 或 SVG）拖入笔记。</string>

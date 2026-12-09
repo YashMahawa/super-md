@@ -180,7 +180,7 @@
     <string name="export_your_note">Esporta la tua nota</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">SMD portatile</string>
+    <string name="format_smd">Reze portatile</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Equazioni vettoriali, grafici e vera impaginazione. Composto in locale su questo dispositivo.</string>
     <string name="export_zip_description">Markdown pronto per Obsidian e immagini in un unico ZIP. I cursori diventano figure statiche; diagrammi e grafici diventano immagini SVG collegate.</string>
@@ -421,7 +421,7 @@
     <string name="could_not_rename">Impossibile rinominare: %1$s</string>
     <string name="renamed_to">Rinominato in %1$s</string>
     <string name="portable_saved">Nota portatile salvata</string>
-    <string name="portable_exported">.smd portatile esportato</string>
+    <string name="portable_exported">Reze portatile esportato</string>
     <string name="pdf_exported">PDF esportato</string>
     <string name="could_not_insert_image">Impossibile inserire l\'immagine: %1$s</string>
     <string name="unsupported_drop_image">Nella nota si possono trascinare solo immagini supportate (PNG, JPEG, GIF, WebP, AVIF o SVG).</string>

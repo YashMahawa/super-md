@@ -584,6 +584,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var nativeFindOpen by remember { mutableStateOf(false) }
     var nativeReplaceOpen by remember { mutableStateOf(false) }
     var nativeQuery by remember(state.active.id) { mutableStateOf("") }
+    var findMatches by remember(state.active.id) { mutableStateOf(0 to 0) }
     var nativeSearchRequest by remember(state.active.id) { mutableIntStateOf(0) }
     var nativeSearchDirection by remember(state.active.id) { mutableIntStateOf(1) }
     var nativeHeadingIndex by remember(state.active.id) { mutableStateOf<Int?>(null) }
@@ -1042,6 +1043,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     }
     val saveAction: () -> Unit = { model.saveManual() }
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); model.dismissMessage() } }
+    // After an export: open the file, or show where it went (GTK's "Show in folder").
+    state.exported?.let { done -> ExportedDialog(done, onDismiss = model::dismissExported) }
     val immersive = (state.fullscreen || !readingChromeVisible || state.readerOverlay) && !settings
     LaunchedEffect(immersive, dark, viewer == null, stepPresentation == null) {
         if (viewer != null || stepPresentation != null) return@LaunchedEffect
@@ -1455,6 +1458,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             query = nativeQuery,
                             searchRequest = nativeSearchRequest,
                             searchDirection = nativeSearchDirection,
+                            onMatches = { current, total -> findMatches = current to total },
                             jump = nativeHeadingIndex,
                             anchor = state.pendingHeading?.heading ?: nativeAnchor,
                             onJumped = {
@@ -1554,8 +1558,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             onReplace = { sourceEditor?.replaceMatch(nativeQuery, it) == true },
             onDismiss = { nativeFindOpen = false })
     } else if (nativeRead && nativeFindOpen) {
-        NativeReadFindDialog(nativeQuery, { nativeQuery = it; nativeSearchRequest = 0 },
-            { nativeSearchDirection = 1; nativeSearchRequest++; nativeFindOpen = false }, { nativeFindOpen = false })
+        NativeReadFindBar(nativeQuery, { nativeQuery = it; nativeSearchRequest = 0 }, findMatches.first, findMatches.second,
+            { direction -> nativeSearchDirection = direction; nativeSearchRequest++ }, { nativeFindOpen = false; nativeQuery = "" })
     }
     // A GIF opened from another app plays in the viewer; shared pictures
     // are stored with the open note and inserted at its caret.
@@ -3015,4 +3019,25 @@ internal fun localizedAccessMessage(detail: String): Int? = when (detail) {
 /** Closes the soft keyboard a view opened, e.g. when an editor loses focus. */
 internal fun hideKeyboard(view: android.view.View) {
     view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(view.windowToken, 0)
+}
+
+@Composable internal fun ExportedDialog(done: ExportedFile, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun launch(intent: Intent): Boolean = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+    AlertDialog(onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.CheckCircle, null) },
+        title = { Text(stringResource(R.string.export_done_title)) },
+        text = { Text(done.name) },
+        confirmButton = { TextButton({
+            launch(Intent(Intent.ACTION_VIEW).setDataAndType(android.net.Uri.parse(done.uri), done.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) ||
+                launch(Intent(Intent.ACTION_VIEW).setData(android.net.Uri.parse(done.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            onDismiss() }) { Text(stringResource(R.string.export_open)) } },
+        dismissButton = { Row {
+            TextButton({
+                val folder = done.folder?.let { tree -> runCatching { android.provider.DocumentsContract.buildDocumentUriUsingTree(android.net.Uri.parse(tree), android.provider.DocumentsContract.getTreeDocumentId(android.net.Uri.parse(tree))) }.getOrNull() }
+                (folder != null && launch(Intent(Intent.ACTION_VIEW).setDataAndType(folder, android.provider.DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))) ||
+                    launch(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                onDismiss() }) { Text(stringResource(R.string.export_show_in_files)) }
+            TextButton(onDismiss) { Text(stringResource(R.string.done)) }
+        } })
 }

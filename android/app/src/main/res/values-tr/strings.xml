@@ -179,7 +179,7 @@
     <string name="export_your_note">Notunuzu dışa aktarın</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">Taşınabilir SMD</string>
+    <string name="format_smd">Taşınabilir Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Vektör denklemler, grafikler ve gerçek sayfalama. Bu cihazda yerel olarak dizilir.</string>
     <string name="export_zip_description">Görsellerle birlikte tek ZIP içinde Obsidian\'a hazır Markdown. Kaydırıcılar sabit şekillere, diyagramlar ve grafikler bağlı SVG\'lere dönüşür.</string>
@@ -418,7 +418,7 @@
     <string name="could_not_rename">Yeniden adlandırılamadı: %1$s</string>
     <string name="renamed_to">%1$s olarak yeniden adlandırıldı</string>
     <string name="portable_saved">Taşınabilir not kaydedildi</string>
-    <string name="portable_exported">Taşınabilir .smd dışa aktarıldı</string>
+    <string name="portable_exported">Taşınabilir Reze dışa aktarıldı</string>
     <string name="pdf_exported">PDF dışa aktarıldı</string>
     <string name="could_not_insert_image">Görsel eklenemedi: %1$s</string>
     <string name="unsupported_drop_image">Bir nota yalnızca desteklenen görseller (PNG, JPEG, GIF, WebP, AVIF, SVG) bırakılabilir.</string>

@@ -179,7 +179,7 @@
     <string name="export_your_note">আপনার নোট এক্সপোর্ট করুন</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">পোর্টেবল SMD</string>
+    <string name="format_smd">পোর্টেবল Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">ভেক্টর সমীকরণ, গ্রাফ ও প্রকৃত পৃষ্ঠাবিন্যাস। এই ডিভাইসে স্থানীয়ভাবে তৈরি।</string>
     <string name="export_zip_description">ছবিসহ Obsidian-উপযোগী Markdown, একটি ZIP-এ। স্লাইডার স্থির চিত্র হয়; ডায়াগ্রাম ও গ্রাফ লিংক করা SVG হয়।</string>
@@ -418,7 +418,7 @@
     <string name="could_not_rename">নাম বদলানো যায়নি: %1$s</string>
     <string name="renamed_to">নাম বদলে %1$s করা হয়েছে</string>
     <string name="portable_saved">পোর্টেবল নোট সংরক্ষিত</string>
-    <string name="portable_exported">পোর্টেবল .smd এক্সপোর্ট হয়েছে</string>
+    <string name="portable_exported">পোর্টেবল Reze এক্সপোর্ট হয়েছে</string>
     <string name="pdf_exported">PDF এক্সপোর্ট হয়েছে</string>
     <string name="could_not_insert_image">ছবি যোগ করা যায়নি: %1$s</string>
     <string name="unsupported_drop_image">নোটে শুধু সমর্থিত ছবি (PNG, JPEG, GIF, WebP, AVIF, SVG) ছাড়া যায়।</string>

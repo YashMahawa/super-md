@@ -179,7 +179,7 @@
     <string name="export_your_note">Notiz exportieren</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">Portables SMD</string>
+    <string name="format_smd">Portables Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Vektorgleichungen, Diagramme und echte Seitenumbrüche. Lokal auf diesem Gerät gesetzt.</string>
     <string name="export_zip_description">Obsidian-taugliches Markdown und Bilder in einer ZIP-Datei. Schieberegler werden zu statischen Abbildungen; Diagramme werden zu verknüpften SVG-Bildern.</string>
@@ -418,7 +418,7 @@
     <string name="could_not_rename">Umbenennen fehlgeschlagen: %1$s</string>
     <string name="renamed_to">Umbenannt in %1$s</string>
     <string name="portable_saved">Portable Notiz gespeichert</string>
-    <string name="portable_exported">Portable .smd exportiert</string>
+    <string name="portable_exported">Portable Reze exportiert</string>
     <string name="pdf_exported">PDF exportiert</string>
     <string name="could_not_insert_image">Bild konnte nicht eingefügt werden: %1$s</string>
     <string name="unsupported_drop_image">Nur unterstützte Bilder (PNG, JPEG, GIF, WebP, AVIF oder SVG) können in eine Notiz gezogen werden.</string>

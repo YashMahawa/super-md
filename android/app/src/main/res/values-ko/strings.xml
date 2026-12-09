@@ -178,7 +178,7 @@
     <string name="export_your_note">노트 내보내기</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">휴대용 SMD</string>
+    <string name="format_smd">휴대용 Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">벡터 수식, 그래프, 실제 페이지 나눔. 이 기기에서 로컬로 조판합니다.</string>
     <string name="export_zip_description">Obsidian용 Markdown과 이미지를 하나의 ZIP으로. 슬라이더는 정적인 그림이 되고, 다이어그램과 차트는 연결된 SVG 이미지가 됩니다.</string>
@@ -415,7 +415,7 @@
     <string name="could_not_rename">이름을 바꾸지 못했습니다: %1$s</string>
     <string name="renamed_to">이름을 %1$s(으)로 바꿨습니다</string>
     <string name="portable_saved">휴대용 노트를 저장했습니다</string>
-    <string name="portable_exported">휴대용 .smd를 내보냈습니다</string>
+    <string name="portable_exported">휴대용 Reze를 내보냈습니다</string>
     <string name="pdf_exported">PDF를 내보냈습니다</string>
     <string name="could_not_insert_image">이미지를 삽입하지 못했습니다: %1$s</string>
     <string name="unsupported_drop_image">지원되는 이미지(PNG, JPEG, GIF, WebP, AVIF, SVG)만 노트에 끌어다 놓을 수 있습니다.</string>

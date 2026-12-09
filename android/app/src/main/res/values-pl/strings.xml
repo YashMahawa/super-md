@@ -181,7 +181,7 @@
     <string name="export_your_note">Eksportuj notatkę</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">Przenośny SMD</string>
+    <string name="format_smd">Przenośny Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Wektorowe równania, wykresy i prawdziwy podział na strony. Skład lokalnie na tym urządzeniu.</string>
     <string name="export_zip_description">Markdown gotowy dla Obsidiana i obrazy w jednym pliku ZIP. Suwaki stają się statycznymi rysunkami, a diagramy i wykresy połączonymi obrazami SVG.</string>
@@ -424,7 +424,7 @@
     <string name="could_not_rename">Nie udało się zmienić nazwy: %1$s</string>
     <string name="renamed_to">Nowa nazwa: %1$s</string>
     <string name="portable_saved">Notatka przenośna zapisana</string>
-    <string name="portable_exported">Wyeksportowano przenośny .smd</string>
+    <string name="portable_exported">Wyeksportowano przenośny Reze</string>
     <string name="pdf_exported">Wyeksportowano PDF</string>
     <string name="could_not_insert_image">Nie udało się wstawić obrazu: %1$s</string>
     <string name="unsupported_drop_image">Do notatki można upuszczać tylko obsługiwane obrazy (PNG, JPEG, GIF, WebP, AVIF lub SVG).</string>

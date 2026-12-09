@@ -181,7 +181,7 @@
     <string name="export_your_note">Экспорт заметки</string>
     <string name="format_pdf">PDF</string>
     <string name="format_markdown">Markdown</string>
-    <string name="format_smd">Переносимый SMD</string>
+    <string name="format_smd">Переносимый Reze</string>
     <string name="format_zip">ZIP</string>
     <string name="export_pdf_description">Векторные формулы, графики и настоящая разбивка на страницы. Вёрстка выполняется локально на этом устройстве.</string>
     <string name="export_zip_description">Markdown для Obsidian и изображения в одном ZIP. Ползунки становятся статичными рисунками, диаграммы и графики — связанными SVG.</string>
@@ -424,7 +424,7 @@
     <string name="could_not_rename">Не удалось переименовать: %1$s</string>
     <string name="renamed_to">Новое имя: %1$s</string>
     <string name="portable_saved">Переносимая заметка сохранена</string>
-    <string name="portable_exported">Переносимый .smd экспортирован</string>
+    <string name="portable_exported">Переносимый Reze экспортирован</string>
     <string name="pdf_exported">PDF экспортирован</string>
     <string name="could_not_insert_image">Не удалось вставить изображение: %1$s</string>
     <string name="unsupported_drop_image">В заметку можно перетащить только поддерживаемые изображения (PNG, JPEG, GIF, WebP, AVIF или SVG).</string>
