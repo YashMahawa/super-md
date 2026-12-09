@@ -1442,7 +1442,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         NativeDocumentRead(
                             note = state.active,
                             chromeHeight = (chromeHeight / density.density).dp,
-                            size = maxOf(16f, state.size) * state.zoom / 100f,
+                            // Zoom magnifies the laid-out page (PDF-like), it never resizes the text.
+                            size = maxOf(16f, state.size),
+                            zoom = state.zoom / 100f,
+                            onZoom = { model.readerZoom(it * 100f, state.fullscreen) },
                             lineHeight = state.lineHeight,
                             query = nativeQuery,
                             searchRequest = nativeSearchRequest,
