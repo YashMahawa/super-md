@@ -120,6 +120,9 @@ pub struct Preferences {
     pub grammar_check: bool,
     #[serde(default)]
     pub refit_zoom_out: bool,
+    /// Accessibility › Interface text size: 0 Default … 3 Largest.
+    #[serde(default)]
+    pub interface_size: u8,
 }
 
 fn hundred() -> u32 {
@@ -171,6 +174,7 @@ impl Default for Preferences {
             touchpad_speed: 100,
             grammar_check: true,
             refit_zoom_out: false,
+            interface_size: 0,
         }
     }
 }
