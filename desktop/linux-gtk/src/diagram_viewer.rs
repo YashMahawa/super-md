@@ -325,6 +325,25 @@ pub(super) fn present(
     controls.append(&divider);
     controls.append(&fit);
     controls.append(&actual);
+    // Copy and save the picture (Android's Copy and Share).
+    {
+        let (width, height) = (image.intrinsic_width(), image.intrinsic_height());
+        let area = if width > 0 && height > 0 { gdk::Rectangle::new(0, 0, width, height) } else { gdk::Rectangle::new(0, 0, 800, 600) };
+        let media = crate::media_copy::Media { source: source.clone(), look, area };
+        let divider = gtk::Separator::new(gtk::Orientation::Vertical);
+        divider.add_css_class("viewer-divider");
+        controls.append(&divider);
+        let copy = crate::chrome::action_button("smd-copy-symbolic", tr("Copy picture"));
+        let save = crate::chrome::action_button("smd-download-symbolic", tr("Save a copy…"));
+        for button in [&copy, &save] {
+            button.add_css_class("viewer-button");
+            controls.append(button);
+        }
+        let copied = media.clone();
+        copy.connect_clicked(move |button| crate::media_copy::copy_now(button.upcast_ref(), &copied));
+        let name = title.to_owned();
+        save.connect_clicked(move |button| crate::media_copy::save_copy(button.upcast_ref(), &media, &name));
+    }
     let mut edits = Vec::new();
     if edit.is_some() {
         let divider = gtk::Separator::new(gtk::Orientation::Vertical);

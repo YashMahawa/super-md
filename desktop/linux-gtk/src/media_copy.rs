@@ -47,6 +47,73 @@ pub(super) fn run(widget: &gtk::Widget, media: &Media, action: &str) {
     confirm(widget, copied);
 }
 
+/// The viewer's Copy button: the one choice at once, or its menu.
+pub(super) fn copy_now(anchor: &gtk::Widget, media: &Media) {
+    match choices(media).as_slice() {
+        [] => confirm(anchor, false),
+        [(_, action)] => run(anchor, media, action),
+        _ => popup_choices(anchor, media, None),
+    }
+}
+
+/// The viewer's Save button (Android's Share): the picture's own file, or
+/// a PNG of it as shown, written where the person picks.
+pub(super) fn save_copy(anchor: &gtk::Widget, media: &Media, title: &str) {
+    let (extension, bytes) = match media.source.raw_bytes() {
+        Some((mime, bytes)) => (mime.rsplit('/').next().unwrap_or("png").replace("svg+xml", "svg").replace("jpeg", "jpg"), bytes),
+        None => {
+            let (width, height) = (f64::from(media.area.width().max(1)) * 2.0, f64::from(media.area.height().max(1)) * 2.0);
+            let Some(texture) = media.source.themed(width, height, 96 << 20, media.look) else {
+                confirm(anchor, false);
+                return;
+            };
+            ("png".to_owned(), on_paper(&texture, media.look.paper).save_to_png_bytes().to_vec())
+        }
+    };
+    let stem: String = title
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '-' })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(60)
+        .collect();
+    let stem = if stem.is_empty() { tr("Picture").to_owned() } else { stem };
+    let dialog = gtk::FileDialog::builder()
+        .title(tr("Save a copy…"))
+        .modal(true)
+        .initial_name(format!("{stem}.{extension}"))
+        .build();
+    let window = anchor.root().and_downcast::<gtk::Window>();
+    let anchor = anchor.downgrade();
+    dialog.save(window.as_ref(), gio::Cancellable::NONE, move |result| {
+        let Ok(file) = result else { return };
+        let saved = file.path().is_some_and(|path| std::fs::write(path, &bytes).is_ok());
+        if let Some(anchor) = anchor.upgrade() {
+            if saved {
+                if let Some(root) = overlay_of(&anchor) {
+                    crate::chrome::brief_toast(&root, tr("Saved"));
+                }
+            } else {
+                confirm(&anchor, false);
+            }
+        }
+    });
+}
+
+/// The outermost overlay around `widget` (the viewer's), for its toasts.
+fn overlay_of(widget: &gtk::Widget) -> Option<gtk::Overlay> {
+    let mut overlay = None;
+    let mut current = Some(widget.clone());
+    while let Some(node) = current {
+        if let Some(found) = node.downcast_ref::<gtk::Overlay>() {
+            overlay = Some(found.clone());
+        }
+        current = node.parent();
+    }
+    overlay
+}
+
 /// Copy `text` (code, a formula's TeX) and confirm.
 pub(super) fn copy_text(widget: &gtk::Widget, text: &str) {
     widget.clipboard().set_text(text);
@@ -86,15 +153,7 @@ fn confirm(widget: &gtk::Widget, copied: bool) {
     let message = if copied { tr("Copied") } else { tr("Could not copy this.") };
     if widget.activate_action("note.copied", Some(&message.to_variant())).is_err() {
         // Outside a note (the picture viewer): the window's own overlay.
-        let mut overlay = None;
-        let mut current = Some(widget.clone());
-        while let Some(node) = current {
-            if let Some(found) = node.downcast_ref::<gtk::Overlay>() {
-                overlay = Some(found.clone());
-            }
-            current = node.parent();
-        }
-        if let Some(root) = overlay {
+        if let Some(root) = overlay_of(widget) {
             crate::chrome::brief_toast(&root, message);
         }
     }
