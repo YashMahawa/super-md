@@ -398,7 +398,8 @@ unsafe fn position(hwnd: HWND) {
     layout.place(NOTE_FOLDER, start, 76 + rows * 44 + 12, available.min(460), 38);
     layout.place(MOTION, start, 76, available, 40);
     layout.place(MOTION + 1, start, 125, available, 40);
-    layout.place(MOTION + 2, start + 240, 182, 200, 200);
+    layout.place(MOTION + 3, start, 174, available, 40);
+    layout.place(MOTION + 2, start + 240, 231, 200, 200);
     layout.place(PY_LIST, start, 118, available, 128);
     layout.place(PY_BROWSE, start, 254, 214, 38);
     layout.place(PY_INSTALL, start + 222, 254, 170, 38);
@@ -430,7 +431,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (0, SWATCH, SWATCHES.len() as i32),
         (1, READING, 6),
         (2, WRITING, SWITCHES.len() as i32),
-        (3, MOTION, 3),
+        (3, MOTION, 4),
         (2, NOTE_FOLDER, 1),
         (0, THEME_EXPORT, 2),
         (PY_PAGE, PY_LIST, PY_COUNT),
@@ -522,6 +523,7 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.svg_appearance = choice(LOOK + 1);
     values.preferences.reduce_motion = checked(MOTION);
     values.preferences.strong_focus = checked(MOTION + 1);
+    values.preferences.expressive_motion = checked(MOTION + 3);
     values.preferences.interface_size = SendMessageW(GetDlgItem(hwnd, MOTION + 2), CB_GETCURSEL, 0, 0).clamp(0, 3) as u8;
     Ok(values)
 }
@@ -630,6 +632,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     }
     toggle(MOTION, "Reduce motion", prefs.reduce_motion);
     toggle(MOTION + 1, "Strong focus rings", prefs.strong_focus);
+    toggle(MOTION + 3, "Expressive motion", prefs.expressive_motion);
     let sizes = add(MOTION + 2, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
     for title in ["Default", "Large", "Larger", "Largest"] {
         let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
@@ -738,12 +741,12 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             );
         }
         3 => {
-            view.text(dc, "Interface text size", x, 185, 234);
+            view.text(dc, "Interface text size", x, 234, 234);
             view.text(
                 dc,
-                "Reduce motion also follows the Windows animation setting. Interface text size applies when Reze restarts.",
+                "Reduce motion also follows Windows animations. Interface text size applies on restart.",
                 x,
-                240,
+                290,
                 width,
             );
         }
