@@ -74,7 +74,7 @@ const SOURCES: [(&str, &str); 5] = [
 
 pub const MEOW: &[u8] = include_bytes!("meow.wav");
 
-fn document(id: &str) -> Option<&'static Value> {
+pub(crate) fn document(id: &str) -> Option<&'static Value> {
     static DOCUMENTS: OnceLock<Vec<(&'static str, Value)>> = OnceLock::new();
     DOCUMENTS
         .get_or_init(|| {
