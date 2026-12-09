@@ -26,7 +26,7 @@ internal object NoteRecovery {
         json.beginObject().name("active").value(state.active.id)
         notes("tabs",state.tabs);notes("closed",state.closedTabs)
         json.name("mode").value(state.mode).name("normalZoom").value(state.normalZoom.toDouble())
-            .name("fullscreenZoom").value(state.fullscreenZoom.toDouble()).endObject()
+            .name("fullscreenZoom").value(state.fullscreenZoom.toDouble()).name("zoomVersion").value(2).endObject()
         json.flush()
     }
     fun read(input: Reader, defaults: StudioState): StudioState = JsonReader(input).use { json ->
@@ -49,6 +49,9 @@ internal object NoteRecovery {
         }
         fun notes(): List<Note> {val result=mutableListOf<Note>();json.beginArray();while(json.hasNext())result.add(note());json.endArray();return result}
         var state=defaults
+        // Version 1 builds stored Read's pinch magnification in the text-size zoom;
+        // those values are dropped once so Live and Source come back at 100%.
+        var zoomVersion=1
         json.beginObject()
         while(json.hasNext())when(json.nextName()) {
             "tabs"->{val tabs=notes();if(tabs.isNotEmpty())state=state.copy(tabs=tabs)}
@@ -57,8 +60,11 @@ internal object NoteRecovery {
             "mode"->{val mode=json.nextString();if(mode in listOf("live","editor","reader","split"))state=state.copy(mode=mode)}
             "normalZoom"->state=state.copy(normalZoom=json.nextDouble().toFloat().coerceIn(40f,300f))
             "fullscreenZoom"->state=state.copy(fullscreenZoom=json.nextDouble().toFloat().coerceIn(40f,300f))
+            "zoomVersion"->zoomVersion=json.nextInt()
             else->json.skipValue()
         }
-        json.endObject();state
+        json.endObject()
+        if(zoomVersion<2)state=state.copy(normalZoom=defaults.normalZoom,fullscreenZoom=defaults.fullscreenZoom)
+        state
     }
 }

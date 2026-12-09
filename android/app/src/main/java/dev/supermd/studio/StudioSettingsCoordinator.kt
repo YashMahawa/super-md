@@ -138,8 +138,8 @@ internal class StudioSettingsCoordinator(
     }
 
     fun readerZoom(value: Float, fullscreen: Boolean) = changeState { s ->
-        if (fullscreen) s.copy(fullscreenZoom = value.coerceIn(40f, 300f))
-        else s.copy(normalZoom = value.coerceIn(40f, 300f))
+        if (fullscreen) s.copy(fullscreenReaderScale = value.coerceIn(50f, 300f))
+        else s.copy(readerScale = value.coerceIn(50f, 300f))
     }
 
     fun appearance(accent: String? = null, theme: String? = null, fullTheme: String? = null, motion: Boolean? = null, font: String? = null, size: Float? = null) {

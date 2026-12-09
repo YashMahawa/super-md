@@ -57,7 +57,11 @@ internal object PageZoom {
     }
 
     /** How far the list scrolls (in page pixels) so the line under [focusY] stays there. */
-    fun scrollAfter(old: Float, new: Float, focusY: Float): Float = focusY * (1f / old - 1f / new)
+    fun scrollAfter(old: Float, new: Float, focusY: Float, top: Float = 0f): Float =
+        (focusY - lift(old, top)) / old - (focusY - lift(new, top)) / new
+
+    /** Vertical shift that keeps the page's top inset (the toolbar gap) the same size at any zoom. */
+    fun lift(zoom: Float, top: Float): Float = top * (1f - zoom)
 }
 
 /**
@@ -67,7 +71,8 @@ internal object PageZoom {
  * sideways when the page is wider than the screen (wide blocks scroll first),
  * and the zoom chip resets to 100%.
  */
-@Composable internal fun ZoomablePage(zoom: Float, onZoom: (Float) -> Unit, list: LazyListState, content: @Composable BoxScope.() -> Unit) {
+@Composable internal fun ZoomablePage(zoom: Float, onZoom: (Float) -> Unit, list: LazyListState, top: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable BoxScope.() -> Unit) {
+    val inset = with(androidx.compose.ui.platform.LocalDensity.current) { top.toPx() }
     var scale by remember { mutableFloatStateOf(zoom.coerceIn(PageZoom.MIN, PageZoom.MAX)) }
     var pan by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableFloatStateOf(0f) }
@@ -97,7 +102,7 @@ internal object PageZoom {
                             val new = (old * factor).coerceIn(PageZoom.MIN, PageZoom.MAX)
                             if (new != old) {
                                 pan = PageZoom.panAfter(old, new, pan, focus.x, width)
-                                list.dispatchRawDelta(PageZoom.scrollAfter(old, new, focus.y))
+                                list.dispatchRawDelta(PageZoom.scrollAfter(old, new, focus.y, inset))
                                 scale = new
                                 zoomed = true
                             }
@@ -118,12 +123,14 @@ internal object PageZoom {
             val w = constraints.maxWidth; val h = constraints.maxHeight
             width = w.toFloat()
             // Laid out at the column width, as tall as the magnified view shows.
-            val page = measurable.measure(Constraints.fixed(w, ceil(h / scale).toInt().coerceAtLeast(1)))
+            val lift = PageZoom.lift(scale, inset)
+            val page = measurable.measure(Constraints.fixed(w, ceil((h - lift) / scale).toInt().coerceAtLeast(1)))
             layout(w, h) {
                 page.placeWithLayer(0, 0) {
                     scaleX = scale; scaleY = scale
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = PageZoom.translation(scale, pan, w.toFloat())
+                    translationY = lift
                 }
             }
         }, content = content)
