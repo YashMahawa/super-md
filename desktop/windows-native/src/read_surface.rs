@@ -73,6 +73,9 @@ pub struct Colors {
 }
 
 /// Settings › Reading › Touchpad scroll speed, in percent.
+/// Settings › Re-fit the page when zoomed out (off: zoom magnifies like a PDF).
+pub static REFIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub static TOUCHPAD_SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -173,6 +176,9 @@ struct Surface {
     fade_scrollbar: bool,
     reduce_motion: bool,
     scrollbar_drag: Option<f32>,
+    /// The zoom the page was last laid out for: 1 (PDF-like magnification)
+    /// unless "Re-fit the page when zoomed out" is on and zoom is below 1.
+    layout_zoom: f32,
     scrollbar_hover: bool,
     restore: Anchor,
     wheel: f32,
@@ -234,6 +240,7 @@ impl Surface {
             fade_scrollbar: system_motion_enabled(),
             reduce_motion: false,
             scrollbar_drag: None,
+            layout_zoom: 1.0,
             scrollbar_hover: false,
             restore: Anchor::default(),
             wheel: 0.0,
@@ -280,8 +287,12 @@ impl Surface {
         (self.viewport[0] * (self.zoom - 1.0) * 0.5).max(0.0)
     }
 
+    fn layout_width(&self) -> f32 {
+        self.viewport[0] / self.layout_zoom
+    }
+
     fn view_x_origin(&self) -> f32 {
-        let centered = self.viewport[0] * (1.0 - self.zoom) * 0.5;
+        let centered = (self.viewport[0] - self.layout_width() * self.zoom) * 0.5;
         centered
             - self
                 .horizontal_pan
@@ -333,7 +344,7 @@ impl Surface {
     }
 
     fn column(&self) -> (f32, f32) {
-        let width = self.viewport[0];
+        let width = self.layout_width();
         let column = ((width - 48.0) * self.typography.reading.width as f32 / 100.0)
             .max(240.0)
             .min((width - 16.0).max(1.0));
@@ -2700,6 +2711,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             KillTimer(hwnd, SHARPEN_TIMER);
             use std::sync::atomic::Ordering;
             let mut surface = state.borrow_mut();
+            // A settled zoom-out lays the page out again at the wider width.
+            let fit = if REFIT.load(Ordering::Relaxed) && surface.zoom < 0.999 { surface.zoom } else { 1.0 };
+            if (fit - surface.layout_zoom).abs() > 0.001 {
+                let anchor = surface.anchor();
+                surface.layout_zoom = fit;
+                surface.reset_layout(anchor);
+                InvalidateRect(hwnd, null(), 0);
+            }
             // Device pixels per layout pixel, with a little headroom, in
             // half steps so small zoom changes do not typeset again.
             let needed = surface.zoom * surface.dpi / 96.0 * 1.15;

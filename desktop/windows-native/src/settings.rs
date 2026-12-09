@@ -101,7 +101,7 @@ const LOOKS: [&str; 5] = ["Original", "Invert in dark themes", "Auto adapt to th
 const LOOK_TITLES: [&str; 2] = ["Images", "Diagrams"];
 const LOOK: i32 = READING + 3;
 const TOUCHPAD: i32 = READING + 5;
-const SWITCHES: [&str; 11] = [
+const SWITCHES: [&str; 12] = [
     "Restore previous tabs",
     "Auto-pair brackets and quotes",
     "YouTube links as cards",
@@ -113,6 +113,7 @@ const SWITCHES: [&str; 11] = [
     "Typewriter scrolling",
     "Continue from the last reading position",
     "Grammar check (repeated words, a/an)",
+    "Re-fit the page when zoomed out",
 ];
 const SHORTCUTS: [(&str, &str); 8] = [
     ("Open note", "Ctrl+O"),
@@ -463,6 +464,7 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.typewriter = checked(WRITING + 8);
     values.preferences.restore_positions = checked(WRITING + 9);
     values.preferences.grammar_check = checked(WRITING + 10);
+    values.preferences.refit_zoom_out = checked(WRITING + 11);
     let choice = |id| SendMessageW(GetDlgItem(hwnd, id), CB_GETCURSEL, 0, 0).clamp(0, LOOKS.len() as isize - 1) as u8;
     values.preferences.image_appearance = choice(LOOK);
     values.preferences.touchpad_speed = text(TOUCHPAD)
@@ -574,6 +576,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
             prefs.typewriter,
             prefs.restore_positions,
             prefs.grammar_check,
+            prefs.refit_zoom_out,
         ])
         .enumerate()
     {
