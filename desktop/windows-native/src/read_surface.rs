@@ -40,6 +40,9 @@ const BITMAP_LIMIT: usize = 16 * 1024 * 1024;
 const VISUAL_BATCH: usize = 24;
 const ANIMATION_TIMER: usize = 1;
 const SCROLLBAR_TIMER: usize = 2;
+const COPIED_TIMER: usize = 3;
+/// How long a code block's copy button shows its check.
+const COPIED_MS: u32 = 1400;
 const SCROLLBAR_HOLD_MS: u64 = 700;
 const SCROLLBAR_FADE_MS: u64 = 220;
 const SCROLLBAR_ZONE: f32 = 16.0;
@@ -129,6 +132,10 @@ struct Surface {
     source_blocks: Vec<(usize, usize)>,
     media_offsets: Vec<usize>,
     step_controls: BTreeMap<usize, crate::projection::StepControl>,
+    /// Code blocks folded to their header row.
+    collapsed: HashSet<usize>,
+    /// The code block whose copy button shows "Copied".
+    copied: Option<usize>,
     zoom: f32,
     center_lock: bool,
     center_media: bool,
@@ -181,6 +188,8 @@ impl Surface {
             source_blocks: Vec::new(),
             media_offsets: Vec::new(),
             step_controls: BTreeMap::new(),
+            collapsed: HashSet::new(),
+            copied: None,
             zoom: 1.0,
             center_lock: true,
             center_media: false,
@@ -546,6 +555,7 @@ impl Surface {
                     self.spacing[index],
                     self.decorations[index].is_some(),
                     columns,
+                    self.collapsed.contains(&index),
                 ) {
                     changed |= (self.heights[index] - tile.height).abs() > 0.01;
                     self.heights[index] = tile.height;
@@ -699,6 +709,7 @@ impl Surface {
         let highlight = target.CreateSolidColorBrush(&tint, None)?;
         let selection = target.CreateSolidColorBrush(&D2D1_COLOR_F { a: 0.34, ..tint }, None)?;
         let mut formula_error = None;
+        let mut syntax_brushes: [Option<ID2D1SolidColorBrush>; 7] = Default::default();
         let selected = self.selection.map(|(a, b)| (a.min(b), a.max(b)));
         let (left, width) = self.column();
         let now = Instant::now();
@@ -838,7 +849,130 @@ impl Surface {
                 .copied()
                 .unwrap_or(0.0)
                 .min(overflow);
-            if block.kind == BlockKind::Code && !tile.diagram {
+            if let Some(header) = &tile.code {
+                let em = header.em;
+                let card = D2D1_ROUNDED_RECT {
+                    rect: bounds(left + 0.5, y + header.top + 0.5, width - 1.0, tile.body_bottom - header.top - 1.0),
+                    radiusX: em * 1.1,
+                    radiusY: em * 1.1,
+                };
+                target.FillRoundedRectangle(&card, &surface);
+                target.DrawRoundedRectangle(&card, &border, 1.0, None);
+                let middle = y + header.top + header.height * 0.5;
+                let tonal = |alpha: f32| D2D1_COLOR_F {
+                    a: alpha,
+                    ..ink(self.colors.accent)
+                };
+                // The caret in a tonal circle leads the row.
+                let well = left + em * 1.0 + em * 0.88;
+                accent.SetColor(&tonal(0.14));
+                target.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: well, Y: middle },
+                        radiusX: em * 0.88,
+                        radiusY: em * 0.88,
+                    },
+                    &accent,
+                );
+                accent.SetColor(&ink(self.colors.accent));
+                let arm = em * 0.32;
+                let (a, b, c) = if header.collapsed {
+                    (
+                        Vector2 { X: well - arm * 0.5, Y: middle - arm },
+                        Vector2 { X: well + arm * 0.5, Y: middle },
+                        Vector2 { X: well - arm * 0.5, Y: middle + arm },
+                    )
+                } else {
+                    (
+                        Vector2 { X: well - arm, Y: middle - arm * 0.5 },
+                        Vector2 { X: well, Y: middle + arm * 0.5 },
+                        Vector2 { X: well + arm, Y: middle - arm * 0.5 },
+                    )
+                };
+                target.DrawLine(a, b, &accent, em * 0.16, None);
+                target.DrawLine(b, c, &accent, em * 0.16, None);
+                let mut x = well + em * 0.88 + em * 0.6;
+                if let Some(language) = &header.language {
+                    let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                    let _ = language.GetMetrics(&mut metrics);
+                    let pad = em * 0.62;
+                    let chip = D2D1_ROUNDED_RECT {
+                        rect: bounds(x, middle - metrics.height * 0.5 - em * 0.14, metrics.width + pad * 2.0, metrics.height + em * 0.28),
+                        radiusX: metrics.height,
+                        radiusY: metrics.height,
+                    };
+                    accent.SetColor(&tonal(0.12));
+                    target.FillRoundedRectangle(&chip, &accent);
+                    accent.SetColor(&ink(self.colors.accent));
+                    target.DrawTextLayout(
+                        Vector2 { X: x + pad, Y: middle - metrics.height * 0.5 },
+                        language,
+                        &accent,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                    x += metrics.width + pad * 2.0 + em * 0.6;
+                }
+                let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                let _ = header.count.GetMetrics(&mut metrics);
+                text.SetOpacity(0.68);
+                target.DrawTextLayout(
+                    Vector2 { X: x, Y: middle - metrics.height * 0.5 },
+                    &header.count,
+                    &text,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+                text.SetOpacity(1.0);
+                // A round tonal copy button; a filled check after copying.
+                let button = left + width - em * 1.0 - em * 1.05;
+                let copied = self.copied == Some(index);
+                accent.SetColor(&tonal(if copied { 1.0 } else { 0.14 }));
+                target.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: button, Y: middle },
+                        radiusX: em * 1.05,
+                        radiusY: em * 1.05,
+                    },
+                    &accent,
+                );
+                let glyph = em * 0.42;
+                if copied {
+                    let on = canvas_on(self.colors.accent);
+                    accent.SetColor(&on);
+                    target.DrawLine(
+                        Vector2 { X: button - glyph, Y: middle },
+                        Vector2 { X: button - glyph * 0.3, Y: middle + glyph * 0.7 },
+                        &accent,
+                        em * 0.16,
+                        None,
+                    );
+                    target.DrawLine(
+                        Vector2 { X: button - glyph * 0.3, Y: middle + glyph * 0.7 },
+                        Vector2 { X: button + glyph, Y: middle - glyph * 0.7 },
+                        &accent,
+                        em * 0.16,
+                        None,
+                    );
+                } else {
+                    accent.SetColor(&ink(self.colors.accent));
+                    let back = D2D1_ROUNDED_RECT {
+                        rect: bounds(button - glyph, middle - glyph, glyph * 1.4, glyph * 1.4),
+                        radiusX: em * 0.12,
+                        radiusY: em * 0.12,
+                    };
+                    let front = D2D1_ROUNDED_RECT {
+                        rect: bounds(button - glyph * 0.4, middle - glyph * 0.4, glyph * 1.4, glyph * 1.4),
+                        radiusX: em * 0.12,
+                        radiusY: em * 0.12,
+                    };
+                    target.DrawRoundedRectangle(&back, &accent, em * 0.12, None);
+                    accent.SetColor(&tonal(0.14));
+                    target.FillRoundedRectangle(&front, &surface);
+                    target.FillRoundedRectangle(&front, &accent);
+                    accent.SetColor(&ink(self.colors.accent));
+                    target.DrawRoundedRectangle(&front, &accent, em * 0.12, None);
+                }
+                accent.SetColor(&ink(self.colors.accent));
+            } else if block.kind == BlockKind::Code && !tile.diagram {
                 target.FillRectangle(&clip, &surface);
             }
             if let Some(columns) =
@@ -969,12 +1103,56 @@ impl Surface {
                         }
                     }
                 }
+                if !line.pills.is_empty() {
+                    let em = self.typography.reading.size as f32;
+                    for [left, top, wide, tall] in line.pill_rects() {
+                        let pad = em * 0.1;
+                        let inset = tall * 0.13;
+                        let pill = D2D1_ROUNDED_RECT {
+                            rect: bounds(
+                                x + left - pad,
+                                y + top + inset,
+                                wide + pad * 2.0,
+                                tall - inset * 2.0,
+                            ),
+                            radiusX: em * 0.28,
+                            radiusY: em * 0.28,
+                        };
+                        target.FillRoundedRectangle(&pill, &surface);
+                        target.DrawRoundedRectangle(&pill, &border, 1.0, None);
+                    }
+                }
+                for (range, kind) in &line.syntax {
+                    let key = *kind as usize;
+                    if syntax_brushes[key].is_none() {
+                        let dark = canvas.r + canvas.g + canvas.b <= 1.5;
+                        let colour = match crate::syntax::color(*kind, dark) {
+                            "" if dark => D2D1_COLOR_F {
+                                a: 0.66,
+                                ..ink(self.colors.text)
+                            },
+                            "" => ink(0x75665d),
+                            hex => u32::from_str_radix(&hex[1..], 16)
+                                .map(|rgb| ink((rgb & 0xff) << 16 | (rgb & 0xff00) | rgb >> 16))
+                                .unwrap_or_else(|_| ink(self.colors.text)),
+                        };
+                        syntax_brushes[key] = target.CreateSolidColorBrush(&colour, None).ok();
+                    }
+                    if let Some(brush) = &syntax_brushes[key] {
+                        let _ = line.layout.SetDrawingEffect(brush, *range);
+                    }
+                }
                 target.DrawTextLayout(
                     Vector2 { X: x, Y: y },
                     &line.layout,
                     if title.is_some() { &accent } else { &text },
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
+                for (range, _) in &line.syntax {
+                    let _ = line
+                        .layout
+                        .SetDrawingEffect(None::<&windows::core::IUnknown>, *range);
+                }
                 // A cached text layout may outlive its current render target.
                 for &span in &line.rejected {
                     let _ = line
@@ -1221,6 +1399,20 @@ impl Surface {
             return None;
         };
         Some((step.source, action))
+    }
+
+    /// A press on a code header: `Some(true)` for copy, `Some(false)` for
+    /// the rest of the row, which folds or unfolds the block.
+    fn code_at(&self, index: usize, x: f32, y: f32) -> Option<bool> {
+        let tile = self.tiles.get(&index)?;
+        let header = tile.code.as_ref()?;
+        let (left, width) = self.column();
+        let y = y + self.scroll - self.offsets[index];
+        if !(header.top..header.top + header.height).contains(&y) || !(left..left + width).contains(&x) {
+            return None;
+        }
+        let button = left + width - 12.0 - header.em * 1.05;
+        Some((x - button).abs() <= header.em * 1.3)
     }
 
     fn media_at(&self, index: usize, x: f32, y: f32) -> Option<usize> {
@@ -1560,6 +1752,16 @@ unsafe fn system_motion_enabled() -> bool {
         || enabled != 0
 }
 
+/// Text on a filled accent: near-white on dark accents, near-black on light.
+fn canvas_on(accent: u32) -> D2D1_COLOR_F {
+    let c = ink(accent);
+    if 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.55 {
+        ink(0x1f1b1b)
+    } else {
+        ink(0xffffff)
+    }
+}
+
 pub fn is_diagram(block: &Block) -> bool {
     block.kind == BlockKind::Code
         && matches!(
@@ -1895,6 +2097,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 None => return 0,
             }
         }
+        WM_TIMER if w == COPIED_TIMER => {
+            KillTimer(hwnd, COPIED_TIMER);
+            state.borrow_mut().copied = None;
+            InvalidateRect(hwnd, null(), 0);
+            return 0;
+        }
         WM_TIMER if w == SCROLLBAR_TIMER => {
             let surface = state.borrow();
             KillTimer(hwnd, SCROLLBAR_TIMER);
@@ -2043,6 +2251,21 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     surface.select_wide(index);
                     if let Some(delta) = arrow {
                         surface.horizontal(delta);
+                    } else if let Some(copy) = surface.code_at(index, x, y) {
+                        if copy {
+                            if let Some(header) = surface.tiles.get(&index).and_then(|tile| tile.code.as_ref()) {
+                                crate::clipboard::write_text(hwnd, &header.source);
+                            }
+                            surface.copied = Some(index);
+                            SetTimer(hwnd, COPIED_TIMER, COPIED_MS, None);
+                        } else {
+                            if !surface.collapsed.remove(&index) {
+                                surface.collapsed.insert(index);
+                            }
+                            surface.tiles.remove(&index);
+                        }
+                        InvalidateRect(hwnd, null(), 0);
+                        return 0;
                     } else if let Some((source, action)) = surface.step_at(index, x, y) {
                         PostMessageW(
                             GetParent(hwnd),

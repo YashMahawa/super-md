@@ -62,6 +62,9 @@ mod sidebar;
 #[cfg(windows)]
 #[path = "../../linux-gtk/src/svg_theme.rs"]
 mod svg_theme;
+#[allow(dead_code)]
+#[path = "../../linux-gtk/src/syntax.rs"]
+mod syntax;
 #[cfg(windows)]
 mod tips;
 #[cfg(any(windows, test))]

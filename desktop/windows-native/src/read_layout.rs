@@ -102,6 +102,7 @@ impl Typography {
         let mut spans = Vec::new();
         let mut inline = Vec::new();
         let mut rejected = Vec::new();
+        let mut pills = Vec::new();
         let mut selection = Vec::new();
         let available = width;
         for fragment in fragments {
@@ -224,6 +225,9 @@ impl Typography {
                 if !style.mono {
                     layout.SetFontSize(style.size * 0.9 * zoom, range)?;
                 }
+                if run.kind == RunKind::Code && !style.mono {
+                    pills.push(range);
+                }
             } else if run.kind == RunKind::Text && run.target.is_some() {
                 layout.SetUnderline(true, range)?;
             }
@@ -283,8 +287,32 @@ impl Typography {
             layout,
             graphics,
             rejected,
+            pills,
+            syntax: Vec::new(),
             selection,
         })
+    }
+
+    /// A one-line label for the code header.
+    unsafe fn label(
+        &self,
+        text: &str,
+        size: f32,
+        weight: i32,
+        mono: bool,
+    ) -> windows::core::Result<IDWriteTextLayout> {
+        let format = self.factory.CreateTextFormat(
+            self.family(mono, weight),
+            self.fonts.as_ref(),
+            DWRITE_FONT_WEIGHT(weight),
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!("en-us"),
+        )?;
+        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let text: Vec<u16> = text.encode_utf16().collect();
+        self.factory.CreateTextLayout(&text, &format, 10_000.0, size * 2.0)
     }
 
     pub unsafe fn block(
@@ -296,6 +324,7 @@ impl Typography {
         spacing: Spacing,
         callout: bool,
         columns: Option<&[f32]>,
+        collapsed: bool,
     ) -> windows::core::Result<Tile> {
         let style = Style::for_block(block, self.reading);
         let em = self.reading.size as f32;
@@ -304,14 +333,138 @@ impl Typography {
             (f32::from(block.list_depth.min(8)) * 18.0 + if quoted { 23.0 } else { 0.0 }) * zoom;
         let table = columns.is_some();
         let code = block.kind == BlockKind::Code;
-        let padding = if code || table { 12.0 * zoom } else { 0.0 };
+        let padding = if code { 20.0 * zoom } else if table { 12.0 * zoom } else { 0.0 };
         let width =
             (width - indent - padding * 2.0 - if quoted { 20.0 * zoom } else { 0.0 }).max(1.0);
         let mut y = spacing.above * zoom;
         let mut lines = Vec::new();
         let mut scroll_width = 0.0_f32;
+        let mut header = None;
+        let headed = code
+            && !matches!(
+                block.language.as_str(),
+                "mermaid" | "svg" | "smd-chart" | "smd-tree" | "smd-diagram" | "smd-steps"
+            )
+            && !pictures.is_some_and(|pictures| pictures.images.contains_key(&reader::DIAGRAM));
 
-        if let Some(columns) = columns {
+        if headed {
+            // GTK's code card: a header row sized in the reading em, then the
+            // source wrapped at full mono size with continuation rows hung in.
+            let label = (em * 0.55).max(11.0);
+            let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            let source = source.trim_end_matches('\n').to_owned();
+            let rows = source.split('\n').count();
+            let count = if rows == 1 {
+                "1 line".to_owned()
+            } else {
+                format!("{rows} lines")
+            };
+            let count = self.label(&count, label * zoom, 500, false)?;
+            let language = (!block.language.is_empty())
+                .then(|| self.label(&block.language, label * 0.92 * zoom, 700, true))
+                .transpose()?;
+            let height = (label * 3.4).round() * zoom;
+            header = Some(CodeHeader {
+                top: y,
+                height,
+                em: label * zoom,
+                language,
+                count,
+                collapsed,
+                source: source.clone(),
+            });
+            y += height;
+            if !collapsed {
+                let run = block.runs.first();
+                let advance = style.size * 0.6 * zoom;
+                let hang = 2.0 * advance;
+                let colours = crate::syntax::spans(&block.language, &source);
+                let mut units = Vec::with_capacity(source.len() + 1);
+                let mut at = 0u32;
+                for ch in source.chars() {
+                    units.push(at);
+                    at += ch.len_utf16() as u32;
+                }
+                units.push(at);
+                let colours: Vec<(u32, u32, crate::syntax::Kind)> = colours
+                    .into_iter()
+                    .map(|(from, to, kind)| {
+                        (units[from.min(units.len() - 1)], units[to.min(units.len() - 1)], kind)
+                    })
+                    .collect();
+                let mut offset = 0u32;
+                for text in source.split('\n') {
+                    let mut rest = text;
+                    let mut start = offset;
+                    let mut first = true;
+                    loop {
+                        let shift = if first { 0.0 } else { hang };
+                        let mut line =
+                            self.line(&[Fragment::code(rest, start, run)], style, width - shift, zoom, false)?;
+                        let mut taken = rest.encode_utf16().count() as u32;
+                        if let Some(length) = line.first_row() {
+                            let mut bytes = 0;
+                            let mut seen = 0;
+                            for ch in rest.chars() {
+                                if seen >= length {
+                                    break;
+                                }
+                                seen += ch.len_utf16() as u32;
+                                bytes += ch.len_utf8();
+                            }
+                            if bytes > 0 && bytes < rest.len() {
+                                line = self.line(
+                                    &[Fragment::code(&rest[..bytes], start, run)],
+                                    style,
+                                    width - shift,
+                                    zoom,
+                                    true,
+                                )?;
+                                taken = seen;
+                                rest = &rest[bytes..];
+                            } else {
+                                rest = "";
+                            }
+                        } else {
+                            rest = "";
+                        }
+                        for &(from, to, kind) in &colours {
+                            let from = from.max(start);
+                            let to = to.min(start + taken);
+                            if from < to {
+                                line.syntax.push((
+                                    DWRITE_TEXT_RANGE {
+                                        startPosition: from - start,
+                                        length: to - from,
+                                    },
+                                    kind,
+                                ));
+                                if kind == crate::syntax::Kind::Comment {
+                                    let _ = line.layout.SetFontStyle(
+                                        DWRITE_FONT_STYLE_ITALIC,
+                                        DWRITE_TEXT_RANGE {
+                                            startPosition: from - start,
+                                            length: to - from,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        line.x = indent + padding + shift;
+                        line.y = y;
+                        y += line.height;
+                        lines.push(line);
+                        start += taken;
+                        first = false;
+                        if rest.is_empty() {
+                            break;
+                        }
+                    }
+                    offset += text.encode_utf16().count() as u32 + 1;
+                }
+                y += padding;
+            }
+        } else if let Some(columns) = columns {
             let cells = cells(block, pictures);
             let mut x = padding;
             let mut height = 0.0_f32;
@@ -416,6 +569,7 @@ impl Typography {
             rule,
             diagram: pictures
                 .is_some_and(|pictures| pictures.images.contains_key(&reader::DIAGRAM)),
+            code: header,
             overflow: (scroll_width + indent - width - padding * 2.0 - indent).max(0.0),
         })
     }
@@ -658,6 +812,10 @@ pub struct Line {
     pub layout: IDWriteTextLayout,
     pub graphics: Vec<Graphic>,
     pub rejected: Vec<DWRITE_TEXT_RANGE>,
+    /// Inline code runs, drawn on a tonal pill.
+    pub pills: Vec<DWRITE_TEXT_RANGE>,
+    /// Code colouring as layout ranges, painted with the reader's palette.
+    pub syntax: Vec<(DWRITE_TEXT_RANGE, crate::syntax::Kind)>,
     selection: Vec<SelectionSpan>,
 }
 
@@ -667,6 +825,47 @@ struct SelectionSpan {
 }
 
 impl Line {
+    /// Boxes behind inline code, one per row it spans. Built from caret
+    /// positions, which every DirectWrite (Wine's too) reports.
+    pub unsafe fn pill_rects(&self) -> Vec<[f32; 4]> {
+        let mut boxes = Vec::new();
+        for range in &self.pills {
+            let caret = |position: u32, trailing: bool| {
+                let (mut x, mut y) = (0.0, 0.0);
+                let mut hit = DWRITE_HIT_TEST_METRICS::default();
+                self.layout
+                    .HitTestTextPosition(position, trailing, &mut x, &mut y, &mut hit)
+                    .ok()
+                    .map(|_| (x, hit.top, hit.height))
+            };
+            let (Some((x0, top0, h0)), Some((x1, top1, h1))) = (
+                caret(range.startPosition, false),
+                caret(range.startPosition + range.length - 1, true),
+            ) else {
+                continue;
+            };
+            if (top0 - top1).abs() < 1.0 {
+                boxes.push([x0, top0, x1 - x0, h0]);
+            } else {
+                boxes.push([x0, top0, self.width - x0, h0]);
+                boxes.push([0.0, top1, x1, h1]);
+            }
+        }
+        boxes
+    }
+
+    /// The text units on the first row, when the layout wrapped.
+    unsafe fn first_row(&self) -> Option<u32> {
+        let mut count = 0;
+        let _ = self.layout.GetLineMetrics(None, &mut count);
+        if count < 2 {
+            return None;
+        }
+        let mut rows = vec![DWRITE_LINE_METRICS::default(); count as usize];
+        self.layout.GetLineMetrics(Some(&mut rows), &mut count).ok()?;
+        Some(rows[0].length).filter(|&length| length > 0)
+    }
+
     pub unsafe fn hit(&self, x: f32, y: f32) -> Option<u32> {
         let mut hit = DWRITE_HIT_TEST_METRICS::default();
         let mut trailing = BOOL(0);
@@ -731,6 +930,20 @@ pub struct Tile {
     pub rule: Option<(f32, f32, bool)>,
     pub diagram: bool,
     pub overflow: f32,
+    /// The header row of a code block: caret, language chip, line count, copy.
+    pub code: Option<CodeHeader>,
+}
+
+pub struct CodeHeader {
+    /// Height of the header row, from the tile's top (after spacing above).
+    pub top: f32,
+    pub height: f32,
+    pub em: f32,
+    pub language: Option<IDWriteTextLayout>,
+    pub count: IDWriteTextLayout,
+    pub collapsed: bool,
+    /// The block's source as copied: its lines without the closing newline.
+    pub source: String,
 }
 
 #[derive(Clone)]
@@ -745,6 +958,18 @@ struct Fragment<'a> {
 }
 
 impl<'a> Fragment<'a> {
+    fn code(text: &'a str, start: u32, run: Option<&'a Run>) -> Self {
+        Self {
+            start,
+            text,
+            run,
+            picture: None,
+            reserve: None,
+            media_slot: None,
+            rejected: false,
+        }
+    }
+
     fn picture(picture: &Arc<Picture>, runs: &'a [Run]) -> Self {
         Self {
             start: 0,
