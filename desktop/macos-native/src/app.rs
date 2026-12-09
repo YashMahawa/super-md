@@ -17,6 +17,7 @@ use objc2_foundation::{
 };
 
 use crate::style;
+use objc2_app_kit::NSAppearanceCustomization;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {

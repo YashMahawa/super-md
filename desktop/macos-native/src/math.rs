@@ -2,7 +2,7 @@
 
 use objc2::rc::Retained;
 use objc2::AnyThread;
-use objc2_app_kit::{NSImage, NSTextAttachment};
+use objc2_app_kit::{NSAttributedStringAttachmentConveniences, NSImage, NSTextAttachment};
 use objc2_foundation::{NSAttributedString, NSData, NSPoint, NSRect, NSSize};
 use smd_document::{FormulaImage, MathSnippet};
 
