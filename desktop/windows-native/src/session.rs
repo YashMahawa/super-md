@@ -126,6 +126,9 @@ pub struct Preferences {
     /// Accessibility › Expressive motion: springy transitions (on, as GTK).
     #[serde(default = "on")]
     pub expressive_motion: bool,
+    /// Appearance: the imported theme (theme.json) replaces the swatch.
+    #[serde(default)]
+    pub imported_theme: bool,
 }
 
 fn hundred() -> u32 {
@@ -179,6 +182,7 @@ impl Default for Preferences {
             refit_zoom_out: false,
             interface_size: 0,
             expressive_motion: true,
+            imported_theme: false,
         }
     }
 }

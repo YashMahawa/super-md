@@ -74,7 +74,31 @@ const SOURCES: [(&str, &str); 5] = [
 
 pub const MEOW: &[u8] = include_bytes!("meow.wav");
 
+/// An imported Reze theme (Settings › Appearance › Import theme…), used in
+/// place of the chosen swatch while `USE_IMPORTED` is set.
+static IMPORTED: std::sync::RwLock<Option<&'static Value>> = std::sync::RwLock::new(None);
+pub static USE_IMPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_imported(theme: Option<Value>) {
+    if let Ok(mut slot) = IMPORTED.write() {
+        *slot = theme.map(|theme| &*Box::leak(Box::new(theme)));
+    }
+}
+
+pub fn imported_name() -> Option<String> {
+    let theme = (*IMPORTED.read().ok()?)?;
+    Some(theme["name"].as_str().unwrap_or("Imported theme").to_owned())
+}
+
+fn imported_active() -> bool {
+    USE_IMPORTED.load(std::sync::atomic::Ordering::Relaxed)
+        && IMPORTED.read().is_ok_and(|slot| slot.is_some())
+}
+
 pub(crate) fn document(id: &str) -> Option<&'static Value> {
+    if id == "imported" {
+        return *IMPORTED.read().ok()?;
+    }
     static DOCUMENTS: OnceLock<Vec<(&'static str, Value)>> = OnceLock::new();
     DOCUMENTS
         .get_or_init(|| {
@@ -224,7 +248,19 @@ fn backdrop(variant: &Value, dark: bool) -> Backdrop {
 /// The roles for a swatch. `custom` is the stored seed, `system` the
 /// desktop's accent when Windows reports one.
 pub fn roles(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool) -> Roles {
+    if imported_active() {
+        return roles_of("imported", Kind::Multi, custom, system, dark);
+    }
+    swatch_roles(index, custom, system, dark)
+}
+
+/// A swatch's own roles, whatever theme is in use (for its face).
+fn swatch_roles(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool) -> Roles {
     let (id, _, kind) = SWATCHES[index.min(SWATCHES.len() - 1)];
+    roles_of(id, kind, custom, system, dark)
+}
+
+fn roles_of(id: &str, kind: Kind, custom: Option<u32>, system: Option<u32>, dark: bool) -> Roles {
     let seed = match kind {
         Kind::System => system.map(seed::near).unwrap_or(DEFAULT_SEED),
         Kind::Reze => DEFAULT_SEED,
@@ -268,9 +304,9 @@ pub fn roles(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool)
 fn faces(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool) -> Vec<u32> {
     let (id, _, kind) = SWATCHES[index];
     match kind {
-        Kind::Mono => vec![roles(index, custom, system, dark).scheme.primary],
+        Kind::Mono => vec![swatch_roles(index, custom, system, dark).scheme.primary],
         Kind::Reze => {
-            let scheme = roles(index, custom, system, dark).scheme;
+            let scheme = swatch_roles(index, custom, system, dark).scheme;
             vec![
                 scheme.primary,
                 scheme.secondary_container,
@@ -279,7 +315,7 @@ fn faces(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool) -> 
             ]
         }
         Kind::System => {
-            let scheme = roles(index, custom, system, dark).scheme;
+            let scheme = swatch_roles(index, custom, system, dark).scheme;
             vec![scheme.primary, scheme.primary_container]
         }
         Kind::Multi | Kind::Cat => {

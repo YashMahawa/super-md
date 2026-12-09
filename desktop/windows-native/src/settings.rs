@@ -42,6 +42,53 @@ const UPDATES: i32 = 1742;
 /// Settings › AI agents: opens Reze's agent dialog (local and cloud MCP,
 /// Live Agent Access), which the toolbar's agent button also opens.
 const AGENTS_OPEN: i32 = 1743;
+const THEME_IMPORT: i32 = 1744;
+
+/// Import a Reze theme: at most 2 MB, checked by the engine's validator
+/// (as GTK does), kept as theme.json in Reze's folder and used until
+/// another swatch is chosen.
+unsafe fn import_theme(hwnd: HWND, state: &Dialog) {
+    let say = |text: &str| {
+        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        MessageBoxW(hwnd, wide.as_ptr(), windows_sys::w!("Reze"), MB_OK);
+    };
+    let Some(path) = crate::platform::file_dialog(hwnd, false, "Reze theme\0*.json\0\0", "json") else {
+        return;
+    };
+    let text = std::fs::metadata(&path)
+        .ok()
+        .filter(|meta| meta.len() <= 2 * 1024 * 1024)
+        .and_then(|_| std::fs::read_to_string(&path).ok());
+    let Some(input) = text.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()) else {
+        say("Choose a theme JSON file under 2 MB.");
+        return;
+    };
+    let Some(engine) = crate::engine_path() else {
+        say("The native theme validator is unavailable.");
+        return;
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let response: Option<serde_json::Value> = crate::formulas::run(&engine, "validate-theme", &input, || false, deadline);
+    let Some(response) = response else {
+        say("Could not validate the theme.");
+        return;
+    };
+    if !response["theme"].is_object() {
+        say(response["error"].as_str().unwrap_or("Could not validate the theme."));
+        return;
+    }
+    let theme = response["theme"].clone();
+    if let Some(folder) = std::env::var_os("LOCALAPPDATA").map(|base| std::path::PathBuf::from(base).join("Reze")) {
+        let _ = std::fs::create_dir_all(&folder);
+        let _ = std::fs::write(folder.join("theme.json"), serde_json::to_string_pretty(&theme).unwrap_or_default());
+    }
+    crate::accents::set_imported(Some(theme));
+    let mut values = state.values.get();
+    values.preferences.imported_theme = true;
+    state.values.set(values);
+    InvalidateRect(hwnd, null(), 0);
+    say(&format!("Imported {}. Apply to use it.", crate::accents::imported_name().unwrap_or_default()));
+}
 const THEME_TEMPLATE: &str = r##"{"format":"supermd-theme","version":1,"name":"My theme","accent":"violet","variants":{"light":{"colors":{},"background":{"pattern":"dots","color":"#7255a5","opacity":0.05,"spacing":24,"angle":0}},"dark":{"colors":{},"background":{"pattern":"dots","color":"#d4bbfc","opacity":0.04,"spacing":24,"angle":0}}},"metrics":{"controlRadius":22,"contentRadius":16,"paragraphSpacing":1.2,"codePadding":18,"headingWeight":700,"headingTracking":-0.02,"textTracking":0,"tableBorderWidth":1}}"##;
 const THEME_GUIDE: &str = include_str!("../../../docs/THEMING.md");
 
@@ -384,6 +431,7 @@ unsafe fn position(hwnd: HWND) {
     layout.place(UPDATES, start, 250, 236, 38);
     layout.place(AGENTS_OPEN, start, 176, 236, 38);
     layout.place(THEME_GUIDE_BUTTON, start + 248, below, 236, 38);
+    layout.place(THEME_IMPORT, start + 496, below, 180, 38);
     for i in 0..METRICS.len() as i32 {
         layout.place(READING + i, start + 240, 80 + 58 * i, 110, 38);
     }
@@ -443,6 +491,7 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
         (3, MOTION, 4),
         (2, NOTE_FOLDER, 1),
         (0, THEME_EXPORT, 2),
+        (0, THEME_IMPORT, 1),
         (6, UPDATES, 1),
         (7, AGENTS_OPEN, 1),
         (PY_PAGE, PY_LIST, PY_COUNT),
@@ -666,6 +715,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     button(PY_BROWSE, "Choose another Python…");
     button(NOTE_FOLDER, &folder_label);
     button(THEME_EXPORT, "Export theme template…");
+    button(THEME_IMPORT, "Import theme…");
     button(UPDATES, "Check for updates…");
     button(AGENTS_OPEN, "Connect an agent…");
     button(THEME_GUIDE_BUTTON, "Theme authoring guide…");
@@ -719,9 +769,19 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             let (_, rows) = swatch_grid(width + 2);
             let caption_y = 272 + rows * SWATCH_STEP - 6;
             let (_, name, kind) = SWATCHES[state.values.get().accent];
+            let imported = state
+                .values
+                .get()
+                .preferences
+                .imported_theme
+                .then(accents::imported_name)
+                .flatten();
             view.text(
                 dc,
-                &format!("{name} · {}", accents::kind_label(kind)),
+                &imported.map_or_else(
+                    || format!("{name} · {}", accents::kind_label(kind)),
+                    |theme| format!("{theme} · Imported theme"),
+                ),
                 x,
                 caption_y,
                 width,
@@ -895,7 +955,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 let index = (id - SWATCH) as usize;
                 let mut svg = accents::swatch_svg(
                     index,
-                    index == values.accent,
+                    index == values.accent && !values.preferences.imported_theme,
                     values.seed,
                     style.system,
                     style.dark,
@@ -992,6 +1052,10 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             }
             return 1;
         }
+        WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == THEME_IMPORT => {
+            import_theme(hwnd, state);
+            return 1;
+        }
         WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == AGENTS_OPEN => {
             // Close Settings, then open the agent dialog from the main window.
             PostMessageW(GetWindow(hwnd, GW_OWNER), WM_COMMAND, 128, 0);
@@ -1060,6 +1124,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     let index = (id - SWATCH) as usize;
                     let previous = current.accent;
                     current.accent = index;
+                    current.preferences.imported_theme = false;
                     state.values.set(current);
                     for index in 0..SWATCHES.len() as i32 {
                         InvalidateRect(GetDlgItem(hwnd, SWATCH + index), null(), 0);

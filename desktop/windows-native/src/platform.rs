@@ -1271,6 +1271,7 @@ impl Window {
             crate::media::IMAGE_MODE.store(appearance.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::media::SVG_MODE.store(appearance.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::chrome::STRONG_FOCUS.store(appearance.preferences.strong_focus, std::sync::atomic::Ordering::Relaxed);
+            crate::accents::USE_IMPORTED.store(appearance.preferences.imported_theme, std::sync::atomic::Ordering::Relaxed);
             crate::live::GRAMMAR.store(appearance.preferences.grammar_check, std::sync::atomic::Ordering::Relaxed);
             read_surface::REFIT.store(appearance.preferences.refit_zoom_out, std::sync::atomic::Ordering::Relaxed);
             read_surface::TOUCHPAD_SPEED.store(appearance.preferences.touchpad_speed, std::sync::atomic::Ordering::Relaxed);
@@ -5027,6 +5028,14 @@ pub fn run() {
         .map(PathBuf::from)
         .map(|path| data_folder(&path).join("session.json"));
     let session = Session::read(session_path.as_deref());
+    if let Some(folder) = session_path.as_deref().and_then(Path::parent) {
+        crate::accents::set_imported(
+            std::fs::read_to_string(folder.join("theme.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok()),
+        );
+    }
+    crate::accents::USE_IMPORTED.store(session.preferences.imported_theme, std::sync::atomic::Ordering::Relaxed);
     INTERFACE_SIZE.store(
         [100, 112, 125, 140][usize::from(session.preferences.interface_size.min(3))],
         std::sync::atomic::Ordering::Relaxed,
