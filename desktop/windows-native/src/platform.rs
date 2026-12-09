@@ -5455,6 +5455,18 @@ pub fn run() {
         if hwnd.is_null() {
             return;
         }
+        // Windows sends the WM_NCCALCSIZE that lets the toolbar row be the
+        // title bar only on a frame change; without one, real Windows keeps
+        // drawing its own caption above ours (Wine happened not to).
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
         // The Reze icon at this monitor's exact title bar and taskbar sizes.
         let dpi = GetDpiForWindow(hwnd).max(96);
         for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
