@@ -18,4 +18,6 @@
     <string name="image_copied">Image copied</string>
     <string name="copy_image">Copy image</string>
     <string name="share_image">Share image</string>
+    <string name="scroll_left">Scroll left</string>
+    <string name="scroll_right">Scroll right</string>
 </resources>

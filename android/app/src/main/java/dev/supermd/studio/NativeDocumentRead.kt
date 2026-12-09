@@ -1,5 +1,8 @@
 package dev.supermd.studio
 
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import dev.agichaos.reze.R
 
 import androidx.compose.foundation.Image
@@ -238,6 +241,8 @@ internal data class ReadContext(
     val imageMode: String = "auto",
     val svgMode: String = "auto",
     val paper: Color = Color.White,
+    /** Settings › Break wide equations: off by default, wide equations scroll sideways. */
+    val breakEquations: Boolean = false,
 )
 
 @Composable
@@ -643,7 +648,7 @@ private fun DisplayMath(tex: String, context: ReadContext) {
     val parts = remember(tex) { relationParts(tex) }
     val columnPx = with(density) { (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 56.dp).toPx() }
     val wide = (result?.firstOrNull()?.bitmap?.width ?: 0) > columnPx
-    if (wide && parts.size > 1) {
+    if (context.breakEquations && wide && parts.size > 1) {
         val pieces = readFormulas(remember(parts) { parts.map { it to true } }, pxPerPt, context.ink.toArgb())
         if (pieces != null && pieces.none { it == null }) {
             val emPx = with(density) { context.size.sp.toPx() }
@@ -661,6 +666,9 @@ private fun DisplayMath(tex: String, context: ReadContext) {
         }
     }
     val sideways = rememberScrollState()
+    // A wide equation scrolls sideways (as on GTK), with arrows at the edges
+    // that show there is more and step through it.
+    Box(Modifier.fillMaxWidth()) {
     Box(Modifier.fillMaxWidth().sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
         val picture = result?.firstOrNull()
         when {
@@ -677,6 +685,19 @@ private fun DisplayMath(tex: String, context: ReadContext) {
             result == null -> Box(Modifier.size(context.size.dp).semantics { contentDescription = tex })
             else -> Text(tex, fontFamily = FontFamily.Monospace, color = context.ink.copy(alpha = 0.6f),
                 style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr))
+        }
+    }
+        val scope = rememberCoroutineScope()
+        val step = with(density) { (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp * 0.6f).toPx() }
+        for ((forward, can) in listOf(false to sideways.canScrollBackward, true to sideways.canScrollForward)) {
+            if (!can) continue
+            androidx.compose.material3.FilledTonalIconButton(
+                onClick = { scope.launch { sideways.animateScrollBy(if (forward) step else -step) } },
+                modifier = Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).size(32.dp),
+            ) {
+                Icon(if (forward) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    stringResource(if (forward) R.string.scroll_right else R.string.scroll_left), Modifier.size(20.dp))
+            }
         }
     }
 }
