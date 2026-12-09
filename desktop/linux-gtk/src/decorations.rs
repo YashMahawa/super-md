@@ -261,6 +261,9 @@ mod imp {
         /// Display formulas, each in its own horizontal scroller.
         pub(super) display_math: RefCell<Vec<super::DisplayFormula>>,
         pub(super) column_width: std::cell::Cell<i32>,
+        /// Zoomed out: how wide a wide block may show, past the column into
+        /// the page's margins (0 at 100 % and above). See `set_wide_room`.
+        pub(super) wide_room: std::cell::Cell<i32>,
         /// Called with the new reading-column width when it changes.
         pub(super) column_watchers: RefCell<Vec<Box<dyn Fn(i32)>>>,
         /// Split: the block being edited in the source (start, end marks).
@@ -1327,6 +1330,28 @@ impl ReaderView {
         self.imp().column_watchers.borrow_mut().push(Box::new(watcher));
     }
 
+    /// Zoomed out, a sideways-scrolled block keeps its size on screen and
+    /// shows more of itself: it may spread to `room` (in page pixels),
+    /// centred on the column, into the page's margins. Prose never moves.
+    pub(super) fn set_wide_room(&self, room: i32) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        if self.imp().wide_room.replace(room) == room {
+            return;
+        }
+        let column = self.imp().column_width.get();
+        for formula in self.imp().display_math.borrow_mut().iter_mut() {
+            formula.fit(self, column);
+        }
+        if let Some(projection) = self.imp().projection.borrow().upgrade() {
+            projection.refit_math();
+        }
+    }
+
+    pub(super) fn wide_room(&self) -> i32 {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().wide_room.get()
+    }
+
     pub(super) fn resize_tables(&self, width: i32) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         if let Some(card) = self.imp().properties.borrow().as_ref() {
@@ -1572,11 +1597,17 @@ pub(super) fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
         .as_ref()
         .and_then(|picture| picture.paintable())
         .map_or(0, |paintable| paintable.intrinsic_width());
-    let width = if column > 0 { natural.min(column) } else { natural };
+    // Zoomed out, the page's margins give it more room (`set_wide_room`).
+    let room = scroller
+        .ancestor(ReaderView::static_type())
+        .and_downcast::<ReaderView>()
+        .map_or(0, |view| view.wide_room());
+    let shown = column.max(room);
+    let width = if column > 0 { natural.min(shown) } else { natural };
     // (Its scroll indicator brings its own room under it: `wide::Fade`.)
     scroller.set_size_request(width.max(1), -1);
     if column > 0 {
-        scroller.set_max_content_width(column);
+        scroller.set_max_content_width(shown);
     }
 }
 

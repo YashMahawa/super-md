@@ -1199,6 +1199,17 @@ impl Projection {
         });
     }
 
+    /// Re-fit display formulas to the room the zoom gives them.
+    pub(super) fn refit_math(&self) {
+        let Some(view) = self.view.upgrade() else { return };
+        let width = view.width() - view.left_margin() - view.right_margin();
+        for placement in self.placements.borrow().iter() {
+            if let Some(math) = &placement.math {
+                crate::decorations::fit_display_formula(math, width);
+            }
+        }
+    }
+
     pub(super) fn resize_tables(&self, width: i32) {
         for placement in self.placements.borrow().iter() {
             if let Some(table) = &placement.table {
