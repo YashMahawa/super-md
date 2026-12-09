@@ -1,5 +1,7 @@
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn

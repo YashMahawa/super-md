@@ -212,7 +212,7 @@ internal class AgentWindowController(
             val ui = uiHandlerProvider()
             if (ui?.invoke(request, reply) != true) {
                 val bridge = bridgeHandlerProvider()
-                if (bridge == null) reply(null, "The live reader is not ready. Keep Super MD open on a note and retry.")
+                if (bridge == null) reply(null, "The live reader is not ready. Keep Reze open on a note and retry.")
                 else bridge(request, reply)
             }
         }

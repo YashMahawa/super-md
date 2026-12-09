@@ -214,7 +214,7 @@ fn slider(
 }
 
 fn options_path() -> std::path::PathBuf {
-    gtk::glib::user_config_dir().join("super-md/native-gtk-pdf.json")
+    crate::app_dirs::config().join("native-gtk-pdf.json")
 }
 
 fn save_options(options: &serde_json::Value) -> std::io::Result<()> {

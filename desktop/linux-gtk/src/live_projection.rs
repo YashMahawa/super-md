@@ -17,7 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BUDGET: u32 = 8 * 1024 * 1024;
+/// Typeset formulas: their kept SVGs (about 11 KB each), parsed trees and
+/// rasters. A long maths note (ECE, ~830 formulas) fits, so scrolling back
+/// never typesets again; past it, what was seen longest ago goes first.
+const BUDGET: u32 = 12 * 1024 * 1024;
 const MEDIA_BUDGET: u32 = 16 * 1024 * 1024;
 const MAX_BATCH: usize = 24;
 const FIND_MARKS: [&str; 2] = ["live-find-start", "live-find-end"];
@@ -40,6 +43,32 @@ struct Visual {
     glyph: FormulaTexture,
     rise: i32,
     media: Option<Media>,
+    /// The `Projection::generation` it was last near the viewport in.
+    seen: Cell<u64>,
+}
+
+impl Visual {
+    /// Memory it holds: its bitmap, or its vector's raster, parsed tree and
+    /// SVG, plus a diagram's source.
+    fn cost(&self) -> usize {
+        let source = match self.media.as_ref().map(|media| &media.source) {
+            Some(Image::Svg(svg)) => svg.len(),
+            _ => 0,
+        };
+        self.glyph.cost() + source + 256
+    }
+}
+
+/// Counts for `SUPERMD_DEBUG_MEMORY`: what the cache dropped and what had
+/// to be typeset or decoded again because of it.
+#[derive(Default)]
+struct CacheStats {
+    evicted: u64,
+    formulas: u64,
+    media: u64,
+    again: u64,
+    /// Hashes of everything decoded so far (only while debugging).
+    decoded: HashSet<u64>,
 }
 
 struct Placement {
@@ -62,6 +91,10 @@ pub(super) struct Projection {
     styling: Rc<LiveEditor>,
     placements: RefCell<Vec<Placement>>,
     cached: RefCell<HashMap<LiveElement, Option<Visual>>>,
+    /// Bumped on every refresh; off-screen entries least recently near
+    /// the viewport are evicted first.
+    generation: Cell<u64>,
+    stats: RefCell<CacheStats>,
     /// Paper the cache was drawn for: it survives mode switches, not themes.
     cached_paper: Cell<Option<gdk::RGBA>>,
     rise_tags: RefCell<HashMap<i32, gtk::TextTag>>,
@@ -86,6 +119,11 @@ pub(super) struct Projection {
 }
 
 impl Projection {
+    /// Whether Live is rewriting its text or has a rewrite queued.
+    pub(super) fn settling(&self) -> bool {
+        self.active.get() && (self.applying.get() || self.pending.borrow().is_some())
+    }
+
     pub(super) fn is_active(&self) -> bool {
         self.active.get()
     }
@@ -171,6 +209,8 @@ impl Projection {
             styling,
             placements: RefCell::new(Vec::new()),
             cached: RefCell::new(HashMap::new()),
+            generation: Cell::new(0),
+            stats: RefCell::new(CacheStats::default()),
             rise_tags: RefCell::new(HashMap::new()),
             display,
             elements: RefCell::new(Vec::new()),
@@ -317,6 +357,7 @@ impl Projection {
             }
             self.reset_buffer(&view);
             view.set_buffer(Some(&self.buffer));
+            flush_displays(&view);
             self.styling.set_mode(true, true);
             // Raw `$…$` source would show for the parse and formula round
             // trip; keep the page blank (its themed paper) until the first
@@ -338,6 +379,8 @@ impl Projection {
                 timer.remove();
             }
             view.set_buffer(Some(&self.source));
+            // Before `clear` frees the Live text's lines.
+            flush_displays(&view);
             view.set_opacity(1.0);
             self.clear();
         }
@@ -398,6 +441,7 @@ impl Projection {
     }
 
     pub(super) fn to_view(&self, source: i32) -> i32 {
+        let max_view = self.buffer.char_count();
         let mut shift = 0;
         for entry in self.placements.borrow().iter() {
             let start = self.source.iter_at_mark(&entry.start).offset();
@@ -407,14 +451,20 @@ impl Projection {
             let position = self.buffer.iter_at_mark(&entry.view).offset();
             let end = self.source.iter_at_mark(&entry.end).offset();
             if source < end {
-                return position;
+                return position.clamp(0, max_view);
             }
             shift = end - position - 1;
         }
-        source - shift
+        (source - shift).clamp(0, max_view)
+    }
+
+    /// Whether `buffer` is this projection's view (the editor is in Live).
+    pub(super) fn shows(&self, buffer: &gtk::TextBuffer) -> bool {
+        &self.buffer == buffer
     }
 
     pub(super) fn to_source(&self, position: i32) -> i32 {
+        let max_source = self.source.char_count();
         let mut shift = 0;
         for entry in self.placements.borrow().iter() {
             let start = self.buffer.iter_at_mark(&entry.view).offset();
@@ -423,7 +473,7 @@ impl Projection {
             }
             shift = self.source.iter_at_mark(&entry.end).offset() - start - 1;
         }
-        position + shift
+        (position + shift).clamp(0, max_source)
     }
 
     fn sync_selection(&self) {
@@ -511,8 +561,18 @@ impl Projection {
         let Some(view) = self
             .view
             .upgrade()
-            .filter(|view| view.is_mapped() && self.active.get())
+            .filter(|view| {
+                view.is_mapped()
+                    && view.width() > 0
+                    && view.height() > 0
+                    && self.active.get()
+            })
         else {
+            // Shown but not sized yet (a zoomed page is allocated a frame
+            // later): try again, or Live stays raw until the next edit.
+            if self.view.upgrade().is_some_and(|view| view.is_mapped()) {
+                self.schedule();
+            }
             return;
         };
         if self.rebuild.get() {
@@ -590,10 +650,18 @@ impl Projection {
         let mut known = HashSet::new();
         let mut order: Vec<_> = desired.into_values().collect();
         order.sort_unstable_by_key(|(range, _)| range.start);
+        let generation = self.generation.get() + 1;
+        self.generation.set(generation);
         let nearby_keys: HashSet<_> = nearby_elements.map(|(_, element)| element).collect();
-        self.cached
-            .borrow_mut()
-            .retain(|key, _| nearby_keys.contains(key));
+        {
+            let cached = self.cached.borrow();
+            for key in &nearby_keys {
+                if let Some(Some(visual)) = cached.get(*key) {
+                    visual.seen.set(generation);
+                }
+            }
+        }
+        self.evict(&nearby_keys);
         for (range, element) in order {
             if occupied.contains(&range.start) {
                 continue;
@@ -728,10 +796,14 @@ impl Projection {
                     glyph,
                     rise,
                     media: None,
+                    seen: Cell::new(editor.generation.get()),
                 });
-                cached.insert(LiveElement::Formula(key), value);
+                let element = LiveElement::Formula(key);
+                editor.note_decoded(&element, false);
+                cached.insert(element, value);
             }
             drop(cached);
+            editor.report();
             editor.schedule();
         });
         self.worker.replace(Some(process));
@@ -743,9 +815,97 @@ impl Projection {
             .values()
             .filter_map(Option::as_ref)
             .filter(|visual| visual.media.is_some() == media)
-            .filter_map(|visual| visual.glyph.bitmap())
-            .map(|texture| texture.width() as u32 * texture.height() as u32 * 4)
-            .sum()
+            .map(Visual::cost)
+            .sum::<usize>()
+            .min(u32::MAX as usize) as u32
+    }
+
+    /// Bring formulas and media each under their budget by dropping the
+    /// entries away from the viewport that were near it longest ago; what
+    /// was seen recently stays, so scrolling back does not decode again.
+    fn evict(&self, nearby: &HashSet<&LiveElement>) {
+        let mut evicted = 0;
+        for (media, budget) in [(false, BUDGET), (true, MEDIA_BUDGET)] {
+            let budget = budget as usize;
+            let mut cached = self.cached.borrow_mut();
+            let mut total = 0;
+            for visual in cached.values().filter_map(Option::as_ref) {
+                if visual.media.is_some() == media {
+                    total += visual.cost();
+                }
+            }
+            if total <= budget {
+                continue;
+            }
+            let mut oldest: Vec<(u64, LiveElement)> = cached
+                .iter()
+                .filter(|(key, _)| !nearby.contains(key))
+                .filter_map(|(key, visual)| Some((key, visual.as_ref()?)))
+                .filter(|(_, visual)| visual.media.is_some() == media)
+                .map(|(key, visual)| (visual.seen.get(), key.clone()))
+                .collect();
+            oldest.sort_unstable_by_key(|(seen, _)| *seen);
+            // First what can come back without typesetting or decoding
+            // again: rasters and parsed trees (kept SVGs re-parse).
+            for (_, key) in &oldest {
+                if total <= budget {
+                    break;
+                }
+                if let Some(Some(visual)) = cached.get(key) {
+                    total = total.saturating_sub(visual.glyph.release());
+                }
+            }
+            // Then whole entries, oldest first.
+            for (_, key) in oldest {
+                if total <= budget {
+                    break;
+                }
+                if let Some(Some(visual)) = cached.remove(&key) {
+                    total = total.saturating_sub(visual.cost());
+                }
+                evicted += 1;
+            }
+        }
+        if evicted > 0 {
+            self.stats.borrow_mut().evicted += evicted;
+            self.report();
+        }
+    }
+
+    /// Count a typeset formula or decoded picture (`SUPERMD_DEBUG_MEMORY`).
+    fn note_decoded(&self, element: &LiveElement, media: bool) {
+        if !crate::memory::debugging() {
+            return;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        element.hash(&mut hasher);
+        let mut stats = self.stats.borrow_mut();
+        if media {
+            stats.media += 1;
+        } else {
+            stats.formulas += 1;
+        }
+        if !stats.decoded.insert(hasher.finish()) {
+            stats.again += 1;
+        }
+    }
+
+    fn report(&self) {
+        if !crate::memory::debugging() {
+            return;
+        }
+        let stats = self.stats.borrow();
+        eprintln!(
+            "live-cache: entries {} formulas {} KB media {} KB | evicted {} decoded {} formulas {} media, {} again",
+            self.cached.borrow().len(),
+            self.bytes(false) / 1024,
+            self.bytes(true) / 1024,
+            stats.evicted,
+            stats.formulas,
+            stats.media,
+            stats.again,
+        );
     }
 
     fn request_media(self: &Rc<Self>, view: &gtk::TextView, batch: Vec<LiveElement>) {
@@ -865,13 +1025,27 @@ impl Projection {
                             },
                             rise: 0,
                             media: Some(media),
+                            seen: Cell::new(editor.generation.get()),
                         });
+                        editor.note_decoded(&element, true);
                         cached.insert(element, visual);
                     }
+                    drop(cached);
+                    editor.report();
                 }
                 editor.schedule();
             }
         });
+    }
+
+    /// The picture drawn by `target`: its source and look, for copying.
+    pub(super) fn media_for(&self, target: &gdk::Paintable) -> Option<(Image, Look)> {
+        let cached = self.cached.borrow();
+        cached
+            .values()
+            .filter_map(Option::as_ref)
+            .filter(|visual| visual.glyph.upcast_ref::<gdk::Paintable>() == target)
+            .find_map(|visual| visual.media.as_ref().map(|media| (media.source.clone(), media.look)))
     }
 
     pub(super) fn click_media(
@@ -932,7 +1106,20 @@ impl Projection {
         let scroller = view
             .as_ref()
             .filter(|_| element.display() && matches!(element, LiveElement::Formula(_)))
-            .map(|view| display_scroller(view, &self.buffer, &visual.glyph, &slot));
+            .map(|view| {
+                let scroller = display_scroller(view, &self.buffer, &visual.glyph, &slot);
+                if let LiveElement::Formula(snippet) = element {
+                    let source = crate::math_wrap::Source::new(
+                        snippet.tex.clone(),
+                        view.color(),
+                        self.size.get() / crate::fonts::DEFAULT_SIZE,
+                        visual.glyph.clone().upcast(),
+                    );
+                    crate::math_wrap::attach(&scroller, source);
+                    crate::decorations::fit_display_formula(&scroller, view.width() - view.left_margin() - view.right_margin());
+                }
+                scroller
+            });
         let mark = self.replace_range(source, element, |start| {
             let position = start.offset();
             match (&scroller, &view) {
@@ -972,10 +1159,11 @@ impl Projection {
         model: crate::table::Model,
     ) {
         let table = model.mount(view, self.size.get());
+        table.gutter.set(false);
         table.resize(view.width() - view.left_margin() - view.right_margin());
         let widget = gtk::Overlay::new();
         widget.add_css_class("live-table");
-        widget.set_child(Some(&table.widget));
+        widget.set_child(Some(&table.frame));
         let edit = crate::chrome::action_button("smd-code-symbolic", tr("Edit table Markdown"));
         edit.add_css_class("icon-button");
         edit.add_css_class("table-edit");
@@ -1286,6 +1474,7 @@ mod tests {
             glyph: FormulaTexture::new(glyph.upcast(), 1.0),
             rise: 0,
             media: None,
+            seen: Cell::new(0),
         };
         projected.applying.set(true);
         for (range, element) in smd_document::live_elements(original) {
@@ -1317,6 +1506,10 @@ mod tests {
         assert_eq!(text(&source), original);
         projected.history(true);
         assert_eq!(text(&source), "π λ$x^2$🧪 and $y$\n");
+        assert_eq!(projected.to_view(-5), 0);
+        assert_eq!(projected.to_view(999_999), buffer.char_count());
+        assert_eq!(projected.to_source(-5), 0);
+        assert_eq!(projected.to_source(999_999), source.char_count());
         projected.toggle(false, 18.0);
         assert_eq!(view.buffer(), source);
     }
@@ -1325,4 +1518,14 @@ mod tests {
 enum LiveRender {
     Raster(gtk::gdk::Texture),
     Vector(resvg::usvg::Tree, (f64, f64)),
+}
+
+/// Drop every line layout GTK keeps for `view`. A buffer swap leaves some
+/// behind (lines GTK measured but never laid out), and once the old text
+/// is freed a later lookup reads freed lines: a crash. A change of default
+/// style is the one public way to empty that cache.
+fn flush_displays(view: &gtk::TextView) {
+    let pixels = view.pixels_above_lines();
+    view.set_pixels_above_lines(pixels + 1);
+    view.set_pixels_above_lines(pixels);
 }

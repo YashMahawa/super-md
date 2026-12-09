@@ -174,7 +174,7 @@ impl Image {
         words.join("\n")
     }
 
-    fn svg_source(&self) -> Option<String> {
+    pub(super) fn svg_source(&self) -> Option<String> {
         match self {
             Self::Svg(svg) => Some(svg.to_string()),
             Self::Embedded(data) => {
@@ -211,6 +211,16 @@ impl Image {
         };
         asset_mime(path.extension()?.to_str()?)?;
         Some(Self::Local(path))
+    }
+
+    /// The file's own bytes and MIME type (not for YouTube cards).
+    pub(super) fn raw_bytes(&self) -> Option<(String, Vec<u8>)> {
+        match self {
+            Self::Svg(svg) => Some(("image/svg+xml".into(), svg.as_bytes().to_vec())),
+            Self::Embedded(data) => image_bytes(data).ok().map(|(mime, bytes)| (mime.to_string(), bytes)),
+            Self::Local(path) => Some((asset_mime(path.extension()?.to_str()?)?.to_string(), read_image(path)?)),
+            Self::YouTube { .. } => None,
+        }
     }
 
     /// A GIF picture (which may animate).
@@ -251,16 +261,19 @@ impl Image {
         if budget < 4 {
             return None;
         }
-        let scale = (f64::from(budget) / (width * height * 4.0)).sqrt().min(1.0);
-        let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes));
-        let pixbuf = gdk_pixbuf::Pixbuf::from_stream_at_scale(
-            &stream,
-            (width * scale).max(1.0) as i32,
-            (height * scale).max(1.0) as i32,
-            true,
-            gio::Cancellable::NONE,
-        )
-        .ok()?;
+        // Decode at the size asked for (zoom density included), but never
+        // past the file's own pixels (a zoomed photo shows every pixel it
+        // has, none invented) nor past the byte budget.
+        let loader = gdk_pixbuf::PixbufLoader::new();
+        loader.connect_size_prepared(move |loader, source_width, source_height| {
+            let (source_width, source_height) = (f64::from(source_width.max(1)), f64::from(source_height.max(1)));
+            let fit = (width / source_width).min(height / source_height).min(1.0);
+            let fit = fit.min((f64::from(budget) / (source_width * source_height * 4.0)).sqrt());
+            loader.set_size((source_width * fit).round().max(1.0) as i32, (source_height * fit).round().max(1.0) as i32);
+        });
+        loader.write(&bytes).ok()?;
+        loader.close().ok()?;
+        let pixbuf = loader.pixbuf()?;
         Some(gdk::Texture::for_pixbuf(&pixbuf))
     }
 }

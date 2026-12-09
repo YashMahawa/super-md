@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.agichaos.Reze</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Reze</name>
+  <summary>Fast native Markdown notes</summary>
+  <developer id="dev.agichaos">
+    <name>Yash Mahawar</name>
+  </developer>
+  <description>
+    <p>
+      Reze — fast native Markdown notes. Reze (formerly Super MD) is a native
+      Markdown editor and reader for study notes. It typesets
+      LaTeX maths, renders Mermaid and SVG diagrams, keeps images inside portable
+      .smd notes, and exports print-ready PDFs without a browser.
+    </p>
+    <p>
+      AI agents such as Claude, Codex, Gemini CLI and Cursor can read and edit the
+      notes you have open through the built-in MCP server, locally or through an
+      optional Cloudflare tunnel.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.agichaos.Reze.desktop</launchable>
+  <replaces>
+    <id>dev.supermd.SuperMD</id>
+  </replaces>
+  <url type="homepage">https://reze.vexlor.dev/</url>
+  <url type="vcs-browser">https://github.com/YashMahawa/reze</url>
+  <url type="bugtracker">https://github.com/YashMahawa/reze/issues</url>
+  <provides>
+    <id>dev.supermd.SuperMD</id>
+    <binary>reze</binary>
+    <binary>super-md</binary>
+    <mediatype>application/vnd.supermd.smd</mediatype>
+  </provides>
+  <keywords>
+    <keyword>Markdown</keyword>
+    <keyword>notes</keyword>
+    <keyword>Super MD</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

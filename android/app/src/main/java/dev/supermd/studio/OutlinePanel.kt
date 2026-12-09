@@ -1,5 +1,7 @@
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+
 import android.provider.Settings
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState

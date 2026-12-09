@@ -72,7 +72,7 @@ pub(super) fn run() {
         }
         file.set_boolean("Import", "QtSettings", true);
     });
-    let config = glib::user_config_dir().join("super-md");
+    let config = crate::app_dirs::config();
     let theme = config.join("native-gtk-theme.json");
     if !theme.exists() {
         // "system" follows the desktop, whose colours GTK reads as dark.
@@ -82,7 +82,11 @@ pub(super) fn run() {
                 .filter(|scheme| ["light", "dark", "black"].contains(scheme))
                 .unwrap_or("dark")
         };
-        let mut value = json!({ "scheme": pick("theme"), "fullscreen": pick("fullTheme") });
+        let mut value = json!({ "scheme": pick("theme") });
+        // Fullscreen follows the desktop unless Qt had a theme chosen.
+        if let Some(full) = qt["fullTheme"].as_str().filter(|scheme| ["light", "dark", "black"].contains(scheme)) {
+            value["fullscreen"] = json!(full);
+        }
         for (from, to) in [("imageAppearance", "images"), ("svgAppearance", "diagrams")] {
             if let Some(mode) = qt[from].as_str() {
                 value[to] = json!(if mode == "invert-dark" { "invert" } else { mode });
@@ -133,7 +137,7 @@ fn import_writing(qt: Option<Value>) {
 /// GTK appearance file (which keeps any custom theme already chosen).
 fn import_appearance(qt: Option<Value>) {
     if let Some(qt) = qt {
-        let path = glib::user_config_dir().join("super-md/native-gtk-theme.json");
+        let path = crate::app_dirs::config().join("native-gtk-theme.json");
         let saved = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())

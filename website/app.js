@@ -16,8 +16,8 @@
   });
 
   /* Section entrances: parts rise in turn, once. */
-  const riseTargets = 'h1, h2, .lead, .hero-note, .actions, .hero-stage, .statement, .measures > div, .agents-scroller, .agents-foot > *, .steps-copy > *, .deck, .band, .exchange, .tabs, .install-body, .faq-list > details, .tile';
-  $$('main > section, footer').forEach(section => {
+  const riseTargets = 'h1, h2, .lead, .proof, .actions, .hero-stage, .statement, .kicker-line, .gains > li, .diagram-demo > *, .theme-demo > *, .pdf-points, .agents-demo > figure, .agents-foot > *, .steps-copy > *, .deck, .band, .exchange, .tabs, .install-body, .faq-list > details, .tile';
+  $$('main > section:not(.hero), footer').forEach(section => {
     $$(riseTargets, section).forEach((el, i) => { el.dataset.rise = ''; el.style.setProperty('--i', Math.min(i, 6)); });
   });
   const seen = new IntersectionObserver(entries => {
@@ -25,26 +25,42 @@
   }, { rootMargin: '0px 0px -10% 0px' });
   $$('[data-rise]').forEach(el => seen.observe(el));
 
-  /* Hero: the mode bar switches real captures; it cycles slowly until touched. */
+  /* Hero: the mode bar switches real captures with a circular reveal from the chosen tab. */
   const bar = $('.mode-bar');
   const pill = $('.mode-pill', bar);
   const modeButtons = $$('button', bar);
-  const shots = $$('.shot');
+  const shotsBox = $('[data-shots]');
+  const shots = $$('.shot', shotsBox);
+  const says = $$('[data-say]');
   let modeIndex = modeButtons.findIndex(b => b.getAttribute('aria-selected') === 'true');
   const placePill = () => {
     const b = modeButtons[modeIndex];
     pill.style.setProperty('--pill-x', b.offsetLeft + 'px');
     pill.style.setProperty('--pill-s', (b.offsetWidth / 80).toFixed(3));
   };
+  const visibleImgs = el => $$('img', el).filter(img => getComputedStyle(img).display !== 'none');
   const setMode = i => {
+    if (i === modeIndex) return;
+    const prev = shots.find(s => s.classList.contains('is-on'));
     modeIndex = i;
-    const mode = modeButtons[i].dataset.mode;
+    const btn = modeButtons[i];
+    const mode = btn.dataset.mode;
     modeButtons.forEach((b, j) => b.setAttribute('aria-selected', String(j === i)));
+    const box = shotsBox.getBoundingClientRect(), r = btn.getBoundingClientRect();
+    const ox = ((r.left + r.width / 2 - box.left) / box.width * 100).toFixed(1) + '%';
     shots.forEach(s => {
+      s.classList.toggle('is-prev', false);
+      s.classList.toggle('is-entering', false);
       const on = s.dataset.shot === mode;
-      if (on && s.loading === 'lazy') s.loading = 'eager';
+      if (on) visibleImgs(s).forEach(img => { img.loading = 'eager'; });
       s.classList.toggle('is-on', on);
+      if (on) { s.style.setProperty('--ox', ox); s.style.setProperty('--oy', '0%'); void s.offsetWidth; s.classList.add('is-entering'); }
     });
+    if (prev && prev.dataset.shot !== mode) {
+      prev.classList.add('is-prev');
+      setTimeout(() => prev.classList.toggle('is-prev', false), 900);
+    }
+    says.forEach(x => x.classList.toggle('is-on', x.dataset.say === mode));
     placePill();
   };
   placePill();
@@ -53,7 +69,7 @@
   const heroCycle = () => {
     clearTimeout(heroTimer);
     if (heroTouched || reduce.matches || !heroVisible || document.hidden) return;
-    heroTimer = setTimeout(() => { setMode((modeIndex + 1) % modeButtons.length); heroCycle(); }, 5600);
+    heroTimer = setTimeout(() => { setMode((modeIndex + 1) % modeButtons.length); heroCycle(); }, 4200);
   };
   modeButtons.forEach((b, i) => b.addEventListener('click', () => { heroTouched = true; clearTimeout(heroTimer); setMode(i); }));
   bar.addEventListener('keydown', e => {
@@ -64,22 +80,162 @@
   });
   new IntersectionObserver(([e]) => { heroVisible = e.isIntersecting; heroCycle(); }).observe($('.hero-stage'));
   document.addEventListener('visibilitychange', heroCycle);
-  // Warm the other captures once the page is idle, so the first switch is instant.
-  (window.requestIdleCallback || setTimeout)(() => shots.forEach(s => { s.loading = 'eager'; }), { timeout: 3000 });
+  // Warm the other captures (in the current theme) once the page is idle, so the first switch is instant.
+  const warm = () => shots.forEach(s => visibleImgs(s).forEach(img => { img.loading = 'eager'; }));
+  (window.requestIdleCallback || setTimeout)(warm, { timeout: 3000 });
 
-  /* Agents: each beat that reaches the middle of the screen drives the stage. */
-  const stage = $('.agents-stage');
-  const beats = $$('[data-beat]');
-  const loadStage = () => $$('img', stage).forEach(img => { img.loading = 'eager'; });
-  const beatObserver = new IntersectionObserver(entries => {
-    for (const e of entries) {
-      if (!e.isIntersecting) continue;
-      beats.forEach(b => b.classList.toggle('is-current', b === e.target));
-      stage.dataset.step = e.target.dataset.beat;
+  /* Count-up for figures. */
+  const countUp = (el, to, decimals, ms = 1100) => {
+    if (reduce.matches) { el.textContent = to.toFixed(decimals); return; }
+    const t0 = performance.now();
+    const tick = now => {
+      const k = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - k, 4);
+      el.textContent = (to * e).toFixed(decimals);
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+  $$('[data-count]').forEach((el, i) => setTimeout(() => countUp(el, parseFloat(el.dataset.count), +(el.dataset.decimals || 0)), 350 + i * 140));
+
+  /* Benchmarks: count the percentages up once, when the section arrives. */
+  const speed = $('#speed');
+  new IntersectionObserver(([e], o) => {
+    if (!e.isIntersecting) return;
+    o.disconnect(); speed.classList.add('is-live');
+    if (reduce.matches) return;
+    $$('.gains strong').forEach((el, i) => {
+      const to = parseInt(el.textContent, 10), t0 = performance.now() + i * 90;
+      el.textContent = '0%';
+      const tick = now => { const k = Math.max(0, Math.min(1, (now - t0) / 900)), e = 1 - Math.pow(1 - k, 4); el.textContent = Math.round(to * e) + '%'; if (k < 1) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    });
+  }, { threshold: 0.35 }).observe(speed);
+
+  /* Diagram theming: the file, or how Reze shows it in each theme. Follows the page theme until chosen. */
+  const dButtons = $$('[data-view]'), dViews = $$('[data-dview]');
+  let dChosen = false;
+  const showView = v => {
+    dButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.view === v)));
+    dViews.forEach(d => d.classList.toggle('is-on', d.dataset.dview === v));
+  };
+  dButtons.forEach(b => b.addEventListener('click', () => { dChosen = true; showView(b.dataset.view); }));
+  const followTheme = () => { if (!dChosen) showView(isDark() ? 'dark' : 'light'); };
+  followTheme();
+  toggle.addEventListener('click', followTheme);
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', followTheme);
+
+  /* Arrivals: the PDF slides out of its dialog, the agent conversation plays once. */
+  const arrive = (el, cls, threshold = 0.35) => el && new IntersectionObserver(([e], o) => { if (e.isIntersecting) { el.classList.add(cls); o.disconnect(); } }, { threshold }).observe(el);
+  arrive($('[data-pdf]'), 'is-out');
+
+  const arriveDo = (el, fn, threshold = 0.35) => el && new IntersectionObserver(([e], o) => { if (e.isIntersecting) { fn(); o.disconnect(); } }, { threshold }).observe(el);
+
+  /* Palettes: chips swap the preview with a reveal from the pressed chip. */
+  const palChips = $$('[data-pal]');
+  const palFrame = $('[data-pal-frame]');
+  palChips.forEach((chip) => chip.addEventListener('click', () => {
+    const next = $(`[data-pal-view="${chip.dataset.pal}"]`, palFrame);
+    const current = $('.pal-view.is-on', palFrame);
+    if (!next || next === current) return;
+    palChips.forEach((c) => c.setAttribute('aria-checked', String(c === chip)));
+    const frame = palFrame.getBoundingClientRect();
+    const box = chip.getBoundingClientRect();
+    const x = Math.min(Math.max(((box.left + box.width / 2 - frame.left) / frame.width) * 100, 0), 100);
+    const y = Math.min(Math.max(((box.top + box.height / 2 - frame.top) / frame.height) * 100, 0), 100);
+    next.style.setProperty('--ox', `${x}%`);
+    next.style.setProperty('--oy', `${y}%`);
+    $$('img', next).forEach((img) => { img.loading = 'eager'; });
+    $$('.pal-view.is-prev', palFrame).forEach((v) => v.classList.remove('is-prev'));
+    if (current) { current.classList.remove('is-on'); current.classList.add('is-prev'); }
+    next.classList.add('is-on');
+    if (chip.dataset.pal === 'lazy-sunday') { const meow = new Audio(chip.dataset.meow); meow.volume = 0.6; meow.play().catch(() => {}); }
+  }));
+  palChips.forEach((chip, i) => chip.addEventListener('keydown', (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const to = palChips[(i + step + palChips.length) % palChips.length];
+    to.focus(); to.click();
+  }));
+  palChips.forEach((chip) => chip.tabIndex = chip.getAttribute('aria-checked') === 'true' ? 0 : -1);
+  palChips.forEach((chip) => chip.addEventListener('click', () => palChips.forEach((c) => c.tabIndex = c === chip ? 0 : -1)));
+
+  /* Agents: you ask, it reads your note, it answers. Speaks when it
+     scrolls into view (Gemini voices); the button replays or stops it. */
+  const ask = $('[data-ask]');
+  if (ask) {
+    const you = $('.you', ask), agent = $('.agent', ask);
+    const tools = $$('.ask-tools li', ask);
+    const marks = $$('.mark', ask);
+    const play = $('[data-ask-play]', ask);
+    const question = 'How fast do a square wave’s harmonics fade?';
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let run = 0;
+    const clips = { ask: new Audio(play.dataset.voiceAsk), answer: new Audio(play.dataset.voiceAnswer) };
+    Object.values(clips).forEach((c) => { c.preload = 'none'; });
+    let blocked = false, voiced = false, inView = false;
+    const say = (name) => new Promise((resolve) => {
+      const clip = clips[name];
+      let settled = false;
+      const done = () => { if (!settled) { settled = true; resolve(); } };
+      clip.currentTime = 0;
+      clip.onended = done; clip.onerror = done;
+      clip.play().then(() => { voiced = true; }).catch((error) => {
+        if (error && error.name === 'NotAllowedError') blocked = true;
+        done();
+      });
+      setTimeout(done, 20000);
+    });
+    const label = $('span', play);
+    new MutationObserver(() => { label.textContent = play.getAttribute('aria-pressed') === 'true' ? 'Stop voices' : (voiced ? 'Play again' : 'Play it with voices'); }).observe(play, { attributes: true, attributeFilter: ['aria-pressed'] });
+    const hush = () => { Object.values(clips).forEach((c) => { c.pause(); if (c.onended) c.onended(); }); [you, agent].forEach((el) => el.classList.remove('is-speaking')); };
+    const reset = () => {
+      [you, agent, ...tools, ...marks].forEach((el) => el.classList.remove('is-shown', 'is-done', 'is-busy', 'is-speaking'));
+    };
+    const show = (el) => el.classList.add('is-shown');
+    const sequence = async (spoken) => {
+      const id = ++run;
+      const alive = () => id === run;
+      reset();
+      await wait(120);
+      show(you);
+      if (spoken) {
+        you.classList.add('is-speaking'); await say('ask'); you.classList.remove('is-speaking');
+        if (blocked) { spoken = false; play.setAttribute('aria-pressed', 'false'); ask.classList.add('is-muted'); await wait(700); }
+      } else await wait(1100);
+      for (const [i, li] of tools.entries()) {
+        if (!alive()) return;
+        show(li); li.classList.add('is-busy');
+        await wait(spoken ? 520 : 420);
+        li.classList.remove('is-busy'); li.classList.add('is-done');
+        if (i === 1) show(marks[0]);
+        if (i === 2) show(marks[1]);
+      }
+      if (!alive()) return;
+      await wait(250);
+      show(agent);
+      if (spoken) { agent.classList.add('is-speaking'); await say('answer'); agent.classList.remove('is-speaking'); }
+      if (alive()) { play.setAttribute('aria-pressed', 'false'); }
+    };
+    const finalState = () => { [you, agent, ...tools, ...marks].forEach((el) => el.classList.add('is-shown')); tools.forEach((li) => li.classList.add('is-done')); };
+    if (reduce.matches) finalState();
+    else {
+      /* On arrival the demo plays silently. Voices play only when the
+         visitor presses the play button; leaving the section stops them. */
+      arriveDo(ask, () => { sequence(false); }, 0.45);
+      new IntersectionObserver(([e]) => {
+        inView = e.isIntersecting;
+        if (!inView && play.getAttribute('aria-pressed') === 'true') { run++; hush(); finalState(); play.setAttribute('aria-pressed', 'false'); }
+      }, { threshold: 0.2 }).observe(ask);
     }
-  }, { rootMargin: matchMedia('(max-width: 1000px)').matches ? '-78% 0px -20% 0px' : '-45% 0px -45% 0px' });
-  beats.forEach(b => beatObserver.observe(b));
-  new IntersectionObserver(([e], o) => { if (e.isIntersecting) { loadStage(); o.disconnect(); } }, { rootMargin: '600px 0px' }).observe(stage);
+    play.addEventListener('click', () => {
+      if (play.getAttribute('aria-pressed') === 'true') { run++; hush(); finalState(); play.setAttribute('aria-pressed', 'false'); return; }
+      blocked = false; ask.classList.remove('is-muted');
+      Object.values(clips).forEach((c) => { c.pause(); c.preload = 'auto'; });
+      play.setAttribute('aria-pressed', 'true');
+      sequence(true);
+    });
+  }
 
   /* Step deck. */
   const deck = $('[data-deck]');

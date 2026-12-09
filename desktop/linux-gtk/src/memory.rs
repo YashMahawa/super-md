@@ -168,3 +168,84 @@ pub(super) fn probe(widget: &impl IsA<glib::Object>) -> Box<dyn Fn() -> bool> {
     let weak = widget.downgrade();
     Box::new(move || weak.upgrade().is_some())
 }
+
+/// `SUPERMD_DEBUG_FRAMES=1`: log each frame of `widget`'s window slower
+/// than 16 ms (it keeps the frame clock running, so debugging only).
+pub(super) fn watch_frames(widget: &gtk::Widget) {
+    if std::env::var_os("SUPERMD_DEBUG_FRAMES").is_none() {
+        return;
+    }
+    let last = std::cell::Cell::new(0i64);
+    let frames = std::cell::Cell::new(0u64);
+    widget.add_tick_callback(move |_, clock| {
+        let now = clock.frame_time();
+        let gap = now - last.replace(now);
+        frames.set(frames.get() + 1);
+        if frames.get() > 1 && gap > 16_700 && gap < 1_000_000 {
+            eprintln!("frame: slow frame {:.1} ms", gap as f64 / 1000.0);
+        }
+        if frames.get() % 600 == 0 {
+            eprintln!("frame: {} frames", frames.get());
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// `SUPERMD_DEBUG_MEMORY`: report frame times of `widget`'s window every
+/// few seconds while it draws: the work per frame (layout to paint end) and
+/// the gap between frames, median and 95th percentile.
+pub(super) fn report_frames(widget: &impl IsA<gtk::Widget>) {
+    if !debugging() {
+        return;
+    }
+    widget.connect_realize(|widget| {
+        let Some(clock) = widget.frame_clock() else { return };
+        #[derive(Default)]
+        struct Frames {
+            started: Option<std::time::Instant>,
+            last_end: Option<std::time::Instant>,
+            work: Vec<f64>,
+            gaps: Vec<f64>,
+            since: Option<std::time::Instant>,
+        }
+        let frames = std::rc::Rc::new(RefCell::new(Frames::default()));
+        let state = frames.clone();
+        clock.connect_layout(move |_| {
+            state.borrow_mut().started = Some(std::time::Instant::now());
+        });
+        clock.connect_after_paint(move |_| {
+            let mut frames = frames.borrow_mut();
+            let now = std::time::Instant::now();
+            if let Some(started) = frames.started.take() {
+                frames.work.push((now - started).as_secs_f64() * 1000.0);
+            }
+            if let Some(last) = frames.last_end.replace(now) {
+                let gap = (now - last).as_secs_f64() * 1000.0;
+                // A pause between bursts is idle time, not a slow frame.
+                if gap < 250.0 {
+                    frames.gaps.push(gap);
+                }
+            }
+            let since = *frames.since.get_or_insert(now);
+            if now - since >= Duration::from_secs(3) && frames.work.len() >= 20 {
+                let percentile = |values: &mut Vec<f64>, at: f64| {
+                    values.sort_by(f64::total_cmp);
+                    values.get(((values.len() as f64 - 1.0) * at).round() as usize).copied().unwrap_or(0.0)
+                };
+                let mut work = std::mem::take(&mut frames.work);
+                let mut gaps = std::mem::take(&mut frames.gaps);
+                eprintln!(
+                    "frames: {} work p50 {:.1} p95 {:.1} max {:.1} ms | gap p50 {:.1} p95 {:.1} ms | rss {}",
+                    work.len(),
+                    percentile(&mut work, 0.5),
+                    percentile(&mut work, 0.95),
+                    percentile(&mut work, 1.0),
+                    percentile(&mut gaps, 0.5),
+                    percentile(&mut gaps, 0.95),
+                    rollup(),
+                );
+                frames.since = Some(now);
+            }
+        });
+    });
+}

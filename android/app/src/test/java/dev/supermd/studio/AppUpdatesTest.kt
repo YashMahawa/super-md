@@ -16,7 +16,7 @@ class AppUpdatesTest {
     }
     @Test fun checksumRequiresExactFilename() {
         val hash="a".repeat(64)
-        assertEquals(hash,releaseChecksum("$hash  Super-MD-0.4.9-arm64-release.apk\n","Super-MD-0.4.9-arm64-release.apk"))
+        assertEquals(hash,releaseChecksum("$hash  Reze-0.4.9-arm64-release.apk\n","Reze-0.4.9-arm64-release.apk"))
         assertThrows(IllegalStateException::class.java){releaseChecksum("$hash  wrong.apk","right.apk")}
     }
 
@@ -195,11 +195,11 @@ class AppUpdateVerificationTest {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val version = "99.1.0"
         val abi = if ("arm64-v8a" in android.os.Build.SUPPORTED_ABIS) "arm64" else if ("x86_64" in android.os.Build.SUPPORTED_ABIS) "x86_64" else "armeabi-v7a"
-        val apkName = "Super-MD-$version-$abi-release.apk"
+        val apkName = "Reze-$version-$abi-release.apk"
         val apkBytes = "verified-apk-binary-payload".toByteArray(Charsets.UTF_8)
         val sha256 = java.security.MessageDigest.getInstance("SHA-256").digest(apkBytes).joinToString("") { "%02x".format(it) }
-        val apkUrl = "https://github.com/YashMahawa/super-md/releases/download/v$version/$apkName"
-        val sumsUrl = "https://github.com/YashMahawa/super-md/releases/download/v$version/SHA256SUMS"
+        val apkUrl = "https://github.com/YashMahawa/reze/releases/download/v$version/$apkName"
+        val sumsUrl = "https://github.com/YashMahawa/reze/releases/download/v$version/SHA256SUMS"
         val releaseJson = org.json.JSONObject()
             .put("tag_name", "v$version")
             .put("draft", false)
@@ -224,7 +224,7 @@ class AppUpdateVerificationTest {
 
         val updates = AppUpdates(app) { url ->
             when (url.toString()) {
-                "https://api.github.com/repos/YashMahawa/super-md/releases/latest" -> fakeHttpsConnection(url, 200, releaseJson)
+                "https://api.github.com/repos/YashMahawa/reze/releases/latest" -> fakeHttpsConnection(url, 200, releaseJson)
                 sumsUrl -> fakeHttpsConnection(url, 200, sumsBytes)
                 apkUrl -> fakeHttpsConnection(url, 200, apkBytes)
                 else -> fakeHttpsConnection(url, 404, ByteArray(0))
@@ -250,11 +250,11 @@ class AppUpdateVerificationTest {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val version = "99.2.0"
         val abi = if ("arm64-v8a" in android.os.Build.SUPPORTED_ABIS) "arm64" else if ("x86_64" in android.os.Build.SUPPORTED_ABIS) "x86_64" else "armeabi-v7a"
-        val apkName = "Super-MD-$version-$abi-release.apk"
+        val apkName = "Reze-$version-$abi-release.apk"
         val apkBytes = "tampered-signer-apk-payload".toByteArray(Charsets.UTF_8)
         val sha256 = java.security.MessageDigest.getInstance("SHA-256").digest(apkBytes).joinToString("") { "%02x".format(it) }
-        val apkUrl = "https://github.com/YashMahawa/super-md/releases/download/v$version/$apkName"
-        val sumsUrl = "https://github.com/YashMahawa/super-md/releases/download/v$version/SHA256SUMS"
+        val apkUrl = "https://github.com/YashMahawa/reze/releases/download/v$version/$apkName"
+        val sumsUrl = "https://github.com/YashMahawa/reze/releases/download/v$version/SHA256SUMS"
         val releaseJson = org.json.JSONObject()
             .put("tag_name", "v$version")
             .put("draft", false)
@@ -277,7 +277,7 @@ class AppUpdateVerificationTest {
 
         val updates = AppUpdates(app) { url ->
             when (url.toString()) {
-                "https://api.github.com/repos/YashMahawa/super-md/releases/latest" -> fakeHttpsConnection(url, 200, releaseJson)
+                "https://api.github.com/repos/YashMahawa/reze/releases/latest" -> fakeHttpsConnection(url, 200, releaseJson)
                 sumsUrl -> fakeHttpsConnection(url, 200, sumsBytes)
                 apkUrl -> fakeHttpsConnection(url, 200, apkBytes)
                 else -> fakeHttpsConnection(url, 404, ByteArray(0))
@@ -314,12 +314,12 @@ class AppUpdateVerificationTest {
     }
 
     private fun sampleRelease(version: String, size: Long): UpdateRelease {
-        val name = "Super-MD-$version-arm64-release.apk"
+        val name = "Reze-$version-arm64-release.apk"
         return UpdateRelease(
             version = version,
             name = name,
-            url = "https://github.com/YashMahawa/super-md/releases/download/v$version/$name",
-            sums = "https://github.com/YashMahawa/super-md/releases/download/v$version/SHA256SUMS",
+            url = "https://github.com/YashMahawa/reze/releases/download/v$version/$name",
+            sums = "https://github.com/YashMahawa/reze/releases/download/v$version/SHA256SUMS",
             size = size,
         )
     }

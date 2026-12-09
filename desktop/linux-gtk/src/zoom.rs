@@ -32,6 +32,57 @@ thread_local! {
     static SHARED: std::cell::OnceCell<gtk::Adjustment> = const { std::cell::OnceCell::new() };
 }
 
+thread_local! {
+    static FLAGS: std::cell::RefCell<std::collections::HashMap<&'static str, bool>> = Default::default();
+}
+
+/// An opt-in Reading setting, off unless chosen.
+fn flag(key: &'static str) -> bool {
+    FLAGS.with(|flags| {
+        *flags.borrow_mut().entry(key).or_insert_with(|| {
+            let file = glib::KeyFile::new();
+            let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
+            file.boolean("Reading", key).unwrap_or(false)
+        })
+    })
+}
+
+fn set_flag(key: &'static str, on: bool) {
+    FLAGS.with(|flags| flags.borrow_mut().insert(key, on));
+    crate::fonts::update_settings(|file| file.set_boolean("Reading", key, on));
+}
+
+/// Zoom is a PDF's: pure magnification. Opt in to a zoom-out that, once it
+/// rests, lays the page out again at the wider width.
+pub(super) fn zoom_out_reflows() -> bool {
+    flag("ZoomOutReflow")
+}
+
+/// A display equation wider than the column scrolls sideways (Left/Right
+/// when focused). Opt in to breaking it onto lines instead.
+pub(super) fn breaks_equations() -> bool {
+    flag("BreakEquations")
+}
+
+/// The Reading settings card for the two opt-ins above.
+pub(super) fn controls() -> gtk::Box {
+    use crate::settings::{card, switch_row};
+    let options = card();
+    options.append(&switch_row(
+        tr("Re-fit the page when zoomed out"),
+        Some(tr("Off: zoom magnifies the page like a PDF. On: a zoom below 100% lays the page out again at the wider width once it rests.")),
+        zoom_out_reflows(),
+        |on| set_flag("ZoomOutReflow", on),
+    ));
+    options.append(&switch_row(
+        tr("Break long equations onto lines"),
+        Some(tr("Off: an equation wider than the page scrolls sideways (Left and Right arrows when focused). On: it is broken onto lines that fit.")),
+        breaks_equations(),
+        |on| set_flag("BreakEquations", on),
+    ));
+    options
+}
+
 /// One reading zoom for every note, like Qt's global `normalZoom`.
 fn shared() -> gtk::Adjustment {
     SHARED.with(|slot| {

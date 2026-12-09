@@ -1,5 +1,7 @@
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues

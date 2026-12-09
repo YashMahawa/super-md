@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const RELEASES_BASE = "https://github.com/YashMahawa/super-md/releases";
+const RELEASES_BASE = "https://github.com/YashMahawa/reze/releases";
 const ALLOWED_LATEST_RELEASE_URLS = new Set([
   RELEASES_BASE,
   `${RELEASES_BASE}/latest`,
   `${RELEASES_BASE}/latest/download/SHA256SUMS`,
 ]);
+const RELEASE_PAGE = new RegExp(`^${RELEASES_BASE.replace(/[.]/g, "\\.")}/tag/v\\d+\\.\\d+\\.\\d+(?:-(?:alpha|beta|rc)\\.\\d+)?$`);
 const DEFAULT_ALLOWED_PINNED_RELEASE_URLS = new Set([
   `${RELEASES_BASE}/download/v0.5.1/super-md-demo.mp4`,
 ]);
@@ -30,15 +31,15 @@ export function expectedAssets(version, { android = false } = {}) {
   const rpm = `(?:${escape(version.replace("-", "~"))}|${escape(version.replace("-", "."))})`;
   const pacman = escape(version.replace("-", ""));
   const roles = {
-    "Linux AppImage": new RegExp(`^Super-MD-${escape(version)}-x86_64\\.AppImage$`),
-    "Linux Debian package": new RegExp(`^super-md_${escape(version)}_amd64\\.deb$`),
-    "Linux RPM package": new RegExp(`^super-md-${rpm}-\\d+\\.[a-z0-9]+\\.x86_64\\.rpm$`),
-    "Linux pacman package": new RegExp(`^super-md-${pacman}-\\d+-x86_64\\.pkg\\.tar\\.zst$`),
-    "Linux tarball": new RegExp(`^super-md-${escape(version)}-x86_64\\.tar\\.gz$`),
+    "Linux AppImage": new RegExp(`^Reze-${escape(version)}-x86_64\\.AppImage$`),
+    "Linux Debian package": new RegExp(`^reze_${escape(version)}_amd64\\.deb$`),
+    "Linux RPM package": new RegExp(`^reze-${rpm}-\\d+\\.[a-z0-9]+\\.x86_64\\.rpm$`),
+    "Linux pacman package": new RegExp(`^reze-${pacman}-\\d+-x86_64\\.pkg\\.tar\\.zst$`),
+    "Linux tarball": new RegExp(`^reze-${escape(version)}-x86_64\\.tar\\.gz$`),
     "Linux checksums": /^SHA256SUMS-linux$/,
     "Linux checksum signature": /^SHA256SUMS-linux\.sig$/,
   };
-  if (android) roles["Android arm64 release APK"] = new RegExp(`^Super-MD-${escape(version)}-arm64-release\\.apk$`);
+  if (android) roles["Android arm64 release APK"] = new RegExp(`^Reze-${escape(version)}-arm64-release\\.apk$`);
   return roles;
 }
 export function validateAssets(tag, assets, options = {}) {
@@ -55,7 +56,7 @@ export function validateAssets(tag, assets, options = {}) {
 
 function extractRepoReleaseUrls(text) {
   const urls = [];
-  for (const match of text.matchAll(/https?:\/\/github\.com\/YashMahawa\/super-md\/releases(?:\/[^\s)"'>`]*)?/gi)) {
+  for (const match of text.matchAll(/https?:\/\/github\.com\/YashMahawa\/(?:reze|super-md)\/releases(?:\/[^\s)"'>`]*)?/gi)) {
     urls.push(match[0].replace(/[.,;:]+$/, ""));
   }
   return urls;
@@ -65,35 +66,34 @@ export function validateReadmeReleaseLinks(markdown, { allowedPinnedUrls = DEFAU
   if (typeof markdown !== "string" || markdown.length === 0) {
     throw new Error("README content must be a non-empty string");
   }
-  const relativeMatch = /(?:href\s*=\s*["']|\]\(\s*<?)((?:\/YashMahawa\/super-md)?\/?(?:\.\.\/)*releases(?:\/[^\s)"'>`]*)?)/i.exec(markdown);
+  const relativeMatch = /(?:href\s*=\s*["']|\]\(\s*<?)((?:\/YashMahawa\/(?:reze|super-md))?\/?(?:\.\.\/)*releases(?:\/[^\s)"'>`]*)?)/i.exec(markdown);
   if (relativeMatch) {
     throw new Error(`Use canonical latest GitHub Release URL instead of relative release link: ${relativeMatch[1]}`);
   }
   const allowedPinned = new Set(allowedPinnedUrls);
   for (const url of extractRepoReleaseUrls(markdown)) {
-    if (!ALLOWED_LATEST_RELEASE_URLS.has(url) && !allowedPinned.has(url)) {
+    if (!ALLOWED_LATEST_RELEASE_URLS.has(url) && !allowedPinned.has(url) && !RELEASE_PAGE.test(url)) {
       throw new Error(`Stale or unsupported hardcoded GitHub Release URL in README: ${url}`);
     }
   }
-  const headingMatch = /^## Download[ \t]*\r?$/m.exec(markdown);
+  // Pre-releases are never "latest", so the install section may link a
+  // release's page (releases/tag/vX.Y.Z[-beta.N]); asset downloads stay
+  // unpinned (only latest/download/SHA256SUMS).
+  const headingMatch = /^## (?:Download|Install)[ \t]*\r?$/m.exec(markdown);
   if (!headingMatch) {
-    throw new Error("README.md is missing the ## Download section");
+    throw new Error("README.md is missing the ## Install (or ## Download) section");
   }
   const afterHeading = markdown.slice(headingMatch.index + headingMatch[0].length);
   const nextHeading = /^## [^\r\n]+/m.exec(afterHeading);
   const downloadSection = nextHeading ? afterHeading.slice(0, nextHeading.index) : afterHeading;
   const downloadUrls = extractRepoReleaseUrls(downloadSection);
-  if (!downloadUrls.includes(`${RELEASES_BASE}/latest`)) {
-    throw new Error("README ## Download section must route downloads through https://github.com/YashMahawa/super-md/releases/latest");
+  if (!downloadUrls.some((url) => url === RELEASES_BASE || url === `${RELEASES_BASE}/latest` || RELEASE_PAGE.test(url))) {
+    throw new Error(`README ## Install section must link ${RELEASES_BASE}, its /latest or a release page`);
   }
   for (const url of downloadUrls) {
-    if (!ALLOWED_LATEST_RELEASE_URLS.has(url)) {
-      throw new Error(`README ## Download section must not pin a release tag or asset URL: ${url}`);
+    if (!ALLOWED_LATEST_RELEASE_URLS.has(url) && !RELEASE_PAGE.test(url)) {
+      throw new Error(`README ## Install section must not pin a release asset URL: ${url}`);
     }
-  }
-  const versionMatch = /(?:^|[^0-9.])(v?\d+\.\d+\.\d+)(?![0-9.])/m.exec(downloadSection);
-  if (versionMatch) {
-    throw new Error(`README ## Download section must not hardcode release version ${versionMatch[1]}`);
   }
   return true;
 }

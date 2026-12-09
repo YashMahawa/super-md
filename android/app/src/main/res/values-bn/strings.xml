@@ -22,7 +22,7 @@
     <string name="find_in_note">নোটে খুঁজুন</string>
     <string name="find_and_replace">খুঁজুন ও প্রতিস্থাপন করুন</string>
     <string name="settings">সেটিংস</string>
-    <string name="update_available">Super MD %1$s পাওয়া যাচ্ছে। সেটিংস → পরিচিতি ও আপডেট দেখুন।</string>
+    <string name="update_available">Reze %1$s পাওয়া যাচ্ছে। সেটিংস → পরিচিতি ও আপডেট দেখুন।</string>
     <string name="status_restore_access">স্থানীয় খসড়া · ফাইলের অ্যাক্সেস ফিরিয়ে আনুন</string>
     <string name="status_conflict">ডিস্কে পরিবর্তিত · স্বয়ংক্রিয় সংরক্ষণ থামানো</string>
     <string name="status_draft_recovered">খসড়া স্বয়ংক্রিয়ভাবে পুনরুদ্ধার হয়েছে</string>
@@ -72,14 +72,14 @@
     <string name="choose_original_file">মূল ফাইল বেছে নিন</string>
     <string name="choose_linked_file">লিংক করা ফাইল বেছে নিন</string>
     <string name="folder_access_title">নোটের লিংকের জন্য ফোল্ডারের অ্যাক্সেস দিন</string>
-    <string name="folder_access_body">\"%1$s\"-এর মতো লিংক করা নোট খুলতে Super MD-কে এই নোটের ফোল্ডারের অনুমতি দিতে হবে। আপনার বর্তমান নোট ও সম্পাদনা যেমন আছে তেমনই থাকবে।</string>
+    <string name="folder_access_body">\"%1$s\"-এর মতো লিংক করা নোট খুলতে Reze-কে এই নোটের ফোল্ডারের অনুমতি দিতে হবে। আপনার বর্তমান নোট ও সম্পাদনা যেমন আছে তেমনই থাকবে।</string>
     <string name="choose_folder">ফোল্ডার বেছে নিন</string>
     <string name="save_changes_title">%1$s-এর পরিবর্তন সংরক্ষণ করবেন?</string>
     <string name="save_changes_body">বন্ধ করার আগে পরিবর্তন সংরক্ষণ করুন, অথবা বাদ দিন।</string>
     <string name="changed_on_disk_title">%1$s ডিস্কে পরিবর্তিত হয়েছে</string>
-    <string name="changed_on_disk_body">আপনি খোলার বা শেষবার সংরক্ষণের পর এই নোটটি Super MD-এর বাইরে সম্পাদিত হয়েছে। দুটি সংস্করণই রাখতে একটি কপি সংরক্ষণ করুন, অথবা ডিস্কের ফাইলটি ওভাররাইট করুন।</string>
+    <string name="changed_on_disk_body">আপনি খোলার বা শেষবার সংরক্ষণের পর এই নোটটি Reze-এর বাইরে সম্পাদিত হয়েছে। দুটি সংস্করণই রাখতে একটি কপি সংরক্ষণ করুন, অথবা ডিস্কের ফাইলটি ওভাররাইট করুন।</string>
     <string name="changed_on_disk">ডিস্কে পরিবর্তিত</string>
-    <string name="conflict_banner_body">এই ফাইলটি Super MD-এর বাইরে সম্পাদিত হয়েছে। এই ট্যাবের স্বয়ংক্রিয় সংরক্ষণ থামানো আছে।</string>
+    <string name="conflict_banner_body">এই ফাইলটি Reze-এর বাইরে সম্পাদিত হয়েছে। এই ট্যাবের স্বয়ংক্রিয় সংরক্ষণ থামানো আছে।</string>
     <string name="reload_from_disk">ডিস্ক থেকে আবার লোড করুন</string>
     <string name="search_across_notes">সব নোটে খুঁজুন</string>
     <string name="search_scope_folder">খোলা ট্যাব ও ফোল্ডারের নোটে খোঁজে (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -95,7 +95,7 @@
     <string name="edited">সম্পাদিত</string>
     <string name="line_number">লা%1$d</string>
     <string name="line_number_description">লাইন %1$d</string>
-    <string name="welcome_title_1">Super MD-তে স্বাগতম</string>
+    <string name="welcome_title_1">Reze-তে স্বাগতম</string>
     <string name="welcome_title_2">নিজের মতো করে নিন</string>
     <string name="welcome_title_3">আপনার পরের স্পষ্ট ভাবনা</string>
     <string name="step_of">%2$d-এর মধ্যে %1$d</string>
@@ -185,8 +185,8 @@
     <string name="export_zip_description">ছবিসহ Obsidian-উপযোগী Markdown, একটি ZIP-এ। স্লাইডার স্থির চিত্র হয়; ডায়াগ্রাম ও গ্রাফ লিংক করা SVG হয়।</string>
     <string name="export_md_description">SVG ও ডায়াগ্রামের সোর্স Markdown-এ এমবেড করা থাকে। ছবি ও GIF পাঠযোগ্য আপেক্ষিক ফাইলনাম রাখে।</string>
     <string name="export_smd_title">আপনার Markdown ও ছবি, একটি সম্পাদনাযোগ্য ফাইলে।</string>
-    <string name="export_smd_description">সম্পাদনা, ছবি যোগ, বা কোনো ছবি বেছে প্রতিস্থাপন বা সরাতে Super MD-তে আবার খুলুন। সোর্স মোড Markdown লেখা দেখায়, কখনো ছবির বাইট নয়।</string>
-    <string name="saves_to_downloads">সরাসরি Downloads/Super MD-তে সংরক্ষণ করে।</string>
+    <string name="export_smd_description">সম্পাদনা, ছবি যোগ, বা কোনো ছবি বেছে প্রতিস্থাপন বা সরাতে Reze-তে আবার খুলুন। সোর্স মোড Markdown লেখা দেখায়, কখনো ছবির বাইট নয়।</string>
+    <string name="saves_to_downloads">সরাসরি Downloads/Reze-তে সংরক্ষণ করে।</string>
     <string name="saves_to_folder">সরাসরি আপনার বেছে নেওয়া নোট ফোল্ডারে সংরক্ষণ করে।</string>
     <string name="prepare_share">প্রস্তুত করে শেয়ার করুন</string>
     <string name="export_markdown">Markdown এক্সপোর্ট করুন</string>
@@ -201,7 +201,7 @@
     <string name="page_numbers">পৃষ্ঠা নম্বর</string>
     <string name="light_material_theme">হালকা Material থিম</string>
     <string name="themed_pdf_description">বন্ধ থাকলে সাধারণ কাগজ। চালু থাকলে হালকা পৃষ্ঠতলে আপনার অ্যাকসেন্ট রং, গাঢ় মোডেও।</string>
-    <string name="personalize">Super MD নিজের মতো করুন</string>
+    <string name="personalize">Reze নিজের মতো করুন</string>
     <string name="choose_section">একটি সেটিংস বিভাগ বেছে নিন</string>
     <string name="section_appearance">চেহারা</string>
     <string name="section_appearance_desc">থিম, রং, অ্যানিমেশন ও কাস্টম থিম ফাইল</string>
@@ -328,7 +328,7 @@
     <string name="storage_closed_notes">বন্ধ করা নোট পুনরুদ্ধার</string>
     <string name="storage_conflict_drafts">রিডারের দ্বন্দ্বের খসড়া</string>
     <string name="storage_other_files">অন্যান্য অ্যাপ ফাইল</string>
-    <string name="storage_legacy_results">এক্সিকিউশনের ফলাফল (পুরোনো ক্যাশের অবস্থান; Super MD রাখে; Android মুছে ফেলতে পারে)</string>
+    <string name="storage_legacy_results">এক্সিকিউশনের ফলাফল (পুরোনো ক্যাশের অবস্থান; Reze রাখে; Android মুছে ফেলতে পারে)</string>
     <string name="storage_other_cache">অন্যান্য অ্যাপ ক্যাশে (Android মুছে ফেলতে পারে)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -340,10 +340,10 @@
         <item quantity="other">%dটি এন্ট্রি বাদ পড়েছে বা পড়া যায়নি</item>
     </plurals>
     <string name="about_and_updates">পরিচিতি ও আপডেট</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">খোলার সময় আপডেট দেখুন</string>
     <string name="auto_download">আপডেট স্বয়ংক্রিয়ভাবে ডাউনলোড করুন</string>
-    <string name="updates_desc">শুধু প্রকাশিত APK, চেকসাম ও রিলিজ সাইনিং সার্টিফিকেট দিয়ে যাচাই করা। ডাউনলোড ডাউনলোড → Super MD-তে রাখা থাকে। Android আপনার সম্মতি চায়; ইনস্টলারের কপি সফল আপগ্রেডের পরে মোছা হয়, বাতিলের পরে নয়।</string>
+    <string name="updates_desc">শুধু প্রকাশিত APK, চেকসাম ও রিলিজ সাইনিং সার্টিফিকেট দিয়ে যাচাই করা। ডাউনলোড ডাউনলোড → Reze-তে রাখা থাকে। Android আপনার সম্মতি চায়; ইনস্টলারের কপি সফল আপগ্রেডের পরে মোছা হয়, বাতিলের পরে নয়।</string>
     <string name="check_for_updates">আপডেট দেখুন</string>
     <string name="install_update">আপডেট ইনস্টল করুন</string>
     <string name="download_update">আপডেট ডাউনলোড করুন</string>
@@ -353,7 +353,7 @@
     <string name="could_not_open_github">GitHub রিলিজ খোলা যায়নি: %1$s</string>
     <string name="update_notification_permissions">আপডেট বিজ্ঞপ্তির অনুমতি</string>
     <string name="live_agent_access">লাইভ এজেন্ট অ্যাক্সেস</string>
-    <string name="agent_intro">নিজের Super MD রিলে দিন বা বিশ্বস্ত পেয়ারিং ফাইল ইমপোর্ট করুন। একটি AI ক্লায়েন্টকে এই ডিভাইসের খোলা ট্যাবের সঙ্গে যুক্ত করুন। অ্যাক্সেস ডিফল্টভাবে বন্ধ, আর রিলে কোনো নোট রাখে না।</string>
+    <string name="agent_intro">নিজের Reze রিলে দিন বা বিশ্বস্ত পেয়ারিং ফাইল ইমপোর্ট করুন। একটি AI ক্লায়েন্টকে এই ডিভাইসের খোলা ট্যাবের সঙ্গে যুক্ত করুন। অ্যাক্সেস ডিফল্টভাবে বন্ধ, আর রিলে কোনো নোট রাখে না।</string>
     <string name="relay_origin">রিলের HTTPS অরিজিন</string>
     <string name="agent_state_connected">সংযুক্ত</string>
     <string name="agent_state_connecting">সংযোগ হচ্ছে</string>
@@ -395,7 +395,7 @@
     <string name="removed_item">%1$s সরানো হয়েছে</string>
     <string name="could_not_export_theme">থিম এক্সপোর্ট করা যায়নি: %1$s</string>
     <string name="could_not_share_theme">থিম শেয়ার করা যায়নি: %1$s</string>
-    <string name="exported_to_downloads">%1$s Downloads/Super MD-তে এক্সপোর্ট হয়েছে</string>
+    <string name="exported_to_downloads">%1$s Downloads/Reze-তে এক্সপোর্ট হয়েছে</string>
     <string name="exported_to_folder">%1$s আপনার বেছে নেওয়া ফোল্ডারে এক্সপোর্ট হয়েছে</string>
     <string name="share_copy_ready">শেয়ারের কপি প্রস্তুত</string>
     <string name="autosave_paused">স্বয়ংক্রিয় সংরক্ষণ থামানো: %1$s</string>

@@ -320,12 +320,19 @@ fn dispatch(payload: &Value) -> Result<Value, String> {
                 "isDirty": document.is_dirty(),
             }))
         }
-        "get_context" => Ok(merge(json!({
-            "title": tab.title,
-            "mode": document.mode_name(),
-            "active": tab.active,
-            "isDirty": document.is_dirty(),
-        }))),
+        "get_context" => {
+            let limit = payload["limit"].as_u64().unwrap_or(6000).clamp(1, 12_000) as usize;
+            let mut value = merge(json!({
+                "title": tab.title,
+                "mode": document.mode_name(),
+                "active": tab.active,
+                "isDirty": document.is_dirty(),
+            }));
+            if let (Value::Object(target), Value::Object(extra)) = (&mut value, document.reading_context(limit)) {
+                target.extend(extra);
+            }
+            Ok(value)
+        }
         "latex_review" => {
             let repairs = smd_document::repair::suggest_repairs(&source);
             let mut remaining = 48_000usize;

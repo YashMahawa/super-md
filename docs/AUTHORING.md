@@ -1,4 +1,4 @@
-# Writing notes for Super MD and AI agents
+# Writing notes for Reze and AI agents
 
 This describes the current development source. Check the installed application's
 version before assuming a new feature is in a published release.
@@ -30,7 +30,7 @@ progress information, and can be cancelled before publishing the result.
 
 Write ordinary notes as UTF-8 **`.md`**. Use normal Markdown, not vault metadata.
 **`.smd`** is the portable format: Markdown and image assets in one editable file.
-Super MD's source editor exposes its Markdown only, never a wall of image bytes.
+Reze's source editor exposes its Markdown only, never a wall of image bytes.
 The old `.fmd` envelope and older *plain-text* `.smd` notes remain readable.
 Do not rename a plain Markdown file to `.smd` and claim its images are embedded.
 
@@ -57,7 +57,7 @@ each file with exclusive `create_new` file creation (so removable FAT/exFAT fold
 work without hard links while existing files are never overwritten, rolling back
 newly created files on failure). Avoid `cat lesson.smd` or
 putting its JSON/base64 envelope in an AI's context. Use file/image tools on the
-extracted asset separately. For edits, use `super-md agent patch` and `replace-asset` to keep unchanged
+extracted asset separately. For edits, use `reze agent patch` and `replace-asset` to keep unchanged
 assets intact without unpacking or rewriting a document through a script. The GUI handles
 image insertion, drag/drop, replacement/removal and portable Save in-place.
 
@@ -68,7 +68,7 @@ JSON. Limits: 20 MB Markdown, 25 MB per image, 75 MB total images, 512 assets,
 120 MB envelope. New saves wrap the unchanged JSON v1 envelope in deterministic
 gzip compression. The reader detects it from its bytes, independently of the
 filename, and continues to accept legacy uncompressed JSON SMD/FMD. Compressed
-SMD needs Super MD 0.6.14 or newer. Compression is lossless; image bytes, vector
+SMD needs Reze 0.6.14 or newer. Compression is lossless; image bytes, vector
 paths and editable source are retained. The CLI does not download URLs or
 auto-run Python.
 

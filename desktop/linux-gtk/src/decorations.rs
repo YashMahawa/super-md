@@ -41,6 +41,50 @@ struct Band {
     kind: Kind,
 }
 
+/// A display formula in Read. One that fits the column is a bare picture;
+/// only one wider than the column gets a sideways scroller (a scroller,
+/// its scrollbars and key handling cost ~100 KB each).
+struct DisplayFormula {
+    holder: gtk::Box,
+    paintable: gdk::Paintable,
+    scroller: Option<gtk::ScrolledWindow>,
+    /// TeX, ink and reading scale, to break the formula onto lines.
+    wrap: Option<(String, gdk::RGBA, f64)>,
+}
+
+impl DisplayFormula {
+    /// Fit the formula to a column `column` wide (0: not known yet).
+    fn fit(&mut self, view: &ReaderView, column: i32) {
+        let wide = column > 0 && self.paintable.intrinsic_width() > column;
+        if wide != self.scroller.is_some() || self.holder.first_child().is_none() {
+            while let Some(child) = self.holder.first_child() {
+                self.holder.remove(&child);
+            }
+            let picture = display_picture(&self.paintable);
+            self.scroller = wide.then(|| view.display_scroller(&picture));
+            if let (Some(scroller), Some((tex, color, scale))) = (&self.scroller, &self.wrap) {
+                crate::math_wrap::attach(scroller, crate::math_wrap::Source::new(tex.clone(), *color, *scale, self.paintable.clone()));
+            }
+            match &self.scroller {
+                Some(scroller) => self.holder.append(scroller),
+                None => self.holder.append(&picture),
+            }
+        }
+        if let Some(scroller) = &self.scroller {
+            fit_display_formula(scroller, column);
+        }
+    }
+}
+
+fn display_picture(paintable: &gdk::Paintable) -> gtk::Picture {
+    gtk::Picture::builder()
+        .paintable(paintable)
+        .can_shrink(false)
+        .content_fit(gtk::ContentFit::Fill)
+        .halign(gtk::Align::Center)
+        .build()
+}
+
 struct MountedTable {
     anchor: gtk::TextChildAnchor,
     text: Rc<str>,
@@ -208,15 +252,14 @@ mod imp {
         pub(super) jump_hold: std::cell::Cell<Duration>,
         pub(super) jump_ticking: std::cell::Cell<bool>,
         pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
+        /// Each code block's span (header to end) and source, for copying.
+        pub(super) code_sources: RefCell<Vec<(gtk::TextMark, gtk::TextMark, String)>>,
         pub(super) projection: RefCell<std::rc::Weak<crate::live_projection::Projection>>,
         pub(super) properties: RefCell<Option<gtk::Widget>>,
         pub(super) code: RefCell<Vec<gtk::Widget>>,
         pub(super) steps: RefCell<Vec<std::rc::Rc<crate::step_cards::Deck>>>,
         /// Display formulas, each in its own horizontal scroller.
-        pub(super) display_math: RefCell<Vec<gtk::ScrolledWindow>>,
-        /// Each code block's natural text width and its switch between the
-        /// page's text and its own sideways scroller (when wider).
-        pub(super) code_width: RefCell<Vec<(i32, Rc<dyn Fn(bool)>)>>,
+        pub(super) display_math: RefCell<Vec<super::DisplayFormula>>,
         pub(super) column_width: std::cell::Cell<i32>,
         /// Called with the new reading-column width when it changes.
         pub(super) column_watchers: RefCell<Vec<Box<dyn Fn(i32)>>>,
@@ -246,7 +289,22 @@ mod imp {
             self.obj().watch_selection();
         }
     }
-    impl WidgetImpl for ReaderView {}
+    impl WidgetImpl for ReaderView {
+        /// The reading margins are not a minimum: they are fitted to the
+        /// pane (`chrome::set_reading_margins`) once it is resized. Counted
+        /// in, a pane that narrows (Split as the sidebar opens) can't shrink
+        /// the page, which stays laid out at the old width, clipped.
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let (minimum, natural, baseline, natural_baseline) = self.parent_measure(orientation, for_size);
+            if orientation != gtk::Orientation::Horizontal {
+                return (minimum, natural, baseline, natural_baseline);
+            }
+            let view = self.obj();
+            let margins = (view.left_margin() + view.right_margin() - 16).max(0);
+            let minimum = (minimum - margins).max(0);
+            (minimum, natural.max(minimum), baseline, natural_baseline)
+        }
+    }
     impl TextViewImpl for ReaderView {
         /// Page Up/Down are done here: GTK's own page step maps the caret
         /// through a line's cached layout after moving it, and the reader
@@ -414,24 +472,12 @@ mod imp {
                                 }
                                 _ => {
                                     color.set_alpha(0.25);
-                                    // Under the heading's text: its line box less the
-                                    // heading's own space below. (A character's box is
-                                    // empty here, so GTK can't measure the glyphs.)
+                                    // Live's heading: 4 px under its line box, which has
+                                    // no space below (the next line carries it, see
+                                    // `live::sync_after`). A character's box is empty
+                                    // here, so GTK can't measure the glyphs.
                                     let (top, line_height) = view.line_yrange(&to);
-                                    let mut first = to;
-                                    first.set_line_offset(0);
-                                    let below = first
-                                        .tags()
-                                        .into_iter()
-                                        .chain(to.tags())
-                                        .filter(|tag| tag.is_pixels_below_lines_set())
-                                        .map(|tag| tag.pixels_below_lines())
-                                        .max()
-                                        .unwrap_or(view.pixels_below_lines());
-                                    (
-                                        (top + line_height - below + 4).min(top + line_height - 1) as f32,
-                                        1.0,
-                                    )
+                                    ((top + line_height + 4) as f32, 1.0)
                                 }
                             };
                             snapshot
@@ -506,49 +552,41 @@ mod imp {
             let mut last = bottom;
             last.forward_to_line_end();
             let end = if end.offset() < last.offset() { end } else { last };
-            let mut guard = 0;
-            while at.offset() < end.offset() && guard < 4000 {
-                guard += 1;
-                let mut line_end = at;
-                if !view.forward_display_line_end(&mut line_end) || line_end.offset() <= at.offset() {
-                    line_end = buffer.end_iter();
-                }
-                let stop = if line_end.offset() < end.offset() { line_end } else { end };
-                let first = view.iter_location(&at);
-                let x0 = first.x();
-                let continues = stop.offset() < end.offset();
-                let x1 = if continues || stop == line_end && !stop.ends_line() {
-                    // To the end of the line's last character (plus a
-                    // space's width where the selection runs on).
-                    let mut back = stop;
-                    back.backward_char();
-                    let rect = view.iter_location(&back);
-                    rect.x() + rect.width() + if continues { 4 } else { 0 }
-                } else {
-                    view.iter_location(&stop).x()
-                };
-                // The line box: the tallest character's rectangle on it.
-                let (mut y0, mut y1) = (first.y(), first.y() + first.height());
-                let mut probe = at;
-                let mut steps = 0;
-                while probe.offset() < stop.offset() && steps < 400 {
-                    let rect = view.iter_location(&probe);
-                    y0 = y0.min(rect.y());
-                    y1 = y1.max(rect.y() + rect.height());
-                    probe.forward_char();
-                    steps += 1;
-                }
+            // Walk the characters: a band grows while they stay on one
+            // display line (either direction, for right-to-left text) and a
+            // new one starts where they wrap below it. Hidden characters (Live's markers)
+            // have no width and are skipped: GTK's display-line steps
+            // count them, which made one band span a wrapped paragraph.
+            let mut band: Option<(i32, i32, i32, i32)> = None;
+            let close = |band: (i32, i32, i32, i32), more: bool, bands: &mut Vec<graphene::Rect>| {
+                let (x0, y0, x1, y1) = band;
+                let x1 = x1 + if more { 4 } else { 0 };
                 if x1 > x0 && y1 > y0 {
                     bands.push(graphene::Rect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32));
                 }
-                at = line_end;
-                if at.offset() < end.offset() && !view.starts_display_line(&at) {
-                    // A hard line end: step over the newline.
-                    at.forward_char();
+            };
+            let mut probe = at;
+            let mut steps = 0;
+            while probe.offset() < end.offset() && steps < 20_000 {
+                steps += 1;
+                let rect = view.iter_location(&probe);
+                let newline = probe.ends_line();
+                if !newline && rect.width() > 0 {
+                    band = Some(match band {
+                        Some((x0, y0, x1, y1)) if rect.y() < y1 && rect.y() + rect.height() > y0 => {
+                            (x0.min(rect.x()), y0.min(rect.y()), x1.max(rect.x() + rect.width()), y1.max(rect.y() + rect.height()))
+                        }
+                        Some(done) => {
+                            close(done, true, &mut bands);
+                            (rect.x(), rect.y(), rect.x() + rect.width(), rect.y() + rect.height())
+                        }
+                        None => (rect.x(), rect.y(), rect.x() + rect.width(), rect.y() + rect.height()),
+                    });
                 }
-                if stop.offset() >= end.offset() {
-                    break;
-                }
+                probe.forward_char();
+            }
+            if let Some(done) = band {
+                close(done, false, &mut bands);
             }
             bands
         }
@@ -680,13 +718,25 @@ pub(super) struct CodeHeader {
 
 fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Box, Option<std::path::PathBuf>)>) -> gtk::Widget {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    // The disclosure caret sits in a small tonal circle, as M3 list items do.
     let chevron = gtk::Image::from_icon_name("smd-caret-down-symbolic");
     chevron.add_css_class("code-chevron");
-    row.append(&chevron);
+    let well = gtk::Box::builder()
+        .css_classes(["code-chevron-well"])
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Center)
+        .build();
+    chevron.set_halign(gtk::Align::Center);
+    chevron.set_valign(gtk::Align::Center);
+    well.append(&chevron);
+    row.append(&well);
     let name = if language.is_empty() { tr("code").to_owned() } else { language.to_lowercase() };
-    row.append(&gtk::Label::builder().label(name).css_classes(["code-language"]).build());
+    row.append(&gtk::Label::builder().label(name).valign(gtk::Align::Center).css_classes(["code-language"]).build());
     let count = if lines == 1 { tr("1 line").to_owned() } else { trf!("{count} lines", count = lines) };
-    row.append(&gtk::Label::builder().label(count.as_str()).css_classes(["code-lines"]).build());
+    row.append(&gtk::Label::builder().label(count.as_str()).valign(gtk::Align::Center).css_classes(["code-lines"]).build());
+    // The whole row is the collapse target; its content starts at the
+    // left, the caret leading the language chip.
+    row.set_halign(gtk::Align::Start);
     let summary = gtk::Button::builder()
         .child(&row)
         .hexpand(true)
@@ -698,26 +748,35 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
         language = if language.is_empty() { tr("Untitled") } else { language },
         lines = count
     ))]);
+    // Copy: an icon button that turns into a check for a moment.
+    let icon = gtk::Image::from_icon_name("smd-copy-symbolic");
     let copy = gtk::Button::builder()
-        .label(tr("Copy code"))
+        .child(&icon)
         .valign(gtk::Align::Center)
-        .css_classes(["code-copy"])
+        .css_classes(["code-copy-icon"])
         .build();
     copy.set_cursor_from_name(Some("pointer"));
+    copy.update_property(&[gtk::accessible::Property::Label(tr("Copy code"))]);
+    crate::glass::tip(&copy, tr("Copy code"));
     let copied = source.to_owned();
     let reset: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     copy.connect_clicked(move |button| {
         button.clipboard().set_text(&copied);
-        button.set_label(tr("Copied"));
+        icon.set_icon_name(Some("smd-check-symbolic"));
+        button.add_css_class("copied");
+        crate::glass::tip(button, tr("Copied"));
         if let Some(previous) = reset.borrow_mut().take() {
             previous.remove();
         }
         let weak = button.downgrade();
+        let image = icon.downgrade();
         let slot = reset.clone();
         *reset.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(1600), move || {
             slot.borrow_mut().take();
-            if let Some(button) = weak.upgrade() {
-                button.set_label(tr("Copy code"));
+            if let (Some(button), Some(image)) = (weak.upgrade(), image.upgrade()) {
+                image.set_icon_name(Some("smd-copy-symbolic"));
+                button.remove_css_class("copied");
+                crate::glass::tip(&button, tr("Copy code"));
             }
         }));
     });
@@ -727,10 +786,10 @@ fn code_header(language: &str, lines: usize, source: &str, cell: Option<(gtk::Bo
         .css_classes(["code-header"])
         .build();
     header.append(&summary);
-    header.append(&copy);
     if let Some((area, folder)) = cell {
         header.append(&run_button(source, area, folder));
     }
+    header.append(&copy);
     header.upcast()
 }
 
@@ -811,10 +870,10 @@ impl ReaderView {
         self.imp().tables.borrow_mut().clear();
         self.imp().properties.replace(None);
         self.imp().code.borrow_mut().clear();
-        self.imp().code_width.borrow_mut().clear();
         self.imp().steps.borrow_mut().clear();
         self.imp().display_math.borrow_mut().clear();
         self.imp().copied_math.borrow_mut().clear();
+        self.imp().code_sources.borrow_mut().clear();
         // Drop the edited block's marks while their buffer is still alive.
         self.set_active_block(None);
         self.set_buffer(Some(buffer));
@@ -858,7 +917,7 @@ impl ReaderView {
         let text = model.search_text().into();
         let table = model.mount(self.upcast_ref(), font_size);
         table.resize(self.width() - self.left_margin() - self.right_margin());
-        self.add_child_at_anchor(&table.widget, anchor);
+        self.add_child_at_anchor(&table.frame, anchor);
         self.imp().tables.borrow_mut().push(MountedTable { anchor: anchor.clone(), text, table });
     }
 
@@ -1043,19 +1102,6 @@ impl ReaderView {
         mounted
     }
 
-    /// The width of a code block's longest line, in the reader's code font.
-    fn code_text_width(&self, source: &str) -> i32 {
-        let longest = source.split('\n').max_by_key(|line| line.chars().count()).unwrap_or("");
-        let layout = self.create_pango_layout(Some(&longest.replace('\t', "    ")));
-        let size = crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size())
-            * crate::settings::system_text_scale()
-            * 0.88;
-        let mut font = gtk::pango::FontDescription::from_string(crate::reader_layout::MONO);
-        font.set_absolute_size(size * f64::from(gtk::pango::SCALE));
-        layout.set_font_description(Some(&font));
-        layout.pixel_size().0
-    }
-
     /// Mount each code block's disclosure summary and copy button
     /// (`MarkdownPreview.tsx` `code-container`); long blocks start folded.
     pub(super) fn mount_code(&self, headers: Vec<CodeHeader>, folder: Option<std::path::PathBuf>) {
@@ -1106,6 +1152,7 @@ impl ReaderView {
             let body_start = buffer.create_mark(None, &buffer.iter_at_offset(header.offset + 2), true);
             let body_end = buffer.create_mark(None, &buffer.iter_at_offset(header.end), false);
             let header_line = buffer.create_mark(None, &buffer.iter_at_offset(header.offset), true);
+            self.imp().code_sources.borrow_mut().push((header_line.clone(), body_end.clone(), header.source.clone()));
             let lines = header.source.split('\n').count();
             let cell = header.output.and_then(|at| {
                 let mut start = buffer.iter_at_offset(at);
@@ -1132,35 +1179,18 @@ impl ReaderView {
                 self.imp().code.borrow_mut().push(area.clone().upcast());
                 Some((area, folder.clone()))
             });
-            // The code's own lines: a Python cell's output line after them
-            // stays in the page.
-            let code_end = buffer.create_mark(
-                None,
-                &header.output.map_or_else(|| buffer.iter_at_offset(header.end), |at| {
-                    let mut line = buffer.iter_at_offset(at);
-                    line.set_line_offset(0);
-                    line
-                }),
-                false,
-            );
-            let has_output = header.output.is_some();
             let widget = code_header(&header.language, lines, &header.source, cell);
-            let chevron = widget.first_child().and_then(|summary| summary.first_child()).and_then(|row| row.first_child());
-            // The header, and below it (while the code is wider than the
-            // column) the code in its own sideways scroller.
+            let chevron = widget.first_child().and_then(|summary| summary.first_child()).and_then(|row| row.first_child()).and_then(|well| well.first_child());
+            // The header; the code itself is the page's text below it,
+            // wrapped to the column (see the `code_block` tag).
             let block = gtk::Box::new(gtk::Orientation::Vertical, 0);
             block.add_css_class("code-block-widget");
             block.append(&widget);
-            let wide = Rc::new(std::cell::Cell::new(false));
             let open = Rc::new(std::cell::Cell::new(lines <= 12));
-            let scroller: Rc<RefCell<Option<gtk::ScrolledWindow>>> = Rc::default();
             let set_open = {
                 let buffer = buffer.clone();
                 let collapsed = collapsed.clone();
                 let summary = widget.first_child();
-                let wide = wide.clone();
-                let scroller = scroller.clone();
-                let code_end = code_end.clone();
                 move |open: bool| {
                     let start = buffer.iter_at_mark(&body_start);
                     let end = buffer.iter_at_mark(&body_end);
@@ -1168,17 +1198,11 @@ impl ReaderView {
                     header_start.set_line_offset(0);
                     let mut header_end = header_start;
                     header_end.forward_line();
-                    // A wide block shows its code in the scroller instead.
-                    if let Some(scroller) = scroller.borrow().as_ref() {
-                        scroller.set_visible(open && wide.get());
-                    }
                     buffer.remove_tag(&collapsed, &start, &end);
                     buffer.remove_tag(&folded_below, &header_start, &header_end);
-                    if !open || (wide.get() && !has_output) {
+                    if !open {
                         buffer.apply_tag(&collapsed, &start, &end);
                         buffer.apply_tag(&folded_below, &header_start, &header_end);
-                    } else if wide.get() {
-                        buffer.apply_tag(&collapsed, &start, &buffer.iter_at_mark(&code_end));
                     }
                     if let Some(summary) = &summary {
                         summary.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
@@ -1205,31 +1229,6 @@ impl ReaderView {
                         view.queue_draw();
                     }
                 });
-            }
-            {
-                let natural = self.code_text_width(&header.source);
-                let view = self.downgrade();
-                let block_widget = block.downgrade();
-                let body = (
-                    buffer.create_mark(None, &buffer.iter_at_offset(header.offset + 2), true),
-                    code_end,
-                );
-                let set_wide = move |next: bool| {
-                    if wide.get() == next {
-                        return;
-                    }
-                    let (Some(view), Some(block)) = (view.upgrade(), block_widget.upgrade()) else { return };
-                    wide.set(next);
-                    if next && scroller.borrow().is_none() {
-                        let code = code_scroller(&view.buffer(), &body.0, &body.1);
-                        block.append(&code);
-                        scroller.replace(Some(code));
-                    }
-                    set_open(open.get());
-                    view.queue_draw();
-                };
-                set_wide(natural > code_room(width + 16));
-                self.imp().code_width.borrow_mut().push((natural, Rc::new(set_wide)));
             }
             block.set_size_request(width, -1);
             self.add_child_at_anchor(&block, &anchor);
@@ -1336,9 +1335,6 @@ impl ReaderView {
         for header in self.imp().code.borrow().iter() {
             header.set_size_request((width - 16).max(1), -1);
         }
-        for (natural, set_wide) in self.imp().code_width.borrow().iter() {
-            set_wide(*natural > code_room(width));
-        }
         for deck in self.imp().steps.borrow().iter() {
             deck.resize(width);
         }
@@ -1348,8 +1344,8 @@ impl ReaderView {
                 watcher(width);
             }
         }
-        for scroller in self.imp().display_math.borrow().iter() {
-            fit_display_formula(scroller, width);
+        for formula in self.imp().display_math.borrow_mut().iter_mut() {
+            formula.fit(self, width);
         }
         for table in self.imp().tables.borrow().iter() {
             table.table.resize(width);
@@ -1464,18 +1460,26 @@ impl ReaderView {
         &self,
         position: &mut gtk::TextIter,
         paintable: &gdk::Paintable,
+        wrap: Option<(String, gdk::RGBA, f64)>,
     ) -> gtk::TextIter {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
         let buffer = self.buffer();
         let anchor = buffer.create_child_anchor(position);
-        let picture = gtk::Picture::builder()
-            .paintable(paintable)
-            .can_shrink(false)
-            .content_fit(gtk::ContentFit::Fill)
-            .halign(gtk::Align::Center)
-            .build();
+        let mut formula = DisplayFormula {
+            holder: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            paintable: paintable.clone(),
+            scroller: None,
+            wrap,
+        };
+        formula.fit(self, self.imp().column_width.get());
+        self.add_child_at_anchor(&formula.holder, &anchor);
+        self.imp().display_math.borrow_mut().push(formula);
+        buffer.iter_at_child_anchor(&anchor)
+    }
+
+    fn display_scroller(&self, picture: &gtk::Picture) -> gtk::ScrolledWindow {
         let scroller = gtk::ScrolledWindow::builder()
-            .child(&picture)
+            .child(picture)
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_width(true)
@@ -1485,17 +1489,62 @@ impl ReaderView {
             .build();
         crate::wide::make(&scroller);
         // A text-view child gets its minimum width, which for a scroller is
-        // ~0: size it to the formula, capped at the reading column.
-        fit_display_formula(&scroller, self.imp().column_width.get());
-        self.add_child_at_anchor(&scroller, &anchor);
-        self.imp().display_math.borrow_mut().push(scroller);
-        buffer.iter_at_child_anchor(&anchor)
+        // ~0: `fit_display_formula` sizes it to the formula, capped at the
+        // reading column.
+        scroller
     }
 
     #[cfg(test)]
     pub(super) fn imp_display_math(&self) -> Vec<gtk::ScrolledWindow> {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
-        self.imp().display_math.borrow().clone()
+        self.imp().display_math.borrow().iter().filter_map(|formula| formula.scroller.clone()).collect()
+    }
+
+    /// The source of the code block at `iter`, header included.
+    pub(super) fn code_source_at(&self, iter: &gtk::TextIter) -> Option<String> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let offset = iter.offset();
+        self.imp().code_sources.borrow().iter().find_map(|(start, end, source)| {
+            (buffer.iter_at_mark(start).offset() <= offset && offset <= buffer.iter_at_mark(end).offset())
+                .then(|| source.clone())
+        })
+    }
+
+    /// The formula at `iter` (or, for a display formula, on its line): its
+    /// TeX without delimiters, and whether it is a display formula.
+    pub(super) fn math_source_near(&self, iter: &gtk::TextIter) -> Option<(String, bool)> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let math = self.imp().copied_math.borrow();
+        let (offset, line) = (iter.offset(), iter.line());
+        let found = math
+            .iter()
+            .map(|(mark, source)| (buffer.iter_at_mark(mark), source))
+            .filter(|(at, _)| at.offset() == offset || at.offset() + 1 == offset || at.line() == line)
+            .min_by_key(|(at, _)| (at.offset() - offset).abs())?;
+        let display = found.1.trim_start().starts_with("$$") || found.1.trim_start().starts_with("\\[");
+        // A neighbour on the same line counts only for a display formula.
+        if !display && (found.0.offset() - offset).abs() > 1 {
+            return None;
+        }
+        Some((strip_math_delimiters(found.1), display))
+    }
+
+    /// The display formula drawn under widget point (`x`, `y`).
+    pub(super) fn formula_paintable_at(&self, x: f64, y: f64) -> Option<gdk::Paintable> {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let mut node = self.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(widget) = node {
+            if let Some(formula) = self.imp().display_math.borrow().iter().find(|formula| formula.holder.upcast_ref::<gtk::Widget>() == &widget) {
+                return Some(formula.paintable.clone());
+            }
+            if widget == *self.upcast_ref::<gtk::Widget>() {
+                return None;
+            }
+            node = widget.parent();
+        }
+        None
     }
 
     pub(super) fn retain_formula_source(&self, position: gtk::TextIter, source: String) {
@@ -1505,50 +1554,13 @@ impl ReaderView {
     }
 }
 
-/// Room for a code block's text in a column `column` wide: the box less
-/// its 18 px insets.
-fn code_room(column: i32) -> i32 {
-    column - 36
-}
-
-/// A wide code block's text in its own sideways scroller: a copy of the
-/// page's text for it (same tags: syntax colours, font), never wrapped.
-fn code_scroller(buffer: &gtk::TextBuffer, start: &gtk::TextMark, end: &gtk::TextMark) -> gtk::ScrolledWindow {
-    let copy = gtk::TextBuffer::new(Some(&buffer.tag_table()));
-    let mut at = copy.end_iter();
-    copy.insert_range(&mut at, &buffer.iter_at_mark(start), &buffer.iter_at_mark(end));
-    let (from, to) = copy.bounds();
-    for name in ["code-collapsed"] {
-        if let Some(tag) = buffer.tag_table().lookup(name) {
-            copy.remove_tag(&tag, &from, &to);
-        }
-    }
-    // The page's box keeps its padding below the header; drop the copy's
-    // trailing newline so the box doesn't grow by a line.
-    let mut last = copy.end_iter();
-    if last.backward_char() && last.char() == '\n' {
-        let mut end = copy.end_iter();
-        copy.delete(&mut last, &mut end);
-    }
-    let text = gtk::TextView::builder()
-        .buffer(&copy)
-        .editable(false)
-        .cursor_visible(false)
-        .wrap_mode(gtk::WrapMode::None)
-        .css_classes(["code-scroll-text"])
-        .build();
-    let scroller = gtk::ScrolledWindow::builder()
-        .child(&text)
-        .propagate_natural_height(true)
-        .css_classes(["code-scroll"])
-        .build();
-    crate::wide::make(&scroller);
-    scroller
-}
-
 /// Width of a display-formula scroller: the formula's own width, or the
 /// reading column when the formula is wider (it then scrolls sideways).
 pub(super) fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
+    if column > 0 {
+        // The column a formula breaks to (see `math_wrap`).
+        scroller.set_max_content_width(column);
+    }
     let picture = scroller
         .child()
         // The scroller wraps a non-scrollable child in a viewport.
@@ -1557,6 +1569,12 @@ pub(super) fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
             Err(child) => Some(child),
         })
         .and_then(|picture| picture.downcast::<gtk::Picture>().ok());
+    // Too wide for the column: broken onto lines when it reads well.
+    if let (Some(picture), Some(drawing)) = (&picture, crate::math_wrap::choose(scroller, column)) {
+        if picture.paintable().as_ref() != Some(&drawing) {
+            picture.set_paintable(Some(&drawing));
+        }
+    }
     let natural = picture
         .as_ref()
         .and_then(|picture| picture.paintable())
@@ -1613,7 +1631,7 @@ mod wide_block_tests {
         let bytes = glib::Bytes::from_owned(vec![0u8; 1200 * 40 * 4]);
         let texture = gdk::MemoryTexture::new(1200, 40, gdk::MemoryFormat::R8g8b8a8, &bytes, 1200 * 4);
         let mut at = view.buffer().iter_at_line(1).unwrap();
-        view.mount_display_formula(&mut at, texture.upcast_ref());
+        view.mount_display_formula(&mut at, texture.upcast_ref(), None);
         let scroller = view.imp_display_math().pop().expect("a scroller");
         settle(|| scroller.hadjustment().upper() >= 1200.0);
         assert!(scroller.width() <= 320, "capped at the column: {}", scroller.width());
@@ -1697,6 +1715,37 @@ mod wide_block_tests {
             // The line's range holds 30 px above and below the text.
             assert!(band.y() as i32 >= top + 30 && (band.y() + band.height()) as i32 <= top + height - 30, "{band:?} in {top}+{height}");
             assert!(band.height() > 10.0);
+        }
+        window.destroy();
+    }
+
+    /// Live hides its markers: a wrapped paragraph with hidden text still
+    /// gets one band per display line (GTK's display-line steps ran across
+    /// the wrap, so one band covered the paragraph's bounding box).
+    #[gtk::test]
+    fn a_wrapped_line_with_hidden_markers_gets_a_band_per_display_line() {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let view = ReaderView::new().downcast::<ReaderView>().unwrap();
+        view.set_wrap_mode(gtk::WrapMode::Word);
+        let buffer = view.buffer();
+        let words = "word ".repeat(60);
+        buffer.set_text(&format!("A **bold** {words}\nNext line"));
+        let hidden = buffer.create_tag(None, &[("invisible", &true)]).unwrap();
+        buffer.apply_tag(&hidden, &buffer.iter_at_offset(2), &buffer.iter_at_offset(4));
+        buffer.apply_tag(&hidden, &buffer.iter_at_offset(8), &buffer.iter_at_offset(10));
+        let window = gtk::Window::builder().default_width(400).default_height(600).child(&view).build();
+        window.present();
+        let context = glib::MainContext::default();
+        for _ in 0..50 {
+            while context.iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        buffer.select_range(&buffer.iter_at_offset(0), &buffer.end_iter());
+        let bands = view.imp().selection_bands();
+        assert!(bands.len() >= 3, "{bands:?}");
+        for pair in bands.windows(2) {
+            // Bands never overlap: each is one display line.
+            assert!(pair[0].y() + pair[0].height() <= pair[1].y() + 0.5, "{bands:?}");
         }
         window.destroy();
     }
@@ -1786,4 +1835,15 @@ mod paging_tests {
         assert_eq!(buffer.selection_bounds().map(|(_, end)| end.offset()), Some(buffer.end_iter().offset()));
         window.destroy();
     }
+}
+
+/// A formula's TeX without `$…$`, `$$…$$`, `\(…\)` or `\[…\]`.
+pub(super) fn strip_math_delimiters(source: &str) -> String {
+    let text = source.trim();
+    for (open, close) in [("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)"), ("$", "$")] {
+        if let Some(inner) = text.strip_prefix(open).and_then(|rest| rest.strip_suffix(close)) {
+            return inner.trim().to_owned();
+        }
+    }
+    text.to_owned()
 }

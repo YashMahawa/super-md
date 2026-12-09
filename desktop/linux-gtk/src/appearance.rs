@@ -17,6 +17,10 @@ thread_local! {
     static FADE_ROOT: RefCell<Option<glib::WeakRef<gtk::Overlay>>> = const { RefCell::new(None) };
     /// A window is in study fullscreen, which may use its own theme.
     static FULLSCREEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Theme colour swatches, redrawn when the palette changes.
+    static SWATCH_AREAS: RefCell<Vec<glib::WeakRef<gtk::DrawingArea>>> = const { RefCell::new(Vec::new()) };
+    /// The meow, kept alive while it plays.
+    static MEOW: RefCell<Option<gtk::MediaFile>> = const { RefCell::new(None) };
 }
 
 /// Qt's Pure black palette (`ui/theme.py`), which overrides every source.
@@ -32,6 +36,12 @@ fn black_role(role: &str) -> Option<&'static str> {
         "text" => "#e5e5e5",
         "muted" => "#bdbdbd",
         "outline" => "#454545",
+        "secondary-container" => "#2a2a2a",
+        "on-secondary-container" => "#eeeeee",
+        "tertiary" => "#c8c8c8",
+        "on-tertiary" => "#151515",
+        "tertiary-container" => "#333333",
+        "on-tertiary-container" => "#eeeeee",
         _ => return None,
     })
 }
@@ -43,119 +53,71 @@ const THEME_TEMPLATE: &str = r##"{"format":"supermd-theme","version":1,"name":"M
 const THEME_GUIDE: &str = include_str!("../../../docs/THEMING.md");
 /// Qt's theme choices, in its order; "system" follows the desktop.
 const CHOICES: [(&str, &str); 4] = [("system", n_("System")), ("light", n_("Light")), ("dark", n_("Dark")), ("black", n_("Pure black"))];
-const ACCENTS: [(&str, &str); 6] = [
-    ("system", n_("System accent")),
-    ("blue", n_("Blue")),
-    ("violet", n_("Violet")),
-    ("rose", n_("Rose")),
-    ("amber", n_("Amber")),
-    ("custom", n_("Custom")),
+/// What a theme colour swatch shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    System,
+    /// Reze red: one seed, shown as the palette it makes.
+    Reze,
+    Mono,
+    Multi,
+    Cat,
+    Custom,
+}
+
+/// The theme colours, in Settings order: the desktop's, Reze red, three
+/// Material seeds, four multicolour palettes, the Lazy Sunday cats and a
+/// custom seed.
+const SWATCHES: &[(&str, &str, Kind)] = &[
+    ("system", n_("System accent"), Kind::System),
+    ("red", n_("Reze red"), Kind::Reze),
+    ("blue", n_("Blue"), Kind::Mono),
+    ("green", n_("Green"), Kind::Mono),
+    ("violet", n_("Violet"), Kind::Mono),
+    ("blueprint", n_("Blueprint"), Kind::Multi),
+    ("lagoon", n_("Lagoon"), Kind::Multi),
+    ("fuchsia", n_("Fuchsia"), Kind::Multi),
+    ("marigold", n_("Marigold"), Kind::Multi),
+    ("lazy-sunday", n_("Lazy Sunday"), Kind::Cat),
+    ("custom", n_("Custom"), Kind::Custom),
 ];
 
-/// Qt's fixed theme colours (`ui/theme.py` ACCENTS through Material
-/// TonalSpot), generated once with the Qt code: (accent-scheme, role, colour).
-const ACCENT_ROLES: &[(&str, &str, &str)] = &[
-    ("blue-dark", "surface", "#111318"),
-    ("blue-dark", "surface-low", "#191c20"),
-    ("blue-dark", "surface-high", "#282a2f"),
-    ("blue-dark", "primary", "#a8c8ff"),
-    ("blue-dark", "on-primary", "#05305f"),
-    ("blue-dark", "primary-container", "#254777"),
-    ("blue-dark", "on-primary-container", "#d5e3ff"),
-    ("blue-dark", "text", "#e1e2e9"),
-    ("blue-dark", "muted", "#c4c6cf"),
-    ("blue-dark", "outline", "#43474e"),
-    ("blue-light", "surface", "#d4e0fb"),
-    ("blue-light", "surface-low", "#d1ddf6"),
-    ("blue-light", "surface-high", "#c1cfe9"),
-    ("blue-light", "primary", "#3f5f90"),
-    ("blue-light", "on-primary", "#ffffff"),
-    ("blue-light", "primary-container", "#d5e3ff"),
-    ("blue-light", "on-primary-container", "#254777"),
-    ("blue-light", "text", "#282c32"),
-    ("blue-light", "muted", "#43474e"),
-    ("blue-light", "outline", "#9fa1a9"),
-    ("green-dark", "surface", "#0f1512"),
-    ("green-dark", "surface-low", "#171d1a"),
-    ("green-dark", "surface-high", "#252b28"),
-    ("green-dark", "primary", "#8ad6b7"),
-    ("green-dark", "on-primary", "#003828"),
-    ("green-dark", "primary-container", "#00513c"),
-    ("green-dark", "on-primary-container", "#a6f2d2"),
-    ("green-dark", "text", "#dee4df"),
-    ("green-dark", "muted", "#bfc9c2"),
-    ("green-dark", "outline", "#404944"),
-    ("green-light", "surface", "#a9eed1"),
-    ("green-light", "surface-low", "#ade9d0"),
-    ("green-light", "surface-high", "#a0dbc2"),
-    ("green-light", "primary", "#1a6b52"),
-    ("green-light", "on-primary", "#ffffff"),
-    ("green-light", "primary-container", "#a6f2d2"),
-    ("green-light", "on-primary-container", "#00513c"),
-    ("green-light", "text", "#232e29"),
-    ("green-light", "muted", "#404944"),
-    ("green-light", "outline", "#9aa49d"),
-    ("violet-dark", "surface", "#151218"),
-    ("violet-dark", "surface-low", "#1d1b20"),
-    ("violet-dark", "surface-high", "#2c292f"),
-    ("violet-dark", "primary", "#d4bbfc"),
-    ("violet-dark", "on-primary", "#39255c"),
-    ("violet-dark", "primary-container", "#503c74"),
-    ("violet-dark", "on-primary-container", "#ebdcff"),
-    ("violet-dark", "text", "#e7e0e8"),
-    ("violet-dark", "muted", "#cbc4cf"),
-    ("violet-dark", "outline", "#49454e"),
-    ("violet-light", "surface", "#e8dafb"),
-    ("violet-light", "surface-low", "#e5d7f6"),
-    ("violet-light", "surface-high", "#d7c9e9"),
-    ("violet-light", "primary", "#69548d"),
-    ("violet-light", "on-primary", "#ffffff"),
-    ("violet-light", "primary-container", "#ebdcff"),
-    ("violet-light", "on-primary-container", "#503c74"),
-    ("violet-light", "text", "#2d2a32"),
-    ("violet-light", "muted", "#49454e"),
-    ("violet-light", "outline", "#a59fa9"),
-    ("rose-dark", "surface", "#191113"),
-    ("rose-dark", "surface-low", "#22191c"),
-    ("rose-dark", "surface-high", "#31282a"),
-    ("rose-dark", "primary", "#ffb0c9"),
-    ("rose-dark", "on-primary", "#541d33"),
-    ("rose-dark", "primary-container", "#6f3349"),
-    ("rose-dark", "on-primary-container", "#ffd9e2"),
-    ("rose-dark", "text", "#efdfe1"),
-    ("rose-dark", "muted", "#d5c2c6"),
-    ("rose-dark", "outline", "#514347"),
-    ("rose-light", "surface", "#fbd7df"),
-    ("rose-light", "surface-low", "#f7d5dd"),
-    ("rose-light", "surface-high", "#eac5cf"),
-    ("rose-light", "primary", "#8b4a61"),
-    ("rose-light", "on-primary", "#ffffff"),
-    ("rose-light", "primary-container", "#ffd9e2"),
-    ("rose-light", "on-primary-container", "#6f3349"),
-    ("rose-light", "text", "#33282c"),
-    ("rose-light", "muted", "#514347"),
-    ("rose-light", "outline", "#ae9da1"),
-    ("amber-dark", "surface", "#18120b"),
-    ("amber-dark", "surface-low", "#211b13"),
-    ("amber-dark", "surface-high", "#302921"),
-    ("amber-dark", "primary", "#f6bc6f"),
-    ("amber-dark", "on-primary", "#462b00"),
-    ("amber-dark", "primary-container", "#643f00"),
-    ("amber-dark", "on-primary-container", "#ffddb5"),
-    ("amber-dark", "text", "#ede0d4"),
-    ("amber-dark", "muted", "#d3c4b4"),
-    ("amber-dark", "outline", "#4f4539"),
-    ("amber-light", "surface", "#fbdbb5"),
-    ("amber-light", "surface-low", "#f6d8b5"),
-    ("amber-light", "surface-high", "#e7caa4"),
-    ("amber-light", "primary", "#815611"),
-    ("amber-light", "on-primary", "#ffffff"),
-    ("amber-light", "primary-container", "#ffddb5"),
-    ("amber-light", "on-primary-container", "#643f00"),
-    ("amber-light", "text", "#322a20"),
-    ("amber-light", "muted", "#4f4539"),
-    ("amber-light", "outline", "#ac9f90"),
+/// Multicolour palettes: theme documents whose light and dark variants
+/// colour the paper, ink and accent apart, with a quiet background pattern.
+const PALETTE_SOURCES: &[(&str, &str)] = &[
+    ("blueprint", include_str!("../../../public/palettes/blueprint.json")),
+    ("lagoon", include_str!("../../../public/palettes/lagoon.json")),
+    ("fuchsia", include_str!("../../../public/palettes/fuchsia.json")),
+    ("marigold", include_str!("../../../public/palettes/marigold.json")),
+    ("lazy-sunday", include_str!("../../../public/themes/lazy-sunday-cats.supermd-theme.json")),
 ];
+
+fn palette(id: &str) -> Option<&'static Value> {
+    static DOCS: std::sync::OnceLock<Vec<(&'static str, Value)>> = std::sync::OnceLock::new();
+    DOCS.get_or_init(|| {
+        PALETTE_SOURCES
+            .iter()
+            .filter_map(|(id, text)| Some((*id, serde_json::from_str(text).ok()?)))
+            .collect()
+    })
+    .iter()
+    .find(|(name, _)| *name == id)
+    .map(|(_, doc)| doc)
+}
+
+/// The named accents as Material seeds (the same hues Android offers), so
+/// every accent goes through one TonalSpot scheme.
+const ACCENT_SEEDS: &[(&str, &str)] = &[
+    ("red", "#c42424"),
+    ("blue", "#386aaf"),
+    ("green", "#386a57"),
+    ("violet", "#7255a5"),
+    ("rose", "#a34569"),
+    ("amber", "#996300"),
+];
+
+/// Reze red: the accent when neither the settings nor the desktop give one.
+const DEFAULT_SEED: &str = "#c42424";
 
 macro_rules! presets {
     ($($name:literal),+) => { &[$(include_str!(concat!("../../../public/themes/", $name, ".supermd-theme.json"))),+] };
@@ -166,17 +128,14 @@ const PRESETS: &[&str] = presets![
     "avengers-ink",
     "blueprint",
     "catnap-paws",
-    "copper-grid",
     "doctor-doom",
     "gotham-midnight",
     "ink-dots",
     "iron-man-reactor",
     "lazy-sunday-cats",
     "midnight-paws",
-    "plum-linen",
     "rose-paper",
-    "spider-city",
-    "study-desk"
+    "spider-city"
 ];
 
 const ROLES: &[(&str, &str, &str, &str)] = &[
@@ -190,6 +149,14 @@ const ROLES: &[(&str, &str, &str, &str)] = &[
     ("smd_on_accent", "on-primary", "#38220f", "#ffffff"),
     ("smd_primary_container", "primary-container", "#6e4b23", "#ffddbd"),
     ("smd_on_primary_container", "on-primary-container", "#ffddbd", "#2b1700"),
+    // Android's other Material roles: selection and navigation wear the
+    // secondary container; highlights the tertiary (the hue 60° on).
+    ("smd_secondary_container", "secondary-container", "#3d3329", "#f1dfcc"),
+    ("smd_on_secondary_container", "on-secondary-container", "#f1dfcc", "#251a10"),
+    ("smd_tertiary", "tertiary", "#c6cb9a", "#5c6331"),
+    ("smd_on_tertiary", "on-tertiary", "#2e3305", "#ffffff"),
+    ("smd_tertiary_container", "tertiary-container", "#454b20", "#e1e7b4"),
+    ("smd_on_tertiary_container", "on-tertiary-container", "#e1e7b4", "#1a1e00"),
 ];
 
 pub(super) struct Skin {
@@ -302,9 +269,9 @@ impl Skin {
             return;
         }
         if let Some(skin) = SKIN.with(|slot| slot.get().cloned()) {
-            // Qt's `fullTheme` defaults to Pure black.
-            let differs = Some(skin.value.borrow()["fullscreen"].as_str().unwrap_or("black"))
-                != skin.value.borrow()["scheme"].as_str();
+            // Both follow the desktop unless chosen.
+            let differs = skin.value.borrow()["fullscreen"].as_str().unwrap_or("system")
+                != skin.value.borrow()["scheme"].as_str().unwrap_or("system");
             if differs {
                 skin.apply();
                 // Formulas and diagrams are painted in the theme's ink, so
@@ -317,7 +284,7 @@ impl Skin {
     }
 
     pub(super) fn install(display: &gdk::Display) {
-        let path = glib::user_config_dir().join("super-md/native-gtk-theme.json");
+        let path = crate::app_dirs::config().join("native-gtk-theme.json");
         let value = std::fs::read(&path)
             .ok()
             .filter(|bytes| bytes.len() <= LIMIT + 256)
@@ -343,7 +310,7 @@ impl Skin {
     fn scheme(value: &Value) -> &'static str {
         let known = |name: &&str| SCHEMES.contains(name) || *name == "system";
         let fullscreen = FULLSCREEN.with(|cell| cell.get())
-            .then(|| value["fullscreen"].as_str().unwrap_or("black"))
+            .then(|| value["fullscreen"].as_str().unwrap_or("system"))
             .filter(known);
         let chosen = fullscreen
             .or_else(|| value["scheme"].as_str())
@@ -358,12 +325,25 @@ impl Skin {
         }
     }
 
+    /// The chosen accent; Reze red on first run and for retired palettes.
     fn accent(value: &Value) -> &str {
-        value["accent"].as_str().unwrap_or("system")
+        match value["accent"].as_str() {
+            None | Some("copper" | "plum-linen" | "study-desk") => "red",
+            Some(accent) => accent,
+        }
+    }
+
+    /// The custom theme when one is chosen, else the chosen palette's.
+    fn theme(value: &Value) -> &Value {
+        if value["theme"]["variants"].is_object() {
+            &value["theme"]
+        } else {
+            palette(Self::accent(value)).unwrap_or(&value["theme"])
+        }
     }
 
     fn variant<'a>(value: &'a Value, scheme: &str) -> &'a Value {
-        let available = &value["theme"]["variants"];
+        let available = &Self::theme(value)["variants"];
         let desired = &available[scheme];
         if scheme == "black" && desired.is_null() {
             &available["dark"]
@@ -394,27 +374,41 @@ impl Skin {
                 return Cow::Owned(color);
             }
         }
-        let fixed = || {
-            let key = format!("{accent}-{}", if scheme == "light" { "light" } else { "dark" });
-            ACCENT_ROLES
-                .iter()
-                .find(|(name, known, _)| *name == key && *known == role)
-                .map(|(_, _, color)| *color)
-        };
-        // Qt's fixed theme colour, else the desktop's.
-        Cow::Borrowed(
-            (accent != "system")
-                .then(fixed)
-                .flatten()
-                .or_else(|| system_color(scheme, role))
-                .unwrap_or(if scheme == "light" { light } else { dark }),
-        )
+        // A named accent is a seed too.
+        if let Some(seed) = ACCENT_SEEDS
+            .iter()
+            .find(|(name, _)| *name == accent)
+            .and_then(|(_, hex)| crate::seed::seed_of(hex))
+        {
+            if let Some(color) = crate::seed::role(seed, scheme != "light", role) {
+                return Cow::Owned(color);
+            }
+        }
+        // A palette fills any role it leaves out from its own seed.
+        if let Some(seed) = palette(accent)
+            .and_then(|doc| doc["seed"].as_str())
+            .and_then(crate::seed::seed_of)
+        {
+            if let Some(color) = crate::seed::role(seed, scheme != "light", role) {
+                return Cow::Owned(color);
+            }
+        }
+        // The desktop's Material palette, else Reze red.
+        if accent == "system" {
+            if let Some(color) = system_color(scheme, role) {
+                return Cow::Borrowed(color);
+            }
+        }
+        crate::seed::seed_of(DEFAULT_SEED)
+            .and_then(|seed| crate::seed::role(seed, scheme != "light", role))
+            .map(Cow::Owned)
+            .unwrap_or(Cow::Borrowed(if scheme == "light" { light } else { dark }))
     }
 
     fn apply(&self) {
         let value = self.value.borrow();
         let scheme = Self::scheme(&value);
-        let theme = &value["theme"];
+        let theme = Self::theme(&value);
         let variant = Self::variant(&value, scheme);
         let mut css = crate::settings::scale_css(include_str!("style.css"));
         let mut ink = std::collections::HashMap::new();
@@ -437,7 +431,12 @@ impl Skin {
             ("sidebar", ".workspace-drawer"),
             ("toolbar", ".window-header"),
         ] {
-            if let Some(style) = artwork_style(
+            // Layers from the top: the pattern, then the artwork's veil and picture.
+            let mut layers: Vec<Layer> = Vec::new();
+            if area == "reader" {
+                layers.extend(pattern_layers(&variant["background"]));
+            }
+            layers.extend(artwork_layers(
                 theme,
                 &variant["artwork"][area],
                 if area == "reader" {
@@ -445,11 +444,24 @@ impl Skin {
                 } else {
                     "smd_surface"
                 },
-            ) {
-                writeln!(css, "{selector} {{ {style} }}").unwrap();
+            ));
+            if !layers.is_empty() {
+                let list = |part: fn(&Layer) -> &str| layers.iter().map(part).collect::<Vec<_>>().join(", ");
+                writeln!(
+                    css,
+                    "{selector} {{ background-image: {}; background-position: {}; background-size: {}; background-repeat: {}; }}",
+                    list(|layer| &layer.image),
+                    list(|layer| &layer.position),
+                    list(|layer| &layer.size),
+                    list(|layer| &layer.repeat),
+                )
+                .unwrap();
             }
         }
         self.provider.load_from_data(&css);
+        SWATCH_AREAS.with(|areas| {
+            areas.borrow_mut().retain(|area| area.upgrade().inspect(|area| area.queue_draw()).is_some());
+        });
         crate::glass::refresh();
     }
 
@@ -497,7 +509,7 @@ impl Skin {
         let theme_card = crate::settings::card();
         for (key, title, default) in [
             ("scheme", n_("Workspace theme"), "system"),
-            ("fullscreen", n_("Fullscreen theme"), "black"),
+            ("fullscreen", n_("Fullscreen theme"), "system"),
         ] {
             let theme_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
             theme_row.add_css_class("appearance-row");
@@ -534,18 +546,11 @@ impl Skin {
         let accent_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
         accent_row.add_css_class("appearance-row");
         accent_row.append(&gtk::Label::builder().label(tr("Theme color")).xalign(0.0).build());
-        let accent = crate::choice::ChoiceField::from_strings(&ACCENTS.map(|(_, label)| tr(label)));
-        accent.widget().update_property(&[gtk::accessible::Property::Description(tr("Theme color"))]);
         FADE_ROOT.with(|cell| cell.replace(Some(root.downgrade())));
         let chosen = Self::accent(&skin.value.borrow()).to_owned();
-        let custom_index = ACCENTS.len() as u32 - 1;
-        let seeded = crate::seed::seed_of(&chosen);
-        accent.set_selected(match seeded {
-            Some(_) => custom_index,
-            None => ACCENTS.iter().position(|(id, _)| *id == chosen).unwrap_or(0) as u32,
-        });
-        accent.widget().set_sensitive(skin.value.borrow()["theme"]["variants"].is_null());
-        // The custom colour picker, under the field while Custom is chosen.
+        let swatches = Swatches::new(&chosen);
+        swatches.flow.set_sensitive(skin.value.borrow()["theme"]["variants"].is_null());
+        // The custom colour picker, under the swatches while Custom is chosen.
         let custom_picker = gtk::Revealer::builder()
             .transition_type(gtk::RevealerTransitionType::SlideDown)
             .transition_duration(260)
@@ -553,68 +558,80 @@ impl Skin {
         let build_picker = {
             let reference = skin.clone();
             let report = notify.clone();
-            let field = accent.clone();
+            let marks = swatches.clone();
+            let reveal = custom_picker.downgrade();
             move |seed: crate::seed::Rgb| -> gtk::Widget {
                 let apply_to = reference.clone();
                 let apply_report = report.clone();
                 let reset_to = reference.clone();
                 let reset_report = report.clone();
-                let reset_field = field.clone();
+                let reset_marks = marks.clone();
+                let reset_reveal = reveal.clone();
                 crate::seed_picker::picker(
                     seed,
                     Rc::new(move |rgb| apply_to.update("accent", json!(crate::seed::hex(rgb)), apply_report.as_ref())),
                     Rc::new(move || {
-                        reset_to.update("accent", json!("system"), reset_report.as_ref());
-                        reset_field.set_selected(0);
+                        reset_to.update("accent", json!("red"), reset_report.as_ref());
+                        reset_marks.mark("red");
+                        if let Some(revealer) = reset_reveal.upgrade() {
+                            revealer.set_reveal_child(false);
+                        }
                     }),
                 )
                 .upcast()
             }
         };
         let build_picker = Rc::new(build_picker);
-        if let Some(seed) = seeded {
+        if let Some(seed) = crate::seed::seed_of(&chosen) {
             custom_picker.set_child(Some(&build_picker(seed)));
             custom_picker.set_reveal_child(true);
         }
-        let reference = skin.clone();
-        let report = notify.clone();
-        let reveal = custom_picker.downgrade();
-        let rebuild = build_picker.clone();
-        accent.connect_selected_notify(move |field| {
-            let Some((id, _)) = ACCENTS.get(field.selected() as usize) else { return };
-            let current = Self::accent(&reference.value.borrow()).to_owned();
-            let next = if *id == "custom" {
-                match crate::seed::seed_of(&current) {
-                    Some(_) => current.clone(),
-                    None => {
-                        let primary = Self::role("primary");
-                        let rgb = [primary.red(), primary.green(), primary.blue()]
-                            .map(|c| (c * 255.0).round() as u32);
-                        crate::seed::hex(crate::seed::near((rgb[0] << 16) | (rgb[1] << 8) | rgb[2]))
-                    }
-                }
-            } else {
-                (*id).to_owned()
-            };
-            if next != current {
-                reference.update("accent", json!(next), report.as_ref());
-            }
-            if let Some(revealer) = reveal.upgrade() {
-                match crate::seed::seed_of(&next) {
-                    Some(seed) => {
-                        if revealer.child().is_none() || next != current {
-                            revealer.set_child(Some(&rebuild(seed)));
+        for (index, (id, _, kind)) in SWATCHES.iter().enumerate() {
+            let reference = skin.clone();
+            let report = notify.clone();
+            let reveal = custom_picker.downgrade();
+            let rebuild = build_picker.clone();
+            let marks = swatches.clone();
+            swatches.buttons[index].connect_clicked(move |_| {
+                let current = Self::accent(&reference.value.borrow()).to_owned();
+                let next = if *kind == Kind::Custom {
+                    match crate::seed::seed_of(&current) {
+                        Some(_) => current.clone(),
+                        None => {
+                            let primary = Self::role("primary");
+                            let rgb = [primary.red(), primary.green(), primary.blue()]
+                                .map(|c| (c * 255.0).round() as u32);
+                            crate::seed::hex(crate::seed::near((rgb[0] << 16) | (rgb[1] << 8) | rgb[2]))
                         }
-                        revealer.set_reveal_child(true);
                     }
-                    None => revealer.set_reveal_child(false),
+                } else {
+                    (*id).to_owned()
+                };
+                marks.mark(&next);
+                if next != current {
+                    reference.update("accent", json!(next), report.as_ref());
+                    if *kind == Kind::Cat {
+                        meow();
+                    }
                 }
-            }
-        });
-        accent_row.append(accent.widget());
+                if let Some(revealer) = reveal.upgrade() {
+                    match crate::seed::seed_of(&next) {
+                        Some(seed) => {
+                            if revealer.child().is_none() || next != current {
+                                revealer.set_child(Some(&rebuild(seed)));
+                            }
+                            revealer.set_reveal_child(true);
+                        }
+                        None => revealer.set_reveal_child(false),
+                    }
+                }
+            });
+        }
+        accent_row.append(&swatches.flow);
+        accent_row.append(&swatches.caption);
         accent_row.append(&custom_picker);
         accent_row.append(&crate::settings::note(tr(
-            "System uses your desktop accent when available; otherwise app blue. Choose a color independently of light or dark mode.",
+            "Each color tints the whole app, paper included. System follows your desktop accent; multicolor palettes add a quiet background pattern.",
         )));
         theme_card.append(&accent_row);
         let report = notify.clone();
@@ -629,7 +646,7 @@ impl Skin {
             watch_motion(&switch, false);
         }
         theme_card.append(&motion_row);
-        let picker_field = accent.clone();
+        let picker_field = swatches.clone();
         section.append(&theme_card);
         section.append(&crate::settings::heading(tr("Custom theme")));
         let custom = crate::settings::card();
@@ -664,7 +681,7 @@ impl Skin {
             if let Some(label) = display.upgrade() {
                 label.set_text(next["name"].as_str().unwrap_or(tr("Built-in appearance")));
             }
-            picker_field.widget().set_sensitive(next["variants"].is_null());
+            picker_field.flow.set_sensitive(next["variants"].is_null());
             reference.update("theme", next, report.as_ref());
         });
         let file = gtk::Button::with_label(tr("Import theme…"));
@@ -733,7 +750,7 @@ impl Skin {
             let (owner, report) = (parent.clone(), notify.clone());
             guide.connect_clicked(move |button| {
                 // The reference ships inside the app and opens as a note tab.
-                let path = glib::user_cache_dir().join("super-md/Theme authoring guide.md");
+                let path = crate::app_dirs::cache().join("Theme authoring guide.md");
                 let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, THEME_GUIDE));
                 let app = owner.as_ref().and_then(glib::WeakRef::upgrade).and_then(|window| window.application());
                 match (written, app) {
@@ -752,7 +769,7 @@ impl Skin {
                 return;
             };
             let dialog = gtk::FileDialog::builder()
-                .title(tr("Import Super MD theme"))
+                .title(tr("Import Reze theme"))
                 .modal(true)
                 .build();
             let reference = skin.clone();
@@ -848,7 +865,100 @@ fn is_hex(color: &str) -> bool {
         .is_some_and(|rgb| rgb.len() == 6 && rgb.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
-fn artwork_style(theme: &Value, art: &Value, surface: &str) -> Option<String> {
+/// One CSS background layer.
+struct Layer {
+    image: String,
+    position: String,
+    size: String,
+    repeat: String,
+}
+
+impl Layer {
+    fn new(image: String, position: &str, size: String, repeat: &str) -> Self {
+        Self { image, position: position.into(), size, repeat: repeat.into() }
+    }
+}
+
+/// A theme's background pattern, drawn as the web edition draws it
+/// (`src/customTheme.ts`): the app's own geometry, never theme-supplied SVG.
+fn pattern_layers(background: &Value) -> Vec<Layer> {
+    let Some(color) = background["color"].as_str().filter(|ink| is_hex(ink)) else { return Vec::new() };
+    let number = |key: &str, fallback: f64, low: f64, high: f64| {
+        background[key].as_f64().filter(|value| value.is_finite()).unwrap_or(fallback).clamp(low, high)
+    };
+    let opacity = number("opacity", 0.06, 0.0, 0.25);
+    let spacing = number("spacing", 24.0, 12.0, 192.0).round();
+    let angle = number("angle", 0.0, 0.0, 360.0);
+    let ink = format!("alpha({color}, {opacity:.3})");
+    let tile = format!("{spacing}px {spacing}px");
+    match background["pattern"].as_str() {
+        Some("dots") => vec![Layer::new(format!("radial-gradient(circle, {ink} 1.3px, transparent 1.8px)"), "0 0", tile, "repeat")],
+        Some("grid") => vec![
+            Layer::new(format!("linear-gradient({ink} 1px, transparent 1px)"), "0 0", tile.clone(), "repeat"),
+            Layer::new(format!("linear-gradient(90deg, {ink} 1px, transparent 1px)"), "0 0", tile, "repeat"),
+        ],
+        Some("diagonal") => {
+            let angle = if angle == 0.0 { 45.0 } else { angle };
+            let gap = spacing - 1.0;
+            vec![Layer::new(
+                format!("repeating-linear-gradient({angle}deg, transparent 0px, transparent {gap}px, {ink} {gap}px, {ink} {spacing}px)"),
+                "0 0",
+                "auto".into(),
+                "no-repeat",
+            )]
+        }
+        Some("gradient") => vec![Layer::new(format!("linear-gradient({angle}deg, transparent, {ink})"), "0 0", "auto".into(), "no-repeat")],
+        Some("paws") => {
+            let size = number("size", 24.0, 8.0, 64.0).min(spacing * 0.8);
+            paw_tile(color, opacity, spacing, size, angle)
+                .map(|uri| vec![Layer::new(format!("url(\"{uri}\")"), "0 0", tile, "repeat")])
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The web edition's paw print as a repeat tile, rendered once at 2x.
+fn paw_tile(color: &str, opacity: f64, spacing: f64, size: f64, angle: f64) -> Option<String> {
+    let half = spacing / 2.0;
+    let scale = size / 32.0;
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{spacing}" height="{spacing}" viewBox="0 0 {spacing} {spacing}"><g fill="{color}" opacity="{opacity}" transform="translate({half} {half}) rotate({angle}) scale({scale}) translate(-16 -16)"><ellipse cx="6" cy="12" rx="3.6" ry="5" transform="rotate(-28 6 12)"/><ellipse cx="13" cy="6.5" rx="3.5" ry="4.8" transform="rotate(-9 13 6.5)"/><ellipse cx="21" cy="7" rx="3.5" ry="4.8" transform="rotate(12 21 7)"/><ellipse cx="27" cy="13" rx="3.5" ry="4.8" transform="rotate(30 27 13)"/><path d="M7.5 24c0-4 5-11 9-11s9 7 9 11c0 6-6 3-9 3s-9 3-9-3Z"/></g></svg>"#
+    );
+    let mut hash = DefaultHasher::new();
+    svg.hash(&mut hash);
+    let directory = glib::user_cache_dir().join("super-md/native-gtk-artwork");
+    let file = directory.join(format!("paws-{:016x}.png", hash.finish()));
+    if !file.is_file() {
+        let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).ok()?;
+        let side = (spacing * 2.0) as u32;
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(side, side)?;
+        resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(2.0, 2.0), &mut pixmap.as_mut());
+        let texture = gdk::MemoryTexture::new(
+            side as i32,
+            side as i32,
+            gdk::MemoryFormat::R8g8b8a8Premultiplied,
+            &glib::Bytes::from(pixmap.data()),
+            side as usize * 4,
+        );
+        std::fs::create_dir_all(directory).ok()?;
+        texture.save_to_png(&file).ok()?;
+    }
+    Some(gio::File::for_path(&file).uri().to_string())
+}
+
+fn artwork_layers(theme: &Value, art: &Value, surface: &str) -> Vec<Layer> {
+    artwork_style(theme, art, surface)
+        .map(|(uri, alpha, position, sizing)| {
+            vec![
+                Layer::new(format!("linear-gradient(alpha(@{surface}, {alpha}), alpha(@{surface}, {alpha}))"), "center", "cover".into(), "no-repeat"),
+                Layer::new(format!("url(\"{uri}\")"), position, sizing.into(), "no-repeat"),
+            ]
+        })
+        .unwrap_or_default()
+}
+
+fn artwork_style(theme: &Value, art: &Value, surface: &str) -> Option<(String, f64, &'static str, &'static str)> {
     let id = art["image"].as_str()?;
     let image = if let Some(key) = id.strip_prefix("asset:") {
         theme["assets"][key].as_str()?
@@ -860,7 +970,7 @@ fn artwork_style(theme: &Value, art: &Value, surface: &str) -> Option<String> {
     }
     let mut hash = DefaultHasher::new();
     image.hash(&mut hash);
-    let directory = glib::user_cache_dir().join("super-md/native-gtk-artwork");
+    let directory = crate::app_dirs::cache().join("native-gtk-artwork");
     let file = directory.join(format!("{:016x}.png", hash.finish()));
     if !file.is_file() {
         let texture = crate::assets::Image::Embedded(Arc::from(image)).texture(
@@ -889,7 +999,8 @@ fn artwork_style(theme: &Value, art: &Value, surface: &str) -> Option<String> {
         "bottom-right" => "right bottom",
         _ => "center",
     };
-    Some(format!("background-image: linear-gradient(alpha(@{surface}, {alpha}), alpha(@{surface}, {alpha})), url(\"{uri}\"); background-position: center, {position}; background-size: cover, {sizing}; background-repeat: no-repeat;"))
+    let _ = surface;
+    Some((uri.to_string(), alpha, position, sizing))
 }
 
 /// The desktop's Material palette, read like the Qt edition's `read_system_palette`.
@@ -910,6 +1021,12 @@ fn system_color(scheme: &str, role: &str) -> Option<&'static str> {
         "on-primary" => "onPrimary",
         "primary-container" => "primaryContainer",
         "on-primary-container" => "onPrimaryContainer",
+        "secondary-container" => "secondaryContainer",
+        "on-secondary-container" => "onSecondaryContainer",
+        "tertiary" => "tertiary",
+        "on-tertiary" => "onTertiary",
+        "tertiary-container" => "tertiaryContainer",
+        "on-tertiary-container" => "onTertiaryContainer",
         _ => return None,
     };
     PALETTE.with(|cell| {
@@ -1112,4 +1229,300 @@ fn crossfade() {
         }
         glib::ControlFlow::Continue
     });
+}
+
+/// The theme colour swatches: a row of round buttons. The chosen one morphs
+/// into a rounded square, the Material 3 Expressive shape change.
+#[derive(Clone)]
+struct Swatches {
+    flow: gtk::FlowBox,
+    caption: gtk::Label,
+    buttons: Rc<Vec<gtk::Button>>,
+}
+
+impl Swatches {
+    fn new(chosen: &str) -> Self {
+        let flow = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .column_spacing(2)
+            .row_spacing(2)
+            .min_children_per_line(6)
+            .max_children_per_line(11)
+            .homogeneous(true)
+            .accessible_role(gtk::AccessibleRole::RadioGroup)
+            .build();
+        flow.add_css_class("accent-swatches");
+        flow.update_property(&[gtk::accessible::Property::Label(tr("Theme color"))]);
+        let caption = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["settings-note", "accent-caption"])
+            .build();
+        let mut buttons = Vec::new();
+        for &(id, label, kind) in SWATCHES {
+            let area = gtk::DrawingArea::builder().content_width(44).content_height(44).build();
+            let button = gtk::Button::builder()
+                .child(&area)
+                .accessible_role(gtk::AccessibleRole::Radio)
+                .css_classes(["accent-swatch"])
+                .halign(gtk::Align::Center)
+                .valign(gtk::Align::Center)
+                .build();
+            button.set_overflow(gtk::Overflow::Hidden);
+            if kind == Kind::Cat {
+                button.add_css_class("cat");
+            }
+            button.update_property(&[gtk::accessible::Property::Label(tr(label))]);
+            crate::glass::tip(&button, tr(label));
+            let owner = button.downgrade();
+            area.set_draw_func(move |_, cairo, width, height| {
+                let chosen = owner.upgrade().is_some_and(|button| button.has_css_class("chosen"));
+                draw_swatch(cairo, width as f64, height as f64, id, kind, chosen);
+            });
+            SWATCH_AREAS.with(|areas| areas.borrow_mut().push(area.downgrade()));
+            flow.insert(&button, -1);
+            buttons.push(button);
+        }
+        let swatches = Self { flow, caption, buttons: Rc::new(buttons) };
+        swatches.mark(chosen);
+        swatches
+    }
+
+    /// Shows `accent` as chosen; a hex seed is the Custom swatch.
+    fn mark(&self, accent: &str) {
+        let chosen = if crate::seed::seed_of(accent).is_some() {
+            Some(SWATCHES.len() - 1)
+        } else {
+            SWATCHES.iter().position(|(id, ..)| *id == accent)
+        };
+        for (index, button) in self.buttons.iter().enumerate() {
+            let on = Some(index) == chosen;
+            if on {
+                button.add_css_class("chosen");
+            } else {
+                button.remove_css_class("chosen");
+            }
+            button.update_state(&[gtk::accessible::State::Checked(if on { gtk::AccessibleTristate::True } else { gtk::AccessibleTristate::False })]);
+            if let Some(area) = button.child() {
+                area.queue_draw();
+            }
+        }
+        let text = chosen.map(|index| {
+            let (_, label, kind) = SWATCHES[index];
+            let kind = match kind {
+                Kind::System => tr("Follows your desktop"),
+                Kind::Reze => tr("Reze palette"),
+                Kind::Mono => tr("Material palette from one color"),
+                Kind::Multi => tr("Multicolor palette"),
+                Kind::Cat => tr("Cozy cats behind your notes"),
+                Kind::Custom => tr("Your own color"),
+            };
+            format!("{} · {kind}", tr(label))
+        });
+        self.caption.set_text(text.as_deref().unwrap_or(""));
+    }
+}
+
+/// The colours a swatch shows, for the scheme in use.
+fn swatch_colors(id: &str, kind: Kind, dark: bool) -> Vec<gdk::RGBA> {
+    let parse = |hex: &str| gdk::RGBA::parse(hex).ok();
+    let seeded = |seed: &str, roles: &[&str]| -> Vec<gdk::RGBA> {
+        crate::seed::seed_of(seed)
+            .map(|seed| roles.iter().filter_map(|role| crate::seed::role(seed, dark, role)).filter_map(|hex| parse(&hex)).collect())
+            .unwrap_or_default()
+    };
+    match kind {
+        Kind::Reze => seeded(DEFAULT_SEED, &["primary", "secondary-container", "tertiary", "surface-high"]),
+        Kind::Mono => ACCENT_SEEDS
+            .iter()
+            .find(|(name, _)| *name == id)
+            .map(|(_, seed)| seeded(seed, &["primary"]))
+            .unwrap_or_default(),
+        Kind::System => {
+            let scheme = if dark { "dark" } else { "light" };
+            match (system_color(scheme, "primary"), system_color(scheme, "primary-container")) {
+                (Some(primary), Some(container)) => [primary, container].into_iter().filter_map(parse).collect(),
+                _ => seeded(DEFAULT_SEED, &["primary", "primary-container"]),
+            }
+        }
+        Kind::Multi | Kind::Cat => {
+            let Some(doc) = palette(id) else { return Vec::new() };
+            let variants = &doc["variants"];
+            let variant = &variants[if dark { "dark" } else { "light" }];
+            let colors = &variant["colors"];
+            let roles: &[&str] = if kind == Kind::Cat {
+                &["primary-container", "on-primary-container"]
+            } else {
+                &["primary", "heading", "surface-high"]
+            };
+            roles.iter().filter_map(|role| colors[*role].as_str().and_then(parse)).collect()
+        }
+        Kind::Custom => Vec::new(),
+    }
+}
+
+fn draw_swatch(cairo: &gtk::cairo::Context, width: f64, height: f64, id: &str, kind: Kind, chosen: bool) {
+    let dark = SKIN.with(|slot| slot.get().map(|skin| Skin::scheme(&skin.value.borrow()) != "light")).unwrap_or(true);
+    let paint = |color: &gdk::RGBA| {
+        cairo.set_source_rgba(color.red() as f64, color.green() as f64, color.blue() as f64, color.alpha() as f64);
+    };
+    let colors = swatch_colors(id, kind, dark);
+    let (cx, cy) = (width / 2.0, height / 2.0);
+    match (kind, colors.as_slice()) {
+        (Kind::Custom, _) => {
+            // A hue wheel.
+            let radius = width.max(height);
+            for step in 0..36 {
+                let hue = step as f64 * 10.0;
+                let [r, g, b] = hsv(hue, if dark { 0.5 } else { 0.62 }, if dark { 0.92 } else { 0.84 });
+                cairo.set_source_rgb(r, g, b);
+                let from = (hue - 90.0).to_radians();
+                cairo.move_to(cx, cy);
+                cairo.arc(cx, cy, radius, from, from + 10.5_f64.to_radians());
+                cairo.close_path();
+                let _ = cairo.fill();
+            }
+        }
+        (Kind::System, [primary, container, ..]) => {
+            // Split on the diagonal: the desktop's accent and its container.
+            paint(container);
+            let _ = cairo.paint();
+            paint(primary);
+            cairo.move_to(0.0, 0.0);
+            cairo.line_to(width, 0.0);
+            cairo.line_to(0.0, height);
+            cairo.close_path();
+            let _ = cairo.fill();
+        }
+        (Kind::Multi, [top, left, right, ..]) => {
+            // Material's palette swatch: a half and two quarters.
+            paint(right);
+            let _ = cairo.paint();
+            paint(top);
+            cairo.rectangle(0.0, 0.0, width, cy);
+            let _ = cairo.fill();
+            paint(left);
+            cairo.rectangle(0.0, cy, cx, height - cy);
+            let _ = cairo.fill();
+        }
+        (Kind::Reze, [primary, secondary, tertiary, surface, ..]) => {
+            // Four tones of one seed, in quarters.
+            for (color, x, y) in [(primary, 0.0, 0.0), (tertiary, cx, 0.0), (secondary, 0.0, cy), (surface, cx, cy)] {
+                paint(color);
+                cairo.rectangle(x, y, cx, cy);
+                let _ = cairo.fill();
+            }
+        }
+        (Kind::Cat, [fur, face, ..]) => {
+            paint(fur);
+            let _ = cairo.paint();
+            paint(face);
+            draw_cat(cairo, cx, cy, width / 28.0, fur);
+        }
+        (_, [solid, ..]) => {
+            paint(solid);
+            let _ = cairo.paint();
+        }
+        _ => {}
+    }
+    // A hairline so pale swatches keep their edge on any card.
+    cairo.set_source_rgba(0.5, 0.5, 0.5, 0.22);
+    cairo.set_line_width(1.0);
+    cairo.rectangle(0.5, 0.5, width - 1.0, height - 1.0);
+    let _ = cairo.stroke();
+    if chosen && kind != Kind::Cat {
+        let surface = Skin::role("surface");
+        let ink = Skin::role("text");
+        paint(&surface);
+        cairo.arc(cx, cy, 11.0, 0.0, std::f64::consts::TAU);
+        let _ = cairo.fill();
+        paint(&ink);
+        cairo.set_line_width(2.4);
+        cairo.set_line_cap(gtk::cairo::LineCap::Round);
+        cairo.set_line_join(gtk::cairo::LineJoin::Round);
+        cairo.move_to(cx - 5.0, cy + 0.2);
+        cairo.line_to(cx - 1.6, cy + 3.6);
+        cairo.line_to(cx + 5.2, cy - 3.6);
+        let _ = cairo.stroke();
+    }
+}
+
+/// A sleepy cat face, drawn on a 24-unit grid around (`cx`, `cy`).
+fn draw_cat(cairo: &gtk::cairo::Context, cx: f64, cy: f64, scale: f64, fur: &gdk::RGBA) {
+    let _ = cairo.save();
+    cairo.translate(cx - 12.0 * scale, cy - 12.0 * scale);
+    cairo.scale(scale, scale);
+    // Ears and head.
+    for (base, tip, inner) in [((4.4, 11.0), (5.0, 3.4), (10.4, 7.4)), ((19.6, 11.0), (19.0, 3.4), (13.6, 7.4))] {
+        cairo.move_to(base.0, base.1);
+        cairo.line_to(tip.0, tip.1);
+        cairo.line_to(inner.0, inner.1);
+        cairo.close_path();
+        let _ = cairo.fill();
+    }
+    let _ = cairo.save();
+    cairo.translate(12.0, 13.6);
+    cairo.scale(8.2, 6.6);
+    cairo.arc(0.0, 0.0, 1.0, 0.0, std::f64::consts::TAU);
+    let _ = cairo.restore();
+    let _ = cairo.fill();
+    // Whiskers.
+    cairo.set_line_width(0.7);
+    cairo.set_line_cap(gtk::cairo::LineCap::Round);
+    for (from, to) in [((5.0, 15.2), (1.4, 14.4)), ((5.2, 16.6), (1.8, 17.6)), ((19.0, 15.2), (22.6, 14.4)), ((18.8, 16.6), (22.2, 17.6))] {
+        cairo.move_to(from.0, from.1);
+        cairo.line_to(to.0, to.1);
+    }
+    let _ = cairo.stroke();
+    // Closed eyes and a nose, in the fur colour.
+    cairo.set_source_rgba(fur.red() as f64, fur.green() as f64, fur.blue() as f64, 1.0);
+    cairo.set_line_width(1.2);
+    for x in [8.6, 15.4] {
+        cairo.arc(x, 12.4, 1.7, 0.25 * std::f64::consts::PI, 0.75 * std::f64::consts::PI);
+        let _ = cairo.stroke();
+    }
+    cairo.move_to(11.0, 15.4);
+    cairo.line_to(13.0, 15.4);
+    cairo.line_to(12.0, 16.6);
+    cairo.close_path();
+    let _ = cairo.fill();
+    let _ = cairo.restore();
+}
+
+fn hsv(hue: f64, saturation: f64, value: f64) -> [f64; 3] {
+    let chroma = value * saturation;
+    let sector = hue / 60.0;
+    let x = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
+    let (r, g, b) = match sector as u32 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let m = value - chroma;
+    [r + m, g + m, b + m]
+}
+
+/// The Lazy Sunday easter egg: one short meow when the cats arrive, unless
+/// the desktop turned event sounds off.
+fn meow() {
+    if gtk::Settings::default().is_some_and(|settings| !settings.is_gtk_enable_event_sounds()) {
+        return;
+    }
+    let path = glib::user_cache_dir().join("super-md/meow.ogg");
+    if !path.is_file() {
+        let written = path
+            .parent()
+            .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+            && std::fs::write(&path, include_bytes!("meow.ogg")).is_ok();
+        if !written {
+            return;
+        }
+    }
+    let media = gtk::MediaFile::for_filename(&path);
+    media.set_volume(0.7);
+    media.play();
+    MEOW.with(|slot| slot.replace(Some(media)));
 }

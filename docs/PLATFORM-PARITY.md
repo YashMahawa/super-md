@@ -1,6 +1,6 @@
 # Shared product, native platform behavior
 
-Super MD uses native Qt Quick/Material controls on desktop and native Jetpack
+Reze uses native Qt Quick/Material controls on desktop and native Jetpack
 Compose Material 3 Expressive controls on Android. They share document editing,
 math/diagram/plot rendering, portable SMD preparation and the Rust/Typst PDF
 engine. Neither platform uses DOM printing for PDF layout.
@@ -39,7 +39,7 @@ runtime download is involved. The Apache-2.0 license ships on both platforms.
 
 ## Windows and tabs
 
-Desktop: drag tabs to reorder or between Super MD windows. Release a drag
+Desktop: drag tabs to reorder or between Reze windows. Release a drag
 outside the tab strips to detach, or use a tab's right-click "Move to new
 window" command. Escape cancels a drag. Transfers flush the latest edit before
 changing ownership, preserve embedded assets and bounded Source undo/caret and

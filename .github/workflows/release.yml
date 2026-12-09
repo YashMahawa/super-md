@@ -61,7 +61,7 @@ jobs:
               *-*) prerelease=--prerelease ;;
               *) prerelease= ;;
             esac
-            gh release create "$RELEASE_TAG" --verify-tag --draft $prerelease --title "Super MD $RELEASE_TAG" --notes-file RELEASE_NOTES.md
+            gh release create "$RELEASE_TAG" --verify-tag --draft $prerelease --title "Reze $RELEASE_TAG" --notes-file RELEASE_NOTES.md
           fi
 
   linux:
@@ -127,11 +127,11 @@ jobs:
           export SUPERMD_BUILD_PYTHON="$(command -v python)"
           npm ci
           npm run android:release
-          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Super-MD-${{ needs.prepare.outputs.version }}-arm64-release.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Reze-${{ needs.prepare.outputs.version }}-arm64-release.apk"
       - name: Verify signing, variant, alignment and tagged source identity
-        run: bash "$RUNNER_TEMP/verify-release-apk.sh" "$RUNNER_TEMP/Super-MD-${{ needs.prepare.outputs.version }}-arm64-release.apk" "${{ needs.prepare.outputs.version }}" "$(git rev-parse HEAD)"
+        run: bash "$RUNNER_TEMP/verify-release-apk.sh" "$RUNNER_TEMP/Reze-${{ needs.prepare.outputs.version }}-arm64-release.apk" "${{ needs.prepare.outputs.version }}" "$(git rev-parse HEAD)"
       - name: Attach the verified APK to the draft
-        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/Super-MD-${{ needs.prepare.outputs.version }}-arm64-release.apk" --clobber
+        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/Reze-${{ needs.prepare.outputs.version }}-arm64-release.apk" --clobber
 
   publish:
     needs: [prepare, linux, android]

@@ -19,7 +19,7 @@ pub(super) fn settings_page(notify: Notify) -> gtk::Widget {
     section.add_css_class("agent-setup");
     section.append(&heading(tr("AI agents")));
     section.append(&note(tr(
-        "Let AI agents read and edit the notes open in Super MD through its MCP server: on this computer, or from the web through your own Cloudflare tunnel.",
+        "Let AI agents read and edit the notes open in Reze through its MCP server: on this computer, or from the web through your own Cloudflare tunnel.",
     )));
     let stack = gtk::Stack::builder()
         .vhomogeneous(false)
@@ -252,7 +252,7 @@ fn local_tab(notify: Notify) -> gtk::Widget {
     let live_dot = dot();
     set_dot(&live_dot, if crate::agent_bridge::is_running() { "on" } else { "off" });
     live.append(&live_dot);
-    let (text, _) = text_block(tr("Live Agent Access"), tr("Share open tabs with MCP clients configured for Super MD"));
+    let (text, _) = text_block(tr("Live Agent Access"), tr("Share open tabs with MCP clients configured for Reze"));
     live.append(&text);
     let switch = gtk::Switch::builder().active(crate::agent_bridge::is_running()).valign(gtk::Align::Center).build();
     switch.update_property(&[gtk::accessible::Property::Label(tr("Live Agent Access"))]);
@@ -273,7 +273,7 @@ fn local_tab(notify: Notify) -> gtk::Widget {
     let (text, detail) = text_block(
         tr("MCP command"),
         &launcher.as_ref().map_or_else(
-            || tr("Not found. Install Super MD with the one-line installer or a package to get the super-md command.").to_owned(),
+            || tr("Not found. Install Reze with the one-line installer or a package to get the reze command.").to_owned(),
             |path| home_short(&path.display().to_string()),
         ),
     );
@@ -316,7 +316,7 @@ fn local_tab(notify: Notify) -> gtk::Widget {
         if let Some(launcher) = launcher.clone() {
             let add = small_button(tr("Add"));
             add.set_visible(false);
-            add.set_tooltip_text(Some(&trf!("Add Super MD and its skill to {agent}", agent = client.name())));
+            add.set_tooltip_text(Some(&trf!("Add Reze and its skill to {agent}", agent = client.name())));
             crate::glass::install(&add);
             let notify = notify.clone();
             add.connect_clicked(move |button| {
@@ -337,12 +337,12 @@ fn local_tab(notify: Notify) -> gtk::Widget {
                         }
                     }
                     match (error, result["mcp"].as_str()) {
-                        (Some(error), _) => notify(&trf!("Could not add Super MD to {agent}: {error}", agent = client.name(), error = error)),
+                        (Some(error), _) => notify(&trf!("Could not add Reze to {agent}: {error}", agent = client.name(), error = error)),
                         (None, Some("kept-existing")) => notify(&trf!(
                             "{agent} already has a different super-md server; it was left as it is.",
                             agent = client.name()
                         )),
-                        _ => notify(&trf!("Added Super MD to {agent}. Restart it to connect.", agent = client.name())),
+                        _ => notify(&trf!("Added Reze to {agent}. Restart it to connect.", agent = client.name())),
                     }
                 });
             });
@@ -384,8 +384,8 @@ fn local_tab(notify: Notify) -> gtk::Widget {
     let skill = card();
     let item = row();
     let (text, _) = text_block(
-        tr("Super MD skill"),
-        tr("Teaches agents to write Super MD notes, diagrams and slides, with its example images. Upload the .zip in Claude (Settings › Capabilities › Skills) or unzip it into ~/.codex/skills."),
+        tr("Reze skill"),
+        tr("Teaches agents to write Reze notes, diagrams and slides, with its example images. Upload the .zip in Claude (Settings › Capabilities › Skills) or unzip it into ~/.codex/skills."),
     );
     item.append(&text);
     let export = small_button(tr("Export skill .zip…"));
@@ -405,11 +405,11 @@ fn local_tab(notify: Notify) -> gtk::Widget {
 
 fn local_steps() -> Vec<(String, Vec<String>)> {
     vec![
-        (tr("Turn on Live Agent Access above. Agents only see the notes open in Super MD.").to_owned(), vec![]),
+        (tr("Turn on Live Agent Access above. Agents only see the notes open in Reze.").to_owned(), vec![]),
         (tr("Press Add next to your agent, or press Copy and paste the configuration into the file shown under its name.").to_owned(), vec![]),
-        (tr("Restart the agent so it starts the Super MD MCP server. The first start sets up the MCP runtime once.").to_owned(), vec![]),
-        (tr("Optional: export the skill .zip and install it, so the agent writes notes in Super MD’s format.").to_owned(), vec![]),
-        (tr("Ask the agent about your notes, for example:").to_owned(), vec![tr("“Summarise the note I have open in Super MD.”").to_owned()]),
+        (tr("Restart the agent so it starts the Reze MCP server. The first start sets up the MCP runtime once.").to_owned(), vec![]),
+        (tr("Optional: export the skill .zip and install it, so the agent writes notes in Reze’s format.").to_owned(), vec![]),
+        (tr("Ask the agent about your notes, for example:").to_owned(), vec![tr("“Summarise the note I have open in Reze.”").to_owned()]),
     ]
 }
 
@@ -458,7 +458,7 @@ struct CloudWidgets {
 fn cloud_tab(notify: Notify) -> gtk::Widget {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let intro = note(tr(
-        "Reach the notes open here from claude.ai, ChatGPT or an agent on another computer. Press Get a link: Super MD opens a free Cloudflare quick tunnel on this computer, with no account and no Super MD server.",
+        "Reach the notes open here from claude.ai, ChatGPT or an agent on another computer. Press Get a link: Reze opens a free Cloudflare quick tunnel on this computer, with no account and no Reze server.",
     ));
     intro.add_css_class("agent-intro");
     page.append(&intro);
@@ -521,7 +521,7 @@ fn cloud_tab(notify: Notify) -> gtk::Widget {
     let heading_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     heading_row.add_css_class("agent-subhead");
     heading_row.append(&gtk::Label::builder().label(tr("Connect an agent")).xalign(0.0).hexpand(true).css_classes(["settings-strong"]).build());
-    heading_row.append(&guide_button(tr("Reach Super MD from the cloud"), cloud_steps()));
+    heading_row.append(&guide_button(tr("Reach Reze from the cloud"), cloud_steps()));
     page.append(&heading_row);
     let agents = card();
     let mut copies = Vec::new();
@@ -697,7 +697,7 @@ fn advanced(notify: Notify) -> gtk::Widget {
     let (text, tool_detail) = text_block("cloudflared", "");
     let describe_tool = move |detail: &gtk::Label| {
         detail.set_label(&cloud_mcp::cloudflared().map_or_else(
-            || tr("Not installed yet. Get a link downloads Cloudflare’s official build into Super MD’s folder, no sudo needed.").to_owned(),
+            || tr("Not installed yet. Get a link downloads Cloudflare’s official build into Reze’s folder, no sudo needed.").to_owned(),
             |path| home_short(&path.display().to_string()),
         ));
     };
@@ -777,7 +777,7 @@ fn show_cloud(widgets: &CloudWidgets, status: &Status) {
             if named { tr("Named tunnel") } else { tr("Quick link") }.to_owned(),
             match cloud_mcp::expired_quick_url() {
                 Some(url) if !named => trf!(
-                    "Your last link ({host}) stopped working when Super MD quit. Quick links change every time: get a new one and give it to your agents.",
+                    "Your last link ({host}) stopped working when Reze quit. Quick links change every time: get a new one and give it to your agents.",
                     host = url.trim_start_matches("https://")
                 ),
                 _ if named => trf!("Publishes this computer at {host}.", host = cloud_mcp::hostname()),
@@ -791,7 +791,7 @@ fn show_cloud(widgets: &CloudWidgets, status: &Status) {
             if named {
                 trf!("Agents can reach the notes open here at {host}.", host = url.trim_start_matches("https://").trim_end_matches("/mcp"))
             } else {
-                tr("Agents can reach the notes open here until you press Stop or quit Super MD.").to_owned()
+                tr("Agents can reach the notes open here until you press Stop or quit Reze.").to_owned()
             },
         ),
         Status::Failed(reason) => ("error", tr("Could not get a link").to_owned(), reason.clone()),
@@ -829,9 +829,9 @@ fn show_cloud(widgets: &CloudWidgets, status: &Status) {
         widgets.link_note.set_label(&if named {
             tr("This address stays the same. Keep the link private: it can read and edit your open notes.").to_owned()
         } else if cloud_mcp::token_in_link() {
-            tr("Paste it as a custom connector in claude.ai or ChatGPT, or copy a config below. It contains your token, so keep it private. The address changes each time you get a link and ends when Super MD quits.").to_owned()
+            tr("Paste it as a custom connector in claude.ai or ChatGPT, or copy a config below. It contains your token, so keep it private. The address changes each time you get a link and ends when Reze quits.").to_owned()
         } else {
-            tr("This link alone is refused: agents must send the token, which the configs below include. The address changes each time you get a link and ends when Super MD quits.").to_owned()
+            tr("This link alone is refused: agents must send the token, which the configs below include. The address changes each time you get a link and ends when Reze quits.").to_owned()
         });
     }
     widgets.link_copy.set_sensitive(online);
@@ -850,7 +850,7 @@ fn show_cloud(widgets: &CloudWidgets, status: &Status) {
 fn cloud_steps() -> Vec<(String, Vec<String>)> {
     vec![
         (
-            tr("Press Get a link. The first time, Super MD downloads cloudflared from Cloudflare’s GitHub releases into its own folder and checks it; no sudo or account.").to_owned(),
+            tr("Press Get a link. The first time, Reze downloads cloudflared from Cloudflare’s GitHub releases into its own folder and checks it; no sudo or account.").to_owned(),
             vec![],
         ),
         (tr("Wait a few seconds until it says Online.").to_owned(), vec![]),
@@ -860,7 +860,7 @@ fn cloud_steps() -> Vec<(String, Vec<String>)> {
         ),
         (
             tr("From a terminal, the same quick tunnel runs with one command:").to_owned(),
-            vec!["super-md agent mcp --quick-tunnel --root ~/Notes".to_owned()],
+            vec!["reze agent mcp --quick-tunnel --root ~/Notes".to_owned()],
         ),
         (
             trf!(

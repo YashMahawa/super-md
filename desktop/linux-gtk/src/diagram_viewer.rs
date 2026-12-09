@@ -412,6 +412,20 @@ pub(super) fn present(
         });
     }
     canvas.add_controller(click);
+    // Right-click copies the picture (SVG or PNG, the image, the GIF).
+    let menu_click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    {
+        let (width, height) = (image.intrinsic_width(), image.intrinsic_height());
+        let area = if width > 0 && height > 0 { gdk::Rectangle::new(0, 0, width, height) } else { gdk::Rectangle::new(0, 0, 800, 600) };
+        let media = crate::media_copy::Media { source: source.clone(), look, area };
+        menu_click.connect_pressed(move |gesture, _, x, y| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(canvas) = gesture.widget() {
+                crate::media_copy::popup_choices(&canvas, &media, Some((x, y)));
+            }
+        });
+    }
+    canvas.add_controller(menu_click);
     let motion = gtk::EventControllerMotion::new();
     let position = pointer.clone();
     motion.connect_motion(move |_, x, y| position.set(Some((x as f32, y as f32))));

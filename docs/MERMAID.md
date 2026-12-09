@@ -1,6 +1,6 @@
 # Mermaid rendering
 
-Super MD uses [Pele](https://github.com/obsidianmd/pele) 1.7.0 as a lazy-loaded fast path, with Mermaid.js retained for compatibility. Both run entirely offline.
+Reze uses [Pele](https://github.com/obsidianmd/pele) 1.7.0 as a lazy-loaded fast path, with Mermaid.js retained for compatibility. Both run entirely offline.
 
 ## Routing and fidelity
 
@@ -14,7 +14,7 @@ Pele's layouts differ from Mermaid.js, and its documentation explicitly notes th
 
 All generated SVG passes through the existing sanitizer and is displayed as an inert image, never executable inline HTML. Pele cannot fetch diagram images or execute click callbacks. The app controls renderer options and retains source/output/edge bounds.
 
-Pele normally uses CSS variables. Super MD resolves those variables inside SVG attributes, preserving literal label text, and removes custom-property declarations. This makes the vector self-contained for the native PDF engine and image viewer, without mounting it in the app DOM. Unresolved or cyclic variables trigger compatibility fallback rather than a broken export.
+Pele normally uses CSS variables. Reze resolves those variables inside SVG attributes, preserving literal label text, and removes custom-property declarations. This makes the vector self-contained for the native PDF engine and image viewer, without mounting it in the app DOM. Unresolved or cyclic variables trigger compatibility fallback rather than a broken export.
 
 The pinned Pele package's complete MIT and included Lucide ISC notices ship as `DIAGRAM-RENDERER-LICENSES.txt` in the offline reader resources.
 

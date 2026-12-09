@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Reze
+GenericName=Markdown Notes
+Comment=Reze — fast native Markdown notes: write, read and typeset Markdown and portable .smd study notes
+Exec=@EXEC@ %F
+TryExec=@TRYEXEC@
+Icon=dev.agichaos.Reze
+Terminal=false
+Categories=Office;TextEditor;
+Keywords=super md;supermd;markdown;notes;editor;smd;study;latex;maths;pdf;
+MimeType=application/vnd.supermd.smd;application/vnd.supermd.fmd;text/markdown;text/x-markdown;
+StartupNotify=true
+StartupWMClass=dev.agichaos.Reze

@@ -14,11 +14,11 @@ Keep a consistent palette, readable sans-serif labels, stroke widths and object 
 
 Make the useful drawing fill its viewport. Crop unused canvas; inspect the actual content bounds, not merely the SVG viewBox. For Matplotlib use tight layouts and deliberate plot bounds, with enough padding to retain axis labels. Do not embed a second title, step label, paragraph or tiny bottom legend inside an image if the surrounding note already supplies it. Put essential labels next to the relevant object; use one concise nearby legend only when needed. Avoid tiny captions and ornamental empty panels.
 
-## Contrast and Super MD theme adaptation
+## Contrast and Reze theme adaptation
 
 Choose a small semantic palette and check every label against its actual local fill, not only the page background. Aim for at least 4.5:1 for ordinary text and 3:1 for meaningful edges/arrowheads; do not use these numbers to excuse small type. Use large, regular-to-medium weight labels and substantial strokes at the final displayed size. A practical SVG starting point is 28–36-unit labels and 4–5-unit main strokes on a roughly 1000-unit canvas, then inspect at the real reading/PDF width. These are starting proportions, not a substitute for checking. Avoid hairline connections, pale annotation text and tiny secondary labels. Simplify, enlarge or split the figure when it would otherwise need small type.
 
-Super MD's **Diagram appearance** is separate from the page theme and from raster **Image appearance**. **Original** is the default and preserves authored colours. **Auto adapt** creates a display-only SVG variant: neutral paper/ink follow the current surface/accent, coloured nodes and series generally retain their hue, low-contrast colours may change lightness, and labels are checked against their local node fill. Arrowheads are adapted too. **Theme monochrome** maps towards theme ink/paper, so never encode categories by colour alone. **Separate from theme** preserves the artwork and adds a contrasting backing/boundary. None of these viewing settings rewrites the embedded asset or guarantees the same appearance in the PDF; export uses its own typesetting and source assets.
+Reze's **Diagram appearance** is separate from the page theme and from raster **Image appearance**. **Original** is the default and preserves authored colours. **Auto adapt** creates a display-only SVG variant: neutral paper/ink follow the current surface/accent, coloured nodes and series generally retain their hue, low-contrast colours may change lightness, and labels are checked against their local node fill. Arrowheads are adapted too. **Theme monochrome** maps towards theme ink/paper, so never encode categories by colour alone. **Separate from theme** preserves the artwork and adds a contrasting backing/boundary. None of these viewing settings rewrites the embedded asset or guarantees the same appearance in the PDF; export uses its own typesetting and source assets.
 
 Author explicit, self-contained fills/strokes and legible text rather than relying on CSS variables, the host page's currentColor, or adaptation to repair an unreadable original. Keep text as SVG text when practical and labels after their node fills in painter order so local-background detection can work. Avoid unnecessary hard-coded background panels; use a deliberate complete background when the figure's meaning requires one. Retain stable semantic hues across all frames, with shapes, labels or line styles as redundant cues. Inspect Original and Auto adapt on light, dark and pure-black pages, plus the actual white-paper PDF. Auto adapt is bounded and cannot fix tiny text, collisions, missing arrows or ambiguous geometry. If adaptation damages a specific figure, repair its source or explain a suitable viewing mode; never silently change the user's global theme.
 
@@ -28,7 +28,7 @@ For 2–3 visual states, prefer static side-by-side panels. For longer visual pr
 
 One short process title and one short current-state label are enough. Avoid “Watch ... change”, repeated “before the first assignment”, repeated legends and redundant captions. Place substantial reasoning in readable Markdown beside the visual on wide screens; stack it naturally on portrait phones. Never bake it into small text at the bottom of the SVG.
 
-Preferred step format in current Super MD: Markdown inside the fence. An optional `# Title` first, an optional introduction, then one `## Label` heading per step. Each step body is ordinary Markdown: paragraphs, lists, tables, code, inline/display LaTeX, images, animated GIFs, callouts, Mermaid and Super MD diagram blocks. `##` inside fenced code does not split steps and `###` stays inside its step; use a four-backtick outer fence when a step contains a fenced block. Up to 60 steps.
+Preferred step format in current Reze: Markdown inside the fence. An optional `# Title` first, an optional introduction, then one `## Label` heading per step. Each step body is ordinary Markdown: paragraphs, lists, tables, code, inline/display LaTeX, images, animated GIFs, callouts, Mermaid and Reze diagram blocks. `##` inside fenced code does not split steps and `###` stays inside its step; use a four-backtick outer fence when a step contains a fenced block. Up to 60 steps.
 
 ~~~markdown
 ````smd-steps
@@ -58,7 +58,7 @@ Older JSON decks (verify installed renderer capabilities before authoring for ol
 {"title":"Centroid update","steps":[{"label":"Assigned points","image":"assets/assigned.svg","markdown":"**Cluster 1** contains A and B.\n\n$$\mu_1=\frac{x_A+x_B}{2}$$"},{"label":"Updated centre","image":"assets/updated.svg","markdown":"The centre moves to the mean; the observations stay fixed."}]}
 ```
 
-The illustrative two-frame schema above is for compatibility documentation; actual two-frame study figures normally use static panels. For plain Obsidian Markdown, provide static figures and ordinary Markdown/LaTeX; do not depend on Super MD-only slider fences. Bundle assets using relative paths. Do not assume a custom slider renders in Obsidian.
+The illustrative two-frame schema above is for compatibility documentation; actual two-frame study figures normally use static panels. For plain Obsidian Markdown, provide static figures and ordinary Markdown/LaTeX; do not depend on Reze-only slider fences. Bundle assets using relative paths. Do not assume a custom slider renders in Obsidian.
 
 ## GIFs and animation
 
@@ -69,7 +69,7 @@ Use a GIF only when the motion itself is the lesson: a process whose in-between 
 - Say in a sentence before it what to watch, and state the conclusion in text after it: readers may have motion turned off, and print shows one frame.
 - Alt text describes what happens, not that it is animated: `![Quicksort partitions around pivot 5, then sorts each side](assets/quicksort.gif)`.
 - Attach it with `document_attach_asset` or keep it as a relative `assets/` file. A `.smd` stores the original bytes, every frame unchanged; do not re-encode it or convert it to video.
-- Super MD animates a GIF only while it is visible, pauses it while the window is unfocused, and shows a still frame under reduced motion. GIFs also play inside step cards. PDF export prints one still frame, so make the first frame meaningful; the Markdown ZIP copies the GIF file.
+- Reze animates a GIF only while it is visible, pauses it while the window is unfocused, and shows a still frame under reduced motion. GIFs also play inside step cards. PDF export prints one still frame, so make the first frame meaningful; the Markdown ZIP copies the GIF file.
 
 ## Inspection
 
@@ -81,7 +81,7 @@ After generating a diagram, render and visually inspect every frame. Check text 
 
 Finished PDFs must not contain filenames, asset IDs, contact-sheet labels (such as conv-1), debug text or inspection-only captions. Use only meaningful, readable labels required by the explanation. QA contact sheets stay in the working directory and are never delivered as the PDF.
 
-For sharing with readers outside Super MD, export Markdown plus assets as a compatible ZIP: expand slider states into consecutive static figures with their Markdown/LaTeX, render custom diagram/chart blocks to ordinary SVG image references, and retain Obsidian callouts, math and supported Mermaid. Verify that no proprietary presentation fences remain and all relative asset references resolve after extraction. Keep the source SMD unchanged. Super MD's Markdown ZIP export does this: step cards become collapsible `> [!example]-` callouts holding each step's Markdown, diagram/tree/chart blocks become SVG files with their source in an HTML comment, and GIFs and embedded images are written to `assets/`.
+For sharing with readers outside Reze, export Markdown plus assets as a compatible ZIP: expand slider states into consecutive static figures with their Markdown/LaTeX, render custom diagram/chart blocks to ordinary SVG image references, and retain Obsidian callouts, math and supported Mermaid. Verify that no proprietary presentation fences remain and all relative asset references resolve after extraction. Keep the source SMD unchanged. Reze's Markdown ZIP export does this: step cards become collapsible `> [!example]-` callouts holding each step's Markdown, diagram/tree/chart blocks become SVG files with their source in an HTML comment, and GIFs and embedded images are written to `assets/`.
 
 ### Authoring and checking an interactive slide
 

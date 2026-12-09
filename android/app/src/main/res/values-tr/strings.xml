@@ -22,7 +22,7 @@
     <string name="find_in_note">Notta bul</string>
     <string name="find_and_replace">Bul ve değiştir</string>
     <string name="settings">Ayarlar</string>
-    <string name="update_available">Super MD %1$s kullanılabilir. Ayarlar → Hakkında ve güncellemeler bölümüne bakın.</string>
+    <string name="update_available">Reze %1$s kullanılabilir. Ayarlar → Hakkında ve güncellemeler bölümüne bakın.</string>
     <string name="status_restore_access">Yerel taslak · dosya erişimini geri yükle</string>
     <string name="status_conflict">Diskte değişti · otomatik kaydetme duraklatıldı</string>
     <string name="status_draft_recovered">Taslak otomatik olarak kurtarıldı</string>
@@ -72,14 +72,14 @@
     <string name="choose_original_file">Özgün dosyayı seç</string>
     <string name="choose_linked_file">Bağlı dosyayı seç</string>
     <string name="folder_access_title">Not bağlantıları için klasör erişimine izin ver</string>
-    <string name="folder_access_body">Super MD\'nin \"%1$s\" gibi bağlı notları açabilmesi için bu notu içeren klasöre izin gerekir. Geçerli notunuz ve düzenlemeleriniz olduğu gibi kalır.</string>
+    <string name="folder_access_body">Reze\'nin \"%1$s\" gibi bağlı notları açabilmesi için bu notu içeren klasöre izin gerekir. Geçerli notunuz ve düzenlemeleriniz olduğu gibi kalır.</string>
     <string name="choose_folder">Klasör seç</string>
     <string name="save_changes_title">%1$s içindeki değişiklikler kaydedilsin mi?</string>
     <string name="save_changes_body">Kapatmadan önce değişikliklerinizi kaydedin veya vazgeçin.</string>
     <string name="changed_on_disk_title">%1$s diskte değişti</string>
-    <string name="changed_on_disk_body">Bu not, açtığınızdan veya son kaydettiğinizden beri Super MD dışında düzenlendi. İki sürümü de saklamak için bir kopya kaydedin ya da diskteki dosyanın üzerine yazın.</string>
+    <string name="changed_on_disk_body">Bu not, açtığınızdan veya son kaydettiğinizden beri Reze dışında düzenlendi. İki sürümü de saklamak için bir kopya kaydedin ya da diskteki dosyanın üzerine yazın.</string>
     <string name="changed_on_disk">Diskte değişti</string>
-    <string name="conflict_banner_body">Bu dosya Super MD dışında düzenlendi. Bu sekme için otomatik kaydetme duraklatıldı.</string>
+    <string name="conflict_banner_body">Bu dosya Reze dışında düzenlendi. Bu sekme için otomatik kaydetme duraklatıldı.</string>
     <string name="reload_from_disk">Diskten yeniden yükle</string>
     <string name="search_across_notes">Tüm notlarda ara</string>
     <string name="search_scope_folder">Açık sekmelerde ve klasördeki notlarda arar (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -95,7 +95,7 @@
     <string name="edited">düzenlendi</string>
     <string name="line_number">S%1$d</string>
     <string name="line_number_description">Satır %1$d</string>
-    <string name="welcome_title_1">Super MD\'ye hoş geldiniz</string>
+    <string name="welcome_title_1">Reze\'ye hoş geldiniz</string>
     <string name="welcome_title_2">Size göre ayarlayın</string>
     <string name="welcome_title_3">Bir sonraki net fikriniz</string>
     <string name="step_of">%1$d / %2$d</string>
@@ -185,8 +185,8 @@
     <string name="export_zip_description">Görsellerle birlikte tek ZIP içinde Obsidian\'a hazır Markdown. Kaydırıcılar sabit şekillere, diyagramlar ve grafikler bağlı SVG\'lere dönüşür.</string>
     <string name="export_md_description">SVG\'ler ve diyagram kaynakları Markdown\'a gömülür. Görseller ve GIF\'ler okunabilir göreli dosya adlarını korur.</string>
     <string name="export_smd_title">Markdown ve görselleriniz, tek düzenlenebilir dosyada.</string>
-    <string name="export_smd_description">Düzenlemek, görsel eklemek veya bir görseli seçip değiştirmek ya da kaldırmak için Super MD\'de yeniden açın. Kaynak modu Markdown metnini gösterir, görsel baytlarını asla göstermez.</string>
-    <string name="saves_to_downloads">Doğrudan Downloads/Super MD klasörüne kaydeder.</string>
+    <string name="export_smd_description">Düzenlemek, görsel eklemek veya bir görseli seçip değiştirmek ya da kaldırmak için Reze\'de yeniden açın. Kaynak modu Markdown metnini gösterir, görsel baytlarını asla göstermez.</string>
+    <string name="saves_to_downloads">Doğrudan Downloads/Reze klasörüne kaydeder.</string>
     <string name="saves_to_folder">Doğrudan seçtiğiniz not klasörüne kaydeder.</string>
     <string name="prepare_share">Hazırla ve paylaş</string>
     <string name="export_markdown">Markdown dışa aktar</string>
@@ -201,7 +201,7 @@
     <string name="page_numbers">Sayfa numaraları</string>
     <string name="light_material_theme">Açık Material tema</string>
     <string name="themed_pdf_description">Kapalıyken düz kağıt kullanılır. Açıkken koyu modda bile vurgu renginiz açık yüzeylerle kullanılır.</string>
-    <string name="personalize">Super MD\'yi kişiselleştirin</string>
+    <string name="personalize">Reze\'yi kişiselleştirin</string>
     <string name="choose_section">Bir ayar bölümü seçin</string>
     <string name="section_appearance">Görünüm</string>
     <string name="section_appearance_desc">Temalar, renkler, hareket ve özel tema dosyaları</string>
@@ -328,7 +328,7 @@
     <string name="storage_closed_notes">Kapatılan not kurtarma</string>
     <string name="storage_conflict_drafts">Okuyucu çakışma taslakları</string>
     <string name="storage_other_files">Diğer uygulama dosyaları</string>
-    <string name="storage_legacy_results">Çalıştırma sonuçları (eski önbellek konumu; Super MD saklar, Android temizleyebilir)</string>
+    <string name="storage_legacy_results">Çalıştırma sonuçları (eski önbellek konumu; Reze saklar, Android temizleyebilir)</string>
     <string name="storage_other_cache">Diğer uygulama önbelleği (Android temizleyebilir)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -340,10 +340,10 @@
         <item quantity="other">%d öğe atlandı veya okunamadı</item>
     </plurals>
     <string name="about_and_updates">Hakkında ve güncellemeler</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Açılışta güncellemeleri denetle</string>
     <string name="auto_download">Güncellemeleri otomatik indir</string>
-    <string name="updates_desc">Yalnızca yayımlanmış APK\'ler; sağlama toplamı ve yayın imzalama sertifikasıyla doğrulanır. İndirmeler çalıştırmalar arasında İndirilenler → Super MD\'de saklanır. Android onayınızı ister; yükleyici kopyaları iptalden sonra değil, başarılı yükseltmeden sonra silinir.</string>
+    <string name="updates_desc">Yalnızca yayımlanmış APK\'ler; sağlama toplamı ve yayın imzalama sertifikasıyla doğrulanır. İndirmeler çalıştırmalar arasında İndirilenler → Reze\'de saklanır. Android onayınızı ister; yükleyici kopyaları iptalden sonra değil, başarılı yükseltmeden sonra silinir.</string>
     <string name="check_for_updates">Güncellemeleri denetle</string>
     <string name="install_update">Güncellemeyi yükle</string>
     <string name="download_update">Güncellemeyi indir</string>
@@ -353,7 +353,7 @@
     <string name="could_not_open_github">GitHub sürümleri açılamadı: %1$s</string>
     <string name="update_notification_permissions">Güncelleme bildirimi izinleri</string>
     <string name="live_agent_access">Canlı ajan erişimi</string>
-    <string name="agent_intro">Kendi Super MD aktarıcınızı girin veya güvenilir bir eşleştirme dosyası içe aktarın. Bir yapay zeka istemcisini bu cihazdaki açık sekmelere bağlayın. Erişim varsayılan olarak kapalıdır ve aktarıcı not saklamaz.</string>
+    <string name="agent_intro">Kendi Reze aktarıcınızı girin veya güvenilir bir eşleştirme dosyası içe aktarın. Bir yapay zeka istemcisini bu cihazdaki açık sekmelere bağlayın. Erişim varsayılan olarak kapalıdır ve aktarıcı not saklamaz.</string>
     <string name="relay_origin">Aktarıcı HTTPS kaynağı</string>
     <string name="agent_state_connected">Bağlı</string>
     <string name="agent_state_connecting">Bağlanıyor</string>
@@ -395,7 +395,7 @@
     <string name="removed_item">%1$s kaldırıldı</string>
     <string name="could_not_export_theme">Tema dışa aktarılamadı: %1$s</string>
     <string name="could_not_share_theme">Tema paylaşılamadı: %1$s</string>
-    <string name="exported_to_downloads">%1$s, Downloads/Super MD klasörüne aktarıldı</string>
+    <string name="exported_to_downloads">%1$s, Downloads/Reze klasörüne aktarıldı</string>
     <string name="exported_to_folder">%1$s, seçtiğiniz klasöre aktarıldı</string>
     <string name="share_copy_ready">Paylaşım kopyası hazır</string>
     <string name="autosave_paused">Otomatik kaydetme duraklatıldı: %1$s</string>

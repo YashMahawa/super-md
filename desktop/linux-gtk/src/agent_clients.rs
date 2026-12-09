@@ -80,14 +80,18 @@ pub(crate) fn launcher() -> Option<PathBuf> {
             return Some(image);
         }
     }
-    let beside = exe.with_file_name("super-md");
-    if beside.is_file() {
-        if exe.parent() == Some(Path::new("/usr/lib/super-md")) && Path::new("/usr/bin/super-md").exists() {
-            return Some(PathBuf::from("/usr/bin/super-md"));
+    // `reze`, or `super-md` in a copy from before the rename to Reze.
+    for name in ["reze", "super-md"] {
+        let beside = exe.with_file_name(name);
+        if beside.is_file() {
+            let system = Path::new("/usr/bin").join(name);
+            if exe.parent().is_some_and(|dir| dir.starts_with("/usr/lib")) && system.exists() {
+                return Some(system);
+            }
+            return Some(beside);
         }
-        return Some(beside);
     }
-    glib::find_program_in_path("super-md")
+    glib::find_program_in_path("reze").or_else(|| glib::find_program_in_path("super-md"))
 }
 
 /// Keep the skill copies Super MD installed into agents (recorded in
@@ -95,7 +99,7 @@ pub(crate) fn launcher() -> Option<PathBuf> {
 /// runs `super-md agent integrations sync-skills` in the background, which
 /// only rewrites copies whose content changed.
 pub(crate) fn sync_installed_skills() {
-    if !glib::user_config_dir().join("super-md/agent-integrations.json").is_file() {
+    if !crate::app_dirs::config().join("agent-integrations.json").is_file() {
         return;
     }
     let Some(launcher) = launcher() else { return };

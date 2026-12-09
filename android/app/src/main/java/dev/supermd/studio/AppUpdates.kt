@@ -1,5 +1,8 @@
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+import dev.agichaos.reze.BuildConfig
+
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -35,9 +38,9 @@ internal fun requirePublishedUpdateCopy(updatedRows:Int,entry:PublicUpdateEntry?
 }
 
 internal fun updateDownloadStatus(publicCopy:Boolean,error:String?=null):String = when {
-    publicCopy -> "Verified APK ready to install. A copy is saved in Downloads → Super MD."
+    publicCopy -> "Verified APK ready to install. A copy is saved in Downloads → Reze."
     !error.isNullOrBlank() -> "Verified APK ready to install, but the Downloads copy failed: $error. You can retry saving it."
-    else -> "Verified APK ready to install. Save a copy to Downloads, or install it from Super MD's private storage."
+    else -> "Verified APK ready to install. Save a copy to Downloads, or install it from Reze's private storage."
 }
 
 internal fun stableVersion(value:String):List<Int> {
@@ -54,7 +57,7 @@ internal fun newerVersion(candidate:String,current:String):Boolean {
 }
 internal fun officialAsset(raw:String):String {
     val url=Uri.parse(raw)
-    require(url.scheme=="https" && url.encodedAuthority=="github.com" && url.path?.startsWith("/YashMahawa/super-md/releases/download/")==true && url.query==null && url.fragment==null){"Untrusted update asset"}
+    require(url.scheme=="https" && url.encodedAuthority=="github.com" && url.path?.startsWith("/YashMahawa/reze/releases/download/")==true && url.query==null && url.fragment==null){"Untrusted update asset"}
     return raw
 }
 internal fun releaseChecksum(text:String,name:String):String = text.lineSequence().mapNotNull {Regex("([a-fA-F0-9]{64})\\s+\\*?(.+)").matchEntire(it)}.firstOrNull{it.groupValues[2]==name}?.groupValues?.get(1)?.lowercase() ?: error("Release checksum is missing")
@@ -102,7 +105,7 @@ class AppUpdates internal constructor(
                 } ?: false}.getOrDefault(false)
                 if(complete)return true
             }
-            val values=ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,file.name);put(MediaStore.MediaColumns.MIME_TYPE,"application/vnd.android.package-archive");put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Super MD");put(MediaStore.MediaColumns.IS_PENDING,1)}
+            val values=ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,file.name);put(MediaStore.MediaColumns.MIME_TYPE,"application/vnd.android.package-archive");put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Reze");put(MediaStore.MediaColumns.IS_PENDING,1)}
             val uri=app.contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),values) ?: error("Could not create Downloads entry")
             // Persist ownership before copying so interrupted downloads can be cleaned up.
             saved.put("publicUri",uri.toString());saveReceipt(saved)
@@ -117,13 +120,13 @@ class AppUpdates internal constructor(
             }catch(error:Exception){app.contentResolver.delete(uri,null,null);saved.remove("publicUri");saveReceipt(saved);throw error}
         }
         if(app.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED)return false
-        @Suppress("DEPRECATION") val publicFolder=File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),"Super MD").apply{mkdirs()}
+        @Suppress("DEPRECATION") val publicFolder=File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),"Reze").apply{mkdirs()}
         val previous=saved.optString("publicPath")
         if(previous.isNotBlank()) {
             val fileBefore=File(previous)
             if(fileBefore.canonicalFile.parentFile==publicFolder.canonicalFile && fileBefore.isFile && hash(fileBefore)==saved.getString("sha256"))return true
         }
-        val target=File.createTempFile("Super-MD-${saved.getString("version")}-",".apk",publicFolder)
+        val target=File.createTempFile("Reze-${saved.getString("version")}-",".apk",publicFolder)
         saved.put("publicPath",target.canonicalPath);saveReceipt(saved)
         try {
             file.copyTo(target,overwrite=true)
@@ -140,7 +143,7 @@ class AppUpdates internal constructor(
             }
         }else {
             val path=saved.optString("publicPath")
-            @Suppress("DEPRECATION") val parent=File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),"Super MD").canonicalFile
+            @Suppress("DEPRECATION") val parent=File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),"Reze").canonicalFile
             if(path.isNotBlank())runCatching {val publicFile=File(path);if(publicFile.canonicalFile.parentFile==parent && hash(publicFile)==saved.getString("sha256"))publicFile.delete()}
         }
         file.delete();record.delete()
@@ -152,13 +155,13 @@ class AppUpdates internal constructor(
             withContext(Dispatchers.IO) {
                 for(record in folder.listFiles().orEmpty().filter{Regex("download-\\d+\\.\\d+\\.\\d+\\.json").matches(it.name)}.take(64))runCatching {
                     require(record.length()<=8192);val previous=JSONObject(record.readText());val target=previous.getString("version");stableVersion(target)
-                    val name=previous.getString("name");require(Regex("Super-MD-"+Regex.escape(target)+"-(arm64|x86_64|armeabi-v7a)-release\\.apk").matches(name))
+                    val name=previous.getString("name");require(Regex("Reze-"+Regex.escape(target)+"-(arm64|x86_64|armeabi-v7a)-release\\.apk").matches(name))
                     if(!newerVersion(target,BuildConfig.VERSION_NAME)&&BuildConfig.VERSION_CODE.toLong()>=previous.getLong("versionCode"))clearInstalled(previous,File(folder,name),record)
                 }
                 if(!receipt.exists())return@withContext
                 require(receipt.length()<=8192)
                 val saved=JSONObject(receipt.readText());val name=saved.getString("name");val target=saved.getString("version")
-                stableVersion(target);require(Regex("Super-MD-"+Regex.escape(target)+"-(arm64|x86_64|armeabi-v7a)-release\\.apk").matches(name))
+                stableVersion(target);require(Regex("Reze-"+Regex.escape(target)+"-(arm64|x86_64|armeabi-v7a)-release\\.apk").matches(name))
                 val file=File(folder,name);require(file.canonicalFile.parentFile==folder.canonicalFile)
                 // Installation success is observed on a subsequent app launch, not
                 // inferred from opening (or cancelling) Android's installer.
@@ -183,7 +186,7 @@ class AppUpdates internal constructor(
         repeat(6){
             val url=URL(next)
             require(url.protocol=="https" && url.host in setOf("api.github.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com")){"Untrusted update redirect"}
-            val connection=openConnection(url).apply{connectTimeout=15000;readTimeout=30000;instanceFollowRedirects=false;setRequestProperty("User-Agent","Super-MD-updater")}
+            val connection=openConnection(url).apply{connectTimeout=15000;readTimeout=30000;instanceFollowRedirects=false;setRequestProperty("User-Agent","Reze-updater")}
             if(connection.responseCode in 300..399){val location=connection.getHeaderField("Location") ?: error("Missing redirect");next=URL(url,location).toString();connection.disconnect()}
             else {require(connection.responseCode==200){"Update server returned ${connection.responseCode}"};return connection}
         }
@@ -200,12 +203,12 @@ class AppUpdates internal constructor(
         mutable.value=mutable.value.copy(checking=true,status="Checking published releases…")
         try {
             val info=withContext(Dispatchers.IO){
-                val json=JSONObject(read("https://api.github.com/repos/YashMahawa/super-md/releases/latest",1_000_000))
+                val json=JSONObject(read("https://api.github.com/repos/YashMahawa/reze/releases/latest",1_000_000))
                 val version=json.getString("tag_name").removePrefix("v")
                 if(json.optBoolean("draft") || json.optBoolean("prerelease") || !newerVersion(version,BuildConfig.VERSION_NAME))null
                 else {
                     val abi=if("arm64-v8a" in Build.SUPPORTED_ABIS)"arm64" else if("x86_64" in Build.SUPPORTED_ABIS)"x86_64" else "armeabi-v7a"
-                    val name="Super-MD-$version-$abi-release.apk";val assets=json.getJSONArray("assets")
+                    val name="Reze-$version-$abi-release.apk";val assets=json.getJSONArray("assets")
                     val entries=(0 until assets.length()).map{assets.getJSONObject(it)}
                     val apk=entries.firstOrNull{it.getString("name")==name} ?: error("No update APK for this phone architecture")
                     val sums=entries.firstOrNull{it.getString("name")=="SHA256SUMS"} ?: error("Incomplete published release")
@@ -214,11 +217,11 @@ class AppUpdates internal constructor(
                 }
             }
             if(info!=null && info.version==readyRelease?.version && readyFile?.isFile==true) {
-                mutable.value=mutable.value.copy(checking=false,status="Verified Super MD ${info.version} is already downloaded.");return
+                mutable.value=mutable.value.copy(checking=false,status="Verified Reze ${info.version} is already downloaded.");return
             }
             if(info==null && readyFile?.isFile==true) {mutable.value=mutable.value.copy(checking=false);return}
             release=info
-            mutable.value=mutable.value.copy(checking=false,version=info?.version,ready=false,publicCopy=false,status=if(info==null)"You're on the latest published version." else "Super MD ${info.version} is available.")
+            mutable.value=mutable.value.copy(checking=false,version=info?.version,ready=false,publicCopy=false,status=if(info==null)"You're on the latest published version." else "Reze ${info.version} is available.")
             if(info!=null){notifyAvailable();if(mutable.value.automatic)download()}
         } catch(error:Exception){mutable.value=mutable.value.copy(checking=false,status="Couldn't check updates: ${error.message}. Notes still work offline.")}
     }
@@ -254,7 +257,7 @@ class AppUpdates internal constructor(
             notifyAvailable()
         }catch(error:Exception){
             val retained=readyFile?.isFile==true && readyRelease!=null
-            mutable.value=mutable.value.copy(checking=false,version=if(retained)readyRelease?.version else mutable.value.version,ready=retained,status=if(retained)"Update download failed: ${error.message}. Verified Super MD ${readyRelease?.version} remains ready to install." else "Update download failed: ${error.message}")
+            mutable.value=mutable.value.copy(checking=false,version=if(retained)readyRelease?.version else mutable.value.version,ready=retained,status=if(retained)"Update download failed: ${error.message}. Verified Reze ${readyRelease?.version} remains ready to install." else "Update download failed: ${error.message}")
         }
     }
     suspend fun saveToDownloads() {
@@ -306,7 +309,7 @@ class AppUpdates internal constructor(
         val file=readyFile ?: return
         if(!app.packageManager.canRequestPackageInstalls()) {
             activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:${app.packageName}")))
-            mutable.value=mutable.value.copy(status="Allow installs from Super MD, then tap Install update again.");return
+            mutable.value=mutable.value.copy(status="Allow installs from Reze, then tap Install update again.");return
         }
         verifyUpgrade(file,readyRelease)
         val uri=FileProvider.getUriForFile(app,"${app.packageName}.share",file)
@@ -318,6 +321,6 @@ class AppUpdates internal constructor(
         val manager=app.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("updates","App updates",NotificationManager.IMPORTANCE_DEFAULT))
         val intent=PendingIntent.getActivity(app,91,Intent(app,MainActivity::class.java).putExtra("showUpdates",true),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        manager.notify(91,NotificationCompat.Builder(app,"updates").setSmallIcon(R.drawable.symbol_file).setContentTitle("Super MD update").setContentText(mutable.value.status).setContentIntent(intent).setAutoCancel(true).build())
+        manager.notify(91,NotificationCompat.Builder(app,"updates").setSmallIcon(R.drawable.symbol_file).setContentTitle("Reze update").setContentText(mutable.value.status).setContentIntent(intent).setAutoCancel(true).build())
     }
 }

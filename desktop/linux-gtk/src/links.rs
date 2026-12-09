@@ -194,18 +194,67 @@ pub(super) fn tags(iter: &gtk::TextIter) -> impl Iterator<Item = gtk::TextTag> {
 }
 
 pub(super) fn iter_at(view: &gtk::TextView, x: f64, y: f64) -> Option<gtk::TextIter> {
-    if !view.is_mapped() || !(0.0..f64::from(view.width())).contains(&x)
+    if !view.is_mapped()
+        || view.width() <= 0
+        || view.height() <= 0
+        || !(0.0..f64::from(view.width())).contains(&x)
         || !(0.0..f64::from(view.height())).contains(&y)
     {
         return None;
     }
     let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+    if x < 0 || y < 0 {
+        return None;
+    }
     let (line, _) = view.line_at_y(y);
     let (top, height) = view.line_yrange(&line);
     if line.is_end() || !(top..top.saturating_add(height)).contains(&y) {
         return None;
     }
     view.iter_at_position(x, y).map(|(iter, _)| iter)
+}
+
+/// Where something dropped at widget point (`x`, `y`) lands: the text
+/// under it, or the nearest place in the text. Below the last line it is
+/// the end of the note; in a side margin, the start or end of the line
+/// beside it. `None` only while the view has no size.
+pub(super) fn drop_position(view: &gtk::TextView, x: f64, y: f64) -> Option<gtk::TextIter> {
+    if view.width() <= 0 || view.height() <= 0 {
+        return None;
+    }
+    let buffer = view.buffer();
+    let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+    let end = buffer.end_iter();
+    let (last_top, last_height) = view.line_yrange(&end);
+    if y >= last_top.saturating_add(last_height) {
+        return Some(end);
+    }
+    let y = y.max(0);
+    // The text column, in buffer coordinates.
+    let visible = view.visible_rect();
+    let left = visible.x() + view.left_margin();
+    let right = (visible.x() + visible.width() - view.right_margin() - 1).max(left);
+    let column = x.clamp(left, right);
+    if let Some(iter) = view.iter_at_location(column, y) {
+        return Some(iter);
+    }
+    if let Some((iter, _)) = view.iter_at_position(column, y) {
+        return Some(iter);
+    }
+    // Past the end of a (display) line, or on an empty one: the line's
+    // start found from the left edge, moved to its end when right of it.
+    let start = view
+        .iter_at_location(left, y)
+        .or_else(|| view.iter_at_position(left, y).map(|(iter, _)| iter));
+    match start {
+        Some(mut iter) => {
+            if column > left && !iter.ends_line() {
+                view.forward_display_line_end(&mut iter);
+            }
+            Some(iter)
+        }
+        None => Some(view.line_at_y(y).0),
+    }
 }
 
 fn link_at_position(view: &gtk::TextView, x: f64, y: f64) -> Option<String> {
@@ -221,53 +270,92 @@ fn href(iter: &gtk::TextIter) -> Option<String> {
     tags(iter).find_map(|tag| tag.name()?.strip_prefix(LINK_TAG).map(str::to_owned))
 }
 
+/// What the pointer is over in a reader view, for its cursor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Over {
+    Nothing,
+    Text,
+    Link,
+}
+
+/// Whether (`x`, `y`) in widget coordinates is on a character of the text
+/// (not the margin, the empty end of a line, a blank line or a picture).
+pub(super) fn over_text(view: &gtk::TextView, x: f64, y: f64) -> bool {
+    let Some(iter) = iter_at(view, x, y) else { return false };
+    if iter.ends_line() || iter.char() == '\u{fffc}' {
+        return false;
+    }
+    let (bx, _) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+    let cell = view.iter_location(&iter);
+    (cell.x() - 2..=cell.x() + cell.width().max(1) + 2).contains(&bx)
+}
+
 pub(super) fn connect_reader(view: &gtk::TextView) {
     let motion = gtk::EventControllerMotion::new();
-    let over_link = std::rc::Rc::new(Cell::new(false));
-    let previous = over_link.clone();
+    let over = std::rc::Rc::new(Cell::new(Over::Text));
+    let previous = over.clone();
     let target = view.downgrade();
+    // An arrow over empty space; the I-beam only over selectable text.
     motion.connect_motion(move |_, x, y| {
         if let Some(view) = target.upgrade() {
-            let link = link_at_position(&view, x, y).is_some();
-            if previous.replace(link) != link {
-                view.set_cursor_from_name(link.then_some("pointer"));
+            let now = if link_at_position(&view, x, y).is_some() {
+                Over::Link
+            } else if over_text(&view, x, y) {
+                Over::Text
+            } else {
+                Over::Nothing
+            };
+            if previous.replace(now) != now {
+                view.set_cursor_from_name(Some(match now {
+                    Over::Link => "pointer",
+                    Over::Text => "text",
+                    Over::Nothing => "default",
+                }));
             }
         }
     });
     let target = view.downgrade();
     motion.connect_leave(move |_| {
-        if let Some(view) = target.upgrade().filter(|_| over_link.replace(false)) {
+        over.set(Over::Text);
+        if let Some(view) = target.upgrade() {
             view.set_cursor_from_name(None);
         }
     });
     view.add_controller(motion);
 
-    let press = std::rc::Rc::new(RefCell::new(None));
+    // A click follows the link it was pressed on. Content moving under
+    // the pointer before release (a scroll still gliding, a picture
+    // loading above) does not cancel it; only a drag that selects text does.
+    let press: std::rc::Rc<RefCell<Option<(String, f64, f64, Option<(i32, i32)>)>>> = std::rc::Rc::new(RefCell::new(None));
     let click = gtk::GestureClick::new();
     click.set_button(gdk::BUTTON_PRIMARY);
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
     let target = view.downgrade();
     let start = press.clone();
     click.connect_pressed(move |_, count, x, y| {
-        let next = target
-            .upgrade()
-            .filter(|_| count == 1)
-            .and_then(|view| link_at_position(&view, x, y));
-        start.replace(next.map(|href| (href, x, y)));
+        let next = target.upgrade().filter(|view| count == 1 && !crate::media_copy::on_button(view, x, y)).and_then(|view| {
+            let href = link_at_position(&view, x, y)?;
+            Some((href, x, y, selection(&view.buffer())))
+        });
+        start.replace(next);
     });
     let target = view.downgrade();
+    let pressed = press.clone();
     click.connect_released(move |gesture, _, x, y| {
-        let Some((destination, was_x, was_y)) = press.take() else {
+        let Some((destination, was_x, was_y, selected)) = pressed.take() else {
             return;
         };
         let Some(view) = target.upgrade() else { return };
-        if (x - was_x).hypot(y - was_y) <= 6.0
-            && !view.buffer().has_selection()
-            && link_at_position(&view, x, y).as_ref() == Some(&destination)
-        {
+        let now = selection(&view.buffer());
+        let dragged = now.is_some() && now != selected;
+        if (x - was_x).hypot(y - was_y) <= 8.0 && !dragged {
             activate(&view, &destination);
             gesture.set_state(gtk::EventSequenceState::Claimed);
         }
+    });
+    let start = press.clone();
+    click.connect_cancel(move |_, _| {
+        start.take();
     });
     view.add_controller(click);
 
@@ -290,6 +378,10 @@ pub(super) fn connect_reader(view: &gtk::TextView) {
     view.add_controller(keys);
 }
 
+fn selection(buffer: &gtk::TextBuffer) -> Option<(i32, i32)> {
+    buffer.selection_bounds().map(|(a, b)| (a.offset(), b.offset()))
+}
+
 pub(super) fn activate(view: &gtk::TextView, href: &str) {
     let _ = view.activate_action("note.follow-link", Some(&href.to_variant()));
 }
@@ -297,6 +389,65 @@ pub(super) fn activate(view: &gtk::TextView, href: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reader shows the I-beam only over text: not in the margin past
+    /// a short line, nor on a blank line.
+    #[gtk::test]
+    fn only_text_counts_as_text_under_the_pointer() {
+        let view = gtk::TextView::builder().editable(false).left_margin(20).build();
+        view.buffer().set_text("Short line\n\nAnother short line");
+        let window = gtk::Window::builder().default_width(700).default_height(300).child(&view).build();
+        window.present();
+        let context = gtk::glib::MainContext::default();
+        for _ in 0..20 {
+            while context.iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        let buffer = view.buffer();
+        let first = view.iter_location(&buffer.iter_at_offset(2));
+        let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, first.x() + 1, first.y() + first.height() / 2);
+        assert!(over_text(&view, f64::from(x), f64::from(y)));
+        assert!(!over_text(&view, 600.0, f64::from(y)), "past the end of a line");
+        assert!(!over_text(&view, 5.0, f64::from(y)), "in the margin");
+        let blank = view.iter_location(&buffer.iter_at_line(1).unwrap());
+        let (_, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, blank.y() + blank.height() / 2);
+        assert!(!over_text(&view, f64::from(x), f64::from(y)), "on a blank line");
+        window.close();
+    }
+
+    /// A drop that misses the text still lands nearby: at the end of the
+    /// note below the last line, at a line's end right of it and at its
+    /// start in the left margin.
+    #[gtk::test]
+    fn drops_beside_or_below_the_text_land_at_the_nearest_place() {
+        let view = gtk::TextView::builder().left_margin(40).right_margin(40).build();
+        assert!(drop_position(&view, 10.0, 10.0).is_none(), "an unsized view");
+        view.buffer().set_text("Short line\n\nAnother short line");
+        let window = gtk::Window::builder().default_width(700).default_height(400).child(&view).build();
+        window.present();
+        let context = gtk::glib::MainContext::default();
+        for _ in 0..20 {
+            while context.iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        assert!(view.is_mapped() && view.height() > 0);
+        let buffer = view.buffer();
+        let at = |x: f64, line: i32| {
+            let place = view.iter_location(&buffer.iter_at_line(line).unwrap());
+            let (_, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, place.y() + place.height() / 2);
+            drop_position(&view, x, f64::from(y)).map(|iter| iter.offset())
+        };
+        let below = drop_position(&view, 300.0, f64::from(view.height() - 4)).map(|iter| iter.offset());
+        assert_eq!(below, Some(buffer.end_iter().offset()), "below the last line");
+        assert_eq!(at(690.0, 0), Some(10), "right margin: the line's end");
+        assert_eq!(at(400.0, 0), Some(10), "past a short line: its end");
+        assert_eq!(at(4.0, 2), Some(12), "left margin: the line's start");
+        assert_eq!(at(690.0, 1), Some(11), "beside a blank line");
+        let inside = view.iter_location(&buffer.iter_at_offset(3));
+        let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, inside.x() + 1, inside.y() + inside.height() / 2);
+        assert_eq!(drop_position(&view, f64::from(x), f64::from(y)).map(|iter| iter.offset()), Some(3), "over text");
+        window.close();
+    }
 
     #[test]
     fn parses_relative_links_and_rejects_unsafe_or_malformed_destinations() {
@@ -377,5 +528,14 @@ mod tests {
         assert_eq!(resolve_file(&source, "Missing.md"), None);
         assert_eq!(resolve_file(&source, "nothing.png"), None);
         assert!(is_picture_path(&gif) && !is_picture_path(&created));
+    }
+
+    #[gtk::test]
+    fn iter_at_rejects_unmapped_or_out_of_bounds_views() {
+        let view = gtk::TextView::new();
+        view.buffer().set_text("hello world");
+        assert!(iter_at(&view, 10.0, 10.0).is_none());
+        assert!(iter_at(&view, -1.0, 5.0).is_none());
+        assert!(iter_at(&view, 5.0, -1.0).is_none());
     }
 }

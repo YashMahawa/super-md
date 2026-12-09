@@ -96,14 +96,14 @@ fn about() -> gtk::Box {
     row.add_css_class("appearance-row");
     row.append(
         &gtk::Label::builder()
-            .label(trf!("Super MD {version} (native GTK)", version = env!("CARGO_PKG_VERSION")))
+            .label(trf!("Reze {version} (native GTK)", version = env!("CARGO_PKG_VERSION")))
             .xalign(0.0)
             .css_classes(["settings-strong"])
             .build(),
     );
     row.append(&note("© Yash Mahawar · MIT License"));
     row.append(&note(tr(
-        "Rendered natively with GTK 4 and the Super MD Typst engine: no web view. Preferences are kept in ~/.config/super-md.",
+        "Rendered natively with GTK 4 and the Reze Typst engine: no web view. Preferences are kept in ~/.config/reze.",
     )));
     info.append(&row);
     section.append(&info);
@@ -142,6 +142,7 @@ pub(super) fn present(
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .hexpand(true)
+        .css_classes(["settings-scroll"])
         .build();
     for (key, label, widget) in all {
         stack.add_named(&widget, Some(key));
@@ -169,18 +170,24 @@ pub(super) fn present(
         rail.append(&item);
     }
     stack.set_visible_child_name(initial);
-    let body = gtk::Overlay::new();
+    // The close button has its own bar above the scrolled column, so the
+    // scrollbar (and the content) never run under or beside it.
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body.set_hexpand(true);
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
     column.add_css_class("settings-column");
     column.append(&stack);
     scroll.set_child(Some(&column));
-    body.set_child(Some(&scroll));
     let close_button = crate::chrome::action_button("smd-close-symbolic", tr("Close settings"));
     close_button.add_css_class("icon-button");
     close_button.add_css_class("settings-close");
     close_button.set_halign(gtk::Align::End);
     close_button.set_valign(gtk::Align::Start);
-    body.add_overlay(&close_button);
+    let bar = gtk::Box::builder().css_classes(["settings-close-bar"]).halign(gtk::Align::Fill).build();
+    close_button.set_hexpand(true);
+    bar.append(&close_button);
+    body.append(&bar);
+    body.append(&scroll);
     page.append(&rail);
     page.append(&body);
     let close = crate::chrome::dialog(root, tr("Settings"), &page, crate::chrome::DialogSize::Sheet(1040, 720), after_close);
@@ -213,14 +220,16 @@ pub(super) fn close_from(widget: &impl IsA<gtk::Widget>) {
     let mut node = widget.as_ref().parent();
     while let Some(current) = node {
         let mut child = current.first_child();
-        while let Some(candidate) = child {
+        while let Some(sibling) = child {
+            child = sibling.next_sibling();
+            // The close button sits in its bar above the scrolled column.
+            let candidate = if sibling.has_css_class("settings-close-bar") { sibling.first_child().unwrap_or(sibling) } else { sibling };
             if candidate.has_css_class("settings-close") {
                 if let Ok(button) = candidate.downcast::<gtk::Button>() {
                     button.emit_clicked();
                 }
                 return;
             }
-            child = candidate.next_sibling();
         }
         node = current.parent();
     }
@@ -248,7 +257,7 @@ pub(super) fn language_page() -> gtk::Widget {
     let index = crate::i18n::LANGUAGES.iter().position(|language| language.code == saved).map_or(0, |index| index + 1);
     field.set_selected(index as u32);
     row.append(field.widget());
-    let restart = note(tr("Restart Super MD to apply."));
+    let restart = note(tr("Restart Reze to apply."));
     restart.add_css_class("settings-strong");
     restart.set_visible(crate::i18n::resolve(&saved).code != crate::i18n::current().code);
     row.append(&restart);

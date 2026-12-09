@@ -42,7 +42,7 @@ internal object StorageInspector {
             category("Other app-owned files", listOf(filesDir), durableNames),
         )
         val legacyExecutionResults = category(
-            "Execution results (legacy cache location; preserved by Super MD; Android may clear cache)",
+            "Execution results (legacy cache location; preserved by Reze; Android may clear cache)",
             listOf(File(cacheDir, "derived-python")),
         )
         val otherCache = category(
@@ -105,7 +105,7 @@ internal object StorageInspector {
         return StorageReport(
             retained,
             retained[4],
-            unavailable("Execution results (legacy cache location; preserved by Super MD; Android may clear cache)"),
+            unavailable("Execution results (legacy cache location; preserved by Reze; Android may clear cache)"),
             unavailable("Other app cache (Android may clear cache)"),
         )
     }

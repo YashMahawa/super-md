@@ -3,7 +3,7 @@
      values-<locale>/strings.xml; LocaleCompletenessTest checks that each
      locale has every key with the same format arguments. -->
 <resources>
-    <string name="app_name" translatable="false">Super MD</string>
+    <string name="app_name" translatable="false">Reze</string>
 
     <!-- Common actions -->
     <string name="ok">OK</string>
@@ -30,7 +30,7 @@
     <string name="settings">Settings</string>
 
     <!-- Top bar and note status -->
-    <string name="update_available">Super MD %1$s is available. See Settings → About &amp; updates.</string>
+    <string name="update_available">Reze %1$s is available. See Settings → About &amp; updates.</string>
     <string name="status_restore_access">Local draft · restore file access</string>
     <string name="status_conflict">Changed on disk · autosave paused</string>
     <string name="status_draft_recovered">Draft recovered automatically</string>
@@ -84,14 +84,14 @@
     <string name="choose_original_file">Choose original file</string>
     <string name="choose_linked_file">Choose linked file</string>
     <string name="folder_access_title">Allow folder access for note links</string>
-    <string name="folder_access_body">Super MD needs permission for the folder containing this note to open linked notes like “%1$s”. Your current note and edits remain untouched.</string>
+    <string name="folder_access_body">Reze needs permission for the folder containing this note to open linked notes like “%1$s”. Your current note and edits remain untouched.</string>
     <string name="choose_folder">Choose folder</string>
     <string name="save_changes_title">Save changes to %1$s?</string>
     <string name="save_changes_body">Save your changes before closing, or discard them.</string>
     <string name="changed_on_disk_title">%1$s changed on disk</string>
-    <string name="changed_on_disk_body">This note was modified outside Super MD since you opened or last saved it. Save a copy to keep both versions, or overwrite the file on disk.</string>
+    <string name="changed_on_disk_body">This note was modified outside Reze since you opened or last saved it. Save a copy to keep both versions, or overwrite the file on disk.</string>
     <string name="changed_on_disk">Changed on disk</string>
-    <string name="conflict_banner_body">This file was modified outside Super MD. Autosave is paused for this tab.</string>
+    <string name="conflict_banner_body">This file was modified outside Reze. Autosave is paused for this tab.</string>
     <string name="reload_from_disk">Reload from disk</string>
 
     <!-- Search across notes -->
@@ -111,7 +111,7 @@
     <string name="line_number_description">Line %1$d</string>
 
     <!-- Welcome -->
-    <string name="welcome_title_1">Welcome to Super MD</string>
+    <string name="welcome_title_1">Welcome to Reze</string>
     <string name="welcome_title_2">Make it comfortable</string>
     <string name="welcome_title_3">Your next clear thought</string>
     <string name="step_of">%1$d of %2$d</string>
@@ -211,8 +211,8 @@
     <string name="export_zip_description">Obsidian-ready Markdown and images in one ZIP. Sliders become static figures; diagrams and charts become linked SVG images.</string>
     <string name="export_md_description">SVGs and diagram sources are embedded in the Markdown. Images and GIFs keep readable relative filenames.</string>
     <string name="export_smd_title">Your Markdown and images in one editable file.</string>
-    <string name="export_smd_description">Reopen it in Super MD to edit, drop in images, or select an image to replace or remove it. Source mode shows Markdown, never image bytes.</string>
-    <string name="saves_to_downloads">Saves directly to Downloads/Super MD.</string>
+    <string name="export_smd_description">Reopen it in Reze to edit, drop in images, or select an image to replace or remove it. Source mode shows Markdown, never image bytes.</string>
+    <string name="saves_to_downloads">Saves directly to Downloads/Reze.</string>
     <string name="saves_to_folder">Saves directly to your configured note folder.</string>
     <string name="prepare_share">Prepare &amp; share</string>
     <string name="export_markdown">Export Markdown</string>
@@ -229,7 +229,7 @@
     <string name="themed_pdf_description">Off uses plain paper. On uses your accent with light surfaces, even in dark mode.</string>
 
     <!-- Settings home -->
-    <string name="personalize">Personalize Super MD</string>
+    <string name="personalize">Personalize Reze</string>
     <string name="choose_section">Choose a settings section</string>
     <string name="section_appearance">Appearance</string>
     <string name="section_appearance_desc">Themes, colors, motion and custom theme files</string>
@@ -368,7 +368,7 @@
     <string name="storage_closed_notes">Closed-note recovery</string>
     <string name="storage_conflict_drafts">Reader conflict drafts</string>
     <string name="storage_other_files">Other app-owned files</string>
-    <string name="storage_legacy_results">Execution results (legacy cache location; preserved by Super MD; Android may clear cache)</string>
+    <string name="storage_legacy_results">Execution results (legacy cache location; preserved by Reze; Android may clear cache)</string>
     <string name="storage_other_cache">Other app cache (Android may clear cache)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -382,11 +382,11 @@
 
     <!-- About & updates -->
     <string name="about_and_updates">About &amp; updates</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="copyright" translatable="false">© Yash Mahawar · MIT License</string>
     <string name="check_on_open">Check for updates on opening</string>
     <string name="auto_download">Automatically download updates</string>
-    <string name="updates_desc">Only published release APKs, verified against the release checksum and signing certificate. Downloads are remembered between launches and saved in Downloads → Super MD. Android asks for approval; the app\'s installer copies are removed after a successful upgrade, not after cancellation.</string>
+    <string name="updates_desc">Only published release APKs, verified against the release checksum and signing certificate. Downloads are remembered between launches and saved in Downloads → Reze. Android asks for approval; the app\'s installer copies are removed after a successful upgrade, not after cancellation.</string>
     <string name="check_for_updates">Check for updates</string>
     <string name="install_update">Install update</string>
     <string name="download_update">Download update</string>
@@ -398,7 +398,7 @@
 
     <!-- Live Agent Access -->
     <string name="live_agent_access">Live Agent Access</string>
-    <string name="agent_intro">Enter your own Super MD relay server or import a trusted pairing file. Connect an AI client to currently open tabs on this device. Access is off by default; the relay does not store notes.</string>
+    <string name="agent_intro">Enter your own Reze relay server or import a trusted pairing file. Connect an AI client to currently open tabs on this device. Access is off by default; the relay does not store notes.</string>
     <string name="relay_origin">HTTPS relay origin</string>
     <string name="agent_state_connected">Connected</string>
     <string name="agent_state_connecting">Connecting</string>
@@ -442,7 +442,7 @@
     <string name="removed_item">Removed %1$s</string>
     <string name="could_not_export_theme">Could not export theme: %1$s</string>
     <string name="could_not_share_theme">Could not share theme: %1$s</string>
-    <string name="exported_to_downloads">Exported %1$s to Downloads/Super MD</string>
+    <string name="exported_to_downloads">Exported %1$s to Downloads/Reze</string>
     <string name="exported_to_folder">Exported %1$s to your configured folder</string>
     <string name="share_copy_ready">Share copy ready</string>
     <string name="autosave_paused">Autosave paused: %1$s</string>

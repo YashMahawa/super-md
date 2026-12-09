@@ -22,7 +22,7 @@
     <string name="find_in_note">البحث في الملاحظة</string>
     <string name="find_and_replace">بحث واستبدال</string>
     <string name="settings">الإعدادات</string>
-    <string name="update_available">يتوفر الإصدار %1$s من Super MD. راجع الإعدادات ← حول التطبيق والتحديثات.</string>
+    <string name="update_available">يتوفر الإصدار %1$s من Reze. راجع الإعدادات ← حول التطبيق والتحديثات.</string>
     <string name="status_restore_access">مسودة محلية · استعد الوصول إلى الملف</string>
     <string name="status_conflict">تغيّر على القرص · الحفظ التلقائي متوقف مؤقتًا</string>
     <string name="status_draft_recovered">تم استرداد المسودة تلقائيًا</string>
@@ -76,14 +76,14 @@
     <string name="choose_original_file">اختيار الملف الأصلي</string>
     <string name="choose_linked_file">اختيار الملف المرتبط</string>
     <string name="folder_access_title">السماح بالوصول إلى المجلد لروابط الملاحظات</string>
-    <string name="folder_access_body">يحتاج Super MD إلى إذن للمجلد الذي يحتوي هذه الملاحظة ليفتح ملاحظات مرتبطة مثل «%1$s». تبقى ملاحظتك الحالية وتعديلاتك كما هي.</string>
+    <string name="folder_access_body">يحتاج Reze إلى إذن للمجلد الذي يحتوي هذه الملاحظة ليفتح ملاحظات مرتبطة مثل «%1$s». تبقى ملاحظتك الحالية وتعديلاتك كما هي.</string>
     <string name="choose_folder">اختيار مجلد</string>
     <string name="save_changes_title">هل تريد حفظ التغييرات في %1$s؟</string>
     <string name="save_changes_body">احفظ تغييراتك قبل الإغلاق، أو تجاهلها.</string>
     <string name="changed_on_disk_title">تغيّر %1$s على القرص</string>
-    <string name="changed_on_disk_body">عُدِّلت هذه الملاحظة خارج Super MD منذ أن فتحتها أو حفظتها آخر مرة. احفظ نسخة للاحتفاظ بالنسختين، أو استبدل الملف على القرص.</string>
+    <string name="changed_on_disk_body">عُدِّلت هذه الملاحظة خارج Reze منذ أن فتحتها أو حفظتها آخر مرة. احفظ نسخة للاحتفاظ بالنسختين، أو استبدل الملف على القرص.</string>
     <string name="changed_on_disk">تغيّر على القرص</string>
-    <string name="conflict_banner_body">عُدِّل هذا الملف خارج Super MD. الحفظ التلقائي متوقف مؤقتًا لعلامة التبويب هذه.</string>
+    <string name="conflict_banner_body">عُدِّل هذا الملف خارج Reze. الحفظ التلقائي متوقف مؤقتًا لعلامة التبويب هذه.</string>
     <string name="reload_from_disk">إعادة التحميل من القرص</string>
     <string name="search_across_notes">البحث في كل الملاحظات</string>
     <string name="search_scope_folder">يبحث في علامات التبويب المفتوحة وملاحظات المجلد (.md و.smd و.fmd و.markdown و.txt)</string>
@@ -99,7 +99,7 @@
     <string name="edited">معدَّل</string>
     <string name="line_number">س%1$d</string>
     <string name="line_number_description">السطر %1$d</string>
-    <string name="welcome_title_1">مرحبًا بك في Super MD</string>
+    <string name="welcome_title_1">مرحبًا بك في Reze</string>
     <string name="welcome_title_2">اجعله مريحًا لك</string>
     <string name="welcome_title_3">فكرتك الواضحة التالية</string>
     <string name="step_of">%1$d من %2$d</string>
@@ -189,8 +189,8 @@
     <string name="export_zip_description">Markdown جاهز لـ Obsidian مع الصور في ملف ZIP واحد. تصبح أشرطة التمرير أشكالًا ثابتة، والمخططات والرسوم البيانية صور SVG مرتبطة.</string>
     <string name="export_md_description">تُضمَّن ملفات SVG ومصادر المخططات في Markdown. وتحتفظ الصور وملفات GIF بأسماء ملفات نسبية مقروءة.</string>
     <string name="export_smd_title">ملف Markdown وصورك في ملف واحد قابل للتحرير.</string>
-    <string name="export_smd_description">أعد فتحه في Super MD لتحريره أو إضافة صور أو تحديد صورة لاستبدالها أو إزالتها. يعرض وضع المصدر نص Markdown، ولا يعرض بايتات الصور أبدًا.</string>
-    <string name="saves_to_downloads">يُحفظ مباشرة في Downloads/Super MD.</string>
+    <string name="export_smd_description">أعد فتحه في Reze لتحريره أو إضافة صور أو تحديد صورة لاستبدالها أو إزالتها. يعرض وضع المصدر نص Markdown، ولا يعرض بايتات الصور أبدًا.</string>
+    <string name="saves_to_downloads">يُحفظ مباشرة في Downloads/Reze.</string>
     <string name="saves_to_folder">يُحفظ مباشرة في مجلد الملاحظات الذي حددته.</string>
     <string name="prepare_share">التجهيز والمشاركة</string>
     <string name="export_markdown">تصدير Markdown</string>
@@ -205,7 +205,7 @@
     <string name="page_numbers">أرقام الصفحات</string>
     <string name="light_material_theme">سمة Material فاتحة</string>
     <string name="themed_pdf_description">عند الإيقاف يُستخدم ورق عادي. عند التشغيل يُستخدم لون التمييز مع أسطح فاتحة، حتى في الوضع الداكن.</string>
-    <string name="personalize">خصّص Super MD</string>
+    <string name="personalize">خصّص Reze</string>
     <string name="choose_section">اختر قسمًا من الإعدادات</string>
     <string name="section_appearance">المظهر</string>
     <string name="section_appearance_desc">السمات والألوان والحركة وملفات السمات المخصصة</string>
@@ -332,7 +332,7 @@
     <string name="storage_closed_notes">استرداد الملاحظات المغلقة</string>
     <string name="storage_conflict_drafts">مسودات تعارض القارئ</string>
     <string name="storage_other_files">ملفات أخرى للتطبيق</string>
-    <string name="storage_legacy_results">نتائج التشغيل (موقع ذاكرة التخزين المؤقت القديم؛ يحتفظ به Super MD؛ وقد يمسحه Android)</string>
+    <string name="storage_legacy_results">نتائج التشغيل (موقع ذاكرة التخزين المؤقت القديم؛ يحتفظ به Reze؛ وقد يمسحه Android)</string>
     <string name="storage_other_cache">ذاكرة تخزين مؤقت أخرى للتطبيق (قد يمسحها Android)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -352,10 +352,10 @@
         <item quantity="other">تم تخطي %d عنصر أو تعذّرت قراءته</item>
     </plurals>
     <string name="about_and_updates">حول التطبيق والتحديثات</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">البحث عن تحديثات عند الفتح</string>
     <string name="auto_download">تنزيل التحديثات تلقائيًا</string>
-    <string name="updates_desc">حزم APK المنشورة فقط، بعد التحقق منها بمجموع التحقق وشهادة التوقيع الخاصة بالإصدار. تُحفظ التنزيلات بين مرات التشغيل في التنزيلات ← Super MD. يطلب Android موافقتك؛ وتُحذف نسخ المثبّت بعد الترقية الناجحة، لا بعد الإلغاء.</string>
+    <string name="updates_desc">حزم APK المنشورة فقط، بعد التحقق منها بمجموع التحقق وشهادة التوقيع الخاصة بالإصدار. تُحفظ التنزيلات بين مرات التشغيل في التنزيلات ← Reze. يطلب Android موافقتك؛ وتُحذف نسخ المثبّت بعد الترقية الناجحة، لا بعد الإلغاء.</string>
     <string name="check_for_updates">البحث عن تحديثات</string>
     <string name="install_update">تثبيت التحديث</string>
     <string name="download_update">تنزيل التحديث</string>
@@ -365,7 +365,7 @@
     <string name="could_not_open_github">تعذّر فتح إصدارات GitHub: %1$s</string>
     <string name="update_notification_permissions">أذونات إشعارات التحديث</string>
     <string name="live_agent_access">وصول الوكلاء المباشر</string>
-    <string name="agent_intro">أدخل خادم الترحيل الخاص بك لـ Super MD أو استورد ملف إقران موثوقًا. اربط عميل ذكاء اصطناعي بعلامات التبويب المفتوحة على هذا الجهاز. الوصول متوقف افتراضيًا، ولا يخزّن خادم الترحيل الملاحظات.</string>
+    <string name="agent_intro">أدخل خادم الترحيل الخاص بك لـ Reze أو استورد ملف إقران موثوقًا. اربط عميل ذكاء اصطناعي بعلامات التبويب المفتوحة على هذا الجهاز. الوصول متوقف افتراضيًا، ولا يخزّن خادم الترحيل الملاحظات.</string>
     <string name="relay_origin">عنوان HTTPS لخادم الترحيل</string>
     <string name="agent_state_connected">متصل</string>
     <string name="agent_state_connecting">جارٍ الاتصال</string>
@@ -407,7 +407,7 @@
     <string name="removed_item">تمت إزالة %1$s</string>
     <string name="could_not_export_theme">تعذّر تصدير السمة: %1$s</string>
     <string name="could_not_share_theme">تعذّرت مشاركة السمة: %1$s</string>
-    <string name="exported_to_downloads">تم تصدير %1$s إلى Downloads/Super MD</string>
+    <string name="exported_to_downloads">تم تصدير %1$s إلى Downloads/Reze</string>
     <string name="exported_to_folder">تم تصدير %1$s إلى المجلد الذي حددته</string>
     <string name="share_copy_ready">نسخة المشاركة جاهزة</string>
     <string name="autosave_paused">الحفظ التلقائي متوقف مؤقتًا: %1$s</string>

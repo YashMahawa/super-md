@@ -1,7 +1,7 @@
 # Linux packaging (native GTK edition)
 
 Every format installs the same tree, staged by `stage.py`:
-`/usr/bin/super-md` → `/usr/lib/super-md/` (app, engine, launchers, agent
+`/usr/bin/reze` → `/usr/lib/reze/` (app, engine, launchers, agent
 tools, skill, MCP lock) plus the desktop entry, `.smd`/`.fmd` MIME types,
 AppStream metadata and hicolor icons. `install-kind` tells the in-app
 updater who installs updates.
@@ -10,18 +10,48 @@ updater who installs updates.
 | --- | --- | --- |
 | `.deb` + signed apt repo on GitHub Pages | `package.py deb`, `package.py apt-repo` | apt |
 | `.rpm` + signed dnf repo on GitHub Pages | `package.py rpm-spec` → `rpmbuild`, `package.py rpm-repo` | dnf |
-| pacman `super-md` + signed pacman repo on GitHub Pages | `package.py pkgbuild` (`arch/PKGBUILD`) → `makepkg`, `package.py pacman-repo` | pacman |
-| AUR `super-md-bin` (coming later) | `package.py pkgbuild` (`aur/`: PKGBUILD + .SRCINFO) | AUR helper |
+| pacman `reze` + signed pacman repo on GitHub Pages | `package.py pkgbuild` (`arch/PKGBUILD`) → `makepkg`, `package.py pacman-repo` | pacman |
+| AUR `reze-bin` (coming later) | `package.py pkgbuild` (`aur/`: PKGBUILD + .SRCINFO) | AUR helper |
 | COPR (coming later) | the source RPM | dnf |
 | Flatpak (optional) | `package.py flatpak` → `flatpak-builder` | flatpak |
 | AppImage | `package.py appimage` (appimagetool 1.9.1) | in-app: download, verify the Ed25519-signed `SHA256SUMS-linux`, swap |
 | tarball | `package.py tarball` | by hand; source for the packages above |
 
+### Rename from Super MD
+
+Until 0.7.0 beta.4 the app was called Super MD (package `super-md`, app ID `dev.supermd.SuperMD`,
+command `super-md`). Reze keeps it working for one release:
+
+- the `reze` package declares `Provides`/`Replaces`/`Breaks` (deb),
+  `provides`/`conflicts`/`replaces` (pacman) and `Provides`/`Obsoletes` (rpm)
+  `super-md`, so the package manager swaps the old package out;
+- `/usr/bin/super-md` and `/usr/bin/super-md-agent` are links to `reze` and
+  `reze-agent`, so agent configs and scripts that name them keep working;
+- `dev.supermd.SuperMD.desktop` stays as a hidden alias (no file types) for
+  launchers and docks pinned to it, and the AppStream data `replaces` the old ID;
+- `~/.config/super-md`, `~/.local/share/super-md` and `~/.cache/super-md` move
+  to `…/reze` on the first start (launcher, installer or app), leaving a link
+  under the old name; when both exist, what `reze` lacks is moved over and the
+  rest is kept in `reze/super-md-leftovers-DATE`;
+- `mimeapps.list` defaults for the old entry follow it to the new one;
+- the Pages repositories keep answering Super MD's entries for one release:
+  apt lists a transitional `super-md` package that depends on `reze`, pacman
+  serves the same database as `[super-md]` too, dnf's `Obsoletes` swaps the
+  package, and `super-md.asc` / `apt/super-md-archive-keyring.gpg` stay (same
+  key, fingerprint `7F2F 4DE0 749F CB6C F258 F571 E103 6308 6D93 4BF4`);
+- the release carries a `Super-MD-<version>-x86_64.AppImage` copy so Super MD
+  AppImages can update themselves into Reze;
+- `install.sh` replaces the old repository entries (`super-md.sources`,
+  `super-md.repo`, `[super-md]` and the old keyring), the old AppImage under
+  `~/.local/lib/super-md` and its desktop files; `--uninstall` removes both
+  names;
+- the `.smd`/`.fmd` MIME types (`application/vnd.supermd.*`) are unchanged.
+
 ## Install
 
-Every route is a full desktop install: Super MD shows up in the app
+Every route is a full desktop install: Reze shows up in the app
 launcher (GNOME, KDE, XFCE, Cinnamon…) with its hicolor icons, `.smd` and
-`.fmd` get their MIME type with Super MD under "Open with", Super MD becomes
+`.fmd` get their MIME type with Reze under "Open with", Reze becomes
 the default for `.smd` only when no other app claims it, and the desktop and
 MIME caches are refreshed.
 
@@ -29,29 +59,29 @@ The easiest is the one-line installer; it picks the right repository below,
 or the AppImage elsewhere:
 
 ```sh
-curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh
+curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh
 ```
 
 All three repositories are signed with the same GPG key,
 `7F2F 4DE0 749F CB6C F258  F571 E103 6308 6D93 4BF4`, published at
-`https://yashmahawa.github.io/super-md/super-md.asc`.
+`https://yashmahawa.github.io/reze/reze.asc`.
 
 **Debian 13, Ubuntu 25.04 and newer (apt):**
 
 ```sh
-sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/super-md/apt/super-md-archive-keyring.gpg
-sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/super-md/apt/super-md.sources
-sudo apt update && sudo apt install super-md
+sudo curl -fsSLo /usr/share/keyrings/reze-archive-keyring.gpg https://yashmahawa.github.io/reze/apt/reze-archive-keyring.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/reze.sources https://yashmahawa.github.io/reze/apt/reze.sources
+sudo apt update && sudo apt install reze
 ```
 
 **Arch Linux and derivatives (pacman):**
 
 ```sh
-curl -fsSLo super-md.asc https://yashmahawa.github.io/super-md/super-md.asc
-sudo pacman-key --add super-md.asc
+curl -fsSLo reze.asc https://yashmahawa.github.io/reze/reze.asc
+sudo pacman-key --add reze.asc
 sudo pacman-key --lsign-key 7F2F4DE0749FCB6CF258F571E10363086D934BF4
-printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/super-md/arch/$arch\n' | sudo tee -a /etc/pacman.conf
-sudo pacman -Syu super-md
+printf '\n[reze]\nSigLevel = Required\nServer = https://yashmahawa.github.io/reze/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu reze
 ```
 
 (Or `sudo pacman-key --recv-keys 7F2F4DE0749FCB6CF258F571E10363086D934BF4`
@@ -60,24 +90,24 @@ if the key has reached your keyserver.) `pacman -Syu` keeps it updated.
 **Fedora 41, 42 and rawhide (dnf):**
 
 ```sh
-sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/super-md/rpm/super-md.repo
-sudo dnf install super-md
+sudo curl -fsSLo /etc/yum.repos.d/reze.repo https://yashmahawa.github.io/reze/rpm/reze.repo
+sudo dnf install reze
 ```
 
 dnf asks once to import the key (check the fingerprint above). Packages are
 signed (`gpgcheck=1`) and so is the repository metadata (`repo_gpgcheck=1`).
 
-**AppImage:** `chmod +x Super-MD-*-x86_64.AppImage` and run it. On its first
+**AppImage:** `chmod +x Reze-*-x86_64.AppImage` and run it. On its first
 start (and after each self-update) it adds itself to the launcher, icons and
-file types under `~/.local/share`; `./Super-MD-….AppImage desktop-integration
+file types under `~/.local/share`; `./Reze-….AppImage desktop-integration
 --remove` takes that out again. `SUPERMD_NO_DESKTOP_INTEGRATION=1` opts out.
 
 **Tarball:** unpack it anywhere (e.g. `~/.local/opt`) and run
-`usr/bin/super-md`, or `usr/bin/super-md desktop-integration` to add it to
+`usr/bin/reze`, or `usr/bin/reze desktop-integration` to add it to
 the launcher without starting it.
 
 Uninstall what the installer set up, including the repository configuration
-and its key: `curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh -s -- --uninstall`.
+and its key: `curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh -s -- --uninstall`.
 
 The GTK app needs GTK ≥ 4.14 and Pango ≥ 1.56 (Debian 13, Ubuntu 25.04,
 Fedora 41, Arch or newer). The AppImage uses the system's GTK.
@@ -122,11 +152,11 @@ packaging/linux/package.py sums --dir dist/linux --key ~/.config/super-md-releas
 
 ## One-line installer
 
-`install.sh` is published at `https://yashmahawa.github.io/super-md/install.sh`.
+`install.sh` is published at `https://yashmahawa.github.io/reze/install.sh`.
 With root (or sudo/doas) it adds the matching signed repository and installs
 the package: apt on Debian/Ubuntu, pacman on Arch and derivatives (the
-`[super-md]` section in `/etc/pacman.conf` plus a locally signed key), dnf on
-Fedora (`/etc/yum.repos.d/super-md.repo`). It checks the repository key's
+`[reze]` section in `/etc/pacman.conf` plus a locally signed key), dnf on
+Fedora (`/etc/yum.repos.d/reze.repo`). It checks the repository key's
 fingerprint before trusting it. Anywhere else, or with `--appimage` /
 `--version`, it installs the AppImage in `~/.local` with a full desktop
 integration. It then sets up the MCP runtime and offers to add the skill and
@@ -137,10 +167,10 @@ the repository configuration and key, the user desktop entries and the
 A per-user AppImage install would shadow a system package (`~/.local/bin`
 comes first on PATH and `~/.local/share/applications` overrides the system
 menu entry), so after a package install the installer moves an earlier user
-install aside into `~/.local/share/super-md/old-user-install-DATE/`;
+install aside into `~/.local/share/reze/old-user-install-DATE/`;
 `--remove-user-install` does only that, and the app's Settings › Updates
 offers the same when it finds both. The installer never writes through a
-symlink: a `~/.local/bin/super-md` it did not write is moved aside, not
+symlink: a `~/.local/bin/reze` it did not write is moved aside, not
 overwritten, and `--uninstall` leaves it alone. Test it without touching your HOME:
 
 ```sh
@@ -158,8 +188,8 @@ CI installs from local repositories signed with a throwaway key through
 - **Repositories (GPG, ed25519, `7F2F4DE0749FCB6CF258F571E10363086D934BF4`):**
   the `APT_GPG_PRIVATE_KEY` / `APT_GPG_PASSPHRASE` secrets sign the apt
   repository, the pacman packages and database, and the RPMs and dnf
-  metadata. The public key is published as `super-md.asc` (and
-  `apt/super-md-archive-keyring.gpg`); `install.sh` pins its fingerprint, so
+  metadata. The public key is published as `reze.asc` (and
+  `apt/reze-archive-keyring.gpg`); `install.sh` pins its fingerprint, so
   update `REPO_KEY` there if the key is ever rotated.
 
 ## Publishing
@@ -171,10 +201,10 @@ including the desktop integration), and, with `publish=true`, uploads to the
 release and updates the Pages site:
 
 ```
-site/install.sh, site/super-md.asc
+site/install.sh, site/reze.asc
 site/apt/…                       dists/stable (InRelease), pool/
-site/arch/x86_64/                super-md.db(.sig), super-md.files(.sig), *.pkg.tar.zst(.sig)
-site/rpm/super-md.repo
+site/arch/x86_64/                reze.db(.sig), reze.files(.sig), *.pkg.tar.zst(.sig)
+site/rpm/reze.repo
 site/rpm/fedora/x86_64/          *.rpm (rpmsign), repodata/repomd.xml(.asc)
 ```
 
@@ -189,9 +219,9 @@ account is not set up yet):
 
 ```sh
 # AUR (first time: create the package by pushing to the new repo)
-git clone ssh://aur@aur.archlinux.org/super-md-bin.git && cp aur/{PKGBUILD,.SRCINFO} super-md-bin/ \
-  && git -C super-md-bin commit -am "Update to X.Y.Z" && git -C super-md-bin push
+git clone ssh://aur@aur.archlinux.org/reze-bin.git && cp aur/{PKGBUILD,.SRCINFO} reze-bin/ \
+  && git -C reze-bin commit -am "Update to X.Y.Z" && git -C reze-bin push
 # COPR
-copr-cli build yashmahawa/super-md super-md-X.Y.Z-1.*.src.rpm
-# Flathub: open a PR to flathub/flathub with dev.supermd.SuperMD.yml
+copr-cli build yashmahawa/reze reze-X.Y.Z-1.*.src.rpm
+# Flathub: open a PR to flathub/flathub with dev.agichaos.Reze.yml
 ```

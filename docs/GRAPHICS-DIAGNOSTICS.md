@@ -2,14 +2,14 @@
 
 ## Automatic recovery
 
-Super MD 0.5.1 checks a real Qt frame in an isolated startup process before opening the editor. Qt graphics initialization can abort the process instead of raising an exception; a crashing/timed-out probe cannot acquire the note session, preferences or single-instance socket. It has an eight-second parent timeout and no core dump. Healthy graphics settings are preserved, including the chosen platform/RHI backend. A failed probe enables `QT_QUICK_BACKEND=software` and adds `--disable-gpu` to `QTWEBENGINE_CHROMIUM_FLAGS`, without disabling the browser sandbox. The native controls and WebEngine document are both tested for actual painted pixels.
+Reze 0.5.1 checks a real Qt frame in an isolated startup process before opening the editor. Qt graphics initialization can abort the process instead of raising an exception; a crashing/timed-out probe cannot acquire the note session, preferences or single-instance socket. It has an eight-second parent timeout and no core dump. Healthy graphics settings are preserved, including the chosen platform/RHI backend. A failed probe enables `QT_QUICK_BACKEND=software` and adds `--disable-gpu` to `QTWEBENGINE_CHROMIUM_FLAGS`, without disabling the browser sandbox. The native controls and WebEngine document are both tested for actual painted pixels.
 
 This follows Qt's documented [WebEngine software-rendering options](https://doc.qt.io/qt-6.10/qtwebengine-features.html#hardware-acceleration). The [Qt Quick software adaptation](https://doc.qt.io/qt-6.8/qtquick-visualcanvas-adaptations-software.html) can render without a hardware graphics API, but some effects/optimizations differ. Software fallback is a compatibility path, not a claim of identical GPU performance or a replacement for updating a broken driver.
 
 For an explicit safe launch:
 
 ```sh
-super-md --safe-graphics
+reze --safe-graphics
 ./Super-MD_0.5.1_amd64.AppImage --safe-graphics
 ```
 

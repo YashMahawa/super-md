@@ -17,6 +17,7 @@ pub(super) fn window(
         .default_width(width)
         .default_height(height)
         .build();
+    crate::memory::watch_frames(window.upcast_ref());
     window.add_css_class("supermd-window");
     window
 }
@@ -29,7 +30,7 @@ pub(super) struct Header {
 
 pub(super) fn load_icons(display: &gdk::Display) {
     gio::resources_register_include!("supermd-icons.gresource")
-        .expect("could not register the bundled Super MD icons");
+        .expect("could not register the bundled Reze icons");
     let theme = gtk::IconTheme::for_display(display);
     theme.add_resource_path("/dev/supermd/icons");
 }
@@ -419,6 +420,20 @@ pub(super) fn prompt(
             }
         });
     }
+}
+
+/// A short confirmation ("Copied") in the toast style; a new one replaces
+/// the previous instead of stacking up.
+pub(super) fn brief_toast(root: &gtk::Overlay, text: &str) {
+    thread_local! {
+        static LAST: RefCell<Option<Close>> = const { RefCell::new(None) };
+    }
+    if let Some(close) = LAST.with(|last| last.borrow_mut().take()) {
+        close();
+    }
+    let close = toast(root, text, None::<(&str, fn())>);
+    LAST.with(|last| *last.borrow_mut() = Some(close.clone()));
+    glib::timeout_add_local_once(Duration::from_millis(1500), move || close());
 }
 
 pub(super) fn toast(

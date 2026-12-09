@@ -1,5 +1,6 @@
 #[macro_use]
 mod i18n;
+mod app_dirs;
 mod agent_bridge;
 mod agent_clients;
 mod agent_setup;
@@ -25,11 +26,13 @@ mod formula_texture;
 mod graphics;
 mod link_preview;
 mod links;
+mod media_copy;
 mod memory;
 mod momentum;
 mod note_folders;
 mod live;
 mod math_break;
+mod math_wrap;
 mod python_cell;
 mod quick_switcher;
 mod seed;
@@ -45,6 +48,7 @@ mod slider;
 mod spell;
 mod source_chrome;
 mod step_cards;
+mod step_layout;
 mod settings;
 mod qt_import;
 mod svg_theme;
@@ -163,6 +167,7 @@ impl DocumentWindow {
             note::Format::open(file)?
         };
         let editor = text_view(true);
+        memory::report_frames(&editor);
         let source = editor.buffer();
         source.set_enable_undo(false);
         source.set_text(&text);
@@ -368,7 +373,8 @@ impl DocumentWindow {
         toolbar.append(&actions);
         let surface = gtk::Overlay::new();
         surface.set_child(Some(&body));
-        surface.add_overlay(&find::bar(&note_actions, &find_button, &editor, &preview));
+        let find_bar = find::bar(&note_actions, &find_button, &editor, &preview);
+        surface.add_overlay(&find_bar);
         // Study fullscreen bar, as Qt's StudyControls: contents, the note's
         // name, save, export, exit and centre lock. Hidden while reading; it
         // slides in when the pointer reaches the top edge and leaves 2.2 s
@@ -400,6 +406,7 @@ impl DocumentWindow {
             .build();
         surface.add_overlay(&study);
         study_reveal(&surface, &study, &study_bar);
+        clear_of_study(&study, &find_bar);
         center_lock.bind_property("active", &study_lock, "active").bidirectional().sync_create().build();
         center_lock.bind_property("icon-name", &study_lock, "icon-name").sync_create().build();
         center_lock.bind_property("tooltip-text", &study_lock, "tooltip-text").sync_create().build();
@@ -768,10 +775,18 @@ impl DocumentWindow {
         diagram_click.set_button(gdk::BUTTON_PRIMARY);
         diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&document);
+        // A press on a copy button is the button's (its grab hides it from
+        // a pick at release).
+        let on_copy = Rc::new(Cell::new(false));
+        let pressed = on_copy.clone();
+        let target = weak.clone();
+        diagram_click.connect_pressed(move |_, _, x, y| {
+            pressed.set(target.upgrade().is_some_and(|document| media_copy::on_button(&document.preview, x, y)));
+        });
         // One click opens the viewer, as in the Qt reader; a drag that
         // selects text cancels the click before it is released.
         diagram_click.connect_released(move |gesture, presses, x, y| {
-            if presses == 1 {
+            if presses == 1 && !on_copy.take() {
                 if let Some(document) = weak.upgrade() {
                     let Some(host) = document.host() else { return };
                     if let Some(graphics) = document.graphics.borrow().as_ref() {
@@ -812,14 +827,27 @@ impl DocumentWindow {
         editing::attach(&document);
         split_sync::attach(&document);
         link_preview::attach(&document);
-        context_menu::attach(&document.editor);
-        context_menu::attach(&document.preview);
+        let probe = media_probe(&document);
+        context_menu::attach(&document.editor, Some(probe.clone()), Some(block_probe(&document)));
+        context_menu::attach(&document.preview, Some(probe.clone()), None);
+        media_copy::attach_hover(&document.editor, probe.clone());
+        media_copy::attach_hover(&document.preview, probe);
+        let copied = gio::SimpleAction::new("copied", Some(glib::VariantTy::STRING));
+        let target = Rc::downgrade(&document);
+        copied.connect_activate(move |_, parameter| {
+            if let (Some(document), Some(text)) = (target.upgrade(), parameter.and_then(glib::Variant::str)) {
+                if let Some(host) = document.host() {
+                    chrome::brief_toast(&host.root, text);
+                }
+            }
+        });
+        note_actions.add_action(&copied);
         let diagram_click = gtk::GestureClick::new();
         diagram_click.set_button(gdk::BUTTON_PRIMARY);
         diagram_click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&document);
         diagram_click.connect_pressed(move |gesture, presses, x, y| {
-            if let Some(document) = weak.upgrade() {
+            if let Some(document) = weak.upgrade().filter(|document| !media_copy::on_button(&document.editor, x, y)) {
                 if let Some(projection) = document.projection.get() {
                     let control = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
                     if presses == 1 && document.mode.get() == Mode::Live {
@@ -1027,8 +1055,10 @@ impl DocumentWindow {
             chrome::set_reading_margins(&self.editor, self.editor.width(), font.width());
         }
         self.editor.set_pixels_inside_wrap(if source { extra / 2 } else { extra });
-        self.editor.set_pixels_above_lines(extra / 2);
-        self.editor.set_pixels_below_lines(extra - extra / 2);
+        // All of a line's spacing goes above it: GTK aborts on a pointer
+        // in the space below a line that hides text (`live::sync_after`).
+        self.editor.set_pixels_above_lines(extra);
+        self.editor.set_pixels_below_lines(0);
     }
 
     fn text(&self) -> glib::GString {
@@ -1047,6 +1077,103 @@ impl DocumentWindow {
 
     fn is_dirty(&self) -> bool {
         self.text().as_str() != self.saved.borrow().as_str()
+    }
+
+    /// What the reader is looking at, for agents (`get_context`): the
+    /// visible source range with its line numbers and heading path, and
+    /// the selection, in source code points.
+    pub(crate) fn reading_context(&self, limit: usize) -> serde_json::Value {
+        let text = self.text().to_string();
+        let reading = matches!(self.mode.get(), Mode::Read | Mode::Split);
+        let view = if reading { &self.preview } else { &self.editor };
+        let direct = !reading && view.buffer() == self.source;
+        let anchors = if reading { self.anchors() } else { Vec::new() };
+        let length = text.chars().count() as i32;
+        // A view offset to the source: exact in the editor, the start of
+        // its rendered block in the reader.
+        let block_start = |offset: i32| -> i32 {
+            if direct {
+                return offset.min(length);
+            }
+            let after = anchors.partition_point(|anchor| anchor.0 <= offset);
+            after.checked_sub(1).map_or(0, |index| anchors[index].1)
+        };
+        let block_end = |offset: i32| -> i32 {
+            if direct {
+                return offset.min(length);
+            }
+            let after = anchors.partition_point(|anchor| anchor.0 <= offset);
+            anchors.get(after).map_or(length, |anchor| anchor.1)
+        };
+        let (mut start, mut end) = (0, length);
+        if view.is_mapped() && (direct || !anchors.is_empty()) {
+            let rect = view.visible_rect();
+            let (top, _) = view.line_at_y(rect.y().max(0));
+            let (mut bottom, _) = view.line_at_y(rect.y() + rect.height());
+            if !bottom.ends_line() {
+                bottom.forward_to_line_end();
+            }
+            start = block_start(top.offset());
+            end = block_end(bottom.offset()).max(start);
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let line_of = |offset: i32| 1 + chars[..offset.clamp(0, length) as usize].iter().filter(|c| **c == '\n').count();
+        let shown = ((end - start) as usize).min(limit);
+        let visible: String = chars[start as usize..start as usize + shown].iter().collect();
+        let returned_end = start + shown as i32;
+        // The headings above the top of the view, outermost first.
+        let mut path: Vec<(usize, String)> = Vec::new();
+        let mut fence: Option<String> = None;
+        for line in chars[..start as usize].iter().collect::<String>().lines() {
+            let trimmed = line.trim_start();
+            if let Some(open) = &fence {
+                if trimmed.starts_with(open.as_str()) {
+                    fence = None;
+                }
+                continue;
+            }
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                fence = Some(trimmed.chars().take_while(|c| *c == '`' || *c == '~').collect());
+                continue;
+            }
+            let level = trimmed.chars().take_while(|c| *c == '#').count();
+            if (1..=6).contains(&level) && trimmed[level..].starts_with(' ') {
+                path.retain(|(depth, _)| *depth < level);
+                path.push((level, trimmed[level..].trim().trim_end_matches('#').trim().to_owned()));
+            }
+        }
+        let heading_path: Vec<String> = path.into_iter().map(|(_, title)| title).collect();
+        let mut value = serde_json::json!({
+            "reading": {
+                "offset": start,
+                "heading": heading_path.last().cloned().unwrap_or_default(),
+                "headingPath": heading_path,
+                "visibleText": visible.trim().chars().take(2000).collect::<String>(),
+            },
+            "visibleSource": {
+                "start": start,
+                "end": returned_end,
+                "text": visible,
+                "firstLine": line_of(start),
+                "lastLine": line_of((end - 1).max(start)),
+                "returned_chars": shown,
+            },
+        });
+        let buffer = view.buffer();
+        if let Some((from, to)) = buffer.selection_bounds() {
+            let selected = buffer.text(&from, &to, false).to_string();
+            let (first, last) = (block_start(from.offset()), block_end(to.offset()));
+            value["selection"] = serde_json::json!({
+                "text": selected.chars().take(20_000).collect::<String>(),
+                "start": first,
+                "end": last.max(first),
+                // In the reader the range is the blocks holding it.
+                "exact": direct,
+                "firstLine": line_of(first),
+                "lastLine": line_of((last - 1).max(first)),
+            });
+        }
+        value
     }
 
     /// A still of the reader's current frame laid over it (see `render`).
@@ -1246,6 +1373,15 @@ glib::ControlFlow::Break
                 let line = self.preview.iter_location(&self.preview.buffer().iter_at_offset(start));
                 self.preview.visible_rect().y() - line.y()
             });
+        // Read rebuilt under the reader (an agent's edit, a change saved
+        // elsewhere) stays on the passage being read, not the top.
+        let kept = (self.mode.get() != Mode::Split
+            && released.is_none()
+            && self.rendered_revision.get().is_some()
+            && self.preview.is_mapped()
+            && self.preview.visible_rect().y() > 24)
+            .then(|| session::reading_anchor(&self.preview))
+            .flatten();
         self.graphics.take();
         let text = self.text();
         let blocks = smd_document::rich_presentation(&text);
@@ -1318,6 +1454,11 @@ glib::ControlFlow::Break
         if let Some(anchor) = released {
             // Back to a page released while hidden: where it was read.
             anchor.restore(&self.preview, true);
+        }
+        if let Some(anchor) = kept {
+            if anchor.restore(&self.preview, true) {
+                reader.extend_jump(std::time::Duration::from_millis(1200));
+            }
         }
         if memory::debugging() {
             eprintln!("memory: Read page built in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
@@ -1398,6 +1539,42 @@ glib::ControlFlow::Break
         if let Some(preview) = self.graphics.borrow().as_ref() {
             preview.schedule();
         }
+    }
+
+    /// Ctrl+C for the note, whatever has focus: the focused text view's
+    /// selection, else the selection in the views the mode shows (a table
+    /// cell or a code box inside them included), so copying works after a
+    /// click on a toolbar button too. Shows a brief "Copied". `false` when
+    /// nothing in the note is selected or a text field has focus.
+    pub(crate) fn copy_selection(&self, window: &gtk::Window) -> bool {
+        let focus = GtkWindowExt::focus(window);
+        // Text fields (Find, dialogs) copy on their own.
+        if focus.as_ref().is_some_and(|widget| widget.is::<gtk::Text>() || widget.is::<gtk::Editable>()) {
+            return false;
+        }
+        let mut views: Vec<gtk::TextView> = Vec::new();
+        if let Some(view) = focus.and_downcast::<gtk::TextView>() {
+            views.push(view);
+        }
+        let shown: &[&gtk::TextView] = match self.mode.get() {
+            Mode::Read => &[&self.preview],
+            Mode::Live | Mode::Source => &[&self.editor],
+            Mode::Split => &[&self.editor, &self.preview],
+        };
+        for view in shown {
+            views.push((*view).clone());
+            views.extend(text_views_within(view.upcast_ref()));
+        }
+        let Some(view) = views.into_iter().find(|view| {
+            view.is_mapped() && view.buffer().selection_bounds().is_some_and(|(a, b)| a.offset() != b.offset())
+        }) else {
+            return false;
+        };
+        view.emit_copy_clipboard();
+        if let Some(host) = self.host() {
+            chrome::brief_toast(&host.root, tr("Copied"));
+        }
+        true
     }
 
     fn notify(&self, text: &str) {
@@ -2153,11 +2330,15 @@ fn preview_buffer(
         .collect();
     // Keeps a dash on the line of the word before it, as Chromium does.
     let dash_glue = gtk::TextTag::builder().allow_breaks(false).build();
+    // Code wraps to the column (never scrolls sideways); a wrapped row
+    // hangs two characters in from its line's start, so continuations read
+    // as such. Copying gives the original lines: the wrap is only drawn.
     let code_block = gtk::TextTag::builder()
         .family(reader_layout::MONO)
         .scale(0.88)
-        .wrap_mode(gtk::WrapMode::None)
-        .left_margin(18)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .left_margin(18 + reader_layout::CODE_HANG)
+        .indent(-reader_layout::CODE_HANG)
         .right_margin(18)
         .accumulative_margin(true)
         .build();
@@ -2711,7 +2892,7 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     let title = folder
         .basename()
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Super MD".into());
+        .unwrap_or_else(|| "Reze".into());
     let window = chrome::window(app, &title, 600, 640);
     let toolbar = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let header = chrome::header(&title);
@@ -2753,6 +2934,51 @@ fn show_folder(app: &gtk::Application, folder: gio::File) {
     window.present();
 }
 
+/// Finds the picture under a point of the Read or Live view, for the copy
+/// button and the right-click menu.
+fn media_probe(document: &Rc<DocumentWindow>) -> media_copy::Probe {
+    let weak = Rc::downgrade(document);
+    Rc::new(move |view: &gtk::TextView, x: f64, y: f64| {
+        let document = weak.upgrade()?;
+        let iter = links::iter_at(view, x, y)?;
+        let paintable = iter.paintable()?;
+        let (source, look) = if view == &document.preview {
+            document.graphics.borrow().as_ref()?.picture_media(&paintable)?
+        } else {
+            document.projection.get()?.media_for(&paintable)?
+        };
+        Some(media_copy::Media { source, look, area: view.iter_location(&iter) })
+    })
+}
+
+/// Finds the code block or formula under a point of the editor, from the
+/// note's source: through the Live projection, or directly in Source.
+fn block_probe(document: &Rc<DocumentWindow>) -> context_menu::BlockProbe {
+    let weak = Rc::downgrade(document);
+    Rc::new(move |view: &gtk::TextView, iter: &gtk::TextIter| {
+        let document = weak.upgrade()?;
+        let offset = match document.projection.get() {
+            Some(projection) if projection.shows(&view.buffer()) => projection.to_source(iter.offset()),
+            _ => iter.offset(),
+        };
+        smd_document::copyable_at(&document.text(), offset)
+    })
+}
+
+/// Text views nested in `widget` (table cells, code boxes), depth first.
+fn text_views_within(widget: &gtk::Widget) -> Vec<gtk::TextView> {
+    let mut found = Vec::new();
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(view) = current.downcast_ref::<gtk::TextView>() {
+            found.push(view.clone());
+        }
+        found.extend(text_views_within(&current));
+        child = current.next_sibling();
+    }
+    found
+}
+
 /// Packaged installs (they carry an `install-kind` file beside the app)
 /// use the release ID their desktop entry names; development and preview
 /// builds keep their own, so both can run side by side.
@@ -2761,13 +2987,15 @@ fn application_id() -> &'static str {
         .ok()
         .is_some_and(|exe| exe.with_file_name("install-kind").is_file());
     if packaged {
-        "dev.supermd.SuperMD"
+        "dev.agichaos.Reze"
     } else {
-        "dev.supermd.LinuxPreview"
+        "dev.agichaos.RezePreview"
     }
 }
 
 fn main() -> glib::ExitCode {
+    // Super MD's settings folders become Reze's before anything reads them.
+    app_dirs::migrate();
     memory::tune_allocator();
     memory::skip_software_vulkan();
     let app = gtk::Application::builder()
@@ -2856,6 +3084,47 @@ fn image_link_ranges(text: &str, target: &str) -> Vec<(usize, usize)> {
 
 /// Shows the study bar while the pointer is in the top 56 px or on the bar,
 /// and hides it 2.2 s after the pointer leaves (Qt's `chromeIdle`).
+/// The Find bar sits under the fullscreen study bar while that slides in,
+/// and moves back up as it leaves: the bar never covers it.
+fn clear_of_study(study: &gtk::Revealer, find: &gtk::Box) {
+    const GAP: i32 = 12;
+    let follow = {
+        let find = find.downgrade();
+        move |study: &gtk::Revealer| {
+            let Some(find) = find.upgrade() else { return };
+            let shown = if study.is_visible() { study.height().max(0) } else { 0 };
+            if find.margin_top() != GAP + shown {
+                find.set_margin_top(GAP + shown);
+            }
+        }
+    };
+    let ticking: Rc<Cell<bool>> = Rc::default();
+    let start = {
+        let follow = follow.clone();
+        move |study: &gtk::Revealer| {
+            follow(study);
+            if ticking.replace(true) {
+                return;
+            }
+            let (follow, ticking) = (follow.clone(), ticking.clone());
+            // Follow the slide frame by frame; stop once it has settled.
+            study.add_tick_callback(move |widget, _| {
+                let study = widget.downcast_ref::<gtk::Revealer>().expect("revealer");
+                follow(study);
+                if study.reveals_child() == study.is_child_revealed() {
+                    ticking.set(false);
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+    };
+    let on_reveal = start.clone();
+    study.connect_reveal_child_notify(move |study| on_reveal(study));
+    study.connect_child_revealed_notify(move |study| start(study));
+    study.connect_visible_notify(move |study| follow(study));
+}
+
 fn study_reveal(surface: &gtk::Overlay, study: &gtk::Revealer, bar: &gtk::Box) {
     let idle: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     let motion = gtk::EventControllerMotion::new();

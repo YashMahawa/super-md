@@ -13,8 +13,8 @@ import {
 } from "./release-guards.mjs";
 const guardScript = fileURLToPath(new URL("./release-guards.mjs", import.meta.url));
 const linuxNames = (v, rpm = v.replace("-", "."), pacman = v.replace("-", "")) => [
-  `Super-MD-${v}-x86_64.AppImage`, `super-md_${v}_amd64.deb`, `super-md-${rpm}-1.fc42.x86_64.rpm`,
-  `super-md-${pacman}-1-x86_64.pkg.tar.zst`, `super-md-${v}-x86_64.tar.gz`, "SHA256SUMS-linux", "SHA256SUMS-linux.sig",
+  `Reze-${v}-x86_64.AppImage`, `reze_${v}_amd64.deb`, `reze-${rpm}-1.fc42.x86_64.rpm`,
+  `reze-${pacman}-1-x86_64.pkg.tar.zst`, `reze-${v}-x86_64.tar.gz`, "SHA256SUMS-linux", "SHA256SUMS-linux.sig",
 ];
 const uploaded = (names) => names.map((name) => ({ name, size: 100_000, state: "uploaded" }));
 test("stable and dotted pre-release tags are accepted; malformed ones are not", () => {
@@ -66,7 +66,7 @@ test("a release needs every Linux package and, when asked, the Android release A
     assert.throws(() => validateAssets(tag, [{ ...linux[0], state: "new" }, ...linux.slice(1)]));
     assert.throws(() => validateAssets(tag, [{ ...linux[0], size: 0 }, ...linux.slice(1)]));
     assert.throws(() => validateAssets(tag, linux, { android: true }), /Android/);
-    const apk = { name: `Super-MD-${version}-arm64-release.apk`, size: 30_000_000, state: "uploaded" };
+    const apk = { name: `Reze-${version}-arm64-release.apk`, size: 30_000_000, state: "uploaded" };
     assert.equal(validateAssets(tag, [...linux, apk], { android: true }), true);
     assert.throws(() => validateAssets(tag, [...linux, { ...apk, name: "app-debug.apk" }], { android: true }));
   }
@@ -79,21 +79,29 @@ test("repository README routes installer downloads through the latest GitHub Rel
 });
 test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned binary links, and invalid latest-download paths", () => {
   const valid = [
-    "# Super MD",
-    "[Walkthrough](https://github.com/YashMahawa/super-md/releases/download/v0.5.1/super-md-demo.mp4)",
+    "# Reze",
+    "[Walkthrough](https://github.com/YashMahawa/reze/releases/download/v0.5.1/super-md-demo.mp4)",
     "## Download",
-    "Get installers from the [latest GitHub Release](https://github.com/YashMahawa/super-md/releases/latest).",
-    "Checksums: [SHA256SUMS](https://github.com/YashMahawa/super-md/releases/latest/download/SHA256SUMS).",
+    "Get installers from the [latest GitHub Release](https://github.com/YashMahawa/reze/releases/latest).",
+    "Checksums: [SHA256SUMS](https://github.com/YashMahawa/reze/releases/latest/download/SHA256SUMS).",
   ].join("\n");
   assert.equal(validateReadmeReleaseLinks(valid), true);
   assert.equal(validateReadmeReleaseLinks(valid.replace(/\n/g, "\r\n")), true);
 
+  // A release page is fine (pre-releases are never "latest"); a tag-like path that is not one is not.
+  assert.equal(
+    validateReadmeReleaseLinks(
+      valid.replace("https://github.com/YashMahawa/reze/releases/latest", "https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.4"),
+    ),
+    true,
+  );
+  assert.equal(validateReadmeReleaseLinks(valid.replace("## Download", "## Install")), true);
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
         valid.replace(
-          "https://github.com/YashMahawa/super-md/releases/latest",
-          "https://github.com/YashMahawa/super-md/releases/tag/v0.6.6",
+          "https://github.com/YashMahawa/reze/releases/latest",
+          "https://github.com/YashMahawa/reze/releases/tag/nightly",
         ),
       ),
     /Stale or unsupported hardcoded GitHub Release URL/,
@@ -101,44 +109,36 @@ test("validateReadmeReleaseLinks rejects stale hardcoded release tags, versioned
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        `${valid}\n| Linux | [AppImage](https://github.com/YashMahawa/super-md/releases/download/v0.6.6/Super-MD_0.6.6_amd64.AppImage) |`,
+        `${valid}\n| Linux | [AppImage](https://github.com/YashMahawa/reze/releases/download/v0.6.6/Super-MD_0.6.6_amd64.AppImage) |`,
       ),
     /Stale or unsupported hardcoded GitHub Release URL/,
   );
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        `${valid}\n| Linux | [AppImage](https://github.com/YashMahawa/super-md/releases/latest/download/Super-MD_amd64.AppImage) |`,
+        `${valid}\n| Linux | [AppImage](https://github.com/YashMahawa/reze/releases/latest/download/Super-MD_amd64.AppImage) |`,
       ),
     /Stale or unsupported hardcoded GitHub Release URL/,
   );
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        `${valid}\n| Windows | [Installer](/YashMahawa/super-md/releases/download/v0.6.6/Super-MD_0.6.6_x64-setup.exe) |`,
+        `${valid}\n| Windows | [Installer](/YashMahawa/reze/releases/download/v0.6.6/Super-MD_0.6.6_x64-setup.exe) |`,
       ),
     /relative release link/,
   );
   assert.throws(
-    () => validateReadmeReleaseLinks(`${valid}\nGet **Super MD 0.6.6** now.`),
-    /must not hardcode release version 0\.6\.6/,
-  );
-  assert.throws(
-    () => validateReadmeReleaseLinks(`${valid}\n\`Super-MD_0.6.34_amd64.AppImage\``),
-    /must not hardcode release version 0\.6\.34/,
+    () =>
+      validateReadmeReleaseLinks(
+        "# Reze\n## Download\nSee [checksums](https://github.com/YashMahawa/reze/releases/latest/download/SHA256SUMS).",
+      ),
+    /must link https:\/\/github\.com\/YashMahawa\/reze\/releases, its \/latest or a release page/,
   );
   assert.throws(
     () =>
       validateReadmeReleaseLinks(
-        "# Super MD\n## Download\nSee [checksums](https://github.com/YashMahawa/super-md/releases/latest/download/SHA256SUMS).",
+        `${valid}\n[Walkthrough](https://github.com/YashMahawa/reze/releases/download/v0.5.1/super-md-demo.mp4)`,
       ),
-    /must route downloads through https:\/\/github\.com\/YashMahawa\/super-md\/releases\/latest/,
-  );
-  assert.throws(
-    () =>
-      validateReadmeReleaseLinks(
-        `${valid}\n[Walkthrough](https://github.com/YashMahawa/super-md/releases/download/v0.5.1/super-md-demo.mp4)`,
-      ),
-    /must not pin a release tag or asset URL/,
+    /must not pin a release asset URL/,
   );
 });

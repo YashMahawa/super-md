@@ -128,6 +128,11 @@ impl Reader {
             Event::DisplayMath(text) => self.push_math(&text, RunKind::DisplayMath, math_source),
             Event::SoftBreak => self.push(" ", RunKind::Text, None),
             Event::HardBreak => self.push("\n", RunKind::Text, None),
+            // `<br>` is a line break, also inside table cells and between
+            // formulas, where Markdown has no other way to write one.
+            Event::Html(text) | Event::InlineHtml(text) if is_line_break(&text) => {
+                self.push("\n", RunKind::Text, None)
+            }
             Event::Html(text) | Event::InlineHtml(text)
                 if !text.trim_start().starts_with("<!--") =>
             {
@@ -304,6 +309,14 @@ impl Reader {
     }
 }
 
+/// `<br>`, `<br/>` or `<br />`, in any case.
+pub fn is_line_break(html: &str) -> bool {
+    let tag = html.trim().to_ascii_lowercase();
+    let Some(rest) = tag.strip_prefix("<br") else { return false };
+    let rest = rest.trim_end_matches('>').trim_end_matches('/').trim();
+    rest.is_empty() && tag.ends_with('>')
+}
+
 fn markdown_options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -355,6 +368,48 @@ pub fn link_at(source: &str, character: i32) -> Option<String> {
             }
             _ => None,
         })
+}
+
+/// What a right-click on character `character` of `source` can copy as a
+/// whole: the code block or the formula it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Copyable {
+    /// A fenced or indented code block's text (without the fences).
+    Code(String),
+    /// A formula's TeX (without its delimiters); `display` for a block.
+    Math { tex: String, display: bool },
+}
+
+pub fn copyable_at(source: &str, character: i32) -> Option<Copyable> {
+    let offset = match usize::try_from(character).ok()? {
+        at if at >= source.chars().count() => source.len(),
+        at => source.char_indices().nth(at)?.0,
+    };
+    let prepared = Prepared::new(source);
+    let mut code: Option<String> = None;
+    for (event, span) in prepared.events() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) if span.contains(&offset) || span.end == offset => {
+                code = Some(String::new());
+            }
+            Event::Text(text) if code.is_some() => code.as_mut().unwrap().push_str(&text),
+            Event::End(TagEnd::CodeBlock) if code.is_some() => {
+                let mut text = code.take().unwrap();
+                if text.ends_with('\n') {
+                    text.pop();
+                }
+                return Some(Copyable::Code(text));
+            }
+            Event::InlineMath(tex) if span.contains(&offset) => {
+                return Some(Copyable::Math { tex: tex.trim().to_owned(), display: false });
+            }
+            Event::DisplayMath(tex) if span.contains(&offset) || span.end == offset => {
+                return Some(Copyable::Math { tex: tex.trim().to_owned(), display: true });
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Markdown as the parser should read it: a backslash goes where GFM or the
@@ -623,6 +678,21 @@ fn callout_kind(source: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod copyable_tests {
+    use super::*;
+
+    #[test]
+    fn code_blocks_and_formulas_are_found_under_a_point() {
+        let note = "Text $a+b$ here.\n\n```rust\nfn main() {}\nlet x = 1;\n```\n\n$$\n\\int_0^1 x\\,dx\n$$\n";
+        let at = |needle: &str| note[..note.find(needle).unwrap()].chars().count() as i32;
+        assert_eq!(copyable_at(note, at("fn main")), Some(Copyable::Code("fn main() {}\nlet x = 1;".into())));
+        assert_eq!(copyable_at(note, at("a+b")), Some(Copyable::Math { tex: "a+b".into(), display: false }));
+        assert_eq!(copyable_at(note, at("\\int")), Some(Copyable::Math { tex: "\\int_0^1 x\\,dx".into(), display: true }));
+        assert_eq!(copyable_at(note, at("here")), None);
+    }
+}
+
+#[cfg(test)]
 mod table_math_tests {
     use super::*;
 
@@ -640,6 +710,43 @@ mod table_math_tests {
         let heading = blocks.iter().find(|block| block.kind == BlockKind::Heading).unwrap();
         assert_eq!(heading.heading_source, note.find("# After"));
         assert!(Prepared::new("no table $|x|$").inserted.is_empty());
+    }
+
+    #[test]
+    fn bare_absolute_value_bars_in_table_cells_stay_maths() {
+        // Same fixture as the PDF regression: GTK and Android read these runs.
+        let note = "Before $|t|$ after.\n\n| Expression | Meaning |\n|---|---|\n| $|t|$ | exact case |\n| $\\|t\\|$ | escaped bars |\n| $\\lvert t\\rvert$ | named delimiters |\n| $e^{-a|t|}$ | expression with bars |\n| $2|t|$ | number then bars |\n| $\\vert t\\vert$ | named bars |\n";
+        let blocks = rich_presentation(note);
+        let math: Vec<_> = blocks
+            .iter()
+            .flat_map(|block| block.runs.iter())
+            .filter(|run| run.kind == RunKind::Math)
+            .map(|run| run.text.as_str())
+            .collect();
+        for expected in ["|t|", "\\lvert t\\rvert", "e^{-a|t|}", "2|t|", "\\vert t\\vert"] {
+            assert!(math.contains(&expected), "{expected} missing from {math:?}");
+        }
+        assert!(math.iter().filter(|tex| **tex == "|t|").count() >= 2, "{math:?}");
+        let text: String = blocks.iter().flat_map(|block| &block.runs).filter(|run| run.kind == RunKind::Text).map(|run| run.text.as_str()).collect();
+        assert!(!text.contains('$') && !text.contains("vert"), "{text}");
+        assert!(text.contains("number then bars"), "{text}");
+    }
+
+    #[test]
+    fn line_breaks_in_table_cells_split_formulas_onto_lines() {
+        // SNS notes §2.2: two formulas in one cell, one per line.
+        let note = "| Kind | Form |\n|---|---|\n| Finite | $y(t) = \\int_{t-T}^t x(\\tau)d\\tau$<br>$y[n] = \\sum_{k=0}^M b_k x[n-k]$ |\n| Text | one<br/>two<BR />three |\n";
+        let blocks = rich_presentation(note);
+        let row = &blocks[1].runs;
+        let kinds: Vec<_> = row.iter().map(|run| (run.kind == RunKind::Math, run.text.as_str())).collect();
+        let math = row.iter().filter(|run| run.kind == RunKind::Math).count();
+        assert_eq!(math, 2, "{kinds:?}");
+        assert!(row.iter().all(|run| !run.text.contains("<br")), "{kinds:?}");
+        assert!(row.iter().any(|run| run.kind == RunKind::Text && run.text == "\n"), "{kinds:?}");
+        let text: String = blocks[2].runs.iter().map(|run| run.text.as_str()).collect();
+        assert!(text.ends_with("one\ntwo\nthree"), "{text:?}");
+        assert!(is_line_break("<br>") && is_line_break("<BR/>") && is_line_break("<br />"));
+        assert!(!is_line_break("<brand>") && !is_line_break("<b>"));
     }
 
     #[test]

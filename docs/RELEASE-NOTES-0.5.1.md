@@ -16,6 +16,6 @@
 - Shared-reader browser regressions exercise both Qt and mobile layout paths at normal and enlarged zoom, including long/windowed notes.
 - Android API 35/36 emulator suites remain release gates alongside shared-reader checkbox regressions. The updated signed release APK includes the shared-reader fix; signing, alignment and source identity remain publication requirements. No physical phone testing is performed.
 
-Previous 0.5.0 features remain intact, including Python/NumPy/Matplotlib setup, graph probing, fullscreen and reading-position improvements. See [0.5.0 notes](https://github.com/YashMahawa/super-md/releases/tag/v0.5.0).
+Previous 0.5.0 features remain intact, including Python/NumPy/Matplotlib setup, graph probing, fullscreen and reading-position improvements. See [0.5.0 notes](https://github.com/YashMahawa/reze/releases/tag/v0.5.0).
 
-For graphics troubleshooting and platform boundaries, see [the graphics guide](https://github.com/YashMahawa/super-md/blob/main/docs/GRAPHICS-DIAGNOSTICS.md). FUSE mounting and graphics initialization are separate issues; AppImage extraction mode avoids a FUSE requirement. Software rendering trades GPU acceleration for compatibility only when needed. macOS packages remain ad-hoc signed rather than notarized, and Windows installers are not code-signed.
+For graphics troubleshooting and platform boundaries, see [the graphics guide](https://github.com/YashMahawa/reze/blob/main/docs/GRAPHICS-DIAGNOSTICS.md). FUSE mounting and graphics initialization are separate issues; AppImage extraction mode avoids a FUSE requirement. Software rendering trades GPU acceleration for compatibility only when needed. macOS packages remain ad-hoc signed rather than notarized, and Windows installers are not code-signed.

@@ -87,12 +87,21 @@ mod imp {
             };
             let surface = self.obj();
             let scale = surface.scale();
-            let (_, space, _) = surface.layout(width, scale);
+            let (_, space, room) = surface.layout(width, scale);
             if let Some(horizontal) = self.horizontal.borrow().as_ref() {
+                // A page that has just grown wider than the pane (opened
+                // magnified, or the pane narrowed) starts at its line starts.
+                let was_wide = horizontal.upper() > horizontal.page_size() + 0.5;
                 let value = self
                     .pending_left
                     .take()
-                    .unwrap_or_else(|| horizontal.value())
+                    .unwrap_or_else(|| {
+                        if space > f64::from(width) && !was_wide {
+                            super::line_starts_pan(room)
+                        } else {
+                            horizontal.value()
+                        }
+                    })
                     .clamp(0.0, (space - f64::from(width)).max(0.0));
                 horizontal.configure(
                     value,
@@ -158,14 +167,29 @@ mod imp {
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let surface = self.obj();
-            if let Some(child) = self.child.borrow().as_ref() {
-                surface.snapshot_child(child, snapshot);
-            }
+            // Draw the scrollbars and pill first, into their own node, and
+            // put them over the page afterwards. Drawing the page can lay out
+            // more text and move the scroll range, which re-queues the
+            // scrollbar thumb's allocation; drawing the thumb after that
+            // ("Trying to snapshot GtkGizmo … without a current allocation")
+            // left it unallocated mid-scroll. Drawn first, it uses this
+            // frame's allocation and moves on the next frame.
+            let overlay = gtk::Snapshot::new();
             for bar in [self.vbar.borrow().clone(), self.hbar.borrow().clone()].into_iter().flatten() {
-                surface.snapshot_child(&bar, snapshot);
+                if bar.should_layout() {
+                    surface.snapshot_child(&bar, &overlay);
+                }
             }
             if let Some((pill, _, _)) = self.pill.borrow().as_ref() {
-                surface.snapshot_child(pill, snapshot);
+                if pill.should_layout() {
+                    surface.snapshot_child(pill, &overlay);
+                }
+            }
+            if let Some(child) = self.child.borrow().as_ref().filter(|child| child.should_layout()) {
+                surface.snapshot_child(child, snapshot);
+            }
+            if let Some(node) = overlay.to_node() {
+                snapshot.append_node(node);
             }
         }
     }
@@ -280,6 +304,19 @@ impl Surface {
     /// at 100% and above it is magnified like a PDF.
     fn settle(&self) {
         self.imp().settle.take();
+        if !crate::zoom::zoom_out_reflows() {
+            // Pure magnification: back to the pane-width layout if the
+            // setting was just turned off.
+            if self.imp().layout_scale.get() > 0.0 {
+                self.imp().layout_scale.set(0.0);
+                self.queue_allocate();
+            }
+            return;
+        }
+        self.relayout_for_zoom();
+    }
+
+    fn relayout_for_zoom(&self) {
         if self.reflows() || self.imp().glide.get().is_some() {
             return;
         }
@@ -323,9 +360,15 @@ impl Surface {
         if self.reflows() {
             return 0.0;
         }
-        let (left, space, _) = self.layout(width, scale);
+        let (left, space, room) = self.layout(width, scale);
         let pan = if center_locked() {
-            ((space - f64::from(width)) / 2.0).max(0.0)
+            // Locked, a page that fits is centred; one wider than the pane
+            // keeps its line starts in view rather than clipping both sides.
+            if space > f64::from(width) {
+                line_starts_pan(room).clamp(0.0, space - f64::from(width))
+            } else {
+                ((space - f64::from(width)) / 2.0).max(0.0)
+            }
         } else {
             self.pan().clamp(0.0, (space - f64::from(width)).max(0.0))
         };
@@ -757,6 +800,11 @@ pub(super) fn set_center_lock(locked: bool) {
     CENTER_LOCK.with(|cell| cell.set(locked));
 }
 
+/// The pan that puts the reading column's left edge 16 px from the pane's.
+fn line_starts_pan(room: f64) -> f64 {
+    (room - 16.0).max(0.0)
+}
+
 fn center_locked() -> bool {
     CENTER_LOCK.with(std::cell::Cell::get)
 }
@@ -781,12 +829,22 @@ pub(super) fn relayout_all(root: &impl IsA<gtk::Widget>) {
 mod reflow_tests {
     use super::Surface;
     use gtk::subclass::prelude::ObjectSubclassIsExt;
-    use gtk::prelude::*;
 
-    /// Below 100% a settled zoom lays the page out at the wider width (so
-    /// wide blocks re-fit); at 100% and above it is magnified as laid out.
+    /// Zoom is pure magnification: a settled zoom-out keeps the layout.
     #[gtk::test]
-    fn a_settled_zoom_out_lays_the_page_out_wider() {
+    fn a_settled_zoom_out_keeps_the_layout() {
+        let view = crate::decorations::ReaderView::new();
+        let pane = gtk::ScrolledWindow::builder().child(&view).build();
+        let surface = Surface::new(&pane, &pane, &view);
+        surface.imp().scale.set(Some(0.5));
+        surface.settle();
+        assert_eq!(surface.laid_out(800), 800);
+    }
+
+    /// Opted in, below 100% a settled zoom lays the page out at the wider
+    /// width (so wide blocks re-fit); at 100% and above it is magnified.
+    #[gtk::test]
+    fn an_opted_in_zoom_out_lays_the_page_out_wider() {
         let view = crate::decorations::ReaderView::new();
         let pane = gtk::ScrolledWindow::builder().child(&view).build();
         let surface = Surface::new(&pane, &pane, &view);
@@ -794,11 +852,27 @@ mod reflow_tests {
         surface.imp().scale.set(Some(0.5));
         // Mid-gesture the old layout holds.
         assert_eq!(surface.laid_out(800), 800);
-        surface.settle();
+        surface.relayout_for_zoom();
         assert_eq!(surface.laid_out(800), 1600);
         assert_eq!(surface.column(800).1, 1600.0);
         surface.imp().scale.set(Some(1.5));
-        surface.settle();
+        surface.relayout_for_zoom();
         assert_eq!(surface.laid_out(800), 800);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gtk::subclass::prelude::*;
+
+    #[gtk::test]
+    fn snapshot_skips_unallocated_hidden_children() {
+        let view = gtk::TextView::new();
+        let pane = gtk::ScrolledWindow::builder().child(&view).build();
+        let surface = Surface::new(&pane, &pane, &view);
+        let snapshot = gtk::Snapshot::new();
+        // Before size_allocate runs, hidden/unallocated children must not be snapshotted.
+        surface.imp().snapshot(&snapshot);
     }
 }

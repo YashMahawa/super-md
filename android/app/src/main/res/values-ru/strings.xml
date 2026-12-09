@@ -22,7 +22,7 @@
     <string name="find_in_note">Найти в заметке</string>
     <string name="find_and_replace">Найти и заменить</string>
     <string name="settings">Настройки</string>
-    <string name="update_available">Доступна версия Super MD %1$s. См. Настройки → О приложении и обновления.</string>
+    <string name="update_available">Доступна версия Reze %1$s. См. Настройки → О приложении и обновления.</string>
     <string name="status_restore_access">Локальный черновик · восстановите доступ к файлу</string>
     <string name="status_conflict">Изменён на диске · автосохранение приостановлено</string>
     <string name="status_draft_recovered">Черновик восстановлен автоматически</string>
@@ -74,14 +74,14 @@
     <string name="choose_original_file">Выбрать исходный файл</string>
     <string name="choose_linked_file">Выбрать связанный файл</string>
     <string name="folder_access_title">Разрешить доступ к папке для ссылок между заметками</string>
-    <string name="folder_access_body">Чтобы открывать связанные заметки вроде «%1$s», Super MD нужно разрешение на папку с этой заметкой. Текущая заметка и правки останутся без изменений.</string>
+    <string name="folder_access_body">Чтобы открывать связанные заметки вроде «%1$s», Reze нужно разрешение на папку с этой заметкой. Текущая заметка и правки останутся без изменений.</string>
     <string name="choose_folder">Выбрать папку</string>
     <string name="save_changes_title">Сохранить изменения в «%1$s»?</string>
     <string name="save_changes_body">Сохраните изменения перед закрытием или отмените их.</string>
     <string name="changed_on_disk_title">Файл «%1$s» изменён на диске</string>
-    <string name="changed_on_disk_body">Эта заметка была изменена вне Super MD после того, как вы её открыли или сохранили. Сохраните копию, чтобы оставить обе версии, или перезапишите файл на диске.</string>
+    <string name="changed_on_disk_body">Эта заметка была изменена вне Reze после того, как вы её открыли или сохранили. Сохраните копию, чтобы оставить обе версии, или перезапишите файл на диске.</string>
     <string name="changed_on_disk">Изменён на диске</string>
-    <string name="conflict_banner_body">Этот файл был изменён вне Super MD. Автосохранение для этой вкладки приостановлено.</string>
+    <string name="conflict_banner_body">Этот файл был изменён вне Reze. Автосохранение для этой вкладки приостановлено.</string>
     <string name="reload_from_disk">Загрузить с диска</string>
     <string name="search_across_notes">Поиск по всем заметкам</string>
     <string name="search_scope_folder">Просматривает открытые вкладки и заметки папки (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -97,7 +97,7 @@
     <string name="edited">Изменено</string>
     <string name="line_number">С%1$d</string>
     <string name="line_number_description">Строка %1$d</string>
-    <string name="welcome_title_1">Добро пожаловать в Super MD</string>
+    <string name="welcome_title_1">Добро пожаловать в Reze</string>
     <string name="welcome_title_2">Настройте под себя</string>
     <string name="welcome_title_3">Ваша следующая ясная мысль</string>
     <string name="step_of">%1$d из %2$d</string>
@@ -187,8 +187,8 @@
     <string name="export_zip_description">Markdown для Obsidian и изображения в одном ZIP. Ползунки становятся статичными рисунками, диаграммы и графики — связанными SVG.</string>
     <string name="export_md_description">SVG и исходники диаграмм встраиваются в Markdown. Изображения и GIF сохраняют понятные относительные имена файлов.</string>
     <string name="export_smd_title">Ваш Markdown и изображения в одном редактируемом файле.</string>
-    <string name="export_smd_description">Откройте его снова в Super MD, чтобы редактировать, добавлять изображения или выбрать изображение для замены или удаления. Режим Исходник показывает Markdown, а не байты изображений.</string>
-    <string name="saves_to_downloads">Сохраняется прямо в Downloads/Super MD.</string>
+    <string name="export_smd_description">Откройте его снова в Reze, чтобы редактировать, добавлять изображения или выбрать изображение для замены или удаления. Режим Исходник показывает Markdown, а не байты изображений.</string>
+    <string name="saves_to_downloads">Сохраняется прямо в Downloads/Reze.</string>
     <string name="saves_to_folder">Сохраняется прямо в выбранную папку для заметок.</string>
     <string name="prepare_share">Подготовить и отправить</string>
     <string name="export_markdown">Экспорт в Markdown</string>
@@ -203,7 +203,7 @@
     <string name="page_numbers">Номера страниц</string>
     <string name="light_material_theme">Светлая тема Material</string>
     <string name="themed_pdf_description">Выкл. — обычная бумага. Вкл. — ваш акцентный цвет со светлыми поверхностями, даже в тёмном режиме.</string>
-    <string name="personalize">Настройте Super MD</string>
+    <string name="personalize">Настройте Reze</string>
     <string name="choose_section">Выберите раздел настроек</string>
     <string name="section_appearance">Оформление</string>
     <string name="section_appearance_desc">Темы, цвета, анимация и файлы собственных тем</string>
@@ -330,7 +330,7 @@
     <string name="storage_closed_notes">Восстановление закрытых заметок</string>
     <string name="storage_conflict_drafts">Черновики конфликтов при чтении</string>
     <string name="storage_other_files">Другие файлы приложения</string>
-    <string name="storage_legacy_results">Результаты выполнения (старое место кеша; сохраняется Super MD; Android может очистить кеш)</string>
+    <string name="storage_legacy_results">Результаты выполнения (старое место кеша; сохраняется Reze; Android может очистить кеш)</string>
     <string name="storage_other_cache">Прочий кеш приложения (Android может его очистить)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -346,10 +346,10 @@
         <item quantity="other">%d записи пропущено или не читается</item>
     </plurals>
     <string name="about_and_updates">О приложении и обновления</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Проверять обновления при запуске</string>
     <string name="auto_download">Загружать обновления автоматически</string>
-    <string name="updates_desc">Только опубликованные APK, проверенные по контрольной сумме и сертификату подписи выпуска. Загрузки запоминаются между запусками и сохраняются в Загрузки → Super MD. Android запросит подтверждение; копии установщика удаляются после успешного обновления, а не после отмены.</string>
+    <string name="updates_desc">Только опубликованные APK, проверенные по контрольной сумме и сертификату подписи выпуска. Загрузки запоминаются между запусками и сохраняются в Загрузки → Reze. Android запросит подтверждение; копии установщика удаляются после успешного обновления, а не после отмены.</string>
     <string name="check_for_updates">Проверить обновления</string>
     <string name="install_update">Установить обновление</string>
     <string name="download_update">Загрузить обновление</string>
@@ -359,7 +359,7 @@
     <string name="could_not_open_github">Не удалось открыть выпуски на GitHub: %1$s</string>
     <string name="update_notification_permissions">Разрешения на уведомления об обновлениях</string>
     <string name="live_agent_access">Доступ агентов в реальном времени</string>
-    <string name="agent_intro">Укажите собственный ретранслятор Super MD или импортируйте доверенный файл сопряжения. Подключите ИИ-клиент к вкладкам, открытым на этом устройстве. По умолчанию доступ выключен; ретранслятор не хранит заметки.</string>
+    <string name="agent_intro">Укажите собственный ретранслятор Reze или импортируйте доверенный файл сопряжения. Подключите ИИ-клиент к вкладкам, открытым на этом устройстве. По умолчанию доступ выключен; ретранслятор не хранит заметки.</string>
     <string name="relay_origin">HTTPS-адрес ретранслятора</string>
     <string name="agent_state_connected">Подключено</string>
     <string name="agent_state_connecting">Подключение</string>
@@ -401,7 +401,7 @@
     <string name="removed_item">Удалено: %1$s</string>
     <string name="could_not_export_theme">Не удалось экспортировать тему: %1$s</string>
     <string name="could_not_share_theme">Не удалось отправить тему: %1$s</string>
-    <string name="exported_to_downloads">%1$s экспортирован в Downloads/Super MD</string>
+    <string name="exported_to_downloads">%1$s экспортирован в Downloads/Reze</string>
     <string name="exported_to_folder">%1$s экспортирован в выбранную папку</string>
     <string name="share_copy_ready">Копия для отправки готова</string>
     <string name="autosave_paused">Автосохранение приостановлено: %1$s</string>

@@ -10,8 +10,8 @@ use gtk::{gio, glib};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-const RELEASES: &str = "https://github.com/YashMahawa/super-md/releases/latest";
-const LATEST_API: &str = "https://api.github.com/repos/YashMahawa/super-md/releases/latest";
+const RELEASES: &str = "https://github.com/YashMahawa/reze/releases/latest";
+const LATEST_API: &str = "https://api.github.com/repos/YashMahawa/reze/releases/latest";
 const MAX_ENTRIES: usize = 20_000;
 const MAX_DEPTH: usize = 6;
 
@@ -28,7 +28,7 @@ struct Category {
 }
 
 fn categories() -> Vec<Category> {
-    let config = glib::user_config_dir().join("super-md");
+    let config = crate::app_dirs::config();
     let settings = [
         "native-gtk.ini",
         "native-gtk-theme.json",
@@ -56,7 +56,7 @@ fn categories() -> Vec<Category> {
         Category {
             label: n_("Background artwork cache"),
             class: Class::Clearable,
-            paths: vec![glib::user_cache_dir().join("super-md/native-gtk-artwork")],
+            paths: vec![crate::app_dirs::cache().join("native-gtk-artwork")],
         },
     ]
 }
@@ -292,14 +292,14 @@ pub(super) fn updates_page() -> gtk::Widget {
     let section = crate::settings::section();
     section.append(&crate::settings::heading(tr("Updates")));
     section.append(&crate::settings::note(&trf!(
-        "Super MD {version} (native GTK). Checking asks GitHub for the latest published release; nothing is downloaded or installed.",
+        "Reze {version} (native GTK). Checking asks GitHub for the latest published release; nothing is downloaded or installed.",
         version = env!("CARGO_PKG_VERSION")
     )));
     let kind = crate::updater::kind();
     section.append(&crate::settings::note(match kind {
-        crate::updater::Kind::AppImage => tr("This AppImage updates itself: Super MD downloads the new version, checks its signature and replaces this file."),
+        crate::updater::Kind::AppImage => tr("This AppImage updates itself: Reze downloads the new version, checks its signature and replaces this file."),
         crate::updater::Kind::Manual => tr("This copy is not managed by a package manager. Download new versions from the release page."),
-        _ => tr("Your package manager installs Super MD updates together with your other software."),
+        _ => tr("Your package manager installs Reze updates together with your other software."),
     }));
     if let Some(command) = crate::updater::package_command(kind) {
         let note = crate::settings::note(&trf!("Update command: {command}", command = command));
@@ -359,7 +359,7 @@ pub(super) fn updates_page() -> gtk::Widget {
                         .map_err(|_| tr("The update service sent an unreadable reply.").to_owned())
                         .and_then(|release| newer(&release, env!("CARGO_PKG_VERSION")))
                     {
-                        Ok(Some(latest)) => (trf!("Super MD {latest} is available.", latest = latest), Some(latest)),
+                        Ok(Some(latest)) => (trf!("Reze {latest} is available.", latest = latest), Some(latest)),
                         Ok(None) => (trf!("You have the latest version ({version}).", version = env!("CARGO_PKG_VERSION")), None),
                         Err(reason) => (reason, None),
                     }
@@ -375,7 +375,7 @@ pub(super) fn updates_page() -> gtk::Widget {
 /// Two installs: offer to move the per-user one aside so the package runs.
 fn twice_notice(script: PathBuf) -> gtk::Widget {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    let note = crate::settings::note(tr("Super MD is installed twice: by your package manager and as an AppImage in your home folder. The copy in your home folder runs instead of the package."));
+    let note = crate::settings::note(tr("Reze is installed twice: by your package manager and as an AppImage in your home folder. The copy in your home folder runs instead of the package."));
     let button = gtk::Button::with_label(tr("Use the package only"));
     button.add_css_class("pill");
     button.set_halign(gtk::Align::Start);
@@ -389,7 +389,7 @@ fn twice_notice(script: PathBuf) -> gtk::Widget {
         match gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE) {
             Ok(process) => process.wait_check_async(gio::Cancellable::NONE, move |outcome| {
                 if outcome.is_ok() {
-                    note.set_label(tr("Moved the copy in your home folder aside. Start Super MD again from your app launcher."));
+                    note.set_label(tr("Moved the copy in your home folder aside. Start Reze again from your app launcher."));
                     button.set_visible(false);
                 } else {
                     note.set_label(tr("Could not move the copy in your home folder aside."));
@@ -414,7 +414,7 @@ fn offer_update(action: &gtk::Box, status: &gtk::Label, kind: crate::updater::Ki
     action.set_visible(true);
     if let Some(command) = crate::updater::package_command(kind) {
         status.set_label(&trf!(
-            "Super MD {latest} is available. Update it with your package manager: {command}",
+            "Reze {latest} is available. Update it with your package manager: {command}",
             latest = latest,
             command = command
         ));
@@ -425,7 +425,7 @@ fn offer_update(action: &gtk::Box, status: &gtk::Label, kind: crate::updater::Ki
         return;
     }
     if kind != Kind::AppImage {
-        status.set_label(&trf!("Super MD {latest} is available. Open the release page to download it.", latest = latest));
+        status.set_label(&trf!("Reze {latest} is available. Open the release page to download it.", latest = latest));
         action.set_visible(false);
         return;
     }
@@ -436,7 +436,7 @@ fn offer_update(action: &gtk::Box, status: &gtk::Label, kind: crate::updater::Ki
     let row = action.clone();
     install.connect_clicked(move |button| {
         button.set_sensitive(false);
-        status.set_label(&trf!("Downloading Super MD {latest}…", latest = latest));
+        status.set_label(&trf!("Downloading Reze {latest}…", latest = latest));
         download_appimage(latest.clone(), status.clone(), row.clone());
     });
     action.append(&install);
@@ -482,7 +482,7 @@ fn download_appimage(latest: String, status: gtk::Label, action: gtk::Box) {
         match outcome {
             Ok(()) => {
                 crate::updater::refresh_desktop_entry(&target);
-                status.set_label(&trf!("Super MD {latest} is installed. Restart to use it.", latest = latest));
+                status.set_label(&trf!("Reze {latest} is installed. Restart to use it.", latest = latest));
                 let restart = gtk::Button::with_label(tr("Restart now"));
                 restart.add_css_class("pill");
                 restart.connect_clicked(move |button| {

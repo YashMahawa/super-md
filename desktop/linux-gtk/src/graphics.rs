@@ -61,7 +61,8 @@ enum PictureTarget {
 }
 
 enum Rendered {
-    Raster(gdk::Texture),
+    /// The bitmap, and whether it is all the pixels its file has.
+    Raster(gdk::Texture, bool),
     Vector(usvg::Tree),
 }
 
@@ -195,16 +196,16 @@ impl GraphicsPreview {
         let mut remaining = Vec::with_capacity(pending.len());
         for item in pending {
             let found = match &item.content {
-                Graphic::Formula(formula, original) => typeset.get(formula).map(|entry| (formula.display, original, entry)),
+                Graphic::Formula(formula, original) => typeset.get(formula).map(|entry| (formula.display, original, entry, formula.tex.clone())),
                 _ => None,
             };
-            let Some((display, original, (texture, rise))) = found else {
+            let Some((display, original, (texture, rise), tex)) = found else {
                 remaining.push(item);
                 continue;
             };
             let ink = crate::formula_texture::ink_at(&self.buffer.iter_at_mark(&item.start), base);
             let tinted = (!display).then(|| texture.tinted(&ink, &base)).flatten();
-            if let Some(position) = self.insert(&item.start, &item.end, tinted.as_ref().unwrap_or(texture), display, *rise, true) {
+            if let Some(position) = self.insert(&item.start, &item.end, tinted.as_ref().unwrap_or(texture), display, *rise, true, display.then(|| (tex, base, self.font_scale))) {
                 if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
                     reader.retain_formula_source(position, original.clone());
                 }
@@ -214,6 +215,12 @@ impl GraphicsPreview {
         }
         self.pending.replace(remaining);
         self.typeset.replace(typeset);
+    }
+
+    /// Formulas or pictures are being made right now (the text's height
+    /// is about to change). Work waiting off screen does not count.
+    pub(super) fn busy(&self) -> bool {
+        self.process.borrow().is_some() || self.loading_pictures.get() || self.scheduled.get()
     }
 
     pub fn reveal_with_formulas(&self) {
@@ -577,7 +584,10 @@ impl GraphicsPreview {
                         }
                         let texture = source.themed(width, height, budget.min(PICTURE_BYTES), look)?;
                         budget = budget.saturating_sub(texture_bytes(&texture));
-                        Some((Rendered::Raster(texture), (source, look), title, start.elapsed()))
+                        // Smaller than asked: the file has no more pixels
+                        // (or the budget ran out); asking again is futile.
+                        let full = f64::from(texture.width()) + 1.0 < width && f64::from(texture.height()) + 1.0 < height;
+                        Some((Rendered::Raster(texture, full), (source, look), title, start.elapsed()))
                     })
                     .collect::<Vec<_>>()
             })
@@ -591,7 +601,7 @@ impl GraphicsPreview {
                 let mut processed_fresh = false;
                 for (target, picture) in placements.into_iter().zip(output) {
                     let texture_bytes = picture.as_ref().map_or(0, |result| match &result.0 {
-                        Rendered::Raster(texture) => texture_bytes(texture),
+                        Rendered::Raster(texture, _) => texture_bytes(texture),
                         Rendered::Vector(_) => 0,
                     });
                     if let Some(bytes) = preview.picture_bytes.get().checked_sub(texture_bytes) {
@@ -604,10 +614,18 @@ impl GraphicsPreview {
                             if let Some((rendered, (source, look), title, elapsed)) = picture {
                                 let mut cap = if matches!(source, Image::YouTube { .. }) { 560.0 } else { f64::INFINITY };
                                 let visual = match rendered {
-                                    Rendered::Raster(texture) => {
+                                    Rendered::Raster(texture, full) => {
                                         let picture = FormulaTexture::picture(texture);
+                                        if full {
+                                            picture.mark_full();
+                                        }
                                         if source.is_gif() {
                                             picture.animate(source.clone());
+                                        }
+                                        if preview.picture_scale.get() > 1.0 {
+                                            // The presenter fills its region, but a
+                                            // bitmap grows at most 2x (no mush).
+                                            cap = cap.min(f64::from(picture.intrinsic_width()) * 2.0);
                                         }
                                         picture
                                     }
@@ -637,7 +655,7 @@ impl GraphicsPreview {
                                     / f64::from(visual.intrinsic_height().max(1));
                                 let height = (logical_width / aspect).min(preview.max_height.get()).round().max(1.0);
                                 visual.resize_picture(((height * aspect).round() as i32).max(1), height as i32);
-                                if let Some(at) = preview.insert(&start, &end, &visual, true, 0, false) {
+                                if let Some(at) = preview.insert(&start, &end, &visual, true, 0, false, None) {
                                     if trace {
                                         eprintln!(
                                             "Painted picture {}x{} in {:.2} ms (queued {:.2} ms)",
@@ -676,7 +694,7 @@ impl GraphicsPreview {
                             preview.buffer.delete_mark(&end);
                         }
                         PictureTarget::Restore(visual) => {
-                            if let Some((Rendered::Raster(texture), _, _, _)) = picture {
+                            if let Some((Rendered::Raster(texture, full), _, _, _)) = picture {
                                 if trace {
                                     eprintln!("Restored an offscreen picture");
                                 }
@@ -684,6 +702,9 @@ impl GraphicsPreview {
                                     preview.picture_bytes.set(preview.picture_bytes.get() + crate::graphics::texture_bytes(&old));
                                 }
                                 visual.set_bitmap(texture);
+                                if full {
+                                    visual.mark_full();
+                                }
                             }
                         }
                     }
@@ -744,7 +765,8 @@ impl GraphicsPreview {
             let ink = crate::formula_texture::ink_at(&self.buffer.iter_at_mark(start), base);
             let tinted = (!*display).then(|| texture.tinted(&ink, &base)).flatten();
             let texture = tinted.as_ref().unwrap_or(texture);
-            if let Some(position) = self.insert(start, end, texture, *display, *rise, true) {
+            let wrap = display.then(|| snippets.get(*index).map(|snippet| (snippet.tex.clone(), base, self.font_scale))).flatten();
+            if let Some(position) = self.insert(start, end, texture, *display, *rise, true, wrap) {
                 if let Some(reader) = view.downcast_ref::<crate::decorations::ReaderView>() {
                     reader.retain_formula_source(position, original.clone());
                 }
@@ -763,6 +785,7 @@ impl GraphicsPreview {
         centered: bool,
         rise: i32,
         scroll: bool,
+        wrap: Option<(String, gdk::RGBA, f64)>,
     ) -> Option<gtk::TextIter> {
         let mut start = self.buffer.iter_at_mark(start);
         let mut end = self.buffer.iter_at_mark(end);
@@ -777,7 +800,7 @@ impl GraphicsPreview {
                 .and_then(|view| view.downcast::<crate::decorations::ReaderView>().ok());
             match reader.filter(|_| centered && scroll) {
                 Some(reader) => {
-                    reader.mount_display_formula(&mut start, texture.upcast_ref());
+                    reader.mount_display_formula(&mut start, texture.upcast_ref(), wrap);
                 }
                 None => self.buffer.insert_paintable(&mut start, texture),
             }
@@ -804,6 +827,11 @@ impl GraphicsPreview {
 
     /// `edit(target, occurrence, action)` replaces or removes the note's
     /// own image link; `occurrence` counts earlier pictures of that target.
+    /// The picture drawn by `paintable`: its source and look, for copying.
+    pub(super) fn picture_media(&self, paintable: &gdk::Paintable) -> Option<(Image, Look)> {
+        self.diagrams.borrow().get(paintable).map(|picture| (picture.source.clone(), picture.look))
+    }
+
     pub fn open_diagram(
         &self,
         root: &gtk::Overlay,
@@ -857,7 +885,7 @@ impl GraphicsPreview {
     }
 }
 
-const MATH_SCALE: f64 = 1.19;
+pub(super) const MATH_SCALE: f64 = 1.19;
 
 /// Typeset formulas a page keeps for its next render.
 const TYPESET_KEPT: usize = 600;
@@ -917,8 +945,19 @@ pub(super) fn formula_paintables(
                 // integrals) grow their line; only a hair may reach into the
                 // leading. A larger allowance let neighbouring fractions overlap.
                 let limit = if bleed { 0.05 * em } else { 0.0 };
-                let top = (above - 1.0 * em).clamp(0.0, limit);
-                let bottom = (below - 0.38 * em).clamp(0.0, limit);
+                let mut top = (above - 1.0 * em).clamp(0.0, limit);
+                let mut bottom = (below - 0.38 * em).clamp(0.0, limit);
+                // A formula taller than the text (a fraction, an integral)
+                // keeps a little air on the side it grows: two such lines in
+                // a row would otherwise touch (about 2 px each side at 100%,
+                // so 4 px between them). Ordinary lines are left alone.
+                let air = 0.13 * em;
+                if above - 1.0 * em > limit + 0.5 {
+                    top = -air;
+                }
+                if below - 0.38 * em > limit + 0.5 {
+                    bottom = -air;
+                }
                 paintable.set_bleed(top, bottom);
                 ((lift + bottom) * 2.0).round() as i32 * (pango::SCALE / 2)
             });
@@ -927,9 +966,10 @@ pub(super) fn formula_paintables(
         .collect()
 }
 
-/// Pictures follow the zoom up to 3x device pixels; beyond that GTK scales.
+/// Pictures follow the zoom up to 8x device pixels (300% on a 2x screen,
+/// say); a bitmap still never exceeds its file's pixels or PICTURE_BYTES.
 fn picture_density_cap() -> f64 {
-    3.0
+    8.0
 }
 
 fn texture_bytes(texture: &gdk::Texture) -> u32 {
@@ -993,6 +1033,24 @@ pub(crate) fn diagram_tree(svg: &str) -> Option<usvg::Tree> {
         return None;
     }
     SVG_OPTIONS.with(|options| usvg::Tree::from_str(svg, options)).ok()
+}
+
+/// A display formula's SVG drawn at the reading `scale`, as
+/// `formula_paintables` does but without its height cap: a formula broken
+/// onto several lines is as tall as it needs to be, never shrunk.
+pub(super) fn display_paintable(svg: &str, width: f64, height: f64, color: &gdk::RGBA, scale: f64) -> Option<crate::formula_texture::FormulaTexture> {
+    let ink = format!("#{:02x}{:02x}{:02x}", (color.red() * 255.0) as u8, (color.green() * 255.0) as u8, (color.blue() * 255.0) as u8);
+    let svg = svg.replace("#000000", &ink);
+    let tree = usvg::Tree::from_str(&svg, &local_svg_options()).ok()?;
+    let scale = scale * MATH_SCALE;
+    // `width`/`height` in points, as `formula_paintables` measures them.
+    let (width, height) = (width * scale, height * scale);
+    let vector = crate::formula_texture::VectorTexture::new(std::rc::Rc::new(tree), width, height);
+    let monochrome = svg.matches('#').count() == svg.matches(ink.as_str()).count();
+    vector.keep_source(svg.into());
+    let paintable = crate::formula_texture::FormulaTexture::vector(vector);
+    paintable.set_monochrome(monochrome);
+    Some(paintable)
 }
 
 fn local_svg_options() -> usvg::Options<'static> {
@@ -1105,7 +1163,10 @@ mod tests {
     /// An engine that fails its first `failures` jobs (as one killed by the
     /// watchdog on a busy machine), then draws a square per formula.
     fn flaky_engine(failures: u32) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("supermd-flaky-engine-{}", std::process::id()));
+        // A folder of its own per call: no other run shares its count.
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("supermd-flaky-engine-{}-{call}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let _ = std::fs::remove_file(dir.join("count"));
         let engine = dir.join("smd-engine");
@@ -1158,7 +1219,11 @@ printf ']'
 
     #[gtk::test]
     fn a_restored_session_of_six_tabs_never_keeps_raw_latex() {
-        std::env::set_var("SUPERMD_ENGINE_PATH", flaky_engine(3));
+        // Earlier tests on this thread may have left typesetting behind.
+        assert!(wait_until(|| crate::formula_job::load() == (0, 0)), "typesetting still busy: {:?}", crate::formula_job::load());
+        let engine = flaky_engine(3);
+        let runs = engine.with_file_name("count");
+        std::env::set_var("SUPERMD_ENGINE_PATH", &engine);
         const FORMULAS: usize = 30;
         let stack = gtk::Stack::new();
         let window = gtk::Window::builder().default_width(700).default_height(500).child(&stack).build();
@@ -1204,8 +1269,10 @@ printf ']'
         // The visible tab typesets first, through the failed jobs.
         assert!(
             wait_until(|| typeset(&tabs[4].1) == FORMULAS),
-            "visible tab kept raw LaTeX: {} of {FORMULAS} typeset",
-            typeset(&tabs[4].1)
+            "visible tab kept raw LaTeX: {} of {FORMULAS} typeset (jobs waiting, running: {:?}; engine runs: {:?})",
+            typeset(&tabs[4].1),
+            crate::formula_job::load(),
+            std::fs::read_to_string(&runs).ok()
         );
         assert!(tabs.iter().enumerate().filter(|(index, _)| *index != 4).all(|(_, tab)| typeset(&tab.1) == 0));
         // Background tabs typeset when they are shown.

@@ -43,6 +43,6 @@ Write the direct complete solution: applicable formula/condition, essential subs
 
 ## Verify and deliver
 
-Preserve the latest saved/live user edits; snapshot before changes and use revision guards for open Super MD notes. Recompute new arithmetic independently. Check every source question/subpart is included and answerable from the notes, rather than claiming coverage from a question count alone. Inspect representative early/middle/late sections, wide tables, math-heavy answers and every changed diagram at actual reading sizes. Validate embedded paths and the final saved file. A parser passing is not visual verification.
+Preserve the latest saved/live user edits; snapshot before changes and use revision guards for open Reze notes. Recompute new arithmetic independently. Check every source question/subpart is included and answerable from the notes, rather than claiming coverage from a question count alone. Inspect representative early/middle/late sections, wide tables, math-heavy answers and every changed diagram at actual reading sizes. Validate embedded paths and the final saved file. A parser passing is not visual verification.
 
 Deliver the complete file(s) and relative assets, not excerpts or a patch. Never replace the complete notes with a short summary. Keep backup, QA and source-coverage bookkeeping outside the student-facing notes.

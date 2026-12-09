@@ -435,9 +435,9 @@ class AgentRelayClientTest {
     }
 
     @Test fun socketDisplayNameHeaderIsAlwaysAscii() {
-        assertEquals("Super MD Android - window a831", asciiHeaderValue("Super MD Android \u00b7 window a831"))
+        assertEquals("Reze Android - window a831", asciiHeaderValue("Reze Android \u00b7 window a831"))
         assertEquals("Cafe de Zoe", asciiHeaderValue("Caf\u00e9 de Zo\u00eb"))
-        assertEquals("Super MD Android", asciiHeaderValue("\u092f\u0936 \u0915\u093e \u092b\u093c\u094b\u0928"))
+        assertEquals("Reze Android", asciiHeaderValue("\u092f\u0936 \u0915\u093e \u092b\u093c\u094b\u0928"))
         assertEquals("Pixel - window 1a2b", asciiHeaderValue("\u092f\u0936 Pixel \u00b7 window 1a2b"))
     }
 }

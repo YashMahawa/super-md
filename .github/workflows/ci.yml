@@ -5,7 +5,8 @@ name: CI
 # the agent relay. Each family runs only when its sources change (every
 # family runs when this file changes), and the gate treats a family skipped
 # by its path filter as passing. The legacy Qt/web desktop (v0.6.x) is not
-# tested on this branch; its CI lives on at the v0.6.34 tag.
+# tested on this branch, and its web, Playwright and Qt test suites have been
+# removed; they live on at the v0.6.34 tag.
 
 on:
   push:
@@ -187,9 +188,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
           printf '#!/bin/sh\n[ "$1" = agent ] && shift\nexec "%s" -s "%s/desktop/agent_cli.py" "$@"\n' \
-            "$RUNNER_TEMP/agent/bin/python" "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/bin/super-md"
-          chmod 755 "$RUNNER_TEMP/bin/super-md"
-          "$RUNNER_TEMP/agent/bin/python" desktop/check_packaged_mcp.py "$RUNNER_TEMP/bin/super-md"
+            "$RUNNER_TEMP/agent/bin/python" "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/bin/reze"
+          chmod 755 "$RUNNER_TEMP/bin/reze"
+          "$RUNNER_TEMP/agent/bin/python" desktop/check_packaged_mcp.py "$RUNNER_TEMP/bin/reze"
 
   relay:
     name: Agent relay

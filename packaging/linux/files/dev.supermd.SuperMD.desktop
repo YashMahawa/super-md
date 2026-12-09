@@ -1,14 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Super MD
-GenericName=Markdown Editor
-Comment=Write, read and typeset Markdown and portable .smd study notes
+Name=Reze
+Comment=Compatibility entry for launchers pinned to Super MD, Reze's former name
 Exec=@EXEC@ %F
 TryExec=@TRYEXEC@
-Icon=dev.supermd.SuperMD
+Icon=dev.agichaos.Reze
 Terminal=false
-Categories=Office;TextEditor;
-Keywords=markdown;notes;smd;study;latex;maths;pdf;
-MimeType=application/vnd.supermd.smd;application/vnd.supermd.fmd;text/markdown;text/x-markdown;
+NoDisplay=true
 StartupNotify=true
-StartupWMClass=dev.supermd.SuperMD
+StartupWMClass=dev.agichaos.Reze

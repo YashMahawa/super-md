@@ -194,7 +194,7 @@ class AgentAccessStateTest {
 
             // Explicit Copy private MCP URL action still copies the exact Streamable HTTP connector URL.
             val clipboard = context.getSystemService(ClipboardManager::class.java)
-            clipboard.setPrimaryClip(ClipData.newPlainText("Super MD MCP connector", state.currentConfig()!!.mcpUrl))
+            clipboard.setPrimaryClip(ClipData.newPlainText("Reze MCP connector", state.currentConfig()!!.mcpUrl))
             assertEquals(expectedMcpUrl, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 
             // Trusted device pairing export stays separate and preserves workspace pairing JSON without per-device keys.

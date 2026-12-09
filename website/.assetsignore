@@ -1,0 +1,4 @@
+wrangler.jsonc
+.assetsignore
+worker.js
+version-assets.py

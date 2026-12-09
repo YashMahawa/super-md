@@ -61,32 +61,40 @@ pub(crate) fn appimage() -> Option<PathBuf> {
 /// The package-manager command that installs updates.
 pub(crate) fn package_command(kind: Kind) -> Option<&'static str> {
     match kind {
-        Kind::Deb => Some("sudo apt update && sudo apt install --only-upgrade super-md"),
-        Kind::Rpm => Some("sudo dnf upgrade --refresh super-md"),
+        Kind::Deb => Some("sudo apt update && sudo apt install reze"),
+        Kind::Rpm => Some("sudo dnf upgrade --refresh reze"),
         Kind::Pacman => Some("sudo pacman -Syu"),
-        Kind::Arch => Some("yay -Syu super-md-bin"),
-        Kind::Flatpak => Some("flatpak update dev.supermd.SuperMD"),
+        Kind::Arch => Some("yay -Syu reze-bin"),
+        Kind::Flatpak => Some("flatpak update dev.agichaos.Reze"),
         Kind::AppImage | Kind::Manual => None,
     }
 }
 
 /// The first line under the shebang of the launcher install.sh writes.
-const INSTALLER_MARKER: &str = "# Installed by the Super MD installer";
-const APP_ID: &str = "dev.supermd.SuperMD";
+/// Super MD's installer (before the rename to Reze) wrote the old marker.
+const INSTALLER_MARKERS: [&str; 2] = ["# Installed by the Reze installer", "# Installed by the Super MD installer"];
+/// Reze's ID, and Super MD's from before the rename.
+const APP_IDS: [&str; 2] = ["dev.agichaos.Reze", "dev.supermd.SuperMD"];
 
 /// A system package (deb, rpm, pacman) is installed under `root`.
 fn system_install_in(root: &Path) -> bool {
-    root.join("usr/share/applications").join(format!("{APP_ID}.desktop")).is_file()
-        || root.join("usr/lib/super-md/install-kind").is_file()
+    APP_IDS.iter().any(|id| root.join("usr/share/applications").join(format!("{id}.desktop")).is_file())
+        || ["usr/lib/reze/install-kind", "usr/lib/super-md/install-kind"].iter().any(|kind| root.join(kind).is_file())
 }
 
 /// A per-user install in ~/.local: the installer's AppImage or launcher, or
 /// a menu entry the AppImage or tarball added for itself.
 fn user_install_in(home: &Path, data: &Path) -> bool {
-    let launcher = home.join(".local/bin/super-md");
-    home.join(".local/lib/super-md/Super-MD.AppImage").exists()
-        || data.join("applications").join(format!("{APP_ID}.desktop")).exists()
-        || std::fs::read_to_string(&launcher).is_ok_and(|text| text.lines().nth(1).is_some_and(|line| line.starts_with(INSTALLER_MARKER)))
+    let ours = |launcher: PathBuf| {
+        std::fs::read_to_string(launcher).is_ok_and(|text| {
+            text.lines().nth(1).is_some_and(|line| INSTALLER_MARKERS.iter().any(|marker| line.starts_with(marker)))
+        })
+    };
+    home.join(".local/lib/reze/Reze.AppImage").exists()
+        || home.join(".local/lib/super-md/Super-MD.AppImage").exists()
+        || APP_IDS.iter().any(|id| data.join("applications").join(format!("{id}.desktop")).exists())
+        || ours(home.join(".local/bin/reze"))
+        || ours(home.join(".local/bin/super-md"))
 }
 
 /// Super MD is installed both by the package manager and per user; the
@@ -97,19 +105,20 @@ pub(crate) fn installed_twice() -> bool {
     system_install_in(Path::new("/")) && user_install_in(&home, &data)
 }
 
-/// The launcher script next to this binary: `super-md remove-user-install`
-/// moves the per-user install aside.
+/// The launcher script next to this binary (`super-md` before the rename to
+/// Reze): `reze remove-user-install` moves the per-user install aside.
 pub(crate) fn launcher_script() -> Option<PathBuf> {
-    std::env::current_exe().ok().map(|exe| exe.with_file_name("super-md")).filter(|path| path.is_file())
+    let exe = std::env::current_exe().ok()?;
+    ["reze", "super-md"].into_iter().map(|name| exe.with_file_name(name)).find(|path| path.is_file())
 }
 
 /// The release's AppImage asset name.
 pub(crate) fn appimage_asset(version: &str) -> String {
-    format!("Super-MD-{version}-x86_64.AppImage")
+    format!("Reze-{version}-x86_64.AppImage")
 }
 
 pub(crate) fn asset_url(version: &str, name: &str) -> String {
-    format!("https://github.com/YashMahawa/super-md/releases/download/v{version}/{name}")
+    format!("https://github.com/YashMahawa/reze/releases/download/v{version}/{name}")
 }
 
 fn public_key() -> Result<VerifyingKey, String> {
@@ -124,7 +133,7 @@ pub(crate) fn signed_digest(sums: &[u8], signature: &[u8], name: &str) -> Result
     let signature: [u8; 64] = signature.try_into().map_err(|_| "The update signature is malformed".to_owned())?;
     public_key()?
         .verify(sums, &Signature::from_bytes(&signature))
-        .map_err(|_| "The update's signature does not match Super MD's release key".to_owned())?;
+        .map_err(|_| "The update's signature does not match Reze's release key".to_owned())?;
     let text = std::str::from_utf8(sums).map_err(|_| "The checksum list is not text".to_owned())?;
     text.lines()
         .filter_map(|line| {
@@ -195,7 +204,8 @@ mod tests {
         assert!(package_command(Kind::Deb).unwrap().contains("apt"));
         assert!(package_command(Kind::Rpm).unwrap().contains("dnf"));
         assert!(package_command(Kind::Pacman).unwrap().starts_with("sudo pacman -Syu"));
-        assert!(package_command(Kind::Arch).unwrap().contains("super-md-bin"));
+        assert!(package_command(Kind::Arch).unwrap().contains("reze-bin"));
+        assert!(package_command(Kind::Deb).unwrap().ends_with("install reze"));
         assert_eq!(package_command(Kind::AppImage), None);
         assert_eq!(package_command(Kind::Manual), None);
     }
@@ -206,8 +216,13 @@ mod tests {
         let (system, home) = (root.join("system"), root.join("home"));
         let data = home.join(".local/share");
         std::fs::create_dir_all(system.join("usr/lib/super-md")).unwrap();
+        std::fs::create_dir_all(system.join("usr/lib/reze")).unwrap();
         std::fs::create_dir_all(home.join(".local/bin")).unwrap();
         assert!(!system_install_in(&system));
+        std::fs::write(system.join("usr/lib/reze/install-kind"), "pacman\n").unwrap();
+        assert!(system_install_in(&system));
+        std::fs::remove_file(system.join("usr/lib/reze/install-kind")).unwrap();
+        // A Super MD package from before the rename.
         std::fs::write(system.join("usr/lib/super-md/install-kind"), "pacman\n").unwrap();
         assert!(system_install_in(&system));
         // Someone else's super-md command is not a Super MD user install.
@@ -216,7 +231,13 @@ mod tests {
         std::fs::write(home.join(".local/bin/super-md"), "#!/bin/sh\n# Installed by the Super MD installer; runs the AppImage.\n").unwrap();
         assert!(user_install_in(&home, &data));
         std::fs::remove_file(home.join(".local/bin/super-md")).unwrap();
+        std::fs::write(home.join(".local/bin/reze"), "#!/bin/sh\n# Installed by the Reze installer; runs the AppImage.\n").unwrap();
+        assert!(user_install_in(&home, &data));
+        std::fs::remove_file(home.join(".local/bin/reze")).unwrap();
         std::fs::create_dir_all(data.join("applications")).unwrap();
+        std::fs::write(data.join("applications/dev.agichaos.Reze.desktop"), "[Desktop Entry]\n").unwrap();
+        assert!(user_install_in(&home, &data));
+        std::fs::remove_file(data.join("applications/dev.agichaos.Reze.desktop")).unwrap();
         std::fs::write(data.join("applications/dev.supermd.SuperMD.desktop"), "[Desktop Entry]\n").unwrap();
         assert!(user_install_in(&home, &data));
         std::fs::remove_dir_all(&root).unwrap();
@@ -230,10 +251,10 @@ mod tests {
     #[test]
     fn only_correctly_signed_listed_files_are_accepted() {
         let key = SigningKey::from_bytes(&[7u8; 32]);
-        let sums = format!("{}  Super-MD-1.2.3-x86_64.AppImage\n{}  other\n", "ab".repeat(32), "cd".repeat(32));
+        let sums = format!("{}  Reze-1.2.3-x86_64.AppImage\n{}  other\n", "ab".repeat(32), "cd".repeat(32));
         let good = key.sign(sums.as_bytes()).to_bytes();
         // The test key is not the release key.
-        assert!(signed_digest(sums.as_bytes(), &good, "Super-MD-1.2.3-x86_64.AppImage").unwrap_err().contains("release key"));
+        assert!(signed_digest(sums.as_bytes(), &good, "Reze-1.2.3-x86_64.AppImage").unwrap_err().contains("release key"));
         assert!(signed_digest(sums.as_bytes(), &good[..10], "x").unwrap_err().contains("malformed"));
     }
 
@@ -247,8 +268,8 @@ mod tests {
         let target = folder.path().join("Super-MD.AppImage");
         std::fs::write(&target, b"\x7fELF old").unwrap();
         let digest = sha256_file(&staged).unwrap();
-        let sums = format!("{digest}  Super-MD-9.9.9-x86_64.AppImage\n");
-        let error = install_appimage(&staged, &target, sums.as_bytes(), &[0u8; 64], "Super-MD-9.9.9-x86_64.AppImage").unwrap_err();
+        let sums = format!("{digest}  Reze-9.9.9-x86_64.AppImage\n");
+        let error = install_appimage(&staged, &target, sums.as_bytes(), &[0u8; 64], "Reze-9.9.9-x86_64.AppImage").unwrap_err();
         assert!(error.contains("release key"), "{error}");
         assert_eq!(std::fs::read(&target).unwrap(), b"\x7fELF old");
         if let (Ok(sums), Ok(signature)) = (

@@ -22,7 +22,7 @@
     <string name="find_in_note">Rechercher dans la note</string>
     <string name="find_and_replace">Rechercher et remplacer</string>
     <string name="settings">Paramètres</string>
-    <string name="update_available">Super MD %1$s est disponible. Voir Paramètres → À propos et mises à jour.</string>
+    <string name="update_available">Reze %1$s est disponible. Voir Paramètres → À propos et mises à jour.</string>
     <string name="status_restore_access">Brouillon local · rétablir l\'accès au fichier</string>
     <string name="status_conflict">Modifié sur le disque · enregistrement auto en pause</string>
     <string name="status_draft_recovered">Brouillon récupéré automatiquement</string>
@@ -73,14 +73,14 @@
     <string name="choose_original_file">Choisir le fichier d\'origine</string>
     <string name="choose_linked_file">Choisir le fichier lié</string>
     <string name="folder_access_title">Autoriser l\'accès au dossier pour les liens entre notes</string>
-    <string name="folder_access_body">Super MD a besoin d\'accéder au dossier de cette note pour ouvrir des notes liées comme « %1$s ». Votre note actuelle et vos modifications restent intactes.</string>
+    <string name="folder_access_body">Reze a besoin d\'accéder au dossier de cette note pour ouvrir des notes liées comme « %1$s ». Votre note actuelle et vos modifications restent intactes.</string>
     <string name="choose_folder">Choisir un dossier</string>
     <string name="save_changes_title">Enregistrer les modifications de %1$s ?</string>
     <string name="save_changes_body">Enregistrez vos modifications avant de fermer, ou ignorez-les.</string>
     <string name="changed_on_disk_title">%1$s a changé sur le disque</string>
-    <string name="changed_on_disk_body">Cette note a été modifiée en dehors de Super MD depuis son ouverture ou le dernier enregistrement. Enregistrez une copie pour garder les deux versions, ou écrasez le fichier sur le disque.</string>
+    <string name="changed_on_disk_body">Cette note a été modifiée en dehors de Reze depuis son ouverture ou le dernier enregistrement. Enregistrez une copie pour garder les deux versions, ou écrasez le fichier sur le disque.</string>
     <string name="changed_on_disk">Modifié sur le disque</string>
-    <string name="conflict_banner_body">Ce fichier a été modifié en dehors de Super MD. L\'enregistrement automatique est en pause pour cet onglet.</string>
+    <string name="conflict_banner_body">Ce fichier a été modifié en dehors de Reze. L\'enregistrement automatique est en pause pour cet onglet.</string>
     <string name="reload_from_disk">Recharger depuis le disque</string>
     <string name="search_across_notes">Rechercher dans toutes les notes</string>
     <string name="search_scope_folder">Parcourt les onglets ouverts et les notes du dossier (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -96,7 +96,7 @@
     <string name="edited">Modifié</string>
     <string name="line_number">L%1$d</string>
     <string name="line_number_description">Ligne %1$d</string>
-    <string name="welcome_title_1">Bienvenue dans Super MD</string>
+    <string name="welcome_title_1">Bienvenue dans Reze</string>
     <string name="welcome_title_2">Faites-en votre espace</string>
     <string name="welcome_title_3">Votre prochaine idée claire</string>
     <string name="step_of">%1$d sur %2$d</string>
@@ -186,8 +186,8 @@
     <string name="export_zip_description">Markdown prêt pour Obsidian et images dans un ZIP. Les curseurs deviennent des figures statiques ; diagrammes et graphiques deviennent des images SVG liées.</string>
     <string name="export_md_description">Les SVG et les sources des diagrammes sont intégrés au Markdown. Les images et GIF gardent des noms de fichiers relatifs lisibles.</string>
     <string name="export_smd_title">Votre Markdown et vos images dans un seul fichier modifiable.</string>
-    <string name="export_smd_description">Rouvrez-le dans Super MD pour le modifier, y déposer des images, ou sélectionner une image pour la remplacer ou la supprimer. Le mode Source affiche le Markdown, jamais les octets des images.</string>
-    <string name="saves_to_downloads">Enregistre directement dans Downloads/Super MD.</string>
+    <string name="export_smd_description">Rouvrez-le dans Reze pour le modifier, y déposer des images, ou sélectionner une image pour la remplacer ou la supprimer. Le mode Source affiche le Markdown, jamais les octets des images.</string>
+    <string name="saves_to_downloads">Enregistre directement dans Downloads/Reze.</string>
     <string name="saves_to_folder">Enregistre directement dans votre dossier de notes configuré.</string>
     <string name="prepare_share">Préparer et partager</string>
     <string name="export_markdown">Exporter en Markdown</string>
@@ -202,7 +202,7 @@
     <string name="page_numbers">Numéros de page</string>
     <string name="light_material_theme">Thème Material clair</string>
     <string name="themed_pdf_description">Désactivé : papier uni. Activé : votre couleur d\'accent avec des surfaces claires, même en mode sombre.</string>
-    <string name="personalize">Personnaliser Super MD</string>
+    <string name="personalize">Personnaliser Reze</string>
     <string name="choose_section">Choisissez une section des paramètres</string>
     <string name="section_appearance">Apparence</string>
     <string name="section_appearance_desc">Thèmes, couleurs, animations et fichiers de thème personnalisés</string>
@@ -329,7 +329,7 @@
     <string name="storage_closed_notes">Récupération des notes fermées</string>
     <string name="storage_conflict_drafts">Brouillons de conflit du lecteur</string>
     <string name="storage_other_files">Autres fichiers de l\'application</string>
-    <string name="storage_legacy_results">Résultats d\'exécution (ancien emplacement du cache ; conservé par Super MD ; Android peut vider le cache)</string>
+    <string name="storage_legacy_results">Résultats d\'exécution (ancien emplacement du cache ; conservé par Reze ; Android peut vider le cache)</string>
     <string name="storage_other_cache">Autre cache de l\'application (Android peut le vider)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -343,10 +343,10 @@
         <item quantity="other">%d entrées ignorées ou illisibles</item>
     </plurals>
     <string name="about_and_updates">À propos et mises à jour</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Rechercher des mises à jour à l\'ouverture</string>
     <string name="auto_download">Télécharger les mises à jour automatiquement</string>
-    <string name="updates_desc">Uniquement des APK publiés, vérifiés avec la somme de contrôle et le certificat de signature de la version. Les téléchargements sont conservés entre les lancements dans Téléchargements → Super MD. Android demande votre accord ; les copies d\'installation sont supprimées après une mise à jour réussie, pas après une annulation.</string>
+    <string name="updates_desc">Uniquement des APK publiés, vérifiés avec la somme de contrôle et le certificat de signature de la version. Les téléchargements sont conservés entre les lancements dans Téléchargements → Reze. Android demande votre accord ; les copies d\'installation sont supprimées après une mise à jour réussie, pas après une annulation.</string>
     <string name="check_for_updates">Rechercher des mises à jour</string>
     <string name="install_update">Installer la mise à jour</string>
     <string name="download_update">Télécharger la mise à jour</string>
@@ -356,7 +356,7 @@
     <string name="could_not_open_github">Impossible d\'ouvrir les versions GitHub : %1$s</string>
     <string name="update_notification_permissions">Autorisations des notifications de mise à jour</string>
     <string name="live_agent_access">Accès des agents en direct</string>
-    <string name="agent_intro">Saisissez votre propre serveur relais Super MD ou importez un fichier d\'association de confiance. Connectez un client d\'IA aux onglets ouverts sur cet appareil. L\'accès est désactivé par défaut ; le relais ne stocke pas les notes.</string>
+    <string name="agent_intro">Saisissez votre propre serveur relais Reze ou importez un fichier d\'association de confiance. Connectez un client d\'IA aux onglets ouverts sur cet appareil. L\'accès est désactivé par défaut ; le relais ne stocke pas les notes.</string>
     <string name="relay_origin">Origine HTTPS du relais</string>
     <string name="agent_state_connected">Connecté</string>
     <string name="agent_state_connecting">Connexion</string>
@@ -398,7 +398,7 @@
     <string name="removed_item">%1$s supprimé</string>
     <string name="could_not_export_theme">Impossible d\'exporter le thème : %1$s</string>
     <string name="could_not_share_theme">Impossible de partager le thème : %1$s</string>
-    <string name="exported_to_downloads">%1$s exporté dans Downloads/Super MD</string>
+    <string name="exported_to_downloads">%1$s exporté dans Downloads/Reze</string>
     <string name="exported_to_folder">%1$s exporté dans votre dossier configuré</string>
     <string name="share_copy_ready">Copie prête à partager</string>
     <string name="autosave_paused">Enregistrement automatique en pause : %1$s</string>

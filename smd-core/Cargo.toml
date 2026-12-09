@@ -1,10 +1,10 @@
 [package]
 name = "smd-core"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 edition = "2021"
 authors = ["Yash Mahawar", "Super MD contributors"]
 license = "MIT"
-repository = "https://github.com/YashMahawa/super-md"
+repository = "https://github.com/YashMahawa/reze"
 
 [lib]
 crate-type = ["rlib", "cdylib"]

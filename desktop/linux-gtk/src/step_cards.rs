@@ -67,7 +67,10 @@ impl Body {
         // A picture paragraph starts with an empty line: hide it, so the
         // picture itself is the first line.
         let mut first = buffer.start_iter();
-        while first.char() == '\n' && !first.is_end() {
+        // A display formula's own line break starts its range: hiding it
+        // would hide the typeset formula that replaces the range too.
+        let display = buffer.tag_table().lookup("display-graphic");
+        while first.char() == '\n' && !first.is_end() && !display.as_ref().is_some_and(|tag| first.has_tag(tag)) {
             first.forward_char();
         }
         if first.offset() > 0 {
@@ -98,6 +101,13 @@ impl Body {
             }
         }
         crate::links::connect_reader(&view);
+        // Pictures, tables, code and formulas copy from the right-click
+        // menu, and pictures from a hover button, as in the note.
+        let probe = graphics.as_ref().map(|graphics| crate::media_copy::graphics_probe(Rc::downgrade(graphics)));
+        crate::context_menu::attach(view.upcast_ref(), probe.clone(), None);
+        if let Some(probe) = probe {
+            crate::media_copy::attach_hover(view.upcast_ref(), probe);
+        }
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         let target = view.downgrade();
@@ -150,6 +160,7 @@ impl Body {
         if let Some(graphics) = &self.graphics {
             graphics.set_max_picture_height(height);
             graphics.resize_pictures(width);
+            self.view.queue_resize();
         }
     }
 
@@ -174,6 +185,29 @@ fn outermost_overlay(widget: &gtk::Widget) -> Option<gtk::Overlay> {
     found
 }
 
+/// Gap between a presented step's media and its text.
+const SIDE_GAP: i32 = 48;
+/// The reader's card puts a picture beside its text from this inner width.
+const INLINE_BESIDE: i32 = 860;
+const INLINE_GAP: i32 = 28;
+
+/// A presented step: its layout, its text (rebuilt at the size that fits)
+/// and its media.
+struct Slide {
+    shape: crate::step_layout::Shape,
+    text: String,
+    header: gtk::Box,
+    text_scroller: gtk::ScrolledWindow,
+    media: Option<Body>,
+    /// The text's size (the reader's points), fitted to its region.
+    size: Cell<f64>,
+    /// The media's height and width (shrunk while the step overflows).
+    media_size: Cell<(f64, i32)>,
+    /// The smallest size that ran past its region since the last fit: the
+    /// text never grows back to it, so growing and shrinking settle.
+    ceiling: Cell<f64>,
+}
+
 pub(super) struct Deck {
     root: gtk::Box,
     stage: gtk::Stack,
@@ -183,7 +217,16 @@ pub(super) struct Deck {
     dots: Vec<gtk::Button>,
     slider: Option<crate::slider::Slider>,
     intro: Option<Body>,
-    bodies: Vec<Body>,
+    bodies: Vec<RefCell<Body>>,
+    /// The presenter's layout of each step (empty in the reader).
+    slides: Vec<Slide>,
+    /// In the reader, a step with a tall or square picture and some text:
+    /// its row (side by side once the card is wide) and the picture.
+    /// Also the picture's shape and the card's picture height, which size
+    /// its column.
+    inline: Vec<Option<(gtk::Box, Body, f64, f64)>>,
+    /// The presenter's CSS (per-step text sizes).
+    sizing: RefCell<Option<(gtk::CssProvider, std::collections::BTreeSet<u32>)>>,
     labels: Vec<String>,
     title: String,
     current: Cell<usize>,
@@ -198,6 +241,10 @@ pub(super) struct Deck {
     /// In the presenter: the heading, the step's own scroller and the
     /// controls, so the card fits the screen with the controls in view.
     fitting: Option<(gtk::Box, gtk::ScrolledWindow, gtk::Box)>,
+    /// In the presenter: the room for a step, the tallest a picture may be,
+    /// and each step's picture height (shrunk only while it overflows).
+    room: Cell<i32>,
+    tallest: Cell<f64>,
 }
 
 thread_local! {
@@ -273,7 +320,7 @@ impl Deck {
 
         let stage = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
-            .transition_duration(220)
+            .transition_duration(250)
             // A text view that was never laid out reports a stale height,
             // so the stage follows the shown step and glides between
             // heights instead of reserving the tallest.
@@ -283,10 +330,13 @@ impl Deck {
             .css_classes(["step-cards-stage"])
             .build();
         let mut bodies = Vec::with_capacity(count);
+        let mut slides = Vec::new();
+        let mut inline = Vec::new();
         for (index, step) in deck.steps.iter().enumerate() {
             let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
             page.add_css_class("step-cards-page");
-            page.append(
+            let header = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            header.append(
                 &gtk::Label::builder()
                     .label(&trf!("Step {number}", number = index + 1).to_uppercase())
                     .xalign(0.0)
@@ -300,12 +350,118 @@ impl Deck {
                 .wrap_mode(gtk::pango::WrapMode::WordChar)
                 .css_classes(["step-cards-step-title"])
                 .build();
-            page.append(&label);
-            let body = Body::new(&step.body, context, size, picture);
-            body.view.set_visible(!step.body.trim().is_empty());
-            page.append(&body.view);
+            header.append(&label);
+            if !presenting {
+                page.append(&header);
+                // The presenter's rule, scaled down: a tall or square
+                // picture with something to say sits beside its text when
+                // the card is wide (see `resize`).
+                let (media_text, text) = crate::step_layout::split_media(&step.body);
+                let shape = (!media_text.trim().is_empty()).then(|| crate::step_layout::aspect(&media_text, context).unwrap_or(1.0));
+                let beside = shape.is_some_and(|aspect| aspect < 1.45)
+                    && text.trim().chars().count() >= 40
+                    && crate::step_layout::Shape::forced().is_none();
+                if beside {
+                    let media = Body::new(&media_text, context, size, picture);
+                    media.view.add_css_class("step-media");
+                    media.view.set_valign(gtk::Align::Center);
+                    let body = Body::new(&text, context, size, picture);
+                    body.view.set_valign(gtk::Align::Center);
+                    body.view.set_hexpand(true);
+                    let row = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                    row.add_css_class("step-inline-row");
+                    row.append(&media.view);
+                    row.append(&body.view);
+                    page.append(&row);
+                    stage.add_named(&page, Some(&index.to_string()));
+                    bodies.push(RefCell::new(body));
+                    inline.push(Some((row, media, shape.unwrap_or(1.0), picture)));
+                    continue;
+                }
+                let body = Body::new(&step.body, context, size, picture);
+                body.view.set_visible(!step.body.trim().is_empty());
+                page.append(&body.view);
+                stage.add_named(&page, Some(&index.to_string()));
+                bodies.push(RefCell::new(body));
+                inline.push(None);
+                continue;
+            }
+            // The presenter: media and text side by side, media over a
+            // caption, or text alone (see `step_layout`).
+            let (media_text, text) = crate::step_layout::split_media(&step.body);
+            let has_media = !media_text.trim().is_empty();
+            let aspect = has_media.then(|| crate::step_layout::aspect(&media_text, context)).flatten();
+            let shape = crate::step_layout::Shape::choose(has_media, aspect, text.trim().chars().count());
+            let body = Body::new(&text, context, size, picture);
+            body.view.set_visible(!text.trim().is_empty());
+            // Scrolls only as a last resort (see `settle_fit`); until then it
+            // is as tall as its text.
+            let text_scroller = gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vscrollbar_policy(gtk::PolicyType::Never)
+                .propagate_natural_height(true)
+                .child(&body.view)
+                .css_classes(["step-text-scroller"])
+                .build();
+            let media = has_media.then(|| Body::new(&media_text, context, size, picture));
+            if let Some(media) = &media {
+                media.view.add_css_class("step-media");
+                media.view.set_halign(gtk::Align::Center);
+                media.view.set_valign(gtk::Align::Center);
+                media.view.set_hexpand(false);
+            }
+            use crate::step_layout::Shape;
+            match shape {
+                Shape::MediaLeft | Shape::MediaRight => {
+                    page.add_css_class("step-shape-beside");
+                    let row = gtk::Box::new(gtk::Orientation::Horizontal, SIDE_GAP);
+                    row.set_vexpand(true);
+                    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                    column.set_valign(gtk::Align::Center);
+                    column.append(&header);
+                    column.append(&text_scroller);
+                    let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                    holder.set_valign(gtk::Align::Center);
+                    if let Some(media) = &media {
+                        holder.append(&media.view);
+                    }
+                    if shape == Shape::MediaLeft {
+                        row.append(&holder);
+                        row.append(&column);
+                    } else {
+                        row.append(&column);
+                        row.append(&holder);
+                    }
+                    page.append(&row);
+                }
+                Shape::Stacked => {
+                    page.add_css_class("step-shape-stacked");
+                    page.append(&header);
+                    // The picture and its caption sit together in the
+                    // middle of the room under the title.
+                    let group = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                    group.set_valign(gtk::Align::Center);
+                    group.set_vexpand(true);
+                    if let Some(media) = &media {
+                        group.append(&media.view);
+                    }
+                    group.append(&text_scroller);
+                    page.append(&group);
+                }
+                Shape::TextOnly => {
+                    page.add_css_class("step-shape-text");
+                    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                    column.set_halign(gtk::Align::Center);
+                    column.set_valign(gtk::Align::Center);
+                    column.set_vexpand(true);
+                    column.append(&header);
+                    column.append(&text_scroller);
+                    page.append(&column);
+                }
+            }
             stage.add_named(&page, Some(&index.to_string()));
-            bodies.push(body);
+            bodies.push(RefCell::new(body));
+            slides.push(Slide { shape, text, header, text_scroller, media, size: Cell::new(size), media_size: Cell::new((0.0, 0)), ceiling: Cell::new(f64::INFINITY) });
         }
         // The presenter never runs off the screen: a step taller than the
         // room left under the heading and above the controls scrolls in
@@ -401,6 +557,9 @@ impl Deck {
             slider,
             intro,
             bodies,
+            slides,
+            inline,
+            sizing: RefCell::new(None),
             labels,
             title,
             current: Cell::new(usize::MAX),
@@ -412,6 +571,8 @@ impl Deck {
             swiped: Cell::new(false),
             swipe: Cell::new(0.0),
             fitting: step_scroller.map(|scroller| (heading, scroller, controls)),
+            room: Cell::new(0),
+            tallest: Cell::new(0.0),
         });
         deck.show(start.min(count - 1), false);
         deck.connect(&present);
@@ -620,7 +781,7 @@ impl Deck {
             self.stage.set_child_visible(near);
         }
         if near {
-            if let Some(body) = self.bodies.get(self.current.get()) {
+            if let Some(body) = self.bodies.get(self.current.get()).map(RefCell::borrow) {
                 body.schedule();
             }
             if let Some(intro) = &self.intro {
@@ -695,7 +856,23 @@ impl Deck {
         if announce {
             self.root.announce(&place, gtk::AccessibleAnnouncementPriority::Medium);
         }
-        self.bodies[index].schedule();
+        self.bodies[index].borrow().schedule();
+        if let Some(media) = self.slides.get(index).and_then(|slide| slide.media.as_ref()) {
+            media.schedule();
+        }
+        if let Some(Some((_, media, _, _))) = self.inline.get(index) {
+            media.schedule();
+        }
+        if self.presenting {
+            // The deck's intro opens the presentation; later steps get its
+            // room (the title stays in the heading).
+            if let Some(intro) = &self.intro {
+                intro.view.set_visible(index == 0);
+            }
+            if let Some(window) = self.root.root().and_downcast::<gtk::Window>() {
+                self.fit_presenter(window.width(), window.height());
+            }
+        }
     }
 
     /// Fit the card to the reading column.
@@ -708,8 +885,27 @@ impl Deck {
         if let Some(intro) = &self.intro {
             intro.resize(inner);
         }
-        for body in &self.bodies {
-            body.resize(inner);
+        for (index, body) in self.bodies.iter().enumerate().filter(|_| self.slides.is_empty()) {
+            match self.inline.get(index) {
+                // Side by side from a wide card: the picture takes ~45%.
+                Some(Some((row, media, aspect, height))) if inner >= INLINE_BESIDE => {
+                    // As wide as the picture shows at the card's picture
+                    // height, between 22% and 50% of the card.
+                    let picture = ((height * aspect) as i32 + 24).clamp(inner * 22 / 100, inner / 2);
+                    let text = inner - picture - INLINE_GAP;
+                    row.set_orientation(gtk::Orientation::Horizontal);
+                    row.set_spacing(INLINE_GAP);
+                    media.resize(picture);
+                    body.borrow().resize(text);
+                }
+                Some(Some((row, media, _, _))) => {
+                    row.set_orientation(gtk::Orientation::Vertical);
+                    row.set_spacing(0);
+                    media.resize(inner);
+                    body.borrow().resize(inner);
+                }
+                _ => body.borrow().resize(inner),
+            }
         }
     }
 
@@ -743,9 +939,11 @@ impl Deck {
         let target = Rc::downgrade(&copy);
         window.add_tick_callback(move |window, _| {
             let size = (window.width(), window.height());
-            if size.0 > 0 && last.replace(size) != size {
-                if let Some(copy) = target.upgrade() {
+            if let Some(copy) = target.upgrade() {
+                if size.0 > 0 && last.replace(size) != size {
                     copy.fit_presenter(size.0, size.1);
+                } else {
+                    copy.settle_fit();
                 }
             }
             glib::ControlFlow::Continue
@@ -756,6 +954,9 @@ impl Deck {
         provider.load_from_string(&format!(".step-cards-presenting textview.document-read {{ font-size: {px:.1}px; }}"));
         let display = WidgetExt::display(&window);
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
+        let sizing = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(&display, &sizing, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 21);
+        copy.sizing.replace(Some((sizing.clone(), Default::default())));
         let held = RefCell::new(Some(copy.clone()));
         let fit = {
             let copy = Rc::downgrade(&copy);
@@ -775,6 +976,7 @@ impl Deck {
         });
         window.connect_close_request(move |window| {
             gtk::style_context_remove_provider_for_display(&WidgetExt::display(window), &provider);
+            gtk::style_context_remove_provider_for_display(&WidgetExt::display(window), &sizing);
             if let Some(copy) = held.take() {
                 if let Some(origin) = copy.origin.borrow().upgrade() {
                     origin.show(copy.current.get(), false);
@@ -794,23 +996,254 @@ impl Deck {
     /// inside the card.
     fn fit_presenter(&self, width: i32, height: i32) {
         let Some((heading, scroller, controls)) = &self.fitting else { return };
-        let card = (f64::from(width) * 0.88).min(1600.0) as i32;
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let card = (width - 24).min(2200).max(320);
         self.root.set_size_request(card, -1);
         self.resize(card);
         let inner = (card - PRESENTER_PADDING).max(1);
         let natural = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Vertical, inner).1;
-        let intro = self.intro.as_ref().map_or(0, |intro| natural(intro.view.upcast_ref()));
-        // Frame padding (2 x 28), card padding (26 + 22), the controls' rule
-        // and gaps (~40), and a little air.
-        let chrome = 56 + 48 + 40 + 24 + natural(heading.upcast_ref()) + natural(controls.upcast_ref()) + intro;
-        let room = (height - chrome).max(160);
+        let intro = self
+            .intro
+            .as_ref()
+            .filter(|intro| intro.view.is_visible())
+            .map_or(0, |intro| natural(intro.view.upcast_ref()));
+        // Frame padding (2 x 8), card padding (18 + 14), the controls'
+        // rule and gaps (~28), and a little air.
+        let chrome = 16 + 32 + 28 + 8 + natural(heading.upcast_ref()) + natural(controls.upcast_ref()) + intro;
+        let room = (height - chrome).max(200);
+        self.room.set(room);
+        self.tallest.set(f64::from(inner));
+        // Every step gets the same card: no jumps between steps.
         scroller.set_max_content_height(room);
-        // The step's kicker and title (~ 2 lines) and a few lines of text
-        // share the room with its picture.
-        let picture = (f64::from(room) * 0.62 - 90.0).max(140.0);
-        for body in &self.bodies {
-            body.set_picture_height(picture, inner);
+        scroller.set_min_content_height(room);
+        for index in 0..self.slides.len() {
+            self.lay_out(index, inner, room, height);
         }
+    }
+
+    /// Size step `index`'s regions for a card `inner` wide and `room` tall:
+    /// media fill theirs (up to 60% of the screen in a stack), text takes
+    /// the largest size its region holds.
+    fn lay_out(&self, index: usize, inner: i32, room: i32, screen: i32) {
+        use crate::step_layout::Shape;
+        let Some(slide) = self.slides.get(index) else { return };
+        let header = slide.header.measure(gtk::Orientation::Vertical, -1).1;
+        let base = self.context.size * 1.45;
+        let chars = slide.text.trim().chars().count() as f64
+            + 60.0 * slide.text.matches("\n\n").count() as f64
+            + 160.0 * (slide.text.matches("$$").count() / 2 + slide.text.matches("```").count() / 2 + slide.text.matches("\n|").count()) as f64;
+        // The size at which this much text about fills `area` (a glyph is
+        // ~0.5 em wide, a line 1.6 em tall), within bounds.
+        let fit = |area: f64, low: f64, high: f64| -> f64 {
+            if chars < 1.0 {
+                return base;
+            }
+            (area * 0.75 / (chars * 0.5 * 1.6)).sqrt().clamp(base * low, base * high)
+        };
+        let (text_width, text_height, wanted) = match slide.shape {
+            Shape::MediaLeft | Shape::MediaRight => {
+                let media = ((f64::from(inner - SIDE_GAP)) * 0.58) as i32;
+                let text = inner - SIDE_GAP - media;
+                if let Some(body) = &slide.media {
+                    body.view.set_size_request(media, -1);
+                    body.set_picture_height(f64::from(room), media);
+                }
+                slide.media_size.set((f64::from(room), media));
+                let height = room - header;
+                (text, height, fit(f64::from(text) * f64::from(height), 0.7, 1.45))
+            }
+            Shape::Stacked => {
+                let wanted = fit(f64::from(inner) * f64::from(room) * 0.18, 0.7, 1.15);
+                let lines = (chars * 0.5 * wanted / f64::from(inner)).ceil().max(1.0);
+                let caption = ((lines * wanted * 1.6) as i32 + 12).min(room / 2);
+                let media = (room - header - caption - 16).max(room * 55 / 100).min(screen * 60 / 100);
+                if let Some(body) = &slide.media {
+                    body.view.set_size_request(inner, -1);
+                    body.set_picture_height(f64::from(media), inner);
+                }
+                slide.media_size.set((f64::from(media), inner));
+                (inner, (room - header - media - 16).max(80), wanted)
+            }
+            Shape::TextOnly => {
+                // Prose reads best in a measure; display maths, code and
+                // tables use the whole width rather than scroll.
+                let wide = ["$$", "```", "\n|"].iter().any(|mark| slide.text.contains(mark));
+                let measure = if wide { inner } else { inner.min(1400) };
+                let height = room - header;
+                (measure, height, fit(f64::from(measure) * f64::from(height), 0.8, 1.8))
+            }
+        };
+        slide.ceiling.set(f64::INFINITY);
+        slide.text_scroller.set_max_content_height(text_height.max(80));
+        slide.text_scroller.set_size_request(text_width, -1);
+        slide.header.set_size_request(text_width, -1);
+        if (wanted / slide.size.get() - 1.0).abs() > 0.06 {
+            self.set_text_size(index, wanted);
+        }
+        self.bodies[index].borrow().resize(text_width);
+    }
+
+    /// Rebuild step `index`'s text at `size` (formulas are typeset for it).
+    fn set_text_size(&self, index: usize, size: f64) {
+        let Some(slide) = self.slides.get(index) else { return };
+        let body = Body::new(&slide.text, &self.context, size, f64::from(self.room.get()));
+        body.view.set_visible(!slide.text.trim().is_empty());
+        let px = (size * crate::settings::system_text_scale()).round() as u32;
+        body.view.add_css_class(&format!("step-size-{px}"));
+        if let Some((provider, sizes)) = self.sizing.borrow_mut().as_mut() {
+            if sizes.insert(px) {
+                let css: String = sizes
+                    .iter()
+                    // Table cells keep the reader's size unless told.
+                    .map(|px| format!(".step-cards-presenting textview.document-read.step-size-{px}, .step-cards-presenting textview.document-read.step-size-{px} .table-cell {{ font-size: {px}px; }}\n"))
+                    .collect();
+                provider.load_from_string(&css);
+            }
+        }
+        slide.text_scroller.set_vscrollbar_policy(gtk::PolicyType::Never);
+        slide.text_scroller.set_child(Some(&body.view));
+        slide.size.set(size);
+        let width = slide.text_scroller.width_request();
+        if width > 0 {
+            body.resize(width);
+        }
+        if index == self.current.get() {
+            body.schedule();
+        }
+        self.bodies[index].replace(body);
+    }
+
+    /// Run each frame while presenting: while the shown step's text runs
+    /// past its region it steps down in size (to 70% of the presenter's);
+    /// what still does not fit scrolls inside the text column. Never clipped.
+    fn settle_fit(&self) {
+        let index = self.current.get();
+        let Some(slide) = self.slides.get(index) else { return };
+        let Some(child) = slide.text_scroller.child() else { return };
+        let width = slide.text_scroller.width().max(1);
+        // Only what is really laid out on screen: a page sliding in still
+        // has its old (or no) allocation.
+        let typesetting = self.bodies[index].borrow().graphics.as_ref().is_some_and(|graphics| graphics.busy());
+        if !typesetting && child.is_mapped() {
+            // A rebuilt step's formulas start once it is on screen.
+            self.bodies[index].borrow().schedule();
+        }
+        if !child.is_visible() || child.height() == 0 || !child.is_mapped() || self.stage.is_transition_running() || typesetting {
+            return;
+        }
+        // First the media give up what the step overflows by (to 35% of
+        // the room), so the text keeps its size.
+        if let (Some(media), Some((_, stage, _))) = (&slide.media, &self.fitting) {
+            // From what is laid out: where the step's text and media end
+            // against the bottom of its room.
+            let bottom = |widget: &gtk::Widget| widget.compute_bounds(stage).map_or(0, |bounds| (bounds.y() + bounds.height()).ceil() as i32);
+            let end = bottom(slide.text_scroller.upcast_ref()).max(bottom(media.view.upcast_ref()));
+            let over = end - stage.height().max(self.room.get());
+            let (height, width) = slide.media_size.get();
+            let least = self.least_media(slide);
+            if over > 2 && height > least {
+                let height = (height - f64::from(over) - 6.0).max(least);
+                slide.media_size.set((height, width));
+                media.set_picture_height(height, width);
+                if slide.shape == crate::step_layout::Shape::Stacked {
+                    slide.text_scroller.set_max_content_height((slide.text_scroller.max_content_height() + over + 6).max(80));
+                }
+                return;
+            }
+            // The picture gave all it can: the text gets smaller.
+            if over > 2 && slide.size.get() > self.context.size * 1.45 * 0.72 {
+                slide.ceiling.set(slide.ceiling.get().min(slide.size.get()));
+                self.set_text_size(index, (slide.size.get() * 0.92).max(self.context.size * 1.45 * 0.7));
+                return;
+            }
+        }
+        let tall = child.measure(gtk::Orientation::Vertical, width).1;
+        let limit = slide.text_scroller.max_content_height();
+        let base = self.context.size * 1.45;
+        // A display formula, table or code block that grew wider than the
+        // column scrolls sideways: the text grew too far.
+        let base_size = self.context.size * 1.45;
+        if slide.size.get() > base_size * 1.01 && runs_wide(&child) {
+            slide.ceiling.set(slide.ceiling.get().min(slide.size.get()));
+            self.set_text_size(index, (slide.size.get() * 0.94).max(base_size));
+            return;
+        }
+        let over = tall > limit + 2;
+        // Under a picture, the caption first takes room from the picture
+        // (down to 35% of the room), then gets smaller.
+        if over && slide.shape == crate::step_layout::Shape::Stacked {
+            if let Some(media) = &slide.media {
+                let (height, width) = slide.media_size.get();
+                let least = self.least_media(slide);
+                if height > least + 1.0 {
+                    slide.ceiling.set(slide.ceiling.get().min(slide.size.get() * 1.001));
+                    let give = f64::from(tall - limit).min(height - least).ceil();
+                    slide.media_size.set((height - give, width));
+                    media.set_picture_height(height - give, width);
+                    slide.text_scroller.set_max_content_height(limit + give as i32);
+                    return;
+                }
+            }
+        }
+        if over && slide.size.get() > base * 0.72 {
+            slide.ceiling.set(slide.ceiling.get().min(slide.size.get()));
+            self.set_text_size(index, (slide.size.get() * 0.92).max(base * 0.7));
+        } else if over || !self.grow(index, tall) {
+            let policy = if over { gtk::PolicyType::Automatic } else { gtk::PolicyType::Never };
+            if slide.text_scroller.vscrollbar_policy() != policy {
+                slide.text_scroller.set_vscrollbar_policy(policy);
+            }
+        }
+    }
+
+    /// How far a step's picture shrinks so its text fits: to 35% of the
+    /// room, but only to half once the text has grown past the presenter's
+    /// size (the text then gives way instead).
+    fn least_media(&self, slide: &Slide) -> f64 {
+        let grown = slide.size.get() > self.context.size * 1.45 * 1.01;
+        f64::from(self.room.get()) * if grown { 0.5 } else { 0.35 }
+    }
+
+    /// Grow step `index`'s text (measured `tall` at its region's width)
+    /// toward the largest size that fits the free height: up to 1.8x the
+    /// presenter's size alone on a slide and 1.45x beside or under a
+    /// picture (which may give up to half the room to its caption).
+    /// Returns whether it changed the size.
+    fn grow(&self, index: usize, tall: i32) -> bool {
+        use crate::step_layout::Shape;
+        let Some(slide) = self.slides.get(index) else { return false };
+        if slide.text.trim().is_empty() || tall <= 0 {
+            return false;
+        }
+        let room = self.room.get();
+        let header = slide.header.measure(gtk::Orientation::Vertical, -1).1;
+        let base = self.context.size * 1.45;
+        let (free, cap) = match slide.shape {
+            Shape::TextOnly => (room - header - 8, 1.8),
+            Shape::MediaLeft | Shape::MediaRight => (room - header - 8, 1.45),
+            Shape::Stacked => {
+                let shown = slide.media.as_ref().map_or(0, |media| media.view.measure(gtk::Orientation::Vertical, slide.text_scroller.width().max(1)).1);
+                let spare = (shown - room / 2).max(0);
+                (room - header - 16 - shown + spare, 1.45)
+            }
+        };
+        let size = slide.size.get();
+        let most = (base * cap).min(slide.ceiling.get() * 0.97);
+        if free <= 0 || size >= most * 0.99 || f64::from(tall) > f64::from(free) * 0.8 {
+            return false;
+        }
+        // Wrapped text grows about with the square of its size, a short
+        // line only linearly: the square root under-shoots, then repeats.
+        let factor = (f64::from(free) * 0.85 / f64::from(tall)).sqrt().clamp(1.04, 1.3);
+        let next = (size * factor).min(most);
+        if next <= size * 1.01 {
+            return false;
+        }
+        slide.text_scroller.set_max_content_height(slide.text_scroller.max_content_height().max(free - 12));
+        self.set_text_size(index, next);
+        true
     }
 
     fn close_presenter(&self) {
@@ -818,6 +1251,29 @@ impl Deck {
             window.close();
         }
     }
+}
+
+/// Whether a block under `widget` is wider than its column (it scrolls
+/// sideways).
+fn runs_wide(widget: &gtk::Widget) -> bool {
+    if let Some(scroller) = widget.downcast_ref::<gtk::ScrolledWindow>() {
+        let adjustment = scroller.hadjustment();
+        if scroller.hscrollbar_policy() != gtk::PolicyType::Never
+            && scroller.is_visible()
+            && adjustment.page_size() > 0.0
+            && adjustment.upper() > adjustment.page_size() + 2.0
+        {
+            return true;
+        }
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        if runs_wide(&next) {
+            return true;
+        }
+        child = next.next_sibling();
+    }
+    false
 }
 
 /// Arrow keys over a hovered (unfocused) card in the reader turn its
@@ -856,8 +1312,28 @@ pub(super) fn hover_keys(view: &gtk::TextView) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Context, Deck};
+    use super::{Body, Context, Deck};
     use gtk::{gio, prelude::*};
+
+    /// A step that opens with display maths keeps the formula visible:
+    /// only blank lines before it are hidden, never the formula's range.
+    #[gtk::test]
+    fn a_step_opening_with_display_maths_keeps_it_visible() {
+        let context = Context {
+            file: gio::File::for_path("/nonexistent/note.md"),
+            format: crate::note::Format::Markdown { utf8_bom: false },
+            size: 18.0,
+        };
+        let body = Body::new("$$\ny = \\frac{1}{3}\n$$\n\nAfter.", &context, 18.0, 400.0);
+        let buffer = body.view.buffer();
+        let display = buffer.tag_table().lookup("display-graphic").expect("a display formula");
+        let mut iter = buffer.start_iter();
+        while !iter.has_tag(&display) {
+            assert!(iter.forward_char(), "no display formula");
+        }
+        let hidden = iter.tags().iter().any(|tag| tag.is_invisible());
+        assert!(!hidden, "the formula's range starts hidden");
+    }
 
     /// A card resized to a column never asks for more width than it: any
     /// excess fed back through the reader into the Split pane, which grew

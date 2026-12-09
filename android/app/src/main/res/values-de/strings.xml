@@ -22,7 +22,7 @@
     <string name="find_in_note">In Notiz suchen</string>
     <string name="find_and_replace">Suchen und ersetzen</string>
     <string name="settings">Einstellungen</string>
-    <string name="update_available">Super MD %1$s ist verfügbar. Siehe Einstellungen → Info &amp; Updates.</string>
+    <string name="update_available">Reze %1$s ist verfügbar. Siehe Einstellungen → Info &amp; Updates.</string>
     <string name="status_restore_access">Lokaler Entwurf · Dateizugriff wiederherstellen</string>
     <string name="status_conflict">Auf dem Datenträger geändert · Autospeichern pausiert</string>
     <string name="status_draft_recovered">Entwurf automatisch wiederhergestellt</string>
@@ -72,14 +72,14 @@
     <string name="choose_original_file">Originaldatei auswählen</string>
     <string name="choose_linked_file">Verknüpfte Datei auswählen</string>
     <string name="folder_access_title">Ordnerzugriff für Notizlinks erlauben</string>
-    <string name="folder_access_body">Super MD benötigt die Berechtigung für den Ordner dieser Notiz, um verknüpfte Notizen wie „%1$s“ zu öffnen. Deine aktuelle Notiz und deine Änderungen bleiben unberührt.</string>
+    <string name="folder_access_body">Reze benötigt die Berechtigung für den Ordner dieser Notiz, um verknüpfte Notizen wie „%1$s“ zu öffnen. Deine aktuelle Notiz und deine Änderungen bleiben unberührt.</string>
     <string name="choose_folder">Ordner auswählen</string>
     <string name="save_changes_title">Änderungen an %1$s speichern?</string>
     <string name="save_changes_body">Speichere deine Änderungen vor dem Schließen oder verwirf sie.</string>
     <string name="changed_on_disk_title">%1$s wurde auf dem Datenträger geändert</string>
-    <string name="changed_on_disk_body">Diese Notiz wurde außerhalb von Super MD geändert, seit du sie geöffnet oder zuletzt gespeichert hast. Speichere eine Kopie, um beide Versionen zu behalten, oder überschreibe die Datei auf dem Datenträger.</string>
+    <string name="changed_on_disk_body">Diese Notiz wurde außerhalb von Reze geändert, seit du sie geöffnet oder zuletzt gespeichert hast. Speichere eine Kopie, um beide Versionen zu behalten, oder überschreibe die Datei auf dem Datenträger.</string>
     <string name="changed_on_disk">Auf dem Datenträger geändert</string>
-    <string name="conflict_banner_body">Diese Datei wurde außerhalb von Super MD geändert. Autospeichern ist für diesen Tab pausiert.</string>
+    <string name="conflict_banner_body">Diese Datei wurde außerhalb von Reze geändert. Autospeichern ist für diesen Tab pausiert.</string>
     <string name="reload_from_disk">Vom Datenträger neu laden</string>
     <string name="search_across_notes">In allen Notizen suchen</string>
     <string name="search_scope_folder">Durchsucht offene Tabs und Ordnernotizen (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -95,7 +95,7 @@
     <string name="edited">Bearbeitet</string>
     <string name="line_number">Z%1$d</string>
     <string name="line_number_description">Zeile %1$d</string>
-    <string name="welcome_title_1">Willkommen bei Super MD</string>
+    <string name="welcome_title_1">Willkommen bei Reze</string>
     <string name="welcome_title_2">Mach es dir bequem</string>
     <string name="welcome_title_3">Dein nächster klarer Gedanke</string>
     <string name="step_of">%1$d von %2$d</string>
@@ -185,8 +185,8 @@
     <string name="export_zip_description">Obsidian-taugliches Markdown und Bilder in einer ZIP-Datei. Schieberegler werden zu statischen Abbildungen; Diagramme werden zu verknüpften SVG-Bildern.</string>
     <string name="export_md_description">SVGs und Diagrammquellen werden ins Markdown eingebettet. Bilder und GIFs behalten lesbare relative Dateinamen.</string>
     <string name="export_smd_title">Dein Markdown und deine Bilder in einer bearbeitbaren Datei.</string>
-    <string name="export_smd_description">Öffne sie erneut in Super MD, um sie zu bearbeiten, Bilder hinzuzufügen oder ein Bild auszuwählen und zu ersetzen oder zu entfernen. Der Quelltextmodus zeigt Markdown, niemals Bilddaten.</string>
-    <string name="saves_to_downloads">Speichert direkt unter Downloads/Super MD.</string>
+    <string name="export_smd_description">Öffne sie erneut in Reze, um sie zu bearbeiten, Bilder hinzuzufügen oder ein Bild auszuwählen und zu ersetzen oder zu entfernen. Der Quelltextmodus zeigt Markdown, niemals Bilddaten.</string>
+    <string name="saves_to_downloads">Speichert direkt unter Downloads/Reze.</string>
     <string name="saves_to_folder">Speichert direkt in deinem eingestellten Notizordner.</string>
     <string name="prepare_share">Vorbereiten &amp; teilen</string>
     <string name="export_markdown">Markdown exportieren</string>
@@ -201,7 +201,7 @@
     <string name="page_numbers">Seitenzahlen</string>
     <string name="light_material_theme">Helles Material-Design</string>
     <string name="themed_pdf_description">Aus nutzt schlichtes Papier. An nutzt deine Akzentfarbe mit hellen Flächen, auch im dunklen Modus.</string>
-    <string name="personalize">Super MD anpassen</string>
+    <string name="personalize">Reze anpassen</string>
     <string name="choose_section">Wähle einen Einstellungsbereich</string>
     <string name="section_appearance">Darstellung</string>
     <string name="section_appearance_desc">Designs, Farben, Animationen und eigene Designdateien</string>
@@ -328,7 +328,7 @@
     <string name="storage_closed_notes">Wiederherstellung geschlossener Notizen</string>
     <string name="storage_conflict_drafts">Konfliktentwürfe des Lesemodus</string>
     <string name="storage_other_files">Andere App-eigene Dateien</string>
-    <string name="storage_legacy_results">Ausführungsergebnisse (alter Cache-Speicherort; von Super MD erhalten; Android kann den Cache leeren)</string>
+    <string name="storage_legacy_results">Ausführungsergebnisse (alter Cache-Speicherort; von Reze erhalten; Android kann den Cache leeren)</string>
     <string name="storage_other_cache">Anderer App-Cache (Android kann den Cache leeren)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -340,10 +340,10 @@
         <item quantity="other">%d Einträge übersprungen oder unlesbar</item>
     </plurals>
     <string name="about_and_updates">Info &amp; Updates</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Beim Öffnen nach Updates suchen</string>
     <string name="auto_download">Updates automatisch herunterladen</string>
-    <string name="updates_desc">Nur veröffentlichte Release-APKs, geprüft anhand der Release-Prüfsumme und des Signaturzertifikats. Downloads werden zwischen Starts gemerkt und unter Downloads → Super MD gespeichert. Android fragt nach Zustimmung; die Installationskopien der App werden nach einem erfolgreichen Upgrade entfernt, nicht nach einem Abbruch.</string>
+    <string name="updates_desc">Nur veröffentlichte Release-APKs, geprüft anhand der Release-Prüfsumme und des Signaturzertifikats. Downloads werden zwischen Starts gemerkt und unter Downloads → Reze gespeichert. Android fragt nach Zustimmung; die Installationskopien der App werden nach einem erfolgreichen Upgrade entfernt, nicht nach einem Abbruch.</string>
     <string name="check_for_updates">Nach Updates suchen</string>
     <string name="install_update">Update installieren</string>
     <string name="download_update">Update herunterladen</string>
@@ -353,7 +353,7 @@
     <string name="could_not_open_github">GitHub-Releases konnten nicht geöffnet werden: %1$s</string>
     <string name="update_notification_permissions">Benachrichtigungsberechtigungen für Updates</string>
     <string name="live_agent_access">Live-Agent-Zugriff</string>
-    <string name="agent_intro">Gib deinen eigenen Super-MD-Relay-Server ein oder importiere eine vertrauenswürdige Kopplungsdatei. Verbinde einen KI-Client mit den gerade geöffneten Tabs auf diesem Gerät. Der Zugriff ist standardmäßig aus; das Relay speichert keine Notizen.</string>
+    <string name="agent_intro">Gib deinen eigenen Reze-Relay-Server ein oder importiere eine vertrauenswürdige Kopplungsdatei. Verbinde einen KI-Client mit den gerade geöffneten Tabs auf diesem Gerät. Der Zugriff ist standardmäßig aus; das Relay speichert keine Notizen.</string>
     <string name="relay_origin">HTTPS-Relay-Adresse</string>
     <string name="agent_state_connected">Verbunden</string>
     <string name="agent_state_connecting">Verbindung wird hergestellt</string>
@@ -395,7 +395,7 @@
     <string name="removed_item">%1$s entfernt</string>
     <string name="could_not_export_theme">Design konnte nicht exportiert werden: %1$s</string>
     <string name="could_not_share_theme">Design konnte nicht geteilt werden: %1$s</string>
-    <string name="exported_to_downloads">%1$s nach Downloads/Super MD exportiert</string>
+    <string name="exported_to_downloads">%1$s nach Downloads/Reze exportiert</string>
     <string name="exported_to_folder">%1$s in deinen eingestellten Ordner exportiert</string>
     <string name="share_copy_ready">Kopie zum Teilen bereit</string>
     <string name="autosave_paused">Autospeichern pausiert: %1$s</string>

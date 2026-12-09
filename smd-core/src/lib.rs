@@ -914,8 +914,15 @@ fn normalize_table_math(input: &str) -> String {
         let line = starts.partition_point(|start| *start <= range.start).saturating_sub(1);
         if !rows.get(line).copied().unwrap_or(false) { continue; }
         let raw = &input[range.clone()]; let mut replaced=String::new(); let mut slashes=0;
-        for ch in raw.chars() {
-            if ch == '|' && slashes % 2 == 0 { replaced.push_str("\\vert "); } else { replaced.push(ch); }
+        let mut chars = raw.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '|' && slashes % 2 == 0 {
+                // Separate the control word only from a following letter: a
+                // trailing space before the closing `$` would stop the span
+                // being maths (`$|t|$` printed as raw `$\vert t\vert $`).
+                replaced.push_str("\\vert");
+                if chars.peek().is_some_and(|next| next.is_alphabetic()) { replaced.push(' '); }
+            } else { replaced.push(ch); }
             slashes=if ch == '\\' {slashes+1} else {0};
         }
         if replaced != raw { edits.push((range,replaced)); }
@@ -1154,10 +1161,10 @@ impl<'a> Renderer<'a> {
                             ));
                         } else if !primary_label.is_empty() {
                             out.push_str(&format!(
-                                "\n#block(width: 100%, breakable: false)[{extra_labels}#smd-fit(math.equation(block: true, [{expression}]))]{primary_label}\n\n"
+                                "\n#block(width: 100%, breakable: false)[{extra_labels}#smd-display-math([{expression}])]{primary_label}\n\n"
                             ));
                         } else {
-                            out.push_str(&format!("\n#smd-fit(math.equation(block: true, [{expression}]))\n\n"));
+                            out.push_str(&format!("\n#smd-display-math([{expression}])\n\n"));
                         }
                     } else {
                         out.push_str(&expression);
@@ -1287,10 +1294,11 @@ impl<'a> Renderer<'a> {
                         Tag::TableHead => { out.push_str("table.header("); out.push_str(&self.render(Some(close))?); out.push_str("),\n"); },
                         Tag::TableRow => out.push_str(&self.render(Some(close))?),
                         Tag::TableCell => {
-                            // Fit only over-wide equations. A layout wrapper on
-                            // *each* inline equation creates block-level breaks
-                            // and inflates mixed prose/math cells unnecessarily.
-                            out.push_str("[#layout(cell => { show math.equation: it => { let w = measure(it).width; if w > cell.width { let factor = cell.width / w; scale(x: factor * 100%, y: factor * 100%, reflow: true, it) } else { it } }; [");
+                            // Over-wide formulas wrap at operators like prose; only an
+                            // unbreakable run is scaled, down to the readable floor. A
+                            // layout wrapper on *each* inline equation would create
+                            // block-level breaks and inflate mixed prose/math cells.
+                            out.push_str("[#layout(cell => { show math.equation: it => smd-cell-math(it, cell.width); [");
                             out.push_str(&self.render(Some(close))?); out.push_str("] })],\n");
                         },
                         Tag::FootnoteDefinition(_) => {
@@ -1690,13 +1698,36 @@ mod tests {
 | Code `a|b` is not math | $P(A|B)$ |";
         let normalized=normalize_table_math(md);
         assert_eq!(normalize_table_math(&md.replace('\n',"\r\n")),normalized.replace('\n',"\r\n"));
-        assert!(normalized.contains(r"$P(\vert X_n-X\vert >\varepsilon)\to0$"));
+        assert!(normalized.contains(r"$P(\vert X_n-X\vert>\varepsilon)\to0$"));
         assert!(normalized.contains("`a|b`"));
         let output=source(md,&PdfOptions::default(),&HashMap::new()).unwrap();
         let widths=output.split("#table(columns: (").nth(1).unwrap().split(')').next().unwrap();
         assert_eq!(widths.split(',').filter(|part|!part.is_empty()).count(),2);
         assert!(output.contains("smd-header-fill"));
         assert!(export(md,&PdfOptions::default(),&HashMap::new()).unwrap().starts_with(b"%PDF-"));
+    }
+    #[test]
+    fn bare_absolute_value_bars_in_table_cells_render_as_maths() {
+        // External PDF stress fixture: bare bars at the end of a formula in a
+        // pipe table printed as raw TeX while the other spellings rendered.
+        let md = "Before $|t|$ after.\n\n| Expression | Meaning |\n|---|---|\n| $|t|$ | exact case |\n| $\\|t\\|$ | escaped bars |\n| $\\lvert t\\rvert$ | named delimiters |\n| $e^{-a|t|}$ | expression with bars |\n| $2|t|$ | number then bars |\n| $\\vert t\\vert$ | named bars |\n";
+        let normalized = normalize_table_math(md);
+        assert!(normalized.contains(r"| $\vert t\vert$ | exact case |"), "{normalized}");
+        assert!(normalized.contains(r"| $2\vert t\vert$ | number then bars |"), "{normalized}");
+        let source = source(md, &PdfOptions::default(), &HashMap::new()).unwrap();
+        assert!(!source.contains(r"\\vert"), "Bars must reach Typst as maths, not escaped TeX text: {source}");
+        assert_eq!(source.matches("#eval(").count(), 7, "Every formula must be typeset: {source}");
+        let pdf = export(md, &PdfOptions::default(), &HashMap::new()).unwrap();
+        let path = std::env::temp_dir().join(format!("supermd-table-bars-{}.pdf", std::process::id()));
+        std::fs::write(&path, &pdf).unwrap();
+        if let Ok(output) = std::process::Command::new("pdftotext").arg(&path).arg("-").output() {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                assert!(!text.contains("vert") && !text.contains('$'), "Raw TeX leaked into the PDF: {text}");
+                assert!(text.contains("number then bars"), "{text}");
+            }
+        }
+        let _ = std::fs::remove_file(&path);
     }
     #[test]
     fn compact_fonts_and_paragraph_spacing_are_validated_and_typeset() {
@@ -1822,6 +1853,16 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
         assert!(export("![figure](figure.svg)", &options, &assets).unwrap().starts_with(b"%PDF-"));
     }
     #[test]
+    fn line_breaks_between_formulas_in_table_cells_typeset() {
+        // SNS notes §2.2: `$a$<br>$b$` in one cell is two formulas, one per line.
+        let note = "| Kind | Form |\n|---|---|\n| Finite | $y(t) = \\int_{t-T}^t x(\\tau)d\\tau$<br>$y[n] = \\sum_{k=0}^M b_k x[n-k]$ |\n";
+        let typst_src = source(note, &PdfOptions::default(), &HashMap::new()).unwrap();
+        assert!(typst_src.contains("#linebreak()"), "{typst_src}");
+        assert!(!typst_src.contains("<br"), "{typst_src}");
+        export(note, &PdfOptions::default(), &HashMap::new()).unwrap();
+    }
+
+    #[test]
     fn wide_math_in_table_cells_fits_the_column() {
         let formula = (0..35).map(|i| format!("x_{{{i}}}")).collect::<Vec<_>>().join("+");
         let md = format!("| Expression | Meaning |\n|---|---|\n| ${formula}$ | All terms remain visible |\n\n$$ {formula} $$\n");
@@ -1833,6 +1874,72 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
                 let right_edge = (210. - PdfOptions::default().margin as f64) * 72. / 25.4;
                 assert!(x <= right_edge + 0.5, "Wide equation escaped the printable area: {line}");
             }
+        }
+    }
+    fn bbox_words(pdf: &[u8], name: &str) -> Option<Vec<(String, [f64; 4])>> {
+        let path = std::env::temp_dir().join(format!("supermd-{name}-{}.pdf", std::process::id()));
+        std::fs::write(&path, pdf).unwrap();
+        let output = std::process::Command::new("pdftotext").arg("-bbox").arg(&path).arg("-").output().ok();
+        let _ = std::fs::remove_file(&path);
+        let output = output.filter(|output| output.status.success())?;
+        let xml = String::from_utf8_lossy(&output.stdout).into_owned();
+        Some(xml.lines().filter(|line| line.contains("<word ")).map(|line| {
+            let attr = |name: &str| line.split(&format!("{name}=\"")).nth(1).unwrap().split('"').next().unwrap().parse::<f64>().unwrap();
+            let text = line.split('>').nth(1).unwrap_or("").split('<').next().unwrap_or("").to_string();
+            (text, [attr("xMin"), attr("yMin"), attr("xMax"), attr("yMax")])
+        }).collect())
+    }
+    #[test]
+    fn wide_maths_breaks_at_operators_before_shrinking() {
+        // External PDF stress fixture: 75 terms used to shrink to ~2.4 pt.
+        let terms = (1..=75).map(|i| format!("a_{{{i}}}")).collect::<Vec<_>>().join(" + ");
+        let md = format!("Short $x + y$ here.\n\n$$\n{terms} \\tag{{Wide75}}\n$$\n\n$$\n{terms}\n$$\n\n| Key | Test |\n|---|---|\n| label | ${terms}$ |\n");
+        let pdf = export(&md, &PdfOptions::default(), &HashMap::new()).unwrap();
+        assert!(diagnostics::last_export_warnings().is_empty(), "{:?}", diagnostics::last_export_warnings());
+        let Some(words) = bbox_words(&pdf, "wide-maths") else { return };
+        let right_edge = (210. - PdfOptions::default().margin as f64) * 72. / 25.4;
+        let plus_heights: Vec<f64> = words.iter().filter(|(text, _)| text == "+").map(|(_, b)| b[3] - b[1]).collect();
+        let normal = plus_heights[0];
+        assert!(plus_heights.len() >= 3 * 74, "Every operator must be present: {}", plus_heights.len());
+        for height in &plus_heights {
+            assert!((height - normal).abs() < 0.05, "Wide formulas must keep the text maths size ({normal}pt), got {height}pt");
+        }
+        for (text, b) in &words {
+            assert!(b[2] <= right_edge + 0.5, "Wide maths escaped the printable area: {text} {b:?}");
+        }
+        let rows = |needle: &str| words.iter().filter(|(text, _)| text == needle).count();
+        assert_eq!(rows("(Wide75)"), 1);
+        assert!(rows("+") > 0);
+    }
+    #[test]
+    fn unbreakable_maths_stops_shrinking_at_the_floor_and_warns() {
+        let entries = (1..=60).map(|i| format!("x_{{{i}}}")).collect::<Vec<_>>().join(" & ");
+        let md = format!("$$\n\\begin{{pmatrix}} {entries} \\end{{pmatrix}}\n$$\n\n| A | B |\n|---|---|\n| m | $\\begin{{pmatrix}} {entries} \\end{{pmatrix}}$ |\n");
+        let pdf = export(&md, &PdfOptions::default(), &HashMap::new()).unwrap();
+        let warnings = diagnostics::last_export_warnings();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("1 equation ")), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("1 table formula ")), "{warnings:?}");
+        let clean = export("$$\nx + y\n$$\n", &PdfOptions::default(), &HashMap::new()).unwrap();
+        assert!(clean.starts_with(b"%PDF-") && diagnostics::last_export_warnings().is_empty());
+        let Some(words) = bbox_words(&pdf, "floor-maths") else { return };
+        // pdftotext reports a maths letter's box at its font size: the 7 pt
+        // floor, not the 2–3 pt the old fit-to-width produced.
+        let left_edge = PdfOptions::default().margin as f64 * 72. / 25.4;
+        let x1 = words.iter().find(|(text, _)| text.starts_with('𝑥')).expect("matrix entries present").1;
+        assert!(x1[3] - x1[1] > 6.9, "Matrix entries fell below the readable floor: {x1:?}");
+        assert!(x1[0] >= left_edge - 0.5, "Overflow must start at the margin and run right: {x1:?}");
+    }
+    #[test]
+    fn tall_inline_fractions_keep_clearance_at_tight_line_spacing() {
+        let md = "AlphaBefore $\\dfrac{111}{222}$ AlphaAfter  \nBetaBefore $\\dfrac{333}{444}$ BetaAfter\n";
+        for line_height in [0.9, 1.0, 1.4, 1.5, 2.2] {
+            let options = PdfOptions { line_height, ..PdfOptions::default() };
+            let pdf = export(md, &options, &HashMap::new()).unwrap();
+            let Some(words) = bbox_words(&pdf, "fraction-gap") else { return };
+            let find = |needle: &str| words.iter().find(|(text, _)| text == needle).unwrap().1;
+            let gap = find("333")[1] - find("222")[3];
+            assert!(gap >= 3.5, "Stacked fractions at {line_height}x need ≥3.5 pt clearance, got {gap:.2} pt");
         }
     }
     #[test]
@@ -2043,7 +2150,7 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
         }
     }
     #[test]
-    fn untagged_and_wide_code_lines_fit_within_printable_width_without_scaling_normal_lines() {
+    fn untagged_and_wide_code_lines_wrap_within_printable_width_at_full_size() {
         let untagged_md = "```\nfenced untagged\n```\n\n    indented line one\n    indented line two\n";
         let untagged_src = source(untagged_md, &PdfOptions::default(), &HashMap::new()).unwrap();
         assert!(untagged_src.contains("#smd-code(\"fenced untagged\", lang: none)"), "{untagged_src}");
@@ -2056,8 +2163,8 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
         assert!(!untagged_src.contains("lang: \"\""));
         assert!(export(untagged_md, &PdfOptions::default(), &HashMap::new()).unwrap().starts_with(b"%PDF-"));
 
-        // Normal-width code block must not emit non-identity horizontal/vertical scaling matrices in content stream,
-        // while an over-wide line scales down to fit the printable width.
+        // Code is never scaled: no non-identity scaling matrices in the content
+        // stream, and an over-wide line wraps at full monospace size instead.
         let has_fractional_cm = |pdf: &[u8]| -> bool {
             decompress_pdf_streams(pdf).lines().any(|line| {
                 let Some(before_cm) = line.split(" cm").next() else { return false };
@@ -2069,13 +2176,13 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
             })
         };
         let normal_pdf = export("```python\nnormal_value = 1\n```\n", &PdfOptions::default(), &HashMap::new()).unwrap();
-        assert!(!has_fractional_cm(&normal_pdf), "Normal-width code lines must skip scale() in #smd-fit");
+        assert!(!has_fractional_cm(&normal_pdf), "Normal-width code lines must not be scaled");
 
         let wide_line = format!("wide_value = '{}' # WIDE-TAIL", "W".repeat(160));
         let wide_md = format!("```python\nnormal_value = 1\n{wide_line}\nafter_wide = 2\n```\n");
         let wide_pdf = export(&wide_md, &PdfOptions::default(), &HashMap::new()).unwrap();
         assert!(wide_pdf.starts_with(b"%PDF-"));
-        assert!(has_fractional_cm(&wide_pdf), "Over-wide code line must apply scale() in #smd-fit");
+        assert!(!has_fractional_cm(&wide_pdf), "Over-wide code lines must wrap, not scale");
 
         let path = std::env::temp_dir().join(format!("supermd-wide-code-{}.pdf", std::process::id()));
         std::fs::write(&path, &wide_pdf).unwrap();
@@ -2099,7 +2206,14 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
                 let after_h = word_height("after_wide");
                 let wide_h = word_height("WIDE-TAIL");
                 assert!((normal_h - after_h).abs() < 0.05, "Normal lines must share unscaled glyph height");
-                assert!(wide_h < normal_h * 0.8, "Over-wide line must scale down (normal {normal_h}pt, wide {wide_h}pt)");
+                assert!((wide_h - normal_h).abs() < 0.05, "Wrapped line must keep the monospace size (normal {normal_h}pt, wide {wide_h}pt)");
+                let word_y = |needle: &str| -> f64 {
+                    let line = xml.lines().find(|l| l.contains("<word ") && l.contains(needle)).unwrap();
+                    line.split("yMin=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap()
+                };
+                let pitch = word_y("after_wide") - word_y("normal_value");
+                assert!(pitch > 3.0 * normal_h, "The wide line must occupy several rows (pitch {pitch}pt)");
+                assert!(xml.contains(">↪</word>"), "Continuation rows must carry the ↪ marker");
                 let right_edge = (210. - PdfOptions::default().margin as f64) * 72. / 25.4;
                 for word in xml.lines().filter(|line| line.contains("<word ")) {
                     let x = word.split("xMax=\"").nth(1).unwrap().split('"').next().unwrap().parse::<f64>().unwrap();

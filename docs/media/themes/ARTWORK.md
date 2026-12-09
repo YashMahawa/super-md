@@ -1,6 +1,6 @@
 # Theme showcase artwork
 
-The screenshots in this directory demonstrate user-configured Super MD themes.
+The screenshots in this directory demonstrate user-configured Reze themes.
 They are not official Marvel themes and imply no endorsement. Franchise names
 and characters belong to their respective rights holders. The application's MIT
 license does not license third-party characters or illustrations.

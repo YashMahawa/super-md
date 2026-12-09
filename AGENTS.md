@@ -1,4 +1,4 @@
-# Super MD maintenance and releases
+# Reze maintenance and releases
 
 - Preserve existing user notes, recovery state and working installed binaries.
 - The user's release handoff includes a **published GitHub Release**, not just

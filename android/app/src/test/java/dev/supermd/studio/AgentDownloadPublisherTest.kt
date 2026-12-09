@@ -80,7 +80,7 @@ class AgentDownloadPublisherTest {
         assertEquals("image/png", firstMedia.getString("mimeType"))
         val firstMediaEntry = downloadsProvider.entries.getValue(firstMediaUri)
         assertEquals(listOf(1, 1, 0), listOf(firstMediaEntry.pendingOnInsert, firstMediaEntry.pendingOnWrite, firstMediaEntry.pending))
-        assertEquals("${android.os.Environment.DIRECTORY_DOWNLOADS}/Super MD/", firstMediaEntry.relativePath)
+        assertEquals("${android.os.Environment.DIRECTORY_DOWNLOADS}/Reze/", firstMediaEntry.relativePath)
         assertArrayEquals(pngBytes, firstMediaEntry.file.readBytes())
 
         val secondMedia = media.saveAgentMedia(mediaArgs("diagram.png", "image/png", pngBytes), null)

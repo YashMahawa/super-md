@@ -22,7 +22,7 @@
     <string name="find_in_note">在筆記中尋找</string>
     <string name="find_and_replace">尋找和取代</string>
     <string name="settings">設定</string>
-    <string name="update_available">Super MD %1$s 已推出。請前往「設定 → 關於與更新」。</string>
+    <string name="update_available">Reze %1$s 已推出。請前往「設定 → 關於與更新」。</string>
     <string name="status_restore_access">本機草稿 · 請恢復檔案存取權</string>
     <string name="status_conflict">磁碟上已變更 · 自動儲存已暫停</string>
     <string name="status_draft_recovered">已自動復原草稿</string>
@@ -71,14 +71,14 @@
     <string name="choose_original_file">選擇原始檔案</string>
     <string name="choose_linked_file">選擇連結的檔案</string>
     <string name="folder_access_title">允許存取資料夾以開啟筆記連結</string>
-    <string name="folder_access_body">Super MD 需要這則筆記所在資料夾的權限，才能開啟「%1$s」等連結的筆記。目前的筆記和編輯內容不會受到影響。</string>
+    <string name="folder_access_body">Reze 需要這則筆記所在資料夾的權限，才能開啟「%1$s」等連結的筆記。目前的筆記和編輯內容不會受到影響。</string>
     <string name="choose_folder">選擇資料夾</string>
     <string name="save_changes_title">要儲存對 %1$s 的變更嗎？</string>
     <string name="save_changes_body">關閉前請儲存變更，或捨棄變更。</string>
     <string name="changed_on_disk_title">%1$s 已在磁碟上變更</string>
-    <string name="changed_on_disk_body">自你開啟或上次儲存後，這則筆記已在 Super MD 之外被修改。儲存副本可保留兩個版本，也可以覆寫磁碟上的檔案。</string>
+    <string name="changed_on_disk_body">自你開啟或上次儲存後，這則筆記已在 Reze 之外被修改。儲存副本可保留兩個版本，也可以覆寫磁碟上的檔案。</string>
     <string name="changed_on_disk">磁碟上已變更</string>
-    <string name="conflict_banner_body">這個檔案已在 Super MD 之外被修改。此分頁的自動儲存已暫停。</string>
+    <string name="conflict_banner_body">這個檔案已在 Reze 之外被修改。此分頁的自動儲存已暫停。</string>
     <string name="reload_from_disk">從磁碟重新載入</string>
     <string name="search_across_notes">搜尋所有筆記</string>
     <string name="search_scope_folder">搜尋開啟的分頁和資料夾中的筆記（.md、.smd、.fmd、.markdown、.txt）</string>
@@ -94,7 +94,7 @@
     <string name="edited">已編輯</string>
     <string name="line_number">第%1$d行</string>
     <string name="line_number_description">第 %1$d 行</string>
-    <string name="welcome_title_1">歡迎使用 Super MD</string>
+    <string name="welcome_title_1">歡迎使用 Reze</string>
     <string name="welcome_title_2">調整成你喜歡的樣子</string>
     <string name="welcome_title_3">記下下一個清晰的想法</string>
     <string name="step_of">第 %1$d 步，共 %2$d 步</string>
@@ -184,8 +184,8 @@
     <string name="export_zip_description">適用於 Obsidian 的 Markdown 和圖片打包成一個 ZIP。滑桿會變成靜態圖，圖表會變成連結的 SVG 圖片。</string>
     <string name="export_md_description">SVG 和圖表原始碼會嵌入 Markdown。圖片和 GIF 保留易讀的相對檔名。</string>
     <string name="export_smd_title">將你的 Markdown 和圖片合成一個可編輯的檔案。</string>
-    <string name="export_smd_description">在 Super MD 中重新開啟即可編輯、加入圖片，或選取圖片來取代或移除。原始碼模式只顯示 Markdown，不會顯示圖片位元組。</string>
-    <string name="saves_to_downloads">直接儲存到 Downloads/Super MD。</string>
+    <string name="export_smd_description">在 Reze 中重新開啟即可編輯、加入圖片，或選取圖片來取代或移除。原始碼模式只顯示 Markdown，不會顯示圖片位元組。</string>
+    <string name="saves_to_downloads">直接儲存到 Downloads/Reze。</string>
     <string name="saves_to_folder">直接儲存到你設定的筆記資料夾。</string>
     <string name="prepare_share">準備並分享</string>
     <string name="export_markdown">匯出 Markdown</string>
@@ -200,7 +200,7 @@
     <string name="page_numbers">頁碼</string>
     <string name="light_material_theme">淺色 Material 主題</string>
     <string name="themed_pdf_description">關閉時使用素色紙張。開啟時使用你的強調色和淺色背景，深色模式下也一樣。</string>
-    <string name="personalize">個人化 Super MD</string>
+    <string name="personalize">個人化 Reze</string>
     <string name="choose_section">選擇設定類別</string>
     <string name="section_appearance">外觀</string>
     <string name="section_appearance_desc">主題、顏色、動態效果和自訂主題檔案</string>
@@ -327,7 +327,7 @@
     <string name="storage_closed_notes">已關閉筆記復原</string>
     <string name="storage_conflict_drafts">閱讀器衝突草稿</string>
     <string name="storage_other_files">其他應用程式檔案</string>
-    <string name="storage_legacy_results">執行結果（舊的快取位置；Super MD 會保留；Android 可能清除快取）</string>
+    <string name="storage_legacy_results">執行結果（舊的快取位置；Reze 會保留；Android 可能清除快取）</string>
     <string name="storage_other_cache">其他應用程式快取（Android 可能會清除）</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -337,10 +337,10 @@
         <item quantity="other">%d 個項目已略過或無法讀取</item>
     </plurals>
     <string name="about_and_updates">關於與更新</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">開啟時檢查更新</string>
     <string name="auto_download">自動下載更新</string>
-    <string name="updates_desc">僅限已發布的版本 APK，並以版本總和檢查碼和簽署憑證驗證。下載紀錄會在多次啟動間保留，並儲存到「下載 → Super MD」。Android 會要求你核准；升級成功後才會移除應用程式的安裝檔副本，取消時不會。</string>
+    <string name="updates_desc">僅限已發布的版本 APK，並以版本總和檢查碼和簽署憑證驗證。下載紀錄會在多次啟動間保留，並儲存到「下載 → Reze」。Android 會要求你核准；升級成功後才會移除應用程式的安裝檔副本，取消時不會。</string>
     <string name="check_for_updates">檢查更新</string>
     <string name="install_update">安裝更新</string>
     <string name="download_update">下載更新</string>
@@ -350,7 +350,7 @@
     <string name="could_not_open_github">無法開啟 GitHub 版本頁面：%1$s</string>
     <string name="update_notification_permissions">更新通知權限</string>
     <string name="live_agent_access">即時代理程式存取</string>
-    <string name="agent_intro">輸入你自己的 Super MD 中繼伺服器，或匯入受信任的配對檔案。將 AI 用戶端連線到這台裝置上開啟的分頁。存取權預設為關閉；中繼伺服器不會儲存筆記。</string>
+    <string name="agent_intro">輸入你自己的 Reze 中繼伺服器，或匯入受信任的配對檔案。將 AI 用戶端連線到這台裝置上開啟的分頁。存取權預設為關閉；中繼伺服器不會儲存筆記。</string>
     <string name="relay_origin">HTTPS 中繼來源</string>
     <string name="agent_state_connected">已連線</string>
     <string name="agent_state_connecting">連線中</string>
@@ -392,7 +392,7 @@
     <string name="removed_item">已移除 %1$s</string>
     <string name="could_not_export_theme">無法匯出主題：%1$s</string>
     <string name="could_not_share_theme">無法分享主題：%1$s</string>
-    <string name="exported_to_downloads">已將 %1$s 匯出到 Downloads/Super MD</string>
+    <string name="exported_to_downloads">已將 %1$s 匯出到 Downloads/Reze</string>
     <string name="exported_to_folder">已將 %1$s 匯出到你設定的資料夾</string>
     <string name="share_copy_ready">可分享的副本已準備就緒</string>
     <string name="autosave_paused">自動儲存已暫停：%1$s</string>

@@ -74,7 +74,7 @@ impl Format {
                 ),
             };
         if text.contains('\0') {
-            return Err(tr("Open a Markdown or Super MD note.").into());
+            return Err(tr("Open a Markdown or Reze note.").into());
         }
         Ok((text, etag, format))
     }

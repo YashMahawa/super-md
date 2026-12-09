@@ -39,9 +39,11 @@
 
 .supermd-window {
   font-size: 16px;
-  /* Just below opaque: GTK then declares no opaque region, so compositors
-     such as Hyprland blur the wallpaper behind the window like the Qt build. */
-  background: alpha(@smd_background, 0.99);
+  /* Opaque, so the desktop never shows through the page. A theme whose
+     background colour carries alpha (#rrggbbaa) makes the window
+     translucent: GTK then declares no opaque region and compositors such
+     as Hyprland blur the wallpaper behind it, like the Qt build. */
+  background: @smd_background;
   /* GTK 4.24 speaks ext-background-effect and otherwise sends an empty
      blur region, which tells Hyprland not to blur at all. Asking for a
      backdrop blur makes GTK send the window's area instead. */
@@ -290,16 +292,18 @@ textview.reader-selection > text > selection, .reader-selection text selection {
 .viewer-float-row { margin: 16px 16px 0; opacity: 1; transition: opacity 220ms ease-out; }
 .viewer-float-row.idle { opacity: 0; }
 .viewer-float {
-  border: 1px solid alpha(@smd_text, .12);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, .22);
+  border: 1px solid alpha(@smd_text, .14);
+  /* A crisp edge, not a soft halo: wide shadows read as blobs in the
+     corners of a light page. */
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
   color: @smd_text;
   opacity: 1;
   transition: opacity 220ms ease-out;
 }
 .viewer-float.idle { opacity: 0; }
-.viewer-title-pill { border-radius: 22px; padding: 0 18px; min-height: 44px; }
-.viewer-title { font-size: 15px; font-weight: 650; }
-.viewer-round { border-radius: 24px; }
+.viewer-title-pill { border-radius: 18px; padding: 0 14px; min-height: 36px; }
+.viewer-title { font-size: 14px; font-weight: 600; }
+.viewer-round { border-radius: 20px; }
 .viewer-controls-pill { border-radius: 26px; padding: 4px 6px; margin-bottom: 18px; }
 .viewer-controls { min-height: 44px; }
 .viewer-zoom { font-feature-settings: "tnum"; min-width: 56px; font-size: 14px; font-weight: 600; }
@@ -320,7 +324,7 @@ label.viewer-zoom { margin: 0 2px; }
 .supermd-window button.image-button.viewer-button { padding: 0; }
 .supermd-window button.viewer-button:hover { background: alpha(@smd_text, .09); }
 .supermd-window button.viewer-button:active { background: alpha(@smd_accent, .24); }
-.supermd-window button.viewer-close { min-width: 46px; min-height: 46px; border-radius: 23px; }
+.supermd-window button.viewer-close { min-width: 38px; min-height: 38px; border-radius: 19px; }
 expressive-slider { min-height: 44px; }
 .expressive-slider-value { color: @smd_secondary; font-weight: 600; font-feature-settings: "tnum"; }
 .content-zoom-slider { margin: 0 4px; }
@@ -465,38 +469,90 @@ expressive-slider { min-height: 44px; }
 }
 .document-property-badge--subtle { background: @smd_surface_high; color: @smd_secondary; font-weight: 500; }
 
-/* Code disclosure summary and copy button: src/styles.css `.code-disclosure`. */
-.code-header { min-height: 44px; }
+/* Code disclosure summary and copy button: src/styles.css `.code-disclosure`.
+ * Sized in em, so the header follows the reading size like the code does:
+ * a caret in a tonal circle, the language as a tonal chip, the line count,
+ * and a round copy icon button (M3 Expressive: the shape tightens on press). */
+.code-header { min-height: 2.5em; padding: 0.2em 0.3em; }
 .code-header button.code-summary {
-  min-height: 32px;
-  padding: 6px 8px;
-  border-radius: 12px;
+  min-height: 2em;
+  padding: 0.15em 0.6em 0.15em 0.15em;
+  border-radius: 999px;
   background: none;
   box-shadow: none;
-  color: @smd_accent;
-  font-size: 15px;
-  font-weight: 650;
+  color: @smd_text;
+  font-size: 0.8em;
+  font-weight: 600;
 }
-.code-header button.code-summary:hover { background: alpha(@smd_accent, 0.06); }
-.code-header button.code-summary image { -gtk-icon-size: 14px; }
-.code-header .code-language { letter-spacing: 0.02em; }
+.code-header button.code-summary:hover { background: alpha(@smd_accent, 0.07); }
+.code-header .code-chevron-well {
+  min-width: 1.75em;
+  min-height: 1.75em;
+  border-radius: 999px;
+  background: alpha(@smd_accent, 0.14);
+  color: @smd_accent;
+}
+.code-header button.code-summary:hover .code-chevron-well { background: alpha(@smd_accent, 0.22); }
+.code-header button.code-summary image.code-chevron { -gtk-icon-size: 1.25em; color: @smd_accent; }
+.code-header .code-language {
+  padding: 0.12em 0.7em;
+  border-radius: 999px;
+  background: alpha(@smd_accent, 0.12);
+  color: @smd_accent;
+  font-family: "JetBrains Mono", "JetBrainsMono Nerd Font Mono", "Noto Sans Mono", monospace;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
 .code-header .code-lines { color: @smd_secondary; font-weight: 500; }
+.code-header button.code-copy-icon {
+  min-width: 2.1em;
+  min-height: 2.1em;
+  padding: 0;
+  border-radius: 999px;
+  background: alpha(@smd_accent, 0.12);
+  color: @smd_text;
+  box-shadow: none;
+  font-size: 0.8em;
+  transition: border-radius 180ms cubic-bezier(0.2, 0, 0, 1), background-color 180ms ease, color 180ms ease;
+}
+.code-header button.code-copy-icon image { -gtk-icon-size: 1.3em; }
+.code-header button.code-copy-icon:hover { background: alpha(@smd_accent, 0.22); }
+.code-header button.code-copy-icon:active { border-radius: 0.6em; }
+.code-header button.code-copy-icon.copied { background: @smd_accent; color: @smd_on_accent; }
 .code-header button.code-copy {
-  min-height: 20px;
-  padding: 6px 12px;
-  border-radius: 16px;
+  min-height: 2.1em;
+  padding: 0 0.9em;
+  border-radius: 999px;
   background: alpha(@smd_accent, 0.14);
   color: @smd_text;
-  font-size: 15px;
+  font-size: 0.8em;
   font-weight: 600;
   box-shadow: none;
   transition: border-radius 180ms cubic-bezier(0.2, 0, 0, 1), background-color 180ms ease;
 }
 .code-header button.code-copy:hover { background: alpha(@smd_accent, 0.24); }
-.code-header button.code-copy:active { border-radius: 10px; }
+.code-header button.code-copy:active { border-radius: 0.6em; }
 .code-header button.code-run { background: @smd_accent; color: @smd_on_accent; }
 .code-header button.code-run:hover { background: mix(@smd_accent, @smd_text, .1); }
 .code-header button.code-run.running { background: alpha(@smd_accent, 0.24); color: @smd_text; }
+/* Hover copy button over pictures and tables: a round tonal icon button
+ * on a frosted surface, so it reads over any picture. */
+.supermd-window button.media-copy, .supermd-window .media-copy > button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  background: alpha(@smd_surface_high, 0.94);
+  color: @smd_text;
+  box-shadow: 0 1px 3px alpha(black, 0.18), inset 0 0 0 1px alpha(@smd_line, 0.8);
+  transition: border-radius 180ms cubic-bezier(0.2, 0, 0, 1), background-color 160ms ease;
+}
+.supermd-window button.media-copy:hover, .supermd-window .media-copy > button:hover { background: mix(@smd_surface_high, @smd_accent, 0.2); }
+.supermd-window button.media-copy:active, .supermd-window .media-copy > button:active, .supermd-window .media-copy > button:checked { border-radius: 12px; }
+.supermd-window button.media-copy image, .supermd-window .media-copy > button image { -gtk-icon-size: 18px; }
+.native-table-frame > .media-copy { margin: 6px 6px 0 0; }
+.live-table .native-table-frame > .media-copy { margin-right: 52px; }
+
 /* `.cell-output`: the Python cell's printed text and figures. */
 .cell-output {
   margin: 4px 0 10px;
@@ -855,8 +911,13 @@ textview.step-cards-intro { margin: 2px 0 4px; color: @smd_secondary; }
 .supermd-window button.step-cards-dot:focus-visible .step-cards-dot-mark { outline: 2px solid @smd_accent; outline-offset: 3px; }
 /* Presenter: the deck alone, full screen, at a larger size. */
 window.step-present { background: @smd_background; }
-.step-present-frame { padding: 28px 0; }
-.step-cards.step-cards-presenting { padding: 26px 44px 22px; border-radius: 28px; font-size: 1.45em; }
+.step-present-frame { padding: 8px 0; }
+/* The presenter has no other focus target: no ring around the card. */
+.step-cards.step-cards-presenting:focus-visible { outline: none; }
+.step-cards.step-cards-presenting { padding: 18px 44px 14px; border-radius: 28px; font-size: 1.45em; }
+.step-cards-presenting .step-shape-beside .step-cards-step-title, .step-cards-presenting .step-shape-text .step-cards-step-title { margin-bottom: 14px; }
+.step-cards-presenting .step-shape-stacked .step-media { margin: 6px 0 14px; }
+.step-cards-presenting textview.step-cards-intro { margin: 0 0 6px; }
 .supermd-window .step-cards-presenting button.step-cards-arrow { font-size: 21px; min-height: 50px; padding: 0 22px; }
 .supermd-window .step-cards-presenting button.step-cards-present image { -gtk-icon-size: 24px; }
 .step-cards-presenting .step-cards-title { font-size: 1.05em; }
@@ -1169,9 +1230,11 @@ popover.name-prompt button:not(.flat) { background: @smd_accent; color: @smd_on_
 .supermd-window button.settings-nav:active { border-radius: 16px; }
 .supermd-window button.settings-nav:checked { background: alpha(@smd_accent, .22); font-weight: 650; }
 .supermd-window button.settings-nav:checked image { color: @smd_accent; }
-.settings-column { padding: 28px 36px 40px 32px; }
+.settings-column { padding: 4px 36px 40px 32px; }
 .settings-column > stack > * > :first-child.settings-heading { margin-top: 0; }
-.supermd-window button.settings-close { margin: 16px 16px 0 0; }
+.supermd-window button.settings-close { margin: 0; }
+/* The close button's own bar: the scrolled column starts below it. */
+.settings-close-bar { padding: 14px 14px 8px 0; }
 
 /* Study fullscreen bar (Qt StudyControls): 56 px, surface-low with a hairline. */
 .study-bar { min-height: 56px; padding: 0 12px; background: @smd_surface; border-bottom: 1px solid alpha(@smd_line, .55); }
@@ -1321,3 +1384,52 @@ popover scrolledwindow > scrollbar:hover slider { background-color: alpha(@smd_a
 .wide-block:focus-visible { outline: 2px solid alpha(@smd_accent, .7); outline-offset: 2px; }
 .wide-block scrollbar.horizontal slider { min-height: 4px; }
 .code-scroll-text, .code-scroll-text text { background: transparent; color: @smd_text; }
+
+/* Theme colour swatches: round, and the chosen one springs into a rounded
+   square (Material 3 Expressive shape morph). */
+.accent-swatches, .accent-swatches flowboxchild { background: transparent; padding: 0; }
+.supermd-window button.accent-swatch {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 5px;
+  border: none;
+  border-radius: 100px;
+  background: none;
+  box-shadow: 0 0 0 0 alpha(@smd_text, 0);
+  transition: border-radius 460ms cubic-bezier(.34, 1.56, .64, 1), box-shadow 360ms cubic-bezier(.34, 1.56, .64, 1), transform 260ms cubic-bezier(.34, 1.56, .64, 1);
+}
+.supermd-window button.accent-swatch:hover { border-radius: 30px; box-shadow: 0 0 0 2px alpha(@smd_text, .25); }
+.supermd-window button.accent-swatch:active { transform: scale(.9); }
+.supermd-window button.accent-swatch.chosen { border-radius: 15px; box-shadow: 0 0 0 2px @smd_surface_high, 0 0 0 4px @smd_text; }
+.supermd-window button.accent-swatch.cat.chosen { animation: cat-wiggle 680ms cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes cat-wiggle {
+  0% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-10deg) scale(1.1); }
+  55% { transform: rotate(8deg) scale(1.05); }
+  80% { transform: rotate(-3deg) scale(1); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+.accent-caption { margin-top: 2px; }
+
+/* Material 3 roles as Android maps them: the chosen navigation item, row,
+ * tab and tonal button wear the secondary container (a calmer partner of
+ * the accent); counters and badges wear the tertiary, the hue 60° on, so
+ * the window reads as one scheme of related colours, not one hue. */
+.supermd-window button.settings-nav:checked { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.workspace-list row:selected, .outline-list row:selected { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.workspace-list row:selected image { color: @smd_on_secondary_container; }
+button.choice-row:checked { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+button.choice-row:checked:hover { background: mix(@smd_secondary_container, @smd_on_secondary_container, .08); }
+popover.smd-menu button.menu-row.chosen, list.caret-menu > row:selected { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.supermd-window .note-tab.selected { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.supermd-window .note-tab.selected button { color: @smd_on_secondary_container; }
+.supermd-window button.settings-tonal, .settings-card button.settings-tonal { background: @smd_secondary_container; color: @smd_on_secondary_container; box-shadow: none; }
+.supermd-window button.settings-tonal:hover, .settings-card button.settings-tonal:hover { background: mix(@smd_secondary_container, @smd_on_secondary_container, .08); }
+.step-cards-progress, .switcher-badge, .export-value { background: @smd_tertiary_container; color: @smd_on_tertiary_container; }
+.document-property-badge { background: @smd_tertiary_container; color: @smd_on_tertiary_container; }
+.supermd-window .scroll-pill .scroll-pill-percent { color: @smd_tertiary; }
+.supermd-window button.pill:not(.suggested-action):not(.destructive-action) { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+.supermd-window button.pill:not(.suggested-action):not(.destructive-action):hover { background: mix(@smd_secondary_container, @smd_on_secondary_container, .08); }
+.workspace-item image { color: @smd_tertiary; }
+.content-zoom-percent { background: @smd_secondary_container; color: @smd_on_secondary_container; }

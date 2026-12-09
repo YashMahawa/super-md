@@ -34,7 +34,7 @@ class AgentAccessState(context: Context) {
     val enabled: Boolean get() = prefs.getBoolean(KEY_ENABLED, false)
 
     /** Creates a new workspace pairing file and pairs this Android installation. */
-    @Synchronized fun createPairingFile(serverOrigin: String, displayName: String = "Super MD Android"): String {
+    @Synchronized fun createPairingFile(serverOrigin: String, displayName: String = "Reze Android"): String {
         val origin = validateOrigin(serverOrigin)
         val pairingKey = randomToken()
         val connectorKey = randomToken()
@@ -48,7 +48,7 @@ class AgentAccessState(context: Context) {
     }
 
     /** Joins this device to a trusted pairing file exported by another Super MD device. */
-    @Synchronized fun joinPairingFile(raw: String, displayName: String = "Super MD Android"): AgentAccessConfig {
+    @Synchronized fun joinPairingFile(raw: String, displayName: String = "Reze Android"): AgentAccessConfig {
         require(raw.toByteArray(Charsets.UTF_8).size <= 8 * 1024) { "Pairing file is too large" }
         val json = JSONObject(raw)
         require(json.optString("format") == "supermd-agent-pairing" && json.optInt("version") == 1) { "Unsupported pairing file" }
@@ -138,7 +138,7 @@ class AgentAccessState(context: Context) {
         return AgentAccessConfig(
             origin, groupId, UUID.fromString(json.getString("deviceId")).toString(),
             json.getString("deviceKey").also { require(TOKEN.matches(it)) }, pairingKey, connectorKey,
-            json.optString("displayName", "Super MD Android").take(80), "android",
+            json.optString("displayName", "Reze Android").take(80), "android",
         )
     }
 
@@ -152,7 +152,7 @@ class AgentAccessState(context: Context) {
         fun validateOrigin(value: String): String {
             val uri = android.net.Uri.parse(value.trim().trimEnd('/'))
             require(uri.scheme == "https" && !uri.host.isNullOrBlank()) {
-                "Use the HTTPS origin of your Super MD relay, such as https://relay.example.com"
+                "Use the HTTPS origin of your Reze relay, such as https://relay.example.com"
             }
             require(uri.userInfo == null && uri.query == null && uri.fragment == null && uri.path.isNullOrEmpty()) {
                 "Enter only the relay origin, without a path, credentials, query, or fragment"

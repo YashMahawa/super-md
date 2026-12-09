@@ -346,6 +346,14 @@ fn run() -> Result<()> {
         serde_json::to_writer(io::stdout().lock(), &images)?;
         return Ok(());
     }
+    if command == "formula-wrap-json" {
+        let mut input = String::new();
+        io::stdin().take(262_145).read_to_string(&mut input)?;
+        if input.len() > 262_144 { bail!("Formula batch exceeds 256 KiB"); }
+        let items: Vec<(String, f64)> = serde_json::from_str(&input)?;
+        serde_json::to_writer(io::stdout().lock(), &smd_core::reader_plan::wrapped_formula_images(&items)?)?;
+        return Ok(());
+    }
     if matches!(command, "formula-images-json" | "formula-images-partial-json") {
         let mut input = String::new();
         io::stdin().take(524_289).read_to_string(&mut input)?;
@@ -405,7 +413,8 @@ fn run() -> Result<()> {
         let request: ExportRequest = serde_json::from_str(&input)?;
         let assets = request.assets.into_iter().map(|(name,data)| Ok((name,STANDARD.decode(data)?))).collect::<Result<HashMap<_,_>>>()?;
         atomic_write(Path::new(output), &smd_core::export(&request.content, &request.options, &assets)?)?;
-        println!("{}", serde_json::json!({"output": output})); return Ok(());
+        let warnings = smd_core::diagnostics::last_export_warnings();
+        println!("{}", if warnings.is_empty() { serde_json::json!({"output": output}) } else { serde_json::json!({"output": output, "warnings": warnings}) }); return Ok(());
     }
     let path = PathBuf::from(args.get(1).context("Expected note path")?);
     let (markdown, note) = read_note(&path)?;

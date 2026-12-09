@@ -183,18 +183,39 @@ internal fun seedHex(argb: Int) = "#%06x".format(argb and 0xffffff)
  */
 internal fun seedScheme(seed: Hct, dark: Boolean): ColorScheme {
     val h = seed.hue; val c = seed.chroma; val k = c / 36
-    val palettes = mapOf('P' to (h to c), 'S' to (h to min(16 * k, 32.0)), 'T' to (h + 60 to min(24 * k, 40.0)),
+    // Secondary turns a little off the seed, as Material's Vibrant scheme
+    // does, so it reads as a partner colour, not a paler copy (as on Linux).
+    val palettes = mapOf('P' to (h to c), 'S' to ((h + secondaryTurn(h)).mod(360.0) to min(20 * k, 32.0)), 'T' to ((h + 60).mod(360.0) to min(28 * k, 40.0)),
         'N' to (h to min(6.0, c / 6)), 'V' to (h to min(8.0, c * 2 / 9)), 'E' to (25.0 to 84.0))
     val light = seedPrimaryTone(seed.tone, false); val night = seedPrimaryTone(seed.tone, true)
     val primary = if (dark) night else light
     val roles = (if (dark) DARK_ROLES else LIGHT_ROLES).split(' ').mapIndexed { index, role ->
         val tone = when (index) { 0, 19 -> primary; 4 -> if (dark) light else night; else -> role.substring(1).toDouble() }
         val (hue, chroma) = palettes.getValue(role[0])
-        // Light primary roles (containers, fixed) stay as soft as TonalSpot's: the study paper is tinted from them.
-        Color(Hct.solve(hue, if (role[0] == 'P' && tone >= 70 && index !in setOf(0, 4, 19)) min(chroma, 36.0) else chroma, tone))
+        // Light primary containers stay as soft as TonalSpot's.
+        var chroma2 = if (role[0] == 'P' && tone >= 70 && index !in setOf(0, 4, 19)) min(chroma, 36.0) else chroma
+        // Material's 2025 spec lifts the chroma of surface containers a little
+        // (low x1.25, container x1.4, high x1.5), so panels carry the hue
+        // without tinting the reading page.
+        if (role[0] == 'N') chroma2 *= when (index) { 34 -> 1.25; 31 -> 1.4; 32 -> 1.5; else -> 1.0 }
+        Color(Hct.solve(hue, chroma2, tone))
     }
     return schemeOfRoles(dark, roles)
 }
+
+/** Material's Vibrant secondary hue rotation (SchemeVibrant): degrees to turn for a seed hue in each band. */
+internal fun secondaryTurn(hue: Double): Double {
+    val hues = doubleArrayOf(0.0, 41.0, 61.0, 101.0, 131.0, 181.0, 251.0, 301.0, 360.0)
+    val turns = doubleArrayOf(18.0, 15.0, 10.0, 12.0, 15.0, 18.0, 15.0, 12.0, 12.0)
+    val h = hue.mod(360.0)
+    for (i in 0 until hues.size - 1) if (h >= hues[i] && h < hues[i + 1]) return turns[i]
+    return turns.last()
+}
+
+/** The named accents as seeds, the same hues as Linux; Reze red is the fallback. */
+internal val NAMED_SEEDS = mapOf("red" to "#c42424", "blue" to "#386aaf", "green" to "#386a57", "violet" to "#7255a5", "rose" to "#a34569", "amber" to "#996300")
+internal const val DEFAULT_SEED = "#c42424"
+internal fun namedSeed(accent: String): Int? = seedOf(accent) ?: NAMED_SEEDS[accent]?.let(::seedOf)
 
 /** Seed tone moved toward legibility: light primaries against tone 90 surfaces, dark against tone 22. */
 internal fun seedPrimaryTone(tone: Double, dark: Boolean): Double {
@@ -202,7 +223,7 @@ internal fun seedPrimaryTone(tone: Double, dark: Boolean): Double {
     var t = (tone + 40).coerceIn(60.0, 95.0); while (toneContrast(t, 22.0) < 4.5 || toneContrast(t, 20.0) < 4.5) t += 0.5; return t
 }
 
-/** Keeps a seed's primary and on-primary at 4.5:1 after the study paper tint. */
+/** Keeps a seed's primary and on-primary at 4.5:1 on every surface. */
 internal fun keepSeedReadable(scheme: ColorScheme, dark: Boolean): ColorScheme {
     val surfaces = listOf(scheme.surface, scheme.surfaceContainerLow, scheme.surfaceContainerHigh, scheme.surfaceContainerHighest)
     var primary = scheme.primary

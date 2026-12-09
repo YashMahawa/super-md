@@ -1,5 +1,7 @@
 package dev.supermd.studio
 
+import dev.agichaos.reze.R
+
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint

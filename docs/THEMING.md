@@ -1,6 +1,6 @@
 # Custom themes
 
-Super MD themes are small, editable JSON files. A single file styles native desktop and Android controls and the reading pane: light/dark palettes, typography, code blocks, callouts, corners and background patterns. You can write one yourself or give this guide and an exported template to an AI.
+Reze themes are small, editable JSON files. A single file styles native desktop and Android controls and the reading pane: light/dark palettes, typography, code blocks, callouts, corners and background patterns. You can write one yourself or give this guide and an exported template to an AI.
 
 Themes never change a note, its images, or its portable assets. Reading font, text size, width, zoom and PDF layout remain normal user settings. Themes do not execute CSS, JavaScript, Python or QML, and cannot fetch fonts, pictures or other network resources.
 
@@ -87,7 +87,7 @@ Each variant accepts `colors`, `background` and `artwork`. Colors must be opaque
 
 ### Independent component styling
 
-The following additional roles require Super MD 0.6.3 or newer. Put them inside
+The following additional roles require Reze 0.6.3 or newer. Put them inside
 each variant's `colors`, alongside the existing roles—not inside a CSS string or
 an extra `components` object. Desktop and Android use the same names. The
 [Study desk example](../public/themes/study-desk.supermd-theme.json) supplies a
@@ -243,7 +243,7 @@ Themes are viewing preferences, not part of SMD/legacy FMD documents. An exporte
 
 Give an AI this guide plus a template, then describe your desired palette and pattern. For example:
 
-> Produce one valid Super MD version-1 theme JSON file, with no commentary or code fences. Use only the documented fields, color roles and ranges. Make coherent light and dark palettes with readable controls, a subtle background pattern, restrained heading typography, and a neutral pure-black mode by omitting its variant. Keep reading fonts and sizes under the user's control. Do not add CSS, scripts, URLs or unsupported fields.
+> Produce one valid Reze version-1 theme JSON file, with no commentary or code fences. Use only the documented fields, color roles and ranges. Make coherent light and dark palettes with readable controls, a subtle background pattern, restrained heading typography, and a neutral pure-black mode by omitting its variant. Keep reading fonts and sizes under the user's control. Do not add CSS, scripts, URLs or unsupported fields.
 
 Validation errors identify the unsupported field/range. Fix the file and retry; there is no need to alter the application or a document. Developers can validate without launching the GUI:
 
@@ -255,4 +255,4 @@ The result contains either `theme` (canonical, default-filled JSON) or `error`. 
 
 ## Release separation
 
-Theme support is delivered separately from the [0.5.2 reliability release](https://github.com/YashMahawa/super-md/releases/tag/v0.5.2), whose tested installers remain available. Use Reset to built-in first if a theme feels wrong. Android normally prevents installing an older version over a newer one; do not uninstall to experiment with rollback unless your notes and recovery data are safely backed up.
+Theme support is delivered separately from the [0.5.2 reliability release](https://github.com/YashMahawa/reze/releases/tag/v0.5.2), whose tested installers remain available. Use Reset to built-in first if a theme feels wrong. Android normally prevents installing an older version over a newer one; do not uninstall to experiment with rollback unless your notes and recovery data are safely backed up.

@@ -38,5 +38,5 @@ pub(super) async fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
 
 /// `~/.cache/super-md/<folder>`, created on demand.
 pub(super) fn cache_dir(folder: &str) -> PathBuf {
-    glib::user_cache_dir().join("super-md").join(folder)
+    crate::app_dirs::cache().join(folder)
 }

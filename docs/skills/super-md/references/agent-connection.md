@@ -19,6 +19,14 @@ Set `quality:"high"` only when a larger lossless PNG is needed; ordinary cloud
 and capture use the same source revision, and a moved reading position is
 reported with the capture.
 
+The reading context says where the person is: `reading.headingPath` lists the
+headings above the top of the view (outermost first), `visibleSource` gives the
+visible source range (`start`/`end` in code points, `firstLine`/`lastLine`),
+and `selection` (present only when text is selected) carries the exact
+selected `text` plus its source range. In Live and Source that range is exact
+(`exact:true`); in Read it spans the rendered blocks holding the selection.
+Answer "this", "here" or "the highlighted part" from `selection` first.
+
 Do not list every diagram or fetch every SVG to explain the current screen.
 Start explaining from this combined result, then fetch only a relevant diagram
 reference when its original source or more detail is needed. Reuse inventories
@@ -84,7 +92,7 @@ options:{offset:0,limit:80})`; each page contains up to 80 headings with their
 
 In builds with slider-frame and Python-figure indexing, `list_diagrams`/cloud `diagram_action(diagramAction="list")` includes each visual slide frame (`deckTitle`, `stepLabel`, zero-based `stepIndex`, `stepCount`, `activeStep` in `get_context`/`view_current`, readable `preview`, and `assetReference` when backed by an image) as well as cached Matplotlib figures (`diagram:python:<offset>:<index>`). List bounded metadata once, select the frame or figure by these fields, then request `get_diagram_image`/local `document_view(path=TARGET, diagram_id=ID, expected_revision=REV)`/cloud `diagram_action(diagramAction="image")` using that ID and current revision. This does not advance the slider, execute unrun Python cells, or require opening every frame. Text-only steps are reported via `activeStep` and `reading.visibleText` in `get_context`/`view_current` rather than as diagrams. Standalone declarative trees and diagrams are indexed too.
 
-For the live CLI, use `super-md agent live --sessions-dir PRIVATE_DIR diagrams TAB --limit 80`; select the returned frame ID, then `super-md agent live --sessions-dir PRIVATE_DIR diagram-image TAB FRAME_ID OUTPUT.png --revision REV --width 1600`. Use the existing private discovery directory from setup; never print its credentials. Follow `nextOffset` for long listings. For original SVG instead of raster previews, use the listed `assetReference` with asset source/extract; read declarative frame source using `diagram TAB FRAME_ID --revision REV`. IDs are revision-relative: refresh after edits. On older installations that omit slider frames, inspect only the relevant `smd-steps` block and extract its exact image asset, rather than reading the entire note or repeatedly rendering the viewport.
+For the live CLI, use `reze agent live --sessions-dir PRIVATE_DIR diagrams TAB --limit 80`; select the returned frame ID, then `reze agent live --sessions-dir PRIVATE_DIR diagram-image TAB FRAME_ID OUTPUT.png --revision REV --width 1600`. Use the existing private discovery directory from setup; never print its credentials. Follow `nextOffset` for long listings. For original SVG instead of raster previews, use the listed `assetReference` with asset source/extract; read declarative frame source using `diagram TAB FRAME_ID --revision REV`. IDs are revision-relative: refresh after edits. On older installations that omit slider frames, inspect only the relevant `smd-steps` block and extract its exact image asset, rather than reading the entire note or repeatedly rendering the viewport.
 
 ## Export a whole note or section
 
@@ -174,13 +182,13 @@ Markdown image automatically: put the returned `markdown` (or
 `![descriptive alt](assets/returned-name.ext)`) on its own line at the
 intended paragraph with a revision-checked patch. Never inline images as
 `data:` URLs or absolute paths, and keep the relative `assets/…` reference so
-the note, its PDF and Markdown ZIP export find the file. Super MD animates
+the note, its PDF and Markdown ZIP export find the file. Reze animates
 GIFs only while they are on screen; prefer a static PNG/SVG unless motion
 teaches something.
 
 ## Links between notes
 
-Super MD reads Obsidian-style `[[Note]]`, `[[Note|shown text]]`,
+Reze reads Obsidian-style `[[Note]]`, `[[Note|shown text]]`,
 `[[Note#Heading]]` and `[[Note#^block-id]]` links; a block id is `^block-id`
 at the end of the target line. A name resolves to the note with that file
 name anywhere in the workspace (case, spaces, dashes and underscores folded;
@@ -209,23 +217,23 @@ review revision; retain valid intentional math.
 
 ## CLI
 
-Use the installed launcher: `super-md agent` on Linux/macOS or
+Use the installed launcher: `reze agent` on Linux/macOS or
 `super-md-cli.exe agent` on Windows. In a source checkout use
 `python desktop/agent_cli.py`. Copy the actual `SESSIONS` directory from the
 app's setup configuration; live access must be enabled and the app open.
 
 ```sh
-super-md agent live --sessions-dir "$SESSIONS" list
-super-md agent live --sessions-dir "$SESSIONS" context "$TAB"
-super-md agent live --sessions-dir "$SESSIONS" snapshot "$TAB" viewport.png
-super-md agent live --sessions-dir "$SESSIONS" read "$TAB" --view source --offset 0 --limit 4000
-super-md agent live --sessions-dir "$SESSIONS" diagrams "$TAB" --revision "$REV"
-super-md agent live --sessions-dir "$SESSIONS" diagram "$TAB" "$ID" --revision "$REV"
-super-md agent live --sessions-dir "$SESSIONS" diagram-image "$TAB" "$ID" diagram.png --revision "$REV" --width 1200
-super-md agent live --sessions-dir "$SESSIONS" assets "$TAB"
-super-md agent live --sessions-dir "$SESSIONS" extract "$TAB" assets/drawing.svg original.svg --revision "$REV"
-super-md agent live --sessions-dir "$SESSIONS" attach "$TAB" drawing.svg --name drawing.svg --revision "$REV"
-super-md agent live --sessions-dir "$SESSIONS" patch "$TAB" --revision "$REV" --operations-file patch.json
+reze agent live --sessions-dir "$SESSIONS" list
+reze agent live --sessions-dir "$SESSIONS" context "$TAB"
+reze agent live --sessions-dir "$SESSIONS" snapshot "$TAB" viewport.png
+reze agent live --sessions-dir "$SESSIONS" read "$TAB" --view source --offset 0 --limit 4000
+reze agent live --sessions-dir "$SESSIONS" diagrams "$TAB" --revision "$REV"
+reze agent live --sessions-dir "$SESSIONS" diagram "$TAB" "$ID" --revision "$REV"
+reze agent live --sessions-dir "$SESSIONS" diagram-image "$TAB" "$ID" diagram.png --revision "$REV" --width 1200
+reze agent live --sessions-dir "$SESSIONS" assets "$TAB"
+reze agent live --sessions-dir "$SESSIONS" extract "$TAB" assets/drawing.svg original.svg --revision "$REV"
+reze agent live --sessions-dir "$SESSIONS" attach "$TAB" drawing.svg --name drawing.svg --revision "$REV"
+reze agent live --sessions-dir "$SESSIONS" patch "$TAB" --revision "$REV" --operations-file patch.json
 ```
 
 Use `activate "$TAB"` before a local mutation/capture on an inactive tab, then
@@ -236,7 +244,7 @@ binary text. Image commands write create-only files with matching extensions;
 inspect those files with the agent's image viewer. Never overwrite an output
 file to suppress a conflict. Paths containing spaces need shell quoting.
 
-For closed files use `super-md agent --root /allowed/notes inspect note.smd`,
+For closed files use `reze agent --root /allowed/notes inspect note.smd`,
 then `read`, `search`, `patch`, `assets`, `attach`, `replace-asset`, `extract`,
 `create`, or `export` within that explicit root. No Python unpack/repack script
 is needed. Headless PDF export cannot render Mermaid/chart blocks; use a live
@@ -252,4 +260,4 @@ input images are limited to 25 MB. Use the current revision after saving.
 
 The installed executable includes `agent install-skill`, `agent service approve|start|status|stop`, root-restricted offline authoring, and `agent --root ROOT preview NOTE OUTPUT.png --heading TITLE --dark`. Preview uses the actual offline reader without a desktop window, never runs Python/fetches remote images, and creates a new PNG. Use the render–inspect–repair loop on those pixels. Do not substitute a guessed HTML clone for the application's renderer.
 
-For exact MCP/CLI parity, `agent --root ROOT call TOOL --arguments-json JSON` invokes the same named MCP tool. Supply `--output NEW.png` for image results. Offline `document_view` can preview saved notes; live/background tool actions use `--live-sessions-dir PRIVATE_DIR` and preserve unsaved buffers. The background tray offers Open, Recent notes and Quit; Quit waits for note flushes. Starting agent service mode requires prior profile approval in Super MD Settings or via `agent service approve`; do not run `approve` without explicit user confirmation, enable public networking, or print discovery credentials. The repository README contains installation and stdio MCP configuration commands.
+For exact MCP/CLI parity, `agent --root ROOT call TOOL --arguments-json JSON` invokes the same named MCP tool. Supply `--output NEW.png` for image results. Offline `document_view` can preview saved notes; live/background tool actions use `--live-sessions-dir PRIVATE_DIR` and preserve unsaved buffers. The background tray offers Open, Recent notes and Quit; Quit waits for note flushes. Starting agent service mode requires prior profile approval in Reze Settings or via `agent service approve`; do not run `approve` without explicit user confirmation, enable public networking, or print discovery credentials. The repository README contains installation and stdio MCP configuration commands.

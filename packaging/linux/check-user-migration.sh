@@ -6,6 +6,7 @@
 #   sh check-user-migration.sh plant    # before install.sh (HOME set)
 #   sh check-user-migration.sh verify   # after install.sh installed a package
 set -eu
+# The planted install is from before the rename to Reze (old ID and names).
 APP_ID=dev.supermd.SuperMD
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 FOREIGN="$HOME/other-app/super-md"
@@ -38,7 +39,7 @@ case "${1-}" in
         for path in $(planted); do
             if [ -e "$path" ] || [ -L "$path" ]; then fail "$path still shadows the package"; fi
         done
-        backup=$(ls -d "$DATA"/super-md/old-user-install-* 2>/dev/null | tail -n1)
+        backup=$(ls -d "$DATA"/reze/old-user-install-* 2>/dev/null | tail -n1)
         [ -n "$backup" ] || fail "no old-user-install backup folder"
         for path in $(planted); do
             kept="$backup/${path#"$HOME"/}"
@@ -48,9 +49,12 @@ case "${1-}" in
         [ "$(readlink "$backup/.local/bin/super-md")" = "$FOREIGN" ] || fail "the foreign link points elsewhere"
         [ "$(cat "$FOREIGN")" = "$FOREIGN_TEXT" ] || fail "the foreign command was written through"
         # With ~/.local/bin first on PATH the package's command now runs.
-        found=$(PATH="$HOME/.local/bin:$PATH" command -v super-md) || fail "no super-md command after the install"
-        [ "$found" != "$HOME/.local/bin/super-md" ] || fail "super-md still resolves to ~/.local/bin"
-        echo "check-user-migration: the old user install was moved to $backup; super-md is $found"
+        found=$(PATH="$HOME/.local/bin:$PATH" command -v reze) || fail "no reze command after the install"
+        [ "$found" != "$HOME/.local/bin/reze" ] || fail "reze resolves to ~/.local/bin"
+        old=$(PATH="$HOME/.local/bin:$PATH" command -v super-md) || fail "no super-md alias after the install"
+        [ "$old" != "$HOME/.local/bin/super-md" ] || fail "super-md still resolves to ~/.local/bin"
+        [ -L "$DATA/super-md" ] && [ "$(readlink "$DATA/super-md")" = reze ] || fail "~/.local/share/super-md is not a link to reze"
+        echo "check-user-migration: the old user install was moved to $backup; reze is $found"
         ;;
     *) echo "usage: $0 plant|verify" >&2; exit 2 ;;
 esac

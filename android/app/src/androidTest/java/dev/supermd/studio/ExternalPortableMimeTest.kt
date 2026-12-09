@@ -16,7 +16,7 @@ class ExternalPortableMimeTest {
         for (mime in listOf("application/gzip", "application/x-gzip", "application/vnd.supermd.smd")) {
             val intent = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://test.documents/document/opaque-id"), mime).setPackage(app.packageName)
             val matches = app.packageManager.queryIntentActivities(intent, 0)
-            assertTrue("Super MD must handle $mime even when the URI has no filename", matches.any {
+            assertTrue("Reze must handle $mime even when the URI has no filename", matches.any {
                 it.activityInfo.packageName == app.packageName && it.activityInfo.name.endsWith("MainActivity")
             })
         }

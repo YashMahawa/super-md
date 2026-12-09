@@ -344,6 +344,9 @@ class SuperMD(App):
         config = self.work / f"{self.name}-home" / "config" / "super-md"
         for name in ("native-gtk-session.json", "native-gtk-recent.json"):
             (config / name).unlink(missing_ok=True)
+        # Read mode, like Obsidian's Reading view; no session restore.
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "native-gtk.ini").write_text("[Session]\nStartup=blank\nMode=read\n")
         return [self.binary, str(copy)]
 
     def version(self) -> str:
@@ -400,6 +403,7 @@ class Obsidian(App):
 
 def run_once(app: App, note: Path, shots: Path | None) -> dict:
     tag = uuid.uuid4().hex
+    started_at = time.strftime("%H:%M:%S")
     cmd = app.prepare(note)
     env = app.env(tag)
     ws = "smd-bench"
@@ -481,6 +485,9 @@ def run_once(app: App, note: Path, shots: Path | None) -> dict:
                 pass
 
     return {
+        "started_at": started_at,
+        "finished_at": time.strftime("%H:%M:%S"),
+        "load1_end": os.getloadavg()[0],
         "window_ms": round(t_window * 1000),
         "first_paint_ms": round(t_paint * 1000),
         "ready_ms": round(last_change * 1000),

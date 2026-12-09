@@ -97,6 +97,80 @@ fn mix(a: Rgb, b: Rgb, amount: f64) -> Rgb {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * amount)
 }
 
+/// sRGB (0–255) to OKLab, for lightness changes that keep the hue.
+fn oklab(color: Rgb) -> [f64; 3] {
+    let linear = color.map(|v| {
+        let v = (v / 255.0).clamp(0.0, 1.0);
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    });
+    let [r, g, b] = linear;
+    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
+    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+    [
+        0.210_454_255_3 * l + 0.793_617_785 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766 * s,
+    ]
+}
+
+/// OKLab to linear sRGB, unclamped (out of gamut when a channel leaves 0–1).
+fn linear_from_oklab([lightness, a, b]: [f64; 3]) -> [f64; 3] {
+    let l = (lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+    let m = (lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+    let s = (lightness - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
+    [
+        4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
+        -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
+        -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701 * s,
+    ]
+}
+
+/// A colour at OKLab lightness `lightness` with the same hue, its chroma
+/// reduced only as far as the sRGB gamut needs.
+fn with_lightness(color: Rgb, lightness: f64, saturation: f64) -> Rgb {
+    let [_, a, b] = oklab(color);
+    let (a, b) = (a * saturation, b * saturation);
+    let lightness = lightness.clamp(0.0, 1.0);
+    let mut scale = 1.0;
+    let mut linear = linear_from_oklab([lightness, a, b]);
+    for _ in 0..24 {
+        if linear.iter().all(|v| (-1e-4..=1.0001).contains(v)) {
+            break;
+        }
+        scale *= 0.85;
+        linear = linear_from_oklab([lightness, a * scale, b * scale]);
+    }
+    linear.map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        255.0 * if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+    })
+}
+
+fn chroma(color: Rgb) -> f64 {
+    let [_, a, b] = oklab(color);
+    a.hypot(b)
+}
+
+/// A dark-theme diagram's colour on a light page: surfaces (fills) become
+/// light tints of the same hue, and light ink becomes dark ink. Lightness is
+/// mirrored in OKLab, so teal stays teal and orange stays orange.
+fn flipped(color: Rgb, surface: bool) -> Rgb {
+    let lightness = oklab(color)[0];
+    if surface {
+        // Light tints, a little softer than the dark original.
+        with_lightness(color, 0.99 - 0.4 * lightness, 0.7)
+    } else {
+        with_lightness(color, (1.0 - lightness).clamp(0.3, 0.85), 1.0)
+    }
+}
+
+/// Whether a fill is a bright accent (an orange "current" node, a yellow
+/// highlight) that reads on light and dark pages alike and keeps its colour.
+fn accent(color: Rgb) -> bool {
+    oklab(color)[0] >= 0.68 && chroma(color) >= 0.09
+}
+
 /// A card tone just off the page: lighter on light paper, a step towards
 /// the ink on dark paper (or on paper that is already white).
 fn raised(paper: Rgb, ink: Rgb) -> Rgb {
@@ -431,7 +505,6 @@ impl Context<'_, '_> {
                 && self.view_area > 0.0
                 && area >= self.view_area * 0.65
                 && color.is_some_and(|c| neutral(c) && (lowest(c) > 180.0 || self.has_drawing));
-            let closed_path = name == "path" && node.attribute("d").is_some_and(|d| d.trim_end().ends_with(['z', 'Z']));
             let mut new_fill = fill.clone();
             if let (Some(c), false) = (color, label) {
                 if is_paper {
@@ -445,9 +518,6 @@ impl Context<'_, '_> {
                     new_fill = hex(raised(self.paper, self.ink));
                 } else if neutral(c) {
                     new_fill = hex(if lowest(c) > 180.0 { self.paper } else { self.ink });
-                } else if (shape.is_some() || closed_path) && lowest(c) > 200.0 && highest(c) - lowest(c) < 64.0 {
-                    let average = (c[0] + c[1] + c[2]) / 3.0;
-                    new_fill = hex([0, 1, 2].map(|i| self.paper[i] + (c[i] - average) * 1.3));
                 } else if shape.is_some() && highest(c) < 180.0 && contrast(c, self.paper) < 1.6 {
                     new_fill = readable(&fill, self.paper, 3.0);
                 }
@@ -488,9 +558,12 @@ impl Context<'_, '_> {
                     [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
                 }))
             });
-            let (x, y) = match shape {
-                Some(b) => ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0),
-                None => point(matrix, number(node, "x"), number(node, "y")),
+            // Where its backdrop is sampled: a shape's centre, a label's
+            // anchor, and the middle of a line (an edge between two nodes
+            // sits on the page, not at the origin).
+            let (x, y) = match (shape, extent, label) {
+                (Some(b), _, _) | (None, Some(b), false) => ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0),
+                _ => point(matrix, number(node, "x"), number(node, "y")),
             };
             self.paints.push(Paint {
                 node: node.id(),
@@ -666,6 +739,12 @@ pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrom
             }
     };
     let card_tone = hex(raised(paper, ink));
+    // On a light page the figure keeps its own palette: only its plain
+    // light background clears to the page, and only neutral (black, grey,
+    // white) text is re-inked for contrast. Fills, coloured labels and
+    // strokes are the author's and stay as drawn, at full opacity.
+    let light_page = !monochrome && luminance(paper) > 0.45;
+    let dark_authored = light_page && authored_for_dark(&context);
     // What each painted fill finally became, for the labels drawn on it.
     let mut painted: HashMap<usize, Rgb> = HashMap::new();
     let mut report = Vec::new();
@@ -684,6 +763,119 @@ pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrom
         let background = local
             .and_then(|p| painted.get(&p.index).map(|&c| mix(paper, c, p.alpha)))
             .unwrap_or(paper);
+        // Whether a panel hides anything drawn before it.
+        let hides = || {
+            let Some(b) = paint.extent else { return true };
+            context.paints[..paint.index].iter().any(|p| {
+                let visible = painted.contains_key(&p.index) || (!p.label && rgb(&p.stroke).is_some()) || p.label;
+                let overlaps = match p.extent {
+                    Some(e) => e[0] < b[2] && e[2] > b[0] && e[1] < b[3] && e[3] > b[1],
+                    None => p.label && p.x > b[0] && p.x < b[2] && p.y > b[1] && p.y < b[3],
+                };
+                visible && overlaps
+            })
+        };
+        if dark_authored {
+            // A diagram drawn for a dark page, on a light one: its dark
+            // backdrop goes, dark surfaces become light tints and light ink
+            // becomes dark ink of the same hue. Bright accents stay.
+            if let Some(c) = rgb(&paint.fill) {
+                let fill = if paint.label {
+                    let on_accent = local.is_some_and(|p| rgb(&p.fill).is_some_and(|f| accent(f) && painted.get(&p.index) == Some(&f)));
+                    let intended = if on_accent { paint.fill.clone() } else { hex(flipped(c, false)) };
+                    let fill = readable(&intended, background, 4.5);
+                    report.push(Check::new("text", &fill, background, 4.5));
+                    fill
+                } else if backdrop(paint, context.view_area) {
+                    "none".to_owned()
+                } else if accent(c) {
+                    paint.fill.clone()
+                } else {
+                    hex(flipped(c, true))
+                };
+                if !paint.label {
+                    if let Some(color) = rgb(&fill) {
+                        painted.insert(paint.index, color);
+                    }
+                }
+                set.push(("fill", fill));
+            }
+            if let Some(edge) = rgb(&paint.stroke) {
+                let stroke = if !paint.label && backdrop(paint, context.view_area) {
+                    "none".to_owned()
+                } else {
+                    let stroke = readable(&hex(flipped(edge, false)), background, 3.0);
+                    if !paint.label {
+                        report.push(Check::new("stroke", &stroke, background, 3.0));
+                    }
+                    stroke
+                };
+                set.push(("stroke", stroke));
+            }
+            if !set.is_empty() {
+                edits.entry(paint.node).or_default().extend(set);
+            }
+            continue;
+        }
+        if light_page {
+            if let Some(c) = rgb(&paint.fill) {
+                let closed = paint.bounds.is_some() || context.outlines.contains_key(&paint.node);
+                let fill = if paint.label {
+                    // Neutral text is re-inked; coloured text keeps its hue
+                    // and is only deepened as far as it must be to read.
+                    let minimum = if neutral(c) { 7.0 } else { 3.0 };
+                    let fill = readable(&paint.fill, background, minimum);
+                    report.push(Check::new("text", &fill, background, minimum.min(4.5)));
+                    fill
+                } else if (paint.paper || covers_view(paint, context.view_area)) && neutral(c) && lowest(c) >= 235.0 {
+                    "none".to_owned()
+                } else if closed && neutral(c) && lowest(c) >= 235.0 && paint.stroke == "none" && !hides() {
+                    // A borderless near-white panel over nothing (Matplotlib's
+                    // axes face): backdrop, not content, so the page shows.
+                    "none".to_owned()
+                } else {
+                    paint.fill.clone()
+                };
+                if !paint.label {
+                    if let Some(color) = rgb(&fill) {
+                        painted.insert(paint.index, color);
+                    }
+                }
+                set.push(("fill", fill));
+            }
+            if let Some(edge) = rgb(&paint.stroke) {
+                // Only a pale frame around the whole figure goes: the reader
+                // frames the picture itself.
+                let frame = paint.paper && covers_view(paint, context.view_area) && lowest(edge) >= 180.0;
+                let pale = !paint.label && lowest(edge) >= 180.0 && highest(edge) - lowest(edge) <= 40.0;
+                // An outline that already stands out from its own shape's fill
+                // (white gaps between bars, a bright ring on a dark node).
+                let closed = paint.bounds.is_some() || context.outlines.contains_key(&paint.node);
+                let separated = !paint.label && closed && painted.get(&paint.index).is_some_and(|&f| contrast(edge, f) >= 3.0);
+                let stroke = if frame {
+                    "none".to_owned()
+                } else if separated {
+                    paint.stroke.clone()
+                } else if pale {
+                    // Pale dividers and grid lines stay quiet, in the page's
+                    // own ink, but never vanish into it.
+                    let stroke = reach(&hex(mix(paper, ink, 0.16)), ink, background, DIVIDER);
+                    report.push(Check::new("divider", &stroke, background, DIVIDER));
+                    stroke
+                } else {
+                    let stroke = readable(&paint.stroke, background, 3.0);
+                    if !paint.label {
+                        report.push(Check::new("stroke", &stroke, background, 3.0));
+                    }
+                    stroke
+                };
+                set.push(("stroke", stroke));
+            }
+            if !set.is_empty() {
+                edits.entry(paint.node).or_default().extend(set);
+            }
+            continue;
+        }
         if let Some(c) = rgb(&paint.fill) {
             let intended = if paint.label {
                 if monochrome || neutral(c) { hex(ink) } else { paint.fill.clone() }
@@ -702,18 +894,6 @@ pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrom
                 && paint.stroke == "none"
                 && rgb(&intended).is_some_and(|i| contrast(i, background) < 1.6);
             let paperish = !paint.label && closed && (paint.paper || intended == hex(paper));
-            // Whether a paper-coloured panel hides anything drawn before it.
-            let hides = || {
-                let Some(b) = paint.extent else { return true };
-                context.paints[..paint.index].iter().any(|p| {
-                    let visible = painted.contains_key(&p.index) || (!p.label && rgb(&p.stroke).is_some()) || p.label;
-                    let overlaps = match p.extent {
-                        Some(e) => e[0] < b[2] && e[2] > b[0] && e[1] < b[3] && e[3] > b[1],
-                        None => p.label && p.x > b[0] && p.x < b[2] && p.y > b[1] && p.y < b[3],
-                    };
-                    visible && overlaps
-                })
-            };
             let fill = if paperish && (paint.paper || covers_view(paint, context.view_area) || (paint.stroke == "none" && !hides())) {
                 // The picture's own background or a borderless panel is just
                 // backdrop: leave it clear, so the note's own surface
@@ -785,6 +965,17 @@ pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrom
                     (None, false) => continue,
                 };
                 if let Some(c) = rgb(&value) {
+                    if dark_authored {
+                        let flipped = readable(&hex(flipped(c, false)), paper, 3.0);
+                        edits.entry(node.id()).or_default().push((key, flipped));
+                        continue;
+                    }
+                    if light_page {
+                        if contrast(c, paper) < 3.0 {
+                            edits.entry(node.id()).or_default().push((key, readable(&value, paper, 3.0)));
+                        }
+                        continue;
+                    }
                     let intended = if monochrome || neutral(c) { hex(ink) } else { value };
                     edits.entry(node.id()).or_default().push((key, readable(&intended, paper, 3.0)));
                 }
@@ -795,9 +986,53 @@ pub(super) fn adapt_report(source: &str, paper: [u8; 3], ink: [u8; 3], monochrom
     Some((rewrite(source, &document, edits), report))
 }
 
+/// Lowest contrast for pale dividers and grid lines on the page.
+const DIVIDER: f64 = 2.2;
+
 /// Whether a shape is the picture's own background (most of the view).
 fn covers_view(paint: &Paint, view_area: f64) -> bool {
     paint.bounds.is_some_and(|b| view_area > 0.0 && (b[2] - b[0]) * (b[3] - b[1]) >= 0.85 * view_area)
+}
+
+/// A filled shape under most of the picture: its backdrop.
+fn backdrop(paint: &Paint, view_area: f64) -> bool {
+    !paint.label && (paint.paper || paint.bounds.is_some_and(|b| view_area > 0.0 && (b[2] - b[0]) * (b[3] - b[1]) >= 0.65 * view_area))
+}
+
+/// Whether a diagram was drawn for a dark page: a dark backdrop under the
+/// whole picture, or (with no backdrop) mostly light lines and labels on
+/// mostly dark shapes, like light-on-navy nodes with pale-blue edges.
+fn authored_for_dark(context: &Context) -> bool {
+    let area = |b: Bounds| (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0);
+    if context.paints.iter().any(|p| backdrop(p, context.view_area) && p.alpha > 0.5 && rgb(&p.fill).is_some_and(|c| luminance(c) < 0.06)) {
+        return true;
+    }
+    let (mut light_ink, mut dark_ink) = (0_usize, 0_usize);
+    let (mut light_area, mut dark_area) = (0.0, 0.0);
+    for p in &context.paints {
+        let ink = if p.label { rgb(&p.fill) } else { rgb(&p.stroke) };
+        if let Some(c) = ink {
+            let l = luminance(c);
+            if l >= 0.4 {
+                light_ink += 1;
+            } else if l <= 0.2 {
+                dark_ink += 1;
+            }
+        }
+        if p.label {
+            continue;
+        }
+        let extent = p.bounds.or_else(|| context.outlines.contains_key(&p.node).then_some(p.extent).flatten());
+        if let (Some(c), Some(b)) = (rgb(&p.fill), extent) {
+            let l = luminance(c);
+            if l < 0.16 {
+                dark_area += area(b) * p.alpha;
+            } else if l > 0.45 && !accent(c) {
+                light_area += area(b) * p.alpha;
+            }
+        }
+    }
+    light_ink >= 2 && light_ink >= 2 * dark_ink && dark_area > 0.0 && dark_area >= light_area
 }
 
 fn escape(value: &str) -> String {
@@ -861,12 +1096,16 @@ mod tests {
         assert!(roxmltree::Document::parse(&out).is_ok());
     }
 
-    /// `SMD_SVG_IN=file SMD_SVG_OUT=file cargo test adapt_file -- --ignored`
+    /// `SMD_SVG_IN=file SMD_SVG_OUT=file [SMD_SVG_PAPER=#hex SMD_SVG_INK=#hex] cargo test adapt_file -- --ignored`
     #[test]
     #[ignore]
     fn adapt_file() {
         let source = std::fs::read_to_string(std::env::var("SMD_SVG_IN").unwrap()).unwrap();
-        let out = adapt(&source, [0x17, 0x13, 0x1b], [0xd9, 0xc4, 0xf2], false).unwrap();
+        let color = |key: &str, fallback: [u8; 3]| {
+            std::env::var(key).ok().and_then(|v| rgb(&v)).map_or(fallback, |c| c.map(|v| v as u8))
+        };
+        let (paper, ink) = (color("SMD_SVG_PAPER", [0x17, 0x13, 0x1b]), color("SMD_SVG_INK", [0xd9, 0xc4, 0xf2]));
+        let out = adapt(&source, paper, ink, false).unwrap();
         std::fs::write(std::env::var("SMD_SVG_OUT").unwrap(), out).unwrap();
     }
 
@@ -903,14 +1142,17 @@ mod tests {
                     // Labels on the page or a pale tint must read against
                     // the page itself (no inverted, near-paper text).
                     let backdrop = rgb(&check.background).unwrap();
-                    if check.what == "text" && contrast(backdrop, page) < 1.5 {
+                    if check.what == "text" && contrast(backdrop, page) < 1.5 && luminance(page) < 0.45 {
                         let color = rgb(&check.color).unwrap();
                         assert!(contrast(color, page) >= 4.5, "{name} on {paper:?}: {check:?}");
                     }
                 }
-                // No cream or white slab survives on a tinted page.
-                for slab in ["#fbfaf6", "#ffffff"] {
-                    assert!(!out.contains(&format!("fill:{slab} !important")) || paper == [0xfd, 0xf7, 0xee], "{name} on {paper:?} kept {slab}");
+                // No cream or white slab survives on a dark page (a light
+                // page keeps the figure's own fills; see below).
+                if luminance(page) < 0.45 {
+                    for slab in ["#fbfaf6", "#ffffff"] {
+                        assert!(!out.contains(&format!("fill:{slab} !important")), "{name} on {paper:?} kept {slab}");
+                    }
                 }
             }
         }
@@ -918,6 +1160,120 @@ mod tests {
         // ink in a light theme instead of being lifted to white.
         let (_, report) = adapt_report(figures[0].1, [0xd4, 0xe0, 0xfb], [0x3f, 0x5f, 0x90], false).unwrap();
         assert!(report.iter().filter(|c| c.what == "text").all(|c| luminance(rgb(&c.color).unwrap()) < 0.3), "{report:?}");
+    }
+
+    /// The IML bias/variance bullseye on a light peach page: its panel
+    /// background clears to the page, but the white rings, the peach
+    /// targets, the coloured titles and the ring strokes stay as drawn.
+    #[test]
+    fn a_light_page_keeps_the_figures_own_palette() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><g id="patch_1"><path d="M 0 300 L 400 300 L 400 0 L 0 0 z" style="fill: #fbfaf6"/></g><circle cx="200" cy="160" r="110" style="fill: #ffffff; stroke: #7a8594; stroke-width: 1.5"/><circle cx="200" cy="160" r="70" style="fill: #e6e9ed; stroke: #7a8594; stroke-width: 1.5"/><circle cx="200" cy="160" r="30" style="fill: #f6dada; stroke: #7a8594; stroke-width: 1.5"/><circle cx="230" cy="150" r="4" style="fill: #2f6db5"/><text x="200" y="30" style="font-size: 15px; fill: #c93c3c">High bias, high variance</text><text x="200" y="290" style="font-size: 12px; fill: #7a8594">bullseye = true f(x)</text></svg>"##;
+        for (paper, ink) in [([0xfb, 0xdb, 0xb5], [0x6b, 0x47, 0x1a]), ([0xfd, 0xf7, 0xee], [0x65, 0x44, 0x83])] {
+            let out = adapt(svg, paper, ink, false).unwrap();
+            let fills = |text: &str| text.matches("fill:").count();
+            // The figure background (patch_1, #fbfaf6) clears.
+            let background = out.split("id=\"patch_1\"").nth(1).unwrap().split("</g>").next().unwrap();
+            assert!(background.contains("fill:none"), "{background}");
+            // Every other source colour survives unchanged.
+            for color in ["#ffffff", "#e6e9ed", "#f6dada", "#2f6db5", "#c93c3c"] {
+                assert!(out.to_lowercase().contains(&format!("fill:{color}")), "{color} lost on {paper:?}");
+            }
+            assert!(fills(&out) >= 7);
+            assert!(out.contains("stroke:#7a8594"), "ring strokes changed on {paper:?}");
+            assert!(!out.contains("opacity:0."), "faded on {paper:?}");
+        }
+    }
+
+    /// On a dark page only neutral greys, black and white are inverted:
+    /// a pastel target keeps its own tint and the coloured title stays.
+    #[test]
+    fn a_dark_page_inverts_only_neutrals() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#ffffff"/><circle cx="200" cy="160" r="110" fill="#ffffff" stroke="#7a8594"/><circle cx="200" cy="160" r="30" fill="#f6dada" stroke="#7a8594"/><circle cx="230" cy="150" r="4" fill="#2f6db5"/><text x="200" y="30" fill="#c93c3c">High bias</text></svg>"##;
+        let out = adapt(svg, [0x17, 0x12, 0x0e], [0xf4, 0xe8, 0xdb], false).unwrap();
+        assert!(out.contains("fill:#f6dada"), "{out}");
+        assert!(out.contains("fill:#2f6db5"), "{out}");
+        assert!(!out.contains("opacity:0."), "{out}");
+    }
+
+    fn hue(color: Rgb) -> f64 {
+        let [_, a, b] = oklab(color);
+        b.atan2(a).to_degrees()
+    }
+
+    fn style_of<'a>(out: &'a str, tag: &str, nth: usize, key: &str) -> &'a str {
+        let element = out.split(&format!("<{tag}")).nth(nth).unwrap();
+        element.split(&format!("{key}:")).nth(1).unwrap().split([' ', ';', '"']).next().unwrap()
+    }
+
+    /// Matplotlib's axes faces (borderless near-white panels under the
+    /// curves) clear to the page on a light theme, as the figure's own
+    /// background does, so no white plot areas remain.
+    #[test]
+    fn a_light_page_clears_matplotlib_axes_faces() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"><g id="patch_1"><path d="M 0 200 L 400 200 L 400 0 L 0 0 z" style="fill: #fbfaf6"/></g><g id="patch_2"><path d="M 10 190 L 190 190 L 190 40 L 10 40 z" style="fill: #fbfaf6"/></g><path d="M 10 190 L 10 40" style="fill: none; stroke: #1f2d3d; stroke-width: 1.6"/><path d="M 20 100 C 60 20 120 180 180 60" style="fill: none; stroke: #e67e22; stroke-width: 2"/><g id="patch_3"><path d="M 210 190 L 390 190 L 390 40 L 210 40 z" style="fill: #ffffff"/></g></svg>"##;
+        let out = adapt(svg, [0xfb, 0xdb, 0xb5], [0x6b, 0x47, 0x1a], false).unwrap();
+        for id in ["patch_1", "patch_2", "patch_3"] {
+            let panel = out.split(&format!("id=\"{id}\"")).nth(1).unwrap().split("</g>").next().unwrap();
+            assert!(panel.contains("fill:none"), "{id} stayed: {panel}");
+        }
+    }
+
+    /// The DSA notes' BFS card was drawn for a dark page (navy backdrop,
+    /// light labels, teal edges). On a light page it is adapted like the Qt
+    /// build did: the backdrop goes, nodes become light tints, labels and
+    /// edges become dark with their hue kept, and the orange "current" node
+    /// keeps its colour.
+    #[test]
+    fn a_dark_diagram_adapts_to_a_light_page() {
+        let svg = include_str!("testdata/dsa-bfs.svg");
+        for (paper, ink) in [([0xfb, 0xdb, 0xb5], [0x6b, 0x47, 0x1a]), ([0xfd, 0xf7, 0xee], [0x65, 0x44, 0x83]), ([0xd4, 0xe0, 0xfb], [0x3f, 0x5f, 0x90])] {
+            let (out, report) = adapt_report(svg, paper, ink, false).unwrap();
+            let page = paper.map(f64::from);
+            assert_eq!(style_of(&out, "rect", 1, "fill"), "none", "backdrop kept on {paper:?}");
+            let node = rgb(style_of(&out, "circle", 1, "fill")).unwrap();
+            assert!(luminance(node) > 0.5, "node stayed dark: {node:?}");
+            assert!((hue(node) - hue([0x15 as f64, 0x3d as f64, 0x4b as f64])).abs() < 25.0, "node hue lost: {node:?}");
+            let edge = rgb(style_of(&out, "line", 1, "stroke")).unwrap();
+            assert!(contrast(edge, page) >= 3.0, "edge {edge:?} on {paper:?}");
+            assert!((hue(edge) - hue([0x73 as f64, 0xe3 as f64, 0xe0 as f64])).abs() < 25.0, "edge hue lost: {edge:?}");
+            assert_eq!(style_of(&out, "circle", 3, "fill"), "#ffb66b", "accent node recoloured");
+            for check in &report {
+                assert!(check.contrast >= check.minimum, "{check:?}");
+            }
+            assert!(report.iter().filter(|c| c.what == "text").count() >= 8);
+        }
+        // A dark page keeps it dark: only the backdrop clears.
+        let out = adapt(svg, [0x17, 0x12, 0x0e], [0xf4, 0xe8, 0xdb], false).unwrap();
+        assert!(luminance(rgb(style_of(&out, "circle", 1, "fill")).unwrap()) < 0.3);
+    }
+
+    /// Light-on-navy nodes with pale edges and no backdrop (the A–D graph)
+    /// count as drawn for dark too; an ordinary light diagram does not.
+    #[test]
+    fn dark_authorship_is_detected_from_ink_and_surfaces() {
+        let graph = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 359 284"><line x1="80" y1="130" x2="150" y2="75" stroke="#a0bad8" stroke-width="2.8"/><line x1="81" y1="168" x2="149" y2="216" stroke="#a0bad8" stroke-width="2.8"/><circle cx="55" cy="150" r="32" fill="#153d4b" stroke="#73e3e0"/><text x="55" y="157" fill="#e9f3f9">A</text><circle cx="175" cy="55" r="32" fill="#153d4b" stroke="#73e3e0"/><text x="175" y="62" fill="#e9f3f9">B</text></svg>"##;
+        let out = adapt(graph, [0xfb, 0xdb, 0xb5], [0x6b, 0x47, 0x1a], false).unwrap();
+        assert!(luminance(rgb(style_of(&out, "circle", 1, "fill")).unwrap()) > 0.5, "{out}");
+        let edge = rgb(style_of(&out, "line", 1, "stroke")).unwrap();
+        assert!(contrast(edge, [251.0, 219.0, 181.0]) >= 3.0, "{edge:?}");
+        let light = include_str!("testdata/ece-units.svg");
+        let out = adapt(light, [0xfb, 0xdb, 0xb5], [0x6b, 0x47, 0x1a], false).unwrap();
+        assert!(out.contains("fill:#1d4ed8"), "a light diagram was flipped");
+    }
+
+    /// Pale dividers (ECE's 2x2 figure) and other lines keep a minimum
+    /// contrast on a light page instead of fading into it.
+    #[test]
+    fn lines_keep_a_minimum_contrast_on_light_pages() {
+        let svg = include_str!("testdata/ece-units.svg");
+        for (paper, ink) in [([0xfb, 0xdb, 0xb5], [0x6b, 0x47, 0x1a]), ([0xfd, 0xf7, 0xee], [0x65, 0x44, 0x83])] {
+            let (_, report) = adapt_report(svg, paper, ink, false).unwrap();
+            let dividers: Vec<_> = report.iter().filter(|c| c.what == "divider").collect();
+            assert_eq!(dividers.len(), 2, "{report:?}");
+            for check in report.iter().filter(|c| c.what != "text") {
+                assert!(check.contrast >= check.minimum, "{check:?}");
+            }
+        }
     }
 
     #[test]

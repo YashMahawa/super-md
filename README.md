@@ -1,18 +1,19 @@
 <p align="center">
-  <img src="public/brand-mark-fixed.svg" width="72" height="72" alt="Super MD">
+  <img src="docs/assets/reze-logo.svg" width="112" height="112" alt="Reze logo">
 </p>
 
-<h1 align="center">Super MD: native Markdown study notes</h1>
+<h1 align="center">Reze</h1>
 
 <p align="center">
-  A Markdown note-taking app for LaTeX, diagrams and step-by-step explanations.<br>
-  Native on each system, light on memory. Free and open source.
+  Fast native Markdown notes for LaTeX, diagrams and step-by-step explanations.<br>
+  Native on each system, light on memory. Free and open source.<br>
+  <sub>Reze was previously named Super MD.</sub>
 </p>
 
 <p align="center">
-  <a href="https://supermd.vercel.app">Website</a> ·
+  <a href="https://reze.vexlor.dev">Website</a> ·
   <a href="#install">Install</a> ·
-  <a href="#benchmarks-vs-obsidian-coming-soon">Benchmarks</a> ·
+  <a href="#benchmarks-vs-obsidian">Benchmarks</a> ·
   <a href="docs/AUTHORING.md">Authoring guide</a> ·
   <a href="#build-and-contribute">Build from source</a> ·
   <a href="LICENSE">MIT License</a>
@@ -20,10 +21,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/read-dark.webp">
-  <img src="docs/assets/readme/read-light.webp" width="100%" alt="Super MD for Linux showing a Fourier series note with a callout, typeset equations and a contents outline">
+  <img src="docs/assets/readme/read-light.webp" width="100%" alt="Reze for Linux showing a Fourier series note with a callout, typeset equations and a contents outline">
 </picture>
 
-Super MD opens ordinary Markdown files and folders and renders the maths,
+Reze opens ordinary Markdown files and folders and renders the maths,
 tables, diagrams and images in them natively. On Linux the interface is GTK4,
 written in Rust; on Android it is Jetpack Compose. Both follow Material 3
 Expressive. There is no bundled browser engine behind the Linux app, which is
@@ -31,27 +32,40 @@ why it starts quickly and stays light, a native alternative to Electron note
 apps such as Obsidian.
 
 No vault, import step, account or note database: write in `.md`, carry a note
-and its images in one portable `.smd` file, and export a typeset PDF offline.
+and its images in one portable `.reze` file to share, and export a typeset PDF
+offline.
 
-## Benchmarks vs Obsidian: coming soon
+## Benchmarks vs Obsidian
 
-Super MD is lightweight and native. We are measuring it against Obsidian on
-the same public, generated notes before quoting any figures:
+With the same 241 KB maths note open, Reze for Linux uses **73 MB** of memory
+against Obsidian's **462 MB**. It draws the note in **0.65 s** against **1.38 s**,
+and uses **8.7 %** of a core while scrolling against **50.6 %**. Idle, it wakes
+about once every two seconds; Obsidian wakes about 26 times a second.
 
-- **Memory**: RAM summed over every process of each app, Electron helpers included.
-- **Startup**: launch until a large maths note is fully drawn.
-- **Scrolling**: CPU use and smoothness while the wheel scrolls the note.
+| Large note (241 KB), median of 5 runs | Reze | Obsidian 1.15.1 |
+|---|---:|---:|
+| Memory, PSS over every process | 73 MB | 462 MB |
+| Launch until the note is fully drawn | 0.65 s | 1.38 s |
+| Launch until first paint | 0.58 s | 0.80 s |
+| CPU while scrolling (one core = 100 %) | 8.7 % | 50.6 % |
+| CPU while idle | 0.0 % | 1.2 % |
+| Wakeups per second while idle | 0.5 | 25.7 |
 
-The note generator, the script and the method are in
-[`benchmarks/`](benchmarks/README.md), so anyone can run the comparison on their
-own machine. Results will be published there and on the
-[website](https://supermd.vercel.app).
+Measured on an Intel Core i3-1315U with 16 GB of RAM, running Arch Linux on a
+headless Wayland desktop. Reze was built from commit `adf2b986`. Both apps
+ran full-screen at 1920×1080 with the same note, Reze in Read mode and
+Obsidian in Reading view, each with a fresh profile. Obsidian won only on the
+small note's scroll CPU, where neither app had anything to scroll. Scrolling is
+measured as CPU use, not frame rate.
+
+The small and medium notes, the script, every raw run and the known limits are
+in [`benchmarks/`](benchmarks/README.md). The script can run on your own machine.
 
 ## Why it's different
 
 - **Native, not a web page in a window.** The Linux app draws text, LaTeX,
   tables and SVG with GTK4 and Rust. Android uses Jetpack Compose. Fewer
-  processes and smooth scrolling on modest laptops.
+  processes, a fraction of the memory and smooth scrolling on modest laptops.
 - **Built for studying.** Step cards turn a derivation into slides; callouts,
   outlines and a focus-friendly reader keep long notes navigable.
 - **Maths stays typeset while you write.** Live mode shows the LaTeX source
@@ -59,17 +73,22 @@ own machine. Results will be published there and on the
 - **An AI agent that works in the note you have open.** Over MCP, Claude,
   ChatGPT, Codex, Cursor or Gemini CLI read the open tab and write edits into
   it, live, as one undo step.
-- **Your files stay files.** Plain `.md` in any folder, a documented portable
-  `.smd`, Obsidian-compatible export, and offline PDF through a built-in Typst
+- **Your files stay files.** Plain `.md` in any folder, a portable `.reze`
+  that unpacks back to `.md` and images in one step (older `.smd` files still
+  open), Obsidian-compatible export, and offline PDF through a built-in Typst
   engine.
 
 ### Step cards
 
-<img src="docs/assets/readme/step-card.webp" width="100%" alt="A step card in Super MD showing step 3 of 5, an animated GIF of square-wave partial sums">
+<img src="docs/assets/readme/step-card.webp" width="100%" alt="A step card in Reze showing step 3 of 5, an animated GIF of square-wave partial sums">
 
 A ```` ```smd-steps ```` block becomes a deck you move through with the arrow
 keys. Each step can hold maths, an image or GIF, code, a table or a Mermaid
 diagram. See the [showcase note](docs/assets/showcase/fourier-series.md).
+
+### Live, Source, Read and Split
+
+<img src="docs/assets/readme/modes.gif" width="100%" alt="Switching between Live, Source, Split and Read on a Fourier series note: Live shows the LaTeX under the caret, Source shows Markdown, Split shows both, Read is fully typeset">
 
 ### Live mode
 
@@ -86,7 +105,7 @@ step without reloading. The agent sees the open tabs and their full text,
 including unsaved edits, and can ask for a picture of the note as it is on your
 screen. On Android and in the 0.6 desktop app it also sees your selection.
 
-Local agents connect over loopback MCP, and Settings → AI agents adds Super MD
+Local agents connect over loopback MCP, and Settings → AI agents adds Reze
 to Claude Code, Claude Desktop, Codex, Cursor and Gemini CLI. For claude.ai or
 ChatGPT on the web, **Get a link** opens a free Cloudflare quick tunnel with a
 private token; no account is needed. Agent access is off until you turn it on.
@@ -96,23 +115,23 @@ private token; no account is needed. Agent access is off until you turn it on.
 ### Linux
 
 ```sh
-curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh
+curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh
 ```
 
 The installer adds the signed package repository for your distribution, or
 installs an AppImage in `~/.local` elsewhere. Uninstall with
-`curl -fsSL https://yashmahawa.github.io/super-md/install.sh | sh -s -- --uninstall`.
+`curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh -s -- --uninstall`.
 
-The native Linux app ([0.7.0 beta](https://github.com/YashMahawa/super-md/releases/tag/v0.7.0-beta.3), x86-64) needs GTK 4.14 and Pango 1.56:
+The native Linux app ([0.7.0 beta](https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.3), x86-64) needs GTK 4.14 and Pango 1.56:
 Debian 13, Ubuntu 25.04, Fedora 41, Arch, or newer. On older systems use the
-0.6.34 AppImage from [Releases](https://github.com/YashMahawa/super-md/releases).
+0.6.34 AppImage from [Releases](https://github.com/YashMahawa/reze/releases).
 
 <details>
 <summary>Debian and Ubuntu (apt)</summary>
 
 ```sh
-sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/super-md/apt/super-md-archive-keyring.gpg
-sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/super-md/apt/super-md.sources
+sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/reze/apt/super-md-archive-keyring.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/reze/apt/super-md.sources
 sudo apt update && sudo apt install super-md
 ```
 
@@ -122,7 +141,7 @@ sudo apt update && sudo apt install super-md
 <summary>Fedora (dnf)</summary>
 
 ```sh
-sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/super-md/rpm/super-md.repo
+sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/reze/rpm/super-md.repo
 sudo dnf install super-md
 ```
 
@@ -132,10 +151,10 @@ sudo dnf install super-md
 <summary>Arch Linux (pacman)</summary>
 
 ```sh
-curl -fsSLo super-md.asc https://yashmahawa.github.io/super-md/super-md.asc
+curl -fsSLo super-md.asc https://yashmahawa.github.io/reze/super-md.asc
 sudo pacman-key --add super-md.asc
 sudo pacman-key --lsign-key 7F2F4DE0749FCB6CF258F571E10363086D934BF4
-printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/super-md/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/reze/arch/$arch\n' | sudo tee -a /etc/pacman.conf
 sudo pacman -Syu super-md
 ```
 
@@ -145,21 +164,55 @@ Packages and repositories are signed with key
 `7F2F 4DE0 749F CB6C F258 F571 E103 6308 6D93 4BF4`. More detail, including the
 AppImage and tarball, is in [packaging/linux](packaging/linux/README.md).
 
+<details>
+<summary>Moving from Super MD</summary>
+
+Reze was called Super MD, and its package repositories moved with the GitHub
+rename from `yashmahawa.github.io/super-md` (which no longer resolves) to
+`yashmahawa.github.io/reze`. Until 0.7.0 beta.4 the packages keep their
+`super-md` names: only the repository address changes. Switch it with the
+command for your distribution, then update as usual.
+
+```sh
+# Debian and Ubuntu
+sudo sed -i 's#github.io/super-md/#github.io/reze/#' /etc/apt/sources.list.d/super-md.sources
+sudo apt update && sudo apt install super-md
+
+# Fedora
+sudo sed -i 's#github.io/super-md/#github.io/reze/#g' /etc/yum.repos.d/super-md.repo
+sudo dnf upgrade --refresh super-md
+
+# Arch Linux
+sudo sed -i 's#github.io/super-md/#github.io/reze/#' /etc/pacman.conf
+sudo pacman -Syu super-md
+```
+
+Or run the one-line installer again; it updates the address for you. From
+beta.4 the package is called `reze` and replaces `super-md` on its own
+(`apt install reze`, `dnf install reze` or `pacman -S reze` after the
+installer switches the repository entry). Your notes, settings and agent
+setup carry over: Reze moves `~/.config/super-md` and `~/.local/share/super-md`
+to `…/reze` on its first start and leaves a link under the old name, and the
+`super-md` command keeps working as an alias for one release. On Android,
+Reze installs as a new app; see the release notes.
+
+</details>
+
 ### Android
 
 Download `Super-MD-0.6.34-arm64-release.apk` from the
-[0.6.34 release](https://github.com/YashMahawa/super-md/releases/tag/v0.6.34),
+[0.6.34 release](https://github.com/YashMahawa/reze/releases/tag/v0.6.34),
 or try the newest build,
-[`Super-MD-0.7.0-beta.3-arm64-release.apk`](https://github.com/YashMahawa/super-md/releases/tag/v0.7.0-beta.3).
+[`Super-MD-0.7.0-beta.3-arm64-release.apk`](https://github.com/YashMahawa/reze/releases/tag/v0.7.0-beta.3).
 Android 8 or newer, ARM64.
 
-<img src="docs/assets/readme/android-reading.webp" width="240" alt="Super MD on Android: reading view with a callout, equations and a table">
+<img src="docs/assets/readme/android-reading.webp" width="240" alt="Reze on Android: reading view with a callout, equations and a table">
 
 ### macOS and Windows
 
 Native apps for both are being written on the same Rust core as Linux. Until
-they ship, use **Super MD 0.6.34** (Qt interface with a web-based note view)
-from the [0.6.34 release](https://github.com/YashMahawa/super-md/releases/tag/v0.6.34):
+they ship, use **Reze 0.6.34** (Qt interface with a web-based note view)
+from the [0.6.34 release](https://github.com/YashMahawa/reze/releases/tag/v0.6.34):
 `Super-MD_0.6.34_aarch64.dmg` (Apple silicon), `Super-MD_0.6.34_x64.dmg`
 (Intel) or `Super-MD_0.6.34_x64-setup.exe` (Windows x64). macOS builds are
 ad-hoc signed, not notarized; the Windows installer is not code-signed yet.
@@ -188,33 +241,40 @@ diagrams, tables that break across pages, and controls for page size, margins,
 fonts and spacing. No browser print dialog.
 
 ```sh
-super-md engine export notes.smd notes.pdf
+super-md engine export notes.md notes.pdf
 ```
 
 <br clear="right">
 
 ## Make it your own
 
-Themes in Super MD 0.6 (desktop and Android) can change the whole workspace,
+Themes in Reze 0.6 (desktop and Android) can change the whole workspace,
 not just an accent colour: separate reader, sidebar and toolbar artwork,
 coordinated light and dark palettes, and independent styles for code, output,
 tables and callouts.
 
+<img src="docs/assets/readme/palettes.gif" width="100%" alt="Settings, Appearance: choosing the Blueprint, Copper, Plum linen, Study desk and Lazy Sunday swatches recolours the whole app">
+
+Theme colour offers four single colours (Material 3 like Android: a main colour,
+a partner for tabs and selection, a third for highlights), four multicolour
+palettes that tint the paper and ink apart with a quiet background pattern, and
+Lazy Sunday, for cat people.
+
 <table>
   <tr>
-    <td width="33%"><strong>Thor · Comic doodles</strong><br>Slate reading paper, burgundy chrome and warm brass.</td>
-    <td width="33%"><strong>Spider-Man · Web of ink</strong><br>Painted artwork, navy surfaces and dusty rose controls.</td>
-    <td width="33%"><strong>Doom · Illustrated</strong><br>Silver-sage paper, emerald actions and antique gold.</td>
+    <td width="33%"><strong>Blueprint</strong> · dark</td>
+    <td width="33%"><strong>Copper</strong> · light</td>
+    <td width="33%"><strong>Lazy Sunday</strong> · light</td>
   </tr>
   <tr>
-    <td><a href="docs/media/themes/thor-comic-dark.png"><img src="docs/media/themes/thor-comic-dark.png" width="100%" alt="Thor comic doodles custom theme with dark slate reading area and burgundy sidebar"></a></td>
-    <td><a href="docs/media/themes/spider-man-ink-dark.png"><img src="docs/media/themes/spider-man-ink-dark.png" width="100%" alt="Spider-Man custom theme with painted reader artwork, navy paper and rose controls"></a></td>
-    <td><a href="docs/media/themes/doom-illustrated-light.png"><img src="docs/media/themes/doom-illustrated-light.png" width="100%" alt="Doctor Doom custom theme with faded illustrations, light sage paper and emerald buttons"></a></td>
+    <td><img src="docs/assets/readme/palette-blueprint-dark.webp" width="100%" alt="The Blueprint palette in dark mode: navy paper with a faint grid"></td>
+    <td><img src="docs/assets/readme/palette-copper-light.webp" width="100%" alt="The Copper palette in light mode: warm paper with a copper grid"></td>
+    <td><img src="docs/assets/readme/palette-lazy-sunday-light.webp" width="100%" alt="The Lazy Sunday palette: sleepy cats drawn behind the note"></td>
   </tr>
 </table>
 
-These are real captures of user-configured themes. Character examples are
-unofficial visual demonstrations, not bundled licensed artwork; see
+Custom themes go further: separate reader, sidebar and toolbar artwork and
+styles for code, tables and callouts; see
 [artwork credits](docs/media/themes/ARTWORK.md). Start from
 [Study desk](public/themes/study-desk.supermd-theme.json) or
 [Lazy Sunday cats](public/themes/lazy-sunday-cats.supermd-theme.json), or give
@@ -225,7 +285,7 @@ the [theme authoring guide](docs/THEMING.md) to an AI.
 The installation includes the CLI and MCP server; a separate Python install is
 unnecessary. Linux uses `super-md`, Windows uses `super-md-cli.exe` in the
 installation directory, and macOS uses
-`/Applications/Super MD.app/Contents/MacOS/super-md`.
+`/Applications/Reze.app/Contents/MacOS/super-md`.
 
 Publish the MCP server for claude.ai or ChatGPT on a free Cloudflare quick
 tunnel (or press **Get a link** in Settings → AI agents):
@@ -250,8 +310,8 @@ Create and inspect notes without opening the app:
 
 ```sh
 mkdir -p ./course
-super-md agent --root ./course create notes.smd --content-file ./course/draft.md
-super-md agent --root ./course preview notes.smd preview.png --width 1200 --height 900
+super-md agent --root ./course create notes.md --content-file ./course/draft.md
+super-md agent --root ./course preview notes.md preview.png --width 1200 --height 900
 ```
 
 Register the stdio server with Codex, or with any client that reads JSON MCP
@@ -273,7 +333,7 @@ and the [skill installation guide](docs/skills/INSTALL.md).
 <summary>Install only the Linux CLI</summary>
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/YashMahawa/super-md/main/scripts/install-cli.py | python3
+curl -fsSL https://raw.githubusercontent.com/YashMahawa/reze/main/scripts/install-cli.py | python3
 ```
 
 Installs or updates the executable in `~/.local/bin` with checksum
@@ -325,11 +385,11 @@ Use Ctrl on Linux and Windows and Command on macOS.
 </details>
 
 Bug reports and pull requests are welcome on
-[GitHub issues](https://github.com/YashMahawa/super-md/issues).
+[GitHub issues](https://github.com/YashMahawa/reze/issues).
 
 ## License
 
-Super MD's original code is available under the [MIT License](LICENSE).
+Reze's original code is available under the [MIT License](LICENSE).
 Bundled libraries, fonts and icons keep their own licences and notices. See
 [desktop distribution notices](desktop/NOTICE.md) and
 [third-party UI licences](public/third-party-ui-licenses.txt).

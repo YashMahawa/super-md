@@ -29,7 +29,7 @@ class StorageInspectorTest {
             assertEquals(19L, durable.getValue("Reader conflict drafts").bytes)
             assertEquals(23L, report.executionResults.bytes)
             assertTrue(report.executionResults.files == 1)
-            assertTrue(report.legacyExecutionResults.label.contains("preserved by Super MD; Android may clear cache"))
+            assertTrue(report.legacyExecutionResults.label.contains("preserved by Reze; Android may clear cache"))
             assertEquals(29L, report.legacyExecutionResults.bytes)
             assertEquals(31L, report.otherCache.bytes)
             assertFalse(report.partial)

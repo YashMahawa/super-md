@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 260" width="760" height="260" font-family="DejaVu Sans, sans-serif" font-size="15">
+  <rect width="760" height="260" fill="#ffffff"/>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#111827"/></marker></defs>
+  <g fill="none" stroke="#111827" stroke-width="2">
+    <rect x="20" y="90" width="120" height="70" rx="8"/>
+    <rect x="200" y="90" width="140" height="70" rx="8"/>
+    <rect x="400" y="90" width="140" height="70" rx="8"/>
+    <rect x="600" y="90" width="140" height="70" rx="8"/>
+    <path d="M140 125H198" marker-end="url(#a)"/><path d="M340 125H398" marker-end="url(#a)"/><path d="M540 125H598" marker-end="url(#a)"/>
+  </g>
+  <g fill="#111827" text-anchor="middle">
+    <text x="80" y="121">x(t)</text><text x="80" y="143" font-size="12" fill="#4b5563">analogue input</text>
+    <text x="270" y="121">Anti-alias</text><text x="270" y="143" font-size="12" fill="#4b5563">low-pass, fc = 20 kHz</text>
+    <text x="470" y="121">Sample</text><text x="470" y="143" font-size="12" fill="#4b5563">fs = 48 kHz</text>
+    <text x="670" y="121">x[n]</text><text x="670" y="143" font-size="12" fill="#4b5563">discrete signal</text>
+  </g>
+  <path d="M30 230 C 80 190, 120 250, 170 215 S 260 190, 300 222 S 380 250, 430 212 S 520 190, 560 225 S 660 245, 740 210" fill="none" stroke="#1d4ed8" stroke-width="2.5"/>
+  <g fill="#c2410c"><circle cx="70" cy="215" r="4"/><circle cx="170" cy="215" r="4"/><circle cx="270" cy="200" r="4"/><circle cx="370" cy="236" r="4"/><circle cx="470" cy="204" r="4"/><circle cx="570" cy="226" r="4"/><circle cx="670" cy="232" r="4"/></g>
+  <text x="380" y="40" text-anchor="middle" font-size="18" font-weight="bold" fill="#111827">Sampling chain</text>
+  <text x="380" y="64" text-anchor="middle" font-size="13" fill="#4b5563">Nyquist: fs must exceed twice the highest frequency kept</text>
+</svg>

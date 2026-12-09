@@ -267,7 +267,7 @@ impl Window {
     }
 
     fn new(app: &gtk::Application) -> Rc<Self> {
-        Self::install(chrome::window(app, "Super MD GTK", 1100, 820))
+        Self::install(chrome::window(app, "Reze", 1100, 820))
     }
 
     fn install(window: gtk::ApplicationWindow) -> Rc<Self> {
@@ -394,7 +394,7 @@ impl Window {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let target = Rc::downgrade(&host);
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
             let Some(host) = target
                 .upgrade()
                 .filter(|host| !chrome::modal_open(&host.root))
@@ -404,6 +404,16 @@ impl Window {
             if key == gdk::Key::Escape && host.window.is_fullscreen() {
                 host.window.unfullscreen();
                 return glib::Propagation::Stop;
+            }
+            // Ctrl+C (and Ctrl+Insert) copy the note's selection wherever
+            // focus is, with a brief "Copied".
+            let control = modifiers & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK)
+                == gdk::ModifierType::CONTROL_MASK;
+            if control && matches!(key.to_lower(), gdk::Key::c | gdk::Key::Insert | gdk::Key::KP_Insert) {
+                let window: &gtk::Window = host.window.upcast_ref();
+                if host.selected_document().is_some_and(|document| document.copy_selection(window)) {
+                    return glib::Propagation::Stop;
+                }
             }
             glib::Propagation::Proceed
         });

@@ -39,8 +39,9 @@ fn tint(role: &str, frosted: bool) -> gdk::RGBA {
         mix(base.blue(), toward.blue()),
         match (frosted, light) {
             (false, _) => 0.97,
-            (true, true) => 0.8,
-            (true, false) => 0.84,
+            // Frosted, but the page's text must not read through a menu.
+            (true, true) => 0.92,
+            (true, false) => 0.93,
         },
     )
 }
@@ -229,6 +230,30 @@ pub(super) fn frost(popover: &impl IsA<gtk::Popover>, radius: f32, role: &'stati
     popover.add_css_class("glass");
 }
 
+/// Make a menu open at its full height. A frosted menu's items take their
+/// final size only once it is styled on screen, after GTK has already sized
+/// the popup from the earlier, shorter measure (it asked for 258 px with
+/// 274 px of items, so the last one was cut off). Measured again once the
+/// menu shows, it is held at that height and laid out again.
+pub(super) fn fit_menu_height(popover: &impl IsA<gtk::Popover>) {
+    popover.as_ref().connect_map(|popover| {
+        let weak = popover.downgrade();
+        popover.add_tick_callback(move |_, _| {
+            if let Some(popover) = weak.upgrade() {
+                if let Some(child) = popover.child() {
+                    let (_, width, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                    let (_, height, _, _) = child.measure(gtk::Orientation::Vertical, width.max(child.width()));
+                    if height > child.height().max(child.height_request()) {
+                        child.set_size_request(-1, height);
+                        popover.present();
+                    }
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    });
+}
+
 // ── Tooltips ───────────────────────────────────────────────────────────────
 
 /// Tooltip text as shown: the home folder as `~`.
@@ -279,6 +304,24 @@ pub(super) fn tip(widget: &impl IsA<gtk::Widget>, text: &str) {
     install(widget);
 }
 
+/// A tooltip for a row whose `label` may be cut short: shown (under the
+/// label itself) only while the label is ellipsized.
+pub(super) fn tip_when_truncated(widget: &impl IsA<gtk::Widget>, label: &gtk::Label, text: &str) {
+    let widget = widget.as_ref();
+    widget.set_tooltip_text(Some(text));
+    // SAFETY: the key is only ever set to `glib::WeakRef<gtk::Label>`.
+    unsafe {
+        widget.set_data("smd-tip-label", label.downgrade());
+    }
+    install(widget);
+}
+
+/// The label a row's tooltip stands for, when it is one (see above).
+fn tip_label(widget: &gtk::Widget) -> Option<Option<gtk::Label>> {
+    // SAFETY: the key is only ever set to `glib::WeakRef<gtk::Label>`.
+    unsafe { widget.data::<glib::WeakRef<gtk::Label>>("smd-tip-label").map(|label| label.as_ref().upgrade()) }
+}
+
 /// Frost the tooltip `widget` already has (or will be given).
 pub(super) fn install(widget: &impl IsA<gtk::Widget>) {
     let widget = widget.as_ref();
@@ -294,6 +337,13 @@ pub(super) fn install(widget: &impl IsA<gtk::Widget>) {
         let Some(text) = widget.tooltip_text().filter(|text| !text.trim().is_empty()) else {
             return false;
         };
+        let label = tip_label(widget);
+        if let Some(label) = &label {
+            match label {
+                Some(label) if label.layout().is_ellipsized() => {}
+                _ => return false,
+            }
+        }
         let text = shown_tip(&text);
         let mut cached = cached.borrow_mut();
         let glass = match cached.as_ref() {
@@ -308,7 +358,12 @@ pub(super) fn install(widget: &impl IsA<gtk::Widget>) {
         if let Some(native) = glass.native().filter(|native| native.css_name() == "tooltip") {
             native.add_css_class("glass");
         }
-        tooltip.set_tip_area(&place(widget));
+        let area = label
+            .flatten()
+            .and_then(|label| label.compute_bounds(widget))
+            .map(|bounds| gdk::Rectangle::new(bounds.x() as i32, 0, bounds.width() as i32, widget.height()))
+            .unwrap_or_else(|| place(widget));
+        tooltip.set_tip_area(&area);
         true
     });
 }

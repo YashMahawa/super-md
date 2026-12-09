@@ -22,7 +22,7 @@
     <string name="find_in_note">Cari di catatan</string>
     <string name="find_and_replace">Cari dan ganti</string>
     <string name="settings">Setelan</string>
-    <string name="update_available">Super MD %1$s tersedia. Lihat Setelan → Tentang &amp; pembaruan.</string>
+    <string name="update_available">Reze %1$s tersedia. Lihat Setelan → Tentang &amp; pembaruan.</string>
     <string name="status_restore_access">Draf lokal · pulihkan akses file</string>
     <string name="status_conflict">Berubah di disk · simpan otomatis dijeda</string>
     <string name="status_draft_recovered">Draf dipulihkan otomatis</string>
@@ -71,14 +71,14 @@
     <string name="choose_original_file">Pilih file asli</string>
     <string name="choose_linked_file">Pilih file tertaut</string>
     <string name="folder_access_title">Izinkan akses folder untuk tautan catatan</string>
-    <string name="folder_access_body">Super MD memerlukan izin untuk folder berisi catatan ini agar dapat membuka catatan tertaut seperti \"%1$s\". Catatan dan suntingan Anda saat ini tetap seperti semula.</string>
+    <string name="folder_access_body">Reze memerlukan izin untuk folder berisi catatan ini agar dapat membuka catatan tertaut seperti \"%1$s\". Catatan dan suntingan Anda saat ini tetap seperti semula.</string>
     <string name="choose_folder">Pilih folder</string>
     <string name="save_changes_title">Simpan perubahan pada %1$s?</string>
     <string name="save_changes_body">Simpan perubahan sebelum menutup, atau buang.</string>
     <string name="changed_on_disk_title">%1$s berubah di disk</string>
-    <string name="changed_on_disk_body">Catatan ini disunting di luar Super MD sejak Anda membuka atau terakhir menyimpannya. Simpan salinan untuk mempertahankan kedua versi, atau timpa file di disk.</string>
+    <string name="changed_on_disk_body">Catatan ini disunting di luar Reze sejak Anda membuka atau terakhir menyimpannya. Simpan salinan untuk mempertahankan kedua versi, atau timpa file di disk.</string>
     <string name="changed_on_disk">Berubah di disk</string>
-    <string name="conflict_banner_body">File ini disunting di luar Super MD. Simpan otomatis dijeda untuk tab ini.</string>
+    <string name="conflict_banner_body">File ini disunting di luar Reze. Simpan otomatis dijeda untuk tab ini.</string>
     <string name="reload_from_disk">Muat ulang dari disk</string>
     <string name="search_across_notes">Cari di semua catatan</string>
     <string name="search_scope_folder">Mencari di tab yang terbuka dan catatan folder (.md, .smd, .fmd, .markdown, .txt)</string>
@@ -94,7 +94,7 @@
     <string name="edited">disunting</string>
     <string name="line_number">B%1$d</string>
     <string name="line_number_description">Baris %1$d</string>
-    <string name="welcome_title_1">Selamat datang di Super MD</string>
+    <string name="welcome_title_1">Selamat datang di Reze</string>
     <string name="welcome_title_2">Buat senyaman Anda</string>
     <string name="welcome_title_3">Ide jernih Anda berikutnya</string>
     <string name="step_of">%1$d dari %2$d</string>
@@ -184,8 +184,8 @@
     <string name="export_zip_description">Markdown siap Obsidian beserta gambar dalam satu ZIP. Penggeser menjadi gambar statis; diagram dan grafik menjadi SVG tertaut.</string>
     <string name="export_md_description">SVG dan sumber diagram disematkan di Markdown. Gambar dan GIF mempertahankan nama file relatif yang mudah dibaca.</string>
     <string name="export_smd_title">Markdown dan gambar Anda dalam satu file yang dapat disunting.</string>
-    <string name="export_smd_description">Buka kembali di Super MD untuk menyunting, menambah gambar, atau memilih gambar untuk diganti atau dihapus. Mode Sumber menampilkan teks Markdown, tidak pernah byte gambar.</string>
-    <string name="saves_to_downloads">Langsung disimpan ke Downloads/Super MD.</string>
+    <string name="export_smd_description">Buka kembali di Reze untuk menyunting, menambah gambar, atau memilih gambar untuk diganti atau dihapus. Mode Sumber menampilkan teks Markdown, tidak pernah byte gambar.</string>
+    <string name="saves_to_downloads">Langsung disimpan ke Downloads/Reze.</string>
     <string name="saves_to_folder">Langsung disimpan ke folder catatan yang Anda pilih.</string>
     <string name="prepare_share">Siapkan dan bagikan</string>
     <string name="export_markdown">Ekspor Markdown</string>
@@ -200,7 +200,7 @@
     <string name="page_numbers">Nomor halaman</string>
     <string name="light_material_theme">Tema Material terang</string>
     <string name="themed_pdf_description">Mati: kertas polos. Aktif: warna aksen Anda dengan permukaan terang, bahkan dalam mode gelap.</string>
-    <string name="personalize">Personalisasikan Super MD</string>
+    <string name="personalize">Personalisasikan Reze</string>
     <string name="choose_section">Pilih bagian setelan</string>
     <string name="section_appearance">Tampilan</string>
     <string name="section_appearance_desc">Tema, warna, gerakan, dan file tema kustom</string>
@@ -327,7 +327,7 @@
     <string name="storage_closed_notes">Pemulihan catatan yang ditutup</string>
     <string name="storage_conflict_drafts">Draf konflik pembaca</string>
     <string name="storage_other_files">File aplikasi lainnya</string>
-    <string name="storage_legacy_results">Hasil eksekusi (lokasi cache lama; disimpan oleh Super MD; dapat dihapus Android)</string>
+    <string name="storage_legacy_results">Hasil eksekusi (lokasi cache lama; disimpan oleh Reze; dapat dihapus Android)</string>
     <string name="storage_other_cache">Cache aplikasi lainnya (dapat dihapus Android)</string>
     <string name="storage_usage">%1$s · %2$s</string>
     <plurals name="file_count">
@@ -337,10 +337,10 @@
         <item quantity="other">%d entri dilewati atau tidak terbaca</item>
     </plurals>
     <string name="about_and_updates">Tentang &amp; pembaruan</string>
-    <string name="app_version">Super MD %1$s</string>
+    <string name="app_version">Reze %1$s</string>
     <string name="check_on_open">Periksa pembaruan saat dibuka</string>
     <string name="auto_download">Unduh pembaruan otomatis</string>
-    <string name="updates_desc">Hanya APK yang dipublikasikan, diverifikasi dengan checksum dan sertifikat penandatanganan rilis. Unduhan disimpan antar sesi di Unduhan → Super MD. Android meminta persetujuan Anda; salinan penginstal dihapus setelah peningkatan berhasil, bukan setelah dibatalkan.</string>
+    <string name="updates_desc">Hanya APK yang dipublikasikan, diverifikasi dengan checksum dan sertifikat penandatanganan rilis. Unduhan disimpan antar sesi di Unduhan → Reze. Android meminta persetujuan Anda; salinan penginstal dihapus setelah peningkatan berhasil, bukan setelah dibatalkan.</string>
     <string name="check_for_updates">Periksa pembaruan</string>
     <string name="install_update">Pasang pembaruan</string>
     <string name="download_update">Unduh pembaruan</string>
@@ -350,7 +350,7 @@
     <string name="could_not_open_github">Tidak dapat membuka rilis GitHub: %1$s</string>
     <string name="update_notification_permissions">Izin notifikasi pembaruan</string>
     <string name="live_agent_access">Akses agen langsung</string>
-    <string name="agent_intro">Masukkan relay Super MD Anda sendiri atau impor file pemasangan tepercaya. Hubungkan klien AI ke tab yang terbuka di perangkat ini. Akses mati secara default dan relay tidak menyimpan catatan.</string>
+    <string name="agent_intro">Masukkan relay Reze Anda sendiri atau impor file pemasangan tepercaya. Hubungkan klien AI ke tab yang terbuka di perangkat ini. Akses mati secara default dan relay tidak menyimpan catatan.</string>
     <string name="relay_origin">Asal HTTPS relay</string>
     <string name="agent_state_connected">Terhubung</string>
     <string name="agent_state_connecting">Menghubungkan</string>
@@ -392,7 +392,7 @@
     <string name="removed_item">%1$s dihapus</string>
     <string name="could_not_export_theme">Tidak dapat mengekspor tema: %1$s</string>
     <string name="could_not_share_theme">Tidak dapat membagikan tema: %1$s</string>
-    <string name="exported_to_downloads">%1$s diekspor ke Downloads/Super MD</string>
+    <string name="exported_to_downloads">%1$s diekspor ke Downloads/Reze</string>
     <string name="exported_to_folder">%1$s diekspor ke folder yang Anda pilih</string>
     <string name="share_copy_ready">Salinan untuk dibagikan siap</string>
     <string name="autosave_paused">Simpan otomatis dijeda: %1$s</string>

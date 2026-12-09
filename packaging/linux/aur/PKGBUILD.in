@@ -16,14 +16,15 @@ optdepends=('python: AI agent tools and MCP server (Python 3.10+)'
             'cloudflared: Cloud MCP over a Cloudflare tunnel')
 provides=(@PROVIDES@)
 conflicts=(@CONFLICTS@)
+replaces=(@REPLACES@)
 options=('!strip' '!debug')
-source=("super-md-${_upver}-x86_64.tar.gz::@SOURCE@")
+source=("reze-${_upver}-x86_64.tar.gz::@SOURCE@")
 sha256sums=('@SHA256@')
 
 package() {
-    cp -a "super-md-${_upver}/usr" "$pkgdir/"
+    cp -a "reze-${_upver}/usr" "$pkgdir/"
     # pacman owns updates for this copy.
-    echo @INSTALL_KIND@ > "$pkgdir/usr/lib/super-md/install-kind"
-    install -Dm644 "super-md-${_upver}/usr/share/licenses/super-md/LICENSE" \
+    echo @INSTALL_KIND@ > "$pkgdir/usr/lib/reze/install-kind"
+    install -Dm644 "reze-${_upver}/usr/share/licenses/reze/LICENSE" \
         "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
