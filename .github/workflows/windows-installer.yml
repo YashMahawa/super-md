@@ -1,0 +1,52 @@
+name: Windows installer for a published release
+
+# Builds the Inno Setup installer from a release's own Windows ZIP (the exact
+# binaries already published) and attaches it, refreshing SHA256SUMS. New
+# releases get the installer from release.yml; this covers older ones.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag, e.g. v0.8.0-beta.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and attach the installer
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $work = Join-Path $env:RUNNER_TEMP 'pkg'; New-Item -ItemType Directory $work | Out-Null
+          gh release download $env:TAG -p "Reze-$version-windows-x64.zip" -p SHA256SUMS -D $work
+          if ($LASTEXITCODE -ne 0) { throw "Download failed" }
+          $dir = Join-Path $work "Reze-$version-windows-x64"
+          Expand-Archive (Join-Path $work "Reze-$version-windows-x64.zip") $dir
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc.FullName /Q "/DVersion=$version" "/DSource=$dir" "/O$work" packaging\windows\reze.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          $name = "Reze-$version-windows-x64-setup.exe"
+          $setup = Join-Path $work $name
+          # Smoke test: silent per-user install, both binaries land, silent uninstall.
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER' -Wait
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Reze'
+          if (-not (Test-Path "$app\Reze.exe") -or -not (Test-Path "$app\smd-engine.exe")) { throw "Installer did not install Reze" }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          $sums = Join-Path $work 'SHA256SUMS'
+          $lines = @(Get-Content $sums | Where-Object { $_ -notmatch [regex]::Escape($name) }) + "$hash  $name"
+          [IO.File]::WriteAllText($sums, (($lines -join "`n") + "`n"))
+          gh release upload $env:TAG $setup $sums --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Upload failed" }
+          "Attached $name ($hash)" >> $env:GITHUB_STEP_SUMMARY

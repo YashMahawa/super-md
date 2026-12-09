@@ -193,6 +193,14 @@ jobs:
           Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zip
           gh release upload $env:RELEASE_TAG $zip --clobber
           if ($LASTEXITCODE -ne 0) { throw "Upload failed" }
+          # The installer, from the same signed binaries.
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc.FullName /Q "/DVersion=$version" "/DSource=$dir" "/O$env:RUNNER_TEMP" packaging\windows\reze.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          $setup = Join-Path $env:RUNNER_TEMP "Reze-$version-windows-x64-setup.exe"
+          gh release upload $env:RELEASE_TAG $setup --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Upload failed" }
 
   publish:
     needs: [prepare, linux, android, windows]
@@ -227,7 +235,7 @@ jobs:
       - name: Without a verified Windows build, drop any stale ZIP
         if: needs.windows.result != 'success'
         run: |
-          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -- '-windows-x64\.zip$' | while read -r zip; do gh release delete-asset "$RELEASE_TAG" "$zip" --yes; done
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E -- '-windows-x64(\.zip|-setup\.exe)$' | while read -r zip; do gh release delete-asset "$RELEASE_TAG" "$zip" --yes; done
           echo "::warning::The Windows job did not pass; publishing without Windows."
       - name: Require every package and write the combined checksums
         run: |
