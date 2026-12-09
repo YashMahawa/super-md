@@ -116,3 +116,39 @@ jobs:
         with:
           name: windows-probe
           path: probe/
+
+  macos:
+    if: inputs.platforms != 'windows'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/macos-native -> target
+      - name: Build the app
+        run: cargo build --locked --release --manifest-path desktop/macos-native/Cargo.toml
+      - name: Run the app on the note in each mode, screenshot, measure
+        run: |
+          mkdir -p probe
+          app=desktop/macos-native/target/release/Reze
+          note="$PWD/${{ inputs.note }}"
+          system_profiler SPHardwareDataType SPDisplaysDataType | grep -E "Chip|Memory|Resolution" > probe/machine.txt || true
+          sw_vers >> probe/machine.txt
+          for mode in read live source; do
+            "$app" "$note" --mode "$mode" 2> "probe/$mode.log" & pid=$!
+            for i in $(seq 1 600); do grep -q 'reze-probe shown-ms' "probe/$mode.log" && break; sleep 0.05; done
+            shown=$(sed -n 's/.*shown-ms=\([0-9]*\).*/\1/p' "probe/$mode.log" | head -1)
+            sleep 4
+            screencapture -x "probe/$mode.png" || true
+            rss=$(ps -o rss= -p $pid | tr -d ' ')
+            echo "{\"mode\":\"$mode\",\"windowShownMs\":$shown,\"rssMB\":$((rss/1024))}" | tee -a probe/report.jsonl
+            kill $pid; wait $pid 2>/dev/null || true
+          done
+          { echo "| Mode | Window shown (ms) | Memory (MB) |"; echo "|---|---|---|"
+            python3 -c "import json;[print(f\"| {r['mode']} | {r['windowShownMs']} | {r['rssMB']} |\") for r in map(json.loads,open('probe/report.jsonl'))]"; } >> $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-probe
+          path: probe/

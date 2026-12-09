@@ -1,0 +1,22 @@
+[package]
+name = "reze-macos"
+version = "0.8.0-beta.1"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Reze for macOS: AppKit through objc2, on the shared Rust document engine"
+
+[[bin]]
+name = "Reze"
+path = "src/main.rs"
+
+[dependencies]
+smd-document = { path = "../../smd-core/document" }
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
