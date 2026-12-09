@@ -125,6 +125,9 @@ impl Typography {
                 } else {
                     self.reading.size as f32 / 18.0
                 };
+                // A tall inline formula (\\dfrac, \\int) keeps about 4 px
+                // of air on the side it grows, as GTK's; others unchanged.
+                let tall = !is_media && fragment.run.is_some() && height > 26.0;
                 let (width, height, descent) = (width * scale, height * scale, descent * scale);
                 let metrics = DWRITE_INLINE_OBJECT_METRICS {
                     width: width * zoom,
@@ -132,11 +135,12 @@ impl Typography {
                     baseline: (height - descent) * zoom,
                     supportsSideways: false.into(),
                 };
+                let air = if tall { 4.0 * zoom } else { 0.0 };
                 inline.push((
                     start,
                     fragment.picture.clone(),
                     fragment.media_slot,
-                    metrics,
+                    (metrics, air),
                     fragment
                         .run
                         .filter(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
@@ -236,8 +240,13 @@ impl Typography {
                 layout.SetUnderline(true, range)?;
             }
         }
-        for (position, _, _, metrics, _) in &inline {
-            let object: IDWriteInlineObject = Inline(*metrics).into();
+        for (position, _, _, (metrics, air), _) in &inline {
+            let object: IDWriteInlineObject = Inline(DWRITE_INLINE_OBJECT_METRICS {
+                height: metrics.height + air * 2.0,
+                baseline: metrics.baseline + air,
+                ..*metrics
+            })
+            .into();
             layout.SetInlineObject(
                 &object,
                 DWRITE_TEXT_RANGE {
@@ -255,7 +264,7 @@ impl Typography {
         }
         let graphics = inline
             .into_iter()
-            .filter_map(|(position, picture, media_slot, size, tex)| {
+            .filter_map(|(position, picture, media_slot, (size, _), tex)| {
                 let picture = picture?;
                 let mut x = 0.0;
                 let mut y = 0.0;
@@ -299,7 +308,7 @@ impl Typography {
     }
 
     /// A one-line label for the code header.
-    unsafe fn label(
+    pub(crate) unsafe fn label(
         &self,
         text: &str,
         size: f32,

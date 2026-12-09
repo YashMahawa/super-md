@@ -46,11 +46,12 @@ const OPTIONS: [(Theme, &str); 4] = [
 ];
 
 const METRICS: [&str; 3] = ["Text size (%)", "Reading width (%)", "Vertical spacing"];
-const SWITCHES: [&str; 4] = [
+const SWITCHES: [&str; 5] = [
     "Restore previous tabs",
     "Auto-pair brackets and quotes",
     "YouTube links as cards",
     "Follow the source caret in Split",
+    "Break wide equations onto lines",
 ];
 const SHORTCUTS: [(&str, &str); 8] = [
     ("Open note", "Ctrl+O"),
@@ -345,6 +346,7 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.auto_pair = checked(WRITING + 1);
     values.preferences.youtube_cards = checked(WRITING + 2);
     values.preferences.split_sync = checked(WRITING + 3);
+    values.preferences.break_equations = checked(WRITING + 4);
     values.preferences.reduce_motion = checked(MOTION);
     Ok(values)
 }
@@ -438,6 +440,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
             prefs.auto_pair,
             prefs.youtube_cards,
             prefs.split_sync,
+            prefs.break_equations,
         ])
         .enumerate()
     {

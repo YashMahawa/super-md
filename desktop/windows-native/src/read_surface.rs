@@ -47,6 +47,9 @@ const VISUAL_BATCH: usize = 24;
 const ANIMATION_TIMER: usize = 1;
 const SCROLLBAR_TIMER: usize = 2;
 const COPIED_TIMER: usize = 3;
+const TOAST_TIMER: usize = 4;
+/// A zoom has settled: typeset pictures again if they would blur.
+const SHARPEN_TIMER: usize = 5;
 /// How long a code block's copy button shows its check.
 const COPIED_MS: u32 = 1400;
 const SCROLLBAR_HOLD_MS: u64 = 700;
@@ -154,6 +157,8 @@ struct Surface {
     collapsed: HashSet<usize>,
     /// The code block whose copy button shows "Copied".
     copied: Option<usize>,
+    /// A brief note at the foot of the reader, such as "Copied".
+    toast: Option<String>,
     zoom: f32,
     center_lock: bool,
     center_media: bool,
@@ -214,6 +219,7 @@ impl Surface {
             step_controls: BTreeMap::new(),
             collapsed: HashSet::new(),
             copied: None,
+            toast: None,
             zoom: 1.0,
             center_lock: true,
             center_media: false,
@@ -624,6 +630,23 @@ impl Surface {
         self.request_visuals(visible);
     }
 
+    /// Tell the formula worker how wide the column is, in engine points, in
+    /// 40-point steps so a resize typesets each formula once per step.
+    fn track_wrap_width(&mut self) {
+        use std::sync::atomic::Ordering;
+        if !crate::formulas::BREAK_EQUATIONS.load(Ordering::Relaxed) {
+            return;
+        }
+        // Drawn width = engine points × 1.19 × reading size / 18.
+        let per_point = 1.19 * self.typography.reading.size as f32 / 18.0;
+        let points = (self.column().1 / per_point.max(0.1)) as u32 / 40 * 40;
+        if crate::formulas::WRAP_POINTS.swap(points, Ordering::Relaxed) != points {
+            self.pictures.clear();
+            self.bitmaps.clear();
+            self.pending = false;
+        }
+    }
+
     /// Keep typeset pictures within budget, dropping the farthest first.
     fn trim_pictures(&mut self) {
         let bytes = |pictures: &reader::Pictures| {
@@ -889,6 +912,7 @@ impl Surface {
             self.heading = (self.scroll - self.last_scroll).signum();
             self.last_scroll = self.scroll;
         }
+        self.track_wrap_width();
         self.prepare();
         self.fit_slide();
         let target = self.target(hwnd, hdc, rect, damage)?;
@@ -1619,6 +1643,43 @@ impl Surface {
                 );
             }
         }
+        if let Some(toast) = &self.toast {
+            if let Ok(layout) = self.typography.label(toast, 14.0, 600, false) {
+                let mut metrics =
+                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                if layout.GetMetrics(&mut metrics).is_ok() {
+                    target.SetTransform(&Matrix3x2 {
+                        M11: 1.0,
+                        M22: 1.0,
+                        M31: -(damage.left as f32) * scale,
+                        M32: -(damage.top as f32) * scale,
+                        ..Default::default()
+                    });
+                    let (w, h) = (metrics.width + 36.0, metrics.height + 18.0);
+                    let x = (self.viewport[0] - w) / 2.0;
+                    let y = self.viewport[1] - h - 28.0;
+                    let pill = target.CreateSolidColorBrush(&ink(self.colors.text), None)?;
+                    target.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: bounds(x, y, w, h),
+                            radiusX: h / 2.0,
+                            radiusY: h / 2.0,
+                        },
+                        &pill,
+                    );
+                    let label = target.CreateSolidColorBrush(&ink(self.colors.background), None)?;
+                    target.DrawTextLayout(
+                        Vector2 {
+                            X: x + 18.0,
+                            Y: y + 9.0,
+                        },
+                        &layout,
+                        &label,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+            }
+        }
         let painted = target.EndDraw(None, None);
         if painted.is_err() {
             self.bitmaps.clear();
@@ -1857,9 +1918,13 @@ impl Surface {
     }
 
     unsafe fn copy(&self, hwnd: HWND) {
-        let Some((a, b)) = self.selection.filter(|(a, b)| a != b) else {
-            return;
-        };
+        if let Some(text) = self.selected_text() {
+            crate::clipboard::write_text(hwnd, &text);
+        }
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        let (a, b) = self.selection.filter(|(a, b)| a != b)?;
         let (from, to) = (a.min(b), a.max(b));
         let mut units = Vec::new();
         for (index, block) in self.blocks.iter().enumerate().take(to.0 + 1).skip(from.0) {
@@ -1881,7 +1946,7 @@ impl Surface {
                     .take(end.saturating_sub(start)),
             );
         }
-        crate::clipboard::write_text(hwnd, &String::from_utf16_lossy(&units));
+        Some(String::from_utf16_lossy(&units))
     }
 
     fn group(&self, index: usize) -> usize {
@@ -2385,6 +2450,7 @@ pub unsafe fn zoom(hwnd: HWND, percent: usize, center_lock: bool) {
         surface.glide = None;
         surface.scroll = (center - surface.view_height() / 2.0).clamp(0.0, surface.max_scroll());
     }
+    SetTimer(hwnd, SHARPEN_TIMER, 300, None);
     InvalidateRect(hwnd, null(), 0);
 }
 
@@ -2398,6 +2464,38 @@ pub unsafe fn highlight(hwnd: HWND, source_position: Option<usize>) {
         }
     }
     InvalidateRect(hwnd, null(), 0);
+}
+
+/// What an agent sees: the text on screen and the selection, if any.
+pub unsafe fn context(hwnd: HWND, limit: usize) -> (String, Option<String>) {
+    let Some(state) = state(hwnd) else {
+        return (String::new(), None);
+    };
+    let surface = state.borrow();
+    let mut visible = String::new();
+    for block in &surface.blocks[surface.range(0.0)] {
+        if !visible.is_empty() {
+            visible.push('\n');
+        }
+        visible.extend(block.runs.iter().map(|run| run.text.as_str()));
+        if visible.chars().count() >= limit {
+            break;
+        }
+    }
+    let visible = visible.chars().take(limit).collect();
+    let selection = surface
+        .selected_text()
+        .map(|text| text.chars().take(limit).collect());
+    (visible, selection)
+}
+
+/// Show a brief note at the foot of the reader, as GTK's "Copied" toast.
+pub unsafe fn toast(hwnd: HWND, text: &str) {
+    if let Some(state) = state(hwnd) {
+        state.borrow_mut().toast = Some(text.to_owned());
+        SetTimer(hwnd, TOAST_TIMER, 1300, None);
+        InvalidateRect(hwnd, null(), 0);
+    }
 }
 
 pub unsafe fn has_selection(hwnd: HWND) -> bool {
@@ -2538,6 +2636,33 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 Some(reader::Result::Visuals(visuals)) => surface.accept_visuals(visuals),
                 None => return 0,
             }
+        }
+        WM_TIMER if w == SHARPEN_TIMER => {
+            KillTimer(hwnd, SHARPEN_TIMER);
+            use std::sync::atomic::Ordering;
+            let mut surface = state.borrow_mut();
+            // Device pixels per layout pixel, with a little headroom, in
+            // half steps so small zoom changes do not typeset again.
+            let needed = surface.zoom * surface.dpi / 96.0 * 1.15;
+            let density = ((needed * 2.0).ceil() / 2.0).clamp(3.0, 8.0);
+            let target = (density * 100.0) as u32;
+            let current = crate::formulas::DENSITY.load(Ordering::Relaxed);
+            crate::formulas::DENSITY.store(target, Ordering::Relaxed);
+            if target > current {
+                // Sharper copies replace the blurry ones in place.
+                surface.pictures.clear();
+                surface.bitmaps.clear();
+                surface.pending = false;
+                drop(surface);
+                InvalidateRect(hwnd, null(), 0);
+            }
+            return 0;
+        }
+        WM_TIMER if w == TOAST_TIMER => {
+            KillTimer(hwnd, TOAST_TIMER);
+            state.borrow_mut().toast = None;
+            InvalidateRect(hwnd, null(), 0);
+            return 0;
         }
         WM_TIMER if w == COPIED_TIMER => {
             KillTimer(hwnd, COPIED_TIMER);

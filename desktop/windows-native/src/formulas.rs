@@ -78,6 +78,7 @@ pub fn render(
             &obsolete,
             deadline,
         ) {
+            let images = wrap_wide(engine, batch, images, &obsolete, deadline);
             for (part, image) in batch.iter().zip(images).take_while(|_| !obsolete()) {
                 let Some(image) = image else {
                     result.insert(part.clone(), Rendered::Rejected);
@@ -93,6 +94,50 @@ pub fn render(
         }
     }
     result
+}
+
+/// Lay wide display formulas out again to the column, as GTK's math_wrap:
+/// a layout that cannot get narrow enough keeps its one line and scrolls.
+#[cfg(windows)]
+fn wrap_wide(
+    engine: &Path,
+    batch: &[MathSnippet],
+    mut images: Vec<Option<FormulaImage>>,
+    obsolete: &impl Fn() -> bool,
+    deadline: Instant,
+) -> Vec<Option<FormulaImage>> {
+    use std::sync::atomic::Ordering;
+    let width = WRAP_POINTS.load(Ordering::Relaxed);
+    if !BREAK_EQUATIONS.load(Ordering::Relaxed) || width == 0 {
+        return images;
+    }
+    let width = f64::from(width);
+    let wide: Vec<usize> = batch
+        .iter()
+        .zip(&images)
+        .enumerate()
+        .filter(|(_, (part, image))| {
+            part.display && image.as_ref().is_some_and(|i| i.width > width)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if wide.is_empty() {
+        return images;
+    }
+    let input: Vec<(&str, f64)> = wide
+        .iter()
+        .map(|&i| (batch[i].tex.as_str(), width))
+        .collect();
+    if let Some(layouts) =
+        run::<_, Vec<Option<FormulaImage>>>(engine, "formula-wrap-json", &input, obsolete, deadline)
+    {
+        for (index, layout) in wide.into_iter().zip(layouts) {
+            if let Some(layout) = layout.filter(|layout| layout.width <= width + 2.0) {
+                images[index] = Some(layout);
+            }
+        }
+    }
+    images
 }
 
 #[cfg(windows)]
@@ -137,11 +182,22 @@ pub fn run<Input: serde::Serialize + ?Sized, Output: serde::de::DeserializeOwned
     serde_json::from_reader(output.take(12_000_000)).ok()
 }
 
+/// Raster density in hundredths: 3× by default, more once the reader is
+/// zoomed past what 3× keeps sharp (set when a zoom settles).
+pub static DENSITY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(300);
+/// Settings › Break wide equations (off by default: they scroll sideways).
+pub static BREAK_EQUATIONS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// The column in engine points; display formulas wider than this break at
+/// top-level relations and operators when the setting is on. 0: unknown.
+pub static WRAP_POINTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn rasterize(image: FormulaImage, color: u32) -> Option<Picture> {
     let tree = usvg::Tree::from_str(&image.svg, &usvg::Options::default()).ok()?;
     // Raster density preserves glyph edges on high-DPI screens. Keep very wide
     // formulas scrollable and bound the intermediate bitmap.
-    let scale = 3.0f32.min(2_048.0 / tree.size().width().max(tree.size().height()));
+    let density = DENSITY.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+    let scale = density.min(4_096.0 / tree.size().width().max(tree.size().height()));
     let size = tree.size().scale_by(scale)?.to_int_size();
     let mut bitmap = tiny_skia::Pixmap::new(size.width(), size.height())?;
     resvg::render(

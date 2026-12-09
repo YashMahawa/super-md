@@ -7,6 +7,8 @@ mod agent;
 #[cfg(any(windows, test))]
 mod animation;
 #[cfg(windows)]
+mod bridge;
+#[cfg(windows)]
 mod callout;
 #[cfg(windows)]
 mod chrome;

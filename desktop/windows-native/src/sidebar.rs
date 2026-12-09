@@ -46,6 +46,10 @@ struct Drawer {
     offset: usize,
     selected: usize,
     hover: Option<usize>,
+    /// Rows drawn cut short: position, full name and where it sits, so
+    /// the tooltip shows only for names that do not fit, as GTK's.
+    truncated: std::cell::RefCell<Vec<(usize, Vec<u16>, RECT)>>,
+    tip: HWND,
 }
 
 impl Drawer {
@@ -196,6 +200,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             offset: 0,
             selected: 0,
             hover: None,
+            truncated: Default::default(),
+            tip: null_mut(),
         };
         SetWindowLongPtrW(
             hwnd,
@@ -236,6 +242,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let mut paint = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut paint);
             let end = (model.offset + page + 1).min(model.visible.len());
+            model.truncated.borrow_mut().clear();
             let focus = GetFocus() == hwnd;
             let painted = model
                 .canvas
@@ -312,6 +319,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 );
                 rect.left += size.cx;
                 let units: Vec<u16> = name.encode_utf16().collect();
+                let mut extent = SIZE::default();
+                GetTextExtentPoint32W(dc, units.as_ptr(), units.len() as i32, &mut extent);
+                if extent.cx > rect.right - rect.left {
+                    model
+                        .truncated
+                        .borrow_mut()
+                        .push((position, units.clone(), rect));
+                }
                 SetTextColor(dc, ink);
                 DrawTextW(
                     dc,
@@ -345,6 +360,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     return 0;
                 }
                 model.hover = hit;
+                show_full_name(hwnd, &mut model, hit);
             } else if position < model.visible.len() {
                 model.select(position, page);
                 let index = model.visible[position];
@@ -375,4 +391,91 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
     }
     InvalidateRect(hwnd, null(), 0);
     0
+}
+
+/// A tooltip with the full name, only over a name drawn cut short.
+unsafe fn show_full_name(hwnd: HWND, model: &mut Drawer, hover: Option<usize>) {
+    use windows_sys::Win32::UI::Controls::*;
+    let mut tip = model.tip;
+    if tip.is_null() {
+        tip = CreateWindowExW(
+            WS_EX_TOPMOST,
+            TOOLTIPS_CLASSW,
+            null(),
+            WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            null_mut(),
+            null_mut(),
+            null(),
+        );
+        if tip.is_null() {
+            return;
+        }
+        let mut tool = TTTOOLINFOW {
+            cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+            uFlags: TTF_TRACK | TTF_ABSOLUTE,
+            hwnd,
+            ..Default::default()
+        };
+        SendMessageW(
+            tip,
+            TTM_ADDTOOLW,
+            0,
+            (&mut tool as *mut TTTOOLINFOW) as isize,
+        );
+        SendMessageW(tip, WM_SETFONT, model.font as usize, 0);
+        model.tip = tip;
+    }
+    let mut tool = TTTOOLINFOW {
+        cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+        uFlags: TTF_TRACK | TTF_ABSOLUTE,
+        hwnd,
+        ..Default::default()
+    };
+    let found = hover.and_then(|position| {
+        model
+            .truncated
+            .borrow()
+            .iter()
+            .find(|(row, _, _)| *row == position)
+            .map(|(_, name, rect)| (name.clone(), *rect))
+    });
+    let Some((mut name, rect)) = found else {
+        SendMessageW(
+            tip,
+            TTM_TRACKACTIVATE,
+            0,
+            (&mut tool as *mut TTTOOLINFOW) as isize,
+        );
+        return;
+    };
+    name.push(0);
+    tool.lpszText = name.as_mut_ptr();
+    SendMessageW(
+        tip,
+        TTM_UPDATETIPTEXTW,
+        0,
+        (&mut tool as *mut TTTOOLINFOW) as isize,
+    );
+    let mut point = POINT {
+        x: rect.left,
+        y: rect.bottom,
+    };
+    ClientToScreen(hwnd, &mut point);
+    SendMessageW(
+        tip,
+        TTM_TRACKPOSITION,
+        0,
+        ((point.y as isize & 0xffff) << 16) | (point.x as isize & 0xffff),
+    );
+    SendMessageW(
+        tip,
+        TTM_TRACKACTIVATE,
+        1,
+        (&mut tool as *mut TTTOOLINFOW) as isize,
+    );
 }

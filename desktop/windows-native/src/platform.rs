@@ -199,6 +199,7 @@ const INSERTIONS: &[(&str, &str, Option<(usize, usize)>)] = &[
     ("Horizontal rule", "---", None),
 ];
 const EXPORT_DONE: u32 = WM_APP + 3;
+const AGENT_REQUEST: u32 = WM_APP + 21;
 const RECENT_FIRST: usize = 200;
 const EDIT: usize = 110;
 const RENDERED: usize = 111;
@@ -360,6 +361,7 @@ struct Window {
     palette: Cell<Palette>,
     exporting: Cell<bool>,
     cloud: RefCell<Option<agent::Cloud>>,
+    bridge: RefCell<Option<crate::bridge::Bridge>>,
     export_result: Arc<Mutex<Option<anyhow::Result<()>>>>,
     populating: Cell<bool>,
     font: Cell<HFONT>,
@@ -510,6 +512,10 @@ impl Window {
         self.reader.set(reader);
         {
             let session = self.session.borrow();
+            crate::formulas::BREAK_EQUATIONS.store(
+                session.preferences.break_equations,
+                std::sync::atomic::Ordering::Relaxed,
+            );
             read_surface::reading(reader, session.reading, session.preferences.reduce_motion);
         }
         self.apply_zoom();
@@ -1237,6 +1243,11 @@ impl Window {
             session.reading = appearance.reading;
             session.preferences = appearance.preferences;
             drop(session);
+            crate::formulas::BREAK_EQUATIONS.store(
+                appearance.preferences.break_equations,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            crate::formulas::WRAP_POINTS.store(0, std::sync::atomic::Ordering::Relaxed);
             read_surface::reading(
                 self.reader.get(),
                 appearance.reading,
@@ -1781,7 +1792,8 @@ impl Window {
         if !running {
             self.cloud.replace(None);
         }
-        let menu = [
+        let live = self.bridge.borrow().is_some();
+        let mut choices = vec![
             "Copy local MCP configuration",
             "Export agent skill ZIP",
             if running {
@@ -1789,12 +1801,24 @@ impl Window {
             } else {
                 "Start cloud MCP"
             },
-            "Stop cloud MCP",
         ];
-        let choices = if running { &menu[..] } else { &menu[..3] };
-        let Some(action) = picker::choose(parent, "AI agents", "", choices) else {
+        if running {
+            choices.push("Stop cloud MCP");
+        }
+        choices.push(if live {
+            "Turn off live agent access"
+        } else {
+            "Turn on live agent access (agents read, edit and see open notes)"
+        });
+        let Some(action) = picker::choose(parent, "AI agents", "", &choices) else {
             return;
         };
+        if action == choices.len() - 1 {
+            self.session.borrow_mut().live_agents = !live;
+            self.live_agents(parent);
+            let _ = self.persist();
+            return;
+        }
         if action == 3 {
             self.cloud.replace(None);
             return;
@@ -1901,6 +1925,233 @@ impl Window {
                 "Could not open the clipboard.",
                 MB_OK | MB_ICONERROR,
             );
+        }
+    }
+
+    /// Start or stop the live bridge to match the setting.
+    unsafe fn live_agents(&self, hwnd: HWND) {
+        let on = self.session.borrow().live_agents;
+        if on == self.bridge.borrow().is_some() {
+            return;
+        }
+        if !on {
+            self.bridge.replace(None);
+            return;
+        }
+        match crate::bridge::start(hwnd, AGENT_REQUEST) {
+            Ok(bridge) => {
+                self.bridge.replace(Some(bridge));
+            }
+            Err(error) => {
+                self.session.borrow_mut().live_agents = false;
+                message(
+                    hwnd,
+                    &format!("Live agent access could not start: {error}"),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+        }
+    }
+
+    /// One request from an agent, on the window thread, as GTK's bridge.
+    unsafe fn agent_request(
+        &self,
+        hwnd: HWND,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        use serde_json::{json, Value};
+        let mode_name = |mode: Mode| match mode {
+            Mode::Read => "read",
+            Mode::Live => "live",
+            Mode::Source => "source",
+            Mode::Split => "split",
+        };
+        // Every open note: the active one reads from the editor.
+        let active_source = self.source_text();
+        let mut tabs = Vec::new();
+        {
+            let inactive = self.inactive.borrow();
+            let document = self.document.borrow();
+            let count = inactive.len() + 1;
+            let mut rest = inactive.iter();
+            for position in 0..count {
+                let is_active = position == self.active.get();
+                let doc = if is_active {
+                    &*document
+                } else {
+                    rest.next().unwrap()
+                };
+                let source = if is_active {
+                    active_source.clone()
+                } else {
+                    doc.text().to_owned()
+                };
+                let path = doc
+                    .path()
+                    .map(|path| {
+                        let path = path.display().to_string();
+                        path.strip_prefix(r"\\?\")
+                            .map(str::to_owned)
+                            .unwrap_or(path)
+                    })
+                    .unwrap_or_default();
+                let id = if path.is_empty() {
+                    format!("draft-{position}")
+                } else {
+                    format!("tab-{}", &crate::bridge::revision(&path)[..12])
+                };
+                tabs.push((id, position, is_active, label(doc), path, doc.dirty, source));
+            }
+        }
+        let action = payload["action"].as_str().unwrap_or_default();
+        if action == "list_tabs" {
+            let list: Vec<Value> = tabs
+                .iter()
+                .map(|(id, _, active, title, path, dirty, source)| {
+                    json!({
+                        "id": id,
+                        "windowId": "main",
+                        "title": title,
+                        "path": path,
+                        "format": "markdown",
+                        "isDirty": dirty,
+                        "sourceLength": source.chars().count(),
+                        "revision": crate::bridge::revision(source),
+                        "active": active,
+                    })
+                })
+                .collect();
+            return Ok(json!({ "tabs": list }));
+        }
+        let tab_id = payload["tabId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 128)
+            .ok_or("tabId is required")?;
+        let (id, position, active, title, _, dirty, source) = tabs
+            .into_iter()
+            .find(|tab| tab.0 == tab_id)
+            .ok_or("The requested live tab is no longer open")?;
+        let current = crate::bridge::revision(&source);
+        let base =
+            json!({ "tabId": id, "revision": current, "sourceLength": source.chars().count() });
+        let merge = |extra: Value| {
+            let mut value = base.clone();
+            if let (Value::Object(target), Value::Object(extra)) = (&mut value, extra) {
+                target.extend(extra);
+            }
+            value
+        };
+        let check_revision = || -> Result<(), String> {
+            (payload["expectedRevision"].as_str() == Some(current.as_str()))
+                .then_some(())
+                .ok_or_else(|| {
+                    "Revision conflict: the note changed; read it again before editing".to_owned()
+                })
+        };
+        let need_active = || -> Result<(), String> {
+            active.then_some(()).ok_or_else(|| {
+                "The note is not on screen; activate its tab and try again".to_owned()
+            })
+        };
+        match action {
+            "get_source" => Ok(merge(
+                json!({ "source": source, "title": title, "isDirty": dirty }),
+            )),
+            "set_source" => {
+                need_active()?;
+                check_revision()?;
+                let next = payload["source"].as_str().ok_or("source must be text")?;
+                self.populating.set(true);
+                self.set_editor_text(wide(next).as_ptr());
+                self.populating.set(false);
+                self.document.borrow_mut().dirty = true;
+                self.refresh_tabs(hwnd);
+                match self.mode.get() {
+                    Mode::Live => self.refresh_live(true),
+                    Mode::Read | Mode::Split => self.render(),
+                    Mode::Source => {}
+                }
+                Ok(json!({
+                    "tabId": id,
+                    "revision": crate::bridge::revision(next),
+                    "sourceLength": next.chars().count(),
+                    "isDirty": true,
+                }))
+            }
+            "get_context" => {
+                let limit = payload["limit"].as_u64().unwrap_or(6000).clamp(1, 12_000) as usize;
+                let mode = self.mode.get();
+                let (visible, selection) = if active && matches!(mode, Mode::Read | Mode::Split) {
+                    read_surface::context(self.reader.get(), limit)
+                } else {
+                    let start = if active {
+                        visible_character(self.source.get()).max(0) as usize
+                    } else {
+                        0
+                    };
+                    (source.chars().skip(start).take(limit).collect(), None)
+                };
+                Ok(merge(json!({
+                    "title": title,
+                    "mode": mode_name(if active { mode } else { Mode::Read }),
+                    "active": active,
+                    "isDirty": dirty,
+                    "visibleText": visible,
+                    "selection": selection,
+                })))
+            }
+            "latex_review" => {
+                let repairs = smd_document::repair::suggest_repairs(&source);
+                let clip = |text: &str| text.chars().take(2000).collect::<String>();
+                let view: Vec<Value> = repairs
+                    .iter()
+                    .take(40)
+                    .enumerate()
+                    .map(|(index, repair)| {
+                        json!({
+                            "index": index,
+                            "before": clip(&repair.before),
+                            "after": clip(&repair.after),
+                            "reason": repair.reason,
+                        })
+                    })
+                    .collect();
+                let truncated = view.len() < repairs.len();
+                Ok(merge(
+                    json!({ "repairs": view, "total": repairs.len(), "truncated": truncated }),
+                ))
+            }
+            "render_tab" => {
+                need_active()?;
+                let width = payload["width"].as_u64().unwrap_or(1600).clamp(64, 1600) as u32;
+                let jpeg = match payload["imageFormat"].as_str().unwrap_or("png") {
+                    "png" => false,
+                    "jpeg" => true,
+                    _ => return Err("imageFormat must be png or jpeg".into()),
+                };
+                let (data, w, h) = capture_view(hwnd, width, jpeg)?;
+                Ok(merge(json!({
+                    "title": title,
+                    "mode": mode_name(self.mode.get()),
+                    "mime_type": if jpeg { "image/jpeg" } else { "image/png" },
+                    "data": base64_encode(&data),
+                    "width": w,
+                    "height": h,
+                })))
+            }
+            "activate_document" | "open_document" => {
+                if !active {
+                    self.select(hwnd, position);
+                }
+                Ok(merge(json!({ "active": true })))
+            }
+            "save_document" => {
+                need_active()?;
+                check_revision()?;
+                self.save(hwnd, false);
+                Ok(merge(json!({ "saving": true })))
+            }
+            _ => Err("This operation is not available in the Windows edition yet".into()),
         }
     }
 
@@ -3044,6 +3295,7 @@ impl Window {
         match action {
             READER_COPY => {
                 SendMessageW(self.reader.get(), WM_COPY, 0, 0);
+                read_surface::toast(self.reader.get(), "Copied");
             }
             READER_SELECT_ALL => read_surface::select_all(self.reader.get()),
             READER_COPY_IMAGE | READER_COPY_SVG | READER_COPY_TEX | READER_COPY_TABLE
@@ -3063,6 +3315,7 @@ impl Window {
                         }
                         _ => continue,
                     }
+                    read_surface::toast(self.reader.get(), "Copied");
                     break;
                 }
             }
@@ -3478,6 +3731,78 @@ unsafe extern "system" fn tooltip_proc(
         _ => {}
     }
     DefSubclassProc(hwnd, msg, w, l)
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// What the window shows, as an image no wider than `width`, for agents.
+unsafe fn capture_view(hwnd: HWND, width: u32, jpeg: bool) -> Result<(Vec<u8>, u32, u32), String> {
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    let (w, h) = (client.right.max(1), client.bottom.max(1));
+    let screen = GetDC(hwnd);
+    let memory = CreateCompatibleDC(screen);
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader.biSize = std::mem::size_of_val(&info.bmiHeader) as u32;
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    let mut bits = null_mut();
+    let bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if bitmap.is_null() || bits.is_null() {
+        DeleteDC(memory);
+        ReleaseDC(hwnd, screen);
+        return Err("Could not capture the view".into());
+    }
+    let previous = SelectObject(memory, bitmap);
+    // PW_CLIENTONLY | PW_RENDERFULLCONTENT: includes GPU-drawn content.
+    if windows_sys::Win32::Storage::Xps::PrintWindow(hwnd, memory, 3) == 0 {
+        BitBlt(memory, 0, 0, w, h, screen, 0, 0, SRCCOPY);
+    }
+    let pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for pixel in pixels.chunks_exact(4) {
+        rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+    }
+    SelectObject(memory, previous);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(hwnd, screen);
+    let mut image =
+        image::RgbImage::from_raw(w as u32, h as u32, rgb).ok_or("Could not capture the view")?;
+    if image.width() > width {
+        let height = (image.height() as u64 * width as u64 / image.width() as u64).max(1) as u32;
+        image =
+            image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
+    }
+    let mut data = Vec::new();
+    let format = if jpeg {
+        image::ImageFormat::Jpeg
+    } else {
+        image::ImageFormat::Png
+    };
+    image
+        .write_to(&mut std::io::Cursor::new(&mut data), format)
+        .map_err(|error| error.to_string())?;
+    Ok((data, image.width(), image.height()))
 }
 
 unsafe fn frame_border(hwnd: HWND) -> i32 {
@@ -3909,6 +4234,12 @@ unsafe extern "system" fn window_proc(
             }
         }
         EXPORT_DONE => window.finish_export(hwnd),
+        AGENT_REQUEST if lparam != 0 => {
+            let request = Box::from_raw(lparam as *mut crate::bridge::Request);
+            let _ = request
+                .reply
+                .send(window.agent_request(hwnd, &request.payload));
+        }
         WM_GETMINMAXINFO if lparam != 0 => {
             let info = &mut *(lparam as *mut MINMAXINFO);
             info.ptMinTrackSize.x = window.scale(hwnd, 945);
@@ -4354,6 +4685,7 @@ pub fn run() {
         ))),
         exporting: Cell::new(false),
         cloud: RefCell::new(None),
+        bridge: RefCell::new(None),
         export_result: Arc::new(Mutex::new(None)),
     });
     unsafe {
@@ -4408,6 +4740,7 @@ pub fn run() {
         }
         ShowWindow(hwnd, SW_SHOW);
         window.refresh_workspace(hwnd);
+        window.live_agents(hwnd);
         let mut event = MSG::default();
         while GetMessageW(&mut event, null_mut(), 0, 0) > 0 {
             if event.message == WM_MOUSEMOVE && window.fullscreen.get().is_some() {

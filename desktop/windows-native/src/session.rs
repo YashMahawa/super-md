@@ -91,6 +91,9 @@ pub struct Preferences {
     pub youtube_cards: bool,
     pub split_sync: bool,
     pub reduce_motion: bool,
+    /// Break wide display equations onto lines (off: they scroll).
+    #[serde(default)]
+    pub break_equations: bool,
 }
 
 impl Default for Preferences {
@@ -101,6 +104,7 @@ impl Default for Preferences {
             youtube_cards: true,
             split_sync: true,
             reduce_motion: false,
+            break_equations: false,
         }
     }
 }
@@ -108,6 +112,8 @@ impl Default for Preferences {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Session {
+    /// Live Agent Access: the local bridge `reze agent mcp` talks to.
+    pub live_agents: bool,
     pub paths: Vec<PathBuf>,
     pub modes: BTreeMap<PathBuf, Mode>,
     pub active: Option<PathBuf>,
