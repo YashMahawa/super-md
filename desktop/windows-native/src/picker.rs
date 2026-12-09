@@ -411,7 +411,7 @@ unsafe extern "system" fn dialog_proc(
             SendMessageW(
                 control,
                 WM_SETFONT,
-                GetStockObject(DEFAULT_GUI_FONT) as usize,
+                crate::platform::ui_font(dialog) as usize,
                 1,
             );
         }

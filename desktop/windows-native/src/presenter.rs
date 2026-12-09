@@ -298,7 +298,7 @@ unsafe extern "system" fn window_proc(
             SendMessageW(
                 title,
                 WM_SETFONT,
-                GetStockObject(DEFAULT_GUI_FONT) as usize,
+                crate::platform::ui_font(hwnd) as usize,
                 1,
             );
         }
@@ -331,7 +331,7 @@ unsafe extern "system" fn window_proc(
             SendMessageW(
                 control,
                 WM_SETFONT,
-                GetStockObject(DEFAULT_GUI_FONT) as usize,
+                crate::platform::ui_font(hwnd) as usize,
                 1,
             );
         }
@@ -404,7 +404,7 @@ unsafe extern "system" fn window_proc(
             area.left += scale(hwnd, 24);
             area.right -= scale(hwnd, 246);
             let title = wide(&state.label.borrow());
-            let old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+            let old = SelectObject(dc, crate::platform::ui_font(hwnd));
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, state.colors[1]);
             DrawTextW(
@@ -442,7 +442,7 @@ unsafe extern "system" fn window_proc(
                         (item.itemState & ODS_FOCUS != 0).then_some(ink),
                     );
                 });
-                let old = SelectObject(item.hDC, GetStockObject(DEFAULT_GUI_FONT));
+                let old = SelectObject(item.hDC, crate::platform::ui_font(item.hwndItem));
                 let mut rect = item.rcItem;
                 SetBkMode(item.hDC, TRANSPARENT as i32);
                 SetTextColor(item.hDC, ink);

@@ -119,6 +119,12 @@ const MAXIMIZE: usize = 171;
 const CLOSE_WINDOW: usize = 172;
 const STUDY_TIMER: usize = 4;
 const STUDY_SLIDE_TIMER: usize = 5;
+/// The mode pill springing into place after a switch.
+const MODE_TIMER: usize = 6;
+const MODE_SECONDS: f32 = 0.32;
+/// The workspace sidebar sliding in.
+const SIDEBAR_TIMER: usize = 7;
+const SIDEBAR_SECONDS: f32 = 0.26;
 const STUDY_CLASS: *const u16 = windows_sys::w!("SuperMD.Study");
 /// The study bar's buttons, right to left.
 const STUDY_BUTTONS: &[(usize, &str)] = &[
@@ -362,6 +368,8 @@ struct Window {
     study: Cell<HWND>,
     study_shown: Cell<bool>,
     study_slide: Cell<Option<(std::time::Instant, bool)>>,
+    mode_pop: Cell<Option<std::time::Instant>>,
+    sidebar_slide: Cell<Option<std::time::Instant>>,
     study_hover: Cell<usize>,
     tooltip: Cell<HWND>,
     buttons: RefCell<Vec<HWND>>,
@@ -577,6 +585,11 @@ impl Window {
             return false;
         }
         self.source.set(source);
+        // Advanced typography: kerning, ligatures and sub-pixel positions,
+        // as modern Windows apps (Notepad, WordPad) draw Rich Edit text.
+        const EM_SETTYPOGRAPHYOPTIONS: u32 = WM_USER + 202;
+        const TO_ADVANCEDTYPOGRAPHY: usize = 1;
+        SendMessageW(source, EM_SETTYPOGRAPHYOPTIONS, TO_ADVANCEDTYPOGRAPHY, TO_ADVANCEDTYPOGRAPHY as isize);
         SendMessageW(source, WM_SETFONT, self.font.get() as usize, 1);
         apply_spell_check(source, self.session.borrow().preferences.spell_check);
         SetWindowSubclass(
@@ -720,9 +733,22 @@ impl Window {
         } else {
             0
         };
+        let slide = match self.sidebar_slide.get() {
+            Some(start) if show_tree => {
+                let t = (start.elapsed().as_secs_f32() / SIDEBAR_SECONDS).min(1.0);
+                let eased = if self.session.borrow().preferences.expressive_motion {
+                    let (c1, u) = (1.2_f32, t - 1.0);
+                    1.0 + (c1 + 1.0) * u.powi(3) + c1 * u.powi(2)
+                } else {
+                    1.0 - (1.0 - t).powi(3)
+                };
+                ((eased - 1.0) * sidebar as f32).round() as i32
+            }
+            _ => 0,
+        };
         MoveWindow(
             self.tree.get(),
-            margin,
+            margin + slide,
             top,
             sidebar.saturating_sub(margin * 2),
             height,
@@ -1039,7 +1065,17 @@ impl Window {
                         } else {
                             radius
                         };
-                        canvas.rounded(rect, radius as f32, color, outline);
+                        let pill = if active && self.mode_pop.get().is_some() {
+                            // Grows from 70 % of the button, as the GTK switcher.
+                            let scale = 0.7 + 0.3 * self.mode_scale();
+                            let (w, h) = ((rect.right - rect.left) as f32, (rect.bottom - rect.top) as f32);
+                            let (dx, dy) = ((w * (1.0 - scale) / 2.0).round() as i32, (h * (1.0 - scale) / 2.0).round() as i32);
+                            RECT { left: rect.left + dx, top: rect.top + dy, right: rect.right - dx, bottom: rect.bottom - dy }
+                        } else {
+                            rect
+                        };
+                        let radius = radius.min((pill.bottom - pill.top) / 2);
+                        canvas.rounded(pill, radius as f32, color, outline);
                     })
                     .is_ok()
             });
@@ -2967,6 +3003,10 @@ impl Window {
             mode
         };
         let previous = self.mode.replace(mode);
+        if previous != mode && !self.session.borrow().preferences.reduce_motion {
+            self.mode_pop.set(Some(std::time::Instant::now()));
+            SetTimer(parent, MODE_TIMER, 8, None);
+        }
         // Live and Source both colour the editor; switching between them
         // restyles from scratch.
         if matches!(previous, Mode::Live | Mode::Source) && mode != previous {
@@ -3249,6 +3289,71 @@ impl Window {
             .set(Some((std::time::Instant::now(), show)));
         SetTimer(hwnd, STUDY_SLIDE_TIMER, 8, None);
         self.slide_study(hwnd);
+    }
+
+    /// How far the mode pill has grown, 0..1 (past 1 briefly with
+    /// expressive motion), or 1 when still.
+    fn mode_scale(&self) -> f32 {
+        let Some(start) = self.mode_pop.get() else { return 1.0 };
+        let t = (start.elapsed().as_secs_f32() / MODE_SECONDS).min(1.0);
+        if self.session.borrow().preferences.expressive_motion {
+            // Back-ease: overshoots a little and settles, like GTK's spring.
+            let (c1, u) = (1.7_f32, t - 1.0);
+            1.0 + (c1 + 1.0) * u.powi(3) + c1 * u.powi(2)
+        } else {
+            1.0 - (1.0 - t).powi(3)
+        }
+    }
+
+    unsafe fn slide_sidebar(&self, hwnd: HWND) {
+        if self.sidebar_open.get() && !self.session.borrow().preferences.reduce_motion {
+            self.sidebar_slide.set(Some(std::time::Instant::now()));
+            SetTimer(hwnd, SIDEBAR_TIMER, 8, None);
+        }
+    }
+
+    /// Only the tree moves while it slides; the note settles at once.
+    unsafe fn sidebar_frame(&self, hwnd: HWND) {
+        let Some(start) = self.sidebar_slide.get() else {
+            KillTimer(hwnd, SIDEBAR_TIMER);
+            return;
+        };
+        let done = start.elapsed().as_secs_f32() >= SIDEBAR_SECONDS;
+        if done {
+            KillTimer(hwnd, SIDEBAR_TIMER);
+            self.sidebar_slide.set(None);
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(self.tree.get(), &mut rect);
+        let mut origin = POINT { x: rect.left, y: rect.top };
+        ScreenToClient(hwnd, &mut origin);
+        let sidebar = self.scale(hwnd, 213);
+        let margin = self.scale(hwnd, 12);
+        let t = (start.elapsed().as_secs_f32() / SIDEBAR_SECONDS).min(1.0);
+        let eased = if self.session.borrow().preferences.expressive_motion {
+            let (c1, u) = (1.2_f32, t - 1.0);
+            1.0 + (c1 + 1.0) * u.powi(3) + c1 * u.powi(2)
+        } else {
+            1.0 - (1.0 - t).powi(3)
+        };
+        let x = margin + if done { 0 } else { ((eased - 1.0) * sidebar as f32).round() as i32 };
+        SetWindowPos(self.tree.get(), null_mut(), x, origin.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    unsafe fn pop_mode(&self, hwnd: HWND) {
+        let done = self
+            .mode_pop
+            .get()
+            .is_none_or(|start| start.elapsed().as_secs_f32() >= MODE_SECONDS);
+        if done {
+            KillTimer(hwnd, MODE_TIMER);
+            self.mode_pop.set(None);
+        }
+        for (&(id, _), &button) in TOOLBAR.iter().zip(self.buttons.borrow().iter()) {
+            if matches!(id, LIVE | SOURCE | READ | SPLIT) {
+                InvalidateRect(button, null(), 0);
+            }
+        }
     }
 
     unsafe fn slide_study(&self, hwnd: HWND) {
@@ -4595,6 +4700,8 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_TIMER if wparam == STUDY_SLIDE_TIMER => window.slide_study(hwnd),
+        WM_TIMER if wparam == MODE_TIMER => window.pop_mode(hwnd),
+        WM_TIMER if wparam == SIDEBAR_TIMER => window.sidebar_frame(hwnd),
         WM_ACTIVATE => {
             InvalidateRect(window.reader.get(), null(), 0);
             return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -4804,6 +4911,7 @@ unsafe extern "system" fn window_proc(
             (SIDEBAR, 0) => {
                 if window.session.borrow().workspace.is_some() {
                     window.sidebar_open.set(!window.sidebar_open.get());
+                    window.slide_sidebar(hwnd);
                     window.layout(hwnd);
                 } else if let Some(path) = choose_workspace(hwnd) {
                     window.sidebar_open.set(true);
@@ -4983,6 +5091,21 @@ unsafe fn system_dark() -> bool {
 /// Accessibility › Interface text size, in percent (Default … Largest).
 pub(crate) static INTERFACE_SIZE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 
+/// Reze's interface font at this window's DPI, shared and kept for the
+/// run: dialogs, pickers and bars use it instead of the 8 pt system font.
+pub(crate) unsafe fn ui_font(hwnd: HWND) -> HFONT {
+    static FONTS: std::sync::Mutex<Vec<(u32, u32, usize)>> = std::sync::Mutex::new(Vec::new());
+    let dpi = GetDpiForWindow(hwnd).max(96);
+    let percent = INTERFACE_SIZE.load(std::sync::atomic::Ordering::Relaxed);
+    let Ok(mut fonts) = FONTS.lock() else { return chrome_font(hwnd) };
+    if let Some(&(_, _, font)) = fonts.iter().find(|&&(d, p, _)| d == dpi && p == percent) {
+        return font as HFONT;
+    }
+    let font = chrome_font(hwnd);
+    fonts.push((dpi, percent, font as usize));
+    font
+}
+
 unsafe fn chrome_font(hwnd: HWND) -> HFONT {
     let percent = INTERFACE_SIZE.load(std::sync::atomic::Ordering::Relaxed).clamp(100, 150);
     CreateFontW(
@@ -4997,7 +5120,8 @@ unsafe fn chrome_font(hwnd: HWND) -> HFONT {
         1,
         0,
         0,
-        ANTIALIASED_QUALITY as u32,
+        // ClearType, natural widths: the system's own UI text.
+        CLEARTYPE_NATURAL_QUALITY as u32,
         0,
         wide(crate::fonts::CHROME).as_ptr(),
     )
@@ -5096,6 +5220,8 @@ pub fn run() {
         study: Cell::new(null_mut()),
         study_shown: Cell::new(false),
         study_slide: Cell::new(None),
+        mode_pop: Cell::new(None),
+        sidebar_slide: Cell::new(None),
         study_hover: Cell::new(0),
         tooltip: Cell::new(null_mut()),
         buttons: RefCell::new(Vec::new()),

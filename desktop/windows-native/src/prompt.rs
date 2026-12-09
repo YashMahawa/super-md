@@ -78,7 +78,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> is
         let instance = GetModuleHandleW(null());
         let text = wide(&model.message.replace("\r\n", "\n").replace('\n', "\r\n"));
         let font = if model.style.font.is_null() {
-            GetStockObject(DEFAULT_GUI_FONT)
+            crate::platform::ui_font(hwnd)
         } else {
             model.style.font
         };
