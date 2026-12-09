@@ -304,27 +304,37 @@ impl Search {
             message.push_str(&trf!("{count} files or folders could not be read", count = results.skipped));
         }
         status.set_text(&message);
-        let rows: Vec<_> = results
-            .hits
-            .iter()
-            .map(|hit| {
+        // Grouped per note: the note's name and count, then its matches
+        // as clean snippets (a header opens the note's first match).
+        let mut rows = Vec::with_capacity(results.hits.len() * 2);
+        let mut targets = Vec::with_capacity(rows.capacity());
+        for (index, hit) in results.hits.iter().enumerate() {
+            if index == 0 || results.hits[index - 1].path != hit.path {
                 let name = self
                     .root
                     .as_ref()
                     .and_then(|root| hit.path.strip_prefix(root).ok())
                     .unwrap_or_else(|| Path::new(hit.path.file_name().unwrap_or_default()));
-                let path = glib::markup_escape_text(&name.to_string_lossy());
-                format!(
-                    "<b>{path}</b>  ·  {}\n{}<b>{}</b>{}",
-                    hit.line,
-                    glib::markup_escape_text(&hit.before),
-                    glib::markup_escape_text(&hit.matched),
-                    glib::markup_escape_text(&hit.after)
-                )
-            })
-            .collect();
+                let count = results.hits[index..].iter().take_while(|other| other.path == hit.path).count();
+                let count = if count == 1 { tr("1 match").to_owned() } else { trf!("{count} matches", count = count) };
+                rows.push(format!(
+                    "<b>{}</b>  <span alpha=\"60%\">{}</span>",
+                    glib::markup_escape_text(&name.to_string_lossy()),
+                    glib::markup_escape_text(&count)
+                ));
+                targets.push(hit.clone());
+            }
+            rows.push(format!(
+                "<span alpha=\"55%\">{}</span>    {}<b>{}</b>{}",
+                hit.line,
+                glib::markup_escape_text(clean_snippet(&hit.before, true).trim_start()),
+                glib::markup_escape_text(&hit.matched),
+                glib::markup_escape_text(&clean_snippet(&hit.after, false))
+            ));
+            targets.push(hit.clone());
+        }
         let labels: Vec<_> = rows.iter().map(String::as_str).collect();
-        self.results.replace(results.hits);
+        self.results.replace(targets);
         list.splice(0, list.n_items(), &labels);
     }
 }
@@ -485,6 +495,19 @@ fn matches_in(
     }
 }
 
+/// A snippet without Markdown's syntax: emphasis and code marks, a line's
+/// heading, quote or list marker, and links reduced to their text.
+fn clean_snippet(text: &str, line_start: bool) -> String {
+    use std::sync::OnceLock;
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    static MARKER: OnceLock<Regex> = OnceLock::new();
+    let link = LINK.get_or_init(|| Regex::new(r"!?\[([^\]]*)\]\([^)]*\)").unwrap());
+    let marker = MARKER.get_or_init(|| Regex::new(r"^\s*(?:(?:#{1,6}|>|[-*+](?:\s+\[[ xX]\])?|\d+[.)])\s+)+").unwrap());
+    let text = if line_start { marker.replace(text, "") } else { text.into() };
+    let text = link.replace_all(&text, "$1");
+    text.replace("**", "").replace("__", "").replace("~~", "").replace('`', "")
+}
+
 fn in_diagram(line: &str, fence: &mut Option<(char, usize, bool)>) -> bool {
     let line = line.trim_start();
     if let Some((delimiter, width, diagram)) = *fence {
@@ -512,4 +535,16 @@ fn in_diagram(line: &str, fence: &mut Option<(char, usize, bool)>) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_snippet;
+
+    #[test]
+    fn snippets_drop_markdown_syntax() {
+        assert_eq!(clean_snippet("## The **bold** and `code` of ", true), "The bold and code of ");
+        assert_eq!(clean_snippet("> - [x] see [the docs](https://x.y) and ![a cat](cat.png)", true), "see the docs and a cat");
+        assert_eq!(clean_snippet(" - not a marker mid-line", false), " - not a marker mid-line");
+    }
 }
