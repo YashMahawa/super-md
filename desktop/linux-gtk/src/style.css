@@ -1376,14 +1376,18 @@ popover scrolledwindow > scrollbar:hover slider { background-color: alpha(@smd_a
 .supermd-window button.recent-clear:hover { background: @smd_surface_high; color: @smd_text; }
 .supermd-window button.recent-clear:disabled { opacity: 0; }
 
-/* Wide blocks (`wide.rs`): display maths, tables and code wider than the
-   column scroll sideways on their own. A soft shade at an edge shows there
-   is more that way; the thin overlay scrollbar appears on hover. */
-.wide-block undershoot.left { background-image: linear-gradient(to right, alpha(@smd_text, .16), alpha(@smd_text, 0) 28px); }
-.wide-block undershoot.right { background-image: linear-gradient(to left, alpha(@smd_text, .16), alpha(@smd_text, 0) 28px); }
+/* Wide blocks (`wide.rs`): display maths and tables wider than the column
+   scroll sideways on their own. The content itself fades out at an edge
+   with more beyond it (a mask, no shade painted on top), and a slim bar in
+   the accent shows where the block is scrolled: on hover, focus or while
+   scrolling, fading out after about a second (GTK's overlay scrollbar,
+   which honours reduced motion). */
+.wide-block undershoot, .wide-block overshoot { background: none; box-shadow: none; }
 .wide-block:focus-visible { outline: 2px solid alpha(@smd_accent, .7); outline-offset: 2px; }
-.wide-block scrollbar.horizontal slider { min-height: 4px; }
 .code-scroll-text, .code-scroll-text text { background: transparent; color: @smd_text; }
+.wide-block > scrollbar.horizontal, .wide-block > scrollbar.horizontal > range > trough { background: none; border: none; box-shadow: none; }
+.wide-block > scrollbar.horizontal slider { min-height: 3px; min-width: 24px; margin: 3px 2px 2px; border: none; border-radius: 3px; background-color: alpha(@smd_accent, .5); }
+.wide-block > scrollbar.horizontal.hovering slider, .wide-block > scrollbar.horizontal.dragging slider { min-height: 5px; margin-top: 1px; background-color: alpha(@smd_accent, .75); }
 
 /* Theme colour swatches: round, and the chosen one springs into a rounded
    square (Material 3 Expressive shape morph). */

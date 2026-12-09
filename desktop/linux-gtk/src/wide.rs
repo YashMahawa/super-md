@@ -12,10 +12,283 @@ thread_local! {
     static HOVERED: RefCell<glib::WeakRef<gtk::ScrolledWindow>> = RefCell::new(glib::WeakRef::new());
 }
 
+/// How far the content fades out at an edge with more beyond it.
+const FADE: f32 = 28.0;
+/// Room under an overflowing block for its scroll indicator.
+const ROOM: i32 = 9;
+/// The indicator's thickness.
+const BAR: f32 = 3.0;
+/// How long the indicator stays after the last hover, focus or scroll.
+const LINGER: std::time::Duration = std::time::Duration::from_millis(1000);
+
+mod imp {
+    use gtk::{glib, graphene, gsk, prelude::*, subclass::prelude::*};
+    use std::cell::{Cell, RefCell};
+    use std::time::Instant;
+
+    /// A wide block's content, faded out toward an edge that has more
+    /// beyond it: an alpha mask, so it blends into whatever is behind
+    /// (page, callout, table cell) and never paints a colour on top. Under
+    /// an overflowing block, a slim bar shows how far it is scrolled.
+    #[derive(Default)]
+    pub struct Fade {
+        pub(super) adjustment: RefCell<Option<gtk::Adjustment>>,
+        pub(super) overflowing: Cell<bool>,
+        /// The indicator's opacity now, and when it was last asked for.
+        pub(super) shown: Cell<f32>,
+        pub(super) poked: Cell<Option<Instant>>,
+        pub(super) held: Cell<bool>,
+        pub(super) tick: RefCell<Option<gtk::TickCallbackId>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Fade {
+        const NAME: &'static str = "SmdWideFade";
+        type Type = super::Fade;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Fade {
+        fn dispose(&self) {
+            if let Some(tick) = self.tick.take() {
+                tick.remove();
+            }
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Fade {
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let Some(child) = self.obj().first_child() else { return (0, 0, -1, -1) };
+            let room = if self.overflowing.get() { super::ROOM } else { 0 };
+            match orientation {
+                gtk::Orientation::Vertical => {
+                    let (min, nat, _, _) = child.measure(orientation, for_size);
+                    (min + room, nat + room, -1, -1)
+                }
+                _ => {
+                    let (min, nat, _, _) = child.measure(orientation, (for_size - room).max(-1));
+                    (min, nat, -1, -1)
+                }
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _: i32) {
+            if let Some(child) = self.obj().first_child() {
+                let room = if self.overflowing.get() { super::ROOM } else { 0 };
+                child.allocate(width, (height - room).max(0), -1, None);
+            }
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let fade = self.obj();
+            let Some(child) = fade.first_child() else { return };
+            let Some(adjustment) = self.adjustment.borrow().clone() else {
+                fade.snapshot_child(&child, snapshot);
+                return;
+            };
+            let (value, page, upper) = (adjustment.value() as f32, adjustment.page_size() as f32, adjustment.upper() as f32);
+            let end = upper - page;
+            // Each fade grows in over the first FADE pixels scrolled from
+            // its end, so it appears and leaves smoothly at the start and
+            // the end instead of switching.
+            let left = (value / super::FADE).clamp(0.0, 1.0);
+            let right = ((end - value) / super::FADE).clamp(0.0, 1.0);
+            let height = child.height() as f32;
+            if page <= 0.0 || (left <= 0.0 && right <= 0.0) {
+                fade.snapshot_child(&child, snapshot);
+            } else {
+                let reach = (super::FADE / page).min(0.5);
+                let opaque = gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
+                let at = |offset: f32, strength: f32| gsk::ColorStop::new(offset, gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 1.0 - strength));
+                snapshot.push_mask(gsk::MaskMode::Alpha);
+                snapshot.append_linear_gradient(
+                    &graphene::Rect::new(value, 0.0, page, height),
+                    &graphene::Point::new(value, 0.0),
+                    &graphene::Point::new(value + page, 0.0),
+                    &[at(0.0, left), gsk::ColorStop::new(reach, opaque), gsk::ColorStop::new(1.0 - reach, opaque), at(1.0, right)],
+                );
+                snapshot.pop();
+                fade.snapshot_child(&child, snapshot);
+                snapshot.pop();
+            }
+            let shown = self.shown.get();
+            if self.overflowing.get() && shown > 0.0 && upper > 0.0 {
+                // Its length is the share of the block in view, its place
+                // how far the block is scrolled.
+                let length = (page * page / upper).max(24.0);
+                let x = value + (page - length) * if end > 0.0 { value / end } else { 0.0 };
+                let y = height + (super::ROOM as f32 - super::BAR) / 2.0;
+                // The accent, so it never reads as a table rule.
+                let color = crate::appearance::Skin::role("primary");
+                let bar = gsk::RoundedRect::from_rect(graphene::Rect::new(x, y, length, super::BAR), super::BAR / 2.0);
+                snapshot.push_rounded_clip(&bar);
+                snapshot.append_color(&gtk::gdk::RGBA::new(color.red(), color.green(), color.blue(), 0.6 * shown), bar.bounds());
+                snapshot.pop();
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct Fade(ObjectSubclass<imp::Fade>)
+        @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Fade {
+    fn adjustment_changed(&self) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let imp = self.imp();
+        let Some(adjustment) = imp.adjustment.borrow().clone() else { return };
+        let overflowing = adjustment.upper() - adjustment.page_size() > 0.5;
+        if imp.overflowing.replace(overflowing) != overflowing {
+            self.queue_resize();
+        }
+        self.queue_draw();
+    }
+
+    /// Show the indicator now; it fades out after `LINGER` unless `hold`
+    /// keeps it (while hovered or focused).
+    fn poke(&self, hold: Option<bool>) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let imp = self.imp();
+        if !imp.overflowing.get() {
+            return;
+        }
+        if let Some(hold) = hold {
+            imp.held.set(hold);
+        }
+        imp.poked.set(Some(std::time::Instant::now()));
+        if imp.tick.borrow().is_some() {
+            return;
+        }
+        let tick = self.add_tick_callback(|fade, _| {
+            let imp = fade.imp();
+            let animate = crate::appearance::motion()
+                && gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations());
+            let lingering = imp.held.get() || imp.poked.get().is_some_and(|at| at.elapsed() < LINGER);
+            let target = if lingering { 1.0 } else { 0.0 };
+            // About 120 ms in and 250 ms out; reduced motion switches.
+            let step = if !animate { 1.0 } else if lingering { 0.14 } else { 0.07 };
+            let now = imp.shown.get();
+            let next = if now < target { (now + step).min(target) } else { (now - step).max(target) };
+            if next != now {
+                imp.shown.set(next);
+                fade.queue_draw();
+            }
+            if next == 0.0 && !lingering {
+                imp.tick.take();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+        imp.tick.replace(Some(tick));
+    }
+}
+
+/// The content of a wide block's scroller, under its edge fades.
+pub(super) fn content(scroller: &gtk::ScrolledWindow) -> Option<gtk::Widget> {
+    let child = scroller.child()?;
+    let child = match child.downcast::<gtk::Viewport>() {
+        Ok(viewport) => viewport.child()?,
+        Err(child) => child,
+    };
+    match child.downcast::<Fade>() {
+        Ok(fade) => fade.first_child(),
+        Err(child) => Some(child),
+    }
+}
+
 /// Make `scroller` a wide block. Its child keeps its natural width.
 pub(super) fn make(scroller: &gtk::ScrolledWindow) {
     scroller.add_css_class("wide-block");
-    scroller.set_hscrollbar_policy(gtk::PolicyType::Automatic);
+    // A non-scrollable child sits in a viewport the scroller made.
+    let content = scroller.child().and_then(|child| match child.downcast::<gtk::Viewport>() {
+        Ok(viewport) => {
+            let inner = viewport.child();
+            viewport.set_child(None::<&gtk::Widget>);
+            inner
+        }
+        Err(child) => Some(child),
+    });
+    if let Some(child) = content {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        scroller.set_child(None::<&gtk::Widget>);
+        let fade: Fade = glib::Object::new();
+        child.set_parent(&fade);
+        let adjustment = scroller.hadjustment();
+        let weak = fade.downgrade();
+        adjustment.connect_value_changed(move |_| {
+            if let Some(fade) = weak.upgrade() {
+                fade.queue_draw();
+                fade.poke(None);
+            }
+        });
+        let weak = fade.downgrade();
+        adjustment.connect_changed(move |_| {
+            if let Some(fade) = weak.upgrade() {
+                fade.adjustment_changed();
+            }
+        });
+        fade.imp().adjustment.replace(Some(adjustment));
+        scroller.set_child(Some(&fade));
+        // The block's own indicator replaces GTK's scrollbar.
+        scroller.set_hscrollbar_policy(gtk::PolicyType::External);
+        let pointer = gtk::EventControllerMotion::new();
+        let weak = fade.downgrade();
+        pointer.connect_enter(move |_, _, _| if let Some(fade) = weak.upgrade() { fade.poke(Some(true)) });
+        let weak = fade.downgrade();
+        pointer.connect_motion(move |_, _, _| if let Some(fade) = weak.upgrade() { fade.poke(None) });
+        let weak = fade.downgrade();
+        pointer.connect_leave(move |_| if let Some(fade) = weak.upgrade() { fade.poke(Some(false)) });
+        scroller.add_controller(pointer);
+        let focus = gtk::EventControllerFocus::new();
+        let weak = fade.downgrade();
+        focus.connect_enter(move |_| if let Some(fade) = weak.upgrade() { fade.poke(Some(true)) });
+        let weak = fade.downgrade();
+        focus.connect_leave(move |_| if let Some(fade) = weak.upgrade() { fade.poke(Some(false)) });
+        scroller.add_controller(focus);
+        // Dragging along the indicator's strip scrolls the block.
+        let drag = gtk::GestureDrag::new();
+        let start = std::rc::Rc::new(std::cell::Cell::new(None::<f64>));
+        let (weak, origin) = (fade.downgrade(), start.clone());
+        drag.connect_drag_begin(move |gesture, _, y| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let Some(fade) = weak.upgrade() else { return };
+            let on_strip = fade.imp().overflowing.get() && y >= f64::from(fade.height() - ROOM);
+            let adjustment = fade.imp().adjustment.borrow().clone();
+            match adjustment.filter(|_| on_strip) {
+                Some(adjustment) => {
+                    origin.set(Some(adjustment.value()));
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    fade.poke(Some(true));
+                }
+                None => {
+                    origin.set(None);
+                    gesture.set_state(gtk::EventSequenceState::Denied);
+                }
+            }
+        });
+        let (weak, origin) = (fade.downgrade(), start.clone());
+        drag.connect_drag_update(move |_, dx, _| {
+            use gtk::subclass::prelude::ObjectSubclassIsExt;
+            let (Some(fade), Some(from)) = (weak.upgrade(), origin.get()) else { return };
+            let adjustment = fade.imp().adjustment.borrow().clone();
+            if let Some(adjustment) = adjustment {
+                // The bar moves with the pointer: content moves by its ratio.
+                let ratio = adjustment.upper() / adjustment.page_size().max(1.0);
+                adjustment.set_value((from + dx * ratio).clamp(0.0, adjustment.upper() - adjustment.page_size()));
+            }
+        });
+        let weak = fade.downgrade();
+        drag.connect_drag_end(move |_, _, _| if let Some(fade) = weak.upgrade() { fade.poke(Some(false)) });
+        fade.add_controller(drag);
+    }
+    if scroller.hscrollbar_policy() != gtk::PolicyType::External {
+        scroller.set_hscrollbar_policy(gtk::PolicyType::Automatic);
+    }
     scroller.set_vscrollbar_policy(gtk::PolicyType::Never);
     scroller.set_overlay_scrolling(true);
     scroller.set_focusable(true);

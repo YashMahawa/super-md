@@ -1561,14 +1561,7 @@ pub(super) fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
         // The column a formula breaks to (see `math_wrap`).
         scroller.set_max_content_width(column);
     }
-    let picture = scroller
-        .child()
-        // The scroller wraps a non-scrollable child in a viewport.
-        .and_then(|child| match child.downcast::<gtk::Viewport>() {
-            Ok(viewport) => viewport.child(),
-            Err(child) => Some(child),
-        })
-        .and_then(|picture| picture.downcast::<gtk::Picture>().ok());
+    let picture = crate::wide::content(scroller).and_then(|picture| picture.downcast::<gtk::Picture>().ok());
     // Too wide for the column: broken onto lines when it reads well.
     if let (Some(picture), Some(drawing)) = (&picture, crate::math_wrap::choose(scroller, column)) {
         if picture.paintable().as_ref() != Some(&drawing) {
@@ -1580,11 +1573,7 @@ pub(super) fn fit_display_formula(scroller: &gtk::ScrolledWindow, column: i32) {
         .and_then(|picture| picture.paintable())
         .map_or(0, |paintable| paintable.intrinsic_width());
     let width = if column > 0 { natural.min(column) } else { natural };
-    // Room under an overflowing formula for its scrollbar, as the Qt
-    // reader's gutter, so the thumb never covers limits or subscripts.
-    if let Some(picture) = &picture {
-        picture.set_margin_bottom(if column > 0 && natural > column { 14 } else { 0 });
-    }
+    // (Its scroll indicator brings its own room under it: `wide::Fade`.)
     scroller.set_size_request(width.max(1), -1);
     if column > 0 {
         scroller.set_max_content_width(column);
