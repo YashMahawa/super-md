@@ -23,7 +23,7 @@ key in $GNUPGHOME; with a passphrase, put `pinentry-mode loopback` and
 `passphrase-file` in its gpg.conf so repo-add and rpmsign can sign too.
 
 Every format installs the same tree (see stage.py). Binaries default to
-$CARGO_TARGET_DIR/release/{supermd-linux,smd-engine}.
+$CARGO_TARGET_DIR/release/{reze,smd-engine}.
 """
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ def version() -> str:
 
 def binaries(args) -> tuple[Path, Path]:
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release"
-    gtk = args.gtk or target / "supermd-linux"
+    gtk = args.gtk or target / "reze"
     engine = args.engine or target / "smd-engine"
     for binary in (gtk, engine):
         if not binary.is_file():

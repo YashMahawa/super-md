@@ -39,7 +39,7 @@ pub(crate) fn kind() -> Kind {
     if std::env::var_os("FLATPAK_ID").is_some() {
         return Kind::Flatpak;
     }
-    let marker = std::env::current_exe().ok().map(|exe| exe.with_file_name("install-kind"));
+    let marker = crate::app_dirs::installed("install-kind");
     match marker.and_then(|path| std::fs::read_to_string(path).ok()).as_deref().map(str::trim) {
         Some("deb") => Kind::Deb,
         Some("rpm") => Kind::Rpm,
@@ -108,8 +108,7 @@ pub(crate) fn installed_twice() -> bool {
 /// The launcher script next to this binary (`super-md` before the rename to
 /// Reze): `reze remove-user-install` moves the per-user install aside.
 pub(crate) fn launcher_script() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    ["reze", "super-md"].into_iter().map(|name| exe.with_file_name(name)).find(|path| path.is_file())
+    ["reze", "super-md"].into_iter().filter_map(crate::app_dirs::installed).find(|path| path.is_file())
 }
 
 /// The release's AppImage asset name.

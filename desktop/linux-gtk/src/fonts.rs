@@ -12,9 +12,7 @@ const DEFAULT_FAMILY: &str = "Manrope";
 /// The bundled Manrope file: beside the executable when installed, else the
 /// source tree's copy.
 pub(crate) fn bundled_manrope() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .map(|path| path.with_file_name("Manrope.ttf"))
+    crate::app_dirs::installed("Manrope.ttf")
         .filter(|path| path.is_file())
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../smd-core/fonts/Manrope.ttf"))
 }

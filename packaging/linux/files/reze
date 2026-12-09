@@ -226,4 +226,4 @@ esac
 case "$(cat "$here/install-kind" 2>/dev/null || true)" in
     appimage|tarball) (desktop_integration --if-needed) >/dev/null 2>&1 || true ;;
 esac
-exec "$here/supermd-linux" "$@"
+exec "$here/bin/reze" "$@"

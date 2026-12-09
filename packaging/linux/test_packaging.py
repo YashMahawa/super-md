@@ -258,8 +258,9 @@ class Launcher(unittest.TestCase):
         shutil.copy2(HERE / "files/reze", lib / "reze")
         (lib / "VERSION").write_text("9.9.9\n")
         (lib / "install-kind").write_text("tarball\n")
-        (lib / "supermd-linux").write_text("#!/bin/sh\nexit 0\n")
-        (lib / "supermd-linux").chmod(0o755)
+        (lib / "bin").mkdir()
+        (lib / "bin/reze").write_text("#!/bin/sh\nexit 0\n")
+        (lib / "bin/reze").chmod(0o755)
         (share / "applications").mkdir(parents=True)
         (share / "applications/dev.agichaos.Reze.desktop").write_text(
             (HERE / "files/dev.agichaos.Reze.desktop").read_text().replace("@EXEC@", "reze").replace("@TRYEXEC@", "reze"))

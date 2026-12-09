@@ -5,7 +5,7 @@
 # restore are caught by the a_restored_session_of_six_tabs_never_keeps_raw_latex
 # unit test; this checks the real binary end to end.)
 #
-#   xvfb-run -a sh packaging/linux/smoke-gtk.sh target/release/supermd-linux target/release/smd-engine
+#   xvfb-run -a sh packaging/linux/smoke-gtk.sh target/release/reze target/release/smd-engine
 set -eu
 app=$(readlink -f "$1")
 engine=$(readlink -f "$2")

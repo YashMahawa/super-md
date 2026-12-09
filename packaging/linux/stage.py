@@ -156,7 +156,11 @@ def stage(out: Path, kind: str, gtk: Path, engine: Path, exec_name: str = "reze"
     if out.exists():
         shutil.rmtree(out)
     lib.mkdir(parents=True)
-    shutil.copy2(gtk, lib / "supermd-linux")
+    # The app is `bin/reze` (system monitors list it as "reze"); the old
+    # path stays a link for one release, for scripts that ran it directly.
+    (lib / "bin").mkdir()
+    shutil.copy2(gtk, lib / "bin/reze")
+    (lib / "supermd-linux").symlink_to("bin/reze")
     shutil.copy2(engine, lib / "smd-engine")
     for name in ("reze", "reze-agent"):
         shutil.copy2(FILES / name, lib / name)
@@ -212,7 +216,7 @@ def main(argv: list[str]) -> int:
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release"
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--kind", choices=KINDS, required=True)
-    parser.add_argument("--gtk", type=Path, default=target / "supermd-linux")
+    parser.add_argument("--gtk", type=Path, default=target / "reze")
     parser.add_argument("--engine", type=Path, default=target / "smd-engine")
     parser.add_argument("--exec", dest="exec_name", default="reze",
                         help="Exec= command in the desktop entry (an absolute path for per-user installs)")

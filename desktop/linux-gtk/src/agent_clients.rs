@@ -82,10 +82,10 @@ pub(crate) fn launcher() -> Option<PathBuf> {
     }
     // `reze`, or `super-md` in a copy from before the rename to Reze.
     for name in ["reze", "super-md"] {
-        let beside = exe.with_file_name(name);
+        let Some(beside) = crate::app_dirs::installed(name) else { continue };
         if beside.is_file() {
             let system = Path::new("/usr/bin").join(name);
-            if exe.parent().is_some_and(|dir| dir.starts_with("/usr/lib")) && system.exists() {
+            if beside.starts_with("/usr/lib") && system.exists() {
                 return Some(system);
             }
             return Some(beside);

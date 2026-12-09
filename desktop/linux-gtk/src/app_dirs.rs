@@ -15,6 +15,24 @@ use std::path::{Path, PathBuf};
 const NAME: &str = "reze";
 const OLD_NAME: &str = "super-md";
 
+/// The installed app's folder: where `VERSION`, `install-kind`, the engine
+/// and the `reze` launcher script live. The binary itself is `bin/reze`
+/// in packages (so system monitors show "reze"), else beside them (a
+/// development build or preview).
+pub(crate) fn install_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    match dir.parent() {
+        Some(parent) if dir.file_name().is_some_and(|name| name == "bin") && parent.join("VERSION").is_file() => Some(parent.to_path_buf()),
+        _ => Some(dir.to_path_buf()),
+    }
+}
+
+/// `name` in the installed app's folder (`install_dir`).
+pub(crate) fn installed(name: &str) -> Option<PathBuf> {
+    install_dir().map(|dir| dir.join(name))
+}
+
 pub(crate) fn config() -> PathBuf {
     glib::user_config_dir().join(NAME)
 }

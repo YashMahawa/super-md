@@ -10,7 +10,7 @@ gated on CI and all platform installers, including the signed Android APK.
 
 The experimental Linux entry point lives in `desktop/linux-gtk`. Build it with
 `cargo build --release --locked --manifest-path desktop/linux-gtk/Cargo.toml`
-and run `supermd-linux path/to/note.md` from its target directory. It depends on
+and run `reze path/to/note.md` from its target directory. It depends on
 GTK 4.10 and Pango 1.56 or newer. The build bundles the same toolbar icon artwork as Qt using
 `glib-compile-resources` and `rsvg-convert`. The shared `smd-document` crate produces
 styled Markdown runs. GTK owns text shaping, selection, undo, and scrolling.
@@ -44,7 +44,7 @@ Mermaid uses the Rust Ondine compiler with an adaptive light/dark palette.
 Unsupported diagrams retain a placeholder. Clickable Mermaid nodes and
 embedded Mermaid images still need support. The PDF engine uses the same
 compiler to export Mermaid as vector graphics. For LaTeX and PDF,
-place the Rust `smd-engine` binary next to `supermd-linux` or set
+place the Rust `smd-engine` binary next to `reze` or set
 `SUPERMD_ENGINE_PATH` to its absolute path. PDF export has controls for paper,
 font, margins, text and paragraph spacing, page numbers, and the light theme.
 The Export dialog also writes a compressed Portable SMD copy, Markdown with

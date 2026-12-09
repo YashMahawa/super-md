@@ -2195,9 +2195,7 @@ fn engine_path() -> Option<PathBuf> {
     std::env::var_os("SUPERMD_ENGINE_PATH")
         .map(PathBuf::from)
         .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .map(|path| path.with_file_name("smd-engine"))
+            app_dirs::installed("smd-engine")
         })
         .filter(|path| path.is_file())
 }
@@ -2990,9 +2988,7 @@ fn text_views_within(widget: &gtk::Widget) -> Vec<gtk::TextView> {
 /// use the release ID their desktop entry names; development and preview
 /// builds keep their own, so both can run side by side.
 fn application_id() -> &'static str {
-    let packaged = std::env::current_exe()
-        .ok()
-        .is_some_and(|exe| exe.with_file_name("install-kind").is_file());
+    let packaged = app_dirs::installed("install-kind").is_some_and(|kind| kind.is_file());
     if packaged {
         "dev.agichaos.Reze"
     } else {

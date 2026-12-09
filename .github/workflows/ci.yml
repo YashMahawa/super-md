@@ -154,7 +154,7 @@ jobs:
           cargo build --locked --manifest-path desktop/linux-gtk/Cargo.toml
           cargo build --locked --manifest-path smd-core/Cargo.toml --bin smd-engine
       - name: Smoke test, six restored maths-heavy tabs in each mode
-        run: xvfb-run -a dbus-run-session -- sh packaging/linux/smoke-gtk.sh target/debug/supermd-linux target/debug/smd-engine
+        run: xvfb-run -a dbus-run-session -- sh packaging/linux/smoke-gtk.sh target/debug/reze target/debug/smd-engine
 
   agent:
     name: Agent CLI and MCP server

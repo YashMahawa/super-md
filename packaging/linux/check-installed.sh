@@ -12,7 +12,7 @@ test "$(super-md --version)" = "$(reze --version)" || fail "super-md alias missi
 super-md-agent runtime-status >/dev/null || fail "super-md-agent alias missing"
 kind=$(cat "$lib/install-kind")
 case "$kind" in deb|rpm|arch|pacman) echo "install-kind: $kind" ;; *) fail "install-kind is $kind" ;; esac
-if ldd "$lib/supermd-linux" "$lib/smd-engine" | grep 'not found'; then fail "missing shared libraries"; fi
+if ldd "$lib/bin/reze" "$lib/smd-engine" | grep 'not found'; then fail "missing shared libraries"; fi
 for file in /usr/share/applications/dev.agichaos.Reze.desktop /usr/share/mime/packages/dev.agichaos.Reze.xml \
     /usr/share/metainfo/dev.agichaos.Reze.metainfo.xml /usr/share/icons/hicolor/scalable/apps/dev.agichaos.Reze.svg \
     /usr/share/applications/dev.supermd.SuperMD.desktop; do
