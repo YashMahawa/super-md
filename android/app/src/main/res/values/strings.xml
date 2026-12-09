@@ -346,7 +346,7 @@
     <string name="selection_desc">Select text and use Search Google or Ask in the selection toolbar. Ask copies the text and opens the assistant for you to paste and review; it never submits a prompt automatically.</string>
     <string name="python_and_windows">Python &amp; windows</string>
     <string name="shortcuts_desc">Hardware keyboard shortcuts: Ctrl+Shift+F searches across notes, Ctrl+F finds in the current note, and Esc dismisses overlays.</string>
-    <string name="python_desc">NumPy and Matplotlib run locally in a separate worker. Code runs only when you press Run; never automatically on open or export.</string>
+    <string name="python_desc">Python runs locally in a separate worker, only when you press Run, never on open or export. Add packages such as NumPy in Settings › Python.</string>
     <string name="windows_desc">New window opens an independent workspace. Your device controls split-screen and desktop window placement. Hold and drag a tab to reorder it.</string>
     <string name="monochrome_icon_desc">The monochrome icon follows your launcher\'s themed-icon setting.</string>
 

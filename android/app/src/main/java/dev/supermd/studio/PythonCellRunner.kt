@@ -30,7 +30,14 @@ import org.json.JSONObject
 private val pythonExecution = Mutex()
 
 internal object PythonCellRunner {
-    suspend fun run(app: Application, callbackScope: CoroutineScope, code: String): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun run(app: Application, callbackScope: CoroutineScope, code: String): JSONObject =
+        call(app, callbackScope, code, 1, 115_000)
+
+    /** Settings › Python: {"op": "list" | "install" | "remove", "spec": name}. */
+    suspend fun packages(app: Application, callbackScope: CoroutineScope, op: String, spec: String = ""): JSONObject =
+        call(app, callbackScope, JSONObject().put("op", op).put("spec", spec).toString(), 4, 900_000)
+
+    private suspend fun call(app: Application, callbackScope: CoroutineScope, code: String, what: Int, limit: Long): JSONObject = withContext(Dispatchers.IO) {
         pythonExecution.lock()
         val token = UUID.randomUUID().toString()
         val input = File(app.cacheDir, "python-$token.py")
@@ -39,7 +46,7 @@ internal object PythonCellRunner {
         var connection: ServiceConnection? = null
         try {
             input.writeText(code)
-            withTimeout(115_000) {
+            withTimeout(limit) {
                 suspendCancellableCoroutine<JSONObject> { continuation ->
                     val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
                         if (continuation.isActive) {
@@ -65,7 +72,7 @@ internal object PythonCellRunner {
                             remote = Messenger(binder)
                             runCatching {
                                 remote!!.send(
-                                    Message.obtain(null, 1).apply {
+                                    Message.obtain(null, what).apply {
                                         replyTo = reply
                                         data = Bundle().apply {
                                             putString("input", input.absolutePath)

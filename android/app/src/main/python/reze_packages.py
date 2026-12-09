@@ -1,0 +1,280 @@
+"""Python packages on demand: nothing ships with the app.
+
+Android wheels come from Chaquopy's index (the same builds the app used to bundle);
+pure-Python ones come from PyPI, checked against the SHA-256 PyPI publishes.
+Everything lands in one private folder that the runner puts on sys.path.
+"""
+import email.parser
+import hashlib
+import html.parser
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+import zipfile
+
+CHAQUOPY = "https://chaquo.com/pypi-13.1/"
+PYPI = "https://pypi.org/pypi/{}/json"
+AGENT = {"User-Agent": "Reze-Android"}
+# Import names that differ from the package that provides them.
+PROVIDERS = {
+    "PIL": "pillow", "sklearn": "scikit-learn", "yaml": "pyyaml", "cv2": "opencv-python",
+    "bs4": "beautifulsoup4", "dateutil": "python-dateutil", "skimage": "scikit-image",
+}
+
+
+def normalize(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def provider(module):
+    return PROVIDERS.get(module, module)
+
+
+def _fetch(url, limit=400 * 1024 * 1024):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=60) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("download is too large")
+    return data
+
+
+def _tools(home):
+    """`packaging` reads versions and markers; it lives apart from the user's packages."""
+    tools = os.path.join(home, "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    try:
+        import packaging.requirements  # noqa: F401
+    except ImportError:
+        os.makedirs(tools, exist_ok=True)
+        _install_file(_pypi_wheel("packaging", None), tools, home)
+        import importlib
+        importlib.invalidate_caches()
+        import packaging.requirements  # noqa: F401
+
+
+class _Links(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            href = dict(attrs).get("href") or ""
+            if href.endswith(".whl"):
+                self.links.append(href)
+
+
+def _chaquopy_wheel(name, specifier, abi, sdk):
+    from packaging.version import Version, InvalidVersion
+    try:
+        page = _fetch(CHAQUOPY + normalize(name) + "/").decode("utf-8", "replace")
+    except Exception:
+        return None
+    parser = _Links()
+    parser.feed(page)
+    platform = abi.replace("-", "_")
+    best = None
+    for link in parser.links:
+        parts = link[:-4].split("-")
+        if len(parts) != 6:
+            continue
+        _, version, build, python, _, tag = parts
+        level = re.fullmatch(r"android_(\d+)_" + re.escape(platform), tag)
+        if not level or int(level.group(1)) > sdk or python not in ("cp313", "py3", "py2.py3"):
+            continue
+        try:
+            key = (Version(version), int(build))
+        except (InvalidVersion, ValueError):
+            continue
+        if specifier is not None and not specifier.contains(key[0], prereleases=False):
+            continue
+        if best is None or key > best[0]:
+            best = (key, link)
+    if best is None:
+        return None
+    return {"url": CHAQUOPY + normalize(name) + "/" + best[1], "sha256": None, "file": best[1]}
+
+
+def _pypi_wheel(name, specifier):
+    try:
+        data = json.loads(_fetch(PYPI.format(urllib.parse.quote(normalize(name)))))
+    except Exception:
+        return None
+    try:
+        from packaging.version import Version, InvalidVersion
+    except ImportError:  # bootstrapping packaging itself: take the newest release
+        files = data["urls"]
+        versions = None
+    else:
+        versions = []
+        for text, files in data.get("releases", {}).items():
+            try:
+                version = Version(text)
+            except InvalidVersion:
+                continue
+            if version.is_prerelease or (specifier is not None and not specifier.contains(version)):
+                continue
+            versions.append((version, files))
+        versions.sort(key=lambda item: item[0], reverse=True)
+    for files in [files] if versions is None else [files for _, files in versions]:
+        for item in files:
+            if item.get("yanked") or item.get("packagetype") != "bdist_wheel":
+                continue
+            tags = item["filename"][:-4].split("-")[-3:]
+            if tags[1] == "none" and tags[2] == "any" and tags[0] in ("py3", "py2.py3"):
+                return {"url": item["url"], "sha256": item["digests"]["sha256"], "file": item["filename"]}
+    return None
+
+
+def _install_file(wheel, target, home):
+    if wheel is None:
+        raise LookupError("not found")
+    data = _fetch(wheel["url"])
+    if wheel["sha256"] and hashlib.sha256(data).hexdigest() != wheel["sha256"]:
+        raise ValueError("the download didn't match its checksum")
+    scratch = tempfile.mkdtemp(dir=home)
+    try:
+        path = os.path.join(scratch, "wheel.whl")
+        with open(path, "wb") as file:
+            file.write(data)
+        with zipfile.ZipFile(path) as archive:
+            info = None
+            for member in archive.infolist():
+                name = member.filename
+                if name.startswith("/") or ".." in name.split("/"):
+                    raise ValueError("unsafe wheel")
+                parts = name.split("/")
+                if parts[0].endswith(".data"):
+                    if len(parts) < 3 or parts[1] not in ("purelib", "platlib"):
+                        continue
+                    name = "/".join(parts[2:])
+                if parts[0].endswith(".dist-info") and parts[-1] == "METADATA":
+                    info = archive.read(member).decode("utf-8", "replace")
+                destination = os.path.join(target, name)
+                if member.is_dir():
+                    os.makedirs(destination, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                with archive.open(member) as source, open(destination, "wb") as out:
+                    shutil.copyfileobj(source, out)
+        return email.parser.Parser().parsestr(info or "")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def installed(site):
+    found = {}
+    if not os.path.isdir(site):
+        return found
+    for entry in os.listdir(site):
+        if not entry.endswith(".dist-info"):
+            continue
+        try:
+            with open(os.path.join(site, entry, "METADATA"), encoding="utf-8", errors="replace") as file:
+                meta = email.parser.Parser().parse(file, headersonly=True)
+        except OSError:
+            continue
+        found[normalize(meta.get("Name", entry))] = (meta.get("Name", entry), meta.get("Version", ""), entry)
+    return found
+
+
+def _resolve(requirement, site, home, abi, sdk, done, log):
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+    wanted = Requirement(requirement)
+    key = normalize(wanted.name)
+    if key in done:
+        return
+    done.add(key)
+    have = installed(site).get(key)
+    if have and (not wanted.specifier or wanted.specifier.contains(Version(have[1]), prereleases=True)):
+        return
+    specifier = wanted.specifier or None
+    wheel = _chaquopy_wheel(wanted.name, specifier, abi, sdk) or _pypi_wheel(wanted.name, specifier)
+    if wheel is None:
+        raise LookupError("{} isn't available for Android yet.".format(wanted.name))
+    if have:
+        remove(have[0], site)
+    log.append("Downloading " + wheel["file"])
+    meta = _install_file(wheel, site, home)
+    import importlib
+    importlib.invalidate_caches()
+    for dependency in meta.get_all("Requires-Dist") or []:
+        needed = Requirement(dependency)
+        if needed.marker is not None and not needed.marker.evaluate({"extra": ""}):
+            continue
+        _resolve(dependency, site, home, abi, sdk, done, log)
+
+
+def remove(name, site):
+    entry = installed(site).get(normalize(name))
+    if entry is None:
+        raise LookupError("{} isn't installed.".format(name))
+    info = os.path.join(site, entry[2])
+    try:
+        with open(os.path.join(info, "RECORD"), encoding="utf-8") as file:
+            files = [line.split(",")[0] for line in file if line.strip()]
+    except OSError:
+        files = []
+    root = os.path.realpath(site)
+    folders = set()
+    for relative in files:
+        path = os.path.realpath(os.path.join(site, relative))
+        if not path.startswith(root + os.sep):
+            continue
+        folders.add(os.path.dirname(path))
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    shutil.rmtree(info, ignore_errors=True)
+    for folder in sorted(folders, key=len, reverse=True):
+        while folder.startswith(root + os.sep):
+            try:
+                os.rmdir(folder)
+            except OSError:
+                break
+            folder = os.path.dirname(folder)
+
+
+def handle(request, home, abi, sdk):
+    """One request from the app: {"op": "list" | "install" | "remove", "spec": ...}."""
+    site = os.path.join(home, "site")
+    os.makedirs(site, exist_ok=True)
+    op = request.get("op")
+    spec = (request.get("spec") or "").strip()
+    log = []
+    try:
+        if op == "install":
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?\s*([<>=!~]=?\s*[A-Za-z0-9.*+!-]+\s*,?\s*)*", spec):
+                raise ValueError("Enter a package name, e.g. pandas.")
+            _tools(home)
+            _resolve(spec, site, home, abi, sdk, set(), log)
+        elif op == "update":
+            _tools(home)
+            have = installed(site).get(normalize(spec))
+            if have is None:
+                raise LookupError("{} isn't installed.".format(spec))
+            from packaging.version import Version
+            from packaging.specifiers import SpecifierSet
+            wheel_spec = SpecifierSet(">" + have[1])
+            wheel = _chaquopy_wheel(have[0], wheel_spec, abi, sdk) or _pypi_wheel(have[0], wheel_spec)
+            if wheel is not None:
+                _resolve("{}>{}".format(have[0], have[1]), site, home, abi, sdk, set(), log)
+        elif op == "remove":
+            remove(spec, site)
+        ok, error = True, ""
+    except Exception as failure:  # reported to the person, never raised into the app
+        ok, error = False, str(failure) or type(failure).__name__
+    packages = sorted(
+        ({"name": name, "version": version} for name, version, _ in installed(site).values()
+         if not normalize(name).startswith("chaquopy-")),
+        key=lambda item: item["name"].lower(),
+    )
+    return json.dumps({"ok": ok, "error": error, "log": log, "packages": packages})

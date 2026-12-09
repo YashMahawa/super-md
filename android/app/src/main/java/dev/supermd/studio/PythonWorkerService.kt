@@ -14,7 +14,8 @@ class PythonWorkerService : Service() {
     private val executor = Executors.newSingleThreadExecutor()
     private val receiver = Messenger(Handler(Looper.getMainLooper()) { message ->
         if (message.what == 2) { Process.killProcess(Process.myPid()); return@Handler true }
-        if (message.what != 1) return@Handler false
+        if (message.what != 1 && message.what != 4) return@Handler false
+        val packages = message.what == 4
         val reply = message.replyTo
         val input = message.data.getString("input") ?: return@Handler false
         val output = message.data.getString("output") ?: return@Handler false
@@ -24,7 +25,19 @@ class PythonWorkerService : Service() {
                 val request = File(input).canonicalFile; val target = File(output).canonicalFile
                 require(request.parentFile == root && target.parentFile == root && request.name.startsWith("python-") && target.name.startsWith("python-"))
                 if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
-                val result = Python.getInstance().getModule("supermd_runner").callAttr("run", request.readText(), File(cacheDir, "matplotlib").apply { mkdirs() }.absolutePath).toString()
+                val home = File(filesDir, "python").apply { mkdirs() }
+                val python = Python.getInstance()
+                val result = if (packages) {
+                    python.getModule("reze_packages").callAttr(
+                        "handle", python.getModule("json").callAttr("loads", request.readText()),
+                        home.absolutePath, Build.SUPPORTED_ABIS.first(), Build.VERSION.SDK_INT,
+                    ).toString()
+                } else {
+                    python.getModule("supermd_runner").callAttr(
+                        "run", request.readText(), File(cacheDir, "matplotlib").apply { mkdirs() }.absolutePath,
+                        File(home, "site").apply { mkdirs() }.absolutePath,
+                    ).toString()
+                }
                 if (result.length > 25_000_000) error("Python output exceeds 25 MB")
                 target.writeText(result)
                 reply.send(Message.obtain(null, 1))

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="python_title">Python</string>
+    <string name="python_section_desc">Packages for code blocks</string>
+    <string name="python_intro">Run Python code blocks in your notes. Packages are downloaded only when you ask, so they take no space until you need them.</string>
+    <string name="python_packages">Packages</string>
+    <string name="python_package_hint">Package name, e.g. pandas</string>
+    <string name="python_install">Install</string>
+    <string name="python_popular">Popular</string>
+    <string name="python_installed">Installed (%1$d)</string>
+    <string name="python_update">Update</string>
+    <string name="python_remove">Remove</string>
+    <string name="python_installing">Installing %1$s…</string>
+    <string name="python_updating">Updating %1$s…</string>
+    <string name="python_removing">Removing %1$s…</string>
+    <string name="python_installed_done">%1$s installed.</string>
+    <string name="python_updated_done">%1$s is up to date.</string>
+    <string name="python_removed_done">%1$s removed.</string>
+    <string name="python_install_failed">Couldn\'t install %1$s.</string>
+    <string name="python_show_details">Show details</string>
+    <string name="python_hide_details">Hide details</string>
+    <string name="python_none_installed">No packages yet. Plain Python works without any.</string>
+    <string name="python_missing_module">%1$s isn\'t installed for this Python.</string>
+    <string name="python_install_module">Install %1$s</string>
+    <string name="python_installed_check">✓ %1$s</string>
+</resources>

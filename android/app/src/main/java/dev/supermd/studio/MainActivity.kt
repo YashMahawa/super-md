@@ -2629,6 +2629,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 Text(stringResource(R.string.windows_desc), style = MaterialTheme.typography.bodyMedium)
                 Text(stringResource(R.string.monochrome_icon_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (section == "Python") SettingsGroup(stringResource(R.string.python_title)) { PythonSettings() }
             if (section == "Agent connection") SettingsGroup(stringResource(R.string.live_agent_access)) { AgentAccessSettings(activity) }
             if (section == "Storage") SettingsGroup(stringResource(R.string.storage_diagnostics)) {
                 Text(stringResource(R.string.storage_desc), style = MaterialTheme.typography.bodyMedium)
@@ -2854,6 +2855,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
         Triple("Appearance", R.string.section_appearance_desc, Icons.Rounded.Palette),
         Triple("Reading & media", R.string.section_reading_desc, Icons.AutoMirrored.Rounded.MenuBook),
         Triple("Writing & shortcuts", R.string.section_writing_desc, Icons.Rounded.EditNote),
+        Triple("Python", R.string.python_section_desc, Icons.Rounded.Code),
         Triple("Files & startup", R.string.section_files_desc, Icons.Rounded.FolderOpen),
         Triple("Agent connection", R.string.section_agent_desc, Icons.Rounded.SmartToy),
         Triple("Storage", R.string.section_storage_desc, Icons.Rounded.Storage),
@@ -2947,6 +2949,7 @@ internal fun settingsSectionTitle(section: String): Int = when (section) {
     "Writing & shortcuts" -> R.string.section_writing
     "Agent connection" -> R.string.section_agent
     "Storage" -> R.string.section_storage
+    "Python" -> R.string.python_title
     else -> R.string.section_updates
 }
 

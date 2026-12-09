@@ -65,6 +65,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
@@ -832,6 +833,22 @@ private fun PythonCell(code: String, context: ReadContext, run: suspend (String)
     val result = output ?: return
     val printed = (result.optString("stdout") + result.optString("stderr")).trimEnd()
     if (printed.isNotEmpty()) Text(printed, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+    // A missing package installs right here, then the cell runs again.
+    result.optString("missing").takeIf { it.isNotEmpty() && it != "null" }?.let { missing ->
+        val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application
+        val packages by PythonPackages.state.collectAsState()
+        val installing = packages.busy?.second == missing
+        Text(stringResource(R.string.python_missing_module, missing))
+        androidx.compose.material3.FilledTonalButton(enabled = packages.busy == null && !running, onClick = {
+            PythonPackages.run(app, PythonPackages.Job.Install, missing) { ok ->
+                if (ok) scope.launch {
+                    running = true
+                    output = runCatching { run(code) }.getOrElse { JSONObject().put("stderr", it.message ?: failed) }
+                    running = false
+                }
+            }
+        }) { Text(stringResource(if (installing) R.string.python_installing else R.string.python_install_module, missing)) }
+    }
     val figures = result.optJSONArray("images") ?: return
     for (index in 0 until figures.length()) {
         val svg = remember(figures, index) {
