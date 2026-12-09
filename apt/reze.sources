@@ -1,0 +1,6 @@
+Types: deb
+URIs: https://yashmahawa.github.io/reze/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/reze-archive-keyring.gpg

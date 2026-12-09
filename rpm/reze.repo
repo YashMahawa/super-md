@@ -1,0 +1,8 @@
+[reze]
+name=Reze
+baseurl=https://yashmahawa.github.io/reze/rpm/fedora/x86_64
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://yashmahawa.github.io/reze/reze.asc
+metadata_expire=6h

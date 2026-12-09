@@ -1,21 +1,21 @@
 -----BEGIN PGP SIGNED MESSAGE-----
 Hash: SHA512
 
-Origin: Super MD
-Label: Super MD
+Origin: Reze
+Label: Reze
 Suite: stable
 Codename: stable
 Architectures: amd64
 Components: main
-Description: Markdown and portable .smd study-notes editor
-Date: Sun, 06 Dec 2026 18:53:47 GMT
+Description: Reze — fast native Markdown notes (formerly Super MD)
+Date: Wed, 09 Dec 2026 01:46:20 GMT
 SHA256:
- b5aeaaf2dad02572880b43e83f3825cd0962c8e326dbeaba29840932ffc90ad9       2885 main/binary-amd64/Packages
- 9da86198a7a6571e5fc2334c330f182b3550af47ca8069f2298aa54d7d2aea5e        828 main/binary-amd64/Packages.gz
+ b0f1c274e837ca9b6e6aba56d52c86382451a3ba998da131aada6c64d22d94f6       1586 main/binary-amd64/Packages
+ 71c1ef9b5990b409146914c3b39c716abfa4e5b742d8b4002c1e8e4cebc3a1db        865 main/binary-amd64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQR/L03gdJ/LbPJY9XHhA2MIbZNL9AUCaxWvOwAKCRDhA2MIbZNL
-9BOqAQCKQrgWJ98nSstIbCZ59rLCJe/nu/Oqp6imdquIEi136gD9HtK6w0fcpdRQ
-KfQp3k8/Isa6j8uRlAHrkbYNgZMagAs=
-=i3Sr
+iHUEARYKAB0WIQR/L03gdJ/LbPJY9XHhA2MIbZNL9AUCaxiy7AAKCRDhA2MIbZNL
+9Nq8AQDTJU6FuDFX8pJi7n2ZBlBmCY+vjC2XiT5Bh+bpIMFoHwEA4Hdw9f4j46li
+I6Er2WiCh42hDKffh5nPwiBwUsOR/gQ=
+=gSIx
 -----END PGP SIGNATURE-----
