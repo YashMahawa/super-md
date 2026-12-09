@@ -15,4 +15,7 @@
     <string name="find_previous">Previous match</string>
     <string name="find_count">%1$d of %2$d</string>
     <string name="find_none">No matches</string>
+    <string name="image_copied">Image copied</string>
+    <string name="copy_image">Copy image</string>
+    <string name="share_image">Share image</string>
 </resources>

@@ -1453,6 +1453,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             size = maxOf(16f, state.size) * state.zoom / 100f,
                             zoom = state.readerMagnification / 100f,
                             centerLock = state.centerLock,
+                            imageAppearance = state.imageAppearance,
+                            svgAppearance = state.svgAppearance,
                             onZoom = { model.readerZoom(it * 100f, state.fullscreen) },
                             lineHeight = state.lineHeight,
                             query = nativeQuery,
@@ -1552,7 +1554,13 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             }
         }
     }
-    if (nativeEditor && nativeFindOpen) {
+    if (nativeEditor && nativeFindOpen && !nativeReplaceOpen) {
+        // Live and Source share Read's find bar; replace keeps its dialog.
+        LaunchedEffect(nativeQuery) { findMatches = sourceEditor?.findInBar(nativeQuery, 0) ?: (0 to 0) }
+        NativeReadFindBar(nativeQuery, { nativeQuery = it }, findMatches.first, findMatches.second,
+            { direction -> findMatches = sourceEditor?.findInBar(nativeQuery, direction) ?: (0 to 0) },
+            { sourceEditor?.endFind(nativeQuery); nativeFindOpen = false; nativeQuery = "" })
+    } else if (nativeEditor && nativeFindOpen) {
         NativeSourceFindDialog(nativeQuery, { nativeQuery = it }, nativeReplaceOpen,
             onFind = { sourceEditor?.find(nativeQuery, 1) == true },
             onReplace = { sourceEditor?.replaceMatch(nativeQuery, it) == true },

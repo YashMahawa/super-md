@@ -48,6 +48,8 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -305,6 +307,24 @@ internal fun ImmersiveViewer(request: ViewerRequest, motion: Boolean, onDismiss:
                     }
                     IconButton(onClick = { zoomBy(1.25f) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Add, stringResource(R.string.viewer_zoom_in)) }
                     IconButton(onClick = { settle(1f, Offset.Zero); poke++ }, Modifier.size(48.dp)) { Icon(Icons.Rounded.FitScreen, stringResource(R.string.viewer_fit)) }
+                    // Copy or share the picture (as on GTK's picture menu).
+                    (content as? ViewerContent.Still)?.let { still ->
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val scope = androidx.compose.runtime.rememberCoroutineScope()
+                        val copied = stringResource(R.string.image_copied)
+                        IconButton(onClick = { scope.launch {
+                            val uri = viewerPng(context, still.bitmap, request.title) ?: return@launch
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            clipboard.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, request.title.ifBlank { "image" }, uri))
+                            android.widget.Toast.makeText(context, copied, android.widget.Toast.LENGTH_SHORT).show()
+                        } }, Modifier.size(48.dp)) { Icon(Icons.Rounded.ContentCopy, stringResource(R.string.copy_image)) }
+                        IconButton(onClick = { scope.launch {
+                            val uri = viewerPng(context, still.bitmap, request.title) ?: return@launch
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png").putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            runCatching { context.startActivity(android.content.Intent.createChooser(send, null)) }
+                        } }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Share, stringResource(R.string.share_image)) }
+                    }
                 }
             }
         }
@@ -473,3 +493,13 @@ internal fun incomingPictureOf(intent: android.content.Intent?, resolver: androi
         else -> null
     }
 }
+
+/** Writes the viewed picture as a PNG the clipboard and share sheet can read. */
+internal suspend fun viewerPng(context: android.content.Context, bitmap: Bitmap, title: String): android.net.Uri? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+        val folder = java.io.File(context.cacheDir, "share/pictures").apply { mkdirs() }
+        val name = title.substringAfterLast('/').substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "image" }.take(60)
+        val file = java.io.File(folder, "$name.png")
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.share", file)
+    }.getOrNull() }

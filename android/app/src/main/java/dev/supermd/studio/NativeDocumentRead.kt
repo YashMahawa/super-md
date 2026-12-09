@@ -233,6 +233,10 @@ internal data class ReadContext(
     /** Find-in-note text: every occurrence is tinted. */
     val highlight: String = "",
     val highlightColor: Color = Color.Unspecified,
+    /** Image / diagram appearance: original, invert-dark, auto, monochrome or contrast. */
+    val imageMode: String = "auto",
+    val svgMode: String = "auto",
+    val paper: Color = Color.White,
 )
 
 @Composable
@@ -263,6 +267,8 @@ internal fun NativeDocumentRead(
     onReadingOffsetChanged: (Int) -> Unit = {},
     zoom: Float = 1f,
     centerLock: Boolean = true,
+    imageAppearance: String = "auto",
+    svgAppearance: String = "auto",
     onZoom: (Float) -> Unit = {},
 ) {
     val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
@@ -349,9 +355,9 @@ internal fun NativeDocumentRead(
     }
     val palette = MaterialTheme.colorScheme
     val openLink by rememberUpdatedState(onLink)
-    val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython, openAsset, openViewer, peekLink, presentSteps, motion, query) {
+    val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython, openAsset, openViewer, peekLink, presentSteps, motion, query, imageAppearance, svgAppearance) {
         ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink, presentSteps, motion,
-            query.trim(), Color(0xFFF6C945).copy(alpha = if (dark) .45f else .6f))
+            query.trim(), Color(0xFFF6C945).copy(alpha = if (dark) .45f else .6f), imageAppearance, svgAppearance, palette.surface)
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight, centerLock) {
@@ -634,14 +640,22 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
         val width = constraints.maxWidth
         // Raster pictures are sized like CSS pixels (one per dp, as on Linux), up to the column.
         var raster by remember(source, vector) { mutableStateOf(false) }
-        val drawn by produceState<Drawn?>(null, source, vector, width, context.dark, mermaid != null) {
-            value = runCatching {
+        val drawn by produceState<Drawn?>(null, source, vector, width, context.dark, mermaid != null, context.imageMode, context.svgMode, context.paper, context.ink) {
+            var isSvg = vector != null
+            val plain = runCatching {
                 if (vector != null) Pictures.vector(vector, mermaid != null, context.dark, width)
                 else context.openAsset(source)?.let { asset ->
                     raster = !asset.mime.contains("svg")
+                    isSvg = asset.mime.contains("svg")
                     Pictures.image(asset.fingerprint, width, asset.mime.contains("svg"), asset.open)
                 }
             }.getOrNull()
+            value = plain
+            // The appearance setting (Settings › Reading › Images & diagrams).
+            val mode = if (isSvg) context.svgMode else context.imageMode
+            if (plain != null && mode != "original") value = withContext(Dispatchers.Default) {
+                runCatching { Drawn(adaptPicture(plain.bitmap, mode, context.dark, context.paper.toArgb(), context.ink.toArgb()), plain.baseline) }.getOrDefault(plain)
+            }
         }
         // Decode animated frames only when this row intersects the viewport.
         val moving by produceState<ViewerContent.Moving?>(null, source, width, visible, context.motion) {
@@ -1110,3 +1124,37 @@ internal fun Modifier.sidewaysFade(state: androidx.compose.foundation.ScrollStat
                 topLeft = androidx.compose.ui.geometry.Offset(size.width - edge, 0f), size = androidx.compose.ui.geometry.Size(edge, size.height),
                 blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
         }
+
+/**
+ * A picture recoloured for the theme, as on the desktop apps:
+ * - auto: neutral ink and paper (greys, white, black) take the theme's ink and
+ *   paper; coloured parts keep their hue, so charts stay readable.
+ * - monochrome: the whole picture in the theme's ink on its paper.
+ * - invert-dark: inverted in dark themes only.
+ * - contrast: unchanged (the frame adds the backing).
+ */
+internal fun adaptPicture(source: android.graphics.Bitmap, mode: String, dark: Boolean, paper: Int, ink: Int): android.graphics.Bitmap {
+    if (mode == "contrast" || mode == "original" || (mode == "invert-dark" && !dark)) return source
+    val w = source.width; val h = source.height
+    val pixels = IntArray(w * h)
+    source.getPixels(pixels, 0, w, 0, 0, w, h)
+    val pr = paper shr 16 and 255; val pg = paper shr 8 and 255; val pb = paper and 255
+    val ir = ink shr 16 and 255; val ig = ink shr 8 and 255; val ib = ink and 255
+    for (i in pixels.indices) {
+        val c = pixels[i]; val a = c ushr 24
+        if (a == 0) continue
+        val r = c shr 16 and 255; val g = c shr 8 and 255; val b = c and 255
+        if (mode == "invert-dark") { pixels[i] = (a shl 24) or ((255 - r) shl 16) or ((255 - g) shl 8) or (255 - b); continue }
+        val max = maxOf(r, g, b); val min = minOf(r, g, b)
+        val light = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+        // How neutral the pixel is: 1 for greys, 0 for clearly coloured.
+        val neutral = if (mode == "monochrome") 1f else (1f - (max - min) / 64f).coerceIn(0f, 1f)
+        if (neutral <= 0f) continue
+        val tr = ir + (pr - ir) * light; val tg = ig + (pg - ig) * light; val tb = ib + (pb - ib) * light
+        val nr = (r + (tr - r) * neutral).toInt().coerceIn(0, 255)
+        val ng = (g + (tg - g) * neutral).toInt().coerceIn(0, 255)
+        val nb = (b + (tb - b) * neutral).toInt().coerceIn(0, 255)
+        pixels[i] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+    }
+    return android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+}

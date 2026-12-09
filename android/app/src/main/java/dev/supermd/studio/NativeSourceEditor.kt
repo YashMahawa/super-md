@@ -453,6 +453,45 @@ internal open class NativeSourceEditor(
         return true
     }
 
+    private val findMark = android.text.style.BackgroundColorSpan(0x99F6C945.toInt())
+    private var findAt = -1
+
+    /**
+     * The find bar's step: marks the next (or previous) match with a
+     * highlighter tint and scrolls to it, leaving focus in the find field so
+     * typing keeps searching. Returns (match number, total), (0, 0) for none.
+     */
+    fun findInBar(query: String, direction: Int): Pair<Int, Int> {
+        val source = text ?: return 0 to 0
+        source.removeSpan(findMark)
+        if (query.isEmpty()) { findAt = -1; return 0 to 0 }
+        val all = ArrayList<Int>()
+        var at = source.indexOf(query, 0, ignoreCase = true)
+        while (at >= 0 && all.size < 10_000) { all += at; at = source.indexOf(query, at + query.length, ignoreCase = true) }
+        if (all.isEmpty()) { findAt = -1; return 0 to 0 }
+        val from = if (findAt >= 0) findAt else scrollY.let { y -> layout?.let { it.getLineStart(it.getLineForVertical(y)) } ?: 0 }
+        val index = when {
+            direction == 0 -> all.indexOfFirst { it >= from }.let { if (it < 0) 0 else it }
+            direction > 0 -> all.indexOfFirst { it > from }.let { if (it < 0) 0 else it }
+            else -> all.indexOfLast { it < from }.let { if (it < 0) all.lastIndex else it }
+        }
+        findAt = all[index]
+        source.setSpan(findMark, findAt, findAt + query.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        layout?.let { l ->
+            val line = l.getLineForOffset(findAt)
+            // Just under the toolbar, clear of the keyboard and the find bar.
+            scrollTo(0, (l.getLineTop(line) - (48 * resources.displayMetrics.density).toInt()).coerceAtLeast(0))
+        }
+        return index + 1 to all.size
+    }
+
+    /** Clears the find bar's mark, leaving the caret at the last match. */
+    fun endFind(query: String) {
+        text?.removeSpan(findMark)
+        if (findAt >= 0 && query.isNotEmpty()) setSelection(findAt, (findAt + query.length).coerceAtMost(text?.length ?: 0))
+        findAt = -1
+    }
+
     fun replaceMatch(query: String, replacement: String): Boolean {
         if (query.isEmpty()) return false
         val source = text ?: return false
