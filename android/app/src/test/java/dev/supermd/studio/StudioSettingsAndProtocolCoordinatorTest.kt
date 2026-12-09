@@ -92,7 +92,7 @@ class StudioSettingsAndProtocolCoordinatorTest {
             s.theme == "dark" && s.size == 18f && s.widthPercent == 150f && s.lineHeight == 1.15f && !s.autosave &&
                 s.spellCheck && s.grammarCheck && s.patternSize == 24f && s.patternOpacity == 0.12f &&
                 s.latexAutofix && s.typewriterScroll && s.readerOverlay && model.imageOverlay.value &&
-                s.normalZoom == 140f && s.fullscreen && s.fullscreenZoom == 180f && s.editorFocused
+                s.normalZoom == 140f && s.fullscreen && s.fullscreenZoom == 140f && s.fullscreenReaderScale == 180f && s.editorFocused
         }
 
         model.mode("reader")

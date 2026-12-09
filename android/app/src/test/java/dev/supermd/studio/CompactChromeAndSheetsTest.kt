@@ -541,7 +541,7 @@ class CompactChromeAndSheetsTest {
         }
 
         // Four format chips remain and measure >= 48 dp height
-        for (chip in listOf("PDF", "Markdown", "Portable SMD", "ZIP")) {
+        for (chip in listOf("PDF", "Markdown", "Portable Reze", "ZIP")) {
             composeRule.onNode(hasText(chip) and hasClickAction()).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         }
 
@@ -581,7 +581,7 @@ class CompactChromeAndSheetsTest {
         assertEquals("obsidian", exportedFormat)
 
         // Portable SMD format: Choose destination & export CTA
-        composeRule.onNode(hasText("Portable SMD") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("Portable Reze") and hasClickAction()).performScrollTo().performClick()
         composeRule.onNode(hasText("Choose destination & export") and hasClickAction()).assertIsDisplayed().performClick()
         assertEquals("smd", exportedFormat)
 

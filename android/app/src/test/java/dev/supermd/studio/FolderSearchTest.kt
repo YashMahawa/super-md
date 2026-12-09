@@ -589,7 +589,7 @@ class FolderSearchTest {
         composeRule.onNodeWithText("İstanbul: note").assertIsDisplayed()
         composeRule.onNodeWithText("📓 note").performClick()
         assertEquals("u2", selectedMatch?.key)
-        composeRule.onNodeWithText("Close").performClick()
+        composeRule.onNodeWithContentDescription("Close").performClick()
         assertFalse(modalOpen)
 
         composeRule.onNodeWithContentDescription("Find in note").assertIsDisplayed()
