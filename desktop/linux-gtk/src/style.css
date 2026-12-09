@@ -780,6 +780,9 @@ popover.smd-menu .menu-stats { color: @smd_secondary; font-size: 14px; padding: 
 }
 .supermd-window .note-tab.selected { background: @smd_surface_high; }
 .supermd-window .note-tab:hover:not(.selected) { background: mix(@smd_background, @smd_surface_high, .5); }
+/* The whole tab lights on hover, not a half pill inside it. */
+.supermd-window .note-tab.selected:hover { background: mix(@smd_surface_high, @smd_text, .06); }
+.supermd-window .note-tab button.tab-select:hover { background: transparent; }
 .supermd-window .note-tab button { min-height: 36px; }
 .supermd-window .tab-select { padding: 0 26px 0 34px; font-size: 15px; font-weight: 500; }
 .supermd-window .tab-close { min-width: 36px; }

@@ -298,7 +298,7 @@ pub(super) fn connect_reader(view: &gtk::TextView) {
     // An arrow over empty space; the I-beam only over selectable text.
     motion.connect_motion(move |_, x, y| {
         if let Some(view) = target.upgrade() {
-            let now = if link_at_position(&view, x, y).is_some() {
+            let now = if crate::step_cards::hover_button(&view, Some((x, y))) || link_at_position(&view, x, y).is_some() {
                 Over::Link
             } else if over_text(&view, x, y) {
                 Over::Text
@@ -318,6 +318,7 @@ pub(super) fn connect_reader(view: &gtk::TextView) {
     motion.connect_leave(move |_| {
         over.set(Over::Text);
         if let Some(view) = target.upgrade() {
+            crate::step_cards::hover_button(&view, None);
             view.set_cursor_from_name(None);
         }
     });

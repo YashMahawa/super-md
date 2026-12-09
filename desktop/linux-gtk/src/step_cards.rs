@@ -203,6 +203,31 @@ pub(super) fn open_click(view: &gtk::TextView, x: f64, y: f64) -> bool {
     false
 }
 
+thread_local! {
+    static LIT: RefCell<glib::WeakRef<gtk::Button>> = RefCell::new(glib::WeakRef::new());
+}
+
+/// Hover for buttons anchored in Read: the reader's pick stops at the
+/// text view's child layer, so they never see the pointer themselves.
+/// Lights the button under (`x`, `y`) as `:hover` and reports whether
+/// there is one, for the pointer cursor.
+pub(super) fn hover_button(view: &gtk::TextView, x: Option<(f64, f64)>) -> bool {
+    let found = x.and_then(|(x, y)| button_at(view.upcast_ref(), view, &gtk::graphene::Point::new(x as f32, y as f32)));
+    LIT.with(|lit| {
+        let previous = lit.borrow().upgrade();
+        if previous != found {
+            if let Some(previous) = previous {
+                previous.unset_state_flags(gtk::StateFlags::PRELIGHT);
+            }
+            if let Some(button) = &found {
+                button.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+            }
+            lit.borrow().set(found.as_ref());
+        }
+    });
+    found.is_some()
+}
+
 /// The innermost sensitive button in `widget` under `point` (in `view`'s
 /// coordinates), including those in a card nested in a card.
 fn button_at(widget: &gtk::Widget, view: &gtk::TextView, point: &gtk::graphene::Point) -> Option<gtk::Button> {
