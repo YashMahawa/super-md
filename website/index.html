@@ -51,7 +51,7 @@
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "downloadUrl": "https://github.com/YashMahawa/reze/releases",
-  "softwareVersion": "0.7.0-beta",
+  "softwareVersion": "0.7.0-beta.4",
   "image": "https://reze.vexlor.dev/assets/og.png?v=39460f2f",
   "screenshot": "https://reze.vexlor.dev/assets/media/read-light-1440.webp?v=a29d7b43",
   "author": { "@type": "Person", "name": "Yash Mahawa", "url": "https://github.com/YashMahawa" },
@@ -236,12 +236,12 @@
         <div class="connect-way">
           <h3>On this computer</h3>
           <p>Claude Code, Codex, Cursor and Gemini CLI start Reze as a local MCP server. Settings › AI agents adds it to each of them in one click, or run:</p>
-          <div class="call"><pre><code>claude mcp add --scope user super-md -- super-md agent mcp</code></pre><button class="copy" type="button" data-copy="claude mcp add --scope user super-md -- super-md agent mcp">Copy</button></div>
+          <div class="call"><pre><code>claude mcp add --scope user reze -- reze agent mcp</code></pre><button class="copy" type="button" data-copy="claude mcp add --scope user reze -- reze agent mcp">Copy</button></div>
         </div>
         <div class="connect-way">
           <h3>From the web</h3>
           <p>For claude.ai or ChatGPT, Get a link opens a free Cloudflare quick tunnel from your computer. The link needs your private token and closes when you stop it.</p>
-          <div class="call"><pre><code>super-md agent mcp --quick-tunnel</code></pre><button class="copy" type="button" data-copy="super-md agent mcp --quick-tunnel">Copy</button></div>
+          <div class="call"><pre><code>reze agent mcp --quick-tunnel</code></pre><button class="copy" type="button" data-copy="reze agent mcp --quick-tunnel">Copy</button></div>
         </div>
       </div>
       <p class="fine">The conversation is an illustration, voiced with Gemini text to speech; the note is a real capture. Agent access stays off until you turn it on.</p>
@@ -327,12 +327,12 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
   </div>
   <div class="exchange">
     <p class="call-line">Then export a note.</p>
-    <div class="call"><pre><code>super-md engine export fourier-series.md fourier-series.pdf</code></pre><button class="copy" type="button" data-copy="super-md engine export fourier-series.md fourier-series.pdf">Copy</button></div>
+    <div class="call"><pre><code>reze engine export fourier-series.md fourier-series.pdf</code></pre><button class="copy" type="button" data-copy="reze engine export fourier-series.md fourier-series.pdf">Copy</button></div>
     <p class="response">A vector PDF, typeset offline by the built-in Typst engine. The Export dialog does the same with page size, margins and fonts.</p>
   </div>
   <div class="exchange">
     <p class="call-line">Finally, let an agent in.</p>
-    <div class="call"><pre><code>super-md agent mcp --quick-tunnel</code></pre><button class="copy" type="button" data-copy="super-md agent mcp --quick-tunnel">Copy</button></div>
+    <div class="call"><pre><code>reze agent mcp --quick-tunnel</code></pre><button class="copy" type="button" data-copy="reze agent mcp --quick-tunnel">Copy</button></div>
     <p class="response">Prints a private MCP link for claude.ai or ChatGPT. Or press Get a link in Settings.</p>
   </div>
 </section>
@@ -351,13 +351,13 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
     </div>
     <div class="tab-panel" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux">
       <div class="row"><b>Interface</b><span>GTK4 in Rust, Material 3 Expressive. No web engine.</span></div>
-      <div class="row"><b>Version</b><span>0.7.0 beta, x86-64. Needs GTK 4.14 and Pango 1.56: Debian 13, Ubuntu 25.04, Fedora 41, Arch or newer.</span></div>
+      <div class="row"><b>Version</b><span>0.7.0 beta.4, x86-64. Needs GTK 4.14 and Pango 1.56: Debian 13, Ubuntu 25.04, Fedora 41, Arch or newer.</span></div>
       <div class="row"><b>Install</b><span>One line, or the signed apt, dnf and pacman repositories. AppImage and tarball too.</span></div>
       <div class="row"><b>Status</b><span>Public beta. Back up notes you care about and report problems on GitHub.</span></div>
     </div>
     <div class="tab-panel" role="tabpanel" id="panel-android" aria-labelledby="tab-android" hidden>
       <div class="row"><b>Interface</b><span>Kotlin and Jetpack Compose, Material 3 Expressive.</span></div>
-      <div class="row"><b>Version</b><span>0.6.34 stable, or the 0.7.0 beta. Android 8 or newer, ARM64.</span></div>
+      <div class="row"><b>Version</b><span>0.7.0 beta.4, or 0.6.34 stable. Android 8 or newer, ARM64.</span></div>
       <div class="row"><b>Install</b><span>Signed APK from the GitHub releases.</span></div>
       <div class="row"><b>Status</b><span>Stable.</span></div>
       <div class="android-shots">
@@ -398,27 +398,27 @@ $$x_1(t) = \frac{4}{\pi}\sin t$$
       <p>Uses your package manager where Reze has a signed repository, otherwise an AppImage in <span class="path">~/.local</span>. Remove it with <span class="path">… | sh -s -- --uninstall</span>.</p>
     </div>
     <div class="install-panel" data-os="arch" hidden>
-      <div class="call"><pre><code>curl -fsSLo super-md.asc https://yashmahawa.github.io/reze/super-md.asc
-sudo pacman-key --add super-md.asc
+      <div class="call"><pre><code>curl -fsSLo reze.asc https://yashmahawa.github.io/reze/reze.asc
+sudo pacman-key --add reze.asc
 sudo pacman-key --lsign-key 7F2F4DE0749FCB6CF258F571E10363086D934BF4
-printf '\n[super-md]\nSigLevel = Required\nServer = https://yashmahawa.github.io/reze/arch/$arch\n' | sudo tee -a /etc/pacman.conf
-sudo pacman -Syu super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
+printf '\n[reze]\nSigLevel = Required\nServer = https://yashmahawa.github.io/reze/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu reze</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
       <p>The repository and packages are signed with key 7F2F 4DE0 749F CB6C F258 F571 E103 6308 6D93 4BF4.</p>
     </div>
     <div class="install-panel" data-os="debian" hidden>
-      <div class="call"><pre><code>sudo curl -fsSLo /usr/share/keyrings/super-md-archive-keyring.gpg https://yashmahawa.github.io/reze/apt/super-md-archive-keyring.gpg
-sudo curl -fsSLo /etc/apt/sources.list.d/super-md.sources https://yashmahawa.github.io/reze/apt/super-md.sources
-sudo apt update && sudo apt install super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
+      <div class="call"><pre><code>sudo curl -fsSLo /usr/share/keyrings/reze-archive-keyring.gpg https://yashmahawa.github.io/reze/apt/reze-archive-keyring.gpg
+sudo curl -fsSLo /etc/apt/sources.list.d/reze.sources https://yashmahawa.github.io/reze/apt/reze.sources
+sudo apt update && sudo apt install reze</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
       <p>Debian 13, Ubuntu 25.04 and newer. Older releases lack GTK 4.14.</p>
     </div>
     <div class="install-panel" data-os="fedora" hidden>
-      <div class="call"><pre><code>sudo curl -fsSLo /etc/yum.repos.d/super-md.repo https://yashmahawa.github.io/reze/rpm/super-md.repo
-sudo dnf install super-md</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
+      <div class="call"><pre><code>sudo curl -fsSLo /etc/yum.repos.d/reze.repo https://yashmahawa.github.io/reze/rpm/reze.repo
+sudo dnf install reze</code></pre><button class="copy" type="button" data-copy-from-pre>Copy</button></div>
       <p>Fedora 41 and newer. dnf asks once to import the signing key.</p>
     </div>
     <div class="install-panel" data-os="android" hidden>
-      <p><a class="btn" href="https://github.com/YashMahawa/reze/releases/download/v0.6.34/Super-MD-0.6.34-arm64-release.apk">Download the APK</a></p>
-      <p>Version 0.6.34 for Android 8 and newer on ARM64. Want the newest build? Get the <a href="https://github.com/YashMahawa/reze/releases/download/v0.7.0-beta.3/Super-MD-0.7.0-beta.3-arm64-release.apk">0.7.0 beta APK</a>. Android asks you to allow the install once.</p>
+      <p><a class="btn" href="https://github.com/YashMahawa/reze/releases/download/v0.7.0-beta.4/Reze-0.7.0-beta.4-arm64-release.apk">Download the APK</a></p>
+      <p>Reze 0.7.0 beta.4 for Android 8 and newer on ARM64. Android asks you to allow the install once. It installs beside the older Super MD app rather than replacing it. The last stable release is the <a href="https://github.com/YashMahawa/reze/releases/download/v0.6.34/Super-MD-0.6.34-arm64-release.apk">0.6.34 APK</a>.</p>
     </div>
     <div class="install-panel" data-os="mac" hidden>
       <p><a class="btn" href="https://github.com/YashMahawa/reze/releases/download/v0.6.34/Super-MD_0.6.34_aarch64.dmg">Apple silicon DMG</a> <a class="link" href="https://github.com/YashMahawa/reze/releases/download/v0.6.34/Super-MD_0.6.34_x64.dmg">Intel DMG <span aria-hidden="true">→</span></a></p>
