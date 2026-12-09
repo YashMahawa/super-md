@@ -373,7 +373,8 @@ impl DocumentWindow {
         toolbar.append(&actions);
         let surface = gtk::Overlay::new();
         surface.set_child(Some(&body));
-        surface.add_overlay(&find::bar(&note_actions, &find_button, &editor, &preview));
+        let find_bar = find::bar(&note_actions, &find_button, &editor, &preview);
+        surface.add_overlay(&find_bar);
         // Study fullscreen bar, as Qt's StudyControls: contents, the note's
         // name, save, export, exit and centre lock. Hidden while reading; it
         // slides in when the pointer reaches the top edge and leaves 2.2 s
@@ -405,6 +406,7 @@ impl DocumentWindow {
             .build();
         surface.add_overlay(&study);
         study_reveal(&surface, &study, &study_bar);
+        clear_of_study(&study, &find_bar);
         center_lock.bind_property("active", &study_lock, "active").bidirectional().sync_create().build();
         center_lock.bind_property("icon-name", &study_lock, "icon-name").sync_create().build();
         center_lock.bind_property("tooltip-text", &study_lock, "tooltip-text").sync_create().build();
@@ -3082,6 +3084,47 @@ fn image_link_ranges(text: &str, target: &str) -> Vec<(usize, usize)> {
 
 /// Shows the study bar while the pointer is in the top 56 px or on the bar,
 /// and hides it 2.2 s after the pointer leaves (Qt's `chromeIdle`).
+/// The Find bar sits under the fullscreen study bar while that slides in,
+/// and moves back up as it leaves: the bar never covers it.
+fn clear_of_study(study: &gtk::Revealer, find: &gtk::Box) {
+    const GAP: i32 = 12;
+    let follow = {
+        let find = find.downgrade();
+        move |study: &gtk::Revealer| {
+            let Some(find) = find.upgrade() else { return };
+            let shown = if study.is_visible() { study.height().max(0) } else { 0 };
+            if find.margin_top() != GAP + shown {
+                find.set_margin_top(GAP + shown);
+            }
+        }
+    };
+    let ticking: Rc<Cell<bool>> = Rc::default();
+    let start = {
+        let follow = follow.clone();
+        move |study: &gtk::Revealer| {
+            follow(study);
+            if ticking.replace(true) {
+                return;
+            }
+            let (follow, ticking) = (follow.clone(), ticking.clone());
+            // Follow the slide frame by frame; stop once it has settled.
+            study.add_tick_callback(move |widget, _| {
+                let study = widget.downcast_ref::<gtk::Revealer>().expect("revealer");
+                follow(study);
+                if study.reveals_child() == study.is_child_revealed() {
+                    ticking.set(false);
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+    };
+    let on_reveal = start.clone();
+    study.connect_reveal_child_notify(move |study| on_reveal(study));
+    study.connect_child_revealed_notify(move |study| start(study));
+    study.connect_visible_notify(move |study| follow(study));
+}
+
 fn study_reveal(surface: &gtk::Overlay, study: &gtk::Revealer, bar: &gtk::Box) {
     let idle: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     let motion = gtk::EventControllerMotion::new();
