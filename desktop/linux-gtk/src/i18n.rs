@@ -201,6 +201,29 @@ mod tests {
         strings
     }
 
+    /// The Windows app reads these same catalogs, and many of its strings
+    /// reach `tr` through tables and helpers rather than as `tr("…")`
+    /// literals. A key is still in use when its Windows sources hold it as
+    /// a string literal. Read only; the missing-key check stays GTK's.
+    fn windows_sources() -> String {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../windows-native/src");
+        let mut text = String::new();
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return text;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "rs") {
+                text.push_str(&std::fs::read_to_string(&path).unwrap());
+            }
+        }
+        text
+    }
+
+    fn literal(key: &str) -> String {
+        format!("\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
+    }
+
     fn placeholders(text: &str) -> BTreeSet<String> {
         regex::Regex::new(r"\{[a-z_]+\}").unwrap().find_iter(text).map(|found| found.as_str().to_owned()).collect()
     }
@@ -209,12 +232,13 @@ mod tests {
     fn catalogs_match_the_source() {
         let source = source_strings();
         assert!(source.len() > 300, "only {} marked strings found", source.len());
+        let windows = windows_sources();
         let mut problems = Vec::new();
         for language in &LANGUAGES[1..] {
             let catalog: HashMap<String, String> = serde_json::from_str(language.catalog)
                 .unwrap_or_else(|error| panic!("{}: invalid JSON: {error}", language.code));
             for (key, value) in &catalog {
-                if !source.contains(key) {
+                if !source.contains(key) && !windows.contains(&literal(key)) {
                     problems.push(format!("{}: stale key {key:?}", language.code));
                 }
                 if placeholders(key) != placeholders(value) {
