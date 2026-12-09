@@ -116,6 +116,12 @@ jobs:
         with:
           name: windows-probe
           path: probe/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: |
+            target/release/supermd-windows.exe
+            target/release/smd-engine.exe
 
   macos:
     if: inputs.platforms != 'windows'

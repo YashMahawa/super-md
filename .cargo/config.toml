@@ -1,0 +1,8 @@
+# Windows builds carry the C runtime inside the .exe: a clean Windows has no
+# Visual C++ Redistributable, and without this Reze and smd-engine fail to
+# start there with "VCRUNTIME140.dll was not found".
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
