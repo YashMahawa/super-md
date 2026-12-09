@@ -82,7 +82,11 @@ pub(super) fn run() {
                 .filter(|scheme| ["light", "dark", "black"].contains(scheme))
                 .unwrap_or("dark")
         };
-        let mut value = json!({ "scheme": pick("theme"), "fullscreen": pick("fullTheme") });
+        let mut value = json!({ "scheme": pick("theme") });
+        // Fullscreen follows the desktop unless Qt had a theme chosen.
+        if let Some(full) = qt["fullTheme"].as_str().filter(|scheme| ["light", "dark", "black"].contains(scheme)) {
+            value["fullscreen"] = json!(full);
+        }
         for (from, to) in [("imageAppearance", "images"), ("svgAppearance", "diagrams")] {
             if let Some(mode) = qt[from].as_str() {
                 value[to] = json!(if mode == "invert-dark" { "invert" } else { mode });

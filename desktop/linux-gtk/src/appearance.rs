@@ -269,9 +269,9 @@ impl Skin {
             return;
         }
         if let Some(skin) = SKIN.with(|slot| slot.get().cloned()) {
-            // Qt's `fullTheme` defaults to Pure black.
-            let differs = Some(skin.value.borrow()["fullscreen"].as_str().unwrap_or("black"))
-                != skin.value.borrow()["scheme"].as_str();
+            // Both follow the desktop unless chosen.
+            let differs = skin.value.borrow()["fullscreen"].as_str().unwrap_or("system")
+                != skin.value.borrow()["scheme"].as_str().unwrap_or("system");
             if differs {
                 skin.apply();
                 // Formulas and diagrams are painted in the theme's ink, so
@@ -310,7 +310,7 @@ impl Skin {
     fn scheme(value: &Value) -> &'static str {
         let known = |name: &&str| SCHEMES.contains(name) || *name == "system";
         let fullscreen = FULLSCREEN.with(|cell| cell.get())
-            .then(|| value["fullscreen"].as_str().unwrap_or("black"))
+            .then(|| value["fullscreen"].as_str().unwrap_or("system"))
             .filter(known);
         let chosen = fullscreen
             .or_else(|| value["scheme"].as_str())
@@ -509,7 +509,7 @@ impl Skin {
         let theme_card = crate::settings::card();
         for (key, title, default) in [
             ("scheme", n_("Workspace theme"), "system"),
-            ("fullscreen", n_("Fullscreen theme"), "black"),
+            ("fullscreen", n_("Fullscreen theme"), "system"),
         ] {
             let theme_row = gtk::Box::new(gtk::Orientation::Vertical, 10);
             theme_row.add_css_class("appearance-row");
