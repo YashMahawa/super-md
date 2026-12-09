@@ -30,6 +30,10 @@ pub(super) struct LiveEditor {
     italic: gtk::TextTag,
     strike: gtk::TextTag,
     code: gtk::TextTag,
+    /// Live's fenced code blocks: inset inside their card, with the fence
+    /// lines quiet (`code_fence`), as Obsidian shows them.
+    code_block: gtk::TextTag,
+    code_fence: gtk::TextTag,
     math: gtk::TextTag,
     math_command: gtk::TextTag,
     link: gtk::TextTag,
@@ -75,6 +79,8 @@ impl LiveEditor {
             italic: gtk::TextTag::builder().style(pango::Style::Italic).build(),
             strike: gtk::TextTag::builder().strikethrough(true).build(),
             code: gtk::TextTag::builder().family("monospace").build(),
+            code_block: gtk::TextTag::builder().left_margin(CODE_INSET).right_margin(CODE_INSET).accumulative_margin(true).build(),
+            code_fence: gtk::TextTag::new(None),
             math: gtk::TextTag::builder().name("live-math").build(),
             math_command: gtk::TextTag::builder().name("live-math-command").build(),
             link: gtk::TextTag::new(None),
@@ -96,7 +102,7 @@ impl LiveEditor {
             .tags()
             .map(|(_, tag)| tag)
             .into_iter()
-            .chain([&editor.reveal])
+            .chain([&editor.reveal, &editor.code_block, &editor.code_fence])
         {
             editor.buffer.tag_table().add(tag);
         }
@@ -270,6 +276,7 @@ impl LiveEditor {
         self.marker.set_foreground_rgba(Some(&quiet));
         self.properties.set_foreground_rgba(Some(&quiet));
         self.code.set_foreground_rgba((!live).then_some(&code));
+        self.code_fence.set_foreground_rgba(Some(&quiet));
         self.math.set_foreground_rgba(Some(&formula));
         self.math_command.set_foreground_rgba(Some(&if live { formula } else { command }));
         // Live shows a link's whole source, so it takes the accent rather
@@ -336,9 +343,13 @@ impl LiveEditor {
         let (start, end) = self.buffer.bounds();
         let text = self.buffer.slice(&start, &end, true);
         let (spans, bands) = live_layout(&text, self.live.get());
+        let blocks = if self.live.get() { fenced_blocks(&text, &spans) } else { Vec::new() };
         let mut boundaries: Vec<_> = spans
             .iter()
             .flat_map(|span| [span.bytes.start, span.bytes.end])
+            .chain(blocks.iter().flat_map(|(block, fences)| {
+                [block.start, block.end].into_iter().chain(fences.iter().flat_map(|fence| [fence.start, fence.end]))
+            }))
             .chain(
                 bands
                     .iter()
@@ -380,6 +391,13 @@ impl LiveEditor {
         if self.live.get() {
             self.sync_lists(&text, &spans, &offset_at);
         }
+        let block_ranges: Vec<_> = blocks.iter().map(|(block, _)| offset_at(block.start)..offset_at(block.end)).collect();
+        let fence_ranges: Vec<_> = blocks
+            .iter()
+            .flat_map(|(_, fences)| fences.iter().map(|fence| offset_at(fence.start)..offset_at(fence.end)))
+            .collect();
+        self.update_tag(&self.code_block, &block_ranges);
+        self.update_tag(&self.code_fence, &fence_ranges);
         self.sync_after(&spans, &offset_at);
         self.sync_title_kinds(&spans, &bands, &offset_at);
         if self.live.get() {
@@ -408,6 +426,13 @@ impl LiveEditor {
                             kind,
                         }
                     })
+                    // The code card, on Read's code surface; the fence lines
+                    // are its top and bottom padding.
+                    .chain(block_ranges.iter().map(|range| Decoration {
+                        start: range.start,
+                        end: range.end,
+                        kind: Kind::Code(0.0, 0.0),
+                    }))
                     .collect();
                 view.update_decorations(&self.buffer, decorations);
             }
@@ -563,6 +588,36 @@ impl LiveEditor {
         self.buffer.move_mark(&self.line_end, &line_end);
         self.buffer.apply_tag(&self.reveal, &cursor, &line_end);
     }
+}
+
+/// A Live code card's text inset from its edges.
+const CODE_INSET: i32 = 16;
+
+/// Fenced code blocks (``` or ~~~) among Live's code spans: each block's
+/// byte range, and its opening and closing fence lines.
+fn fenced_blocks(text: &str, spans: &[smd_document::LiveSpan]) -> Vec<(Range<usize>, Vec<Range<usize>>)> {
+    spans
+        .iter()
+        .filter(|span| span.style == LiveStyle::Code)
+        .filter_map(|span| {
+            let block = text.get(span.bytes.clone())?;
+            let fence = block.trim_start_matches(' ');
+            if !(fence.starts_with("```") || fence.starts_with("~~~")) || !block.contains('\n') {
+                return None;
+            }
+            let body = block.trim_end_matches(['\r', '\n']);
+            let end = span.bytes.start + body.len();
+            let first = body.find('\n').map_or(end, |at| span.bytes.start + at);
+            let mut fences = vec![span.bytes.start..first];
+            if let Some(at) = body.rfind('\n') {
+                let last = body[at + 1..].trim_start_matches(' ');
+                if last.starts_with("```") || last.starts_with("~~~") {
+                    fences.push(span.bytes.start + at + 1..end);
+                }
+            }
+            Some((span.bytes.start..end, fences))
+        })
+        .collect()
 }
 
 /// A callout's padding below its last line, as Read's.
