@@ -3703,6 +3703,9 @@ impl Window {
     }
 
     unsafe fn title(&self, parent: HWND) {
+        if let Ok(mut folder) = read_surface::NOTE_DIR.lock() {
+            *folder = self.document.borrow().path().and_then(Path::parent).map(Path::to_owned);
+        }
         let title = format!("{} · Reze", label(&self.document.borrow()));
         SetWindowTextW(parent, wide(&title).as_ptr());
     }
@@ -4866,6 +4869,24 @@ unsafe extern "system" fn window_proc(
         }
         FIND_DOCUMENT_READY => window.update_find(hwnd, 0),
         READER_MENU => window.reader_menu(hwnd, lparam),
+        read_surface::READER_LINK => {
+            // A note link opens in Reze; a web or mail link in its app.
+            let target = read_surface::CLICKED_LINK.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(target) = target {
+                if let Some(note) = read_surface::local_note(&target) {
+                    window.open(hwnd, note);
+                } else if ["http://", "https://", "mailto:"].iter().any(|scheme| target.starts_with(scheme)) {
+                    windows_sys::Win32::UI::Shell::ShellExecuteW(
+                        hwnd,
+                        windows_sys::w!("open"),
+                        wide(&target).as_ptr(),
+                        null(),
+                        null(),
+                        windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                    );
+                }
+            }
+        }
         READER_MEDIA => window.view_media(hwnd, wparam),
         READER_STEP => window.step_action(hwnd, wparam, lparam),
         READER_RUN => window.run_cell(hwnd, wparam),

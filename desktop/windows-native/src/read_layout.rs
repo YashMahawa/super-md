@@ -106,6 +106,7 @@ impl Typography {
         let mut inline = Vec::new();
         let mut rejected = Vec::new();
         let mut pills = Vec::new();
+        let mut links = Vec::new();
         let mut selection = Vec::new();
         let available = width;
         for fragment in fragments {
@@ -241,6 +242,7 @@ impl Typography {
                 }
             } else if run.kind == RunKind::Text && run.target.is_some() {
                 layout.SetUnderline(true, range)?;
+                links.push(range);
             }
         }
         for (position, _, _, (metrics, air), _) in &inline {
@@ -305,6 +307,7 @@ impl Typography {
             graphics,
             rejected,
             pills,
+            links,
             syntax: Vec::new(),
             selection,
         })
@@ -887,6 +890,8 @@ pub struct Line {
     pub rejected: Vec<DWRITE_TEXT_RANGE>,
     /// Inline code runs, drawn on a tonal pill.
     pub pills: Vec<DWRITE_TEXT_RANGE>,
+    /// Links, drawn in the accent as GTK does.
+    pub links: Vec<DWRITE_TEXT_RANGE>,
     /// Code colouring as layout ranges, painted with the reader's palette.
     pub syntax: Vec<(DWRITE_TEXT_RANGE, crate::syntax::Kind)>,
     selection: Vec<SelectionSpan>,
