@@ -108,7 +108,9 @@ impl Canvas {
             return;
         };
         let (x, y) = self.origin.get();
-        let inset = if outline.is_some() { 0.5 } else { 0.0 };
+        let strong = STRONG_FOCUS.load(std::sync::atomic::Ordering::Relaxed);
+        let width = if strong { 3.0 } else { 1.0 };
+        let inset = if outline.is_some() { width * 0.5 } else { 0.0 };
         let left = (rect.left - x) as f32 + inset;
         let top = (rect.top - y) as f32 + inset;
         let right = (rect.right - x) as f32 - inset;
@@ -135,13 +137,16 @@ impl Canvas {
             image.stroke_path(
                 &path,
                 &paint,
-                &Stroke::default(),
+                &Stroke { width, ..Stroke::default() },
                 Transform::identity(),
                 None,
             );
         }
     }
 }
+
+/// Settings › Accessibility › Strong focus rings: 3 px outlines, as GTK.
+pub static STRONG_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn rounded_path(
     left: f32,

@@ -532,6 +532,8 @@ impl Window {
             );
             crate::media::IMAGE_MODE.store(session.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::media::SVG_MODE.store(session.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
+            crate::chrome::STRONG_FOCUS.store(session.preferences.strong_focus, std::sync::atomic::Ordering::Relaxed);
+            read_surface::TOUCHPAD_SPEED.store(session.preferences.touchpad_speed, std::sync::atomic::Ordering::Relaxed);
             read_surface::reading(reader, session.reading, session.preferences.reduce_motion);
         }
         self.apply_zoom();
@@ -1266,6 +1268,8 @@ impl Window {
             );
             crate::media::IMAGE_MODE.store(appearance.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::media::SVG_MODE.store(appearance.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
+            crate::chrome::STRONG_FOCUS.store(appearance.preferences.strong_focus, std::sync::atomic::Ordering::Relaxed);
+            read_surface::TOUCHPAD_SPEED.store(appearance.preferences.touchpad_speed, std::sync::atomic::Ordering::Relaxed);
             apply_spell_check(self.source.get(), appearance.preferences.spell_check);
             crate::formulas::WRAP_POINTS.store(0, std::sync::atomic::Ordering::Relaxed);
             read_surface::reading(
@@ -1513,6 +1517,32 @@ impl Window {
             .filter_map(|note| Some((note.path()?.to_owned(), note.mode)))
             .chain(active.path().map(|path| (path.to_owned(), self.mode.get())))
             .collect();
+        if session.preferences.restore_positions {
+            let current = active.path().map(|path| {
+                let reader = if matches!(self.mode.get(), Mode::Read | Mode::Split) {
+                    unsafe { read_surface::anchor(self.reader.get()) }
+                } else {
+                    active.reader_anchor
+                };
+                let source = if self.source_loaded.get() {
+                    unsafe { visible_character(self.source.get()) }
+                } else {
+                    active.source_anchor
+                };
+                (path.to_owned(), (reader, source))
+            });
+            let inactive = self.inactive.borrow();
+            let others = inactive
+                .iter()
+                .filter_map(|note| Some((note.path()?.to_owned(), (note.reader_anchor, note.source_anchor))));
+            for (path, position) in others.chain(current) {
+                session.positions.insert(path, position);
+            }
+            while session.positions.len() > 300 {
+                let first = session.positions.keys().next().cloned();
+                first.map(|key| session.positions.remove(&key));
+            }
+        }
         session.write(path)
     }
 
@@ -1790,9 +1820,20 @@ impl Window {
             .get(&file.path)
             .copied()
             .unwrap_or_default();
+        let (reader_anchor, source_anchor) = {
+            let session = self.session.borrow();
+            session
+                .preferences
+                .restore_positions
+                .then(|| session.positions.get(&file.path).copied())
+                .flatten()
+                .unwrap_or_default()
+        };
         let old = self.document.replace(Document {
             mode,
             file: Some(file),
+            reader_anchor,
+            source_anchor,
             ..Default::default()
         });
         if old.file.is_some() || old.dirty {

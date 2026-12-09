@@ -90,7 +90,8 @@ const METRICS: [&str; 3] = ["Text size (%)", "Reading width (%)", "Vertical spac
 const LOOKS: [&str; 5] = ["Original", "Invert in dark themes", "Auto adapt to theme", "Theme monochrome", "Separate from theme"];
 const LOOK_TITLES: [&str; 2] = ["Images", "Diagrams"];
 const LOOK: i32 = READING + 3;
-const SWITCHES: [&str; 9] = [
+const TOUCHPAD: i32 = READING + 5;
+const SWITCHES: [&str; 10] = [
     "Restore previous tabs",
     "Auto-pair brackets and quotes",
     "YouTube links as cards",
@@ -100,6 +101,7 @@ const SWITCHES: [&str; 9] = [
     "LaTeX autofix on paste",
     "Spell check",
     "Typewriter scrolling",
+    "Continue from the last reading position",
 ];
 const SHORTCUTS: [(&str, &str); 8] = [
     ("Open note", "Ctrl+O"),
@@ -324,10 +326,12 @@ unsafe fn position(hwnd: HWND) {
     for i in 0..LOOK_TITLES.len() as i32 {
         layout.place(LOOK + i, start + 240, 80 + 58 * (3 + i), 260, 220);
     }
+    layout.place(TOUCHPAD, start + 240, 80 + 58 * 5, 110, 38);
     for i in 0..SWITCHES.len() as i32 {
         layout.place(WRITING + i, start, 76 + i * 49, available, 40);
     }
     layout.place(MOTION, start, 76, available, 40);
+    layout.place(MOTION + 1, start, 125, available, 40);
     layout.place(PY_LIST, start, 118, available, 128);
     layout.place(PY_BROWSE, start, 254, 214, 38);
     layout.place(PY_INSTALL, start + 222, 254, 170, 38);
@@ -357,9 +361,9 @@ unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
     for (page_index, first, count) in [
         (0, WORKSPACE, 9),
         (0, SWATCH, SWATCHES.len() as i32),
-        (1, READING, 5),
+        (1, READING, 6),
         (2, WRITING, SWITCHES.len() as i32),
-        (3, MOTION, 1),
+        (3, MOTION, 2),
         (PY_PAGE, PY_LIST, PY_COUNT),
     ] {
         let show = if page_index == page {
@@ -434,10 +438,19 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.latex_autofix = checked(WRITING + 6);
     values.preferences.spell_check = checked(WRITING + 7);
     values.preferences.typewriter = checked(WRITING + 8);
+    values.preferences.restore_positions = checked(WRITING + 9);
     let choice = |id| SendMessageW(GetDlgItem(hwnd, id), CB_GETCURSEL, 0, 0).clamp(0, LOOKS.len() as isize - 1) as u8;
     values.preferences.image_appearance = choice(LOOK);
+    values.preferences.touchpad_speed = text(TOUCHPAD)
+        .trim()
+        .trim_end_matches('%')
+        .parse::<u32>()
+        .ok()
+        .filter(|speed| (25..=400).contains(speed))
+        .ok_or((1, TOUCHPAD))?;
     values.preferences.svg_appearance = choice(LOOK + 1);
     values.preferences.reduce_motion = checked(MOTION);
+    values.preferences.strong_focus = checked(MOTION + 1);
     Ok(values)
 }
 
@@ -535,12 +548,16 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
             prefs.latex_autofix,
             prefs.spell_check,
             prefs.typewriter,
+            prefs.restore_positions,
         ])
         .enumerate()
     {
         toggle(WRITING + i as i32, title, active);
     }
     toggle(MOTION, "Reduce motion", prefs.reduce_motion);
+    toggle(MOTION + 1, "Strong focus rings", prefs.strong_focus);
+    let speed = add(TOUCHPAD, windows_sys::w!("EDIT"), &prefs.touchpad_speed.to_string(), ES_AUTOHSCROLL as u32);
+    SendMessageW(speed, EM_LIMITTEXT, 4, 0);
     for (i, value) in [prefs.image_appearance, prefs.svg_appearance].into_iter().enumerate() {
         let combo = add(LOOK + i as i32, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
         for title in LOOKS {
@@ -625,14 +642,14 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             );
         }
         1 => {
-            for (index, title) in METRICS.iter().chain(LOOK_TITLES.iter()).enumerate() {
+            for (index, title) in METRICS.iter().chain(LOOK_TITLES.iter()).chain(["Touchpad scroll speed (%)"].iter()).enumerate() {
                 view.text(dc, title, x, 83 + index as i32 * 58, 234);
             }
             view.text(
                 dc,
                 "Text follows the screen and Windows scaling; width adapts to this window. Auto recolours pictures and diagrams to the theme.",
                 x,
-                374,
+                432,
                 width,
             );
         }
@@ -640,7 +657,7 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             dc,
             "Also follows the Windows animation setting.",
             x,
-            122,
+            174,
             width,
         ),
         PY_PAGE => {
