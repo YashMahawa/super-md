@@ -29,6 +29,16 @@ pub enum Icon {
     MatchCase,
     WholeWord,
     Regex,
+    Minimize,
+    Maximize,
+    Restore,
+    Copy,
+    Image,
+    Code,
+    Formula,
+    Table,
+    Words,
+    SelectAll,
     Add,
 }
 
@@ -58,14 +68,31 @@ impl Icon {
             Self::MatchCase => include_str!("../../icons/MatchCase.svg"),
             Self::WholeWord => include_str!("../../icons/WholeWord.svg"),
             Self::Regex => include_str!("../../icons/Regex.svg"),
+            Self::Minimize => include_str!("../../icons/Minimize.svg"),
+            Self::Maximize => include_str!("../../icons/Maximize.svg"),
+            Self::Restore => include_str!("../../icons/Restore.svg"),
+            Self::Copy => include_str!("../../icons/ContentCopy.svg"),
+            Self::Image => include_str!("../../icons/Image.svg"),
+            Self::Code => include_str!("../../icons/Code.svg"),
+            Self::Formula => include_str!("../../icons/MathOperations.svg"),
+            Self::Table => include_str!("../../icons/Contents.svg"),
+            Self::Words => include_str!("../../icons/EditNote.svg"),
+            Self::SelectAll => include_str!("../../icons/Check.svg"),
             Self::Add => include_str!("../../icons/Plus.svg"),
         }
     }
 }
 
-#[derive(Default)]
 pub struct Icons {
     glyphs: [Option<Glyph>; Icon::Add as usize + 1],
+}
+
+impl Default for Icons {
+    fn default() -> Self {
+        Self {
+            glyphs: std::array::from_fn(|_| None),
+        }
+    }
 }
 
 struct Glyph {

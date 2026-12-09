@@ -89,10 +89,11 @@ impl Canvas {
         };
         let (x, y) = self.origin.get();
         let size = tree.size();
-        let transform = Transform::from_translate((rect.left - x) as f32, (rect.top - y) as f32).pre_scale(
-            (rect.right - rect.left) as f32 / size.width(),
-            (rect.bottom - rect.top) as f32 / size.height(),
-        );
+        let transform = Transform::from_translate((rect.left - x) as f32, (rect.top - y) as f32)
+            .pre_scale(
+                (rect.right - rect.left) as f32 / size.width(),
+                (rect.bottom - rect.top) as f32 / size.height(),
+            );
         resvg::render(&tree, transform, &mut image.as_mut());
     }
 

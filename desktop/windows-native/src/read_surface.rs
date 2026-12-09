@@ -12,6 +12,7 @@ use std::ops::Range;
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 use std::time::Instant;
+use windows::core::Interface;
 use windows::Win32::{
     Foundation::RECT as D2DRect,
     Graphics::{
@@ -101,7 +102,14 @@ struct Surface {
     tiles: HashMap<usize, Tile>,
     typography: Typography,
     factory: ID2D1Factory,
-    target: Option<ID2D1DCRenderTarget>,
+    target: Option<ID2D1RenderTarget>,
+    /// The GPU target, when the system gives one: presented in step with the
+    /// display, so scrolling runs at the monitor's own refresh rate.
+    gpu: Option<ID2D1HwndRenderTarget>,
+    /// Where a wheel or key scroll is gliding to.
+    glide: Option<f32>,
+    /// The last frame of a glide.
+    glide_frame: Option<Instant>,
     /// The Lazy Sunday picture on the current target, uploaded once.
     cats: Option<ID2D1Bitmap>,
     bitmaps: HashMap<usize, Bitmap>,
@@ -159,6 +167,9 @@ impl Surface {
             typography: Typography::new()?,
             factory: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
             target: None,
+            gpu: None,
+            glide: None,
+            glide_frame: None,
             cats: None,
             bitmaps: HashMap::new(),
             animations: HashMap::new(),
@@ -224,6 +235,7 @@ impl Surface {
         } else {
             0.0
         };
+        self.glide = None;
         self.scroll = (self.offsets[block] + offset).clamp(0.0, self.max_scroll());
     }
 
@@ -511,6 +523,7 @@ impl Surface {
         };
         let bottom = self.offsets.get(self.highlight.end).copied().unwrap_or(top);
         if bottom <= self.scroll || top >= self.scroll + self.view_height() {
+            self.glide = None;
             self.scroll = (top - 24.0).clamp(0.0, self.max_scroll());
         }
     }
@@ -630,33 +643,111 @@ impl Surface {
 
     unsafe fn target(
         &mut self,
+        hwnd: HWND,
         hdc: HDC,
+        client: RECT,
         rect: RECT,
-    ) -> windows::core::Result<ID2D1DCRenderTarget> {
+    ) -> windows::core::Result<ID2D1RenderTarget> {
+        let size = D2D_SIZE_U {
+            width: client.right.max(1) as u32,
+            height: client.bottom.max(1) as u32,
+        };
+        if let Some(gpu) = &self.gpu {
+            let current = gpu.GetPixelSize();
+            if current.width != size.width || current.height != size.height {
+                gpu.Resize(&size)?;
+            }
+        }
         if let Some(target) = &self.target {
-            target.BindDC(D2DDc(hdc), &rect_d2d(rect))?;
+            if self.gpu.is_none() {
+                target
+                    .cast::<ID2D1DCRenderTarget>()?
+                    .BindDC(D2DDc(hdc), &rect_d2d(rect))?;
+            }
             return Ok(target.clone());
         }
-        let target = self
-            .factory
-            .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                },
-                dpiX: self.dpi,
-                dpiY: self.dpi,
-                ..Default::default()
-            })?;
+        let properties = |kind| D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: kind,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            dpiX: self.dpi,
+            dpiY: self.dpi,
+            ..Default::default()
+        };
+        let gpu = if std::env::var_os("REZE_SOFTWARE_RENDER").is_none() {
+            self.factory
+                .CreateHwndRenderTarget(
+                    &properties(D2D1_RENDER_TARGET_TYPE_HARDWARE),
+                    &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                        hwnd: windows::Win32::Foundation::HWND(hwnd as _),
+                        pixelSize: size,
+                        presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                    },
+                )
+                .ok()
+        } else {
+            None
+        };
+        let target: ID2D1RenderTarget = match &gpu {
+            Some(gpu) => gpu.cast()?,
+            None => {
+                let target = self
+                    .factory
+                    .CreateDCRenderTarget(&properties(D2D1_RENDER_TARGET_TYPE_SOFTWARE))?;
+                target.BindDC(D2DDc(hdc), &rect_d2d(rect))?;
+                target.cast()?
+            }
+        };
         target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         if let Some(rendering) = self.typography.rendering() {
             target.SetTextRenderingParams(rendering);
         }
-        target.BindDC(D2DDc(hdc), &rect_d2d(rect))?;
+        self.gpu = gpu;
         self.target = Some(target.clone());
         Ok(target)
+    }
+
+    /// Glide toward `to`: frame-rate independent easing, so a 60 Hz panel and
+    /// a 240 Hz one take the same time and the faster one just shows more frames.
+    fn glide_to(&mut self, to: f32) {
+        let to = to.clamp(0.0, self.max_scroll());
+        if self.reduce_motion {
+            self.scroll = to;
+            self.glide = None;
+            return;
+        }
+        if self.glide.is_none() {
+            self.glide_frame = Some(Instant::now());
+        }
+        self.glide = Some(to);
+    }
+
+    /// Where scrolling is heading: the glide's end, or where it is now.
+    fn scroll_goal(&self) -> f32 {
+        self.glide.unwrap_or(self.scroll)
+    }
+
+    fn advance_glide(&mut self, now: Instant) {
+        let Some(to) = self.glide else { return };
+        let to = to.min(self.max_scroll());
+        let dt = self
+            .glide_frame
+            .map_or(0.0, |last| {
+                now.saturating_duration_since(last).as_secs_f32()
+            })
+            .min(0.05);
+        self.glide_frame = Some(now);
+        // About 140 ms to settle, like a browser's smooth wheel.
+        let step = 1.0 - (-dt * 24.0).exp();
+        self.scroll += (to - self.scroll) * step;
+        if (to - self.scroll).abs() < 0.35 {
+            self.scroll = to;
+            self.glide = None;
+            self.glide_frame = None;
+        }
     }
 
     unsafe fn paint(
@@ -673,12 +764,17 @@ impl Surface {
             let anchor = self.anchor();
             if dpi != self.dpi {
                 // A new monitor: the text follows its size.
-                let reading = self.typography.reading.sized(logical_height(hwnd)).normalized();
+                let reading = self
+                    .typography
+                    .reading
+                    .sized(logical_height(hwnd))
+                    .normalized();
                 if reading != self.typography.reading {
                     self.typography.reading = reading;
                     self.spacing = read_layout::spacing(&self.blocks, &self.decorations, reading);
                 }
                 self.target = None;
+                self.gpu = None;
                 self.cats = None;
                 self.bitmaps.clear();
                 self.animations.clear();
@@ -688,9 +784,12 @@ impl Surface {
             self.reset_layout(anchor);
         }
         self.viewport = viewport;
+        self.advance_glide(Instant::now());
         self.scroll = self.scroll.min(self.max_scroll());
         self.prepare();
-        let target = self.target(hdc, damage)?;
+        let target = self.target(hwnd, hdc, rect, damage)?;
+        // The GPU target is the whole window: draw all of it.
+        let damage = if self.gpu.is_some() { rect } else { damage };
         let canvas = ink(self.colors.background);
         let text = target.CreateSolidColorBrush(&ink(self.colors.text), None)?;
         let surface = target.CreateSolidColorBrush(&ink(self.colors.surface), None)?;
@@ -852,7 +951,12 @@ impl Surface {
             if let Some(header) = &tile.code {
                 let em = header.em;
                 let card = D2D1_ROUNDED_RECT {
-                    rect: bounds(left + 0.5, y + header.top + 0.5, width - 1.0, tile.body_bottom - header.top - 1.0),
+                    rect: bounds(
+                        left + 0.5,
+                        y + header.top + 0.5,
+                        width - 1.0,
+                        tile.body_bottom - header.top - 1.0,
+                    ),
                     radiusX: em * 1.1,
                     radiusY: em * 1.1,
                 };
@@ -878,26 +982,50 @@ impl Surface {
                 let arm = em * 0.32;
                 let (a, b, c) = if header.collapsed {
                     (
-                        Vector2 { X: well - arm * 0.5, Y: middle - arm },
-                        Vector2 { X: well + arm * 0.5, Y: middle },
-                        Vector2 { X: well - arm * 0.5, Y: middle + arm },
+                        Vector2 {
+                            X: well - arm * 0.5,
+                            Y: middle - arm,
+                        },
+                        Vector2 {
+                            X: well + arm * 0.5,
+                            Y: middle,
+                        },
+                        Vector2 {
+                            X: well - arm * 0.5,
+                            Y: middle + arm,
+                        },
                     )
                 } else {
                     (
-                        Vector2 { X: well - arm, Y: middle - arm * 0.5 },
-                        Vector2 { X: well, Y: middle + arm * 0.5 },
-                        Vector2 { X: well + arm, Y: middle - arm * 0.5 },
+                        Vector2 {
+                            X: well - arm,
+                            Y: middle - arm * 0.5,
+                        },
+                        Vector2 {
+                            X: well,
+                            Y: middle + arm * 0.5,
+                        },
+                        Vector2 {
+                            X: well + arm,
+                            Y: middle - arm * 0.5,
+                        },
                     )
                 };
                 target.DrawLine(a, b, &accent, em * 0.16, None);
                 target.DrawLine(b, c, &accent, em * 0.16, None);
                 let mut x = well + em * 0.88 + em * 0.6;
                 if let Some(language) = &header.language {
-                    let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                    let mut metrics =
+                        windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
                     let _ = language.GetMetrics(&mut metrics);
                     let pad = em * 0.62;
                     let chip = D2D1_ROUNDED_RECT {
-                        rect: bounds(x, middle - metrics.height * 0.5 - em * 0.14, metrics.width + pad * 2.0, metrics.height + em * 0.28),
+                        rect: bounds(
+                            x,
+                            middle - metrics.height * 0.5 - em * 0.14,
+                            metrics.width + pad * 2.0,
+                            metrics.height + em * 0.28,
+                        ),
                         radiusX: metrics.height,
                         radiusY: metrics.height,
                     };
@@ -905,18 +1033,25 @@ impl Surface {
                     target.FillRoundedRectangle(&chip, &accent);
                     accent.SetColor(&ink(self.colors.accent));
                     target.DrawTextLayout(
-                        Vector2 { X: x + pad, Y: middle - metrics.height * 0.5 },
+                        Vector2 {
+                            X: x + pad,
+                            Y: middle - metrics.height * 0.5,
+                        },
                         language,
                         &accent,
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
                     x += metrics.width + pad * 2.0 + em * 0.6;
                 }
-                let mut metrics = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                let mut metrics =
+                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
                 let _ = header.count.GetMetrics(&mut metrics);
                 text.SetOpacity(0.68);
                 target.DrawTextLayout(
-                    Vector2 { X: x, Y: middle - metrics.height * 0.5 },
+                    Vector2 {
+                        X: x,
+                        Y: middle - metrics.height * 0.5,
+                    },
                     &header.count,
                     &text,
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
@@ -928,7 +1063,10 @@ impl Surface {
                 accent.SetColor(&tonal(if copied { 1.0 } else { 0.14 }));
                 target.FillEllipse(
                     &D2D1_ELLIPSE {
-                        point: Vector2 { X: button, Y: middle },
+                        point: Vector2 {
+                            X: button,
+                            Y: middle,
+                        },
                         radiusX: em * 1.05,
                         radiusY: em * 1.05,
                     },
@@ -939,15 +1077,27 @@ impl Surface {
                     let on = canvas_on(self.colors.accent);
                     accent.SetColor(&on);
                     target.DrawLine(
-                        Vector2 { X: button - glyph, Y: middle },
-                        Vector2 { X: button - glyph * 0.3, Y: middle + glyph * 0.7 },
+                        Vector2 {
+                            X: button - glyph,
+                            Y: middle,
+                        },
+                        Vector2 {
+                            X: button - glyph * 0.3,
+                            Y: middle + glyph * 0.7,
+                        },
                         &accent,
                         em * 0.16,
                         None,
                     );
                     target.DrawLine(
-                        Vector2 { X: button - glyph * 0.3, Y: middle + glyph * 0.7 },
-                        Vector2 { X: button + glyph, Y: middle - glyph * 0.7 },
+                        Vector2 {
+                            X: button - glyph * 0.3,
+                            Y: middle + glyph * 0.7,
+                        },
+                        Vector2 {
+                            X: button + glyph,
+                            Y: middle - glyph * 0.7,
+                        },
                         &accent,
                         em * 0.16,
                         None,
@@ -960,7 +1110,12 @@ impl Surface {
                         radiusY: em * 0.12,
                     };
                     let front = D2D1_ROUNDED_RECT {
-                        rect: bounds(button - glyph * 0.4, middle - glyph * 0.4, glyph * 1.4, glyph * 1.4),
+                        rect: bounds(
+                            button - glyph * 0.4,
+                            middle - glyph * 0.4,
+                            glyph * 1.4,
+                            glyph * 1.4,
+                        ),
                         radiusX: em * 0.12,
                         radiusY: em * 0.12,
                     };
@@ -1246,7 +1401,8 @@ impl Surface {
                 let fade = 28.0_f32;
                 let before = horizontal.min(fade);
                 let after = (overflow - horizontal).min(fade);
-                for (edge, reach, inward) in [(left, before, 1.0_f32), (left + width, after, -1.0)] {
+                for (edge, reach, inward) in [(left, before, 1.0_f32), (left + width, after, -1.0)]
+                {
                     if reach <= 0.5 {
                         continue;
                     }
@@ -1256,7 +1412,10 @@ impl Surface {
                     let strip = reach / STEPS as f32;
                     for step in 0..STEPS {
                         let t = (step as f32 + 0.5) / STEPS as f32;
-                        accent.SetColor(&D2D1_COLOR_F { a: (1.0 - t).powf(1.6), ..canvas });
+                        accent.SetColor(&D2D1_COLOR_F {
+                            a: (1.0 - t).powf(1.6),
+                            ..canvas
+                        });
                         let x0 = edge + inward * strip * step as f32;
                         let x1 = x0 + inward * strip;
                         target.FillRectangle(
@@ -1272,10 +1431,18 @@ impl Surface {
                 let track = y + tile.body_bottom + 3.0;
                 let share = width / (width + overflow);
                 let thumb = width * share;
-                accent.SetColor(&D2D1_COLOR_F { a: 0.85, ..ink(self.colors.accent) });
+                accent.SetColor(&D2D1_COLOR_F {
+                    a: 0.85,
+                    ..ink(self.colors.accent)
+                });
                 target.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
-                        rect: bounds(left + (width - thumb) * (horizontal / overflow), track, thumb, 3.0),
+                        rect: bounds(
+                            left + (width - thumb) * (horizontal / overflow),
+                            track,
+                            thumb,
+                            3.0,
+                        ),
                         radiusX: 1.5,
                         radiusY: 1.5,
                     },
@@ -1349,11 +1516,18 @@ impl Surface {
             self.bitmaps.clear();
             self.animations.clear();
             self.target = None;
+            self.gpu = None;
             self.cats = None;
         }
         self.animations
             .retain(|key, _| visible_animations.contains(key));
         self.animation_damage = animation_damage;
+        if self.glide.is_some() {
+            InvalidateRect(hwnd, null(), 0);
+            if self.gpu.is_none() {
+                windows_sys::Win32::Graphics::Dwm::DwmFlush();
+            }
+        }
         KillTimer(hwnd, ANIMATION_TIMER);
         if let Some(next) = self
             .animations
@@ -1452,7 +1626,11 @@ impl Surface {
         };
         let (left, width) = self.column();
         let (_, overflow) = self.block_width(tile, left, width);
-        let shift = self.horizontal.get(&self.group(index)).copied().unwrap_or(0.0);
+        let shift = self
+            .horizontal
+            .get(&self.group(index))
+            .copied()
+            .unwrap_or(0.0);
         let px = x - left + shift.min(overflow);
         let py = y + self.scroll - self.offsets[index];
         for line in &tile.lines {
@@ -1497,7 +1675,9 @@ impl Surface {
         let header = tile.code.as_ref()?;
         let (left, width) = self.column();
         let y = y + self.scroll - self.offsets[index];
-        if !(header.top..header.top + header.height).contains(&y) || !(left..left + width).contains(&x) {
+        if !(header.top..header.top + header.height).contains(&y)
+            || !(left..left + width).contains(&x)
+        {
             return None;
         }
         let button = left + width - 12.0 - header.em * 1.05;
@@ -1664,7 +1844,7 @@ fn picture_key(picture: &Arc<Picture>) -> usize {
 }
 
 unsafe fn bitmap(
-    target: &ID2D1DCRenderTarget,
+    target: &ID2D1RenderTarget,
     cache: &mut HashMap<usize, Bitmap>,
     picture: &Arc<Picture>,
 ) -> Option<ID2D1Bitmap> {
@@ -1696,7 +1876,7 @@ impl Surface {
     /// or the cats picture cover-fitted at the theme's opacity.
     unsafe fn paint_backdrop(
         &mut self,
-        target: &ID2D1DCRenderTarget,
+        target: &ID2D1RenderTarget,
         [width, height]: [f32; 2],
     ) -> windows::core::Result<()> {
         use crate::accents::Backdrop;
@@ -1708,7 +1888,11 @@ impl Surface {
         };
         match self.colors.backdrop {
             Backdrop::Plain => {}
-            Backdrop::Grid { ink, opacity, spacing } => {
+            Backdrop::Grid {
+                ink,
+                opacity,
+                spacing,
+            } => {
                 let brush = target.CreateSolidColorBrush(&pattern(ink, opacity), None)?;
                 let mut x = 0.0;
                 while x < width {
@@ -1721,7 +1905,11 @@ impl Surface {
                     y += spacing;
                 }
             }
-            Backdrop::Dots { ink, opacity, spacing } => {
+            Backdrop::Dots {
+                ink,
+                opacity,
+                spacing,
+            } => {
                 let brush = target.CreateSolidColorBrush(&pattern(ink, opacity), None)?;
                 let mut y = spacing / 2.0;
                 while y < height + spacing {
@@ -1740,7 +1928,12 @@ impl Surface {
                     y += spacing;
                 }
             }
-            Backdrop::Diagonal { ink, opacity, spacing, angle } => {
+            Backdrop::Diagonal {
+                ink,
+                opacity,
+                spacing,
+                angle,
+            } => {
                 let brush = target.CreateSolidColorBrush(&pattern(ink, opacity), None)?;
                 // CSS angles: 0deg points up and turns clockwise; stripes
                 // run across that direction, one pixel thick per period.
@@ -1753,8 +1946,14 @@ impl Surface {
                     let offset = k * spacing + spacing - 0.5;
                     let (cx, cy) = (dx * offset, dy * offset);
                     target.DrawLine(
-                        windows_numerics::Vector2 { X: cx - tx * reach, Y: cy - ty * reach },
-                        windows_numerics::Vector2 { X: cx + tx * reach, Y: cy + ty * reach },
+                        windows_numerics::Vector2 {
+                            X: cx - tx * reach,
+                            Y: cy - ty * reach,
+                        },
+                        windows_numerics::Vector2 {
+                            X: cx + tx * reach,
+                            Y: cy + ty * reach,
+                        },
                         &brush,
                         1.0,
                         None::<&ID2D1StrokeStyle>,
@@ -1767,7 +1966,12 @@ impl Surface {
                     if let Some(picture) = crate::accents::cats() {
                         let picture = if picture.width() > 1440 {
                             let height = picture.height() * 1440 / picture.width();
-                            image::imageops::resize(picture, 1440, height, image::imageops::FilterType::Triangle)
+                            image::imageops::resize(
+                                picture,
+                                1440,
+                                height,
+                                image::imageops::FilterType::Triangle,
+                            )
                         } else {
                             picture.clone()
                         };
@@ -1775,7 +1979,8 @@ impl Surface {
                         let mut bgra = picture.into_raw();
                         for pixel in bgra.chunks_exact_mut(4) {
                             let alpha = pixel[3] as u32;
-                            let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(|c| (c as u32 * alpha / 255) as u8);
+                            let [r, g, b] = [pixel[0], pixel[1], pixel[2]]
+                                .map(|c| (c as u32 * alpha / 255) as u8);
                             pixel[0] = b;
                             pixel[1] = g;
                             pixel[2] = r;
@@ -1802,7 +2007,7 @@ impl Surface {
 }
 
 unsafe fn upload_bitmap(
-    target: &ID2D1DCRenderTarget,
+    target: &ID2D1RenderTarget,
     width: u32,
     height: u32,
     bgra: &[u8],
@@ -1908,7 +2113,7 @@ fn ink(color: u32) -> D2D1_COLOR_F {
 }
 
 unsafe fn arrow(
-    target: &ID2D1DCRenderTarget,
+    target: &ID2D1RenderTarget,
     text: &ID2D1SolidColorBrush,
     surface: &ID2D1SolidColorBrush,
     x: f32,
@@ -2060,6 +2265,7 @@ pub unsafe fn zoom(hwnd: HWND, percent: usize, center_lock: bool) {
         if center_lock {
             surface.horizontal_pan = 0.0;
         }
+        surface.glide = None;
         surface.scroll = (center - surface.view_height() / 2.0).clamp(0.0, surface.max_scroll());
     }
     InvalidateRect(hwnd, null(), 0);
@@ -2075,6 +2281,15 @@ pub unsafe fn highlight(hwnd: HWND, source_position: Option<usize>) {
         }
     }
     InvalidateRect(hwnd, null(), 0);
+}
+
+pub unsafe fn has_selection(hwnd: HWND) -> bool {
+    state(hwnd).is_some_and(|state| {
+        state
+            .borrow()
+            .selection
+            .is_some_and(|(start, end)| start != end)
+    })
 }
 
 pub unsafe fn select_all(hwnd: HWND) {
@@ -2248,6 +2463,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     let track =
                         surface.viewport[1] - 2.0 * SCROLLBAR_INSET - (thumb.bottom - thumb.top);
                     let fraction = ((y - offset - SCROLLBAR_INSET) / track).clamp(0.0, 1.0);
+                    surface.glide = None;
                     surface.scroll = fraction * surface.max_scroll();
                 }
             } else if w & 1 != 0 && surface.dragging {
@@ -2329,10 +2545,24 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     scroll
                 }
                 WM_MOUSEWHEEL => {
+                    let raw = (w >> 16) as i16 as i32;
+                    if raw % 120 == 0 {
+                        let goal = surface.scroll_goal() - delta * 96.0 / surface.zoom;
+                        surface.glide_to(goal);
+                        surface.reveal_scrollbar(hwnd);
+                        InvalidateRect(hwnd, null(), 0);
+                        return 0;
+                    }
                     surface.wheel += delta * 96.0;
                     let pixels = surface.wheel.trunc();
                     surface.wheel -= pixels;
-                    scroll - pixels / surface.zoom
+                    if let Some(goal) = surface.glide {
+                        surface.glide =
+                            Some((goal - pixels / surface.zoom).clamp(0.0, surface.max_scroll()));
+                        scroll
+                    } else {
+                        scroll - pixels / surface.zoom
+                    }
                 }
                 WM_LBUTTONDOWN => {
                     let dpi = surface.dpi;
@@ -2363,7 +2593,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         surface.horizontal(delta);
                     } else if let Some(copy) = surface.code_at(index, x, y) {
                         if copy {
-                            if let Some(header) = surface.tiles.get(&index).and_then(|tile| tile.code.as_ref()) {
+                            if let Some(header) = surface
+                                .tiles
+                                .get(&index)
+                                .and_then(|tile| tile.code.as_ref())
+                            {
                                 crate::clipboard::write_text(hwnd, &header.source);
                             }
                             surface.copied = Some(index);
@@ -2398,12 +2632,21 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     scroll
                 }
                 _ => match w {
-                    0x21 => scroll - page * 0.9,
-                    0x22 => scroll + page * 0.9,
-                    0x23 => surface.max_scroll(),
-                    0x24 => 0.0,
-                    0x26 => scroll - 36.0,
-                    0x28 => scroll + 36.0,
+                    0x21 | 0x22 | 0x23 | 0x24 | 0x26 | 0x28 => {
+                        let goal = surface.scroll_goal();
+                        let to = match w {
+                            0x21 => goal - page * 0.9,
+                            0x22 => goal + page * 0.9,
+                            0x23 => surface.max_scroll(),
+                            0x24 => 0.0,
+                            0x26 => goal - 36.0,
+                            _ => goal + 36.0,
+                        };
+                        surface.glide_to(to);
+                        surface.reveal_scrollbar(hwnd);
+                        InvalidateRect(hwnd, null(), 0);
+                        return 0;
+                    }
                     0x25 | 0x27 => {
                         let delta = if w == 0x25 { -72.0 } else { 72.0 };
                         if surface.active_wide.is_some() {

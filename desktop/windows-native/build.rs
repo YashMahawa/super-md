@@ -59,7 +59,10 @@ fn embed_manifest() {
     let base = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bin=supermd-windows=/MANIFEST:EMBED");
-        println!("cargo:rustc-link-arg-bin=supermd-windows=/MANIFESTINPUT:{}", base.join("supermd.manifest").display());
+        println!(
+            "cargo:rustc-link-arg-bin=supermd-windows=/MANIFESTINPUT:{}",
+            base.join("supermd.manifest").display()
+        );
         return;
     }
     let target = std::env::var("TARGET").expect("target triple");
@@ -67,10 +70,22 @@ fn embed_manifest() {
     let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("supermd-manifest.o");
     let status = std::process::Command::new(&compiler)
         .current_dir(base)
-        .args(["--input", "supermd.rc", "--output-format", "coff", "--output"])
+        .args([
+            "--input",
+            "supermd.rc",
+            "--output-format",
+            "coff",
+            "--output",
+        ])
         .arg(&output)
         .status()
         .unwrap_or_else(|error| panic!("run {compiler}: {error}"));
-    assert!(status.success(), "compile the Windows manifest, icon and version resources");
-    println!("cargo:rustc-link-arg-bin=supermd-windows={}", output.display());
+    assert!(
+        status.success(),
+        "compile the Windows manifest, icon and version resources"
+    );
+    println!(
+        "cargo:rustc-link-arg-bin=supermd-windows={}",
+        output.display()
+    );
 }

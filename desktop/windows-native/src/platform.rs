@@ -1,9 +1,9 @@
 use crate::{
-    agent, chrome, clipboard, editor,
+    accents, agent, chrome, clipboard, editor,
     export::{self, Format},
     find,
     icons::{Icon, Icons},
-    accents, live, media, menu, picker, presenter, prompt, read_surface, reader, seed,
+    live, media, menu, picker, presenter, prompt, read_surface, reader, seed,
     session::{Mode, Session, Theme},
     settings, sidebar,
     storage::{self, OpenNote},
@@ -23,11 +23,11 @@ use std::sync::{
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::{Dwm::*, Gdi::*};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
-use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 use windows_sys::Win32::System::Ole::{OleInitialize, OleUninitialize, CF_UNICODETEXT};
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Controls::{
@@ -110,6 +110,19 @@ const READER_COPY_SVG: usize = 161;
 const READER_COPY_TEX: usize = 162;
 const READER_COPY_TABLE: usize = 163;
 const READER_COPY_CODE: usize = 164;
+const MINIMIZE: usize = 170;
+const MAXIMIZE: usize = 171;
+const CLOSE_WINDOW: usize = 172;
+const STUDY_TIMER: usize = 4;
+const STUDY_SLIDE_TIMER: usize = 5;
+const STUDY_CLASS: *const u16 = windows_sys::w!("SuperMD.Study");
+/// The study bar's buttons, right to left.
+const STUDY_BUTTONS: &[(usize, &str)] = &[
+    (CENTER_LOCK, "Lock document to centre"),
+    (FULLSCREEN, "Exit fullscreen (Esc · F11)"),
+    (EXPORT_MENU, "Export"),
+    (SAVE, "Save note"),
+];
 const FIND_ACTIONS: &[(usize, &str)] = &[
     (FIND_STATUS, "Match count"),
     (FIND_PREVIOUS, "Previous match"),
@@ -133,6 +146,9 @@ const TOOLBAR: &[(usize, &str)] = &[
     (MORE, "More note actions"),
     (EXPORT_MENU, "Export"),
     (SETTINGS, "Settings"),
+    (MINIMIZE, "Minimize"),
+    (MAXIMIZE, "Maximize"),
+    (CLOSE_WINDOW, "Close"),
     (LIVE, "Live"),
     (SOURCE, "Source"),
     (READ, "Read"),
@@ -329,6 +345,13 @@ struct Window {
     find_status: RefCell<String>,
     find_background: Cell<HBRUSH>,
     fullscreen: Cell<Option<WINDOWPLACEMENT>>,
+    /// The toolbar button under the pointer.
+    hovered: Cell<usize>,
+    /// Fullscreen's study bar: shown, sliding, waiting to hide.
+    study: Cell<HWND>,
+    study_shown: Cell<bool>,
+    study_slide: Cell<Option<(std::time::Instant, bool)>>,
+    study_hover: Cell<usize>,
     tooltip: Cell<HWND>,
     buttons: RefCell<Vec<HWND>>,
     icons: RefCell<Icons>,
@@ -365,6 +388,7 @@ impl Window {
                 return false;
             }
             self.buttons.borrow_mut().push(button);
+            SetWindowSubclass(button, Some(hover_proc), 3, (self as *const Self) as usize);
             if !matches!(id, LIVE | SOURCE | READ | SPLIT | ZOOM_RESET) {
                 SetWindowSubclass(
                     button,
@@ -421,6 +445,28 @@ impl Window {
                 return false;
             }
         }
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(study_proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: STUDY_CLASS,
+            ..Default::default()
+        });
+        let study = CreateWindowExW(
+            0,
+            STUDY_CLASS,
+            windows_sys::w!("Study controls"),
+            WS_CHILD | WS_CLIPSIBLINGS,
+            0,
+            0,
+            0,
+            0,
+            parent,
+            null_mut(),
+            instance,
+            (self as *const Self).cast(),
+        );
+        self.study.set(study);
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(tabs_proc),
             hInstance: instance,
@@ -592,12 +638,15 @@ impl Window {
                 SAVE => (257, 12, 44, false),
                 UNDO => (309, 12, 44, false),
                 REDO => (361, 12, 44, false),
-                FIND => (374, 12, 44, true),
-                AGENTS => (322, 12, 44, true),
-                SHARE => (270, 12, 44, true),
-                MORE => (218, 12, 44, true),
-                EXPORT_MENU => (166, 12, 106, true),
-                SETTINGS => (52, 12, 44, true),
+                FIND => (526, 12, 44, true),
+                AGENTS => (474, 12, 44, true),
+                SHARE => (422, 12, 44, true),
+                MORE => (370, 12, 44, true),
+                EXPORT_MENU => (318, 12, 106, true),
+                SETTINGS => (204, 12, 44, true),
+                MINIMIZE => (148, 12, 44, true),
+                MAXIMIZE => (100, 12, 44, true),
+                CLOSE_WINDOW => (52, 12, 44, true),
                 LIVE => (16, 132, 64, false),
                 SOURCE => (82, 132, 78, false),
                 READ => (162, 132, 66, false),
@@ -633,6 +682,9 @@ impl Window {
             visible_character(source)
         };
         let mode = self.mode.get();
+        if fullscreen && self.study_shown.get() && self.study_slide.get().is_none() {
+            MoveWindow(self.study.get(), 0, 0, width, self.scale(parent, 56), 1);
+        }
         let show_tree =
             !fullscreen && self.sidebar_open.get() && self.session.borrow().workspace.is_some();
         let margin = self.scale(parent, 12);
@@ -812,7 +864,14 @@ impl Window {
                 right: close.left - padding,
                 ..rect
             };
-            SetTextColor(hdc, if index == active { colors.on_secondary } else { colors.text });
+            SetTextColor(
+                hdc,
+                if index == active {
+                    colors.on_secondary
+                } else {
+                    colors.text
+                },
+            );
             draw_tab_label(hdc, &names[index], name, DT_LEFT | DT_END_ELLIPSIS);
             if !self.draw_tab_icon(hwnd, hdc, Icon::Close, close, active == index) {
                 draw_tab_label(hdc, &[0x00d7, 0], close, DT_CENTER);
@@ -903,10 +962,24 @@ impl Window {
         };
         let locked = id == CENTER_LOCK && self.session.borrow().center_lock.unwrap_or(true);
         let tonal = matches!(id, ZOOM_RESET | FULLSCREEN) || locked;
-        let color = if prominent {
-            colors.accent
+        let hovered = self.hovered.get() == id;
+        let closing = id == CLOSE_WINDOW && hovered;
+        let color = if closing {
+            from_rgb(0xc42b1c)
+        } else if prominent {
+            if hovered {
+                mix(colors.accent, colors.on_accent, 10)
+            } else {
+                colors.accent
+            }
         } else if tonal {
-            colors.secondary
+            if hovered {
+                mix(colors.secondary, colors.on_secondary, 8)
+            } else {
+                colors.secondary
+            }
+        } else if hovered {
+            mix(background, colors.text, 9)
         } else if item.itemState & ODS_FOCUS != 0 {
             colors.surface
         } else {
@@ -949,7 +1022,9 @@ impl Window {
         }
         let old_font = SelectObject(item.hDC, self.font.get());
         SetBkMode(item.hDC, TRANSPARENT as i32);
-        let ink = if prominent {
+        let ink = if closing {
+            from_rgb(0xffffff)
+        } else if prominent {
             colors.on_accent
         } else if tonal {
             colors.on_secondary
@@ -959,6 +1034,13 @@ impl Window {
         SetTextColor(item.hDC, ink);
         let icon = match id {
             SIDEBAR => Some(Icon::Sidebar),
+            MINIMIZE => Some(Icon::Minimize),
+            MAXIMIZE => Some(if IsZoomed(GetParent(item.hwndItem)) != 0 {
+                Icon::Restore
+            } else {
+                Icon::Maximize
+            }),
+            CLOSE_WINDOW => Some(Icon::Close),
             UNDO => Some(Icon::Undo),
             REDO => Some(Icon::Redo),
             FIND => Some(Icon::Find),
@@ -991,7 +1073,14 @@ impl Window {
         let label_with_icon = matches!(id, OPEN | EXPORT_MENU);
         let wide_label = wide(label);
         let painted_icon = icon.is_some_and(|icon| {
-            let size = self.scale(item.hwndItem, if id == FULLSCREEN { 24 } else { 22 });
+            let size = self.scale(
+                item.hwndItem,
+                match id {
+                    FULLSCREEN => 24,
+                    MINIMIZE | MAXIMIZE | CLOSE_WINDOW => 18,
+                    _ => 22,
+                },
+            );
             let gap = self.scale(item.hwndItem, 6);
             let left = if label_with_icon {
                 let mut text_size = SIZE::default();
@@ -1742,8 +1831,7 @@ impl Window {
             return;
         }
         if action == 1 {
-            let Some(path) = file_dialog(parent, true, "Reze skill ZIP\0*.zip\0\0", "zip")
-            else {
+            let Some(path) = file_dialog(parent, true, "Reze skill ZIP\0*.zip\0\0", "zip") else {
                 return;
             };
             let contents = include_bytes!(concat!(env!("OUT_DIR"), "/super-md-skill.zip"));
@@ -1996,6 +2084,17 @@ impl Window {
             GetDlgItem(parent, if anchor == RECENT { MORE } else { anchor } as i32),
             &mut rect,
         );
+        if self.fullscreen.get().is_some() && anchor == EXPORT_MENU {
+            let study = self.study.get();
+            if let Some(&(_, button)) = self
+                .study_buttons(study)
+                .iter()
+                .find(|&&(id, _)| id == EXPORT_MENU)
+            {
+                rect = button;
+                MapWindowPoints(study, null_mut(), (&mut rect as *mut RECT).cast(), 2);
+            }
+        }
         let colors = self.colors();
         menu::show(
             parent,
@@ -2465,7 +2564,12 @@ impl Window {
         let format = CharFormat::source(
             self.colors().text,
             mode,
-            self.session.borrow().reading.sized(read_surface::logical_height(self.reader.get())).normalized().size,
+            self.session
+                .borrow()
+                .reading
+                .sized(read_surface::logical_height(self.reader.get()))
+                .normalized()
+                .size,
         );
         let populating = self.populating.replace(true);
         SendMessageW(
@@ -2505,7 +2609,12 @@ impl Window {
                 top,
                 self.colors().accent,
                 self.colors().text,
-                self.session.borrow().reading.sized(read_surface::logical_height(self.reader.get())).normalized().size,
+                self.session
+                    .borrow()
+                    .reading
+                    .sized(read_surface::logical_height(self.reader.get()))
+                    .normalized()
+                    .size,
             ));
         } else if let Some(projection) = self.live.borrow_mut().as_mut() {
             projection.follow(source, caret as i32);
@@ -2674,6 +2783,139 @@ impl Window {
         }
         self.apply_theme(hwnd);
         self.show_mode(hwnd, self.mode.get());
+        if self.fullscreen.get().is_some() {
+            // Show the way out for a moment, then get out of the way.
+            self.show_study(hwnd, true);
+            SetTimer(hwnd, STUDY_TIMER, 2200, None);
+        } else {
+            KillTimer(hwnd, STUDY_TIMER);
+            KillTimer(hwnd, STUDY_SLIDE_TIMER);
+            self.study_slide.set(None);
+            self.study_shown.set(false);
+            ShowWindow(self.study.get(), SW_HIDE);
+        }
+    }
+
+    unsafe fn hover(&self, hwnd: HWND, id: usize) {
+        let previous = self.hovered.replace(id);
+        if previous != id {
+            for button in [previous, id] {
+                if button != 0 {
+                    InvalidateRect(GetDlgItem(hwnd, button as i32), null(), 0);
+                }
+            }
+        }
+    }
+
+    unsafe fn over_study(&self) -> bool {
+        let mut point = POINT::default();
+        GetCursorPos(&mut point);
+        let mut rect = RECT::default();
+        GetWindowRect(self.study.get(), &mut rect);
+        rect.bottom += self.scale(self.study.get(), 24);
+        IsWindowVisible(self.study.get()) != 0 && PtInRect(&rect, point) != 0
+    }
+
+    /// In fullscreen the pointer at the top edge brings the study bar; it
+    /// leaves 2.2 s after the pointer does, as GTK's.
+    unsafe fn study_pointer(&self, hwnd: HWND) {
+        if self.fullscreen.get().is_none() {
+            return;
+        }
+        let mut point = POINT::default();
+        GetCursorPos(&mut point);
+        ScreenToClient(hwnd, &mut point);
+        if !self.study_shown.get() {
+            if point.y <= self.scale(hwnd, 3) {
+                KillTimer(hwnd, STUDY_TIMER);
+                self.show_study(hwnd, true);
+            }
+        } else if self.over_study() {
+            KillTimer(hwnd, STUDY_TIMER);
+        } else {
+            SetTimer(hwnd, STUDY_TIMER, 2200, None);
+        }
+    }
+
+    unsafe fn show_study(&self, hwnd: HWND, show: bool) {
+        if self.study_shown.get() == show && self.study_slide.get().is_none() {
+            return;
+        }
+        self.study_shown.set(show);
+        let study = self.study.get();
+        if show {
+            InvalidateRect(study, null(), 0);
+        }
+        if self.session.borrow().preferences.reduce_motion {
+            self.study_slide.set(None);
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client);
+            SetWindowPos(
+                study,
+                HWND_TOP,
+                0,
+                0,
+                client.right,
+                self.scale(hwnd, 56),
+                SWP_NOACTIVATE | if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW },
+            );
+            return;
+        }
+        self.study_slide
+            .set(Some((std::time::Instant::now(), show)));
+        SetTimer(hwnd, STUDY_SLIDE_TIMER, 8, None);
+        self.slide_study(hwnd);
+    }
+
+    unsafe fn slide_study(&self, hwnd: HWND) {
+        let Some((start, show)) = self.study_slide.get() else {
+            KillTimer(hwnd, STUDY_SLIDE_TIMER);
+            return;
+        };
+        let t = (start.elapsed().as_secs_f32() / 0.22).min(1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let progress = if show { eased } else { 1.0 - eased };
+        let height = self.scale(hwnd, 56);
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client);
+        let y = ((progress - 1.0) * height as f32).round() as i32;
+        SetWindowPos(
+            self.study.get(),
+            HWND_TOP,
+            0,
+            y,
+            client.right,
+            height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        if t >= 1.0 {
+            KillTimer(hwnd, STUDY_SLIDE_TIMER);
+            self.study_slide.set(None);
+            if !show {
+                ShowWindow(self.study.get(), SW_HIDE);
+            }
+        }
+    }
+
+    unsafe fn study_buttons(&self, study: HWND) -> Vec<(usize, RECT)> {
+        let mut client = RECT::default();
+        GetClientRect(study, &mut client);
+        let size = self.scale(study, 40);
+        let top = (client.bottom - size) / 2;
+        let mut right = client.right - self.scale(study, 12);
+        STUDY_BUTTONS
+            .iter()
+            .map(|&(id, _)| {
+                let rect = RECT {
+                    left: right - size,
+                    top,
+                    right,
+                    bottom: top + size,
+                };
+                right -= size + self.scale(study, 6);
+                (id, rect)
+            })
+            .collect()
     }
 
     unsafe fn change_zoom(&self, command: usize) {
@@ -2741,29 +2983,48 @@ impl Window {
         for copyable in &copyables {
             match copyable {
                 read_surface::Copyable::Image { svg, .. } => {
-                    items.push(menu::Item::new(READER_COPY_IMAGE, "Copy image"));
+                    items.push(menu::Item::new(READER_COPY_IMAGE, "Copy image").icon(Icon::Image));
                     if svg.is_some() {
-                        items.push(menu::Item::new(READER_COPY_SVG, "Copy as SVG"));
+                        items
+                            .push(menu::Item::new(READER_COPY_SVG, "Copy as SVG").icon(Icon::Code));
                     }
                 }
                 read_surface::Copyable::Tex(_) => {
-                    items.push(menu::Item::new(READER_COPY_TEX, "Copy TeX"))
+                    items.push(menu::Item::new(READER_COPY_TEX, "Copy TeX").icon(Icon::Formula))
                 }
-                read_surface::Copyable::Table(_) => {
-                    items.push(menu::Item::new(READER_COPY_TABLE, "Copy table as Markdown"))
-                }
+                read_surface::Copyable::Table(_) => items.push(
+                    menu::Item::new(READER_COPY_TABLE, "Copy table as Markdown").icon(Icon::Table),
+                ),
                 read_surface::Copyable::Code(_) => {
-                    items.push(menu::Item::new(READER_COPY_CODE, "Copy code"))
+                    items.push(menu::Item::new(READER_COPY_CODE, "Copy code").icon(Icon::Code))
                 }
             }
         }
-        items.extend([
-            menu::Item::new(READER_COPY, "Copy"),
-            menu::Item::new(READER_SELECT_ALL, "Select all"),
-            menu::Item::new(FIND, "Find in note"),
-            menu::Item::new(VIEW_MEDIA, "View media…"),
-            menu::Item::new(WORDS, "Word count"),
-        ]);
+        let has_media = self.document.borrow().text().contains("![");
+        let general = [
+            menu::Item::new(READER_COPY, "Copy")
+                .icon(Icon::Copy)
+                .shortcut("Ctrl+C")
+                .enabled(read_surface::has_selection(self.reader.get())),
+            menu::Item::new(READER_SELECT_ALL, "Select all")
+                .icon(Icon::SelectAll)
+                .shortcut("Ctrl+A"),
+            menu::Item::new(FIND, "Find in note")
+                .icon(Icon::Find)
+                .shortcut("Ctrl+F"),
+            menu::Item::new(VIEW_MEDIA, "View media…")
+                .icon(Icon::Image)
+                .enabled(has_media),
+            menu::Item::new(WORDS, "Word count").icon(Icon::Words),
+        ];
+        let grouped = !items.is_empty();
+        for (index, item) in general.into_iter().enumerate() {
+            items.push(if index == 0 && grouped {
+                item.group()
+            } else {
+                item
+            });
+        }
         let action = menu::show(
             hwnd,
             RECT {
@@ -3054,7 +3315,10 @@ fn wide(text: &str) -> Vec<u16> {
 
 unsafe fn message(parent: HWND, text: &str, style: u32) -> i32 {
     let window = (GetWindowLongPtrW(parent, GWLP_USERDATA) as *const Window).as_ref();
-    let colors = window.map_or_else(|| palette_from(accents::roles(accents::SYSTEM, None, None, false)), Window::colors);
+    let colors = window.map_or_else(
+        || palette_from(accents::roles(accents::SYSTEM, None, None, false)),
+        Window::colors,
+    );
     let font = window.map_or(null_mut(), |window| window.font.get());
     prompt::show(
         parent,
@@ -3216,6 +3480,206 @@ unsafe extern "system" fn tooltip_proc(
     DefSubclassProc(hwnd, msg, w, l)
 }
 
+unsafe fn frame_border(hwnd: HWND) -> i32 {
+    let dpi = GetDpiForWindow(hwnd).max(96);
+    GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+}
+
+/// Hover for every toolbar button; Maximize lets its hits through to the
+/// window, which answers HTMAXBUTTON for Windows 11's snap layouts.
+unsafe extern "system" fn hover_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    state: usize,
+) -> LRESULT {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    };
+    let window = &*(state as *const Window);
+    let button = GetDlgCtrlID(hwnd) as usize;
+    match msg {
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, Some(hover_proc), id);
+        }
+        WM_NCHITTEST if button == MAXIMIZE && window.fullscreen.get().is_none() => {
+            return HTTRANSPARENT as isize;
+        }
+        WM_MOUSEMOVE if window.hovered.get() != button => {
+            window.hover(GetParent(hwnd), button);
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            TrackMouseEvent(&mut track);
+        }
+        WM_MOUSELEAVE if window.hovered.get() == button => {
+            window.hover(GetParent(hwnd), 0);
+        }
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, w, l)
+}
+
+/// Fullscreen's study bar: the note's name, then save, export, exit and
+/// the centre lock, as GTK's.
+unsafe extern "system" fn study_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    };
+    if msg == WM_NCCREATE {
+        let create = &*(l as *const CREATESTRUCTW);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
+    }
+    let Some(window) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window).as_ref() else {
+        return DefWindowProcW(hwnd, msg, w, l);
+    };
+    let parent = GetParent(hwnd);
+    let point = POINT {
+        x: l as i16 as i32,
+        y: (l >> 16) as i16 as i32,
+    };
+    let hit = || {
+        window
+            .study_buttons(hwnd)
+            .into_iter()
+            .find(|(_, rect)| PtInRect(rect, point) != 0)
+            .map_or(0, |(id, _)| id)
+    };
+    match msg {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut paint);
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client);
+            let colors = window.colors();
+            let buttons = window.study_buttons(hwnd);
+            let hovered = window.study_hover.get();
+            let locked = window.session.borrow().center_lock.unwrap_or(true);
+            let fill = |id: usize| {
+                if id == hovered {
+                    Some(mix(colors.surface_low, colors.text, 9))
+                } else if id == CENTER_LOCK && locked {
+                    Some(colors.secondary)
+                } else {
+                    None
+                }
+            };
+            let painted = window
+                .chrome
+                .get_or_init(|| chrome::Canvas::new().ok())
+                .as_ref()
+                .is_some_and(|canvas| {
+                    canvas
+                        .paint(hdc, client, colors.surface_low, |canvas| {
+                            for &(id, rect) in &buttons {
+                                if let Some(color) = fill(id) {
+                                    canvas.pill(rect, color, None);
+                                }
+                            }
+                            canvas.rounded(
+                                RECT {
+                                    top: client.bottom - 1,
+                                    ..client
+                                },
+                                0.0,
+                                mix(colors.surface_low, colors.outline, 40),
+                                None,
+                            );
+                        })
+                        .is_ok()
+                });
+            if !painted {
+                let brush = CreateSolidBrush(colors.surface_low);
+                FillRect(hdc, &client, brush);
+                DeleteObject(brush);
+            }
+            let previous = SelectObject(hdc, window.font.get());
+            SetBkMode(hdc, TRANSPARENT as i32);
+            SetTextColor(hdc, colors.text);
+            let title = wide(&label(&window.document.borrow()));
+            let mut rect = RECT {
+                left: window.scale(hwnd, 20),
+                right: buttons.last().map_or(client.right, |(_, r)| r.left)
+                    - window.scale(hwnd, 12),
+                ..client
+            };
+            DrawTextW(
+                hdc,
+                title.as_ptr(),
+                -1,
+                &mut rect,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            for &(id, rect) in &buttons {
+                let icon = match id {
+                    SAVE => Icon::Save,
+                    EXPORT_MENU => Icon::Export,
+                    FULLSCREEN => Icon::ExitFullscreen,
+                    _ if locked => Icon::Lock,
+                    _ => Icon::Unlock,
+                };
+                let (background, ink) = match fill(id) {
+                    Some(color) if id == CENTER_LOCK && locked && id != hovered => {
+                        (color, colors.on_secondary)
+                    }
+                    Some(color) => (color, colors.text),
+                    None => (colors.surface_low, colors.text),
+                };
+                let size = window.scale(hwnd, 22);
+                window.icons.borrow_mut().draw(
+                    icon,
+                    hdc,
+                    (rect.left + rect.right - size) / 2,
+                    (rect.top + rect.bottom - size) / 2,
+                    size,
+                    ink,
+                    background,
+                );
+            }
+            SelectObject(hdc, previous);
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
+        WM_MOUSEMOVE => {
+            KillTimer(parent, STUDY_TIMER);
+            let over = hit();
+            if window.study_hover.replace(over) != over {
+                InvalidateRect(hwnd, null(), 0);
+            }
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            TrackMouseEvent(&mut track);
+            return 0;
+        }
+        WM_MOUSELEAVE => {
+            window.study_hover.set(0);
+            InvalidateRect(hwnd, null(), 0);
+            SetTimer(parent, STUDY_TIMER, 2200, None);
+            return 0;
+        }
+        WM_LBUTTONUP => {
+            let id = hit();
+            if id != 0 {
+                SendMessageW(parent, WM_COMMAND, id, 0);
+                InvalidateRect(hwnd, null(), 0);
+            }
+            return 0;
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, w, l)
+}
+
 unsafe extern "system" fn zoom_proc(
     hwnd: HWND,
     msg: u32,
@@ -3318,7 +3782,116 @@ unsafe extern "system" fn window_proc(
             }
             window.layout(hwnd);
         }
-        WM_SIZE => window.layout(hwnd),
+        WM_SIZE => {
+            window.layout(hwnd);
+            InvalidateRect(GetDlgItem(hwnd, MAXIMIZE as i32), null(), 0);
+        }
+        // The toolbar row is the title bar: the client area takes the
+        // caption, and the side and bottom frames stay the system's.
+        WM_NCCALCSIZE if wparam != 0 => {
+            if window.fullscreen.get().is_some() {
+                return 0;
+            }
+            let params = &mut *(lparam as *mut NCCALCSIZE_PARAMS);
+            let top = params.rgrc[0].top;
+            let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+            if result != 0 {
+                return result;
+            }
+            params.rgrc[0].top = top
+                + if IsZoomed(hwnd) != 0 {
+                    frame_border(hwnd)
+                } else {
+                    0
+                };
+            return 0;
+        }
+        WM_NCHITTEST if window.fullscreen.get().is_none() => {
+            let hit = DefWindowProcW(hwnd, msg, wparam, lparam);
+            if hit != HTCLIENT as isize {
+                return hit;
+            }
+            let mut point = POINT {
+                x: lparam as i16 as i32,
+                y: (lparam >> 16) as i16 as i32,
+            };
+            ScreenToClient(hwnd, &mut point);
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client);
+            let border = frame_border(hwnd);
+            if IsZoomed(hwnd) == 0 && point.y < border {
+                return if point.x < border * 2 {
+                    HTTOPLEFT
+                } else if point.x >= client.right - border * 2 {
+                    HTTOPRIGHT
+                } else {
+                    HTTOP
+                } as isize;
+            }
+            // Maximize answers as the system's own button, so Windows 11
+            // offers its snap layouts on hover.
+            let mut button = RECT::default();
+            GetWindowRect(GetDlgItem(hwnd, MAXIMIZE as i32), &mut button);
+            let mut screen = point;
+            ClientToScreen(hwnd, &mut screen);
+            if PtInRect(&button, screen) != 0 {
+                return HTMAXBUTTON as isize;
+            }
+            if point.y < window.scale(hwnd, 64) {
+                return HTCAPTION as isize;
+            }
+            return HTCLIENT as isize;
+        }
+        WM_NCMOUSEMOVE => {
+            let over = if wparam == HTMAXBUTTON as usize {
+                MAXIMIZE
+            } else {
+                0
+            };
+            window.hover(hwnd, over);
+            if over != 0 {
+                let mut track = windows_sys::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<
+                        windows_sys::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT,
+                    >() as u32,
+                    dwFlags: windows_sys::Win32::UI::Input::KeyboardAndMouse::TME_LEAVE
+                        | windows_sys::Win32::UI::Input::KeyboardAndMouse::TME_NONCLIENT,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::TrackMouseEvent(&mut track);
+            }
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        }
+        WM_NCMOUSELEAVE => {
+            if window.hovered.get() == MAXIMIZE {
+                window.hover(hwnd, 0);
+            }
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wparam == HTMAXBUTTON as usize => return 0,
+        WM_NCLBUTTONUP if wparam == HTMAXBUTTON as usize => {
+            ShowWindow(
+                hwnd,
+                if IsZoomed(hwnd) != 0 {
+                    SW_RESTORE
+                } else {
+                    SW_MAXIMIZE
+                },
+            );
+            return 0;
+        }
+        WM_MOUSEMOVE => {
+            if window.hovered.get() != 0 {
+                window.hover(hwnd, 0);
+            }
+        }
+        WM_TIMER if wparam == STUDY_TIMER => {
+            KillTimer(hwnd, STUDY_TIMER);
+            if !window.over_study() {
+                window.show_study(hwnd, false);
+            }
+        }
+        WM_TIMER if wparam == STUDY_SLIDE_TIMER => window.slide_study(hwnd),
         WM_ACTIVATE => {
             InvalidateRect(window.reader.get(), null(), 0);
             return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -3338,7 +3911,7 @@ unsafe extern "system" fn window_proc(
         EXPORT_DONE => window.finish_export(hwnd),
         WM_GETMINMAXINFO if lparam != 0 => {
             let info = &mut *(lparam as *mut MINMAXINFO);
-            info.ptMinTrackSize.x = window.scale(hwnd, 905);
+            info.ptMinTrackSize.x = window.scale(hwnd, 945);
             info.ptMinTrackSize.y = window.scale(hwnd, 390);
         }
         WM_DPICHANGED => {
@@ -3561,6 +4134,22 @@ unsafe extern "system" fn window_proc(
             }
             (id @ (ZOOM_IN | ZOOM_OUT | ZOOM_RESET), 0) => window.change_zoom(id),
             (FULLSCREEN, 0) => window.toggle_fullscreen(hwnd),
+            (MINIMIZE, 0) => {
+                ShowWindow(hwnd, SW_MINIMIZE);
+            }
+            (MAXIMIZE, 0) => {
+                ShowWindow(
+                    hwnd,
+                    if IsZoomed(hwnd) != 0 {
+                        SW_RESTORE
+                    } else {
+                        SW_MAXIMIZE
+                    },
+                );
+            }
+            (CLOSE_WINDOW, 0) => {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
             (LIVE, 0) => window.show_mode(hwnd, Mode::Live),
             (READ, 0) => window.show_mode(hwnd, Mode::Read),
             (SOURCE, 0) => window.show_mode(hwnd, Mode::Source),
@@ -3745,6 +4334,11 @@ pub fn run() {
         find_status: RefCell::new(String::new()),
         find_background: Cell::new(null_mut()),
         fullscreen: Cell::new(None),
+        hovered: Cell::new(0),
+        study: Cell::new(null_mut()),
+        study_shown: Cell::new(false),
+        study_slide: Cell::new(None),
+        study_hover: Cell::new(0),
         tooltip: Cell::new(null_mut()),
         buttons: RefCell::new(Vec::new()),
         icons: RefCell::default(),
@@ -3752,7 +4346,12 @@ pub fn run() {
         document: RefCell::new(Document::default()),
         populating: Cell::new(false),
         font: Cell::new(null_mut()),
-        palette: Cell::new(palette_from(accents::roles(accents::SYSTEM, None, None, false))),
+        palette: Cell::new(palette_from(accents::roles(
+            accents::SYSTEM,
+            None,
+            None,
+            false,
+        ))),
         exporting: Cell::new(false),
         cloud: RefCell::new(None),
         export_result: Arc::new(Mutex::new(None)),
@@ -3811,6 +4410,9 @@ pub fn run() {
         window.refresh_workspace(hwnd);
         let mut event = MSG::default();
         while GetMessageW(&mut event, null_mut(), 0, 0) > 0 {
+            if event.message == WM_MOUSEMOVE && window.fullscreen.get().is_some() {
+                window.study_pointer(hwnd);
+            }
             if event.message == WM_KEYDOWN
                 && (event.wParam == 0x7a || event.wParam == 27 && window.fullscreen.get().is_some())
             {

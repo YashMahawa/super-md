@@ -50,10 +50,22 @@ const SEEDS: [(&str, u32); 4] = [
 ];
 
 const SOURCES: [(&str, &str); 5] = [
-    ("blueprint", include_str!("../../../public/palettes/blueprint.json")),
-    ("lagoon", include_str!("../../../public/palettes/lagoon.json")),
-    ("fuchsia", include_str!("../../../public/palettes/fuchsia.json")),
-    ("marigold", include_str!("../../../public/palettes/marigold.json")),
+    (
+        "blueprint",
+        include_str!("../../../public/palettes/blueprint.json"),
+    ),
+    (
+        "lagoon",
+        include_str!("../../../public/palettes/lagoon.json"),
+    ),
+    (
+        "fuchsia",
+        include_str!("../../../public/palettes/fuchsia.json"),
+    ),
+    (
+        "marigold",
+        include_str!("../../../public/palettes/marigold.json"),
+    ),
     (
         "lazy-sunday",
         include_str!("../../../public/themes/lazy-sunday-cats.supermd-theme.json"),
@@ -107,9 +119,22 @@ pub fn kind_label(kind: Kind) -> &'static str {
 pub enum Backdrop {
     #[default]
     Plain,
-    Grid { ink: u32, opacity: f32, spacing: f32 },
-    Dots { ink: u32, opacity: f32, spacing: f32 },
-    Diagonal { ink: u32, opacity: f32, spacing: f32, angle: f32 },
+    Grid {
+        ink: u32,
+        opacity: f32,
+        spacing: f32,
+    },
+    Dots {
+        ink: u32,
+        opacity: f32,
+        spacing: f32,
+    },
+    Diagonal {
+        ink: u32,
+        opacity: f32,
+        spacing: f32,
+        angle: f32,
+    },
     /// The Lazy Sunday cats, cover-fitted, at this opacity.
     Cats { opacity: f32 },
 }
@@ -127,7 +152,10 @@ fn hex(value: &Value) -> Option<u32> {
 }
 
 fn mono_seed(id: &str) -> Option<u32> {
-    SEEDS.iter().find(|(name, _)| *name == id).map(|(_, seed)| *seed)
+    SEEDS
+        .iter()
+        .find(|(name, _)| *name == id)
+        .map(|(_, seed)| *seed)
 }
 
 fn variant(id: &str, dark: bool) -> Option<&'static Value> {
@@ -149,8 +177,12 @@ fn palette_seed(id: &str) -> u32 {
 fn backdrop(variant: &Value, dark: bool) -> Backdrop {
     let art = &variant["artwork"]["reader"];
     if art["image"].as_str() == Some("asset:cats") {
-        let opacity = art["opacity"].as_f64().unwrap_or(if dark { 0.14 } else { 0.24 });
-        return Backdrop::Cats { opacity: opacity.clamp(0.0, 0.4) as f32 };
+        let opacity = art["opacity"]
+            .as_f64()
+            .unwrap_or(if dark { 0.14 } else { 0.24 });
+        return Backdrop::Cats {
+            opacity: opacity.clamp(0.0, 0.4) as f32,
+        };
     }
     let background = &variant["background"];
     let Some(ink) = hex(&background["color"]) else {
@@ -166,11 +198,24 @@ fn backdrop(variant: &Value, dark: bool) -> Backdrop {
     let opacity = number("opacity", 0.06, 0.0, 0.25);
     let spacing = number("spacing", 24.0, 12.0, 192.0).round();
     match background["pattern"].as_str() {
-        Some("grid") => Backdrop::Grid { ink, opacity, spacing },
-        Some("dots") => Backdrop::Dots { ink, opacity, spacing },
+        Some("grid") => Backdrop::Grid {
+            ink,
+            opacity,
+            spacing,
+        },
+        Some("dots") => Backdrop::Dots {
+            ink,
+            opacity,
+            spacing,
+        },
         Some("diagonal") => {
             let angle = number("angle", 0.0, 0.0, 360.0);
-            Backdrop::Diagonal { ink, opacity, spacing, angle: if angle == 0.0 { 45.0 } else { angle } }
+            Backdrop::Diagonal {
+                ink,
+                opacity,
+                spacing,
+                angle: if angle == 0.0 { 45.0 } else { angle },
+            }
         }
         _ => Backdrop::Plain,
     }
@@ -212,7 +257,11 @@ pub fn roles(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool)
             backdrop_kind = backdrop(variant, dark);
         }
     }
-    Roles { scheme, heading, backdrop: backdrop_kind }
+    Roles {
+        scheme,
+        heading,
+        backdrop: backdrop_kind,
+    }
 }
 
 /// Colours that make up a swatch's face, as GTK's `swatch_colors`.
@@ -222,20 +271,29 @@ fn faces(index: usize, custom: Option<u32>, system: Option<u32>, dark: bool) -> 
         Kind::Mono => vec![roles(index, custom, system, dark).scheme.primary],
         Kind::Reze => {
             let scheme = roles(index, custom, system, dark).scheme;
-            vec![scheme.primary, scheme.secondary_container, scheme.tertiary, scheme.surface_high]
+            vec![
+                scheme.primary,
+                scheme.secondary_container,
+                scheme.tertiary,
+                scheme.surface_high,
+            ]
         }
         Kind::System => {
             let scheme = roles(index, custom, system, dark).scheme;
             vec![scheme.primary, scheme.primary_container]
         }
         Kind::Multi | Kind::Cat => {
-            let Some(variant) = variant(id, dark) else { return Vec::new() };
+            let Some(variant) = variant(id, dark) else {
+                return Vec::new();
+            };
             let keys: &[&str] = if kind == Kind::Cat {
                 &["primary-container", "on-primary-container"]
             } else {
                 &["primary", "heading", "surface-high"]
             };
-            keys.iter().filter_map(|key| hex(&variant["colors"][*key])).collect()
+            keys.iter()
+                .filter_map(|key| hex(&variant["colors"][*key]))
+                .collect()
         }
         Kind::Custom => Vec::new(),
     }
@@ -281,7 +339,11 @@ pub fn swatch_svg(
         (Kind::Custom, _) => {
             for step in 0..36 {
                 let hue = step as f64 * 10.0;
-                let fill = hsv(hue, if dark { 0.5 } else { 0.62 }, if dark { 0.92 } else { 0.84 });
+                let fill = hsv(
+                    hue,
+                    if dark { 0.5 } else { 0.62 },
+                    if dark { 0.92 } else { 0.84 },
+                );
                 let from = (hue - 90.0).to_radians();
                 let to = from + 10.5_f64.to_radians();
                 let (x1, y1) = (22.0 + 44.0 * from.cos(), 22.0 + 44.0 * from.sin());
@@ -323,7 +385,9 @@ pub fn swatch_svg(
                 r#"<rect width="44" height="44" fill="{fur}"/><g transform="translate(3.143 3.143) scale(1.5714)" fill="{face}"><path d="M4.4 11L5 3.4L10.4 7.4Z M19.6 11L19 3.4L13.6 7.4Z"/><ellipse cx="12" cy="13.6" rx="8.2" ry="6.6"/><path d="M5 15.2L1.4 14.4M5.2 16.6L1.8 17.6M19 15.2L22.6 14.4M18.8 16.6L22.2 17.6" stroke="{face}" stroke-width="0.7" stroke-linecap="round" fill="none"/><path d="M7.4 13.6A1.7 1.7 0 0 0 9.8 13.6M14.2 13.6A1.7 1.7 0 0 0 16.6 13.6" stroke="{fur}" stroke-width="1.2" fill="none"/><path d="M11 15.4H13L12 16.6Z" fill="{fur}"/></g>"#
             );
         }
-        (_, [solid, ..]) => body += &format!(r#"<rect width="44" height="44" fill="{}"/>"#, css(*solid)),
+        (_, [solid, ..]) => {
+            body += &format!(r#"<rect width="44" height="44" fill="{}"/>"#, css(*solid))
+        }
         _ => {}
     }
     let mut check = String::new();
@@ -362,7 +426,10 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
             _ => return None,
         } as u32)
     };
-    let clean: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace() && *b != b'=').collect();
+    let clean: Vec<u8> = text
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+        .collect();
     let mut out = Vec::with_capacity(clean.len() * 3 / 4);
     for chunk in clean.chunks(4) {
         let mut word = 0u32;
@@ -383,7 +450,10 @@ mod tests {
     fn every_palette_parses_with_both_variants() {
         for (id, _, kind) in SWATCHES {
             if matches!(kind, Kind::Multi | Kind::Cat) {
-                assert!(variant(id, false).is_some() && variant(id, true).is_some(), "{id}");
+                assert!(
+                    variant(id, false).is_some() && variant(id, true).is_some(),
+                    "{id}"
+                );
             }
         }
     }
@@ -393,13 +463,19 @@ mod tests {
         let fuchsia = roles(7, None, None, false);
         assert_eq!(fuchsia.scheme.surface, 0xfff6fa);
         assert!(matches!(fuchsia.backdrop, Backdrop::Diagonal { .. }));
-        assert!(matches!(roles(LAZY_SUNDAY, None, None, true).backdrop, Backdrop::Cats { .. }));
+        assert!(matches!(
+            roles(LAZY_SUNDAY, None, None, true).backdrop,
+            Backdrop::Cats { .. }
+        ));
         assert_eq!(roles(1, None, None, false).backdrop, Backdrop::Plain);
     }
 
     #[test]
     fn system_falls_back_to_reze_red() {
-        assert_eq!(roles(SYSTEM, None, None, false), roles(1, None, None, false));
+        assert_eq!(
+            roles(SYSTEM, None, None, false),
+            roles(1, None, None, false)
+        );
     }
 
     #[test]
@@ -415,7 +491,15 @@ mod tests {
     fn swatches_render() {
         for index in 0..SWATCHES.len() {
             for chosen in [false, true] {
-                let svg = swatch_svg(index, chosen, Some(0x2255aa), None, false, 0xffffff, 0x111111);
+                let svg = swatch_svg(
+                    index,
+                    chosen,
+                    Some(0x2255aa),
+                    None,
+                    false,
+                    0xffffff,
+                    0x111111,
+                );
                 let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default());
                 assert!(tree.is_ok(), "{index}");
             }

@@ -317,7 +317,8 @@ impl Typography {
         )?;
         format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         let text: Vec<u16> = text.encode_utf16().collect();
-        self.factory.CreateTextLayout(&text, &format, 10_000.0, size * 2.0)
+        self.factory
+            .CreateTextLayout(&text, &format, 10_000.0, size * 2.0)
     }
 
     pub unsafe fn block(
@@ -338,19 +339,24 @@ impl Typography {
             (f32::from(block.list_depth.min(8)) * 18.0 + if quoted { 23.0 } else { 0.0 }) * zoom;
         let table = columns.is_some();
         let code = block.kind == BlockKind::Code;
-        let padding = if code { 20.0 * zoom } else if table { 12.0 * zoom } else { 0.0 };
+        let padding = if code {
+            20.0 * zoom
+        } else if table {
+            12.0 * zoom
+        } else {
+            0.0
+        };
         let width =
             (width - indent - padding * 2.0 - if quoted { 20.0 * zoom } else { 0.0 }).max(1.0);
         let mut y = spacing.above * zoom;
         let mut lines = Vec::new();
         let mut scroll_width = 0.0_f32;
         let mut header = None;
-        let headed = code
-            && !matches!(
+        let headed =
+            code && !matches!(
                 block.language.as_str(),
                 "mermaid" | "svg" | "smd-chart" | "smd-tree" | "smd-diagram" | "smd-steps"
-            )
-            && !pictures.is_some_and(|pictures| pictures.images.contains_key(&reader::DIAGRAM));
+            ) && !pictures.is_some_and(|pictures| pictures.images.contains_key(&reader::DIAGRAM));
 
         if headed {
             // GTK's code card: a header row sized in the reading em, then the
@@ -394,7 +400,11 @@ impl Typography {
                 let colours: Vec<(u32, u32, crate::syntax::Kind)> = colours
                     .into_iter()
                     .map(|(from, to, kind)| {
-                        (units[from.min(units.len() - 1)], units[to.min(units.len() - 1)], kind)
+                        (
+                            units[from.min(units.len() - 1)],
+                            units[to.min(units.len() - 1)],
+                            kind,
+                        )
                     })
                     .collect();
                 let mut offset = 0u32;
@@ -404,8 +414,13 @@ impl Typography {
                     let mut first = true;
                     loop {
                         let shift = if first { 0.0 } else { hang };
-                        let mut line =
-                            self.line(&[Fragment::code(rest, start, run)], style, width - shift, zoom, false)?;
+                        let mut line = self.line(
+                            &[Fragment::code(rest, start, run)],
+                            style,
+                            width - shift,
+                            zoom,
+                            false,
+                        )?;
                         let mut taken = rest.encode_utf16().count() as u32;
                         if let Some(length) = line.first_row() {
                             let mut bytes = 0;
@@ -869,7 +884,9 @@ impl Line {
             return None;
         }
         let mut rows = vec![DWRITE_LINE_METRICS::default(); count as usize];
-        self.layout.GetLineMetrics(Some(&mut rows), &mut count).ok()?;
+        self.layout
+            .GetLineMetrics(Some(&mut rows), &mut count)
+            .ok()?;
         Some(rows[0].length).filter(|&length| length > 0)
     }
 
@@ -1169,7 +1186,10 @@ pub fn row_markdown(block: &Block) -> String {
                         (false, true) => "*",
                         _ => "",
                     };
-                    cells.last_mut().unwrap().push_str(&format!("{wrap}{part}{wrap}"));
+                    cells
+                        .last_mut()
+                        .unwrap()
+                        .push_str(&format!("{wrap}{part}{wrap}"));
                 }
             }
         }

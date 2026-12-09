@@ -476,7 +476,13 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             let (_, rows) = swatch_grid(width + 2);
             let caption_y = 272 + rows * SWATCH_STEP - 6;
             let (_, name, kind) = SWATCHES[state.values.get().accent];
-            view.text(dc, &format!("{name} · {}", accents::kind_label(kind)), x, caption_y, width);
+            view.text(
+                dc,
+                &format!("{name} · {}", accents::kind_label(kind)),
+                x,
+                caption_y,
+                width,
+            );
             view.text(
                 dc,
                 "Custom color: #RRGGBB",
@@ -496,7 +502,13 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             for (index, title) in METRICS.iter().enumerate() {
                 view.text(dc, title, x, 83 + index as i32 * 58, 234);
             }
-            view.text(dc, "Text follows the screen and Windows scaling; width adapts to this window.", x, 258, width);
+            view.text(
+                dc,
+                "Text follows the screen and Windows scaling; width adapts to this window.",
+                x,
+                258,
+                width,
+            );
         }
         3 => view.text(
             dc,
@@ -525,9 +537,25 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
                 right: scale(hwnd, x) - side / 8 + side,
                 bottom: scale(hwnd, 60) + side,
             };
-            let _ = state.chrome.paint(dc, rect, state.style.background, |canvas| canvas.svg(rect, mark));
-            view.text(dc, concat!("Reze ", env!("CARGO_PKG_VERSION")), x, 140, width);
-            view.text(dc, "Formerly Super MD. Your notes and settings carry over.", x, 170, width);
+            let _ = state
+                .chrome
+                .paint(dc, rect, state.style.background, |canvas| {
+                    canvas.svg(rect, mark)
+                });
+            view.text(
+                dc,
+                concat!("Reze ", env!("CARGO_PKG_VERSION")),
+                x,
+                140,
+                width,
+            );
+            view.text(
+                dc,
+                "Formerly Super MD. Your notes and settings carry over.",
+                x,
+                170,
+                width,
+            );
         }
         _ => {}
     }
@@ -593,9 +621,11 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                         ),
                     );
                 }
-                let _ = state.chrome.paint(item.hDC, item.rcItem, style.background, |canvas| {
-                    canvas.svg(item.rcItem, &svg);
-                });
+                let _ = state
+                    .chrome
+                    .paint(item.hDC, item.rcItem, style.background, |canvas| {
+                        canvas.svg(item.rcItem, &svg);
+                    });
                 return 1;
             }
             let navigation = (NAV..NAV + PAGES.len() as i32).contains(&id);
@@ -658,7 +688,10 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             let len = GetDlgItemTextW(hwnd, SEED, buffer.as_mut_ptr(), buffer.len() as i32);
             let text = String::from_utf16_lossy(&buffer[..len as usize]);
             let hex = text.trim().trim_start_matches('#');
-            if hex.len() == 6 && u32::from_str_radix(hex, 16).is_ok() && current.accent != accents::CUSTOM {
+            if hex.len() == 6
+                && u32::from_str_radix(hex, 16).is_ok()
+                && current.accent != accents::CUSTOM
+            {
                 current.accent = accents::CUSTOM;
                 current.seed = u32::from_str_radix(hex, 16).ok();
                 state.values.set(current);

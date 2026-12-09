@@ -295,7 +295,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let prefix: Vec<u16> = prefix.encode_utf16().collect();
                 let mut size = SIZE::default();
                 GetTextExtentPoint32W(dc, prefix.as_ptr(), prefix.len() as i32, &mut size);
-                SetTextColor(dc, if row.folder && position != model.selected { model.colors.tertiary } else { ink });
+                SetTextColor(
+                    dc,
+                    if row.folder && position != model.selected {
+                        model.colors.tertiary
+                    } else {
+                        ink
+                    },
+                );
                 DrawTextW(
                     dc,
                     prefix.as_ptr(),

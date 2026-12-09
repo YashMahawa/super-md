@@ -137,8 +137,15 @@ pub unsafe fn write_image(hwnd: HWND, png: &[u8], svg: Option<&str>) -> bool {
     let mut copied = put(png_format, png);
     copied |= put(8 /* CF_DIB */, &dib);
     if let Some(svg) = svg {
-        put(RegisterClipboardFormatW(windows_sys::w!("image/svg+xml")), svg.as_bytes());
-        let units: Vec<u8> = svg.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        put(
+            RegisterClipboardFormatW(windows_sys::w!("image/svg+xml")),
+            svg.as_bytes(),
+        );
+        let units: Vec<u8> = svg
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
         put(CF_UNICODETEXT as u32, &units);
     }
     CloseClipboard();
@@ -151,8 +158,15 @@ pub unsafe fn write_svg(hwnd: HWND, svg: &str) -> bool {
         return false;
     }
     EmptyClipboard();
-    put(RegisterClipboardFormatW(windows_sys::w!("image/svg+xml")), svg.as_bytes());
-    let units: Vec<u8> = svg.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    put(
+        RegisterClipboardFormatW(windows_sys::w!("image/svg+xml")),
+        svg.as_bytes(),
+    );
+    let units: Vec<u8> = svg
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
     let copied = put(CF_UNICODETEXT as u32, &units);
     CloseClipboard();
     copied

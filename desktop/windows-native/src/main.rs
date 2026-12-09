@@ -17,37 +17,37 @@ mod editor;
 #[cfg(windows)]
 mod export;
 #[cfg(any(windows, test))]
+mod find;
+#[cfg(windows)]
+mod fonts;
+#[cfg(any(windows, test))]
 mod formulas;
+#[cfg(windows)]
+mod icons;
 #[cfg(windows)]
 mod live;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
 mod menu;
-#[cfg(any(windows, test))]
-mod find;
-#[cfg(windows)]
-mod fonts;
-#[cfg(windows)]
-mod icons;
 #[cfg(windows)]
 mod picker;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
 mod presenter;
-#[cfg(windows)]
-mod prompt;
 #[cfg(any(windows, test))]
 mod projection;
 #[cfg(windows)]
-mod reader;
-#[cfg(windows)]
-mod repair;
+mod prompt;
 #[cfg(windows)]
 mod read_layout;
 #[cfg(windows)]
 mod read_surface;
+#[cfg(windows)]
+mod reader;
+#[cfg(windows)]
+mod repair;
 #[cfg(windows)]
 mod session;
 #[cfg(any(windows, test))]
@@ -59,6 +59,8 @@ mod seed;
 mod settings;
 #[cfg(windows)]
 mod sidebar;
+#[cfg(any(windows, test))]
+mod storage;
 #[cfg(windows)]
 #[path = "../../linux-gtk/src/svg_theme.rs"]
 mod svg_theme;
@@ -67,8 +69,6 @@ mod svg_theme;
 mod syntax;
 #[cfg(windows)]
 mod tips;
-#[cfg(any(windows, test))]
-mod storage;
 #[cfg(any(windows, test))]
 mod workspace;
 

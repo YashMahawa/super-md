@@ -1,9 +1,10 @@
 use crate::chrome::Canvas;
-use std::cell::Cell;
+use crate::icons::{Icon, Icons};
+use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Gdi::*,
+    Graphics::{Dwm::*, Gdi::*},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         HiDpi::GetDpiForWindow,
@@ -18,6 +19,11 @@ pub struct Item {
     pub command: usize,
     pub label: String,
     pub checked: bool,
+    pub icon: Option<Icon>,
+    pub shortcut: Option<&'static str>,
+    pub enabled: bool,
+    /// A thin rule above this item starts a new group.
+    pub group: bool,
 }
 
 impl Item {
@@ -26,7 +32,31 @@ impl Item {
             command,
             label: label.into(),
             checked: false,
+            icon: None,
+            shortcut: None,
+            enabled: command != 0,
+            group: false,
         }
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn shortcut(mut self, keys: &'static str) -> Self {
+        self.shortcut = Some(keys);
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled && self.command != 0;
+        self
+    }
+
+    pub fn group(mut self) -> Self {
+        self.group = true;
+        self
     }
 }
 
@@ -41,10 +71,57 @@ struct Menu<'a> {
     items: &'a [Item],
     style: Style,
     canvas: Option<Canvas>,
+    icons: RefCell<Icons>,
     selected: Cell<Option<usize>>,
     result: Cell<Option<usize>>,
-    padding: i32,
-    row: i32,
+    rows: Vec<RECT>,
+    rules: Vec<i32>,
+    dpi: i32,
+    /// No system frame (Windows 10, Wine): draw a hairline ourselves.
+    edge: Cell<Option<u32>>,
+}
+
+impl Menu<'_> {
+    fn px(&self, value: i32) -> i32 {
+        value * self.dpi / 96
+    }
+
+    fn hit(&self, point: POINT) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| unsafe { PtInRect(row, point) } != 0)
+            .filter(|&index| self.items[index].enabled)
+    }
+
+    fn step(&self, from: Option<usize>, forward: bool) -> Option<usize> {
+        let len = self.items.len();
+        let start = from.unwrap_or(if forward { len - 1 } else { 0 });
+        (1..=len)
+            .map(|step| {
+                if forward {
+                    (start + step) % len
+                } else {
+                    (start + len * 2 - step) % len
+                }
+            })
+            .find(|&index| self.items[index].enabled)
+    }
+}
+
+fn mix(a: u32, b: u32, percent: u32) -> u32 {
+    let channel = |shift: u32| {
+        let a = (a >> shift) & 255;
+        let b = (b >> shift) & 255;
+        ((a * (100 - percent) + b * percent) / 100) << shift
+    };
+    channel(0) | channel(8) | channel(16)
+}
+
+unsafe fn text_width(hdc: HDC, text: &str) -> i32 {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    let mut size = SIZE::default();
+    GetTextExtentPoint32W(hdc, text.as_ptr(), text.len() as i32, &mut size);
+    size.cx
 }
 
 pub unsafe fn show(owner: HWND, anchor: RECT, items: &[Item], style: Style) -> usize {
@@ -52,17 +129,58 @@ pub unsafe fn show(owner: HWND, anchor: RECT, items: &[Item], style: Style) -> u
         return 0;
     }
     let dpi = GetDpiForWindow(owner).max(96) as i32;
-    let model = Menu {
+    let mut model = Menu {
         items,
         style,
         canvas: Canvas::new().ok(),
+        icons: RefCell::new(Icons::default()),
         selected: Cell::new(None),
         result: Cell::new(None),
-        padding: 8 * dpi / 96,
-        row: 38 * dpi / 96,
+        rows: Vec::new(),
+        rules: Vec::new(),
+        dpi,
+        edge: Cell::new(None),
     };
+    let with_icons = items.iter().any(|item| item.icon.is_some());
+    // Measure: the widest label and shortcut set the width, as Windows 11
+    // context menus do, within sensible bounds.
+    let screen = GetDC(null_mut());
+    let previous = SelectObject(screen, model.style.font);
+    let label = items
+        .iter()
+        .map(|item| text_width(screen, &item.label))
+        .max()
+        .unwrap_or(0);
+    let keys = items
+        .iter()
+        .filter_map(|item| item.shortcut)
+        .map(|keys| text_width(screen, keys))
+        .max()
+        .map_or(0, |width| width + model.px(32));
+    SelectObject(screen, previous);
+    ReleaseDC(null_mut(), screen);
+    let lead = model.px(if with_icons { 44 } else { 16 });
+    let width = (lead + label + keys + model.px(36)).clamp(model.px(200), model.px(380));
+    let pad = model.px(6);
+    let row = model.px(36);
+    let mut y = pad;
+    for (index, item) in items.iter().enumerate() {
+        if item.group && index > 0 {
+            model.rules.push(y + model.px(4));
+            y += model.px(9);
+        }
+        model.rows.push(RECT {
+            left: pad,
+            top: y,
+            right: width - pad,
+            bottom: y + row,
+        });
+        y += row;
+    }
+    let height = y + pad;
     let instance = GetModuleHandleW(null());
     RegisterClassW(&WNDCLASSW {
+        style: CS_DROPSHADOW,
         lpfnWndProc: Some(proc),
         hInstance: instance,
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
@@ -78,17 +196,29 @@ pub unsafe fn show(owner: HWND, anchor: RECT, items: &[Item], style: Style) -> u
         return 0;
     }
     let work = info.rcWork;
-    let width = (300 * dpi / 96).min(work.right - work.left);
-    let height = (model.row * items.len() as i32 + model.padding * 2).min(work.bottom - work.top);
-    let x = anchor.left.clamp(work.left, work.right - width);
-    let preferred_y = if anchor.bottom + height <= work.bottom {
-        anchor.bottom
+    let width = width.min(work.right - work.left);
+    let height = height.min(work.bottom - work.top);
+    // Open at the pointer (or under the button), flipping left or up when
+    // the screen edge is near, like the system's own menus.
+    let x = if anchor.left + width <= work.right {
+        anchor.left
     } else {
-        anchor.top - height
+        anchor.right - width
+    }
+    .clamp(work.left, work.right - width);
+    let gap = if anchor.bottom > anchor.top {
+        model.px(4)
+    } else {
+        0
+    };
+    let preferred_y = if anchor.bottom + gap + height <= work.bottom {
+        anchor.bottom + gap
+    } else {
+        anchor.top - gap - height
     };
     let y = preferred_y.clamp(work.top, work.bottom - height);
     let hwnd = CreateWindowExW(
-        WS_EX_TOOLWINDOW,
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         CLASS,
         windows_sys::w!("Reze menu"),
         WS_POPUP,
@@ -104,6 +234,25 @@ pub unsafe fn show(owner: HWND, anchor: RECT, items: &[Item], style: Style) -> u
     if hwnd.is_null() {
         return 0;
     }
+    // Windows 11 rounds the menu and draws its hairline; older systems keep
+    // the square edge and the class shadow.
+    let corners = DWMWCP_ROUNDSMALL;
+    let rounded = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+        (&corners as *const i32).cast(),
+        4,
+    );
+    let border = mix(model.style.background, model.style.ink, 18);
+    if rounded != 0 {
+        model.edge.set(Some(border));
+    }
+    DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_BORDER_COLOR as u32,
+        (&border as *const u32).cast(),
+        4,
+    );
     ShowWindow(hwnd, SW_SHOW);
     SetFocus(hwnd);
     SetCapture(hwnd);
@@ -133,10 +282,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         return DefWindowProcW(hwnd, msg, w, l);
     };
     let select = |index| {
-        menu.selected.set(index);
-        InvalidateRect(hwnd, null(), 0);
+        if menu.selected.get() != index {
+            menu.selected.set(index);
+            InvalidateRect(hwnd, null(), 0);
+        }
     };
-    let command = |index: Option<usize>| index.map_or(0, |i| menu.items[i].command);
+    let command = |index: Option<usize>| {
+        index
+            .filter(|&i| menu.items[i].enabled)
+            .map_or(0, |i| menu.items[i].command)
+    };
     match msg {
         WM_ERASEBKGND => return 1,
         WM_PAINT => {
@@ -144,37 +299,75 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let hdc = BeginPaint(hwnd, &mut paint);
             let mut area = RECT::default();
             GetClientRect(hwnd, &mut area);
-            let row_at = |i: usize| {
-                let top = menu.padding + menu.row * i as i32;
-                RECT {
-                    left: menu.padding,
-                    top,
-                    right: area.right - menu.padding,
-                    bottom: top + menu.row,
-                }
-            };
+            let style = &menu.style;
+            let rule = mix(style.background, style.ink, 14);
             let painted = menu.canvas.as_ref().is_some_and(|canvas| {
                 canvas
-                    .paint(hdc, area, menu.style.background, |canvas| {
+                    .paint(hdc, area, style.background, |canvas| {
+                        if let Some(edge) = menu.edge.get() {
+                            canvas.rounded(area, 0.0, style.background, Some(edge));
+                        }
                         if let Some(index) = menu.selected.get() {
-                            canvas.pill(row_at(index), menu.style.selected, None);
+                            canvas.rounded(
+                                menu.rows[index],
+                                menu.px(6) as f32,
+                                style.selected,
+                                None,
+                            );
+                        }
+                        for &y in &menu.rules {
+                            canvas.rounded(
+                                RECT {
+                                    left: menu.px(12),
+                                    top: y,
+                                    right: area.right - menu.px(12),
+                                    bottom: y + menu.px(1).max(1),
+                                },
+                                0.0,
+                                rule,
+                                None,
+                            );
                         }
                     })
                     .is_ok()
             });
             if !painted {
-                let brush = CreateSolidBrush(menu.style.background);
+                let brush = CreateSolidBrush(style.background);
                 FillRect(hdc, &area, brush);
                 DeleteObject(brush);
             }
-            let previous = SelectObject(hdc, menu.style.font);
+            let with_icons = menu.items.iter().any(|item| item.icon.is_some());
+            let previous = SelectObject(hdc, style.font);
             SetBkMode(hdc, TRANSPARENT as i32);
-            SetTextColor(hdc, menu.style.ink);
             for (index, item) in menu.items.iter().enumerate() {
+                let row = menu.rows[index];
+                let behind = if menu.selected.get() == Some(index) {
+                    style.selected
+                } else {
+                    style.background
+                };
+                let ink = if item.enabled {
+                    style.ink
+                } else {
+                    mix(style.ink, style.background, 55)
+                };
+                if let Some(icon) = item.icon {
+                    let size = menu.px(18);
+                    menu.icons.borrow_mut().draw(
+                        icon,
+                        hdc,
+                        row.left + menu.px(12),
+                        (row.top + row.bottom - size) / 2,
+                        size,
+                        ink,
+                        behind,
+                    );
+                }
                 let label: Vec<_> = item.label.encode_utf16().collect();
-                let mut rect = row_at(index);
-                rect.left += menu.padding * 2;
-                rect.right -= menu.padding * 3;
+                let mut rect = row;
+                rect.left += menu.px(if with_icons { 42 } else { 12 });
+                rect.right -= menu.px(12);
+                SetTextColor(hdc, ink);
                 DrawTextW(
                     hdc,
                     label.as_ptr(),
@@ -182,62 +375,79 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     &mut rect,
                     DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
-                if item.checked {
-                    rect.left = rect.right;
-                    rect.right += menu.padding * 2;
+                let trailing = if item.checked {
+                    Some("\u{2713}")
+                } else {
+                    item.shortcut
+                };
+                if let Some(trailing) = trailing {
+                    let text: Vec<_> = trailing.encode_utf16().collect();
+                    SetTextColor(
+                        hdc,
+                        if item.checked {
+                            ink
+                        } else {
+                            mix(ink, behind, 40)
+                        },
+                    );
                     DrawTextW(
                         hdc,
-                        [0x2713].as_ptr(),
-                        1,
+                        text.as_ptr(),
+                        text.len() as i32,
                         &mut rect,
-                        DT_SINGLELINE | DT_VCENTER | DT_CENTER,
+                        DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX,
                     );
                 }
             }
             SelectObject(hdc, previous);
             EndPaint(hwnd, &paint);
         }
-        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => {
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP => {
             let point = POINT {
                 x: l as i16 as i32,
                 y: (l >> 16) as i16 as i32,
             };
             let mut area = RECT::default();
             GetClientRect(hwnd, &mut area);
-            let hit = (PtInRect(&area, point) != 0 && point.y >= menu.padding)
-                .then(|| ((point.y - menu.padding) / menu.row) as usize)
-                .filter(|&index| index < menu.items.len());
-            if msg == WM_LBUTTONUP || (msg == WM_LBUTTONDOWN && hit.is_none()) {
-                menu.result.set(Some(command(hit)));
-            } else if menu.selected.get() != hit {
-                select(hit);
+            let inside = PtInRect(&area, point) != 0;
+            let hit = menu.hit(point);
+            match msg {
+                WM_LBUTTONUP | WM_RBUTTONUP if hit.is_some() => menu.result.set(Some(command(hit))),
+                WM_LBUTTONDOWN if !inside => menu.result.set(Some(0)),
+                _ => select(hit),
+            }
+        }
+        WM_RBUTTONDOWN => {
+            let point = POINT {
+                x: l as i16 as i32,
+                y: (l >> 16) as i16 as i32,
+            };
+            let mut area = RECT::default();
+            GetClientRect(hwnd, &mut area);
+            if PtInRect(&area, point) == 0 {
+                menu.result.set(Some(0));
             }
         }
         WM_KEYDOWN => match w {
             0x1b => menu.result.set(Some(0)),
-            0x0d => menu.result.set(Some(command(menu.selected.get()))),
-            0x26 | 0x28 => {
-                let len = menu.items.len();
-                select(Some(match (w, menu.selected.get()) {
-                    (0x26, Some(index)) => (index + len - 1) % len,
-                    (_, Some(index)) => (index + 1) % len,
-                    (0x26, None) => len - 1,
-                    _ => 0,
-                }));
+            0x0d | 0x20 => {
+                if menu.selected.get().is_some() {
+                    menu.result.set(Some(command(menu.selected.get())));
+                }
             }
-            0x24 => select(Some(0)),
-            0x23 => select(Some(menu.items.len() - 1)),
+            0x26 | 0x28 => select(menu.step(menu.selected.get(), w == 0x28)),
+            0x24 => select(menu.step(None, true)),
+            0x23 => select(menu.step(None, false)),
             _ => {}
         },
         WM_CHAR => {
             if let Some(key) = char::from_u32(w as u32).filter(|ch| ch.is_alphanumeric()) {
                 let key = key.to_lowercase().to_string();
                 let start = menu.selected.get().map_or(0, |index| index + 1);
-                select(
-                    (start..start + menu.items.len())
-                        .map(|i| i % menu.items.len())
-                        .find(|&i| menu.items[i].label.to_lowercase().starts_with(&key)),
-                );
+                let len = menu.items.len();
+                select((start..start + len).map(|i| i % len).find(|&i| {
+                    menu.items[i].enabled && menu.items[i].label.to_lowercase().starts_with(&key)
+                }));
             }
         }
         WM_ACTIVATE if w & 0xffff == WA_INACTIVE as usize => menu.result.set(Some(0)),
