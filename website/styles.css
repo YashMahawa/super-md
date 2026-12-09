@@ -214,12 +214,12 @@ figcaption { margin-top: 12px; font-size: var(--step-small); color: var(--muted)
   .answer p { font-size: 0.875rem; }
 }
 
-/* Step cards: the one flipped field of the page, in the app's own paper colour. */
+/* Step cards: in the page's own colours, light or dark like the rest. */
 .steps {
   display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 48px; align-items: center;
   margin-left: 0; margin-right: 0; padding-top: clamp(72px, 10vw, 140px); padding-bottom: clamp(72px, 10vw, 140px);
-  background: var(--field); color: var(--field-ink);
-  --surface: var(--field-surface); --surface-2: var(--field-surface); --ink: var(--field-ink); --muted: var(--field-ink); --accent: var(--field-accent); --accent-ink: var(--field-accent-ink);
+  color: var(--ink);
+  --field: var(--bg); --field-ink: var(--ink); --field-surface: var(--surface); --field-accent: var(--accent); --field-accent-ink: var(--accent-ink);
 }
 .steps h2 { font-size: var(--step-head); }
 .steps .statement { margin-top: 24px; }
@@ -395,7 +395,8 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
 .t-node { fill: var(--field); stroke: currentColor; stroke-opacity: 0.4; stroke-width: 1.5; }
 .t-root { fill: var(--accent); stroke: none; }
 .t-root-lab { fill: var(--accent-ink); }
-.deck-frame .eq { margin-top: 16px; font-size: clamp(1.1rem, 0.95rem + 0.6vw, 1.4rem); overflow-x: auto; }
+.deck-frame .eq { margin-top: 8px; padding-block: 0.5em; font-size: clamp(1.1rem, 0.95rem + 0.6vw, 1.4rem); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.deck-frame .eq::-webkit-scrollbar { display: none; }
 .deck-frame .katex-display { margin: 0; }
 
 /* Agents: two ways to connect, as real commands. */
@@ -515,12 +516,12 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
   .answer p { font-size: 0.875rem; }
 }
 
-/* Step cards: the one flipped field of the page, in the app's own paper colour. */
+/* Step cards: in the page's own colours, light or dark like the rest. */
 .steps {
   display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 48px; align-items: center;
   margin-left: 0; margin-right: 0; padding-top: clamp(72px, 10vw, 140px); padding-bottom: clamp(72px, 10vw, 140px);
-  background: var(--field); color: var(--field-ink);
-  --surface: var(--field-surface); --surface-2: var(--field-surface); --ink: var(--field-ink); --muted: var(--field-ink); --accent: var(--field-accent); --accent-ink: var(--field-accent-ink);
+  color: var(--ink);
+  --field: var(--bg); --field-ink: var(--ink); --field-surface: var(--surface); --field-accent: var(--accent); --field-accent-ink: var(--accent-ink);
 }
 .steps h2 { font-size: var(--step-head); }
 .steps .statement { margin-top: 24px; }
@@ -696,7 +697,8 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
 .t-node { fill: var(--field); stroke: currentColor; stroke-opacity: 0.4; stroke-width: 1.5; }
 .t-root { fill: var(--accent); stroke: none; }
 .t-root-lab { fill: var(--accent-ink); }
-.deck-frame .eq { margin-top: 16px; font-size: clamp(1.1rem, 0.95rem + 0.6vw, 1.4rem); overflow-x: auto; }
+.deck-frame .eq { margin-top: 8px; padding-block: 0.5em; font-size: clamp(1.1rem, 0.95rem + 0.6vw, 1.4rem); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.deck-frame .eq::-webkit-scrollbar { display: none; }
 .deck-frame .katex-display { margin: 0; }
 
 /* Agents: two ways to connect, as real commands. */
@@ -861,7 +863,7 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
 .theme-copy .settings-shot { padding: 12px; }
 .pal-frame { margin: 0; position: relative; display: grid; border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .pal-frame figcaption { grid-area: 2 / 1; padding: 12px 16px; font-size: var(--step-small); }
-.pal-view { grid-area: 1 / 1; clip-path: circle(0% at var(--ox, 50%) var(--oy, 50%)); transition: clip-path 0.9s var(--emph); }
+.pal-view { grid-area: 1 / 1; background: var(--surface); clip-path: circle(0% at var(--ox, 50%) var(--oy, 50%)); transition: clip-path 0.9s var(--emph); }
 .pal-view.is-on { clip-path: circle(150% at var(--ox, 50%) var(--oy, 50%)); z-index: 1; }
 .pal-view.is-prev { clip-path: circle(150% at 50% 50%); transition: none; }
 .pal-view img { display: block; width: 100%; height: auto; }
