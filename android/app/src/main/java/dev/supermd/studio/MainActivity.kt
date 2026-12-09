@@ -557,6 +557,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     val nativeRead = hasNote && state.mode == "reader"
     val nativeSource = hasNote && state.mode == "editor"
     val nativeLive = hasNote && (state.mode == "live" || state.mode == "split")
+    // Prepare Live's layout while Read or Source is open (after a quiet second),
+    // so switching to Live on a long note is immediate.
+    LaunchedEffect(state.active.content, nativeLive) {
+        if (!nativeLive && hasNote) { kotlinx.coroutines.delay(1_000); NativeLiveEditor.prefetch(state.active.content) }
+    }
     val nativeEditor = nativeSource || nativeLive
     val nativeSurface = nativeRead || nativeEditor
     var sourceEditor by remember { mutableStateOf<NativeSourceEditor?>(null) }

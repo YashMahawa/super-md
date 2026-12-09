@@ -92,7 +92,12 @@ internal class NativeLiveEditor(
         layoutJob = owner.lifecycleScope.launch {
             delay(wait)
             val source = pending ?: text?.toString() ?: return@launch
-            val layout = withContext(Dispatchers.Default) { runCatching { parse(JSONObject(NativeRender.live(source))) }.getOrNull() } ?: return@launch
+            // Read and Source prepare this ahead (see [prefetch]), so switching
+            // to Live on a long note does not wait for the whole-note pass.
+            val layout = (LiveLayouts.get(source) as? Parsed)
+                ?: withContext(Dispatchers.Default) { runCatching { parse(JSONObject(NativeRender.live(source))) }.getOrNull() }
+                    ?.also { LiveLayouts.put(source, it) }
+                ?: return@launch
             if ((pending ?: text?.toString()) != source) return@launch
             incoming = pending?.takeIf { it != text?.toString() }
             pending = null
@@ -102,22 +107,7 @@ internal class NativeLiveEditor(
         }
     }
 
-    private fun parse(layout: JSONObject): Parsed {
-        val styles = ArrayList<Item>()
-        val markers = ArrayList<Item>()
-        fun items(name: String, into: (Item) -> Unit) {
-            val list = layout.getJSONArray(name)
-            for (index in 0 until list.length()) {
-                val item = list.getJSONArray(index)
-                if (item.getInt(0) < item.getInt(1)) into(Item(item.getInt(0), item.getInt(1), item.getString(2), item.optInt(3), item.optInt(4)))
-            }
-        }
-        items("spans") { if (it.kind == "marker") markers += it else styles += it }
-        items("decorations") { if (it.kind == "rule" || it.kind == "callout") styles += it }
-        val list = layout.getJSONArray("elements")
-        val elements = List(list.length()) { val item = list.getJSONArray(it); Element(item.getInt(0), item.getInt(1), item.getString(2), item) }
-        return Parsed(styles, markers, elements)
-    }
+    private fun parse(layout: JSONObject): Parsed = parseStatic(layout)
 
     override fun onDetachedFromWindow() {
         layoutJob?.cancel()
@@ -490,7 +480,30 @@ internal class NativeLiveEditor(
         }
     }
 
-    private companion object {
+    companion object {
+        /** Works out Live's layout for [source] off the main thread, ready for the switch. */
+        suspend fun prefetch(source: String) {
+            if (source.length < 4_000 || LiveLayouts.get(source) != null) return
+            withContext(Dispatchers.Default) {
+                runCatching { parseStatic(JSONObject(NativeRender.live(source))) }.getOrNull()?.let { LiveLayouts.put(source, it) }
+            }
+        }
+        private fun parseStatic(layout: JSONObject): Parsed {
+            val styles = ArrayList<Item>()
+            val markers = ArrayList<Item>()
+            fun items(name: String, into: (Item) -> Unit) {
+                val list = layout.getJSONArray(name)
+                for (index in 0 until list.length()) {
+                    val item = list.getJSONArray(index)
+                    if (item.getInt(0) < item.getInt(1)) into(Item(item.getInt(0), item.getInt(1), item.getString(2), item.optInt(3), item.optInt(4)))
+                }
+            }
+            items("spans") { if (it.kind == "marker") markers += it else styles += it }
+            items("decorations") { if (it.kind == "rule" || it.kind == "callout") styles += it }
+            val list = layout.getJSONArray("elements")
+            val elements = List(list.length()) { val item = list.getJSONArray(it); Element(item.getInt(0), item.getInt(1), item.getString(2), item) }
+            return Parsed(styles, markers, elements)
+        }
         /** Characters with pictures beyond each edge of the screen. */
         const val MARGIN = 6_000
         // Measuring calls style spans constantly; create each face once.
@@ -498,4 +511,11 @@ internal class NativeLiveEditor(
         val ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
         val BOLD_ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
     }
+}
+
+/** The last note's Live layout, keyed by its exact text (one entry). */
+internal object LiveLayouts {
+    @Volatile private var entry: Pair<String, Any>? = null
+    fun get(source: String): Any? = entry?.takeIf { it.first == source }?.second
+    fun put(source: String, layout: Any) { entry = source to layout }
 }
