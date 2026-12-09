@@ -389,7 +389,7 @@ jobs:
           mkdir -p "$HOME/Applications" && cp dist/Reze-*-x86_64.AppImage "$image" && chmod 755 "$image"
           timeout 60 "$image" || true
           sh packaging/linux/check-desktop.sh user
-          grep -qx "Exec=\"$image\" %F" "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
+          grep -qx "Exec=$image %F" "$HOME/.local/share/applications/dev.agichaos.Reze.desktop"
           # A self-update replaces the file in place: the next start refreshes the entry.
           echo "$image 0.0.1" > "$HOME/.local/share/reze/desktop-integration"
           rm "$HOME/.local/share/icons/hicolor/256x256/apps/dev.agichaos.Reze.png"
