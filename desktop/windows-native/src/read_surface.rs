@@ -1442,6 +1442,54 @@ impl Surface {
         Some((step.source, action))
     }
 
+    /// What can be copied at a page point: the picture or formula under it,
+    /// the table or code block it is in.
+    fn copyables(&self, x: f32, y: f32) -> Vec<Copyable> {
+        let mut found = Vec::new();
+        let index = self.block_at((y + self.scroll).max(0.0));
+        let (Some(tile), Some(block)) = (self.tiles.get(&index), self.blocks.get(index)) else {
+            return found;
+        };
+        let (left, width) = self.column();
+        let (_, overflow) = self.block_width(tile, left, width);
+        let shift = self.horizontal.get(&self.group(index)).copied().unwrap_or(0.0);
+        let px = x - left + shift.min(overflow);
+        let py = y + self.scroll - self.offsets[index];
+        for line in &tile.lines {
+            for graphic in &line.graphics {
+                let (gx, gy) = (line.x + graphic.x, line.y + graphic.y);
+                if (gx..gx + graphic.width).contains(&px) && (gy..gy + graphic.height).contains(&py)
+                {
+                    let svg = (block.kind == BlockKind::Code && block.language == "svg")
+                        .then(|| block.runs.iter().map(|run| run.text.as_str()).collect());
+                    found.push(Copyable::Image {
+                        png: graphic.picture.png.clone(),
+                        svg,
+                    });
+                    if let Some(tex) = &graphic.tex {
+                        found.push(Copyable::Tex(tex.clone()));
+                    }
+                }
+            }
+        }
+        if let Some(table) = self.table_at[index].map(|slot| &self.tables[slot]) {
+            let mut rows: Vec<String> = table
+                .rows
+                .clone()
+                .map(|row| crate::read_layout::row_markdown(&self.blocks[row]))
+                .collect();
+            if self.blocks[table.rows.start].table_header && !rows.is_empty() {
+                let columns = rows[0].matches(" | ").count() + 1;
+                rows.insert(1, format!("|{}", "---|".repeat(columns)));
+            }
+            found.push(Copyable::Table(rows.join("\n")));
+        }
+        if let Some(header) = &tile.code {
+            found.push(Copyable::Code(header.source.clone()));
+        }
+        found
+    }
+
     /// A press on a code header: `Some(true)` for copy, `Some(false)` for
     /// the rest of the row, which folds or unfolds the block.
     fn code_at(&self, index: usize, x: f32, y: f32) -> Option<bool> {
@@ -1801,6 +1849,27 @@ fn canvas_on(accent: u32) -> D2D1_COLOR_F {
     } else {
         ink(0xffffff)
     }
+}
+
+/// Something the reader's right-click menu can copy.
+pub enum Copyable {
+    Image { png: Vec<u8>, svg: Option<String> },
+    Tex(String),
+    Table(String),
+    Code(String),
+}
+
+/// What can be copied under a screen point of the reader.
+pub unsafe fn copyables(hwnd: HWND, screen: POINT) -> Vec<Copyable> {
+    let Some(state) = state(hwnd) else {
+        return Vec::new();
+    };
+    let surface = state.borrow();
+    let mut point = screen;
+    ScreenToClient(hwnd, &mut point);
+    let scale = 96.0 / surface.dpi;
+    let (x, y) = surface.page_point(point.x as f32 * scale, point.y as f32 * scale);
+    surface.copyables(x, y)
 }
 
 pub fn is_diagram(block: &Block) -> bool {

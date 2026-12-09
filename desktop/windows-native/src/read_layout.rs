@@ -137,6 +137,10 @@ impl Typography {
                     fragment.picture.clone(),
                     fragment.media_slot,
                     metrics,
+                    fragment
+                        .run
+                        .filter(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
+                        .map(|run| run.text.clone()),
                 ));
             } else if fragment.rejected {
                 text.extend("Could not typeset formula".encode_utf16());
@@ -232,7 +236,7 @@ impl Typography {
                 layout.SetUnderline(true, range)?;
             }
         }
-        for (position, _, _, metrics) in &inline {
+        for (position, _, _, metrics, _) in &inline {
             let object: IDWriteInlineObject = Inline(*metrics).into();
             layout.SetInlineObject(
                 &object,
@@ -245,13 +249,13 @@ impl Typography {
         let mut metrics = DWRITE_TEXT_METRICS::default();
         layout.GetMetrics(&mut metrics)?;
         let mut lines = vec![DWRITE_LINE_METRICS::default(); metrics.lineCount as usize];
-        if inline.iter().any(|(_, picture, _, _)| picture.is_some()) {
+        if inline.iter().any(|(_, picture, _, _, _)| picture.is_some()) {
             let mut count = 0;
             layout.GetLineMetrics(Some(&mut lines), &mut count)?;
         }
         let graphics = inline
             .into_iter()
-            .filter_map(|(position, picture, media_slot, size)| {
+            .filter_map(|(position, picture, media_slot, size, tex)| {
                 let picture = picture?;
                 let mut x = 0.0;
                 let mut y = 0.0;
@@ -276,6 +280,7 @@ impl Typography {
                     height: size.height,
                     picture,
                     media_slot,
+                    tex,
                 })
             })
             .collect();
@@ -802,6 +807,8 @@ pub struct Graphic {
     pub height: f32,
     pub picture: Arc<Picture>,
     pub media_slot: Option<usize>,
+    /// The TeX of a formula picture, for "Copy TeX".
+    pub tex: Option<String>,
 }
 
 pub struct Line {
@@ -1131,5 +1138,66 @@ impl IDWriteInlineObject_Impl for Inline_Impl {
             *after = DWRITE_BREAK_CONDITION_NEUTRAL;
         }
         Ok(())
+    }
+}
+
+/// A table row's cells as Markdown source: tabs split cells, formulas come
+/// back as `$…$`, inline code in backticks and line breaks as `<br>`.
+pub fn row_markdown(block: &Block) -> String {
+    let mut cells = vec![String::new()];
+    for run in &block.runs {
+        let cell = cells.last_mut().unwrap();
+        match run.kind {
+            RunKind::Math => cell.push_str(&format!("${}$", run.text)),
+            RunKind::DisplayMath => cell.push_str(&format!("$${}$$", run.text)),
+            RunKind::Code => cell.push_str(&format!("`{}`", run.text)),
+            RunKind::Image => {
+                cell.push_str(&format!("![]({})", run.target.as_deref().unwrap_or("")))
+            }
+            RunKind::Text => {
+                for (index, part) in run.text.split('\t').enumerate() {
+                    if index > 0 {
+                        cells.push(String::new());
+                    }
+                    let part = part.replace('\n', "<br>").replace('|', "\\|");
+                    // Header cells are bold by presentation, not by source.
+                    let bold = run.marks & BOLD != 0 && !block.table_header;
+                    let wrap = match (bold, run.marks & ITALIC != 0) {
+                        _ if part.trim().is_empty() => "",
+                        (true, true) => "***",
+                        (true, false) => "**",
+                        (false, true) => "*",
+                        _ => "",
+                    };
+                    cells.last_mut().unwrap().push_str(&format!("{wrap}{part}{wrap}"));
+                }
+            }
+        }
+    }
+    let cells: Vec<_> = cells.iter().map(|cell| cell.trim()).collect();
+    format!("| {} |", cells.join(" | "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_markdown;
+
+    #[test]
+    fn table_rows_copy_back_as_markdown() {
+        let source = "| Term | Meaning |\n|---|---|\n| Line<br>break | **First** |\n| Fourier | $X(\\omega)$ and `x` |\n";
+        let blocks = smd_document::rich_presentation(source);
+        let rows: Vec<String> = blocks
+            .iter()
+            .filter(|block| block.kind == smd_document::BlockKind::TableRow)
+            .map(row_markdown)
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "| Term | Meaning |",
+                "| Line<br>break | **First** |",
+                "| Fourier | $X(\\omega)$ and `x` |",
+            ]
+        );
     }
 }

@@ -105,6 +105,11 @@ pub const READER_MEDIA: u32 = WM_APP + 6;
 pub const READER_STEP: u32 = WM_APP + 7;
 const READER_COPY: usize = 149;
 const READER_SELECT_ALL: usize = 150;
+const READER_COPY_IMAGE: usize = 160;
+const READER_COPY_SVG: usize = 161;
+const READER_COPY_TEX: usize = 162;
+const READER_COPY_TABLE: usize = 163;
+const READER_COPY_CODE: usize = 164;
 const FIND_ACTIONS: &[(usize, &str)] = &[
     (FIND_STATUS, "Match count"),
     (FIND_PREVIOUS, "Previous match"),
@@ -2730,6 +2735,35 @@ impl Window {
         let x = at as i16 as i32;
         let y = (at >> 16) as i16 as i32;
         let colors = self.colors();
+        // What is under the pointer comes first, as in GTK's reader menu.
+        let copyables = read_surface::copyables(self.reader.get(), POINT { x, y });
+        let mut items = Vec::new();
+        for copyable in &copyables {
+            match copyable {
+                read_surface::Copyable::Image { svg, .. } => {
+                    items.push(menu::Item::new(READER_COPY_IMAGE, "Copy image"));
+                    if svg.is_some() {
+                        items.push(menu::Item::new(READER_COPY_SVG, "Copy as SVG"));
+                    }
+                }
+                read_surface::Copyable::Tex(_) => {
+                    items.push(menu::Item::new(READER_COPY_TEX, "Copy TeX"))
+                }
+                read_surface::Copyable::Table(_) => {
+                    items.push(menu::Item::new(READER_COPY_TABLE, "Copy table as Markdown"))
+                }
+                read_surface::Copyable::Code(_) => {
+                    items.push(menu::Item::new(READER_COPY_CODE, "Copy code"))
+                }
+            }
+        }
+        items.extend([
+            menu::Item::new(READER_COPY, "Copy"),
+            menu::Item::new(READER_SELECT_ALL, "Select all"),
+            menu::Item::new(FIND, "Find in note"),
+            menu::Item::new(VIEW_MEDIA, "View media…"),
+            menu::Item::new(WORDS, "Word count"),
+        ]);
         let action = menu::show(
             hwnd,
             RECT {
@@ -2738,13 +2772,7 @@ impl Window {
                 right: x,
                 bottom: y,
             },
-            &[
-                menu::Item::new(READER_COPY, "Copy"),
-                menu::Item::new(READER_SELECT_ALL, "Select all"),
-                menu::Item::new(FIND, "Find in note"),
-                menu::Item::new(VIEW_MEDIA, "View media…"),
-                menu::Item::new(WORDS, "Word count"),
-            ],
+            &items,
             menu::Style {
                 background: colors.surface,
                 selected: colors.tabs,
@@ -2757,6 +2785,26 @@ impl Window {
                 SendMessageW(self.reader.get(), WM_COPY, 0, 0);
             }
             READER_SELECT_ALL => read_surface::select_all(self.reader.get()),
+            READER_COPY_IMAGE | READER_COPY_SVG | READER_COPY_TEX | READER_COPY_TABLE
+            | READER_COPY_CODE => {
+                for copyable in &copyables {
+                    match (action, copyable) {
+                        (READER_COPY_IMAGE, read_surface::Copyable::Image { png, .. }) => {
+                            crate::clipboard::write_image(hwnd, png, None);
+                        }
+                        (READER_COPY_SVG, read_surface::Copyable::Image { svg: Some(svg), .. }) => {
+                            crate::clipboard::write_svg(hwnd, svg);
+                        }
+                        (READER_COPY_TEX, read_surface::Copyable::Tex(text))
+                        | (READER_COPY_TABLE, read_surface::Copyable::Table(text))
+                        | (READER_COPY_CODE, read_surface::Copyable::Code(text)) => {
+                            crate::clipboard::write_text(hwnd, text);
+                        }
+                        _ => continue,
+                    }
+                    break;
+                }
+            }
             0 => {}
             command => {
                 SendMessageW(hwnd, WM_COMMAND, command, 0);
