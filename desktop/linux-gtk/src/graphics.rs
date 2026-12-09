@@ -1278,29 +1278,48 @@ printf ']'
                 (pane, buffer, preview)
             })
             .collect();
+        // Every preview found the stub engine (none dropped its formulas).
+        assert!(tabs.iter().all(|(_, _, preview)| preview.engine.as_deref() == Some(engine.as_path())), "engine not found at {engine:?}");
         // The session's active tab is shown; the others are restored behind it.
         stack.set_visible_child(&tabs[4].0);
         window.present();
+        // Typesetting starts from what is on screen: wait until the page is.
+        let shown = |pane: &gtk::ScrolledWindow| {
+            pane.child().is_some_and(|view| view.is_mapped() && view.height() > 0)
+        };
+        assert!(wait_until(|| shown(&tabs[4].0)), "the window never showed its page");
         for (_, _, preview) in &tabs {
             preview.schedule();
         }
+        let state = |preview: &Rc<GraphicsPreview>| {
+            format!(
+                "pending {}, failures {}, running {}, retry in {:?}",
+                preview.pending.borrow().len(),
+                preview.failures.get(),
+                preview.process.borrow().is_some(),
+                preview.retry_at.get().map(|at| at.saturating_duration_since(Instant::now())),
+            )
+        };
         // The visible tab typesets first, through the failed jobs.
         assert!(
             wait_until(|| typeset(&tabs[4].1) == FORMULAS),
-            "visible tab kept raw LaTeX: {} of {FORMULAS} typeset (jobs waiting, running: {:?}; engine runs: {:?})",
+            "visible tab kept raw LaTeX: {} of {FORMULAS} typeset (jobs waiting, running: {:?}; engine runs: {:?}; {})",
             typeset(&tabs[4].1),
             crate::formula_job::load(),
-            std::fs::read_to_string(&runs).ok()
+            std::fs::read_to_string(&runs).ok(),
+            state(&tabs[4].2),
         );
         assert!(tabs.iter().enumerate().filter(|(index, _)| *index != 4).all(|(_, tab)| typeset(&tab.1) == 0));
         // Background tabs typeset when they are shown.
         for (index, (pane, buffer, preview)) in tabs.iter().enumerate() {
             stack.set_visible_child(pane);
+            assert!(wait_until(|| shown(pane)), "tab {index} never showed");
             preview.schedule();
             assert!(
                 wait_until(|| typeset(buffer) == FORMULAS),
-                "tab {index} kept raw LaTeX: {} of {FORMULAS} typeset",
-                typeset(buffer)
+                "tab {index} kept raw LaTeX: {} of {FORMULAS} typeset ({})",
+                typeset(buffer),
+                state(preview),
             );
             let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
             assert!(!text.contains("x_{"), "tab {index} shows TeX source");
