@@ -62,7 +62,7 @@ const MAX_ZOOM: f64 = 16.0;
 /// Room left around a fitted picture, px.
 const FIT_MARGIN: i32 = 16;
 /// The controls fade this long after the pointer stops.
-const CONTROLS_IDLE: std::time::Duration = std::time::Duration::from_millis(2200);
+const CONTROLS_IDLE: std::time::Duration = std::time::Duration::from_millis(1500);
 
 glib::wrapper! {
     pub struct Canvas(ObjectSubclass<imp::Canvas>)
@@ -221,7 +221,7 @@ impl Canvas {
 
 /// An immersive viewer for a note's picture or diagram (or a picture file
 /// opened on its own): the canvas runs edge to edge, with the title and
-/// close button floating at the top and the zoom controls at the bottom on
+/// close button in a slim bar along the top and the zoom controls at the bottom on
 /// live frosted glass. The controls fade (and the pointer hides) after a
 /// moment without movement and return with any motion or key, as in the
 /// Android viewer.
@@ -607,20 +607,14 @@ pub(super) fn present(
         running.replace(animation);
     });
 
-    // Floating chrome on live frosted glass over the canvas.
-    let top = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    top.add_css_class("viewer-float-row");
+    // One slim bar along the top, title left and close right, over a soft
+    // scrim of the viewer's own background: part of the viewer, not
+    // floating bubbles. It fades with the zoom controls when idle.
+    let top = gtk::CenterBox::new();
+    top.add_css_class("viewer-topbar");
     top.set_valign(gtk::Align::Start);
-    let title_pill = crate::glass::LiveGlass::new(&caption, &canvas, 22.0, "surface-high");
-    title_pill.add_css_class("viewer-float");
-    title_pill.add_css_class("viewer-title-pill");
-    title_pill.set_halign(gtk::Align::Start);
-    title_pill.set_hexpand(true);
-    let close_pill = crate::glass::LiveGlass::new(&close, &canvas, 24.0, "surface-high");
-    close_pill.add_css_class("viewer-float");
-    close_pill.add_css_class("viewer-round");
-    top.append(&title_pill);
-    top.append(&close_pill);
+    top.set_start_widget(Some(&caption));
+    top.set_end_widget(Some(&close));
     let bottom = crate::glass::LiveGlass::new(&controls, &canvas, 26.0, "surface-high");
     bottom.add_css_class("viewer-float");
     bottom.add_css_class("viewer-controls-pill");
@@ -762,7 +756,26 @@ fn auto_hide(layout: &gtk::Overlay, canvas: &Canvas, floating: &[&gtk::Widget]) 
         }
     });
     layout.add_controller(motion);
+    let touch = gtk::GestureClick::new();
+    touch.set_propagation_phase(gtk::PropagationPhase::Capture);
+    touch.set_touch_only(true);
+    let watch = state.clone();
+    touch.connect_pressed(move |_, _, _, _| show(&watch));
+    layout.add_controller(touch);
     for widget in floating {
+        // Keyboard focus inside keeps them, as hovering does.
+        let focus = gtk::EventControllerFocus::new();
+        let held = state.clone();
+        focus.connect_enter(move |_| {
+            held.over_controls.set(true);
+            show(&held);
+        });
+        let out = state.clone();
+        focus.connect_leave(move |_| {
+            out.over_controls.set(false);
+            show(&out);
+        });
+        widget.add_controller(focus);
         let hover = gtk::EventControllerMotion::new();
         let over = state.clone();
         hover.connect_enter(move |_, _, _| over.over_controls.set(true));

@@ -289,8 +289,17 @@ textview.reader-selection > text > selection, .reader-selection text selection {
 /* A diagram themed onto the page (Read's SVG recolouring) keeps the page's paper. */
 .diagram-canvas.on-page { background: @smd_background; }
 .diagram-viewer { background: transparent; }
-.viewer-float-row { margin: 16px 16px 0; opacity: 1; transition: opacity 220ms ease-out; }
-.viewer-float-row.idle { opacity: 0; }
+/* Title and close: one slim strip over a scrim of the viewer's background,
+   fading with the controls (GTK drops the transition under reduced motion). */
+.viewer-topbar {
+  padding: 8px 10px 26px 18px;
+  background-image: linear-gradient(to bottom, alpha(@smd_background, .82), alpha(@smd_background, .5) 55%, alpha(@smd_background, 0));
+  color: @smd_text;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+}
+.viewer-topbar.idle { opacity: 0; }
+.viewer-topbar .viewer-title { font-size: 13px; font-weight: 600; color: alpha(@smd_text, .86); }
 .viewer-float {
   border: 1px solid alpha(@smd_text, .14);
   /* A crisp edge, not a soft halo: wide shadows read as blobs in the
@@ -301,9 +310,7 @@ textview.reader-selection > text > selection, .reader-selection text selection {
   transition: opacity 220ms ease-out;
 }
 .viewer-float.idle { opacity: 0; }
-.viewer-title-pill { border-radius: 18px; padding: 0 14px; min-height: 36px; }
 .viewer-title { font-size: 14px; font-weight: 600; }
-.viewer-round { border-radius: 20px; }
 .viewer-controls-pill { border-radius: 26px; padding: 4px 6px; margin-bottom: 18px; }
 .viewer-controls { min-height: 44px; }
 .viewer-zoom { font-feature-settings: "tnum"; min-width: 56px; font-size: 14px; font-weight: 600; }
@@ -324,7 +331,8 @@ label.viewer-zoom { margin: 0 2px; }
 .supermd-window button.image-button.viewer-button { padding: 0; }
 .supermd-window button.viewer-button:hover { background: alpha(@smd_text, .09); }
 .supermd-window button.viewer-button:active { background: alpha(@smd_accent, .24); }
-.supermd-window button.viewer-close { min-width: 38px; min-height: 38px; border-radius: 19px; }
+.supermd-window button.viewer-close { min-width: 34px; min-height: 34px; border-radius: 8px; background: none; }
+.supermd-window button.viewer-close:hover { background: alpha(@smd_text, .09); }
 expressive-slider { min-height: 44px; }
 .expressive-slider-value { color: @smd_secondary; font-weight: 600; font-feature-settings: "tnum"; }
 .content-zoom-slider { margin: 0 4px; }
