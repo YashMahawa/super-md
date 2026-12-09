@@ -148,6 +148,8 @@
     $$('.pal-view.is-prev', palFrame).forEach((v) => v.classList.remove('is-prev'));
     if (current) { current.classList.remove('is-on'); current.classList.add('is-prev'); }
     next.classList.add('is-on');
+    $$('[data-set-view]').forEach((v) => v.classList.toggle('is-on', v.dataset.setView === chip.dataset.pal));
+    $$('[data-set-view] img').forEach((img) => { if (img.closest('.is-on')) img.loading = 'eager'; });
     if (chip.dataset.pal === 'lazy-sunday') { const meow = new Audio(chip.dataset.meow); meow.volume = 0.6; meow.play().catch(() => {}); }
   }));
   palChips.forEach((chip, i) => chip.addEventListener('keydown', (e) => {

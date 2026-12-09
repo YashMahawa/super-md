@@ -850,11 +850,11 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
 .sw { width: 28px; height: 28px; border-radius: 50%; flex: none; overflow: hidden; display: grid; grid-template: 1fr 1fr / 1fr 1fr; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.25); }
 .sw::before { content: ""; grid-column: 1 / 3; background: var(--a); }
 .sw::after { content: ""; grid-column: 1 / 3; background: linear-gradient(90deg, var(--b) 50%, var(--c) 50%); }
-.sw-reze { --a: #c42424; --b: #c42424; --c: #c42424; }
-.sw-blueprint { --a: #1d5f94; --b: #0f4c75; --c: #d2e2ee; }
-.sw-copper { --a: #8a4b25; --b: #56351e; --c: #ceb79a; }
-.sw-plum-linen { --a: #813d61; --b: #66304c; --c: #ceb0c0; }
-.sw-study-desk { --a: #794052; --b: #365c50; --c: #d5c4ae; }
+.sw-reze { --rp: #c22323; --rt: #7a5900; --rs: #ffdbcd; --rh: #fde2df; }
+.sw-reze::before { background: linear-gradient(90deg, var(--rp) 50%, var(--rt) 50%); }
+.sw-reze::after { background: linear-gradient(90deg, var(--rs) 50%, var(--rh) 50%); }
+.sw-fuchsia { --a: #c2187a; --b: #a3106a; --c: #fad3e7; }
+.sw-marigold { --a: #c25000; --b: #a64200; --c: #ffe2b8; }
 .sw-lazy-sunday { --a: #f2c39b; --b: #f2c39b; --c: #f2c39b; position: relative; }
 .sw-lazy-sunday::after { background: none; }
 .sw-lazy-sunday::before { grid-area: 1 / 1 / 3 / 3; background: #f2c39b url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='%234a2c3d'%3E%3Cpath d='M4.4 11 5 3.4l5.4 4ZM19.6 11 19 3.4l-5.4 4Z'/%3E%3Cellipse cx='12' cy='13.6' rx='8.2' ry='6.6'/%3E%3C/g%3E%3Cg fill='none' stroke='%23f2c39b' stroke-width='1.2' stroke-linecap='round'%3E%3Cpath d='M7.4 12.6q1.2 1.2 2.4 0M14.2 12.6q1.2 1.2 2.4 0'/%3E%3C/g%3E%3Cpath d='M11 15.4h2l-1 1.2Z' fill='%23f2c39b'/%3E%3C/svg%3E") center / 80% no-repeat; }
@@ -925,3 +925,7 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
 .oss p { max-width: 56ch; margin: 0 0 24px; font-size: var(--step-body); }
 .oss-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 @media (max-width: 760px) { .oss { grid-template-columns: 1fr; gap: 16px; } }
+
+/* The Settings capture follows the chosen palette chip. */
+.settings-shot .set-view { display: none; }
+.settings-shot .set-view.is-on { display: block; }
