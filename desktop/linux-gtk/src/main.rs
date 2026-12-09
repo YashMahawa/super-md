@@ -3005,6 +3005,8 @@ fn main() -> glib::ExitCode {
     app_dirs::migrate();
     memory::tune_allocator();
     memory::skip_software_vulkan();
+    memory::single_gpu_stack();
+    memory::name_process();
     let app = gtk::Application::builder()
         .application_id(application_id())
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
@@ -3034,6 +3036,9 @@ fn main() -> glib::ExitCode {
         agent_bridge::stop();
     });
     app.connect_open(|app, files, _| {
+        // Start-up leaves ~35 MB of freed heap behind (parsing, the first
+        // layout): hand it back once the first window has settled.
+        memory::trim_soon();
         // A first launch with files still brings the previous tabs back.
         if app.active_window().is_none() {
             session::restore(app);
@@ -3060,6 +3065,9 @@ fn main() -> glib::ExitCode {
     typewriter.connect_activate(|_, _| source_chrome::set_typewriter(!source_chrome::typewriter()));
     app.add_action(&typewriter);
     app.connect_activate(|app| {
+        // Start-up leaves ~35 MB of freed heap behind (parsing, the first
+        // layout): hand it back once the first window has settled.
+        memory::trim_soon();
         if let Some(window) = app.active_window() {
             window.present();
         } else if !session::restore(app) {

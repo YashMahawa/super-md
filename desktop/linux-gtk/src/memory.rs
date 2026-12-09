@@ -63,6 +63,45 @@ pub(super) fn skip_software_vulkan() {
     }
 }
 
+/// Load one GPU driver stack, not two. GTK draws with Vulkan, but on a
+/// compositor that shares buffers (dmabuf) GDK also opens EGL to probe
+/// formats, which maps Mesa's GL driver and LLVM: about 70 MB resident that
+/// is never drawn with. With a Vulkan driver for the GPU installed and no
+/// renderer chosen by the person, EGL is left closed. Must run before any
+/// thread starts.
+pub(super) fn single_gpu_stack() {
+    const CHOSEN: [&str; 3] = ["GSK_RENDERER", "GDK_DISABLE", "GDK_DEBUG"];
+    if CHOSEN.iter().any(|name| std::env::var_os(name).is_some()) {
+        return;
+    }
+    let gpu = std::fs::read_dir("/dev/dri").is_ok_and(|entries| {
+        entries.flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+    });
+    // A hardware Vulkan driver (not lavapipe, the CPU one).
+    let vulkan = ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d"]
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flat_map(|entries| entries.flatten())
+        .any(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.ends_with(".json") && !name.starts_with("lvp")
+        });
+    if gpu && vulkan {
+        std::env::set_var("GDK_DISABLE", "egl");
+    }
+}
+
+/// Show as "reze" in system monitors (the thread name is the process
+/// name they list), whatever the binary is called.
+pub(super) fn name_process() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_NAME, c"reze".as_ptr() as libc::c_ulong, 0, 0, 0);
+    }
+    glib::set_prgname(Some("reze"));
+    glib::set_application_name("Reze");
+}
+
 /// Return freed heap pages to the system now.
 pub(super) fn trim() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
