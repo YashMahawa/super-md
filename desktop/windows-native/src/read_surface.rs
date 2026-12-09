@@ -37,6 +37,83 @@ use windows_sys::Win32::{
 };
 
 const CLASS: *const u16 = windows_sys::w!("SuperMD.Reader");
+/// The open note's folder, for note links' previews (set with the title).
+pub static NOTE_DIR: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+/// The link a click followed, read by the window on READER_LINK.
+pub static CLICKED_LINK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub const READER_LINK: u32 = WM_APP + 26;
+
+/// Where a note link points: (file, heading), relative to the note.
+pub fn local_note(target: &str) -> Option<std::path::PathBuf> {
+    if target.contains("://") || target.starts_with("mailto:") || target.starts_with('#') {
+        return None;
+    }
+    let path = target.split('#').next().unwrap_or(target);
+    let path = percent_decode(path);
+    let base = NOTE_DIR.lock().ok()?.clone()?;
+    let mut file = base.join(path.replace('/', "\\"));
+    if file.extension().is_none() {
+        file.set_extension("md");
+    }
+    file.is_file().then_some(file)
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A note link's preview: its name and opening text, as GTK's link preview;
+/// a web link shows its address.
+fn link_preview(target: &str) -> String {
+    let Some(file) = local_note(target) else {
+        return target.to_owned();
+    };
+    let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let mut text = String::new();
+    if let Ok(mut handle) = std::fs::File::open(&file) {
+        use std::io::Read;
+        let mut bytes = vec![0; 16 * 1024];
+        let read = handle.read(&mut bytes).unwrap_or(0);
+        text = String::from_utf8_lossy(&bytes[..read]).into_owned();
+    }
+    let mut lines = text.lines().map(str::trim);
+    // Skip front matter.
+    let mut body: Vec<&str> = Vec::new();
+    let mut in_front = false;
+    for (index, line) in lines.by_ref().enumerate() {
+        if index == 0 && line == "---" {
+            in_front = true;
+            continue;
+        }
+        if in_front {
+            in_front = line != "---";
+            continue;
+        }
+        if !line.is_empty() && !line.starts_with('#') {
+            body.push(line);
+        }
+        if body.iter().map(|line| line.len()).sum::<usize>() > 220 {
+            break;
+        }
+    }
+    let excerpt: String = body.join(" ").chars().take(220).collect();
+    if excerpt.is_empty() { name } else { format!("{name}\r\n{excerpt}") }
+}
 const BITMAP_LIMIT: usize = 16 * 1024 * 1024;
 /// Typeset formulas and pictures kept off screen, so scrolling back never
 /// typesets twice; the farthest go first past this.
@@ -156,6 +233,8 @@ struct Surface {
     selection: Option<((usize, u32), (usize, u32))>,
     search: Option<(usize, Range<u32>)>,
     dragging: bool,
+    hovered_link: Option<String>,
+    link_tip: HWND,
     source_blocks: Vec<(usize, usize)>,
     media_offsets: Vec<usize>,
     step_controls: BTreeMap<usize, crate::projection::StepControl>,
@@ -223,6 +302,8 @@ impl Surface {
             selection: None,
             search: None,
             dragging: false,
+            hovered_link: None,
+            link_tip: null_mut(),
             source_blocks: Vec::new(),
             media_offsets: Vec::new(),
             step_controls: BTreeMap::new(),
@@ -1472,12 +1553,20 @@ impl Surface {
                         let _ = line.layout.SetDrawingEffect(brush, *range);
                     }
                 }
+                for range in &line.links {
+                    let _ = line.layout.SetDrawingEffect(&accent, *range);
+                }
                 target.DrawTextLayout(
                     Vector2 { X: x, Y: y },
                     &line.layout,
                     if title.is_some() { &accent } else { &text },
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
+                for range in &line.links {
+                    let _ = line
+                        .layout
+                        .SetDrawingEffect(None::<&windows::core::IUnknown>, *range);
+                }
                 for (range, _) in &line.syntax {
                     let _ = line
                         .layout
@@ -1950,6 +2039,82 @@ impl Surface {
                 .count();
             Some(ordinal + usize::from(is_diagram(block)) + before)
         }
+    }
+
+    /// The link under a page point, only when the point is on its line.
+    unsafe fn link_at(&self, x: f32, y: f32) -> Option<String> {
+        let index = self.block_at((y + self.scroll).max(0.0));
+        let tile = self.tiles.get(&index)?;
+        let (left, width) = self.column();
+        let (_, overflow) = self.block_width(tile, left, width);
+        let horizontal = self.horizontal.get(&self.group(index)).copied().unwrap_or(0.0).min(overflow);
+        let (lx, ly) = (x - left + horizontal, y + self.scroll - self.offsets[index]);
+        let line = tile.lines.iter().find(|line| {
+            ly >= line.y && ly < line.y + line.height && lx >= line.x && lx < line.x + line.width
+        })?;
+        let offset = line.hit(lx - line.x, ly - line.y)?;
+        let mut at = 0u32;
+        for run in &self.blocks.get(index)?.runs {
+            let length = run.text.encode_utf16().count() as u32;
+            if offset < at + length {
+                return (run.kind == smd_document::RunKind::Text).then(|| run.target.clone()).flatten();
+            }
+            at += length;
+        }
+        None
+    }
+
+    /// A tooltip at the pointer with the hovered link's preview.
+    unsafe fn show_link_tip(&mut self, hwnd: HWND) {
+        use windows_sys::Win32::UI::Controls::*;
+        if self.link_tip.is_null() {
+            self.link_tip = CreateWindowExW(
+                WS_EX_TOPMOST,
+                TOOLTIPS_CLASSW,
+                null(),
+                WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+                0, 0, 0, 0,
+                hwnd,
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            if self.link_tip.is_null() {
+                return;
+            }
+            let mut tool = TTTOOLINFOW {
+                cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+                uFlags: TTF_TRACK | TTF_ABSOLUTE,
+                hwnd,
+                ..Default::default()
+            };
+            SendMessageW(self.link_tip, TTM_ADDTOOLW, 0, (&mut tool as *mut TTTOOLINFOW) as isize);
+            SendMessageW(self.link_tip, TTM_SETMAXTIPWIDTH, 0, (420 * self.dpi as isize) / 96);
+            SendMessageW(self.link_tip, WM_SETFONT, crate::platform::ui_font(hwnd) as usize, 0);
+        }
+        let mut tool = TTTOOLINFOW {
+            cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+            uFlags: TTF_TRACK | TTF_ABSOLUTE,
+            hwnd,
+            ..Default::default()
+        };
+        let Some(target) = self.hovered_link.clone() else {
+            SendMessageW(self.link_tip, TTM_TRACKACTIVATE, 0, (&mut tool as *mut TTTOOLINFOW) as isize);
+            return;
+        };
+        let mut text: Vec<u16> = link_preview(&target).encode_utf16().chain([0]).collect();
+        tool.lpszText = text.as_mut_ptr();
+        SendMessageW(self.link_tip, TTM_UPDATETIPTEXTW, 0, (&mut tool as *mut TTTOOLINFOW) as isize);
+        let mut point = POINT::default();
+        GetCursorPos(&mut point);
+        point.y += (22.0 * self.dpi / 96.0) as i32;
+        SendMessageW(
+            self.link_tip,
+            TTM_TRACKPOSITION,
+            0,
+            ((point.y as isize & 0xffff) << 16) | (point.x as isize & 0xffff),
+        );
+        SendMessageW(self.link_tip, TTM_TRACKACTIVATE, 1, (&mut tool as *mut TTTOOLINFOW) as isize);
     }
 
     unsafe fn text_at(&self, x: f32, y: f32) -> Option<(usize, u32)> {
@@ -2770,8 +2935,25 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             return 0;
         }
         WM_LBUTTONUP => {
+            let clicked = {
+                let surface = state.borrow();
+                let scale = 96.0 / surface.dpi;
+                let (x, y) = surface.page_point(l as i16 as f32 * scale, (l >> 16) as i16 as f32 * scale);
+                let collapsed = surface.selection.is_none_or(|(a, b)| a == b);
+                if collapsed { surface.link_at(x, y) } else { None }
+            };
             ReleaseCapture();
+            if let Some(target) = clicked {
+                if let Ok(mut slot) = CLICKED_LINK.lock() {
+                    *slot = Some(target);
+                }
+                PostMessageW(GetParent(hwnd), READER_LINK, 0, 0);
+            }
             return 0;
+        }
+        WM_SETCURSOR if (l & 0xffff) as u32 == HTCLIENT && state.borrow().hovered_link.is_some() => {
+            SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+            return 1;
         }
         WM_MOUSEMOVE => {
             let mut surface = state.borrow_mut();
@@ -2794,6 +2976,19 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     }
                 }
             } else {
+                let (px, py) = surface.page_point(x, y);
+                let link = surface.link_at(px, py);
+                if link != surface.hovered_link {
+                    surface.hovered_link = link;
+                    surface.show_link_tip(hwnd);
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    TrackMouseEvent(&mut track);
+                }
                 let hovered = x >= surface.viewport[0] - SCROLLBAR_ZONE
                     && surface.scrollbar_thumb().is_some();
                 if surface.scrollbar_hover != hovered {
@@ -2816,6 +3011,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         }
         WM_MOUSELEAVE => {
             let mut surface = state.borrow_mut();
+            if surface.hovered_link.take().is_some() {
+                surface.show_link_tip(hwnd);
+            }
             if surface.scrollbar_hover {
                 surface.scrollbar_hover = false;
                 surface.reveal_scrollbar(hwnd);
