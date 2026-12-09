@@ -2361,7 +2361,7 @@ impl Window {
             Format::Pdf { light_accent, .. } => {
                 let colors = self.colors();
                 let saved = self.session.borrow().pdf_options.clone();
-                let Some(options) = crate::pdf_options::ask(hwnd, saved.as_ref(), colors.canvas, colors.text) else {
+                let Some(options) = crate::pdf_options::ask(hwnd, saved.as_ref(), colors.canvas, colors.text, (colors.accent, colors.on_accent), colors.surface) else {
                     return;
                 };
                 self.session.borrow_mut().pdf_options = Some(options.clone());
