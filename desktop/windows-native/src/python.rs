@@ -69,7 +69,7 @@ const PROBE: &str = "import sys,json,os,sysconfig,importlib.util as u;\
 print(json.dumps({'version':'%d.%d.%d'%sys.version_info[:3],\
 'venv':sys.prefix!=getattr(sys,'base_prefix',sys.prefix),\
 'conda':os.path.isdir(os.path.join(sys.prefix,'conda-meta')),\
-'managed':os.path.isfile(os.path.join(sysconfig.get_path('stdlib'),'EXTERNALLY-MANAGED')),\
+'managed':sys.prefix==getattr(sys,'base_prefix',sys.prefix) and os.path.isfile(os.path.join(sysconfig.get_path('stdlib'),'EXTERNALLY-MANAGED')),\
 'pip':u.find_spec('pip') is not None}))";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
