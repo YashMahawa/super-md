@@ -2351,9 +2351,23 @@ impl Window {
                 let [r, g, b] = [r, g, b].map(|byte| (scale * f64::from(byte)).round() as u8);
                 Format::Pdf {
                     light_accent: Some(format!("#{r:02x}{g:02x}{b:02x}")),
+                    options: None,
                 }
             }
-            _ => Format::Pdf { light_accent: None },
+            _ => Format::Pdf { light_accent: None, options: None },
+        };
+        // Paper, margins and text first, as GTK's and Android's PDF sheet.
+        let format = match format {
+            Format::Pdf { light_accent, .. } => {
+                let colors = self.colors();
+                let saved = self.session.borrow().pdf_options.clone();
+                let Some(options) = crate::pdf_options::ask(hwnd, saved.as_ref(), colors.canvas, colors.text) else {
+                    return;
+                };
+                self.session.borrow_mut().pdf_options = Some(options.clone());
+                Format::Pdf { light_accent, options: Some(options.to_string()) }
+            }
+            other => other,
         };
         let suffix = format.extension();
         let filter = match suffix {
