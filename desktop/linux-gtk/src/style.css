@@ -570,8 +570,9 @@ expressive-slider { min-height: 44px; }
   border: 1px solid alpha(@smd_line, 0.8);
 }
 .cell-output.failed { border-color: alpha(#e5786d, 0.6); }
-.cell-output .cell-text { font-family: "JetBrains Mono", monospace; font-size: 14px; }
-.cell-output .cell-text.failed { color: #f0a49b; }
+.cell-output .cell-text { font-family: "JetBrains Mono", monospace; font-size: 0.8em; }
+/* M3 error ink, softened toward the page text so it reads in both themes. */
+.cell-output .cell-text.failed { color: mix(#b3261e, @smd_text, .3); }
 .cell-output .cell-figure { border-radius: 8px; }
 
 /* Expressive scrollbars like the Qt reader's indicators: a slim rounded
@@ -780,9 +781,6 @@ popover.smd-menu .menu-stats { color: @smd_secondary; font-size: 14px; padding: 
 }
 .supermd-window .note-tab.selected { background: @smd_surface_high; }
 .supermd-window .note-tab:hover:not(.selected) { background: mix(@smd_background, @smd_surface_high, .5); }
-/* The whole tab lights on hover, not a half pill inside it. */
-.supermd-window .note-tab.selected:hover { background: mix(@smd_surface_high, @smd_text, .06); }
-.supermd-window .note-tab button.tab-select:hover { background: transparent; }
 /* The whole tab lights on hover, not a half pill inside it. */
 .supermd-window .note-tab.selected:hover { background: mix(@smd_surface_high, @smd_text, .06); }
 .supermd-window .note-tab button.tab-select:hover { background: transparent; }
@@ -1451,3 +1449,18 @@ popover.smd-menu button.menu-row.chosen, list.caret-menu > row:selected { backgr
 .supermd-window button.pill:not(.suggested-action):not(.destructive-action):hover { background: mix(@smd_secondary_container, @smd_on_secondary_container, .08); }
 .workspace-item image { color: @smd_tertiary; }
 .content-zoom-percent { background: @smd_secondary_container; color: @smd_on_secondary_container; }
+/* Settings › Python: quick package chips, the pip log, package rows. */
+.python-popular { font-size: 13px; font-weight: 600; color: @smd_secondary; margin-top: 6px; }
+button.python-chip { border-radius: 8px; padding: 4px 12px; min-height: 32px; background: transparent; box-shadow: inset 0 0 0 1px @smd_line; color: @smd_text; }
+button.python-chip:hover { background: alpha(@smd_text, .06); }
+button.python-chip.installed { background: alpha(@smd_accent, .16); box-shadow: none; }
+button.python-chip.installed image { color: @smd_accent; -gtk-icon-size: 16px; }
+.python-log { font-size: 12px; padding: 8px; background: alpha(@smd_text, .04); border-radius: 8px; }
+.python-package { padding: 4px 8px; min-height: 40px; }
+.python-package .choice-title { font-size: 15px; }
+.python-actions { margin-top: 4px; }
+.cell-output button.cell-action { margin-top: 0.4em; border-radius: 999px; padding: 0.3em 1em; min-height: 0; font-size: 0.8em; background: @smd_accent; color: @smd_on_accent; }
+.cell-output button.cell-action:hover { background: mix(@smd_accent, @smd_text, .12); }
+.python-tile .choice-title { font-size: 16px; font-weight: 600; }
+.python-tile progressbar trough { min-height: 6px; border-radius: 3px; background: alpha(@smd_accent, .18); }
+.python-tile progressbar progress { min-height: 6px; border-radius: 3px; background: @smd_accent; }

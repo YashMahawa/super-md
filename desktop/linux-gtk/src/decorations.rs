@@ -1123,6 +1123,7 @@ impl ReaderView {
     /// (`MarkdownPreview.tsx` `code-container`); long blocks start folded.
     pub(super) fn mount_code(&self, headers: Vec<CodeHeader>, folder: Option<std::path::PathBuf>) {
         use gtk::subclass::prelude::ObjectSubclassIsExt;
+        crate::python_env::remember_folder(folder.as_deref());
         let buffer = self.buffer();
         let table = buffer.tag_table();
         let collapsed = table.lookup("code-collapsed").unwrap_or_else(|| {

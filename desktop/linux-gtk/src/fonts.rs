@@ -588,7 +588,7 @@ impl ReadingFont {
                 ("storage", n_("Storage"), crate::app_pages::storage_page()),
                 ("agents", n_("AI agents"), crate::agent_setup::settings_page(notify.clone())),
             ],
-            "appearance",
+            crate::settings::take_next_page().unwrap_or("appearance"),
             move || {
                 if let Err(error) = saved.persist() {
                     notify(&trf!("Could not save reading appearance. {error}", error = error));

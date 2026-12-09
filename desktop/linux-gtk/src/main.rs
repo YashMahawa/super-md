@@ -34,6 +34,7 @@ mod live;
 mod math_break;
 mod math_wrap;
 mod python_cell;
+mod python_env;
 mod quick_switcher;
 mod seed;
 mod seed_picker;

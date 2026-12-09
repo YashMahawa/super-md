@@ -110,6 +110,23 @@ fn about() -> gtk::Box {
     section
 }
 
+thread_local! {
+    static NEXT_PAGE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Open Settings at `page` from anywhere in a note window.
+pub(super) fn open_at(widget: &impl IsA<gtk::Widget>, page: &'static str) {
+    NEXT_PAGE.with(|next| next.set(Some(page)));
+    if widget.activate_action("note.settings", None).is_err() {
+        NEXT_PAGE.with(|next| next.set(None));
+    }
+}
+
+/// The page `open_at` asked for, once.
+pub(super) fn take_next_page() -> Option<&'static str> {
+    NEXT_PAGE.with(|next| next.take())
+}
+
 /// Present Settings over `root`. `sections` are (key, chip label, page).
 pub(super) fn present(
     root: &gtk::Overlay,
