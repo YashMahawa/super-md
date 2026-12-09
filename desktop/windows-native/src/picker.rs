@@ -65,7 +65,8 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 pub unsafe fn choose(owner: HWND, title: &str, initial: &str, choices: &[&str]) -> Option<usize> {
-    choose_model(owner, title, initial, choices, None, None)
+    let choices: Vec<&str> = choices.iter().map(|choice| crate::i18n::tr(choice)).collect();
+    choose_model(owner, crate::i18n::tr(title), initial, &choices, None, None)
 }
 
 pub unsafe fn quick_switcher(
