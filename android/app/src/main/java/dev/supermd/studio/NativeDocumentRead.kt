@@ -25,6 +25,11 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -636,7 +641,8 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
 
 @Composable
 private fun ReadCode(block: NativeReadBlock, context: ReadContext) {
-    val language = block.language.lowercase(Locale.ROOT)
+    // reze-* is the current fence family; smd-* stays readable for older notes.
+    val language = block.language.lowercase(Locale.ROOT).let { if (it.startsWith("reze-")) "smd-" + it.removePrefix("reze-") else it }
     if (language == "smd-steps") {
         ReadStepFence(block.plainText, context) { CodeContents(block, context, language) }
         return
@@ -658,13 +664,70 @@ private fun ReadCode(block: NativeReadBlock, context: ReadContext) {
 @Composable
 private fun CodeContents(block: NativeReadBlock, context: ReadContext, language: String) {
     val palette = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHigh).padding(14.dp)) {
-        if (language.isNotEmpty()) Text(language, color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    val code = block.plainText.trimEnd('\n')
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val toast = androidx.compose.ui.platform.LocalContext.current
+    var folded by remember(block) { mutableStateOf(false) }
+    val lines = code.count { it == '\n' } + 1
+    val dark = context.dark
+    val colours = remember(dark, palette.primary) { CodeColours(palette.primary, if (dark) Color(0xFF8BD5A0) else Color(0xFF1E7A3C),
+        if (dark) Color(0xFFF2B866) else Color(0xFFA0570B), palette.onSurfaceVariant) }
+    val highlighted = remember(code, language, colours) { highlightCode(code, language, colours) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(palette.surfaceContainerHigh)) {
+        // The header GTK and Windows draw: language, line count, copy, fold.
+        Row(Modifier.fillMaxWidth().background(palette.surfaceContainerHighest).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(language.ifEmpty { "text" }.let { if (it.startsWith("smd-")) "reze-" + it.removePrefix("smd-") else it },
+                color = palette.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(pluralStringResource(R.plurals.code_lines, lines, lines), Modifier.padding(start = 10.dp).weight(1f),
+                color = palette.onSurfaceVariant, fontSize = 12.sp)
+            IconButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(code))
+                android.widget.Toast.makeText(toast, R.string.code_copied, android.widget.Toast.LENGTH_SHORT).show() }) {
+                Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_code), Modifier.size(18.dp), tint = palette.onSurfaceVariant)
+            }
+            IconButton({ folded = !folded }) {
+                Icon(if (folded) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
+                    stringResource(if (folded) R.string.expand_code else R.string.collapse_code), Modifier.size(20.dp), tint = palette.onSurfaceVariant)
+            }
+        }
+        if (!folded) Column(Modifier.padding(14.dp, 10.dp, 14.dp, 14.dp)) {
         val sideways = rememberScrollState()
-        Text(block.plainText.trimEnd('\n'), Modifier.sidewaysFade(sideways).horizontalScroll(sideways).padding(top = 4.dp),
+        Text(highlighted, Modifier.sidewaysFade(sideways).horizontalScroll(sideways),
             fontFamily = FontFamily.Monospace, fontSize = (context.size * 0.88f).sp, lineHeight = (context.size * 1.4f).sp, softWrap = false,
             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
         context.runPython?.takeIf { language == "python" }?.let { PythonCell(block.plainText, context, it) }
+        }
+    }
+}
+
+internal data class CodeColours(val keyword: Color, val string: Color, val number: Color, val comment: Color)
+
+private val CODE_KEYWORDS = ("and as assert async await break case catch class const continue def default del do elif else enum except export extends " +
+    "false final finally fn for from func function if impl import in interface is lambda let loop match mod mut new nil None not null or " +
+    "package pass private protected pub public raise return self static struct super switch this throw throws trait true True False try type " +
+    "typeof use val var void when where while with yield").split(' ').toSet()
+private val CODE_TOKENS = Regex("""(#[^\n]*|//[^\n]*|/\*[\s\S]*?\*/|--[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`]*`)|\b(\d[\d_.xXa-fA-F]*)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b""")
+
+/** A small, language-agnostic highlighter: comments, strings, numbers, keywords. */
+internal fun highlightCode(code: String, language: String, colours: CodeColours): androidx.compose.ui.text.AnnotatedString = buildAnnotatedString {
+    append(code)
+    if (code.length > 60_000 || language in setOf("", "text", "txt", "plain", "markdown", "md")) return@buildAnnotatedString
+    // '#' starts a comment only in languages that use it, and '--' only in SQL/Lua/Haskell.
+    val hashComments = language in setOf("python", "py", "sh", "bash", "zsh", "shell", "ruby", "rb", "r", "yaml", "yml", "toml", "perl", "make", "makefile", "dockerfile", "nix", "conf", "ini")
+    val dashComments = language in setOf("sql", "lua", "haskell", "hs")
+    CODE_TOKENS.findAll(code).forEach { match ->
+        val (comment, string, number, word) = match.destructured
+        val style = when {
+            comment.isNotEmpty() -> when {
+                comment.startsWith("#") && !hashComments -> null
+                comment.startsWith("--") && !dashComments -> null
+                else -> SpanStyle(color = colours.comment, fontStyle = FontStyle.Italic)
+            }
+            string.isNotEmpty() -> SpanStyle(color = colours.string)
+            number.isNotEmpty() -> SpanStyle(color = colours.number)
+            word in CODE_KEYWORDS -> SpanStyle(color = colours.keyword, fontWeight = FontWeight.SemiBold)
+            else -> null
+        }
+        if (style != null) addStyle(style, match.range.first, match.range.last + 1)
     }
 }
 

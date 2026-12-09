@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="code_copied">Copied</string>
+    <string name="expand_code">Expand code</string>
+    <string name="collapse_code">Collapse code</string>
+    <plurals name="code_lines">
+        <item quantity="one">%d line</item>
+        <item quantity="other">%d lines</item>
+    </plurals>
+</resources>
