@@ -15,7 +15,8 @@ private val artworkPictures=android.util.LruCache<String,Picture>(2)
 /** Validated, bounded static artwork. Cache vector drawing commands rather
  * than adding a WebView, a full-size wallpaper bitmap or animation timers. */
 @Composable internal fun Modifier.themeArtwork(state:StudioState,area:String):Modifier {
-    val theme=remember(state.customTheme){themeDocument(state.customTheme)}
+    val assets=androidx.compose.ui.platform.LocalContext.current.assets
+    val theme=remember(state.customTheme,state.accent){activeThemeDocument(state.customTheme,state.accent,assets)}
     val systemDark=androidx.compose.foundation.isSystemInDarkTheme()
     val mode=if(state.fullscreen)state.fullscreenTheme else state.theme
     val art=themeVariant(theme,mode,mode=="dark"||mode=="black"||mode=="system"&&systemDark)?.optJSONObject("artwork")?.optJSONObject(area)

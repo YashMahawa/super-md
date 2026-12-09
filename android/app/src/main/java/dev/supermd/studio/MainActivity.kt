@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.*
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -364,10 +365,11 @@ internal fun validateAgentSavePrecheck(
     val theme = if (state.fullscreen) state.fullscreenTheme else state.theme
     val dark = theme == "dark" || theme == "black" || (theme == "system" && systemDark)
     val context = LocalContext.current
-    val custom=remember(state.customTheme){themeDocument(state.customTheme)}
+    // The custom theme when one is chosen, else the chosen multicolour palette's (as Linux).
+    val custom=remember(state.customTheme,state.accent){activeThemeDocument(state.customTheme,state.accent,context.assets)}
     val colors = remember(context,dark,theme,state.accent,custom) {
         var base = when { Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context); else -> seedScheme(Hct.of(seedOf(DEFAULT_SEED)!!), dark) }
-        val accent=custom?.optString("accent")?:state.accent
+        val accent=themeAccent(custom,state.accent)
         base=accentColors(base,accent,dark)
         // Material 3 TonalSpot as on Linux: calm near-neutral pages, the hue in the primary roles.
         if (namedSeed(accent) != null) base = keepSeedReadable(base, dark)
@@ -375,7 +377,7 @@ internal fun validateAgentSavePrecheck(
         customThemeColors(base,custom,theme,dark)
     }
     val systemMotion = isSystemMotionEnabled(context)
-    val shown = fadedScheme(colors, custom?.optString("accent") ?: state.accent, dark, state.motion && systemMotion)
+    val shown = fadedScheme(colors, themeAccent(custom, state.accent), dark, state.motion && systemMotion)
     // Menus and tooltips (extraSmall) get the same soft corners as the desktop's frosted overlays.
     val shapes=remember(custom){val radius=custom?.optJSONObject("metrics")?.optDouble("controlRadius",Double.NaN);if(radius!=null&&radius.isFinite())Shapes().copy(extraSmall=RoundedCornerShape(radius.toFloat().coerceIn(0f,16f).dp),small=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),medium=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp),large=RoundedCornerShape(radius.toFloat().coerceIn(0f,28f).dp))else Shapes().copy(extraSmall=RoundedCornerShape(14.dp))}
     // The window behind Compose takes the theme's surface, so no light frame
@@ -1304,7 +1306,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         images?.let { insertImages.value(it) }
                     }
                 }
-                Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f).then(if (state.fullscreen) Modifier.pointerInput(Unit) {
+                // The theme's reading background: its artwork, then its pattern (as Linux layers them).
+                val pattern = readingPattern(state)
+                Column(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth().weight(1f).themeArtwork(state, "reader").themePattern(pattern).then(if (state.fullscreen) Modifier.pointerInput(Unit) {
                     val edge = 32.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
@@ -2278,7 +2282,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     val palette = MaterialTheme.colorScheme
     val modes = if (wide) listOf("live", "editor", "reader", "split") else listOf("live", "editor", "reader")
     // A compact segmented row; Contents lives in the drawer, as on Linux.
-    Row(Modifier.fillMaxWidth().padding(start = if (wide) 24.dp else 12.dp, end = if (wide) 24.dp else 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = if (wide) 24.dp else 12.dp, end = if (wide) 24.dp else 4.dp, top = 2.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         // Material 3 Expressive connected button group: the chosen mode is a filled pill.
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
             modes.forEachIndexed { index, mode ->
@@ -2474,8 +2478,11 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 Choice(stringResource(R.string.fullscreen_theme), state.fullscreenTheme, themes) { model.appearance(fullTheme = it) }
                 if(state.customTheme.isBlank()) {
                     val primary = MaterialTheme.colorScheme.primary
-                    Choice(stringResource(R.string.theme_color),if(seedOf(state.accent)!=null)"custom" else state.accent,listOf("system" to stringResource(R.string.theme_system),"blue" to stringResource(R.string.accent_blue),"violet" to stringResource(R.string.accent_violet),"rose" to stringResource(R.string.accent_rose),"amber" to stringResource(R.string.accent_amber),"custom" to stringResource(R.string.accent_custom))){
-                        if(it=="custom") { if(seedOf(state.accent)==null) model.appearance(accent=seedNear(primary)) } else model.appearance(accent=it)
+                    Text(stringResource(R.string.theme_color), style = MaterialTheme.typography.titleSmall)
+                    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
+                    val systemPair = if (Build.VERSION.SDK_INT >= 31) (if (dark) dynamicDarkColorScheme(activity) else dynamicLightColorScheme(activity)).let { it.primary to it.primaryContainer } else null
+                    ThemeSwatchRow(state.accent, dark, state.motion, systemPair) { swatch ->
+                        if (swatch.kind == SwatchKind.Custom) { if (seedOf(state.accent) == null) model.appearance(accent = seedNear(primary)) } else model.appearance(accent = swatch.id)
                     }
                     SeedColorPicker(state.accent, state.motion, onApply = { model.appearance(accent = it) }, onReset = { model.appearance(accent = "system") })
                 }
@@ -2843,18 +2850,17 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
 
 @Composable private fun SettingsHome(onOpen: (String?)->Unit) {
     val categories = listOf(
+        // The same order and icons as the Linux and Windows settings rail.
         Triple("Appearance", R.string.section_appearance_desc, Icons.Rounded.Palette),
-        Triple("Language", R.string.section_language_desc, Icons.Rounded.Language),
         Triple("Reading & media", R.string.section_reading_desc, Icons.AutoMirrored.Rounded.MenuBook),
-        Triple("Files & startup", R.string.section_files_desc, Icons.Rounded.FolderOpen),
         Triple("Writing & shortcuts", R.string.section_writing_desc, Icons.Rounded.EditNote),
-        Triple("Agent connection", R.string.section_agent_desc, Icons.Rounded.Hub),
+        Triple("Files & startup", R.string.section_files_desc, Icons.Rounded.FolderOpen),
+        Triple("Agent connection", R.string.section_agent_desc, Icons.Rounded.SmartToy),
         Triple("Storage", R.string.section_storage_desc, Icons.Rounded.Storage),
+        Triple("Language", R.string.section_language_desc, Icons.Rounded.Translate),
         Triple("Updates & about", R.string.section_updates_desc, Icons.Rounded.Info),
     )
     val palette = MaterialTheme.colorScheme
-    val badges = listOf(palette.primaryContainer to palette.onPrimaryContainer, palette.secondaryContainer to palette.onSecondaryContainer,
-        palette.tertiaryContainer to palette.onTertiaryContainer)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stringResource(R.string.personalize), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
@@ -2868,9 +2874,9 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     if (index == categories.lastIndex) outer else inner, if (index == categories.lastIndex) outer else inner)
                 Surface(shape = shape, color = palette.surfaceContainer, modifier = Modifier.fillMaxWidth().clip(shape).clickable(role = Role.Button) { onOpen(title) }) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val (container, content) = badges[index % badges.size]
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
-                            Icon(icon, null, Modifier.size(22.dp), tint = content)
+                        // One tonal icon pill for every section, as the desktop rail.
+                        Box(Modifier.size(44.dp, 36.dp).clip(RoundedCornerShape(18.dp)).background(palette.secondaryContainer), contentAlignment = Alignment.Center) {
+                            Icon(icon, null, Modifier.size(22.dp), tint = palette.onSecondaryContainer)
                         }
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
                             Text(stringResource(settingsSectionTitle(title)), style = MaterialTheme.typography.titleMedium)

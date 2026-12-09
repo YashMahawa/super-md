@@ -9,6 +9,7 @@ const out = new URL("../android/app/src/main/assets/bundled/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 cpSync(new URL("../public/themes/", import.meta.url), new URL("themes/", out), { recursive: true });
+cpSync(new URL("../public/palettes/", import.meta.url), new URL("palettes/", out), { recursive: true });
 cpSync(new URL("../public/licenses/", import.meta.url), new URL("licenses/", out), { recursive: true });
 copyFileSync(new URL("../LICENSE", import.meta.url), new URL("LICENSE.txt", out));
 copyFileSync(new URL("../docs/THEMING.md", import.meta.url), new URL("THEMING.md", out));
