@@ -72,7 +72,10 @@ pub struct Colors {
     pub backdrop: crate::accents::Backdrop,
 }
 
-#[derive(Clone, Copy)]
+/// Settings › Reading › Touchpad scroll speed, in percent.
+pub static TOUCHPAD_SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Anchor {
     block: usize,
     offset: f32,
@@ -2851,7 +2854,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         InvalidateRect(hwnd, null(), 0);
                         return 0;
                     }
-                    surface.wheel += delta * 96.0;
+                    // Touchpads send fine steps; Settings › Reading scales them.
+                    surface.wheel += delta * 96.0
+                        * TOUCHPAD_SPEED.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
                     let pixels = surface.wheel.trunc();
                     surface.wheel -= pixels;
                     if let Some(goal) = surface.glide {

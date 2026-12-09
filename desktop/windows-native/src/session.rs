@@ -109,6 +109,17 @@ pub struct Preferences {
     pub spell_check: bool,
     #[serde(default)]
     pub typewriter: bool,
+    #[serde(default = "on")]
+    pub restore_positions: bool,
+    /// Accessibility: thicker, accent focus rings.
+    #[serde(default)]
+    pub strong_focus: bool,
+    #[serde(default = "hundred")]
+    pub touchpad_speed: u32,
+}
+
+fn hundred() -> u32 {
+    100
 }
 
 fn on() -> bool {
@@ -134,6 +145,9 @@ impl Default for Preferences {
             latex_autofix: true,
             spell_check: true,
             typewriter: false,
+            restore_positions: true,
+            strong_focus: false,
+            touchpad_speed: 100,
         }
     }
 }
@@ -145,6 +159,10 @@ pub struct Session {
     pub live_agents: bool,
     pub paths: Vec<PathBuf>,
     pub modes: BTreeMap<PathBuf, Mode>,
+    /// Where each note was last read (Read's anchor, the editor's first
+    /// visible character), for "Continue from the last reading position".
+    #[serde(default)]
+    pub positions: BTreeMap<PathBuf, (crate::read_surface::Anchor, isize)>,
     pub active: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
