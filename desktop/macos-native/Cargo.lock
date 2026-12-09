@@ -2758,6 +2758,7 @@ dependencies = [
 name = "smd-document"
 version = "0.8.0-beta.1"
 dependencies = [
+ "anyhow",
  "compiler",
  "pulldown-cmark",
  "regex",

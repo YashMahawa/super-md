@@ -226,7 +226,9 @@ pub fn blocks(source: &str) -> Vec<(std::ops::Range<usize>, String, Option<Strin
     // `<img>` tags too, as GTK's Live shows them.
     smd_document::live_elements_html(source)
         .into_iter()
-        .filter(|(_, element)| !matches!(element, smd_document::LiveElement::Steps(_)))
+        // Charts and trees stay code here for now, as on Android (smd-core
+        // turns on the engine's `visual` Live elements for Linux).
+        .filter(|(_, element)| !matches!(element, smd_document::LiveElement::Steps(_) | smd_document::LiveElement::Visual { .. }))
         .filter(|(_, element)| element.display() || matches!(element, smd_document::LiveElement::Formula(_)))
         .filter_map(|(range, element)| {
             // An inline formula: its TeX, drawn on the line as Read draws it.

@@ -11,6 +11,82 @@ pub use live::{
 };
 #[cfg(feature = "mermaid")]
 pub mod mermaid;
+#[cfg(feature = "visual")]
+pub mod chart;
+#[cfg(feature = "visual")]
+pub mod diagram;
+
+/// Colours for `smd-chart`, `smd-tree` and `smd-diagram` pictures, so an
+/// app can draw them in its own theme. `Default` is the print look that
+/// exports use (white paper, dark ink).
+#[cfg(feature = "visual")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct VisualPalette {
+    /// The paper behind a chart.
+    pub background: String,
+    /// Titles, axis names, legends and node labels.
+    pub text: String,
+    /// Tick labels and the slider note.
+    pub muted: String,
+    /// Chart grid lines.
+    pub grid: String,
+    /// Chart axes.
+    pub line: String,
+    /// Diagram edges.
+    pub edge: String,
+    /// A diagram node's fill, outline and label.
+    pub node: String,
+    pub outline: String,
+    pub on_node: String,
+    /// The `active` node and its label.
+    pub active: String,
+    pub on_active: String,
+    /// `visited` nodes and their labels.
+    pub visited: String,
+    pub on_visited: String,
+    /// Chart series without their own `color`, in order.
+    pub series: Vec<String>,
+}
+
+#[cfg(feature = "visual")]
+impl Default for VisualPalette {
+    fn default() -> Self {
+        let own = |c: &str| c.to_owned();
+        Self {
+            background: own("#ffffff"),
+            text: own("#1d1b20"),
+            muted: own("#49454f"),
+            grid: own("#e3e1e7"),
+            line: own("#79747e"),
+            edge: own("#667085"),
+            node: own("#f4f7fb"),
+            outline: own("#386a57"),
+            on_node: own("#20252d"),
+            active: own("#ffb367"),
+            on_active: own("#20252d"),
+            visited: own("#153d4b"),
+            on_visited: own("#f1faff"),
+            series: ["#6750a4", "#006a6a", "#b3261e", "#7d5700", "#3f6374"].map(own).to_vec(),
+        }
+    }
+}
+
+/// Draws an `smd-chart`, `smd-tree` or `smd-diagram` block as a
+/// self-contained SVG, the same picture every platform and export shows.
+#[cfg(feature = "visual")]
+pub fn render_visual_block(kind: &str, source: &str) -> anyhow::Result<String> {
+    render_visual_block_with(kind, source, &VisualPalette::default())
+}
+
+/// `render_visual_block` in the given colours.
+#[cfg(feature = "visual")]
+pub fn render_visual_block_with(kind: &str, source: &str, palette: &VisualPalette) -> anyhow::Result<String> {
+    match kind {
+        "smd-chart" => chart::render_svg_with(source, palette).and_then(|svg| diagram::validate_svg(&svg)),
+        "smd-tree" | "smd-diagram" => diagram::render_vector_block_with(kind, source, palette),
+        _ => anyhow::bail!("Unsupported visual block"),
+    }
+}
 pub mod repair;
 pub mod editing;
 pub mod html;

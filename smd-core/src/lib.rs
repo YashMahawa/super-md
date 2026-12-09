@@ -8,16 +8,9 @@ pub mod frontmatter;
 pub mod reader_plan;
 pub mod agent_ops;
 pub mod android_native;
-pub mod chart;
-pub fn render_visual_block(kind: &str, source: &str) -> anyhow::Result<String> {
-    match kind {
-        "smd-chart" => chart::render_svg(source).and_then(|svg| diagram::validate_svg(&svg)),
-        "smd-tree" | "smd-diagram" => diagram::render_vector_block(kind, source),
-        _ => anyhow::bail!("Unsupported visual block"),
-    }
-}
+pub use smd_document::{chart, render_visual_block};
 pub mod obsidian;
-mod diagram;
+use smd_document::diagram;
 mod equations;
 mod math_compatibility;
 mod step_grid;

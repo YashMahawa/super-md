@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-const PALETTE: [&str; 5] = ["#6750a4", "#006a6a", "#b3261e", "#7d5700", "#3f6374"];
+use crate::VisualPalette;
 
 #[derive(Debug)]
 enum Expr {
@@ -292,6 +292,11 @@ fn label(series: &Value, index: usize) -> String {
 
 /// Render one `smd-chart` block as an SVG snapshot (sliders at their values).
 pub fn render_svg(source: &str) -> Result<String> {
+    render_svg_with(source, &VisualPalette::default())
+}
+
+/// `render_svg` in the given colours.
+pub fn render_svg_with(source: &str, palette: &VisualPalette) -> Result<String> {
     if source.len() > 500_000 {
         bail!("Chart JSON exceeds 500 KB");
     }
@@ -347,7 +352,7 @@ pub fn render_svg(source: &str) -> Result<String> {
     let labels: Vec<String> = series.iter().enumerate().map(|(i, s)| label(s, i)).collect();
     let colors: Vec<String> = series.iter().enumerate().map(|(i, s)| {
         s.get("color").and_then(Value::as_str).filter(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit()))
-            .map_or_else(|| PALETTE[i % PALETTE.len()].to_owned(), str::to_owned)
+            .map_or_else(|| palette.series[i % palette.series.len().max(1)].clone(), str::to_owned)
     }).collect();
 
     let width = 720.0;
@@ -362,13 +367,14 @@ pub fn render_svg(source: &str) -> Result<String> {
     let px = |x: f64| left + (x - x_min) / (x_max - x_min) * plot_width;
     let py = |y: f64| (top + (1.0 - (y - y_min) / (y_max - y_min)) * plot_height).clamp(-1e6, 1e6);
 
+    let (bg, ink, grid, axis, muted) = (&palette.background, &palette.text, &palette.grid, &palette.line, &palette.muted);
     let mut svg = String::new();
     let _ = write!(svg, r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="Manrope, Noto Sans, sans-serif">"##);
-    let _ = write!(svg, r##"<rect width="{width}" height="{height}" fill="#ffffff"/>"##);
+    let _ = write!(svg, r##"<rect width="{width}" height="{height}" fill="{bg}"/>"##);
     if let Some(title) = title {
-        let _ = write!(svg, r##"<text x="{}" y="28" text-anchor="middle" font-size="17" font-weight="700" fill="#1d1b20">{}</text>"##, width / 2.0, escape(title));
+        let _ = write!(svg, r##"<text x="{}" y="28" text-anchor="middle" font-size="17" font-weight="700" fill="{ink}">{}</text>"##, width / 2.0, escape(title));
     }
-    let _ = write!(svg, r##"<g stroke="#e3e1e7" stroke-width="1">"##);
+    let _ = write!(svg, r##"<g stroke="{grid}" stroke-width="1">"##);
     let x_ticks = ticks(x_min, x_max, 6.0);
     let y_ticks = ticks(y_min, y_max, 5.0);
     for x in &x_ticks {
@@ -381,8 +387,8 @@ pub fn render_svg(source: &str) -> Result<String> {
     // Axes through zero when it is visible, otherwise along the edges.
     let axis_y = if y_min <= 0.0 && y_max >= 0.0 { py(0.0) } else { axis_bottom };
     let axis_x = if x_min <= 0.0 && x_max >= 0.0 { px(0.0) } else { left };
-    let _ = write!(svg, r##"<g stroke="#79747e" stroke-width="1.2"><line x1="{left}" x2="{:.2}" y1="{axis_y:.2}" y2="{axis_y:.2}"/><line x1="{axis_x:.2}" x2="{axis_x:.2}" y1="{top}" y2="{axis_bottom}"/></g>"##, width - right);
-    let _ = write!(svg, r##"<g font-size="12" fill="#49454f">"##);
+    let _ = write!(svg, r##"<g stroke="{axis}" stroke-width="1.2"><line x1="{left}" x2="{:.2}" y1="{axis_y:.2}" y2="{axis_y:.2}"/><line x1="{axis_x:.2}" x2="{axis_x:.2}" y1="{top}" y2="{axis_bottom}"/></g>"##, width - right);
+    let _ = write!(svg, r##"<g font-size="12" fill="{muted}">"##);
     for x in &x_ticks {
         let _ = write!(svg, r#"<text x="{:.2}" y="{}" text-anchor="middle">{}</text>"#, px(*x), axis_bottom + 18.0, number(*x));
     }
@@ -390,8 +396,8 @@ pub fn render_svg(source: &str) -> Result<String> {
         let _ = write!(svg, r#"<text x="{}" y="{:.2}" text-anchor="end">{}</text>"#, left - 8.0, py(*y) + 4.0, number(*y));
     }
     let _ = write!(svg, "</g>");
-    let _ = write!(svg, r##"<text x="{:.1}" y="{}" text-anchor="middle" font-size="13" fill="#1d1b20">{}</text>"##, left + plot_width / 2.0, axis_bottom + 38.0, escape(x_label));
-    let _ = write!(svg, r##"<text transform="translate(18 {:.1}) rotate(-90)" text-anchor="middle" font-size="13" fill="#1d1b20">{}</text>"##, top + plot_height / 2.0, escape(y_label));
+    let _ = write!(svg, r##"<text x="{:.1}" y="{}" text-anchor="middle" font-size="13" fill="{ink}">{}</text>"##, left + plot_width / 2.0, axis_bottom + 38.0, escape(x_label));
+    let _ = write!(svg, r##"<text transform="translate(18 {:.1}) rotate(-90)" text-anchor="middle" font-size="13" fill="{ink}">{}</text>"##, top + plot_height / 2.0, escape(y_label));
     let _ = write!(svg, r#"<clipPath id="smd-chart-plot"><rect x="{left}" y="{top}" width="{plot_width}" height="{plot_height}"/></clipPath><g clip-path="url(#smd-chart-plot)" fill="none" stroke-width="2.75" stroke-linejoin="round" stroke-linecap="round">"#);
     let span = y_max - y_min;
     for (index, points) in samples.iter().enumerate() {
@@ -422,7 +428,7 @@ pub fn render_svg(source: &str) -> Result<String> {
         }
     }
     let _ = write!(svg, "</g>");
-    let _ = write!(svg, r##"<g font-size="12.5" fill="#1d1b20">"##);
+    let _ = write!(svg, r##"<g font-size="12.5" fill="{ink}">"##);
     for (index, text) in labels.iter().enumerate() {
         let column = (index % 2) as f64;
         let row = (index / 2) as f64;
@@ -443,8 +449,8 @@ pub fn render_svg(source: &str) -> Result<String> {
         let extra = 22.0;
         let new_height = height + extra;
         svg = svg.replacen(&format!(r#"height="{height}" viewBox="0 0 {width} {height}""#), &format!(r#"height="{new_height}" viewBox="0 0 {width} {new_height}""#), 1)
-            .replacen(&format!(r##"<rect width="{width}" height="{height}" fill="#ffffff"/>"##), &format!(r##"<rect width="{width}" height="{new_height}" fill="#ffffff"/>"##), 1);
-        let _ = write!(svg, r##"<text x="{left}" y="{}" font-size="12" font-style="italic" fill="#49454f">{note}</text>"##, height + 8.0);
+            .replacen(&format!(r##"<rect width="{width}" height="{height}" fill="{bg}"/>"##), &format!(r##"<rect width="{width}" height="{new_height}" fill="{bg}"/>"##), 1);
+        let _ = write!(svg, r##"<text x="{left}" y="{}" font-size="12" font-style="italic" fill="{muted}">{note}</text>"##, height + 8.0);
     }
     svg.push_str("</svg>");
     Ok(svg)
