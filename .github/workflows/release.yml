@@ -3,9 +3,8 @@ name: Publish releases
 # Pushing a vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N tag publishes a release with
 # the native Linux packages (AppImage, deb, rpm, pacman, tarball, plus the
 # signed apt, pacman and dnf repositories) and, when its build and checks
-# pass, the signed Android APK. A pre-release tag publishes a pre-release
-# that never becomes Latest. Windows and macOS are not built here until their
-# native rewrites land (v0.6.x builds them from its own tags).
+# pass, the signed Android APK and the native Windows ZIP. A pre-release tag
+# publishes a pre-release that never becomes Latest. macOS is not built yet.
 
 on:
   push:
@@ -133,9 +132,71 @@ jobs:
       - name: Attach the verified APK to the draft
         run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/Reze-${{ needs.prepare.outputs.version }}-arm64-release.apk" --clobber
 
+  windows:
+    needs: prepare
+    if: ${{ !inputs.attach_android }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/windows-native -> ../../target
+            smd-core -> ../target
+          shared-key: windows-release
+      - name: Test, then build the app and the shared engine
+        run: |
+          cargo test --locked --manifest-path desktop/windows-native/Cargo.toml
+          cargo build --locked --release --manifest-path desktop/windows-native/Cargo.toml
+          cargo build --locked --release --manifest-path smd-core/Cargo.toml --bin smd-engine
+      - name: Typeset maths and export a PDF with the packaged engine
+        shell: pwsh
+        run: |
+          '[{"tex":"\\frac{a}{b}","display":true}]' | .\target\release\smd-engine.exe formula-images-partial-json > formula.json
+          if ($LASTEXITCODE -ne 0) { throw "Formula engine returned $LASTEXITCODE" }
+          if (-not ((Get-Content -Raw formula.json) -like '*<path*')) { throw "Expected a typeset formula" }
+          Set-Content -Encoding utf8 smoke.md @('# Reze', '', 'Inline math $x^2$.')
+          .\target\release\smd-engine.exe export smoke.md smoke.pdf
+          if ($LASTEXITCODE -ne 0) { throw "PDF export failed" }
+      - name: Sign when a certificate is configured
+        shell: pwsh
+        env:
+          CERT_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:CERT_BASE64) { Write-Output "::warning::No Windows signing certificate: the ZIP ships unsigned (SmartScreen will warn)."; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'reze.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /f $pfx /p $env:CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 target\release\supermd-windows.exe target\release\smd-engine.exe
+          if ($LASTEXITCODE -ne 0) { throw "Signing failed" }
+          Remove-Item $pfx
+      - name: Package and attach the ZIP to the draft
+        shell: pwsh
+        run: |
+          $version = '${{ needs.prepare.outputs.version }}'
+          $dir = Join-Path $env:RUNNER_TEMP "Reze-$version-windows-x64"
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item target\release\supermd-windows.exe (Join-Path $dir 'Reze.exe')
+          Copy-Item target\release\smd-engine.exe $dir
+          Copy-Item LICENSE (Join-Path $dir 'LICENSE.txt')
+          $zip = Join-Path $env:RUNNER_TEMP "Reze-$version-windows-x64.zip"
+          Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zip
+          gh release upload $env:RELEASE_TAG $zip --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Upload failed" }
+
   publish:
-    needs: [prepare, linux, android]
-    # Linux is required; Android ships only when its job passed.
+    needs: [prepare, linux, android, windows]
+    # Linux is required; Android and Windows ship only when their jobs passed.
     if: ${{ always() && !inputs.attach_android && needs.prepare.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
@@ -163,10 +224,15 @@ jobs:
         run: |
           gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep '\.apk$' | while read -r apk; do gh release delete-asset "$RELEASE_TAG" "$apk" --yes; done
           echo "::warning::The Android job did not pass; publishing the Linux packages only."
+      - name: Without a verified Windows build, drop any stale ZIP
+        if: needs.windows.result != 'success'
+        run: |
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -- '-windows-x64\.zip$' | while read -r zip; do gh release delete-asset "$RELEASE_TAG" "$zip" --yes; done
+          echo "::warning::The Windows job did not pass; publishing without Windows."
       - name: Require every package and write the combined checksums
         run: |
           gh release view "$RELEASE_TAG" --json assets --jq .assets > "$RUNNER_TEMP/assets.json"
-          node scripts/release-guards.mjs assets "$RELEASE_TAG" "$RUNNER_TEMP/assets.json" ${{ needs.android.result == 'success' && '--android' || '' }}
+          node scripts/release-guards.mjs assets "$RELEASE_TAG" "$RUNNER_TEMP/assets.json" ${{ needs.android.result == 'success' && '--android' || '' }} ${{ needs.windows.result == 'success' && '--windows' || '' }}
           mkdir "$RUNNER_TEMP/packages"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/packages"
           cd "$RUNNER_TEMP/packages"

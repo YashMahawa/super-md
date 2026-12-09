@@ -26,7 +26,7 @@ export function validateVersions(tag, versions) {
 }
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The release assets a Linux (and optionally Android) release must carry. */
-export function expectedAssets(version, { android = false } = {}) {
+export function expectedAssets(version, { android = false, windows = false } = {}) {
   // GitHub turns the rpm's "~" into "."; pacman drops the "-" (0.7.0beta.3).
   const rpm = `(?:${escape(version.replace("-", "~"))}|${escape(version.replace("-", "."))})`;
   const pacman = escape(version.replace("-", ""));
@@ -39,6 +39,7 @@ export function expectedAssets(version, { android = false } = {}) {
     "Linux checksums": /^SHA256SUMS-linux$/,
     "Linux checksum signature": /^SHA256SUMS-linux\.sig$/,
   };
+  if (windows) roles["Windows x64 ZIP"] = new RegExp(`^Reze-${escape(version)}-windows-x64\\.zip$`);
   if (android) roles["Android arm64 release APK"] = new RegExp(`^Reze-${escape(version)}-arm64-release\\.apk$`);
   return roles;
 }
@@ -110,12 +111,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       "smd-document": cargo("smd-core/document/Cargo.toml"),
       "smd-portable": cargo("smd-core/portable/Cargo.toml"),
       linux: cargo("desktop/linux-gtk/Cargo.toml"),
+      windows: cargo("desktop/windows-native/Cargo.toml"),
       android: readFileSync("android/app/build.gradle.kts", "utf8").match(/versionName\s*=\s*"([^"]+)"/)?.[1],
     }));
   } else if (command === "assets") {
-    validateAssets(tag, JSON.parse(readFileSync(input, "utf8")), { android: process.argv.includes("--android") });
-    console.log("Every Linux package" + (process.argv.includes("--android") ? " and the Android APK" : "") + " is uploaded");
+    const android = process.argv.includes("--android");
+    const windows = process.argv.includes("--windows");
+    validateAssets(tag, JSON.parse(readFileSync(input, "utf8")), { android, windows });
+    console.log("Every Linux package" + (windows ? ", the Windows ZIP" : "") + (android ? " and the Android APK" : "") + " is uploaded");
   } else if (command === "readme") {
     validateReadmeReleaseLinks(readFileSync(tag || "README.md", "utf8")); console.log("README release links route through latest release");
-  } else throw new Error("Expected versions TAG, assets TAG ASSETS_JSON [--android], or readme [README_MD]");
+  } else throw new Error("Expected versions TAG, assets TAG ASSETS_JSON [--android] [--windows], or readme [README_MD]");
 }
