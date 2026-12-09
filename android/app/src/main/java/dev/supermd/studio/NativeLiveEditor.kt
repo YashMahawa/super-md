@@ -28,7 +28,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Colours and sizes Live draws with. */
-internal data class LiveLook(val ink: Int, val faint: Int, val accent: Int, val surface: Int, val tint: Int, val dark: Boolean)
+internal data class LiveLook(val ink: Int, val faint: Int, val accent: Int, val surface: Int, val tint: Int, val dark: Boolean,
+    val paper: Int = 0xffffffff.toInt(), val imageMode: String = "auto", val svgMode: String = "auto") {
+    /** A picture as Settings › Images & diagrams asks, as Read shows it. */
+    fun adapt(bitmap: android.graphics.Bitmap, svg: Boolean): android.graphics.Bitmap =
+        runCatching { adaptPicture(bitmap, if (svg) svgMode else imageMode, dark, paper, ink) }.getOrDefault(bitmap)
+}
 
 /** Every span Live adds, so a relayout can find and diff its own. */
 private interface LiveMark { val key: String }
@@ -45,6 +50,12 @@ internal class NativeLiveEditor(
     private val onEdit: (String) -> Unit,
     private val openAsset: (String) -> ReaderAssetSource?,
     private val assetScope: String = "",
+    /**
+     * Source mode, as GTK's: the same styling (headings, bold, italic, code,
+     * links, maths) with every Markdown mark left visible in a faint colour,
+     * and no pictures, rules or indents drawn over the text.
+     */
+    private val sourceMode: Boolean = false,
 ) : NativeSourceEditor(context, onEdit) {
     var look = LiveLook(0xff202020.toInt(), 0x80202020.toInt(), 0xff3366cc.toInt(), 0x10202020, 0x203366cc, false)
         set(value) { if (field != value) { field = value; schedule(0) } }
@@ -64,7 +75,7 @@ internal class NativeLiveEditor(
     private var ready = false
 
     init {
-        typeface = Typeface.DEFAULT
+        if (!sourceMode) typeface = Typeface.DEFAULT
         doOnLayout { schedule(0) }
         ready = true
     }
@@ -78,12 +89,17 @@ internal class NativeLiveEditor(
     private var incoming: String? = null
 
     override fun bindText(content: String) {
-        if (content.length < 4_000) super.bindText(content) else pending = content
-        fresh = true
+        // Source shows the text at once and colours it a moment later; Live
+        // waits so a long note never flashes its raw Markdown.
+        if (sourceMode || content.length < 4_000) super.bindText(content) else pending = content
+        fresh = !sourceMode
         schedule(0)
     }
 
     override fun onTextEdited() = schedule(90)
+
+    // The rest of a long note has arrived: style what is now on screen.
+    override fun onLoaded() { if (ready && parsed != null) restyle(force = true) }
 
     /** Lays the note out off the main thread, then styles what is near the screen. */
     private fun schedule(wait: Long) {
@@ -91,19 +107,19 @@ internal class NativeLiveEditor(
         layoutJob?.cancel()
         layoutJob = owner.lifecycleScope.launch {
             delay(wait)
-            val source = pending ?: text?.toString() ?: return@launch
+            val source = pending ?: fullText()
             // Read and Source prepare this ahead (see [prefetch]), so switching
             // to Live on a long note does not wait for the whole-note pass.
             val layout = (LiveLayouts.get(source) as? Parsed)
                 ?: withContext(Dispatchers.Default) { runCatching { parse(JSONObject(NativeRender.live(source))) }.getOrNull() }
                     ?.also { LiveLayouts.put(source, it) }
                 ?: return@launch
-            if ((pending ?: text?.toString()) != source) return@launch
-            incoming = pending?.takeIf { it != text?.toString() }
+            if ((pending ?: fullText()) != source) return@launch
+            incoming = pending?.takeIf { it != fullText() }
             pending = null
             parsed = layout
             restyle(force = true)
-            loadPictures()
+            if (!sourceMode) loadPictures()
         }
     }
 
@@ -127,6 +143,7 @@ internal class NativeLiveEditor(
         if (visible.first - window.first < MARGIN / 3 && window.first > 0 ||
             window.last - visible.last < MARGIN / 3 && window.last < (text?.length ?: 0) - 1) {
             restyle(force = true)
+            if (sourceMode) return
             val owner = findViewTreeLifecycleOwner() ?: return
             picturesJob?.cancel()
             picturesJob = owner.lifecycleScope.launch { loadPictures() }
@@ -157,7 +174,7 @@ internal class NativeLiveEditor(
         val region = if (fresh) 0..editable.length.coerceAtMost(window.last) else window
         val near = { start: Int, end: Int -> end > window.first && start < window.last && end <= editable.length }
         val valid = { start: Int, end: Int -> end > region.first && start < region.last && end <= editable.length }
-        val onCaretLine = { start: Int, end: Int -> end >= line.first && start <= line.second }
+        val onCaretLine = { start: Int, end: Int -> sourceMode || (end >= line.first && start <= line.second) }
         val wanted = HashMap<String, Triple<Any, Int, Int>>()
         fun want(span: LiveMark, start: Int, end: Int) { wanted[span.key + "@$start:$end"] = Triple(span, start, end) }
         val density = resources.displayMetrics.density
@@ -165,6 +182,10 @@ internal class NativeLiveEditor(
         val drawnRanges = ArrayList<IntRange>()
         layout.styles.forEach { item ->
             if (!valid(item.start, item.end)) return@forEach
+            if (sourceMode) {
+                if (item.kind in SOURCE_STYLES) want(Style(item.kind, item.a, look, source = true), item.start, item.end)
+                return@forEach
+            }
             when (item.kind) {
                 "list" -> want(Indent(item.a, (item.a * 22 * density).toInt(), look, bullet = item.b == 0), item.start, item.end)
                 "quote" -> want(Indent(0, (18 * density).toInt(), look, bar = true), item.start, item.end)
@@ -214,7 +235,8 @@ internal class NativeLiveEditor(
         }
         // Overlapping replacement spans would split a picture into pieces.
         layout.markers.forEach { item ->
-            if (valid(item.start, item.end) && !onCaretLine(item.start, item.end) && drawnRanges.none { item.start in it })
+            if (sourceMode) { if (valid(item.start, item.end)) want(Faint(look.faint), item.start, item.end) }
+            else if (valid(item.start, item.end) && !onCaretLine(item.start, item.end) && drawnRanges.none { item.start in it })
                 want(Hidden(), item.start, item.end)
         }
         // Each span change re-lays its paragraph out, so a fresh note is styled
@@ -258,11 +280,17 @@ internal class NativeLiveEditor(
         val element = parsed?.elements?.firstOrNull { offset >= it.start && offset <= it.end && (it.kind == "image" || it.kind == "diagram") } ?: return false
         val source = element.data.getString(3)
         val dark = look.dark
+        val look = look
         open(if (element.kind == "diagram") ViewerRequest(context.getString(R.string.viewer_diagram)) { maxSide ->
             val mermaid = element.data.getBoolean(4)
-            Pictures.viewerVector(source, mermaid, dark, maxSide)?.let { ViewerContent.Still(it.bitmap) }
+            Pictures.viewerVector(source, mermaid, dark, maxSide)?.let { ViewerContent.Still(withContext(Dispatchers.Default) { look.adapt(it.bitmap, true) }) }
         } else ViewerRequest(source.substringAfterLast('/')) { maxSide ->
-            openAsset(source)?.let { asset -> decodeViewerContent(asset.open, asset.mime, maxSide) }
+            openAsset(source)?.let { asset ->
+                when (val content = decodeViewerContent(asset.open, asset.mime, maxSide)) {
+                    is ViewerContent.Still -> ViewerContent.Still(withContext(Dispatchers.Default) { look.adapt(content.bitmap, asset.mime.contains("svg")) })
+                    else -> content
+                }
+            }
         })
         return true
     }
@@ -273,9 +301,9 @@ internal class NativeLiveEditor(
 
     private fun pictureKey(element: Element): String = when (element.kind) {
         "formula" -> Pictures.mathKey(element.data.getString(3), element.data.getBoolean(4), pxPerPt, look.ink)
-        "diagram" -> "live|d|${look.dark}|$column|${element.data.getString(3).hashCode()}"
+        "diagram" -> "live|d|${look.dark}|${look.svgMode}|${look.paper}|$column|${element.data.getString(3).hashCode()}"
         "table" -> "live|t|${look.hashCode()}|$column|$textSize|${tableSource(element).hashCode()}"
-        else -> "live|i|$assetScope|$column|${element.data.getString(3)}"
+        else -> "live|i|$assetScope|${look.imageMode}|${look.svgMode}|${look.dark}|${look.paper}|$column|${element.data.getString(3)}"
     }
 
     private fun tableSource(element: Element) = text?.let { it.subSequence(element.start.coerceAtMost(it.length), element.end.coerceAtMost(it.length)).toString() }.orEmpty()
@@ -313,7 +341,11 @@ internal class NativeLiveEditor(
                     drawTable(source, column, textSize, look, density, maths)
                 }
                 else if (element.kind == "diagram") Pictures.vector(element.data.getString(3), element.data.getBoolean(4), look.dark, column)
-                else openAsset(element.data.getString(3))?.let { Pictures.image(it.fingerprint, column, it.mime.contains("svg"), it.open) }
+                    ?.let { Drawn(look.adapt(it.bitmap, true), it.baseline) }
+                else openAsset(element.data.getString(3))?.let { asset ->
+                    Pictures.image(asset.fingerprint, column, asset.mime.contains("svg"), asset.open)
+                        ?.let { Drawn(look.adapt(it.bitmap, asset.mime.contains("svg")), it.baseline) }
+                }
             }.getOrNull() } ?: return
         Pictures.store(pictureKey(element), drawn)
     }
@@ -360,12 +392,19 @@ internal class NativeLiveEditor(
     }
 
     /** One class for character styles keeps the span count low. */
-    private class Style(val kind: String, val level: Int, val look: LiveLook) : MetricAffectingSpan(), LiveMark {
-        override val key = "s$kind$level${look.hashCode()}"
+    /** Markdown marks in Source: shown, in the theme's faint ink. */
+    private class Faint(val color: Int) : android.text.style.CharacterStyle(), LiveMark {
+        override val key = "f$color"
+        override fun updateDrawState(paint: TextPaint) { paint.color = color }
+    }
+
+    private class Style(val kind: String, val level: Int, val look: LiveLook, val source: Boolean = false) : MetricAffectingSpan(), LiveMark {
+        override val key = "s$kind$level$source${look.hashCode()}"
         override fun updateMeasureState(paint: TextPaint) = style(paint)
         override fun updateDrawState(paint: TextPaint) {
             style(paint)
             when (kind) {
+                "heading" -> if (source) paint.color = look.accent
                 "link" -> { paint.color = look.accent; paint.isUnderlineText = true }
                 "math", "calloutTitle" -> paint.color = look.accent
                 "code" -> if (level == 0) paint.bgColor = look.surface
@@ -375,11 +414,14 @@ internal class NativeLiveEditor(
         private fun style(paint: TextPaint) {
             when (kind) {
                 "heading" -> {
-                    paint.textSize *= floatArrayOf(2f, 1.5f, 1.17f, 1f, 0.83f, 0.67f)[(level - 1).coerceIn(0, 5)]
-                    paint.typeface = BOLD
+                    // Source keeps one size, so the text stays aligned to type in.
+                    if (!source) paint.textSize *= floatArrayOf(2f, 1.5f, 1.17f, 1f, 0.83f, 0.67f)[(level - 1).coerceIn(0, 5)]
+                    paint.typeface = if (source) Typeface.create(paint.typeface ?: Typeface.MONOSPACE, Typeface.BOLD) else BOLD
                 }
-                "bold", "calloutTitle" -> paint.typeface = if (paint.typeface?.isItalic == true) BOLD_ITALIC else BOLD
-                "italic" -> paint.typeface = if (paint.typeface?.isBold == true) BOLD_ITALIC else ITALIC
+                "bold", "calloutTitle" -> paint.typeface = if (source) Typeface.create(paint.typeface ?: Typeface.MONOSPACE, if (paint.typeface?.isItalic == true) Typeface.BOLD_ITALIC else Typeface.BOLD)
+                    else if (paint.typeface?.isItalic == true) BOLD_ITALIC else BOLD
+                "italic" -> paint.typeface = if (source) Typeface.create(paint.typeface ?: Typeface.MONOSPACE, if (paint.typeface?.isBold == true) Typeface.BOLD_ITALIC else Typeface.ITALIC)
+                    else if (paint.typeface?.isBold == true) BOLD_ITALIC else ITALIC
                 "strike" -> paint.isStrikeThruText = true
                 "properties" -> paint.textSize *= 0.88f
                 "code", "math" -> paint.typeface = Typeface.MONOSPACE
@@ -506,6 +548,8 @@ internal class NativeLiveEditor(
         }
         /** Characters with pictures beyond each edge of the screen. */
         const val MARGIN = 6_000
+        /** What Source colours; the rest (indents, rules, pictures) belongs to Live. */
+        val SOURCE_STYLES = setOf("heading", "bold", "italic", "strike", "code", "math", "link", "calloutTitle")
         // Measuring calls style spans constantly; create each face once.
         val BOLD: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         val ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)

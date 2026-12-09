@@ -90,3 +90,57 @@ internal fun readProgress(first: Int, offset: Int, firstSize: Int, visible: Int,
             })
     }
 }
+
+/**
+ * The same scrollbar for Live and Source: the editor reports where it is,
+ * and dragging the thumb scrolls it, so long notes can be crossed quickly.
+ */
+@Composable internal fun EditorScrollbar(editor: NativeSourceEditor?, top: Dp) {
+    if (editor == null) return
+    var metrics by remember(editor) { mutableStateOf(Triple(0, 0, 0)) }
+    var moved by remember(editor) { mutableStateOf(0L) }
+    androidx.compose.runtime.DisposableEffect(editor) {
+        editor.onScrollMetrics = { y, range, extent -> metrics = Triple(y, range, extent); moved = System.nanoTime() }
+        editor.post { editor.reportScroll() }
+        onDispose { if (editor.onScrollMetrics != null) editor.onScrollMetrics = null }
+    }
+    var dragging by remember { mutableStateOf(false) }
+    var recent by remember { mutableStateOf(false) }
+    LaunchedEffect(moved, dragging) {
+        if (moved == 0L && !dragging) return@LaunchedEffect
+        recent = true
+        if (!dragging) { delay(1200); recent = false }
+    }
+    val (y, range, extent) = metrics
+    val scrollable = range - extent
+    val shown by animateFloatAsState(if ((recent || dragging) && scrollable > 0) 1f else 0f, tween(220), label = "editorScrollbar")
+    if (scrollable <= 0) return
+    val progress = (y.toFloat() / scrollable).coerceIn(0f, 1f)
+    val share = (extent.toFloat() / range).coerceIn(0.06f, 1f)
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val active = MaterialTheme.colorScheme.primary
+    Box(Modifier.fillMaxSize().padding(top = top + 8.dp, bottom = 12.dp), contentAlignment = Alignment.TopEnd) {
+        Box(Modifier.fillMaxHeight().width(40.dp)
+            .pointerInput(editor) {
+                fun jump(at: Float) {
+                    val thumb = (size.height * share).coerceAtLeast(56.dp.toPx())
+                    editor.scrollToFraction((at - thumb / 2) / (size.height - thumb).coerceAtLeast(1f))
+                }
+                detectVerticalDragGestures(
+                    onDragStart = { if (shown > 0.5f) { dragging = true; jump(it.y) } },
+                    onDragEnd = { dragging = false }, onDragCancel = { dragging = false },
+                ) { change, _ -> if (dragging) { change.consume(); jump(change.position.y) } }
+            }
+            .drawBehind {
+                if (shown <= 0f) return@drawBehind
+                val thumb = (size.height * share).coerceAtLeast(56.dp.toPx())
+                val width = (if (dragging) 12.dp else 8.dp).toPx()
+                val top = (size.height - thumb) * progress
+                drawRoundRect(
+                    (if (dragging) active else color).copy(alpha = (if (dragging) .9f else .45f) * shown),
+                    topLeft = Offset(size.width - width - 4.dp.toPx(), top), size = Size(width, thumb),
+                    cornerRadius = CornerRadius(width / 2),
+                )
+            })
+    }
+}

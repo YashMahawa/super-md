@@ -111,6 +111,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -437,10 +438,44 @@ private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
                 weight = if (block.level == 1) FontWeight.ExtraBold else FontWeight.Bold, leading = 1.23f)
         }
         // Paragraphs breathe (about 0.9 em apart); list items sit closer but
-        // still clear of each other, and nested items indent a full step.
-        else -> Segments(block, context, Modifier.padding(start = (block.listDepth.coerceAtMost(6) * 18).dp,
-            bottom = (context.size * if (block.listDepth > 0) 0.6f else 0.9f).dp))
+        // still clear of each other. As on GTK, a list marker hangs in its own
+        // column, so wrapped lines line up with the item's text, and only
+        // nested lists step in.
+        else -> {
+            val depth = block.listDepth.coerceAtMost(6)
+            val step = context.size * 1.5f
+            val bottom = (context.size * if (depth > 0) 0.6f else 0.9f).dp
+            val split = remember(block) { listMarker(block) }
+            if (depth > 0 && split != null) {
+                val (marker, rest) = split
+                Row(Modifier.padding(start = ((depth - 1) * step).dp, bottom = bottom)) {
+                    val bullet = marker.length == 1
+                    Text(
+                        buildAnnotatedString { if (bullet) withStyle(SpanStyle(fontSize = 1.4.em)) { append(marker) } else append(marker) },
+                        Modifier.widthIn(min = step.dp).padding(end = (context.size * 0.3f).dp),
+                        fontSize = context.size.sp, lineHeight = (context.size * context.lineHeight).sp,
+                        color = context.ink.copy(alpha = if (bullet) 0.85f else 1f),
+                        style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES, fontFeatureSettings = "tnum"),
+                    )
+                    Segments(rest, context, Modifier.weight(1f))
+                }
+            } else Segments(block, context, Modifier.padding(start = (depth * step).dp, bottom = bottom))
+        }
     }
+}
+
+/** A list item's marker (a bullet by depth, as on GTK, or its number) and the block without it. */
+private fun listMarker(block: NativeReadBlock): Pair<String, NativeReadBlock>? {
+    val first = block.runs.firstOrNull() ?: return null
+    val number = Regex("^(\\d+[.)])\\s+").find(first.text)
+    val marker = when {
+        first.text.startsWith("• ") -> when (block.listDepth) { 0, 1 -> "•"; 2 -> "◦"; else -> "▪" }
+        number != null -> number.groupValues[1]
+        else -> return null
+    }
+    val cut = if (number != null && !first.text.startsWith("• ")) number.value.length else 2
+    val rest = listOf(first.copy(text = first.text.substring(cut))) + block.runs.drop(1)
+    return marker to block.copy(runs = rest)
 }
 
 /** Splits a paragraph at display maths and pictures, which stand on their own lines. */
@@ -457,7 +492,15 @@ private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Mod
             } else text += run
         }
         if (text.any { it.text.isNotBlank() }) out += text
-        out
+        // Text after display maths starts on its own line: drop the space
+        // (or newline) the source had there, and any trailing one.
+        out.map { piece ->
+            if (piece.size == 1 && piece[0].kind in setOf("displayMath", "image")) piece
+            else piece.toMutableList().also { list ->
+                list[0] = list[0].copy(text = list[0].text.trimStart())
+                list[list.lastIndex] = list[list.lastIndex].copy(text = list[list.lastIndex].text.trimEnd())
+            }
+        }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy((context.size * 0.6f).dp)) {
         pieces.forEach { piece ->
@@ -474,9 +517,12 @@ private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Mod
 /** Text with inline maths drawn by the shared typesetter, baseline-aligned. */
 @Composable
 private fun Paragraph(
-    runs: List<NativeReadRun>, context: ReadContext, size: Float, modifier: Modifier,
+    sourceRuns: List<NativeReadRun>, context: ReadContext, size: Float, modifier: Modifier,
     weight: FontWeight = FontWeight.Normal, leading: Float = context.lineHeight, keepFormulasWhole: Boolean = false,
 ) {
+    // A long formula may break after a relation (=, ≈, ⟹ …) like text, as a
+    // browser cannot, so it wraps instead of shrinking or running off the edge.
+    val runs = remember(sourceRuns, keepFormulasWhole) { if (keepFormulasWhole) sourceRuns else breakableFormulas(sourceRuns) }
     val density = LocalDensity.current
     val pxPerPt = Pictures.mathScale(with(density) { size.sp.toPx() })
     val maths = remember(runs) { runs.filter { it.kind == "math" }.map { it.text to false } }
@@ -501,13 +547,13 @@ private fun Paragraph(
                     val id = "m$mathIndex"
                     inline[id] = mathContent(picture, density, with(density) { size.sp.toPx() }, if (keepFormulasWhole) Float.MAX_VALUE else columnPx)
                     // Copying a selection gives the formula's Markdown source, dollars included.
-                    appendInlineContent(id, "$" + run.text + "$")
+                    appendInlineContent(id, run.link ?: ("$" + run.text + "$"))
                 }
                 mathIndex >= 0 && drawn == null -> {
                     val id = "m$mathIndex"
                     val width = size * (run.text.length * .36f).coerceIn(1f, 8f)
                     inline[id] = InlineTextContent(Placeholder(width.sp, size.sp, PlaceholderVerticalAlign.TextCenter)) {}
-                    appendInlineContent(id, "$" + run.text + "$")
+                    appendInlineContent(id, run.link ?: ("$" + run.text + "$"))
                 }
                 run.target != null && run.kind != "math" -> {
                     pushLink(LinkAnnotation.Clickable(run.target, TextLinkStyles(SpanStyle(color = context.accent, textDecoration = TextDecoration.Underline))) { context.openLink(run.target) })
@@ -571,7 +617,7 @@ private fun Paragraph(
  * line grows instead of overlapping its neighbours.
  */
 private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density, emPx: Float, maxWidthPx: Float = Float.MAX_VALUE): InlineTextContent = with(density) {
-    // A formula wider than the column is drawn smaller to fit, never cut off at the edge.
+    // Last resort only: a single unbreakable piece wider than the whole column.
     val k = if (maxWidthPx > 0f && picture.bitmap.width > maxWidthPx) maxWidthPx / picture.bitmap.width else 1f
     val middle = 0.34f * emPx
     val above = picture.baseline * k - middle
@@ -591,6 +637,29 @@ private fun DisplayMath(tex: String, context: ReadContext) {
     val pxPerPt = Pictures.mathScale(with(density) { context.size.sp.toPx() })
     val formulas = remember(tex) { listOf(tex to true) }
     val result = readFormulas(formulas, pxPerPt, context.ink.toArgb())
+    // Wider than the page: break it after its relations, each piece on as
+    // few lines as fit, centred (scrolling sideways stays for the rare
+    // formula with nothing to break at).
+    val parts = remember(tex) { relationParts(tex) }
+    val columnPx = with(density) { (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 56.dp).toPx() }
+    val wide = (result?.firstOrNull()?.bitmap?.width ?: 0) > columnPx
+    if (wide && parts.size > 1) {
+        val pieces = readFormulas(remember(parts) { parts.map { it to true } }, pxPerPt, context.ink.toArgb())
+        if (pieces != null && pieces.none { it == null }) {
+            val emPx = with(density) { context.size.sp.toPx() }
+            val inline = HashMap<String, InlineTextContent>()
+            val text = buildAnnotatedString {
+                pieces.forEachIndexed { index, piece ->
+                    inline["p$index"] = mathContent(piece!!, density, emPx, columnPx)
+                    if (index > 0) append(" ")
+                    appendInlineContent("p$index", if (index == 0) "$$" + tex.trim().replace('\n', ' ') + "$$" else "\u200B")
+                }
+            }
+            Text(text, Modifier.fillMaxWidth().padding(vertical = 10.dp), inlineContent = inline, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                lineHeight = (context.size * 1.2f).sp, style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES))
+            return
+        }
+    }
     val sideways = rememberScrollState()
     Box(Modifier.fillMaxWidth().sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
         val picture = result?.firstOrNull()
@@ -679,8 +748,17 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
             // again at screen resolution so zooming stays sharp.
             val open = if (link != null) ({ context.openLink(link) }) else context.openViewer?.let { show -> {
                 show(ViewerRequest(viewerTitle) { maxSide ->
-                    if (vector != null) Pictures.viewerVector(vector, mermaid != null, context.dark, maxSide)?.let { ViewerContent.Still(it.bitmap) }
-                    else context.openAsset(source)?.let { asset -> decodeViewerContent(asset.open, asset.mime, maxSide) }
+                    // The viewer shows the picture as Read does, theme appearance included.
+                    fun adapt(content: ViewerContent?, svg: Boolean): ViewerContent? {
+                        val mode = if (svg) context.svgMode else context.imageMode
+                        val still = content as? ViewerContent.Still ?: return content
+                        if (mode == "original") return content
+                        return runCatching { ViewerContent.Still(adaptPicture(still.bitmap, mode, context.dark, context.paper.toArgb(), context.ink.toArgb())) }.getOrDefault(content)
+                    }
+                    withContext(Dispatchers.Default) {
+                        if (vector != null) adapt(Pictures.viewerVector(vector, mermaid != null, context.dark, maxSide)?.let { ViewerContent.Still(it.bitmap) }, true)
+                        else context.openAsset(source)?.let { asset -> adapt(decodeViewerContent(asset.open, asset.mime, maxSide), asset.mime.contains("svg")) }
+                    }
                 })
             } }
             with(density) {
@@ -1157,4 +1235,69 @@ internal fun adaptPicture(source: android.graphics.Bitmap, mode: String, dark: B
         pixels[i] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
     }
     return android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+}
+
+private val RELATIONS = listOf("\\Longleftrightarrow", "\\Longrightarrow", "\\Leftrightarrow", "\\Rightarrow", "\\implies", "\\iff",
+    "\\approx", "\\equiv", "\\simeq", "\\cong", "\\propto", "\\neq", "\\leq", "\\geq", "\\le", "\\ge", "\\ne", "=", "<", ">")
+
+/**
+ * A formula cut before each top-level relation after the first, as a
+ * multi-line equation breaks: `a = b = c` gives `a = b` and `= c`. Braces,
+ * \left…\right and environments keep their insides whole.
+ */
+internal fun relationParts(tex: String, after: Boolean = false): List<String> {
+    if (tex.contains("\\begin") || tex.contains("&")) return listOf(tex)
+    val cuts = ArrayList<Int>()
+    var depth = 0
+    var relations = 0
+    var i = 0
+    while (i < tex.length) {
+        val c = tex[i]
+        when {
+            c == '\\' && tex.startsWith("\\left", i) && !tex.startsWith("\\leftarrow", i) -> { depth++; i += 5; continue }
+            c == '\\' && tex.startsWith("\\right", i) && !tex.startsWith("\\rightarrow", i) -> { depth--; i += 6; continue }
+            c == '\\' && i + 1 < tex.length && tex[i + 1] in "{}" -> { i += 2; continue }
+            c == '{' -> depth++
+            c == '}' -> depth--
+            depth == 0 -> {
+                val relation = RELATIONS.firstOrNull { name ->
+                    tex.startsWith(name, i) && (name.length == 1 || i + name.length >= tex.length || !tex[i + name.length].isLetter())
+                }
+                if (relation != null) {
+                    // Inline breaks after each relation, as KaTeX and GTK do;
+                    // display lines start with the relation, as equations are set.
+                    if (after) { if (i + relation.length < tex.length) cuts += i + relation.length }
+                    else if (relations > 0) cuts += i
+                    relations++
+                    i += relation.length
+                    continue
+                }
+            }
+        }
+        i++
+    }
+    if (cuts.isEmpty()) return listOf(tex)
+    val parts = ArrayList<String>()
+    var from = 0
+    cuts.forEach { parts += tex.substring(from, it).trim(); from = it }
+    parts += tex.substring(from).trim()
+    return parts.filter { it.isNotEmpty() }
+}
+
+/**
+ * Inline formulas with several relations become pieces the line may wrap
+ * between; the first piece copies as the whole formula's source.
+ */
+private fun breakableFormulas(runs: List<NativeReadRun>): List<NativeReadRun> {
+    if (runs.none { it.kind == "math" && it.text.length > 24 }) return runs
+    val out = ArrayList<NativeReadRun>()
+    runs.forEach { run ->
+        val parts = if (run.kind == "math" && run.text.length > 24) relationParts(run.text, after = true) else listOf(run.text)
+        if (parts.size < 2) out += run
+        else parts.forEachIndexed { index, part ->
+            if (index > 0) out += NativeReadRun(" ", "text", run.marks, null)
+            out += run.copy(text = part, link = if (index == 0) "$" + run.text + "$" else "\u200B")
+        }
+    }
+    return out
 }

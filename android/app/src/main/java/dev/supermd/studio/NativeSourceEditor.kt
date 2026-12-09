@@ -43,7 +43,7 @@ internal open class NativeSourceEditor(
         breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         typeface = Typeface.MONOSPACE
-        isVerticalScrollBarEnabled = true
+        isVerticalScrollBarEnabled = false
         // Each paragraph takes the direction of its first strong character, so
         // Arabic or Hebrew lines run right to left beside English ones; lines
         // of only Markdown syntax or numbers stay left to right.
@@ -52,6 +52,11 @@ internal open class NativeSourceEditor(
         // Kinsoku: CJK closing punctuation and small kana never start a line.
         if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_STYLE_STRICT
         doAfterTextChanged { if (!updating && it != null) { onEdit(it.toString()); onTextEdited() } }
+        // While a long note is still arriving, typing waits (a few frames):
+        // an edit then would save the note without its unloaded end.
+        filters = filters + android.text.InputFilter { source, _, _, dest, dstart, dend ->
+            if (loading != null && !updating) dest.subSequence(dstart, dend) else null
+        }
     }
 
     /** Lists continue, brackets pair and pastes convert, as in the desktop editor. */
@@ -287,7 +292,7 @@ internal open class NativeSourceEditor(
             setPaddingRelative(gutter, top, gutter, gutter)
             if (scrollY > 0 && moved != 0) scrollTo(scrollX, (scrollY + moved).coerceAtLeast(0))
         }
-        if (!TextUtils.equals(text, content)) bindText(content)
+        if (!TextUtils.equals(loading ?: text, content)) bindText(content)
     }
 
     /** Replaces the selection with [markdown] as the person's own edit. */
@@ -319,8 +324,23 @@ internal open class NativeSourceEditor(
         }
     }
 
+    /** The scrollbar's feed: scroll position, content height and visible height. */
+    var onScrollMetrics: ((Int, Int, Int) -> Unit)? = null
+    fun reportScroll() = onScrollMetrics?.invoke(scrollY, computeVerticalScrollRange(), computeVerticalScrollExtent())
+    /** Scrolls to [fraction] of the note (0 top, 1 end), for the scrollbar's drag. */
+    fun scrollToFraction(fraction: Float) {
+        val range = (computeVerticalScrollRange() - computeVerticalScrollExtent()).coerceAtLeast(0)
+        scrollTo(0, (fraction.coerceIn(0f, 1f) * range).toInt())
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        post { reportScroll() }
+    }
+
     override fun onScrollChanged(horizontal: Int, vertical: Int, oldHorizontal: Int, oldVertical: Int) {
         super.onScrollChanged(horizontal, vertical, oldHorizontal, oldVertical)
+        reportScroll()
         if (initialReadingOffset == null && !followingReader) visibleRange()?.first?.let { onReadingOffsetChanged?.invoke(it) }
     }
 
@@ -367,19 +387,71 @@ internal open class NativeSourceEditor(
         bringPointIntoView(selectionStart)
     }
 
-    /** Sets text (plain or styled) without reporting it as an edit. */
+    /** The text being loaded in pieces, until it is all in the editor. */
+    private var loading: CharSequence? = null
+    private var loadStep: Runnable? = null
+    /** The whole note, even while a long one is still being loaded in pieces. */
+    protected fun fullText(): String = (loading ?: text)?.toString().orEmpty()
+    /** Called once a long note has been loaded in full. */
+    protected open fun onLoaded() = Unit
+
+    /**
+     * Sets text (plain or styled) without reporting it as an edit. A long
+     * note is laid out in pieces: the first screenful at once, the rest a
+     * slice per frame, because EditText measures all of its text when it is
+     * set (half a second for a 200 kB note, frozen).
+     */
     protected fun setQuietly(content: CharSequence) {
+        loadStep?.let { removeCallbacks(it) }
+        loadStep = null
+        loading = null
         val oldStart = selectionStart.coerceIn(0, content.length)
         val oldEnd = selectionEnd.coerceIn(0, content.length)
         val top = scrollY
+        if (content.length <= LOAD_FIRST * 2) {
+            updating = true
+            try {
+                setText(content)
+                setSelection(oldStart, oldEnd)
+                scrollTo(0, top)
+            } finally {
+                updating = false
+            }
+            return
+        }
+        fun cut(at: Int): Int {
+            if (at >= content.length) return content.length
+            val line = TextUtils.indexOf(content, '\n', at)
+            return if (line < 0 || line - at > 4_000) at else line + 1
+        }
+        var at = cut(maxOf(LOAD_FIRST, oldEnd))
+        loading = content
         updating = true
         try {
-            setText(content)
-            setSelection(oldStart, oldEnd)
+            setText(content.subSequence(0, at))
+            setSelection(minOf(oldStart, at), minOf(oldEnd, at))
             scrollTo(0, top)
         } finally {
             updating = false
         }
+        val step = object : Runnable {
+            override fun run() {
+                val editable = text ?: return
+                if (loading !== content) return
+                val next = cut(at + LOAD_SLICE)
+                updating = true
+                try { editable.append(content, at, next) } finally { updating = false }
+                at = next
+                if (at < content.length) { postOnAnimation(this); return }
+                loading = null
+                loadStep = null
+                updating = true
+                try { setSelection(oldStart, oldEnd); scrollTo(0, top) } finally { updating = false }
+                onLoaded()
+            }
+        }
+        loadStep = step
+        postOnAnimation(step)
     }
 
     /** The formatting bar and shortcuts, through the shared core's toggles. */
@@ -540,3 +612,7 @@ internal fun NativeSourceFindDialog(
         onDismissRequest = onDismiss,
     )
 }
+
+/** Characters laid out at once when a long note is set, then per frame. */
+private const val LOAD_FIRST = 24_000
+private const val LOAD_SLICE = 12_000

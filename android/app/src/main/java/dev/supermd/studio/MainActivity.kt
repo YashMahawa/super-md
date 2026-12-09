@@ -1368,7 +1368,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         val gutter = with(density) { 20.dp.roundToPx() }
                         val liveSize = with(density) { (maxOf(16f, state.size) * state.zoom / 100f).sp.toPx() }
                         val look = LiveLook(palette.onSurface.toArgb(), palette.onSurfaceVariant.toArgb(), palette.primary.toArgb(),
-                            palette.surfaceContainerHigh.toArgb(), palette.primaryContainer.copy(alpha = .45f).toArgb(), dark)
+                            palette.surfaceContainerHigh.toArgb(), palette.primaryContainer.copy(alpha = .45f).toArgb(), dark,
+                            palette.surface.toArgb(), state.imageAppearance, state.svgAppearance)
                         val onOffset = rememberUpdatedState<(Int) -> Unit> { offset ->
                             readingOffsets.putInt(id, offset)
                             if (split) readerFollowOffset = offset
@@ -1422,7 +1423,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         val sourceSize = with(density) { (maxOf(16f, state.size) * state.zoom / 100f).sp.toPx() }
                         AndroidView(
                             factory = { context ->
-                                NativeSourceEditor(context) { edit(id, it) }.apply {
+                                NativeLiveEditor(context, { edit(id, it) }, { null }, assetScope = id, sourceMode = true).apply {
                                     setOnKeyListener { _, _, event -> activity.handleShortcut(event) }
                                     setOnDragListener(ExternalDropDragController { handleExternalDrop.value(it) })
                                     setOnFocusChangeListener { view, focused -> model.editorFocus(focused); if (!focused) hideKeyboard(view) }
@@ -1440,6 +1441,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 editor.repairPastes = state.latexAutofix
                                 // An accent tint that keeps text, maths and code readable under a selection.
                                 editor.highlightColor = palette.primary.copy(alpha = if (dark) .34f else .26f).toArgb()
+                                editor.look = LiveLook(palette.onSurface.toArgb(), palette.onSurfaceVariant.copy(alpha = .75f).toArgb(), palette.primary.toArgb(),
+                                    palette.surfaceContainerHigh.toArgb(), palette.primaryContainer.copy(alpha = .45f).toArgb(), dark)
                                 editor.bind(state.active.content, palette.onSurface.toArgb(),
                                     sourceSize, state.lineHeight, (if (chromeShown) chromeHeight else 0) + gutter, gutter)
                             },
@@ -1498,8 +1501,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             VerticalDivider(Modifier.fillMaxHeight(), color = palette.outlineVariant)
                             Box(Modifier.weight(1f).fillMaxHeight()) { readPane() }
                         }
-                    } else if (nativeLive) livePane()
-                    else if (nativeSource) sourcePane()
+                    } else if (nativeLive) Box(Modifier.fillMaxSize()) { livePane(); EditorScrollbar(sourceEditor, (chromeHeight / density.density).dp) }
+                    else if (nativeSource) Box(Modifier.fillMaxSize()) { sourcePane(); EditorScrollbar(sourceEditor, (chromeHeight / density.density).dp) }
                     else if (nativeRead) readPane()
                     else EmptyWorkspace(chromeHeight = (chromeHeight / density.density).dp, motion = motion,
                         onNew = { placeholder?.let { revealedBlank = it.id } ?: model.newNote() }, onOpen = { open.launch(noteOpenMimeTypes()) },
