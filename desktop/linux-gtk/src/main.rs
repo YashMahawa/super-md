@@ -169,6 +169,7 @@ impl DocumentWindow {
         };
         let editor = text_view(true);
         memory::report_frames(&editor);
+        memory::watch_editing(&editor);
         let source = editor.buffer();
         source.set_enable_undo(false);
         source.set_text(&text);
@@ -1268,6 +1269,7 @@ impl DocumentWindow {
     }
 
     fn change_mode(&self, mode: Mode) {
+        memory::mode_switch(&format!("{:?}", mode));
         self.mode.set(mode);
         self.update_active_block();
         let displays_read = matches!(mode, Mode::Read | Mode::Split);

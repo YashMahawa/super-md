@@ -398,3 +398,124 @@ pub(super) fn report_frames(widget: &impl IsA<gtk::Widget>) {
         });
     });
 }
+
+/// `SUPERMD_DEBUG_EDIT=1`: editing latency. Logs each key press's time to
+/// the next painted frame, each mode switch's time to its first paint and
+/// to the last paint of the burst it causes (settled), and paints per
+/// 5 s so redraw storms show.
+pub(super) fn watch_editing(view: &gtk::TextView) {
+    if std::env::var_os("SUPERMD_DEBUG_EDIT").is_none() {
+        return;
+    }
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(|keys, _, _, _| {
+        // From the compositor's timestamp of the key (milliseconds on the
+        // monotonic clock), so the wait for the frame that handles it counts.
+        let sent = keys.current_event_time() as i64;
+        let waited = (glib::monotonic_time() / 1000 - sent).clamp(0, 1000) as u64;
+        let at = std::time::Instant::now() - Duration::from_millis(waited);
+        EDIT.with(|edit| {
+            let mut edit = edit.borrow_mut();
+            if edit.key.is_none() {
+                edit.key = Some(at);
+            }
+        });
+        glib::Propagation::Proceed
+    });
+    view.add_controller(keys);
+    view.connect_realize(|view| {
+        let Some(clock) = view.frame_clock() else { return };
+        clock.connect_after_paint(|_| {
+            let now = std::time::Instant::now();
+            EDIT.with(|edit| {
+                let mut edit = edit.borrow_mut();
+                edit.paints += 1;
+                if let Some(key) = edit.key.take() {
+                    eprintln!("edit: key -> paint {:.1} ms", (now - key).as_secs_f64() * 1000.0);
+                }
+                if let Some((label, start, first)) = edit.mode.as_mut() {
+                    if first.is_none() {
+                        *first = Some(now);
+                        eprintln!("edit: mode {label} first paint {:.1} ms", (now - *start).as_secs_f64() * 1000.0);
+                    }
+                    edit.mode_last = Some(now);
+                    edit.mode_paints += 1;
+                }
+                if edit.window.elapsed() >= std::time::Duration::from_secs(5) {
+                    eprintln!("edit: {} paints in {:.1} s", edit.paints, edit.window.elapsed().as_secs_f64());
+                    edit.paints = 0;
+                    edit.window = now;
+                }
+            });
+        });
+    });
+}
+
+/// Start timing a mode switch (`watch_editing`).
+pub(super) fn mode_switch(label: &str) {
+    if std::env::var_os("SUPERMD_DEBUG_EDIT").is_none() {
+        return;
+    }
+    EDIT.with(|edit| {
+        let mut edit = edit.borrow_mut();
+        edit.mode = Some((label.to_owned(), std::time::Instant::now(), None));
+        edit.mode_last = None;
+        edit.mode_paints = 0;
+        edit.shown = false;
+    });
+    // Settled: no paint for 400 ms.
+    glib::timeout_add_local(Duration::from_millis(100), || {
+        EDIT.with(|edit| {
+            let mut edit = edit.borrow_mut();
+            let Some((label, start, _)) = edit.mode.clone() else { return glib::ControlFlow::Break };
+            let quiet = edit.mode_last.map_or(start.elapsed(), |last| last.elapsed());
+            if quiet < Duration::from_millis(400) && start.elapsed() < Duration::from_secs(10) {
+                return glib::ControlFlow::Continue;
+            }
+            let settled = edit.mode_last.map_or(0.0, |last| (last - start).as_secs_f64() * 1000.0);
+            eprintln!("edit: mode {label} settled {settled:.1} ms ({} paints)", edit.mode_paints);
+            edit.mode = None;
+            glib::ControlFlow::Break
+        })
+    });
+}
+
+struct EditTimes {
+    key: Option<std::time::Instant>,
+    mode: Option<(String, std::time::Instant, Option<std::time::Instant>)>,
+    mode_last: Option<std::time::Instant>,
+    mode_paints: u32,
+    shown: bool,
+    paints: u32,
+    window: std::time::Instant,
+}
+
+thread_local! {
+    static EDIT: RefCell<EditTimes> = RefCell::new(EditTimes {
+        key: None,
+        mode: None,
+        mode_last: None,
+        mode_paints: 0,
+        shown: false,
+        paints: 0,
+        window: std::time::Instant::now(),
+    });
+}
+
+/// `SUPERMD_DEBUG_EDIT`: the switched-to mode's page is showing (Live's
+/// projection landed, or its blank wait ended).
+pub(super) fn mode_shown(how: &str) {
+    if std::env::var_os("SUPERMD_DEBUG_EDIT").is_none() {
+        return;
+    }
+    EDIT.with(|edit| {
+        let mut edit = edit.borrow_mut();
+        if let Some((label, start, _)) = edit.mode.as_ref() {
+            if !edit.shown {
+                eprintln!("edit: mode {label} shown ({how}) {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+                edit.shown = true;
+            }
+        }
+    });
+}

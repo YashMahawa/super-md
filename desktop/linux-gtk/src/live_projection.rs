@@ -116,6 +116,21 @@ pub(super) struct Projection {
     palette_version: Cell<u64>,
     defer_reveal: Cell<Option<Instant>>,
     size: Cell<f64>,
+    /// The source version the projected text was kept for when Live was
+    /// left: coming back to an unchanged note shows it again at once,
+    /// instead of a blank page while it is parsed and projected anew.
+    kept: Cell<Option<u64>>,
+    /// The widgets anchored in the kept text (tables, step decks, formula
+    /// scrollers): GTK lets go of them when the text is unmounted, and
+    /// they go back on its anchors unchanged, so nothing moves.
+    kept_children: RefCell<Vec<(gtk::TextChildAnchor, gtk::Widget)>>,
+    /// Where Live was left: the source offset of its top line and the
+    /// pixels scrolled into it.
+    kept_place: Cell<Option<(i32, i32)>>,
+    /// A return to kept Live text is holding its place: refreshes wait,
+    /// as one now would project around estimated line positions and take
+    /// back the formulas on screen.
+    holding: Cell<bool>,
 }
 
 impl Projection {
@@ -229,6 +244,10 @@ impl Projection {
             palette_version: Cell::new(0),
             cached_paper: Cell::new(None),
             defer_reveal: Cell::new(None),
+            kept: Cell::new(None),
+            kept_children: RefCell::default(),
+            kept_place: Cell::new(None),
+            holding: Cell::new(false),
             size: Cell::new(crate::fonts::DEFAULT_SIZE),
         });
         projection.connect(view);
@@ -349,9 +368,54 @@ impl Projection {
             return;
         };
         if active {
+            let paper = Some(crate::appearance::Skin::role("surface"));
+            let kept = self.kept.take() == Some(self.source_version.get())
+                && self.size.get() == size
+                && self.cached_paper.get() == paper
+                && self.parsed_version.get() == Some(self.source_version.get());
             self.active.set(true);
             self.size.set(size);
-            let paper = Some(crate::appearance::Skin::role("surface"));
+            if kept {
+                // The note is as Live left it: mount the projected text
+                // with its tables and formulas as they were, so the page
+                // never shows blank or raw and its lines keep their heights
+                // (the reading place is put back on them).
+                // The place to show: the top of Source when it was on
+                // screen (it may have scrolled), else where Live was left.
+                let place = if view.is_mapped() && view.buffer() == self.source {
+                    let viewport = view.visible_rect();
+                    let (line, origin) = view.line_at_y(viewport.y());
+                    Some((line.offset(), viewport.y() - origin))
+                } else {
+                    self.kept_place.get()
+                };
+                self.applying.set(true);
+                self.restore_selection();
+                self.applying.set(false);
+                view.set_buffer(Some(&self.buffer));
+                for (anchor, child) in self.kept_children.take() {
+                    if !anchor.is_deleted() && child.parent().is_none() {
+                        view.add_child_at_anchor(&child, &anchor);
+                    }
+                }
+                flush_displays(&view);
+                self.styling.set_mode(true, true);
+                // GTK measures the remounted lines lazily: hold the place
+                // every frame until they settle, or the first frames show
+                // another part of the note.
+                if let (Some((source, offset)), Some(reader)) =
+                    (place, view.downcast_ref::<crate::decorations::ReaderView>())
+                {
+                    reader.jump_keeping(&self.buffer.iter_at_offset(self.to_view(source)), offset);
+                    self.holding.set(true);
+                }
+                // No refresh: the placements fit the place being restored,
+                // and one now would project around the scroll position
+                // before that (scrolling schedules one).
+                crate::memory::mode_shown("kept");
+                return;
+            }
+            self.clear();
             if self.cached_paper.replace(paper) != paper {
                 self.cached.borrow_mut().clear();
             }
@@ -366,6 +430,9 @@ impl Projection {
             let weak = view.downgrade();
             glib::timeout_add_local_once(Duration::from_millis(400), move || {
                 if let Some(view) = weak.upgrade() {
+                    if view.opacity() < 1.0 {
+                        crate::memory::mode_shown("blank wait ended");
+                    }
                     view.set_opacity(1.0);
                 }
             });
@@ -378,19 +445,31 @@ impl Projection {
             if let Some(timer) = self.pending.take() {
                 timer.remove();
             }
+            let children = self.anchored_children();
+            self.kept_place.set(Some(self.scroll_anchor(&view)));
+            // Off the view while still mounted, so they go back on their
+            // anchors whole.
+            for (_, child) in &children {
+                if child.parent().as_ref() == Some(view.upcast_ref()) {
+                    view.remove(child);
+                }
+            }
             view.set_buffer(Some(&self.source));
             // Before `clear` frees the Live text's lines.
             flush_displays(&view);
             view.set_opacity(1.0);
-            self.clear();
+            self.keep(children);
         }
     }
 
     /// Drop rendered formulas and media while Live is hidden; they are
     /// typeset again when it is shown. True if anything was held.
     pub(super) fn release(&self) -> bool {
-        if self.active.get() || self.cached.borrow().is_empty() {
+        if self.active.get() || self.cached.borrow().is_empty() && self.kept.get().is_none() {
             return false;
+        }
+        if self.kept.get().is_some() {
+            self.clear();
         }
         self.cached.borrow_mut().clear();
         true
@@ -399,6 +478,9 @@ impl Projection {
     pub(super) fn appearance(self: &Rc<Self>, size: f64) {
         self.size.set(size);
         self.cached.borrow_mut().clear();
+        if !self.active.get() && self.kept.get().is_some() {
+            self.clear();
+        }
         if self.active.get() {
             self.palette_version
                 .set(self.palette_version.get().wrapping_add(1));
@@ -531,7 +613,35 @@ impl Projection {
         }
     }
 
+    /// The widgets anchored in the Live text, with their anchors.
+    fn anchored_children(&self) -> Vec<(gtk::TextChildAnchor, gtk::Widget)> {
+        let (start, end) = self.buffer.bounds();
+        // `slice`, not `text`: only it keeps the anchors' U+FFFC.
+        let text = self.buffer.slice(&start, &end, true);
+        let mut children = Vec::new();
+        for (offset, _) in text.chars().enumerate().filter(|(_, c)| *c == '\u{FFFC}') {
+            if let Some(anchor) = self.buffer.iter_at_offset(offset as i32).child_anchor() {
+                for child in anchor.widgets() {
+                    children.push((anchor.clone(), child));
+                }
+            }
+        }
+        children
+    }
+
+    /// Keep the projected text for a return to Live (`kept`).
+    fn keep(&self, children: Vec<(gtk::TextChildAnchor, gtk::Widget)>) {
+        if self.rebuild.get() || self.parsed_version.get() != Some(self.source_version.get()) {
+            self.clear();
+            return;
+        }
+        self.kept_children.replace(children);
+        self.kept.set(Some(self.source_version.get()));
+    }
+
     fn clear(&self) {
+        self.kept.set(None);
+        self.kept_children.take();
         self.delete_all_placements();
         self.buffer.set_text("");
         self.elements.borrow_mut().clear();
@@ -558,6 +668,23 @@ impl Projection {
     }
 
     fn refresh(self: &Rc<Self>) {
+        if self.holding.get() {
+            let held = self
+                .view
+                .upgrade()
+                .and_downcast::<crate::decorations::ReaderView>()
+                .is_some_and(|reader| reader.jump_held());
+            if held && self.active.get() {
+                let weak = Rc::downgrade(self);
+                glib::timeout_add_local_once(Duration::from_millis(60), move || {
+                    if let Some(editor) = weak.upgrade() {
+                        editor.schedule();
+                    }
+                });
+                return;
+            }
+            self.holding.set(false);
+        }
         let Some(view) = self
             .view
             .upgrade()
@@ -709,6 +836,9 @@ impl Projection {
                 .keep_jump_visible();
         }
         if formulas.is_empty() && media.is_empty() {
+            if view.opacity() < 1.0 {
+                crate::memory::mode_shown("projected");
+            }
             view.set_opacity(1.0);
         }
         self.request(formulas);
