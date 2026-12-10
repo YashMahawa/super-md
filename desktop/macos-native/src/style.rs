@@ -643,7 +643,9 @@ impl Writer<'_> {
                 cell.setBorderColor(Some(&ink.line));
                 cell.setBackgroundColor(Some(if header { &ink.raised } else { &ink.paper }));
                 pad(&cell, CELL_PAD.0, CELL_PAD.1);
-                let content = (f64::from(widths[column]) - edge).max(8.0);
+                // AppKit's fixed layout counts a cell's padding and border
+                // in its width.
+                let content = f64::from(widths[column]).max(8.0);
                 cell.setValue_type_forDimension(content, NSTextBlockValueType::AbsoluteValueType, NSTextBlockDimension::Width);
                 let top = if index == 0 { 4.0 } else { 0.0 };
                 margin(&cell, if column == 0 { indent } else { 0.0 }, top, 0.0);
