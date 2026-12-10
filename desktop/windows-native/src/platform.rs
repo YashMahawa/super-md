@@ -2239,7 +2239,11 @@ impl Window {
                 self.refresh_tabs(hwnd);
                 match self.mode.get() {
                     Mode::Live | Mode::Source => self.refresh_live(true),
-                    Mode::Read | Mode::Split => self.render(),
+                    Mode::Read => self.render(),
+                    Mode::Split => {
+                        self.render();
+                        self.refresh_live(true);
+                    }
                 }
                 Ok(json!({
                     "tabId": id,
@@ -3044,7 +3048,7 @@ impl Window {
     }
 
     unsafe fn refresh_live(&self, reparse: bool) {
-        if !matches!(self.mode.get(), Mode::Live | Mode::Source) || self.populating.get() || !self.source_loaded.get() {
+        if !matches!(self.mode.get(), Mode::Live | Mode::Source | Mode::Split) || self.populating.get() || !self.source_loaded.get() {
             return;
         }
         let source = self.source.get();
@@ -3076,8 +3080,8 @@ impl Window {
                     .sized(read_surface::logical_height(self.reader.get()))
                     .normalized()
                     .size,
-                (self.mode.get() == Mode::Source).then(|| {
-                    // Markdown marks in Source: the text's ink, part way to the page.
+                (self.mode.get() != Mode::Live).then(|| {
+                    // Markdown marks in Source and Split (as GTK): the text's ink, part way to the page.
                     let (ink, page) = (self.colors().text, self.colors().surface);
                     let mix = |shift: u32| {
                         let a = (ink >> shift) & 255;
@@ -3123,7 +3127,7 @@ impl Window {
         }
         // Live and Source both colour the editor; switching between them
         // restyles from scratch.
-        if matches!(previous, Mode::Live | Mode::Source) && mode != previous && !park {
+        if matches!(previous, Mode::Live | Mode::Source | Mode::Split) && mode != previous && !park {
             let populating = self.populating.replace(true);
             if let Some(projection) = self.live.take() {
                 projection.clear(self.source.get(), self.colors().text);
@@ -3142,7 +3146,7 @@ impl Window {
         self.layout(parent);
         if resume {
             self.refresh_live(false);
-        } else if matches!(mode, Mode::Live | Mode::Source) {
+        } else if matches!(mode, Mode::Live | Mode::Source | Mode::Split) {
             self.live_needs_parse.set(true);
             SetTimer(parent, LIVE_TIMER, 75, None);
         }
@@ -4682,7 +4686,7 @@ unsafe extern "system" fn edit_proc(
     editor_bar_after(window, hwnd, msg);
     if msg == WM_MOUSEWHEEL {
         let window = &*(state as *const Window);
-        if matches!(window.mode.get(), Mode::Live | Mode::Source) {
+        if matches!(window.mode.get(), Mode::Live | Mode::Source | Mode::Split) {
             SetTimer(GetParent(hwnd), LIVE_SCROLL_TIMER, 100, None);
         }
     }
@@ -4911,7 +4915,7 @@ unsafe extern "system" fn window_proc(
             let header = &*(lparam as *const NMHDR);
             if header.idFrom == EDIT && header.code == 0x0702 && !window.populating.get() {
                 window.highlight_reader();
-                if matches!(window.mode.get(), Mode::Live | Mode::Source) && !window.live_needs_parse.get() {
+                if matches!(window.mode.get(), Mode::Live | Mode::Source | Mode::Split) && !window.live_needs_parse.get() {
                     window.refresh_live(false);
                 }
             }
@@ -5147,7 +5151,8 @@ unsafe extern "system" fn window_proc(
                 if window.mode.get() == Mode::Split {
                     KillTimer(hwnd, 1);
                     SetTimer(hwnd, 1, 140, None);
-                } else if matches!(window.mode.get(), Mode::Live | Mode::Source) {
+                }
+                if matches!(window.mode.get(), Mode::Live | Mode::Source | Mode::Split) {
                     window.live_needs_parse.set(true);
                     KillTimer(hwnd, LIVE_TIMER);
                     SetTimer(hwnd, LIVE_TIMER, 90, None);
