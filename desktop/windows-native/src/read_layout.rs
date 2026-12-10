@@ -393,6 +393,7 @@ impl Typography {
         let mut lines = Vec::new();
         let mut scroll_width = 0.0_f32;
         let mut header = None;
+        let mut fold = None;
         let headed =
             code && !matches!(
                 block.language.as_str(),
@@ -592,13 +593,18 @@ impl Typography {
                     ..style
                 };
                 let title_indent = (1.65 * 0.89 * em).round() * zoom;
-                let mut line = self.line(&title, title_style, width - title_indent, zoom, false)?;
+                // `[!kind]-` folds to its title, `[!kind]+` can fold (as Obsidian);
+                // the chevron sits at the row's end.
+                let folded = collapsed && block.callout_fold.is_some();
+                let chevron = if block.callout_fold.is_some() { 1.8 * em * zoom } else { 0.0 };
+                let mut line = self.line(&title, title_style, width - title_indent - chevron, zoom, false)?;
                 line.x = indent + title_indent;
                 line.y = y;
                 let gap = (0.55 * 0.89 * em).round() * zoom;
-                y += line.height + if body.is_empty() { 0.0 } else { gap };
+                fold = block.callout_fold.map(|_| (line.y, line.height, folded));
+                y += line.height + if body.is_empty() || folded { 0.0 } else { gap };
                 lines.push(line);
-                fragments = body;
+                fragments = if folded { Vec::new() } else { body };
             }
             let mut start = 0;
             for (index, fragment) in fragments.iter().enumerate().filter(|(_, part)| {
@@ -667,6 +673,7 @@ impl Typography {
             diagram: pictures
                 .is_some_and(|pictures| pictures.images.contains_key(&reader::DIAGRAM)),
             code: header,
+            fold,
             overflow: (scroll_width + indent - width - padding * 2.0 - indent).max(0.0),
         })
     }
@@ -1083,6 +1090,15 @@ pub struct Tile {
     pub overflow: f32,
     /// The header row of a code block: caret, language chip, line count, copy.
     pub code: Option<CodeHeader>,
+    /// A foldable callout's title row (top, height, folded), from the tile's top.
+    pub fold: Option<(f32, f32, bool)>,
+}
+
+impl Tile {
+    /// A block folded away inside a callout: no lines, no height.
+    pub fn hidden() -> Self {
+        Self { lines: Vec::new(), height: 0.0, body_bottom: 0.0, rule: None, diagram: false, overflow: 0.0, code: None, fold: None }
+    }
 }
 
 pub struct CodeHeader {

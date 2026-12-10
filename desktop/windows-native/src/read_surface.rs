@@ -603,6 +603,9 @@ impl Surface {
                 if block.callout_start.is_some() {
                     callout = Some(self.callouts.len());
                     self.callouts.push(position..position + 1);
+                    if block.callout_fold == Some(false) {
+                        self.collapsed.insert(position);
+                    }
                 }
                 self.decorations.push(callout);
                 if let Some(slot) = callout {
@@ -688,12 +691,30 @@ impl Surface {
                     } else {
                         None
                     };
+                // A folded callout keeps only its title row; it takes the
+                // closing margin of the box's last block.
+                let fold = self.decorations[index]
+                    .map(|slot| self.callouts[slot].clone())
+                    .filter(|group| {
+                        self.blocks[group.start].callout_fold.is_some()
+                            && self.collapsed.contains(&group.start)
+                    });
+                if fold.as_ref().is_some_and(|group| group.start != index) {
+                    changed |= self.heights[index].abs() > 0.01;
+                    self.heights[index] = 0.0;
+                    self.tiles.insert(index, read_layout::Tile::hidden());
+                    continue;
+                }
+                let mut spacing = self.spacing[index];
+                if let Some(group) = &fold {
+                    spacing.below = self.spacing[group.end - 1].below;
+                }
                 if let Ok(tile) = self.typography.block(
                     &self.blocks[index],
                     self.pictures.get(&index),
                     width,
                     1.0,
-                    self.spacing[index],
+                    spacing,
                     self.decorations[index].is_some(),
                     columns,
                     self.collapsed.contains(&index),
@@ -1218,6 +1239,22 @@ impl Surface {
                 .copied()
                 .unwrap_or(0.0)
                 .min(overflow);
+            if let Some((top, height, folded)) = tile.fold {
+                // The fold chevron: down when folded, up when open.
+                let arm = height * 0.16;
+                let cx = left + width - height * 0.9;
+                let cy = y + top + height * 0.5;
+                let (a, b, c) = if folded {
+                    ((cx - arm, cy - arm * 0.5), (cx, cy + arm * 0.5), (cx + arm, cy - arm * 0.5))
+                } else {
+                    ((cx - arm, cy + arm * 0.5), (cx, cy - arm * 0.5), (cx + arm, cy + arm * 0.5))
+                };
+                let point = |(x, y): (f32, f32)| Vector2 { X: x, Y: y };
+                accent.SetColor(&ink(self.colors.text));
+                target.DrawLine(point(a), point(b), &accent, height * 0.07, None);
+                target.DrawLine(point(b), point(c), &accent, height * 0.07, None);
+                accent.SetColor(&ink(self.colors.accent));
+            }
             if let Some(header) = &tile.code {
                 let em = header.em;
                 let card = D2D1_ROUNDED_RECT {
@@ -2036,6 +2073,16 @@ impl Surface {
         header.runnable
             && (header.top..header.top + header.height).contains(&y)
             && (right - w - em * 0.4..right + em * 0.2).contains(&x)
+    }
+
+    /// Whether (x, y) is on a foldable callout's title row.
+    fn fold_at(&self, index: usize, x: f32, y: f32) -> bool {
+        let Some((top, height, _)) = self.tiles.get(&index).and_then(|tile| tile.fold) else {
+            return false;
+        };
+        let (left, width) = self.column();
+        let y = y + self.scroll - self.offsets[index];
+        (top..top + height).contains(&y) && (left..left + width).contains(&x)
     }
 
     fn code_at(&self, index: usize, x: f32, y: f32) -> Option<bool> {
@@ -3165,6 +3212,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         surface.horizontal(delta);
                     } else if surface.run_at(index, x, y) {
                         PostMessageW(GetParent(hwnd), crate::platform::READER_RUN, index, 0);
+                    } else if surface.fold_at(index, x, y) {
+                        if !surface.collapsed.remove(&index) {
+                            surface.collapsed.insert(index);
+                        }
+                        if let Some(group) = surface.decorations[index].map(|slot| surface.callouts[slot].clone()) {
+                            for block in group {
+                                surface.tiles.remove(&block);
+                            }
+                        }
+                        InvalidateRect(hwnd, null(), 0);
+                        return 0;
                     } else if let Some(copy) = surface.code_at(index, x, y) {
                         if copy {
                             if let Some(header) = surface
