@@ -35,7 +35,7 @@ internal data class FolderTree(val folder: String, val notes: List<FileEntry>, v
             return FolderTree(folder, notes, dirs, complete = notes.size < limit)
         }
 
-        private val NOTE_EXTENSIONS = setOf("md", "smd", "fmd", "markdown")
+        private val NOTE_EXTENSIONS = setOf("md", "reze", "smd", "fmd", "markdown")
 
         private fun parentOf(relative: String) = relative.substringBeforeLast('/', "")
     }

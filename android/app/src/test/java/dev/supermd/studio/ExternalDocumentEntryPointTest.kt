@@ -122,7 +122,8 @@ class ExternalDocumentEntryPointTest {
 
         // Attach the reader handler just like Compose does once WebView is ready.
         attachModelOpenHandler(model)
-        await { model.state.value.active.uri == plainNoteUri.toString() }
+        // A temporary grant is never kept, so Reze edits its own copy.
+        await { ReceivedCopies.isReceived(app, model.state.value.active.uri) && model.state.value.active.content.isNotEmpty() }
 
         assertEquals("# First external note\n", model.state.value.active.content)
         assertEquals("Note.md", model.state.value.active.name)
@@ -141,13 +142,13 @@ class ExternalDocumentEntryPointTest {
             initial = false,
             targetModel = model,
         )
-        await { model.state.value.active.uri == portableNoteUri.toString() }
+        await { model.state.value.active.name == "Archive.reze" }
 
         val openedPortable = model.state.value.active
         openedPortable.assetDirectory?.let(portableDirectories::add)
         assertTrue(openedPortable.portable)
         assertEquals("# Portable external note\n\n![diagram](assets/diagram.svg)\n", openedPortable.content)
-        assertEquals("Archive.smd", openedPortable.name)
+        assertTrue(ReceivedCopies.isReceived(app, openedPortable.uri))
         assertNull(model.state.value.error)
     }
 

@@ -4,7 +4,7 @@ package dev.supermd.studio
 internal enum class NativeExportFormat(val extension: String, val mimeType: String) {
     PDF("pdf", "application/pdf"),
     MARKDOWN("md", "text/markdown"),
-    PORTABLE_SMD("smd", "application/vnd.supermd.smd");
+    PORTABLE_SMD("reze", "application/vnd.supermd.smd");
 
     companion object {
         fun fromMime(mime: String): NativeExportFormat = when (mime.substringBefore(';').trim().lowercase()) {
@@ -17,7 +17,7 @@ internal enum class NativeExportFormat(val extension: String, val mimeType: Stri
         fun fromShareFormat(format: String): NativeExportFormat = when (format) {
             "pdf" -> PDF
             "md" -> MARKDOWN
-            "smd" -> PORTABLE_SMD
+            "smd", "reze" -> PORTABLE_SMD
             else -> error("Unsupported export format")
         }
     }
@@ -28,7 +28,7 @@ internal object ExportFilename {
     // them as format suffixes instead of turning e.g. `draft.fmd` into
     // `draft.fmd.pdf` when the user switches export format.
     private val knownSuffixes = (NativeExportFormat.entries.map { ".${it.extension}" } +
-        listOf(".fmd", ".markdown", ".txt")).sortedByDescending(String::length)
+        listOf(".smd", ".fmd", ".markdown", ".txt")).sortedByDescending(String::length)
     private val genericMimeTypes = setOf("application/octet-stream", "binary/octet-stream")
 
     /** Preserve human text and punctuation while excluding path/control and Windows-invalid characters. */
@@ -55,8 +55,12 @@ internal object ExportFilename {
         return "$stem.${format.extension}"
     }
 
-    fun suffixMatches(name: String, format: NativeExportFormat): Boolean =
-        name.substringAfterLast('.', "").equals(format.extension, ignoreCase = true)
+    fun suffixMatches(name: String, format: NativeExportFormat): Boolean {
+        val suffix = name.substringAfterLast('.', "")
+        // Portable notes are saved as .reze; older .smd files stay valid in place.
+        return suffix.equals(format.extension, ignoreCase = true) ||
+            (format == NativeExportFormat.PORTABLE_SMD && suffix.equals("smd", ignoreCase = true))
+    }
 
     /** Null/empty and octet-stream are common from generic SAF providers; extension still must match. */
     fun mimeMatches(actualMime: String?, format: NativeExportFormat): Boolean {

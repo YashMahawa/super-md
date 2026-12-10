@@ -117,8 +117,8 @@ class FolderActionsTest {
 
         // Create Portable (.smd) note inside subfolder -> writes valid portable envelope and opens active tab
         model.createFolderNote("Physics", "Lab Bundle", portable = true)
-        await { model.state.value.active.name == "Lab Bundle.smd" && model.state.value.active.portable }
-        val smdFile = File(rootDir, "Physics/Lab Bundle.smd")
+        await { model.state.value.active.name == "Lab Bundle.reze" && model.state.value.active.portable }
+        val smdFile = File(rootDir, "Physics/Lab Bundle.reze")
         assertTrue(smdFile.isFile)
         val opened = smdFile.inputStream().use(model.media::openFmd)
         assertEquals("", opened.markdown)
@@ -443,8 +443,8 @@ class FolderActionsTest {
 
             model.createFolderNote("Sem1/Math", "Workbook", portable = true)
             await {
-                model.state.value.active.name == "Workbook.smd" &&
-                    model.state.value.active.relative == "Sem1/Math/Workbook.smd"
+                model.state.value.active.name == "Workbook.reze" &&
+                    model.state.value.active.relative == "Sem1/Math/Workbook.reze"
             }
 
             // #95 granted-folder recovery: plain document URI loses direct grant, then recovers via setFolder(opaqueTreeUri)
@@ -555,7 +555,7 @@ class FolderActionsTest {
             }) {
                 model.state.value.folderRelative == "Sem1/PureMath" &&
                     model.state.value.tabs.any { it.name == "1.1 Intro.md" && it.relative == "Sem1/PureMath/1.1 Intro.md" } &&
-                    model.state.value.tabs.any { it.name == "Workbook.smd" && it.relative == "Sem1/PureMath/Workbook.smd" }
+                    model.state.value.tabs.any { it.name == "Workbook.reze" && it.relative == "Sem1/PureMath/Workbook.reze" }
             }
 
             val introTab = model.state.value.tabs.single { it.name == "1.1 Intro.md" }

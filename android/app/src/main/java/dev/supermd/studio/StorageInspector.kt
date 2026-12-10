@@ -29,7 +29,7 @@ internal object StorageInspector {
 
     private val durableNames = setOf(
         "workspace.json", "workspaces", "deleted-drafts", "closed-notes",
-        "reader-conflicts", "derived-python",
+        "reader-conflicts", "derived-python", "received",
     )
 
     fun inspect(filesDir: File, cacheDir: File): StorageReport {
@@ -39,6 +39,7 @@ internal object StorageInspector {
             category("Closed-note recovery", listOf(File(filesDir, "closed-notes"))),
             category("Reader conflict drafts", listOf(File(filesDir, "reader-conflicts"))),
             category("Execution results", listOf(File(filesDir, "derived-python"))),
+            category("Notes opened from other apps (unedited copies clear after 30 days)", listOf(File(filesDir, "received"))),
             category("Other app-owned files", listOf(filesDir), durableNames),
         )
         val legacyExecutionResults = category(

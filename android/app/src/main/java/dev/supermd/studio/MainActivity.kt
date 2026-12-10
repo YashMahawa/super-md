@@ -748,7 +748,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                         val title = request.optString("titleHint").takeIf { it.isNotBlank() }
                             ?: request.optString("filename").takeIf { it.isNotBlank() }
                         val format = request.optString("format").takeIf { it.isNotBlank() }
-                            ?: if (title?.endsWith(".smd", ignoreCase = true) == true) "smd" else "md"
+                            ?: if (title?.endsWith(".smd", ignoreCase = true) == true || title?.endsWith(".reze", ignoreCase = true) == true) "smd" else "md"
                         model.newNote(title, request.optString("content").takeIf { request.has("content") },
                             options?.optBoolean("background", false) == true, format) { created ->
                             if (created == null) reply(null, "Reze could not create a tab")

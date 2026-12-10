@@ -79,7 +79,12 @@ internal class DocumentAccessCoordinator(
         syncBlockedWriteState()
     }
 
-    fun requestDocumentAccess(uri: String, note: Note?, writing: Boolean, explicit: Boolean = false): String {
+    /**
+     * [prompt] false marks the note as needing access without raising the
+     * dialog: background autosave uses it, so a lost file never interrupts
+     * other tabs; the note's status still offers "restore file access".
+     */
+    fun requestDocumentAccess(uri: String, note: Note?, writing: Boolean, explicit: Boolean = false, prompt: Boolean = true): String {
         if (writing) {
             synchronized(blockedDocumentWrites) {
                 if (blockedDocumentWrites.none { sameDocumentUri(it, uri) }) {
@@ -90,7 +95,7 @@ internal class DocumentAccessCoordinator(
         val blockedSnapshot = blockedWritesSnapshot()
         val alreadyPrompted = promptedDocumentAccess.any { sameDocumentUri(it, uri) }
         promptedDocumentAccess.add(uri)
-        if ((!alreadyPrompted || explicit) && accessRequestsMutable.value == null) {
+        if (prompt && (!alreadyPrompted || explicit) && accessRequestsMutable.value == null) {
             val name = note?.name ?: Uri.parse(uri).lastPathSegment?.substringAfterLast('/') ?: "This note"
             accessRequestsMutable.value = DocumentAccessRequest(uri, name, note?.id, writing)
         }

@@ -103,11 +103,11 @@ class DraftTitleAndTabHandoffTest {
 
             // Portable Untitled.smd draft derives a .smd title.
             model.newNote(format = "smd")
-            waitUntil { model.state.value.active.name == "Untitled.smd" }
+            waitUntil { model.state.value.active.name == "Untitled.reze" }
             val portableId = model.state.value.active.id
             model.edit(portableId, "# Portable Draft")
             model.outline(portableId, headingsJson("Portable / Draft?"))
-            assertEquals("Portable  Draft.smd", model.state.value.active.name)
+            assertEquals("Portable  Draft.reze", model.state.value.active.name)
             assertEquals(portableId, model.lastOutlineNoteId)
 
             // File-backed Untitled.md keeps its disk filename even when headings arrive.

@@ -43,7 +43,7 @@ internal class ReaderProtocolAndOutlineCoordinator(
                     s.copy(
                         tabs = s.tabs.map {
                             if (it.id == id && it.uri == null && it.name.startsWith("Untitled")) {
-                                it.copy(name = title + if (it.portable) ".smd" else ".md")
+                                it.copy(name = title + if (it.portable) ".reze" else ".md")
                             } else it
                         },
                     )

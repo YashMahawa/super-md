@@ -10,7 +10,7 @@ class ExportFilenameTest {
         val stem = "Ångström 📚 — lesson [draft] + 50%"
         assertEquals("$stem.pdf", ExportFilename.suggestedName(stem, NativeExportFormat.PDF))
         assertEquals("$stem.md", ExportFilename.suggestedName(stem, NativeExportFormat.MARKDOWN))
-        assertEquals("$stem.smd", ExportFilename.suggestedName(stem, NativeExportFormat.PORTABLE_SMD))
+        assertEquals("$stem.reze", ExportFilename.suggestedName(stem, NativeExportFormat.PORTABLE_SMD))
     }
 
     @Test fun replacesOnlyUnsafeCharactersAndNeverCreatesAPath() {
@@ -25,8 +25,8 @@ class ExportFilenameTest {
         assertEquals("Study v2.pdf", ExportFilename.suggestedName("Study v2.MD.pdf.smd", NativeExportFormat.PDF))
         assertEquals("Study v2.md", ExportFilename.suggestedName("Study v2.SMD", NativeExportFormat.MARKDOWN))
         assertEquals("Study v2.pdf", ExportFilename.suggestedName("Study v2.fmd", NativeExportFormat.PDF))
-        assertEquals("Study v2.smd", ExportFilename.suggestedName("Study v2.markdown.txt", NativeExportFormat.PORTABLE_SMD))
-        assertEquals("Note.smd", ExportFilename.suggestedName("...", NativeExportFormat.PORTABLE_SMD))
+        assertEquals("Study v2.reze", ExportFilename.suggestedName("Study v2.markdown.txt", NativeExportFormat.PORTABLE_SMD))
+        assertEquals("Note.reze", ExportFilename.suggestedName("...", NativeExportFormat.PORTABLE_SMD))
         assertTrue(ExportFilename.suffixMatches("Ångström 📚.PDF", NativeExportFormat.PDF))
         assertFalse(ExportFilename.suffixMatches("Ångström 📚.smd", NativeExportFormat.PDF))
     }

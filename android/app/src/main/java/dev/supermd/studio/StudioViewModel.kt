@@ -222,8 +222,8 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     private fun markDocumentWriteBlocked(uri: String) = documentAccessCoordinator.markDocumentWriteBlocked(uri)
     private fun writeIsBlocked(uri: String): Boolean = documentAccessCoordinator.writeIsBlocked(uri)
     internal fun clearDocumentAccessFailure(uri: String) = documentAccessCoordinator.clearDocumentAccessFailure(uri)
-    private fun requestDocumentAccess(uri: String, note: Note?, writing: Boolean, explicit: Boolean = false): String =
-        documentAccessCoordinator.requestDocumentAccess(uri, note, writing, explicit)
+    private fun requestDocumentAccess(uri: String, note: Note?, writing: Boolean, explicit: Boolean = false, prompt: Boolean = true): String =
+        documentAccessCoordinator.requestDocumentAccess(uri, note, writing, explicit, prompt)
     fun requestWriteAccessIfBlocked(id: String, explicit: Boolean = false): Boolean =
         documentAccessCoordinator.requestWriteAccessIfBlocked(id, explicit)
     fun documentWriteNeedsAccess(id: String): Boolean = documentAccessCoordinator.documentWriteNeedsAccess(id)
@@ -299,6 +299,27 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         if (initialOpenIntentUri == key) return
         initialOpenIntentUri = key
         requestExternalOpen(uri, intentFlags, caller)
+    }
+    /**
+     * A note lent with a temporary grant (WhatsApp, Gmail, most file
+     * managers): keep a copy in Reze's own storage, so it never needs its
+     * access restored. Null when it cannot be read; the ordinary open path
+     * then reports why.
+     */
+    private fun storeReceivedCopy(uri: Uri, intentFlags: Int, caller: ExternalIntentCaller): File? = runCatching {
+        val app = getApplication<Application>()
+        val bytes = ExternalDocumentEntryGuard
+            .openVerifiedExternalInputStream(app, resolver, uri, intentFlags, caller)
+            .use { readLimited(it, 120_000_000) }
+        val prefix = bytes.copyOfRange(0, minOf(bytes.size, 32768))
+        val header = String(prefix, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        val portable = portableGzipHeader(prefix) || portableEnvelopeHeader(header)
+        ReceivedCopies.store(app, resolveDisplayName(uri), bytes, portable)
+    }.getOrNull()
+    internal fun pruneReceivedCopies() {
+        val app = getApplication<Application>()
+        val open = mutable.value.tabs.mapNotNull { it.uri }.toSet() + mutable.value.closedTabs.mapNotNull { it.uri }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { ReceivedCopies.prune(app, open) } }
     }
     internal fun handleExpiredExternalOpenGrant(uri: Uri, initial: Boolean) {
         if (initial) {
@@ -881,6 +902,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         observeActive()
         observeCustomTheme()
         migrateLegacyClosedNotes()
+        pruneReceivedCopies()
         val initialFolderJob = mutable.value.folder?.let { listFolder(Uri.parse(it), mutable.value.folderRelative) }
         initialFolderLoadJob = initialFolderJob
         if (restoredFromSnapshot) {
@@ -978,7 +1000,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 } catch (_: ExternalConflictDetectedException) {
                     autosavePending.remove(note.id)
                     change { s -> s.copy(conflictedTabIds = s.conflictedTabIds + note.id, message = t(R.string.file_changed_on_disk)) }
-                } catch(error:Exception) {if(isDocumentAccessFailure(error))requestDocumentAccess(note.uri!!,note,writing=true) else fail(t(R.string.autosave_paused, error.message.orEmpty()))}
+                } catch(error:Exception) {if(isDocumentAccessFailure(error))requestDocumentAccess(note.uri!!,note,writing=true,prompt=false) else fail(t(R.string.autosave_paused, error.message.orEmpty()))}
             }
         }
     }
@@ -1089,9 +1111,12 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             val renamed = runCatching { DocumentsContract.renameDocument(resolver, target, correctedName) }.getOrNull()
             if (renamed == null) null else {
                 // Keep the provider-returned URI; some providers move documents
-                // to a different document ID when renaming.
+                // to a different document ID when renaming, and some do not
+                // carry the picker's grant over to it.
                 target = renamed
-                metadata(target)
+                runCatching { metadata(target) }.getOrElse {
+                    error("The destination app renamed the file but no longer lets Reze write it. Choose the location again and name the file ending in .${format.extension}.")
+                }
             }
         }
         if (target != uri) {
@@ -1259,7 +1284,9 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 val target = mutable.value.tabs.find { it.id == targetId }
                 if(target != null) {
                     change {it.copy(activeId=targetId)}
-                    if (target.id !in mutable.value.conflictedTabIds) switchedUri = target.uri?.let(Uri::parse)
+                    if (target.id !in mutable.value.conflictedTabIds && !documentWriteNeedsAccess(target.id)) {
+                        switchedUri = target.uri?.let(Uri::parse)
+                    }
                 }
             }
             if(!accepted)readerBarrierFailed()
@@ -1984,6 +2011,20 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         externalCaller: ExternalIntentCaller = ExternalIntentCaller(),
         request: Long = openRequests.begin(),
     ): JSONObject {
+        if (externalIntentFlags != null && !ReceivedCopies.keepsAccess(getApplication(), uri)) {
+            val copy = withContext(Dispatchers.IO) { storeReceivedCopy(uri, externalIntentFlags, externalCaller) }
+            if (copy != null) {
+                return openNoteInternal(
+                    uri = Uri.fromFile(copy),
+                    relative = relative,
+                    headingFragment = headingFragment,
+                    scheduleDirtyAutosave = scheduleDirtyAutosave,
+                    alwaysReportError = alwaysReportError,
+                    errorPrefix = errorPrefix,
+                    request = request,
+                )
+            }
+        }
         val requestedHeading = headingFragment?.trim()?.takeIf { it.isNotEmpty() }
         val wasBlockedInitially = writeIsBlocked(uri.toString()) ||
             mutable.value.tabs.any { it.uri != null && sameDocumentUri(it.uri, uri.toString()) && writeIsBlocked(it.uri) }
@@ -2795,7 +2836,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 val fileName = validateFolderEntryName(
                     rawName = rawName,
                     isDirectory = false,
-                    currentExtension = if (portable) "smd" else "md",
+                    currentExtension = if (portable) "reze" else "md",
                 )
                 val cleanParent = normalizeRelativePath(parentRelative)
                 val folderUri = Uri.parse(folderRaw)

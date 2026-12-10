@@ -129,11 +129,11 @@ class StudioSettingsAndProtocolCoordinatorTest {
         assertEquals(0, model.headings.value.single().offset)
 
         model.newNote(format = "smd")
-        await { model.state.value.active.name == "Untitled.smd" }
+        await { model.state.value.active.name == "Untitled.reze" }
         val smdId = model.state.value.active.id
         model.edit(smdId, "# Seed")
         model.outline(smdId, JSONArray().put(JSONObject().put("id", "s1").put("title", "Portable <Draft>.").put("level", 1).put("offset", 0)))
-        assertEquals("Portable Draft.smd", model.state.value.active.name)
+        assertEquals("Portable Draft.reze", model.state.value.active.name)
         assertEquals(smdId, model.lastOutlineNoteId)
 
         model.readerEdit(smdId, "# Seed\nBody")

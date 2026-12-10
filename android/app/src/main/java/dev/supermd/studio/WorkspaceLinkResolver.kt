@@ -6,7 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 
-internal val WORKSPACE_NOTE_EXTENSIONS = listOf("md", "smd", "fmd", "markdown", "txt")
+internal val WORKSPACE_NOTE_EXTENSIONS = listOf("md", "reze", "smd", "fmd", "markdown", "txt")
 
 data class PendingHeadingJump(
     val noteId: String,

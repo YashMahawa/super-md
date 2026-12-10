@@ -372,10 +372,10 @@ class DraftSafetyConflictTest {
         model.edit(backgroundId, "v2\n")
 
         model.newNote(format = "smd")
-        waitUntil { model.state.value.active.id != backgroundId && model.state.value.active.name == "Untitled.smd" }
+        waitUntil { model.state.value.active.id != backgroundId && model.state.value.active.name == "Untitled.reze" }
         val draftId = model.state.value.active.id
         var draftAssetDir: String? = model.state.value.active.assetDirectory
-        val savedSmd = File(temp, "Derived Draft.smd")
+        val savedSmd = File(temp, "Derived Draft.reze")
         try {
             model.edit(draftId, "# Derived Draft\n\nBody\n")
             model.outline(
@@ -384,7 +384,7 @@ class DraftSafetyConflictTest {
                     JSONObject().put("id", "h-0").put("title", "Derived Draft").put("level", 1).put("offset", 0),
                 ),
             )
-            assertEquals("Derived Draft.smd", model.state.value.active.name)
+            assertEquals("Derived Draft.reze", model.state.value.active.name)
             assertEquals(draftId, model.lastOutlineNoteId)
 
             var requestedSaveAsName: String? = null
@@ -398,7 +398,7 @@ class DraftSafetyConflictTest {
             model.resolveCloseConfirmation("save")
             waitUntil { !model.state.value.tabs.any { it.id == draftId } && savedSmd.exists() && !model.state.value.busy }
 
-            assertEquals("Derived Draft.smd", requestedSaveAsName)
+            assertEquals("Derived Draft.reze", requestedSaveAsName)
             val savedPortable = savedSmd.inputStream().use(model.media::openFmd)
             try {
                 assertEquals("# Derived Draft\n\nBody\n", savedPortable.markdown)

@@ -235,7 +235,7 @@ internal fun FolderActionDialogs(
                     rawName = rawName,
                     isDirectory = kind == CreateFolderItemKind.SUBFOLDER,
                     currentExtension = when (kind) {
-                        CreateFolderItemKind.PORTABLE_NOTE -> "smd"
+                        CreateFolderItemKind.PORTABLE_NOTE -> "reze"
                         CreateFolderItemKind.MARKDOWN_NOTE -> "md"
                         CreateFolderItemKind.SUBFOLDER -> ""
                     },
@@ -258,7 +258,7 @@ internal fun FolderActionDialogs(
                     Text(stringResource(R.string.in_folder, targetLabel), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = kind == CreateFolderItemKind.MARKDOWN_NOTE, onClick = { kind = CreateFolderItemKind.MARKDOWN_NOTE }, label = { Text(".md") })
-                        FilterChip(selected = kind == CreateFolderItemKind.PORTABLE_NOTE, onClick = { kind = CreateFolderItemKind.PORTABLE_NOTE }, label = { Text(".smd") })
+                        FilterChip(selected = kind == CreateFolderItemKind.PORTABLE_NOTE, onClick = { kind = CreateFolderItemKind.PORTABLE_NOTE }, label = { Text(".reze") })
                         FilterChip(selected = kind == CreateFolderItemKind.SUBFOLDER, onClick = { kind = CreateFolderItemKind.SUBFOLDER }, label = { Text(stringResource(R.string.folder)) })
                     }
                     OutlinedTextField(
