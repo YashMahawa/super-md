@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBezierPath, NSColor, NSControlTextEditingDelegate, NSEvent, NSFont, NSResponder,
     NSScrollView, NSTableColumn, NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
@@ -115,14 +115,14 @@ define_class!(
     }
 
     unsafe impl NSTableViewDelegate for List {
-        #[unsafe(method(tableView:viewForTableColumn:row:))]
+        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn cell_for(&self, view: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
             let line = self.ivars().lines.borrow().get(row as usize)?.clone();
             let cell = HitCell::new(view.mtm(), line, self.ivars().words.borrow().clone(), self.ivars().case.get());
             Some(Retained::into_super(cell))
         }
 
-        #[unsafe(method(tableView:rowViewForRow:))]
+        #[unsafe(method_id(tableView:rowViewForRow:))]
         fn row_for(&self, view: &NSTableView, row: NSInteger) -> Option<Retained<NSTableRowView>> {
             let note = matches!(self.ivars().lines.borrow().get(row as usize), Some(Line::Note { .. }));
             Some(Retained::into_super(HitRow::new(view.mtm(), note)))
@@ -369,15 +369,6 @@ define_class!(
         fn text_changed(&self, _notification: &NSNotification) {
             self.search();
         }
-
-        #[unsafe(method(control:textView:doCommandBySelector:))]
-        fn command(&self, _control: &AnyObject, _text: &AnyObject, command: objc2::runtime::Sel) -> bool {
-            if command == objc2::sel!(cancelOperation:) {
-                self.ask(Ask::Close);
-                return true;
-            }
-            false
-        }
     }
 
     unsafe impl NSObjectProtocol for Panel {}
@@ -426,7 +417,7 @@ impl Panel {
         field.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
         field.setFont(Some(&manrope(16.0, 400.0)));
         field.setPlaceholderString(Some(ns_string!("Search across notes")));
-        field.setDelegate(Some(ProtocolObject::from_ref(&*this)));
+        unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
         this.addSubview(&field);
         let _ = this.ivars().field.set(field);
         let _ = this.ivars().table.set(table);

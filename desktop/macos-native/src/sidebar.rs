@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBezierPath, NSColor, NSControlTextEditingDelegate, NSEvent, NSFont, NSOutlineView,
     NSOutlineViewDataSource, NSOutlineViewDelegate, NSResponder, NSScrollView, NSTableColumn, NSTableRowView,
@@ -166,7 +166,7 @@ define_class!(
     }
 
     unsafe impl NSOutlineViewDelegate for Tree {
-        #[unsafe(method(outlineView:viewForTableColumn:item:))]
+        #[unsafe(method_id(outlineView:viewForTableColumn:item:))]
         fn cell_for(&self, view: &NSOutlineView, _column: Option<&NSTableColumn>, item: &AnyObject) -> Option<Retained<NSView>> {
             let node = self.node(Some(item))?;
             let nodes = self.ivars().nodes.borrow();
@@ -175,7 +175,7 @@ define_class!(
             Some(Retained::into_super(cell))
         }
 
-        #[unsafe(method(outlineView:rowViewForItem:))]
+        #[unsafe(method_id(outlineView:rowViewForItem:))]
         fn row_for(&self, view: &NSOutlineView, _item: &AnyObject) -> Option<Retained<NSTableRowView>> {
             Some(Retained::into_super(Row::new(view.mtm())))
         }
@@ -412,8 +412,7 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
             let state = self.ivars();
-            let selected = self
-                .superview()
+            let selected = unsafe { self.superview() }
                 .and_then(|row| row.downcast::<NSTableRowView>().ok())
                 .is_some_and(|row| row.isSelected());
             let bounds = self.bounds();
@@ -591,7 +590,8 @@ impl Pane {
                     round(r, 22.0, &ink.accent);
                     &ink.on_accent
                 } else {
-                    round(r, 22.0, if hover == Some(spot) { &mix(&ink.raised, &ink.text, 0.08) } else { &ink.raised });
+                    let fill = if hover == Some(spot) { mix(&ink.raised, &ink.text, 0.08) } else { ink.raised.clone() };
+                    round(r, 22.0, &fill);
                     &ink.text
                 };
                 let text = width(label, &pill_font());
@@ -599,7 +599,8 @@ impl Pane {
             }
             if !contents {
                 // The folder's name, with the step up to its parent.
-                round(at.up, 10.0, if hover == Some(Spot::Up) { &mix(&ink.raised, &ink.text, 0.08) } else { &ink.raised });
+                let fill = if hover == Some(Spot::Up) { mix(&ink.raised, &ink.text, 0.08) } else { ink.raised.clone() };
+                round(at.up, 10.0, &fill);
                 chevron_up(at.up, &ink.text);
                 let name = ivars.folder.borrow();
                 draw_text(&name, &manrope(19.0, 700.0), &ink.text, 50.0, at.up.origin.y + 16.0, size.width - 64.0);
@@ -694,7 +695,7 @@ impl Sidebar {
         filter.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
         filter.setFont(Some(&manrope(15.0, 400.0)));
         filter.setPlaceholderString(Some(ns_string!("Filter this folder")));
-        filter.setDelegate(Some(ProtocolObject::from_ref(&*tree)));
+        unsafe { filter.setDelegate(Some(ProtocolObject::from_ref(&*tree))) };
         pane.addSubview(&filter);
         let _ = pane.ivars().filter.set(filter.clone());
         let _ = pane.ivars().list.set(list);

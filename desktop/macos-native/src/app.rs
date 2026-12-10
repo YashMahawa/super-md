@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSTextView, NSTextViewDelegate, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    ns_string, NSArray, NSDistributedNotificationCenter, NSNotification, NSObject, NSObjectProtocol, NSPoint,
+    ns_string, NSArray, NSDistributedNotificationCenter, NSNotification, NSNumber, NSObject, NSObjectProtocol, NSPoint,
     NSRect, NSSize, NSString, NSUserDefaults,
 };
 use serde_json::{json, Value};
@@ -1335,7 +1335,7 @@ impl Delegate {
         let Some(range) = range else { return };
         let (Some(layout), Some(container)) = (unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else { return };
         let glyphs = unsafe { layout.glyphRangeForCharacterRange_actualCharacterRange(range, std::ptr::null_mut()) };
-        let line = unsafe { layout.boundingRectForGlyphRange_inTextContainer(objc2_foundation::NSRange::new(glyphs.location, 1), &container) };
+        let line = layout.boundingRectForGlyphRange_inTextContainer(objc2_foundation::NSRange::new(glyphs.location, 1), &container);
         let clip = scroll.contentView();
         let top = (line.origin.y + text.textContainerInset().height - 12.0).max(0.0);
         let room = (text.frame().size.height - clip.bounds().size.height).max(0.0);
@@ -1357,7 +1357,7 @@ impl Delegate {
             let this = self.retain();
             crate::search_panel::Panel::new(self.mtm(), content.bounds(), move |ask| this.search_answer(ask))
         });
-        if panel.superview().is_none() {
+        if unsafe { panel.superview() }.is_none() {
             panel.setFrame(content.bounds());
             content.addSubview(panel);
         }
