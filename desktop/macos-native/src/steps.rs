@@ -105,6 +105,8 @@ pub trait Host {
     /// Paint Read again where it is (a deck changed step).
     fn repaint(&self);
     fn ink(&self) -> Ink;
+    /// Show the `index`-th tab (for the probe).
+    fn switch_tab(&self, index: usize);
     /// The note's folder, for pictures.
     fn folder(&self) -> Option<PathBuf>;
 }
@@ -562,22 +564,32 @@ fn close<H: Host>(host: &H) {
 
 /// For the real-machine probe: work the first deck as a reader would,
 /// from `script`, `;`-separated: `next`, `previous`, `dot:N`, `present`
-/// (clicks on its controls), `key:CODE`, or `deck:N` (work the note's
-/// N-th deck from here on, scrolled to the top). Every step but the last
-/// runs at once; the last goes through AppKit's event queue, as a real
-/// click or key does.
+/// (clicks on its controls), `key:CODE`, `deck:N` (work the note's N-th
+/// deck from here on, scrolled to the top) or `tab:N` (show that tab).
+/// Every step but the last runs at once; the last click or key goes
+/// through AppKit's event queue, as a real one does.
 pub fn probe<H: Host>(host: &H, script: &str) {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    let Some((window, text)) = host.reader() else { return };
     let commands: Vec<&str> = script.split(';').map(str::trim).filter(|c| !c.is_empty()).collect();
     let mut which = 0usize;
-    window.makeFirstResponder(Some(&text as &NSResponder));
-    scroll_to_deck(&text, which);
+    let mut scrolled = false;
     for (index, command) in commands.iter().enumerate() {
+        if let Some(n) = command.strip_prefix("tab:") {
+            host.switch_tab(n.parse().unwrap_or(0));
+            eprintln!("reze-probe deck {command}");
+            continue;
+        }
+        let Some((window, text)) = host.reader() else { return };
+        window.makeFirstResponder(Some(&text as &NSResponder));
         if let Some(n) = command.strip_prefix("deck:") {
             which = n.parse().unwrap_or(0);
             scroll_to_deck(&text, which);
+            scrolled = true;
             continue;
+        }
+        if !scrolled {
+            scroll_to_deck(&text, which);
+            scrolled = true;
         }
         let events = probe_events(host, &window, &text, which, command);
         let last = index + 1 == commands.len();

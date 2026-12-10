@@ -1132,6 +1132,10 @@ impl crate::steps::Host for Delegate {
         Delegate::ink(self).1
     }
 
+    fn switch_tab(&self, index: usize) {
+        self.switch_to(index);
+    }
+
     fn folder(&self) -> Option<PathBuf> {
         self.ivars().path.borrow().as_deref().and_then(|path| path.parent()).map(PathBuf::from)
     }

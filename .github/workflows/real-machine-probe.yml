@@ -181,6 +181,8 @@ jobs:
             shot present read '{"scheme":"light"}' --deck "present;key:124"
             shot present-dark read '{"scheme":"dark"}' --deck "next;present;key:124"
             shot present-exit read '{"scheme":"light"}' --deck "present;key:124;key:53"
+            # A deck keeps its step while another tab is on screen.
+            shot steps-tabs read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/parity.md" --deck "tab:0;next;next;tab:1;tab:0"
           fi
           { echo "| Shot | Window shown (ms) | Memory (MB) |"; echo "|---|---|---|"
             python3 -c "import json;[print(f\"| {r['mode']} | {r['windowShownMs']} | {r['rssMB']} |\") for r in map(json.loads,open('probe/report.jsonl'))]"; } >> $GITHUB_STEP_SUMMARY
