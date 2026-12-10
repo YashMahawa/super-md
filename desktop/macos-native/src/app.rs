@@ -7,17 +7,19 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSAutoresizingMaskOptions,
-    NSBackingStoreType, NSMenu, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSScrollView,
-    NSSegmentSwitchTracking, NSSegmentedControl, NSTextDelegate, NSTextView, NSTextViewDelegate,
-    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy,
+    NSApplicationDelegate, NSAutoresizingMaskOptions, NSBackingStoreType, NSMenu, NSMenuItem, NSModalResponseOK,
+    NSOpenPanel, NSPopUpButton, NSScrollView, NSSegmentSwitchTracking, NSSegmentedControl, NSTextDelegate,
+    NSTextView, NSTextViewDelegate, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    ns_string, NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    ns_string, NSArray, NSDistributedNotificationCenter, NSNotification, NSObject, NSObjectProtocol, NSPoint,
+    NSRect, NSSize, NSString, NSUserDefaults,
 };
+use serde_json::{json, Value};
 
+use crate::settings::Settings;
 use crate::style;
-use objc2_app_kit::NSAppearanceCustomization;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -29,7 +31,13 @@ enum Mode {
 #[derive(Default)]
 pub struct State {
     window: OnceCell<Retained<NSWindow>>,
+    scroll: OnceCell<Retained<NSScrollView>>,
     text: OnceCell<Retained<NSTextView>>,
+    settings: OnceCell<Settings>,
+    /// The saved appearance (`crate::theme`).
+    appearance: RefCell<Value>,
+    /// The text width Read last laid pictures out for.
+    laid_width: Cell<f64>,
     modes: OnceCell<Retained<NSSegmentedControl>>,
     path: RefCell<Option<PathBuf>>,
     source: RefCell<String>,
@@ -53,8 +61,15 @@ define_class!(
             self.build();
             let mut args = std::env::args_os().skip(1);
             let mut path = None;
+            let mut settings = false;
+            let mut scroll_end = false;
             while let Some(arg) = args.next() {
-                if arg == "--mode" {
+                if arg == "--settings" {
+                    settings = true;
+                } else if arg == "--scroll-end" {
+                    // For the probe: show the end of the note.
+                    scroll_end = true;
+                } else if arg == "--mode" {
                     let mode = match args.next().and_then(|m| m.into_string().ok()).as_deref() {
                         Some("live") => Mode::Live,
                         Some("source") => Mode::Source,
@@ -69,6 +84,15 @@ define_class!(
                 Some(path) => self.open_path(path),
                 None => self.show_welcome(),
             }
+            if scroll_end {
+                if let Some(text) = self.ivars().text.get() {
+                    let length = unsafe { text.textStorage() }.map_or(0, |storage| storage.length());
+                    text.scrollRangeToVisible(objc2_foundation::NSRange::new(length, 0));
+                }
+            }
+            if settings {
+                self.show_settings(None);
+            }
             // For the real-machine probe: how long until the note is on screen.
             if let Some(start) = START.get() {
                 eprintln!("reze-probe shown-ms={}", start.elapsed().as_millis());
@@ -81,7 +105,20 @@ define_class!(
         }
     }
 
-    unsafe impl NSWindowDelegate for Delegate {}
+    unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            let live = self.ivars().window.get().is_some_and(|window| window.inLiveResize());
+            if !live {
+                self.refit();
+            }
+        }
+
+        #[unsafe(method(windowDidEndLiveResize:))]
+        fn window_did_end_live_resize(&self, _notification: &NSNotification) {
+            self.refit();
+        }
+    }
     unsafe impl NSTextDelegate for Delegate {
         #[unsafe(method(textDidChange:))]
         fn text_did_change(&self, _notification: &NSNotification) {
@@ -118,6 +155,39 @@ define_class!(
         #[unsafe(method(showRead:))]
         fn show_read(&self, _sender: Option<&AnyObject>) {
             self.set_mode(Mode::Read as u8);
+        }
+
+        #[unsafe(method(showSettings:))]
+        fn show_settings(&self, _sender: Option<&AnyObject>) {
+            let settings = self.ivars().settings.get_or_init(|| {
+                let target: &AnyObject = self;
+                Settings::new(self.mtm(), target, sel!(schemeChosen:), sel!(accentChosen:))
+            });
+            settings.show(&self.ivars().appearance.borrow());
+        }
+
+        #[unsafe(method(schemeChosen:))]
+        fn scheme_chosen(&self, sender: &NSPopUpButton) {
+            let index = sender.indexOfSelectedItem();
+            if let Some((id, _)) = usize::try_from(index).ok().and_then(|index| crate::theme::SCHEMES.get(index)) {
+                self.choose("scheme", json!(id));
+            }
+        }
+
+        #[unsafe(method(accentChosen:))]
+        fn accent_chosen(&self, sender: &NSPopUpButton) {
+            let index = sender.indexOfSelectedItem();
+            if let Some((id, _)) = usize::try_from(index).ok().and_then(|index| crate::theme::ACCENTS.get(index)) {
+                self.choose("accent", json!(id));
+            }
+        }
+
+        /// macOS switched between light and dark.
+        #[unsafe(method(systemAppearanceChanged:))]
+        fn system_appearance_changed(&self, _notification: &NSNotification) {
+            if crate::theme::chosen_scheme(&self.ivars().appearance.borrow()) == "system" {
+                self.apply_appearance();
+            }
         }
 
         #[unsafe(method(openDocument:))]
@@ -219,13 +289,28 @@ impl Delegate {
         text.setUsesFindBar(true);
         text.setIncrementalSearchingEnabled(true);
         text.setDelegate(Some(ProtocolObject::from_ref(self)));
+        // Tables and code blocks are TextKit 1 text blocks: asking for the
+        // layout manager settles the view on TextKit 1 before any arrive.
+        let _ = unsafe { text.layoutManager() };
         content.addSubview(&scroll as &NSView);
 
         let _ = self.ivars().window.set(window.clone());
+        let _ = self.ivars().scroll.set(scroll);
         let _ = self.ivars().text.set(text);
         let _ = self.ivars().modes.set(modes);
         self.ivars().mode.set(Mode::Read as u8);
+        *self.ivars().appearance.borrow_mut() = crate::theme::load();
+        self.apply_colors();
         self.build_menu(mtm);
+        let observer: &AnyObject = self;
+        unsafe {
+            NSDistributedNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                observer,
+                sel!(systemAppearanceChanged:),
+                Some(ns_string!("AppleInterfaceThemeChangedNotification")),
+                None,
+            );
+        }
         window.makeKeyAndOrderFront(None);
         let app = NSApplication::sharedApplication(mtm);
         #[allow(deprecated)]
@@ -251,7 +336,7 @@ impl Delegate {
             holder.setSubmenu(Some(&menu));
             bar.addItem(&holder);
         };
-        submenu("Reze", vec![item("Quit Reze", Some(sel!(terminate:)), "q")]);
+        submenu("Reze", vec![item("Settings…", Some(sel!(showSettings:)), ","), item("Quit Reze", Some(sel!(terminate:)), "q")]);
         submenu("File", vec![item("Open…", Some(sel!(openDocument:)), "o"), item("Save", Some(sel!(saveDocument:)), "s")]);
         submenu(
             "Edit",
@@ -327,23 +412,110 @@ impl Delegate {
         self.show();
     }
 
-    /// Fill the text view for the current mode.
+    /// Save one appearance choice and repaint with it.
+    fn choose(&self, key: &str, value: Value) {
+        match crate::theme::save(key, value.clone()) {
+            Ok(saved) => *self.ivars().appearance.borrow_mut() = saved,
+            Err(error) => {
+                eprintln!("Could not save appearance: {error}");
+                self.ivars().appearance.borrow_mut()[key] = value;
+            }
+        }
+        self.apply_appearance();
+    }
+
+    /// Whether macOS itself is dark.
+    fn system_dark() -> bool {
+        NSUserDefaults::standardUserDefaults()
+            .stringForKey(ns_string!("AppleInterfaceStyle"))
+            .is_some_and(|style| style.to_string().eq_ignore_ascii_case("dark"))
+    }
+
+    /// The scheme to paint (light, dark or black) and its colours.
+    fn ink(&self) -> (&'static str, style::Ink) {
+        let value = self.ivars().appearance.borrow();
+        let scheme = crate::theme::scheme(&value, Self::system_dark());
+        (scheme, style::Ink::new(&value, scheme))
+    }
+
+    /// Window chrome in the scheme: AppKit's own light or dark look (or the
+    /// system's), and the page and its frame in the palette's colours.
+    fn apply_colors(&self) {
+        let (scheme, ink) = self.ink();
+        let chosen = crate::theme::chosen_scheme(&self.ivars().appearance.borrow()).to_owned();
+        let app = NSApplication::sharedApplication(self.mtm());
+        let appearance = match (chosen.as_str(), scheme) {
+            ("system", _) => None,
+            (_, "light") => NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua }),
+            _ => NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }),
+        };
+        app.setAppearance(appearance.as_deref());
+        if let Some(window) = self.ivars().window.get() {
+            window.setBackgroundColor(Some(&ink.frame));
+        }
+        if let Some(scroll) = self.ivars().scroll.get() {
+            scroll.setBackgroundColor(&ink.paper);
+        }
+        if let Some(text) = self.ivars().text.get() {
+            text.setBackgroundColor(&ink.paper);
+            text.setDrawsBackground(true);
+            text.setInsertionPointColor(Some(&ink.text));
+        }
+    }
+
+    fn apply_appearance(&self) {
+        self.apply_colors();
+        self.render(true);
+    }
+
+    /// The width text takes in the view.
+    fn text_width(&self) -> f64 {
+        let Some(text) = self.ivars().text.get() else { return 600.0 };
+        match unsafe { text.textContainer() } {
+            Some(container) => container.size().width - 2.0 * container.lineFragmentPadding(),
+            None => text.bounds().size.width - 2.0 * text.textContainerInset().width,
+        }
+    }
+
+    /// After a resize: pictures are fitted to the text width, so Read lays
+    /// a note with pictures out again when that width changed.
+    fn refit(&self) {
+        if self.mode() != Mode::Read || !self.ivars().source.borrow().contains("![") {
+            return;
+        }
+        if (self.text_width() - self.ivars().laid_width.get()).abs() >= 1.0 {
+            self.render(true);
+        }
+    }
+
+    /// Fill the text view for the current mode, from the top.
     fn show(&self) {
+        self.render(false);
+    }
+
+    /// Fill the text view for the current mode; `keep` holds the scroll
+    /// position (a repaint), else the note shows from the top.
+    fn render(&self, keep: bool) {
         let Some(text) = self.ivars().text.get() else { return };
         let source = self.ivars().source.borrow().clone();
         let mode = self.mode();
+        let (_, ink) = self.ink();
         let content = match mode {
             Mode::Read => {
                 let window = self.ivars().window.get();
                 let scale = window.map(|w| w.backingScaleFactor()).unwrap_or(2.0);
-                let dark = window
-                    .map(|w| w.effectiveAppearance().name().to_string().contains("Dark"))
-                    .unwrap_or(false);
-                style::read(&source, scale, dark)
+                let path = self.ivars().path.borrow().clone();
+                let width = self.text_width();
+                self.ivars().laid_width.set(width);
+                let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width };
+                style::read(&source, &page)
             }
-            Mode::Source => style::source(&source),
-            Mode::Live => style::live(&source),
+            Mode::Source => style::source(&source, &ink),
+            Mode::Live => style::live(&source, &ink),
         };
+        let scroll = self.ivars().scroll.get();
+        let origin = scroll.map(|scroll| scroll.contentView().bounds().origin);
+        let selection = text.selectedRange();
         self.ivars().applying.set(true);
         if let Some(storage) = unsafe { text.textStorage() } {
             storage.setAttributedString(&content);
@@ -351,14 +523,25 @@ impl Delegate {
         self.ivars().applying.set(false);
         text.setEditable(mode != Mode::Read);
         text.setContinuousSpellCheckingEnabled(mode != Mode::Read);
-        text.scrollRangeToVisible(objc2_foundation::NSRange::new(0, 0));
+        match (keep, scroll, origin) {
+            (true, Some(scroll), Some(origin)) => {
+                if selection.end() <= content.length() {
+                    text.setSelectedRange(selection);
+                }
+                let clip = scroll.contentView();
+                clip.scrollToPoint(origin);
+                scroll.reflectScrolledClipView(&clip);
+            }
+            _ => text.scrollRangeToVisible(objc2_foundation::NSRange::new(0, 0)),
+        }
     }
 
     /// Live restyles in place after an edit, keeping the caret.
     fn restyle_live(&self) {
         let Some(text) = self.ivars().text.get() else { return };
         let selection = text.selectedRange();
-        let styled = style::live(&self.ivars().source.borrow());
+        let (_, ink) = self.ink();
+        let styled = style::live(&self.ivars().source.borrow(), &ink);
         self.ivars().applying.set(true);
         if let Some(storage) = unsafe { text.textStorage() } {
             storage.beginEditing();

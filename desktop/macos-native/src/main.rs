@@ -4,10 +4,19 @@
 
 #[cfg(target_os = "macos")]
 mod app;
+// Platform-free parts, also built (and tested) on other systems.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod layout;
 #[cfg(target_os = "macos")]
 mod math;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod seed;
+#[cfg(target_os = "macos")]
+mod settings;
 #[cfg(target_os = "macos")]
 mod style;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod theme;
 
 #[cfg(target_os = "macos")]
 fn main() {

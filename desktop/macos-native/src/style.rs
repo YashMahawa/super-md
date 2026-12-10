@@ -1,16 +1,29 @@
 //! Attributed text for the three modes, built from the shared document model.
 
+use std::path::Path;
+
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2::AnyThread;
 use objc2_app_kit::{
-    NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightRegular,
-    NSForegroundColorAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
-    NSStrikethroughStyleAttributeName, NSBackgroundColorAttributeName,
+    NSAttributedStringAttachmentConveniences, NSBackgroundColorAttributeName, NSColor, NSFont,
+    NSFontAttributeName, NSFontWeightBold, NSFontWeightRegular, NSFontWeightSemibold,
+    NSForegroundColorAttributeName, NSImage, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+    NSStrikethroughStyleAttributeName, NSTextAlignment, NSTextAttachment, NSTextBlock, NSTextBlockLayer,
+    NSTextBlockValueType, NSTextTable, NSTextTableBlock, NSTextTableLayoutAlgorithm,
 };
-use objc2_foundation::{NSAttributedString, NSDictionary, NSMutableAttributedString, NSNumber, NSString};
-use smd_document::{BlockKind, RunKind, BOLD, ITALIC, STRIKE};
+use objc2_foundation::{
+    NSArray, NSAttributedString, NSData, NSDictionary, NSMutableAttributedString, NSNumber, NSPoint, NSRect,
+    NSRectEdge, NSSize, NSString,
+};
+use serde_json::Value;
+use smd_document::{Block, BlockKind, FormulaImage, Run, RunKind, BOLD, ITALIC, STRIKE};
 
 pub const BODY: f64 = 16.0;
+
+/// Table cells and code blocks, as the GTK app pads them.
+const CELL_PAD: (f64, f64) = (12.0, 8.0);
+const CODE_PAD: (f64, f64) = (18.0, 14.0);
 
 fn heading_size(level: u8) -> f64 {
     match level {
@@ -19,6 +32,64 @@ fn heading_size(level: u8) -> f64 {
         3 => 20.0,
         _ => 17.0,
     }
+}
+
+/// The colours a page is painted in: the chosen palette's, or macOS's own
+/// (which follow the system's light and dark) for the System accent.
+pub struct Ink {
+    pub dark: bool,
+    pub paper: Retained<NSColor>,
+    /// The window around the page.
+    pub frame: Retained<NSColor>,
+    pub text: Retained<NSColor>,
+    /// The text colour as RGB, for formulas drawn as pictures.
+    pub text_rgb: [u8; 3],
+    pub muted: Retained<NSColor>,
+    pub faint: Retained<NSColor>,
+    pub accent: Retained<NSColor>,
+    pub line: Retained<NSColor>,
+    /// Table headers: the raised surface.
+    pub raised: Retained<NSColor>,
+    /// Code blocks and inline code.
+    pub code: Retained<NSColor>,
+}
+
+fn color(rgb: u32) -> Retained<NSColor> {
+    let [r, g, b] = crate::theme::rgb(rgb).map(|c| f64::from(c) / 255.0);
+    NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0)
+}
+
+impl Ink {
+    pub fn new(value: &Value, scheme: &str) -> Self {
+        let role = |name: &str| crate::theme::role(value, scheme, name);
+        let dark = scheme != "light";
+        let text_rgb = role("text").map(crate::theme::rgb).unwrap_or(if dark { [236, 236, 236] } else { [28, 28, 30] });
+        let pick = |name: &str, system: fn() -> Retained<NSColor>| role(name).map(color).unwrap_or_else(system);
+        Self {
+            dark,
+            paper: pick("surface", NSColor::textBackgroundColor),
+            frame: pick("surface-low", NSColor::windowBackgroundColor),
+            text: pick("text", NSColor::textColor),
+            text_rgb,
+            muted: pick("muted", NSColor::secondaryLabelColor),
+            faint: role("muted").map(|rgb| color(rgb).colorWithAlphaComponent(0.55)).unwrap_or_else(NSColor::tertiaryLabelColor),
+            accent: pick("primary", NSColor::controlAccentColor),
+            line: pick("outline", NSColor::separatorColor),
+            raised: role("surface-high").map(color).unwrap_or_else(|| NSColor::textColor().colorWithAlphaComponent(0.07)),
+            code: crate::theme::code_background(value, scheme)
+                .map(color)
+                .unwrap_or_else(|| NSColor::textColor().colorWithAlphaComponent(0.055)),
+        }
+    }
+}
+
+/// What Read needs besides the note: the screen, colours, the note's folder
+/// (for pictures) and the width text can take.
+pub struct Page<'a> {
+    pub scale: f64,
+    pub ink: &'a Ink,
+    pub folder: Option<&'a Path>,
+    pub width: f64,
 }
 
 struct Look {
@@ -74,24 +145,134 @@ fn append(target: &NSMutableAttributedString, text: &str, look: &Look) {
     target.appendAttributedString(&piece);
 }
 
-/// Read mode: the note as the reader sees it.
-pub fn read(source: &str, scale: f64, dark: bool) -> Retained<NSMutableAttributedString> {
-    let out = NSMutableAttributedString::new();
-    let blocks = smd_document::rich_presentation(source);
-    // Every formula of the note in one engine pass.
-    let snippets: Vec<smd_document::MathSnippet> = blocks
-        .iter()
-        .flat_map(|block| block.runs.iter())
-        .filter(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
-        .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
-        .collect();
-    let mut formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) }.into_iter();
-    let ink_rgb = if dark { [236, 236, 236] } else { [28, 28, 30] };
-    let ink = NSColor::textColor();
-    let muted = NSColor::secondaryLabelColor();
-    let accent = NSColor::controlAccentColor();
-    let shade = NSColor::quaternaryLabelColor();
-    for block in blocks {
+/// An attachment (a picture or formula) carrying the paragraph's style, so
+/// it stays inside its table cell or code block.
+fn append_attachment(target: &NSMutableAttributedString, attachment: &NSAttributedString, paragraph: &NSMutableParagraphStyle) {
+    let piece = NSMutableAttributedString::new();
+    piece.appendAttributedString(attachment);
+    let length = piece.length();
+    unsafe {
+        piece.addAttribute_value_range(
+            NSParagraphStyleAttributeName,
+            paragraph as &AnyObject,
+            objc2_foundation::NSRange::new(0, length),
+        );
+    }
+    target.appendAttributedString(&piece);
+}
+
+/// Pad every side of a text block: `x` left and right, `y` top and bottom.
+fn pad(block: &NSTextBlock, x: f64, y: f64) {
+    let absolute = NSTextBlockValueType::AbsoluteValueType;
+    for (edge, width) in [(NSRectEdge::MinX, x), (NSRectEdge::MaxX, x), (NSRectEdge::MinY, y), (NSRectEdge::MaxY, y)] {
+        block.setWidth_type_forLayer_edge(width, absolute, NSTextBlockLayer::Padding, edge);
+    }
+}
+
+fn margin(block: &NSTextBlock, left: f64, top: f64, bottom: f64) {
+    let absolute = NSTextBlockValueType::AbsoluteValueType;
+    block.setWidth_type_forLayer_edge(left, absolute, NSTextBlockLayer::Margin, NSRectEdge::MinX);
+    block.setWidth_type_forLayer_edge(top, absolute, NSTextBlockLayer::Margin, NSRectEdge::MinY);
+    block.setWidth_type_forLayer_edge(bottom, absolute, NSTextBlockLayer::Margin, NSRectEdge::MaxY);
+}
+
+fn in_block(style: &NSMutableParagraphStyle, block: Retained<NSTextBlock>) {
+    style.setTextBlocks(&NSArray::from_retained_slice(&[block]));
+}
+
+/// Formulas typeset ahead, handed out in reading order.
+struct Formulas(std::vec::IntoIter<Option<FormulaImage>>);
+
+struct Writer<'a> {
+    out: Retained<NSMutableAttributedString>,
+    page: &'a Page<'a>,
+    formulas: Formulas,
+}
+
+impl Writer<'_> {
+    /// One paragraph's runs. `bold` makes every run bold (headings, table
+    /// headers); `room` is the width a picture may take.
+    fn runs(&mut self, runs: &[Run], size: f64, para: &Retained<NSMutableParagraphStyle>, bold: bool, quiet: bool, room: f64) {
+        let ink = self.page.ink;
+        for run in runs {
+            let code = run.kind == RunKind::Code;
+            let math = matches!(run.kind, RunKind::Math | RunKind::DisplayMath);
+            let look = Look {
+                font: font(size, bold || run.marks & BOLD != 0, run.marks & ITALIC != 0, code || math),
+                color: if run.target.is_some() && run.kind != RunKind::Image {
+                    ink.accent.clone()
+                } else if quiet {
+                    ink.muted.clone()
+                } else {
+                    ink.text.clone()
+                },
+                paragraph: para.clone(),
+                strike: run.marks & STRIKE != 0,
+                shade: code.then(|| ink.code.clone()),
+            };
+            if math {
+                let image = self.formulas.0.next().flatten();
+                if let Some(picture) = image.and_then(|image| crate::math::attachment(&image, size, self.page.scale, ink.text_rgb)) {
+                    if run.kind == RunKind::DisplayMath {
+                        append(&self.out, "\n", &look);
+                    }
+                    append_attachment(&self.out, &picture, para);
+                    if run.kind == RunKind::DisplayMath {
+                        append(&self.out, "\n", &look);
+                    }
+                    continue;
+                }
+            }
+            if run.kind == RunKind::Image {
+                if let Some(picture) = run.target.as_deref().and_then(|target| self.picture(target, room)) {
+                    append_attachment(&self.out, &picture, para);
+                    continue;
+                }
+                let alt = if run.text.is_empty() { "picture" } else { run.text.as_str() };
+                append(&self.out, &format!("[{alt}]"), &Look { color: ink.muted.clone(), ..look });
+                continue;
+            }
+            append(&self.out, &run.text, &look);
+        }
+    }
+
+    /// A local picture as an attachment, shrunk to fit `room`.
+    fn picture(&self, target: &str, room: f64) -> Option<Retained<NSAttributedString>> {
+        let path = crate::layout::picture_path(target, self.page.folder)?;
+        if !path.is_file() {
+            return None;
+        }
+        let vector = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
+        let (image, size) = if vector {
+            svg_picture(&path, room, self.page.scale)?
+        } else {
+            let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(&path.to_string_lossy()))?;
+            // Pixels, as a browser and the GTK app size a picture: a photo's
+            // DPI (577 in some scans) would otherwise shrink it to a stamp.
+            let pixels = image
+                .representations()
+                .firstObject()
+                .map(|rep| (rep.pixelsWide() as f64, rep.pixelsHigh() as f64))
+                .filter(|(w, h)| *w > 0.0 && *h > 0.0);
+            let size = pixels.unwrap_or_else(|| {
+                let size = image.size();
+                (size.width, size.height)
+            });
+            (image, size)
+        };
+        let (width, height) = crate::layout::fit(size, room);
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        image.setSize(NSSize::new(width, height));
+        let attachment = NSTextAttachment::new();
+        attachment.setImage(Some(&image));
+        attachment.setBounds(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height)));
+        Some(NSAttributedString::attributedStringWithAttachment(&attachment))
+    }
+
+    fn paragraph_block(&mut self, block: &Block) {
+        let ink = self.page.ink;
         let (size, before, after) = match block.kind {
             BlockKind::Heading => (heading_size(block.level), 18.0, 6.0),
             _ => (BODY, 0.0, 10.0),
@@ -99,50 +280,145 @@ pub fn read(source: &str, scale: f64, dark: bool) -> Retained<NSMutableAttribute
         let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
         let para = paragraph(before, after, indent, if block.kind == BlockKind::Heading { 1.1 } else { 1.35 });
         if block.kind == BlockKind::Rule {
-            append(&out, "\u{2014}\u{2014}\u{2014}\n", &Look { font: font(BODY, false, false, false), color: muted.clone(), paragraph: para, strike: false, shade: None });
-            continue;
+            append(&self.out, "\u{2014}\u{2014}\u{2014}\n", &Look { font: font(BODY, false, false, false), color: ink.muted.clone(), paragraph: para, strike: false, shade: None });
+            return;
         }
-        for run in &block.runs {
-            let code = block.kind == BlockKind::Code || run.kind == RunKind::Code;
-            let math = matches!(run.kind, RunKind::Math | RunKind::DisplayMath);
-            let bold = run.marks & BOLD != 0 || block.kind == BlockKind::Heading || block.table_header;
-            let look = Look {
-                font: font(size, bold, run.marks & ITALIC != 0, code || math),
-                color: if run.target.is_some() { accent.clone() } else if block.quote_depth > 0 { muted.clone() } else { ink.clone() },
-                paragraph: para.clone(),
-                strike: run.marks & STRIKE != 0,
-                shade: if code && block.kind != BlockKind::Code { Some(shade.clone()) } else { None },
-            };
-            if math {
-                if let Some(picture) = formulas.next().flatten().and_then(|image| crate::math::attachment(&image, size, scale, ink_rgb)) {
-                    if run.kind == RunKind::DisplayMath {
-                        append(&out, "\n", &look);
-                    }
-                    out.appendAttributedString(&picture);
-                    if run.kind == RunKind::DisplayMath {
-                        append(&out, "\n", &look);
-                    }
-                    continue;
-                }
-            }
-            let text = match run.kind {
-                RunKind::Image => format!("[{}]", run.text),
-                _ => run.text.clone(),
-            };
-            append(&out, &text, &look);
+        // A paragraph that is only pictures stands centred, as a figure.
+        if !block.runs.is_empty() && block.runs.iter().all(|run| run.kind == RunKind::Image || run.text.trim().is_empty()) {
+            para.setAlignment(NSTextAlignment::Center);
         }
-        let end = Look { font: font(size, false, false, false), color: ink.clone(), paragraph: para, strike: false, shade: None };
-        append(&out, "\n", &end);
+        let room = (self.page.width - indent).max(80.0);
+        self.runs(&block.runs, size, &para, block.kind == BlockKind::Heading, block.quote_depth > 0, room);
+        let end = Look { font: font(size, false, false, false), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
+        append(&self.out, "\n", &end);
     }
-    out
+
+    /// A fenced or indented code block: monospaced, on a tinted, padded
+    /// block, with its language above the code as the GTK app shows it.
+    fn code_block(&mut self, block: &Block) {
+        let ink = self.page.ink;
+        let code: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+        let code = code.strip_suffix('\n').unwrap_or(&code);
+        let frame = NSTextBlock::new();
+        frame.setBackgroundColor(Some(&ink.code));
+        pad(&frame, CODE_PAD.0, CODE_PAD.1);
+        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
+        margin(&frame, indent, 4.0, 16.0);
+        let language = block.language.trim();
+        if !language.is_empty() {
+            let label = paragraph(0.0, 6.0, 0.0, 1.0);
+            in_block(&label, frame.clone());
+            let look = Look {
+                font: NSFont::systemFontOfSize_weight(BODY * 0.72, unsafe { NSFontWeightSemibold }),
+                color: ink.muted.clone(),
+                paragraph: label,
+                strike: false,
+                shade: None,
+            };
+            append(&self.out, &format!("{}\n", language.to_uppercase()), &look);
+        }
+        let para = paragraph(0.0, 0.0, 0.0, 1.25);
+        in_block(&para, frame);
+        let look = Look { font: font(BODY, false, false, true), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
+        append(&self.out, &format!("{}\n", if code.is_empty() { " " } else { code }), &look);
+    }
+
+    /// Consecutive table rows as one bordered grid: a raised, bold header
+    /// row and padded cells on the paper, with hairlines in the outline
+    /// colour (the GTK app's `.native-table`).
+    fn table(&mut self, rows: &[&Block]) {
+        let ink = self.page.ink;
+        let grid: Vec<Vec<Vec<Run>>> = rows.iter().map(|row| crate::layout::cells(&row.runs)).collect();
+        let columns = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
+        let table = NSTextTable::new();
+        table.setNumberOfColumns(columns);
+        table.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::AutomaticLayoutAlgorithm);
+        table.setCollapsesBorders(true);
+        table.setHidesEmptyCells(false);
+        let indent = 22.0 * f64::from(rows[0].list_depth.max(rows[0].quote_depth));
+        margin(&table, indent, 4.0, 16.0);
+        let room = ((self.page.width - indent) / columns as f64 - 2.0 * CELL_PAD.0).max(48.0);
+        for (index, (row, cells)) in rows.iter().zip(&grid).enumerate() {
+            let header = row.table_header;
+            for column in 0..columns {
+                let cell = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(
+                    NSTextTableBlock::alloc(),
+                    &table,
+                    index as isize,
+                    1,
+                    column as isize,
+                    1,
+                );
+                cell.setWidth_type_forLayer(1.0, NSTextBlockValueType::AbsoluteValueType, NSTextBlockLayer::Border);
+                cell.setBorderColor(Some(&ink.line));
+                cell.setBackgroundColor(Some(if header { &ink.raised } else { &ink.paper }));
+                pad(&cell, CELL_PAD.0, CELL_PAD.1);
+                let para = paragraph(0.0, 0.0, 0.0, 1.25);
+                in_block(&para, objc2::rc::Retained::into_super(cell));
+                if let Some(runs) = cells.get(column) {
+                    self.runs(runs, BODY, &para, header, false, room);
+                }
+                let end = Look { font: font(BODY, header, false, false), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
+                append(&self.out, "\n", &end);
+            }
+        }
+    }
+}
+
+/// An SVG picture drawn by resvg at the screen's scale, shrunk to `room`.
+fn svg_picture(path: &Path, room: f64, scale: f64) -> Option<(Retained<NSImage>, (f64, f64))> {
+    let data = std::fs::read(path).ok()?;
+    let options = resvg::usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
+    let tree = resvg::usvg::Tree::from_data(&data, &options).ok()?;
+    let natural = (f64::from(tree.size().width()), f64::from(tree.size().height()));
+    let (width, height) = crate::layout::fit(natural, room);
+    let pixels = ((width * scale).ceil().max(1.0) as u32).min(8192);
+    let rows = ((height * scale).ceil().max(1.0) as u32).min(8192);
+    let mut bitmap = resvg::tiny_skia::Pixmap::new(pixels, rows)?;
+    let zoom = pixels as f32 / tree.size().width();
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(zoom, zoom), &mut bitmap.as_mut());
+    let png = bitmap.encode_png().ok()?;
+    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png))?;
+    Some((image, (width, height)))
+}
+
+/// Read mode: the note as the reader sees it.
+pub fn read(source: &str, page: &Page) -> Retained<NSMutableAttributedString> {
+    let blocks = smd_document::rich_presentation(source);
+    // Every formula of the note in one engine pass.
+    let snippets: Vec<smd_document::MathSnippet> = blocks
+        .iter()
+        .filter(|block| block.kind != BlockKind::Code)
+        .flat_map(|block| block.runs.iter())
+        .filter(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
+        .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
+        .collect();
+    let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()) };
+    let mut index = 0;
+    while index < blocks.len() {
+        let block = &blocks[index];
+        match block.kind {
+            BlockKind::TableRow => {
+                let rows: Vec<&Block> = blocks[index..].iter().take_while(|row| row.kind == BlockKind::TableRow).collect();
+                index += rows.len();
+                writer.table(&rows);
+                continue;
+            }
+            BlockKind::Code => writer.code_block(block),
+            _ => writer.paragraph_block(block),
+        }
+        index += 1;
+    }
+    writer.out
 }
 
 /// Source mode: the Markdown as typed, in the monospaced face.
-pub fn source(text: &str) -> Retained<NSMutableAttributedString> {
+pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
     let out = NSMutableAttributedString::new();
     let look = Look {
         font: font(BODY, false, false, true),
-        color: NSColor::textColor(),
+        color: ink.text.clone(),
         paragraph: paragraph(0.0, 0.0, 0.0, 1.3),
         strike: false,
         shade: None,
@@ -153,10 +429,10 @@ pub fn source(text: &str) -> Retained<NSMutableAttributedString> {
 
 /// Live mode: the Markdown stays editable; headings, emphasis and code take
 /// their shape while their marks fade.
-pub fn live(text: &str) -> Retained<NSMutableAttributedString> {
+pub fn live(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
     let out = NSMutableAttributedString::new();
-    let ink = NSColor::textColor();
-    let faint = NSColor::tertiaryLabelColor();
+    let faint = ink.faint.clone();
+    let ink_text = ink.text.clone();
     let mut fenced = false;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_start();
@@ -166,7 +442,7 @@ pub fn live(text: &str) -> Retained<NSMutableAttributedString> {
             continue;
         }
         if fenced {
-            append(&out, line, &Look { font: font(BODY, false, false, true), color: ink.clone(), paragraph: paragraph(0.0, 0.0, 0.0, 1.3), strike: false, shade: None });
+            append(&out, line, &Look { font: font(BODY, false, false, true), color: ink_text.clone(), paragraph: paragraph(0.0, 0.0, 0.0, 1.3), strike: false, shade: Some(ink.code.clone()) });
             continue;
         }
         let hashes = trimmed.chars().take_while(|c| *c == '#').count();
@@ -175,10 +451,10 @@ pub fn live(text: &str) -> Retained<NSMutableAttributedString> {
             let para = paragraph(14.0, 4.0, 0.0, 1.1);
             let split = line.len() - trimmed.len() + hashes + 1;
             append(&out, &line[..split], &Look { font: font(size, true, false, false), color: faint.clone(), paragraph: para.clone(), strike: false, shade: None });
-            inline(&out, &line[split..], size, true, &para, &ink, &faint);
+            inline(&out, &line[split..], size, true, &para, &ink_text, &faint);
             continue;
         }
-        inline(&out, line, BODY, false, &paragraph(0.0, 6.0, 0.0, 1.35), &ink, &faint);
+        inline(&out, line, BODY, false, &paragraph(0.0, 6.0, 0.0, 1.35), &ink_text, &faint);
     }
     out
 }

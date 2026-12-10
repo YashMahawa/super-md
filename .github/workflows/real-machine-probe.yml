@@ -135,26 +135,42 @@ jobs:
           workspaces: desktop/macos-native -> target
       - name: Build the app
         run: cargo build --locked --release --manifest-path desktop/macos-native/Cargo.toml
-      - name: Run the app on the note in each mode, screenshot, measure
+      - name: Run the app on the note in each mode and theme, screenshot, measure
         run: |
           mkdir -p probe
           app=desktop/macos-native/target/release/Reze
           note="$PWD/${{ inputs.note }}"
           system_profiler SPHardwareDataType SPDisplaysDataType | grep -E "Chip|Memory|Resolution" > probe/machine.txt || true
           sw_vers >> probe/machine.txt
-          for mode in read live source; do
-            "$app" "$note" --mode "$mode" 2> "probe/$mode.log" & pid=$!
-            for i in $(seq 1 600); do grep -q 'reze-probe shown-ms' "probe/$mode.log" && break; sleep 0.05; done
-            shown=$(sed -n 's/.*shown-ms=\([0-9]*\).*/\1/p' "probe/$mode.log" | head -1)
+          # shot NAME MODE SETTINGS [ARGS...]: the app on the note with its own
+          # settings folder (never the runner's), one screenshot.
+          shot() {
+            name=$1; mode=$2; settings=$3; shift 3
+            config="$RUNNER_TEMP/reze-config-$name"
+            mkdir -p "$config"; printf '%s' "$settings" > "$config/native-gtk-theme.json"
+            REZE_CONFIG_DIR="$config" "$app" "$note" --mode "$mode" "$@" 2> "probe/$name.log" & pid=$!
+            for i in $(seq 1 600); do grep -q 'reze-probe shown-ms' "probe/$name.log" && break; sleep 0.05; done
+            shown=$(sed -n 's/.*shown-ms=\([0-9]*\).*/\1/p' "probe/$name.log" | head -1)
             sleep 4
-            screencapture -x "probe/$mode.png" || true
+            screencapture -x "probe/$name.png" || true
             rss=$(ps -o rss= -p $pid | tr -d ' ')
-            echo "{\"mode\":\"$mode\",\"windowShownMs\":$shown,\"rssMB\":$((rss/1024))}" | tee -a probe/report.jsonl
-            kill $pid; wait $pid 2>/dev/null || true
-          done
-          { echo "| Mode | Window shown (ms) | Memory (MB) |"; echo "|---|---|---|"
+            echo "{\"mode\":\"$name\",\"windowShownMs\":${shown:-0},\"rssMB\":$((${rss:-0}/1024))}" | tee -a probe/report.jsonl
+            kill $pid 2>/dev/null || echo "$name: the app had quit" | tee -a probe/crashes.txt; wait $pid 2>/dev/null || true
+          }
+          shot read read '{"scheme":"light"}'
+          shot live live '{"scheme":"light"}'
+          shot source source '{"scheme":"light"}'
+          shot read-end read '{"scheme":"light"}' --scroll-end
+          shot read-dark read '{"scheme":"dark"}'
+          shot read-dark-end read '{"scheme":"dark"}' --scroll-end
+          shot read-fuchsia-dark read '{"scheme":"dark","accent":"fuchsia"}'
+          shot read-lazy-sunday read '{"scheme":"light","accent":"lazy-sunday"}'
+          shot read-system-black read '{"scheme":"black","accent":"system"}'
+          shot settings read '{"scheme":"light","accent":"marigold"}' --settings
+          { echo "| Shot | Window shown (ms) | Memory (MB) |"; echo "|---|---|---|"
             python3 -c "import json;[print(f\"| {r['mode']} | {r['windowShownMs']} | {r['rssMB']} |\") for r in map(json.loads,open('probe/report.jsonl'))]"; } >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: macos-probe
           path: probe/
