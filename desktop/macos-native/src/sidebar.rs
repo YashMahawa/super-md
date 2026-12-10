@@ -78,7 +78,7 @@ fn spots(width: f64, height: f64, contents: bool) -> Spots {
         up: rect(10.0, 115.0, 32.0, 32.0),
         filter: rect(10.0, 159.0, inner - 20.0, 46.0),
         search: rect(10.0, 216.0, inner - 20.0, 40.0),
-        list: rect(10.0, top, inner - 10.0, (foot - top).max(0.0)),
+        list: rect(10.0, top, inner - 20.0, (foot - top).max(0.0)),
         new_window: rect(13.0, height - 50.0, inner - 26.0, 40.0),
     }
 }

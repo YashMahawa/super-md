@@ -1,0 +1,31 @@
+---
+title: "Coupled oscillators"
+subtitle: Normal modes, by hand
+author: Ada Lovelace <ada@example.com>
+date: 2026-11-02
+description: Two masses, three springs, and the modes they share.
+tags: [physics, waves, "#modes"]
+aliases:
+  - Coupled pendulums
+  - Normal modes
+---
+
+# Coupled oscillators
+
+The card above comes from the note's front matter.
+
+<p align="center">
+  <img src="images/pendulum.svg" width="160" alt="Two pendulums">
+</p>
+
+<p align="center"><b>Reze</b> reads <a href="https://example.com">raw HTML</a> too.<br>
+A second line after a break, and H<sub>2</sub>O with x<sup>2</sup>.</p>
+
+A line with <kbd>Ctrl</kbd> + <kbd>S</kbd> and <mark>marked</mark> words.
+
+<details>
+<summary>More</summary>
+
+Hidden until opened.
+
+</details>
