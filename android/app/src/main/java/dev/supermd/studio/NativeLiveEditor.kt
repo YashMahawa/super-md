@@ -294,7 +294,9 @@ internal class NativeLiveEditor(
                     super.onTouchEvent(cancel)
                     cancel.recycle()
                     if (tappedAt(event.x, event.y)) return true
-                    val second = event.eventTime - lastTap < android.view.ViewConfiguration.getDoubleTapTimeout() &&
+                    // Live edits on a double tap (reading stays a tap away);
+                    // Source is plain Markdown, so one tap places the caret.
+                    val second = sourceMode || event.eventTime - lastTap < android.view.ViewConfiguration.getDoubleTapTimeout() &&
                         kotlin.math.hypot(event.x - lastTapX, event.y - lastTapY) < slop * 4
                     if (second) {
                         lastTap = 0L

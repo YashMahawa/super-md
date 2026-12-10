@@ -31,6 +31,7 @@ pub(super) const SHORTCUTS: &[Shortcut] = &[
     entry("save_as", n_("Save as"), "note.save-as", &["<Control><Shift>s"]),
     entry("redo", n_("Redo"), "note.redo", &["<Control>y"]),
     entry("find", n_("Find in note"), "note.find", &["<Control>f"]),
+    entry("replace", n_("Find and replace"), "note.replace", &["<Control>h"]),
     entry("find_next", n_("Find next match"), "note.find-next", &["F3"]),
     entry("find_previous", n_("Find previous match"), "note.find-previous", &["<Shift>F3"]),
     entry("quick_switcher", n_("Quick switcher"), "note.quick-switcher", &["<Control>p"]),

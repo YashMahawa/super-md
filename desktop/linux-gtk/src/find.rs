@@ -199,6 +199,21 @@ pub(super) fn bar(
         }
     });
     actions.add_action(&action);
+    // Ctrl+H: find with the replace field ready, in Source.
+    let action = gio::SimpleAction::new("replace", None);
+    let target = row.downgrade();
+    let field = input.downgrade();
+    let with = replacement.downgrade();
+    let line = replace_line.downgrade();
+    let view = source_view.clone();
+    action.connect_activate(move |_, _| {
+        let (Some(row), Some(field), Some(with), Some(line)) = (target.upgrade(), field.upgrade(), with.upgrade(), line.upgrade()) else { return };
+        row.set_visible(true);
+        let source = view.upgrade().is_some_and(|view| is_source(&view));
+        line.set_visible(source);
+        if source { with.grab_focus(); with.select_region(0, -1); } else { field.grab_focus(); field.select_region(0, -1); }
+    });
+    actions.add_action(&action);
     open.set_action_name(Some("note.find"));
     row
 }

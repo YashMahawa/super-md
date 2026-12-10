@@ -106,6 +106,7 @@ const FIND_REGEX: usize = 153;
 const REPLACE_ENTRY: usize = 154;
 const REPLACE_ONE: usize = 155;
 const REPLACE_ALL: usize = 156;
+const REPLACE_OPEN: usize = 157;
 const REPLACE_ACTIONS: &[(usize, &str)] = &[(REPLACE_ONE, "Replace"), (REPLACE_ALL, "Replace all")];
 pub const FIND_DOCUMENT_READY: u32 = WM_APP + 4;
 pub const READER_MENU: u32 = WM_APP + 5;
@@ -5224,6 +5225,15 @@ unsafe extern "system" fn window_proc(
         }
         WM_COMMAND => match (wparam & 0xffff, wparam >> 16) {
             (FIND, 0) => window.open_find(hwnd),
+            // Ctrl+H: find with the replace field ready (Source and Split).
+            (REPLACE_OPEN, 0) => {
+                window.open_find(hwnd);
+                if matches!(window.mode.get(), Mode::Source | Mode::Split) {
+                    let field = GetDlgItem(hwnd, REPLACE_ENTRY as i32);
+                    SetFocus(field);
+                    SendMessageW(field, EM_SETSEL, 0, -1);
+                }
+            }
             (FIND_CLOSE, 0) => window.close_find(hwnd),
             (REPLACE_ONE, 0) => window.replace_found(hwnd, false),
             (REPLACE_ALL, 0) => window.replace_found(hwnd, true),
@@ -5811,6 +5821,7 @@ pub fn run() {
                     79 => OPEN,
                     70 if GetKeyState(VK_SHIFT as i32) < 0 => SEARCH_FOLDER,
                     70 => FIND,
+                    72 => REPLACE_OPEN,
                     78 if GetKeyState(VK_SHIFT as i32) < 0 => NEW_WINDOW,
                     78 => NEW_TAB,
                     80 => COMMANDS,

@@ -267,10 +267,11 @@ const SWITCHES: [&str; 12] = [
     "Grammar check (repeated words, a/an)",
     "Re-fit the page when zoomed out",
 ];
-const SHORTCUTS: [(&str, &str); 10] = [
+const SHORTCUTS: [(&str, &str); 11] = [
     ("Open note", "Ctrl+O"),
     ("Save note", "Ctrl+S"),
     ("Find in note", "Ctrl+F"),
+    ("Find and replace", "Ctrl+H"),
     ("Quick switcher", "Ctrl+P"),
     ("Search across notes", "Ctrl+Shift+F"),
     ("New window", "Ctrl+Shift+N"),
