@@ -17,6 +17,7 @@ pub mod html;
 pub use html::{Align, Details, ImageSize};
 pub mod table_layout;
 pub mod steps;
+pub mod relink;
 pub use steps::{parse_steps, step_images, Step, StepDeck, StepImage};
 
 pub const BOLD: u8 = 1;
