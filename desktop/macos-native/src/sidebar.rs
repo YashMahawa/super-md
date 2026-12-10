@@ -116,6 +116,8 @@ pub struct TreeState {
     by_path: RefCell<HashMap<String, usize>>,
     quiet: Cell<bool>,
     root: RefCell<Option<PathBuf>>,
+    /// The note to highlight once the folder has been walked.
+    pending: RefCell<Option<PathBuf>>,
     filter: RefCell<String>,
     /// Contents: the open note's headings instead of the folder.
     contents: Cell<bool>,
@@ -815,6 +817,7 @@ fn show_folder(pane: &Pane, tree: &Tree, view: &NSOutlineView, root: PathBuf, cu
         if !tree.ivars().filter.borrow().is_empty() {
             unsafe { view.expandItem_expandChildren(None, true) };
         }
+        let current = tree.ivars().pending.borrow().clone().or(current.clone());
         if let Some(current) = &current {
             select(&tree, &view, current);
         }
@@ -825,6 +828,7 @@ fn show_folder(pane: &Pane, tree: &Tree, view: &NSOutlineView, root: PathBuf, cu
 }
 
 fn select(tree: &Tree, view: &NSOutlineView, note: &Path) {
+    *tree.ivars().pending.borrow_mut() = Some(note.to_path_buf());
     if tree.ivars().contents.get() {
         return;
     }

@@ -656,8 +656,8 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
     let mut headings = 0;
     // The front matter as GTK's properties card, above the note.
     if let Some(properties) = crate::properties::parse(source) {
-        let card = crate::props_card::card(&properties, page.ink, page.width);
-        let para = paragraph(0.0, 0.95 * body(), 0.0, 1.0);
+        let card = crate::props_card::card(&properties, page.ink, page.width - 4.0);
+        let para = paragraph(8.0, 0.95 * body(), 0.0, 1.0);
         append_attachment(&writer.out, &card, &para);
         append(&writer.out, "\n", &Look { font: font(body(), false, false, false), color: page.ink.text.clone(), paragraph: para, strike: false, shade: None });
     }
