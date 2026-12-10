@@ -166,12 +166,18 @@ impl Sidebar {
             view.setDelegate(Some(ProtocolObject::from_ref(&*tree)));
         }
         view.setHeaderView(None);
+        view.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
+        view.setColumnAutoresizingStyle(objc2_app_kit::NSTableViewColumnAutoresizingStyle::FirstColumnOnlyAutoresizingStyle);
+        column.setResizingMask(objc2_app_kit::NSTableColumnResizingOptions::AutoresizingMask);
+        column.setWidth(frame.size.width);
         view.setStyle(NSTableViewStyle::SourceList);
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), frame);
         scroll.setHasVerticalScroller(true);
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
         scroll.setDocumentView(Some(&view));
         scroll.setDrawsBackground(false);
+        scroll.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
+        view.sizeLastColumnToFit();
         let _ = sel!(openSidebarNote:);
         Self { scroll, view, tree }
     }
