@@ -966,7 +966,7 @@ impl Window {
                 top,
                 size,
                 colors.text,
-                if active { colors.surface } else { colors.tabs },
+                if active { colors.secondary } else { colors.tabs },
             )
             .is_some()
     }
