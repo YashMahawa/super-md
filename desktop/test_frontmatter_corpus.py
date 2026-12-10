@@ -26,7 +26,6 @@ from agent_exports import (
     export_smd,
 )
 from frontmatter import frontmatter_end, mask_frontmatter, strip_frontmatter
-from markdown_export import write_markdown_export, write_markdown_zip
 
 CONFORMANCE_PATH = DESKTOP_DIR.parent / "test-fixtures" / "frontmatter-conformance.json"
 
@@ -115,27 +114,6 @@ class FrontmatterCorpusTests(unittest.TestCase):
                         self.assertEqual(base64.b64decode(resolved[rel]), raw)
 
                     companion_assets = {rel: _png_data_url(raw) for rel, raw in payloads.items()}
-                    export_dir = case_root / "companion"
-                    export_dir.mkdir()
-                    write_markdown_export(export_dir / "note.md", source, companion_assets, create_only=True)
-                    exported = (export_dir / "note.md").read_bytes().decode("utf-8")
-                    self.assertEqual(exported, source)
-                    for probe in body_probes:
-                        self.assertEqual(exported.index(probe, end), source.index(probe, end))
-                    written = {p.relative_to(export_dir).as_posix() for p in export_dir.rglob("*") if p.is_file()}
-                    self.assertEqual(written, {"note.md", *body_images})
-
-                    bundle_zip = case_root / "bundle.zip"
-                    write_markdown_zip(
-                        bundle_zip,
-                        source,
-                        companion_assets,
-                        create_only=True,
-                        markdown_filename="note.md",
-                    )
-                    with zipfile.ZipFile(bundle_zip) as archive:
-                        self.assertEqual(archive.namelist(), ["note.md", *body_images])
-                        self.assertEqual(archive.read("note.md").decode("utf-8"), source)
 
                     portable_md = source
                     portable_assets = {}

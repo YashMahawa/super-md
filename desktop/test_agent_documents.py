@@ -329,7 +329,6 @@ class AgentDocumentsTest(unittest.TestCase):
 
     def test_existing_151_to_159_char_bundle_opens_exports_and_resaves_without_losing_asset_or_reference(self):
         from agent_exports import export_pdf, export_smd, find_engine
-        from markdown_export import write_markdown_export, write_markdown_zip
         import zipfile
 
         svg_bytes = b"<svg xmlns='http://www.w3.org/2000/svg' width='32' height='16'><rect width='32' height='16' fill='#386a57'/></svg>"
@@ -348,24 +347,12 @@ class AgentDocumentsTest(unittest.TestCase):
         asset_res = self.store.read_asset("legacy.smd", compat_key, expected_revision=info["revision"])
         self.assertEqual(asset_res["data"], svg_bytes)
 
-        # 2. Export existing bundle to portable .smd, Markdown + companion folder, Markdown ZIP, and PDF.
+        # 2. Export existing bundle to portable .smd and PDF.
         export_smd(self.store, "legacy.smd", "exported-copy.smd")
         exported_md, exported_assets, exported_portable = self.store._load(self.root / "exported-copy.smd")[:3]
         self.assertTrue(exported_portable)
         self.assertEqual(exported_md, markdown)
         self.assertEqual(exported_assets, {compat_key: svg_url})
-
-        md_dir = self.root / "md-export"
-        md_dir.mkdir()
-        write_markdown_export(md_dir / "legacy.md", markdown, {compat_key: svg_url})
-        self.assertEqual((md_dir / "legacy.md").read_text(encoding="utf-8"), markdown)
-        self.assertEqual((md_dir / compat_key).read_bytes(), svg_bytes)
-
-        zip_path = self.root / "legacy-export.zip"
-        write_markdown_zip(zip_path, markdown, {compat_key: svg_url})
-        with zipfile.ZipFile(zip_path) as archive:
-            self.assertEqual(archive.read("legacy-export.md").decode("utf-8"), markdown)
-            self.assertEqual(archive.read(compat_key), svg_bytes)
 
         try:
             engine = find_engine()

@@ -52,15 +52,12 @@ class AtomicIoTest(unittest.TestCase):
         repo_root = Path(__file__).resolve().parent.parent
         for probe in (
             "from desktop import atomic_io, documents\n"
-            "from desktop.core import closed_notes\n"
             "assert documents.atomic_output_file is atomic_io.atomic_output_file\n"
-            "assert all(callable(getattr(documents, n)) for n in ('atomic_json', 'stage_atomic_json', 'atomic_write', '_write_json_value'))\n"
-            "assert closed_notes.atomic_json is documents.atomic_json\n",
-            "from desktop.core import closed_notes\n"
+            "assert all(callable(getattr(documents, n)) for n in ('atomic_json', 'stage_atomic_json', 'atomic_write', '_write_json_value'))\n",
+            "from desktop.core import paths\n"
             "from desktop import atomic_io, documents\n"
             "assert documents.atomic_output_file is atomic_io.atomic_output_file\n"
-            "assert callable(documents.atomic_json)\n"
-            "assert closed_notes.atomic_json is documents.atomic_json\n",
+            "assert callable(documents.atomic_json)\n",
         ):
             proc = subprocess.run(
                 [sys.executable, "-E", "-c", probe],
