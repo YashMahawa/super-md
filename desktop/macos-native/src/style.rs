@@ -9,7 +9,7 @@ use objc2_app_kit::{
     NSAttributedStringAttachmentConveniences, NSBackgroundColorAttributeName, NSColor, NSFont,
     NSFontAttributeName, NSFontWeightBold, NSFontWeightRegular, NSFontWeightSemibold,
     NSForegroundColorAttributeName, NSImage, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
-    NSStrikethroughStyleAttributeName, NSTextAlignment, NSTextAttachment, NSTextBlock, NSTextBlockLayer,
+    NSStrikethroughStyleAttributeName, NSTextAlignment, NSTextAttachment, NSTextBlock, NSTextBlockDimension, NSTextBlockLayer,
     NSTextBlockValueType, NSTextTable, NSTextTableBlock, NSTextTableLayoutAlgorithm,
 };
 use objc2_foundation::{
@@ -299,11 +299,25 @@ impl Writer<'_> {
         let ink = self.page.ink;
         let code: String = block.runs.iter().map(|run| run.text.as_str()).collect();
         let code = code.strip_suffix('\n').unwrap_or(&code);
-        let frame = NSTextBlock::new();
-        frame.setBackgroundColor(Some(&ink.code));
-        pad(&frame, CODE_PAD.0, CODE_PAD.1);
+        // A one-cell table: a lone text block shrinks to its narrowest
+        // line, while a table's cell takes the text width (and follows it).
+        let holder = NSTextTable::new();
+        holder.setNumberOfColumns(1);
+        holder.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::AutomaticLayoutAlgorithm);
+        holder.setValue_type_forDimension(100.0, NSTextBlockValueType::PercentageValueType, NSTextBlockDimension::Width);
         let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
-        margin(&frame, indent, 4.0, 16.0);
+        margin(&holder, indent, 4.0, 16.0);
+        let cell = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(
+            NSTextTableBlock::alloc(),
+            &holder,
+            0,
+            1,
+            0,
+            1,
+        );
+        cell.setBackgroundColor(Some(&ink.code));
+        pad(&cell, CODE_PAD.0, CODE_PAD.1);
+        let frame: Retained<NSTextBlock> = Retained::into_super(cell);
         let language = block.language.trim();
         if !language.is_empty() {
             let label = paragraph(0.0, 6.0, 0.0, 1.0);

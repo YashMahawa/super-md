@@ -17,13 +17,13 @@ fn modes(k: f64, m: f64) -> (f64, f64) {
 }
 ```
 
+```
+plain block without a language
+	indented with a tab
+```
+
 ![The Earth rising over the Moon, Apollo 8 (NASA, public domain)](images/earthrise.jpg)
 
 ![Two pendulums and the spring between them](images/pendulum.svg)
 
 A picture that is missing shows its description: ![a missing figure](images/not-here.png)
-
-```
-plain block without a language
-	indented with a tab
-```
