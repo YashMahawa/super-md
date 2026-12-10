@@ -38,6 +38,9 @@ pub struct Ivars {
     /// Rendered widgets by their Markdown, for the width and look in use.
     cache: RefCell<HashMap<String, (Retained<NSImage>, NSSize)>>,
     cache_key: RefCell<String>,
+    /// The view the widgets sit in, and whether a move is already queued.
+    text: RefCell<Option<Retained<NSTextView>>>,
+    queued: std::cell::Cell<bool>,
 }
 
 define_class!(
@@ -102,6 +105,13 @@ define_class!(
                 Some(_) => NSControlCharacterAction::ZeroAdvancement,
                 None => action,
             }
+        }
+
+        /// Text above a widget can move after it was placed (a margin, a
+        /// picture that arrived): it follows once layout settles.
+        #[unsafe(method(layoutManager:didCompleteLayoutForTextContainer:atEnd:))]
+        fn did_complete_layout(&self, _layout: &NSLayoutManager, _container: Option<&NSTextContainer>, _at_end: bool) {
+            self.queue();
         }
 
         /// A widget's line is as tall as the widget, so the text after it
@@ -253,6 +263,8 @@ impl Widgets {
             views: RefCell::new(Vec::new()),
             cache: RefCell::new(HashMap::new()),
             cache_key: RefCell::new(String::new()),
+            text: RefCell::new(None),
+            queued: std::cell::Cell::new(false),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -262,6 +274,7 @@ impl Widgets {
         if let Some(layout) = unsafe { text.layoutManager() } {
             layout.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
+        *self.ivars().text.borrow_mut() = Some(text.retain());
     }
 
     /// Show every block the caret is not in as its widget. `look` names the
@@ -321,6 +334,43 @@ impl Widgets {
         }
     }
 
+    /// Reposition once the current event is done.
+    fn queue(&self) {
+        if self.ivars().views.borrow().is_empty() || self.ivars().queued.replace(true) {
+            return;
+        }
+        let this = self.retain();
+        let block = RcBlock::new(move |_timer: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+            this.ivars().queued.set(false);
+            this.reposition();
+        });
+        unsafe { objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.0, false, &block) };
+    }
+
+    /// Move the views to where their lines are now (no new layout).
+    fn reposition(&self) {
+        let Some(text) = self.ivars().text.borrow().clone() else { return };
+        let (Some(layout), Some(container)) = (unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else { return };
+        let hidden = self.ivars().hidden.borrow();
+        let views = self.ivars().views.borrow();
+        if hidden.len() != views.len() {
+            return;
+        }
+        let origin = text.textContainerOrigin();
+        let length = text.string().length();
+        for (block, view) in hidden.iter().zip(views.iter()) {
+            if block.start >= length {
+                continue;
+            }
+            let glyph = layout.glyphIndexForCharacterAtIndex(block.start);
+            let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) };
+            let frame = frame(rect, origin, &container, block);
+            if frame != view.frame() {
+                view.setFrame(frame);
+            }
+        }
+    }
+
     /// Put each widget's view over the space its block keeps.
     pub fn place(&self, text: &NSTextView) {
         for view in self.ivars().views.borrow_mut().drain(..) {
@@ -339,10 +389,7 @@ impl Widgets {
             let glyph = layout.glyphIndexForCharacterAtIndex(block.start);
             // The top of the widget's line (grown to the widget's height).
             let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) };
-            let frame = NSRect::new(
-                NSPoint::new(rect.origin.x + container.lineFragmentPadding() + origin.x, rect.origin.y + rect.size.height - block.size.height + origin.y),
-                NSSize::new(block.size.width.min(container.size().width), block.size.height),
-            );
+            let frame = frame(rect, origin, &container, block);
             if std::env::var_os("REZE_WIDGET_LOG").is_some() {
                 let before = if glyph > 0 { unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph - 1, std::ptr::null_mut()) } } else { rect };
                 eprintln!("widget start={} end={} size={:?} line={:?} before={:?} frame={:?}", block.start, block.end, (block.size.width, block.size.height), rect, before, frame);
@@ -351,7 +398,19 @@ impl Widgets {
             text.addSubview(&view);
             views.push(view);
         }
+        drop(views);
+        drop(hidden);
+        // Margins set later in this event move the text; follow them.
+        self.queue();
     }
+}
+
+/// A widget's frame in the text view: at the foot of its line.
+fn frame(line: NSRect, origin: NSPoint, container: &NSTextContainer, block: &Hidden) -> NSRect {
+    NSRect::new(
+        NSPoint::new(line.origin.x + container.lineFragmentPadding() + origin.x, line.origin.y + line.size.height - block.size.height + origin.y),
+        NSSize::new(block.size.width.min(container.size().width), block.size.height),
+    )
 }
 
 #[cfg(test)]
