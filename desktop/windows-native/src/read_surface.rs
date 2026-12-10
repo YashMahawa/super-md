@@ -1162,6 +1162,7 @@ impl Surface {
                     ..ink(rgb)
                 });
                 target.FillRectangle(&bounds(left, y + offset, width, thickness), &accent);
+                accent.SetColor(&ink(self.colors.accent));
             }
             let clip = bounds(left, y, width, tile.height);
             target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -1552,6 +1553,10 @@ impl Surface {
                     if let Some(brush) = &syntax_brushes[key] {
                         let _ = line.layout.SetDrawingEffect(brush, *range);
                     }
+                }
+                // Rules and callouts recolour the shared brush; links are always the accent.
+                if !line.links.is_empty() && title.is_none() {
+                    accent.SetColor(&ink(self.colors.accent));
                 }
                 for range in &line.links {
                     let _ = line.layout.SetDrawingEffect(&accent, *range);
