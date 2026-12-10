@@ -210,14 +210,21 @@ Android 8 or newer, ARM64.
 
 Download
 [`Reze-0.8.0-beta.1-windows-x64.zip`](https://github.com/YashMahawa/reze/releases/tag/v0.8.0-beta.1),
-unzip it anywhere and run `Reze.exe`. Windows 10 or 11, x64. The app is
+unzip it anywhere and run `Reze.exe`, or use the installer
+`Reze-<version>-windows-x64-setup.exe` from the same release. Windows 10 or 11, x64. The app is
 native (Win32 with Direct2D and DirectWrite on the same Rust engine as Linux)
 and is not code-signed yet, so SmartScreen may ask you to confirm.
 
 ### macOS
 
-A native macOS app on the same Rust engine is being written. Until it ships,
-the last macOS build is **0.6.34** (Qt interface with a web-based note view)
+A native macOS app (AppKit, on the same Rust engine) arrives as an early
+preview with the next pre-release: `Reze-<version>-macos-universal.dmg` on the
+[latest release](https://github.com/YashMahawa/reze/releases), one app for
+Apple silicon and Intel, macOS 11 or newer. It opens notes in Live, Source and
+Read with typeset maths; more of the Linux app follows. It is not notarized
+yet, so open it the first time with right-click → Open.
+
+Until that preview ships, the last macOS build is **0.6.34** (Qt interface with a web-based note view)
 from the [0.6.34 release](https://github.com/YashMahawa/reze/releases/tag/v0.6.34):
 `Super-MD_0.6.34_aarch64.dmg` (Apple silicon) or `Super-MD_0.6.34_x64.dmg`
 (Intel), ad-hoc signed and not notarized.
