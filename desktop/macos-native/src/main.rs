@@ -16,6 +16,10 @@ mod note;
 #[cfg(target_os = "macos")]
 mod math;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod recent;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod tabs;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod seed;
 #[cfg(target_os = "macos")]
 mod settings;

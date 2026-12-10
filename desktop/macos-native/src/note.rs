@@ -11,6 +11,14 @@ pub enum Container {
     Portable { note: Note },
 }
 
+impl Container {
+    /// A new portable note (gzip JSON, as Reze saves `.smd`), no pictures yet.
+    pub fn portable() -> Self {
+        let document = smd_portable::PortableDocument::new(String::new(), Default::default());
+        Self::Portable { note: Note::Portable { document, compressed: true } }
+    }
+}
+
 pub fn open(path: &Path) -> anyhow::Result<(String, Container)> {
     let raw = std::fs::read(path)?;
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("md").to_ascii_lowercase();

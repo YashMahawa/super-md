@@ -49,6 +49,13 @@ pub struct State {
     /// The last PDF options, offered again next time.
     pdf: RefCell<serde_json::Value>,
     exporting: Cell<bool>,
+    /// Every open note; the one on screen lives in the fields above.
+    tabs: RefCell<crate::tabs::Tabs>,
+    tab_bar: OnceCell<Retained<NSSegmentedControl>>,
+    recent_menu: OnceCell<Retained<NSMenu>>,
+    recent: RefCell<Vec<PathBuf>>,
+    /// Notes Finder asked to open before the window existed.
+    pending: RefCell<Vec<PathBuf>>,
 }
 
 define_class!(
@@ -88,9 +95,12 @@ define_class!(
                     path = Some(PathBuf::from(arg));
                 }
             }
-            match path {
-                Some(path) => self.open_path(path),
-                None => self.show_welcome(),
+            let pending = std::mem::take(&mut *self.ivars().pending.borrow_mut());
+            if path.is_none() && pending.is_empty() {
+                self.show_welcome();
+            }
+            for path in path.into_iter().chain(pending) {
+                self.open_path(path);
             }
             if let (Some(fraction), Some(text), Some(view)) = (scroll, self.ivars().text.get(), self.ivars().scroll.get()) {
                 // Showing the end lays the whole note out; then the fraction.
@@ -110,6 +120,27 @@ define_class!(
             }
         }
 
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _app: &NSApplication, urls: &NSArray<objc2_foundation::NSURL>) {
+            let paths: Vec<PathBuf> = urls.iter().filter_map(|url| url.path()).map(|p| PathBuf::from(p.to_string())).collect();
+            if self.ivars().window.get().is_none() {
+                self.ivars().pending.borrow_mut().extend(paths);
+            } else {
+                for path in paths {
+                    self.open_path(path);
+                }
+            }
+        }
+
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, _app: &NSApplication) -> objc2_app_kit::NSApplicationTerminateReply {
+            if self.confirm_unsaved() {
+                objc2_app_kit::NSApplicationTerminateReply::TerminateNow
+            } else {
+                objc2_app_kit::NSApplicationTerminateReply::TerminateCancel
+            }
+        }
+
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn terminate_after_last_window(&self, _app: &NSApplication) -> bool {
             true
@@ -117,6 +148,11 @@ define_class!(
     }
 
     unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _window: &NSWindow) -> bool {
+            self.confirm_unsaved()
+        }
+
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) {
             let live = self.ivars().window.get().is_some_and(|window| window.inLiveResize());
@@ -210,6 +246,57 @@ define_class!(
             }
         }
 
+        #[unsafe(method(newDocument:))]
+        fn new_document(&self, _sender: Option<&AnyObject>) {
+            self.new_tab(None, String::new(), None);
+            self.set_mode(Mode::Live as u8);
+        }
+
+        #[unsafe(method(performClose:))]
+        fn close_tab(&self, _sender: Option<&AnyObject>) {
+            self.close_current();
+        }
+
+        #[unsafe(method(saveDocumentAs:))]
+        fn save_document_as(&self, _sender: Option<&AnyObject>) {
+            self.save_as();
+        }
+
+        #[unsafe(method(tabChosen:))]
+        fn tab_chosen(&self, sender: &NSSegmentedControl) {
+            self.switch_to(sender.selectedSegment().max(0) as usize);
+        }
+
+        #[unsafe(method(nextTab:))]
+        fn next_tab(&self, _sender: Option<&AnyObject>) {
+            let tabs = self.ivars().tabs.borrow();
+            let (count, current) = (tabs.slots.len().max(1), tabs.current);
+            drop(tabs);
+            self.switch_to((current + 1) % count);
+        }
+
+        #[unsafe(method(previousTab:))]
+        fn previous_tab(&self, _sender: Option<&AnyObject>) {
+            let tabs = self.ivars().tabs.borrow();
+            let (count, current) = (tabs.slots.len().max(1), tabs.current);
+            drop(tabs);
+            self.switch_to((current + count - 1) % count);
+        }
+
+        #[unsafe(method(openRecent:))]
+        fn open_recent(&self, sender: &NSMenuItem) {
+            let path = self.ivars().recent.borrow().get(sender.tag().max(0) as usize).cloned();
+            if let Some(path) = path {
+                self.open_path(path);
+            }
+        }
+
+        #[unsafe(method(clearRecent:))]
+        fn clear_recent(&self, _sender: Option<&AnyObject>) {
+            crate::recent::clear();
+            self.rebuild_recent();
+        }
+
         #[unsafe(method(saveDocument:))]
         fn save_document(&self, _sender: Option<&AnyObject>) {
             self.save();
@@ -290,6 +377,22 @@ impl Delegate {
         modes.setSelectedSegment(Mode::Read as isize);
         content.addSubview(&modes);
 
+        let tab_bar = NSSegmentedControl::new(mtm);
+        tab_bar.setFrame(NSRect::new(
+            NSPoint::new(272.0, bounds.size.height - bar + 8.0),
+            NSSize::new((bounds.size.width - 288.0).max(100.0), 28.0),
+        ));
+        tab_bar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin | NSAutoresizingMaskOptions::ViewWidthSizable);
+        tab_bar.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
+        unsafe {
+            tab_bar.setTarget(Some(self));
+            tab_bar.setAction(Some(sel!(tabChosen:)));
+        }
+        tab_bar.setHidden(true);
+        content.addSubview(&tab_bar);
+        let _ = self.ivars().tab_bar.set(tab_bar);
+        self.ivars().tabs.borrow_mut().slots.push(crate::tabs::Parked::default());
+
         let scroll: Retained<NSScrollView> = NSTextView::scrollableTextView(mtm);
         scroll.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(bounds.size.width, bounds.size.height - bar)));
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
@@ -351,12 +454,21 @@ impl Delegate {
             holder.setSubmenu(Some(&menu));
             bar.addItem(&holder);
         };
+        let recent = item("Open Recent", None, "");
+        let recent_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Open Recent"));
+        recent.setSubmenu(Some(&recent_menu));
+        let _ = self.ivars().recent_menu.set(recent_menu);
         submenu("Reze", vec![item("Settings…", Some(sel!(showSettings:)), ","), item("Quit Reze", Some(sel!(terminate:)), "q")]);
         submenu(
             "File",
             vec![
+                item("New Note", Some(sel!(newDocument:)), "n"),
                 item("Open…", Some(sel!(openDocument:)), "o"),
+                recent,
+                NSMenuItem::separatorItem(mtm),
+                item("Close Tab", Some(sel!(performClose:)), "w"),
                 item("Save", Some(sel!(saveDocument:)), "s"),
+                item("Save As…", Some(sel!(saveDocumentAs:)), "S"),
                 NSMenuItem::separatorItem(mtm),
                 item("Export PDF…", Some(sel!(exportPDF:)), "e"),
                 item("Export Obsidian ZIP…", Some(sel!(exportObsidian:)), ""),
@@ -381,15 +493,24 @@ impl Delegate {
                 item("Live", Some(sel!(showLive:)), "1"),
                 item("Source", Some(sel!(showSource:)), "2"),
                 item("Read", Some(sel!(showRead:)), "3"),
+                NSMenuItem::separatorItem(mtm),
+                item("Show Next Tab", Some(sel!(nextTab:)), "}"),
+                item("Show Previous Tab", Some(sel!(previousTab:)), "{"),
             ],
         );
         if let Some(find) = bar.itemWithTitle(ns_string!("Edit")).and_then(|edit| edit.submenu()).and_then(|menu| menu.itemWithTitle(ns_string!("Find…"))) {
             find.setTag(1); // NSTextFinderActionShowFindInterface
         }
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&bar));
+        self.rebuild_recent();
     }
 
     fn open_path(&self, path: PathBuf) {
+        let found = self.ivars().tabs.borrow().find(&path, self.ivars().path.borrow().as_deref());
+        if let Some(index) = found {
+            self.switch_to(index);
+            return;
+        }
         let (text, container) = match crate::note::open(&path) {
             Ok(opened) => opened,
             Err(error) => {
@@ -398,12 +519,19 @@ impl Delegate {
                 return;
             }
         };
-        *self.ivars().container.borrow_mut() = Some(container);
-        *self.ivars().source.borrow_mut() = text;
-        *self.ivars().path.borrow_mut() = Some(path);
-        self.ivars().dirty.set(false);
-        self.update_title();
-        self.show();
+        crate::recent::add(&path);
+        self.rebuild_recent();
+        // A blank, untouched page (the welcome note, a new note) gives way.
+        let blank = self.ivars().path.borrow().is_none() && !self.ivars().dirty.get();
+        if blank {
+            *self.ivars().container.borrow_mut() = Some(container);
+            *self.ivars().source.borrow_mut() = text;
+            *self.ivars().path.borrow_mut() = Some(path);
+            self.update_title();
+            self.show();
+        } else {
+            self.new_tab(Some(path), text, Some(container));
+        }
     }
 
     fn show_welcome(&self) {
@@ -426,6 +554,7 @@ impl Delegate {
         let edited = if self.ivars().dirty.get() { " — Edited" } else { "" };
         window.setTitle(&NSString::from_str(&format!("{name}{edited}")));
         window.setDocumentEdited(self.ivars().dirty.get());
+        self.refresh_tabs();
     }
 
     fn set_mode(&self, mode: u8) {
@@ -600,7 +729,7 @@ static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 impl Delegate {
     /// Save in the note's own format; returns whether the file is now current.
     fn save(&self) -> bool {
-        let Some(path) = self.ivars().path.borrow().clone() else { return false };
+        let Some(path) = self.ivars().path.borrow().clone() else { return self.save_as() };
         let text = self.ivars().source.borrow().clone();
         let mut container = self.ivars().container.borrow_mut();
         let container = container.get_or_insert(crate::note::Container::Markdown { bom: false });
@@ -732,6 +861,221 @@ impl Delegate {
         unsafe {
             objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.1, true, &block);
         }
+    }
+}
+
+impl Delegate {
+    /// Put the note on screen away into its tab slot.
+    fn park(&self) -> crate::tabs::Parked {
+        let ivars = self.ivars();
+        let scroll = ivars.scroll.get().map_or(0.0, |scroll| scroll.contentView().bounds().origin.y);
+        crate::tabs::Parked {
+            path: ivars.path.borrow_mut().take(),
+            source: std::mem::take(&mut *ivars.source.borrow_mut()),
+            container: ivars.container.borrow_mut().take(),
+            dirty: ivars.dirty.replace(false),
+            mode: ivars.mode.get(),
+            scroll,
+        }
+    }
+
+    fn unpark(&self, tab: crate::tabs::Parked) {
+        let ivars = self.ivars();
+        *ivars.path.borrow_mut() = tab.path;
+        *ivars.source.borrow_mut() = tab.source;
+        *ivars.container.borrow_mut() = tab.container;
+        ivars.dirty.set(tab.dirty);
+        ivars.mode.set(tab.mode);
+        if let Some(modes) = ivars.modes.get() {
+            modes.setSelectedSegment(tab.mode as isize);
+        }
+        self.update_title();
+        self.show();
+        if let Some(scroll) = ivars.scroll.get() {
+            let clip = scroll.contentView();
+            clip.scrollToPoint(NSPoint::new(0.0, tab.scroll));
+            scroll.reflectScrolledClipView(&clip);
+        }
+    }
+
+    fn new_tab(&self, path: Option<PathBuf>, source: String, container: Option<crate::note::Container>) {
+        let parked = self.park();
+        let mode = parked.mode;
+        {
+            let mut tabs = self.ivars().tabs.borrow_mut();
+            let current = tabs.current;
+            tabs.slots[current] = parked;
+            tabs.slots.insert(current + 1, crate::tabs::Parked::default());
+            tabs.current = current + 1;
+        }
+        self.unpark(crate::tabs::Parked { path, source, container, dirty: false, mode, scroll: 0.0 });
+    }
+
+    fn switch_to(&self, index: usize) {
+        let current = self.ivars().tabs.borrow().current;
+        if index == current || index >= self.ivars().tabs.borrow().slots.len() {
+            self.refresh_tabs();
+            return;
+        }
+        let parked = self.park();
+        let next = {
+            let mut tabs = self.ivars().tabs.borrow_mut();
+            tabs.slots[current] = parked;
+            tabs.current = index;
+            std::mem::take(&mut tabs.slots[index])
+        };
+        self.unpark(next);
+    }
+
+    /// Ask about unsaved changes to the note on screen: false means cancel.
+    fn confirm_current(&self) -> bool {
+        use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn};
+        if !self.ivars().dirty.get() {
+            return true;
+        }
+        let name = self.ivars().path.borrow().as_ref().and_then(|p| p.file_name()).map_or("Untitled".into(), |n| n.to_string_lossy().into_owned());
+        let alert = NSAlert::new(self.mtm());
+        alert.setMessageText(&NSString::from_str(&format!("Save changes to “{name}”?")));
+        alert.setInformativeText(ns_string!("Your changes will be lost if you don’t save them."));
+        alert.addButtonWithTitle(ns_string!("Save"));
+        alert.addButtonWithTitle(ns_string!("Cancel"));
+        alert.addButtonWithTitle(ns_string!("Don’t Save"));
+        let answer = alert.runModal();
+        if answer == NSAlertFirstButtonReturn {
+            self.save()
+        } else {
+            answer != NSAlertSecondButtonReturn
+        }
+    }
+
+    /// Before quitting or closing the window: every unsaved tab is asked about.
+    fn confirm_unsaved(&self) -> bool {
+        let count = self.ivars().tabs.borrow().slots.len();
+        for index in 0..count {
+            let dirty = if index == self.ivars().tabs.borrow().current {
+                self.ivars().dirty.get()
+            } else {
+                self.ivars().tabs.borrow().slots[index].dirty
+            };
+            if dirty {
+                self.switch_to(index);
+                if !self.confirm_current() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn close_current(&self) {
+        if !self.confirm_current() {
+            return;
+        }
+        let next = {
+            let mut tabs = self.ivars().tabs.borrow_mut();
+            if tabs.slots.len() <= 1 {
+                None
+            } else {
+                let current = tabs.current;
+                tabs.slots.remove(current);
+                let index = current.min(tabs.slots.len() - 1);
+                tabs.current = index;
+                Some(std::mem::take(&mut tabs.slots[index]))
+            }
+        };
+        match next {
+            Some(tab) => self.unpark(tab),
+            None => {
+                let _ = self.park();
+                self.show_welcome();
+            }
+        }
+    }
+
+    fn save_as(&self) -> bool {
+        use objc2_app_kit::NSSavePanel;
+        let mtm = self.mtm();
+        let current = self.ivars().path.borrow().clone();
+        let path = unsafe {
+            let panel = NSSavePanel::savePanel(mtm);
+            let name = current.as_ref().and_then(|p| p.file_name()).map_or("Untitled.md".into(), |n| n.to_string_lossy().into_owned());
+            panel.setNameFieldStringValue(&NSString::from_str(&name));
+            if let Some(folder) = current.as_ref().and_then(|p| p.parent()) {
+                let url = objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&folder.to_string_lossy()));
+                panel.setDirectoryURL(Some(&url));
+            }
+            if panel.runModal() != NSModalResponseOK {
+                return false;
+            }
+            let Some(path) = panel.URL().and_then(|url| url.path()) else { return false };
+            PathBuf::from(path.to_string())
+        };
+        // Markdown unless the name asks for Reze's portable note.
+        let portable = matches!(path.extension().and_then(|e| e.to_str()), Some("smd" | "fmd"));
+        let keep = matches!(*self.ivars().container.borrow(), Some(crate::note::Container::Portable { .. }));
+        if portable && !keep {
+            *self.ivars().container.borrow_mut() = Some(crate::note::Container::portable());
+        } else if !portable {
+            *self.ivars().container.borrow_mut() = Some(crate::note::Container::Markdown { bom: false });
+        }
+        *self.ivars().path.borrow_mut() = Some(path.clone());
+        let saved = self.save();
+        if saved {
+            crate::recent::add(&path);
+            self.rebuild_recent();
+        }
+        saved
+    }
+
+    /// The tab strip: hidden for a single note, else one segment per note.
+    fn refresh_tabs(&self) {
+        let Some(bar) = self.ivars().tab_bar.get() else { return };
+        let tabs = self.ivars().tabs.borrow();
+        let count = tabs.slots.len();
+        bar.setHidden(count <= 1);
+        if count <= 1 {
+            return;
+        }
+        bar.setSegmentCount(count as isize);
+        for (index, slot) in tabs.slots.iter().enumerate() {
+            let title = if index == tabs.current {
+                crate::tabs::Parked {
+                    path: self.ivars().path.borrow().clone(),
+                    dirty: self.ivars().dirty.get(),
+                    ..Default::default()
+                }
+                .title()
+            } else {
+                slot.title()
+            };
+            bar.setLabel_forSegment(&NSString::from_str(&title), index as isize);
+            bar.setWidth_forSegment(0.0, index as isize);
+        }
+        bar.setSelectedSegment(tabs.current as isize);
+    }
+
+    fn rebuild_recent(&self) {
+        let Some(menu) = self.ivars().recent_menu.get() else { return };
+        let mtm = self.mtm();
+        let notes = crate::recent::list();
+        menu.removeAllItems();
+        for (index, path) in notes.iter().enumerate() {
+            let title = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+            let entry = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(&title), Some(sel!(openRecent:)), ns_string!(""))
+            };
+            entry.setTag(index as isize);
+            entry.setToolTip(Some(&NSString::from_str(&path.to_string_lossy())));
+            menu.addItem(&entry);
+        }
+        if !notes.is_empty() {
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+        }
+        let clear = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), ns_string!("Clear Menu"), Some(sel!(clearRecent:)), ns_string!(""))
+        };
+        menu.addItem(&clear);
+        *self.ivars().recent.borrow_mut() = notes;
     }
 }
 

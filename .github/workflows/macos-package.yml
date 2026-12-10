@@ -43,6 +43,16 @@ jobs:
           sleep 4
           screencapture -x dist/from-dmg.png || true
           kill $pid; wait $pid 2>/dev/null || true
+          # Two notes open as two tabs and are remembered as recent notes.
+          export REZE_CONFIG_DIR="$RUNNER_TEMP/reze-config"
+          "$app" "$PWD/examples/physics-notes.smd" "$PWD/README.md" 2> dist/tabs.log & pid=$!
+          for i in $(seq 1 600); do grep -q 'reze-probe shown-ms' dist/tabs.log && break; sleep 0.05; done
+          sleep 4
+          screencapture -x dist/tabs.png || true
+          kill $pid; wait $pid 2>/dev/null || true
+          cat "$REZE_CONFIG_DIR/native-gtk-recent.json"; echo
+          grep -q 'README.md' "$REZE_CONFIG_DIR/native-gtk-recent.json"
+          unset REZE_CONFIG_DIR
           # The bundled engine exports a PDF of a note with maths.
           "$mount/Reze.app/Contents/MacOS/smd-engine" export "$PWD/examples/physics-notes.smd" dist/physics.pdf
           head -c 5 dist/physics.pdf | grep -q '%PDF-'
@@ -54,5 +64,6 @@ jobs:
           path: |
             dist/*.dmg
             dist/from-dmg.png
+            dist/tabs.png
             dist/launch.log
             dist/physics.pdf
