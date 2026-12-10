@@ -17,6 +17,7 @@ pub fn render_visual_block(kind: &str, source: &str) -> anyhow::Result<String> {
     }
 }
 pub mod obsidian;
+pub mod table_layout;
 mod diagram;
 mod equations;
 mod math_compatibility;
