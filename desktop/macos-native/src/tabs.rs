@@ -16,6 +16,10 @@ pub struct Parked {
     pub scroll: f64,
     /// The step each of the note's decks shows, by deck (`stepnav::identity`).
     pub decks: std::collections::HashMap<u64, usize>,
+    /// The file as Reze last read or wrote it.
+    pub disk: Option<crate::note::Disk>,
+    /// Another app changed the file while it had unsaved edits.
+    pub conflict: bool,
 }
 
 impl Parked {

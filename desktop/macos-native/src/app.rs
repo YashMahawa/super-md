@@ -65,6 +65,12 @@ pub struct State {
     dirty: Cell<bool>,
     /// How the open note is stored, so Save keeps Markdown or `.smd`.
     container: RefCell<Option<crate::note::Container>>,
+    /// The note's file as last read or written, and whether another app
+    /// changed it under unsaved edits.
+    disk: Cell<Option<crate::note::Disk>>,
+    conflict: Cell<bool>,
+    /// While the outside-change question is up.
+    asking: Cell<bool>,
     /// The last PDF options, offered again next time.
     pdf: RefCell<serde_json::Value>,
     exporting: Cell<bool>,
@@ -93,6 +99,7 @@ define_class!(
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _notification: &NSNotification) {
             self.build();
+            self.watch_disk();
             let mut args = std::env::args_os().skip(1);
             let mut paths = Vec::new();
             let mut settings = false;
@@ -732,15 +739,19 @@ impl Delegate {
         self.rebuild_recent();
         // A blank, untouched page (the welcome note, a new note) gives way.
         let blank = self.ivars().path.borrow().is_none() && !self.ivars().dirty.get();
+        let disk = crate::note::Disk::read(&path);
         if blank {
             *self.ivars().container.borrow_mut() = Some(container);
             *self.ivars().source.borrow_mut() = text;
             *self.ivars().path.borrow_mut() = Some(path);
+            self.ivars().disk.set(disk);
+            self.ivars().conflict.set(false);
             self.update_title();
             self.show();
             self.sync_sidebar();
         } else {
             self.new_tab(Some(path), text, Some(container));
+            self.ivars().disk.set(disk);
         }
     }
 
@@ -1002,9 +1013,26 @@ impl Delegate {
         let Some(path) = self.ivars().path.borrow().clone() else { return self.save_as() };
         let text = self.ivars().source.borrow().clone();
         let mut container = self.ivars().container.borrow_mut();
+        // Another app changed the file since Reze read it: ask before
+        // writing over it.
+        let outside = self.ivars().disk.get().and_then(|known| known.changed(&path));
+        if outside.is_some() || self.ivars().conflict.get() {
+            drop(container);
+            match self.ask_outside_change(true) {
+                Outside::KeepMine => {}
+                Outside::Reload => {
+                    self.reload_from_disk();
+                    return false;
+                }
+                Outside::Cancel => return false,
+            }
+            container = self.ivars().container.borrow_mut();
+        }
         let container = container.get_or_insert(crate::note::Container::Markdown { bom: false });
         match crate::note::save(&path, container, &text) {
             Ok(()) => {
+                self.ivars().disk.set(crate::note::Disk::read(&path));
+                self.ivars().conflict.set(false);
                 self.ivars().dirty.set(false);
                 self.update_title();
                 true
@@ -1147,6 +1175,8 @@ impl Delegate {
             mode: ivars.mode.get(),
             scroll,
             decks: ivars.steps.park(),
+            disk: ivars.disk.take(),
+            conflict: ivars.conflict.replace(false),
         }
     }
 
@@ -1158,6 +1188,8 @@ impl Delegate {
         ivars.dirty.set(tab.dirty);
         ivars.mode.set(tab.mode);
         ivars.steps.unpark(tab.decks);
+        ivars.disk.set(tab.disk);
+        ivars.conflict.set(tab.conflict);
         self.update_title();
         self.show();
         self.sync_sidebar();
@@ -1368,6 +1400,124 @@ impl Delegate {
     }
 }
 
+/// The answer to "this note changed on disk".
+enum Outside {
+    KeepMine,
+    Reload,
+    Cancel,
+}
+
+impl Delegate {
+    /// Every 1.5 s: a note another app changed reloads when it has no
+    /// unsaved edits; with edits it is marked, and the one on screen asks.
+    fn watch_disk(&self) {
+        let this = self.retain();
+        let block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<objc2_foundation::NSTimer>| this.check_disk());
+        unsafe {
+            objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.5, true, &block);
+        }
+    }
+
+    fn check_disk(&self) {
+        let ivars = self.ivars();
+        if ivars.asking.get() {
+            return;
+        }
+        // Background tabs.
+        let mut marked = false;
+        {
+            let mut tabs = ivars.tabs.borrow_mut();
+            let current = tabs.current;
+            for (index, slot) in tabs.slots.iter_mut().enumerate() {
+                if index == current || slot.conflict {
+                    continue;
+                }
+                let (Some(path), Some(known)) = (slot.path.clone(), slot.disk) else { continue };
+                let Some(now) = known.changed(&path) else { continue };
+                if slot.dirty {
+                    slot.conflict = true;
+                    marked = true;
+                } else if let Ok((text, container)) = crate::note::open(&path) {
+                    slot.source = text;
+                    slot.container = Some(container);
+                    slot.disk = Some(now);
+                }
+            }
+        }
+        if marked {
+            self.refresh_tabs();
+        }
+        // The note on screen.
+        let Some(path) = ivars.path.borrow().clone() else { return };
+        let Some(known) = ivars.disk.get() else { return };
+        let Some(now) = known.changed(&path) else { return };
+        if !ivars.dirty.get() {
+            self.reload_from_disk();
+            return;
+        }
+        if ivars.conflict.get() {
+            return;
+        }
+        ivars.conflict.set(true);
+        self.refresh_tabs();
+        match self.ask_outside_change(false) {
+            Outside::Reload => self.reload_from_disk(),
+            // Keep mine: this version on disk is acknowledged, so the next
+            // save writes over it without asking again.
+            Outside::KeepMine => {
+                ivars.disk.set(Some(now));
+                ivars.conflict.set(false);
+                self.refresh_tabs();
+            }
+            Outside::Cancel => {}
+        }
+    }
+
+    /// Ask what to do about a note another app changed under unsaved edits.
+    fn ask_outside_change(&self, saving: bool) -> Outside {
+        use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn};
+        let name = self.ivars().path.borrow().as_ref().and_then(|p| p.file_name()).map_or("Untitled".into(), |n| n.to_string_lossy().into_owned());
+        let alert = NSAlert::new(self.mtm());
+        alert.setMessageText(&NSString::from_str(&format!("“{name}” changed on disk")));
+        alert.setInformativeText(ns_string!(
+            "Another app changed this note while it has unsaved edits here. Keep yours to write them over the other version when you save, or reload to take the version on disk (your edits here are lost)."
+        ));
+        alert.addButtonWithTitle(if saving { ns_string!("Save Mine") } else { ns_string!("Keep Mine") });
+        alert.addButtonWithTitle(ns_string!("Reload from Disk"));
+        alert.addButtonWithTitle(if saving { ns_string!("Cancel") } else { ns_string!("Decide Later") });
+        self.ivars().asking.set(true);
+        let answer = alert.runModal();
+        self.ivars().asking.set(false);
+        if answer == NSAlertFirstButtonReturn {
+            Outside::KeepMine
+        } else if answer == NSAlertSecondButtonReturn {
+            Outside::Reload
+        } else {
+            Outside::Cancel
+        }
+    }
+
+    /// Take the note's version on disk, keeping the place on the page.
+    fn reload_from_disk(&self) {
+        let ivars = self.ivars();
+        let Some(path) = ivars.path.borrow().clone() else { return };
+        let Ok((text, container)) = crate::note::open(&path) else { return };
+        let place = ivars.scroll.get().map_or(0.0, |scroll| scroll.contentView().bounds().origin.y);
+        *ivars.source.borrow_mut() = text;
+        *ivars.container.borrow_mut() = Some(container);
+        ivars.disk.set(crate::note::Disk::read(&path));
+        ivars.conflict.set(false);
+        ivars.dirty.set(false);
+        self.update_title();
+        self.show();
+        if let Some(scroll) = ivars.scroll.get() {
+            let clip = scroll.contentView();
+            clip.scrollToPoint(NSPoint::new(0.0, place));
+            scroll.reflectScrolledClipView(&clip);
+        }
+    }
+}
+
 fn alert(mtm: MainThreadMarker, message: &str, detail: &str) {
     let alert = objc2_app_kit::NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(message));
@@ -1426,15 +1576,20 @@ impl Delegate {
             let name = path.and_then(|path| path.file_name()).map_or_else(|| "Untitled".to_owned(), |name| name.to_string_lossy().into_owned());
             if dirty { format!("{name} \u{2022}") } else { name }
         };
+        // A tab whose file another app changed under unsaved edits.
+        let title = |path: Option<&std::path::Path>, dirty: bool, conflict: bool| {
+            let name = title(path, dirty);
+            if conflict { format!("\u{26A0}\u{FE0E} {name}") } else { name }
+        };
         let titles = tabs
             .slots
             .iter()
             .enumerate()
             .map(|(index, slot)| {
                 if index == tabs.current {
-                    title(ivars.path.borrow().as_deref(), ivars.dirty.get())
+                    title(ivars.path.borrow().as_deref(), ivars.dirty.get(), ivars.conflict.get())
                 } else {
-                    title(slot.path.as_deref(), slot.dirty)
+                    title(slot.path.as_deref(), slot.dirty, slot.conflict)
                 }
             })
             .collect();
