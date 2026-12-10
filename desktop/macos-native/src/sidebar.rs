@@ -168,7 +168,7 @@ define_class!(
     unsafe impl NSOutlineViewDelegate for Tree {
         #[unsafe(method_id(outlineView:viewForTableColumn:item:))]
         fn cell_for(&self, view: &NSOutlineView, _column: Option<&NSTableColumn>, item: &AnyObject) -> Option<Retained<NSView>> {
-            let node = self.node(Some(item))?;
+            let Some(node) = self.node(Some(item)) else { return None };
             let nodes = self.ivars().nodes.borrow();
             let node = &nodes[node];
             let cell = NoteCell::new(view.mtm(), &node.label, node.folder, node.level);
