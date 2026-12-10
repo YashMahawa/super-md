@@ -141,6 +141,9 @@ fn asset(source: Option<&Source>, target: &str) -> Option<(String, Vec<u8>)> {
                 .map(|(mime, bytes)| (mime.to_owned(), bytes));
         }
     }
+    if let Some(id) = smd_document::editing::youtube_thumbnail_id(target) {
+        return youtube_thumbnail(id).map(|bytes| ("image/jpeg".to_owned(), bytes));
+    }
     if target.contains(':') || target.starts_with(['/', '\\']) {
         return None;
     }
@@ -164,6 +167,70 @@ fn asset(source: Option<&Source>, target: &str) -> Option<(String, Vec<u8>)> {
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() <= MAX_IMAGE).then_some((mime, bytes))
+}
+
+/// A YouTube card's thumbnail, as GTK fetches it: from the disk cache
+/// (%LOCALAPPDATA%\\Reze\\cache\\youtube), else downloaded once with the
+/// curl.exe Windows ships. Runs on the render worker; a failure is
+/// remembered for a minute so later renders offline do not wait again.
+fn youtube_thumbnail(id: &str) -> Option<Vec<u8>> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static FAILED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let folder = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)?
+        .join("Reze")
+        .join("cache")
+        .join("youtube");
+    let path = folder.join(format!("{id}.jpg"));
+    if let Ok(bytes) = std::fs::read(&path) {
+        if bytes.starts_with(&[0xff, 0xd8]) {
+            return Some(bytes);
+        }
+    }
+    if FAILED
+        .lock()
+        .ok()?
+        .get_or_insert_with(HashMap::new)
+        .get(id)
+        .is_some_and(|when| when.elapsed().as_secs() < 60)
+    {
+        return None;
+    }
+    let curl = std::env::var_os("SystemRoot")
+        .map(|root| std::path::PathBuf::from(root).join("System32").join("curl.exe"))
+        .filter(|path| path.is_file())?;
+    let url = smd_document::editing::youtube_thumbnail(id);
+    let mut command = std::process::Command::new(curl);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let output = command
+        .args(["--silent", "--fail", "--location", "--proto", "=https", "--connect-timeout", "4", "--max-time", "10"])
+        .args(["--max-filesize", "2000000", "--", &url])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success() && output.stdout.starts_with(&[0xff, 0xd8]));
+    let Some(output) = output else {
+        if let Ok(mut failed) = FAILED.lock() {
+            failed.get_or_insert_with(HashMap::new).insert(id.to_owned(), Instant::now());
+        }
+        return None;
+    };
+    let _ = std::fs::create_dir_all(&folder);
+    let partial = path.with_extension("part");
+    if std::fs::write(&partial, &output.stdout).is_ok() {
+        let _ = std::fs::rename(&partial, &path);
+    }
+    Some(output.stdout)
 }
 
 fn themed_svg(

@@ -559,7 +559,9 @@ unsafe extern "system" fn window_proc(
                 (zoom - 25).max(50)
             };
             state.zoom.set(zoom);
-            read_surface::zoom(GetDlgItem(hwnd, CONTENT), zoom, true);
+            // A zoomed picture pans sideways (wheel with Shift, arrow keys);
+            // Fit centres it again.
+            read_surface::zoom(GetDlgItem(hwnd, CONTENT), zoom, zoom <= 100);
         }
         _ => return 0,
     }
