@@ -92,6 +92,10 @@ pub struct Block {
     pub callout_start: Option<String>,
     #[serde(skip)]
     pub callout_end: bool,
+    /// A foldable callout (`[!kind]-` or `[!kind]+`, as Obsidian): `Some(false)`
+    /// starts folded, `Some(true)` starts open; `None` cannot fold.
+    #[serde(skip)]
+    pub callout_fold: Option<bool>,
     #[serde(skip)]
     pub table_header: bool,
     #[serde(skip)]
@@ -1052,6 +1056,11 @@ fn parse_presentation(source: &str, callouts: bool, html: bool) -> Vec<Block> {
                 if let Some(block) = reader.output.get_mut(start) {
                     if let Some(run) = block.runs.first_mut() {
                         if let Some((_, title)) = run.text.split_once(']') {
+                            block.callout_fold = match title.chars().next() {
+                                Some('-') => Some(false),
+                                Some('+') => Some(true),
+                                _ => None,
+                            };
                             let title = title.strip_prefix(['+', '-']).unwrap_or(title);
                             let title = title.trim_start_matches([' ', '\t']);
                             run.text = if title.is_empty() || title.starts_with('\n') {
@@ -1441,5 +1450,13 @@ mod table_source_tests {
         let blocks = rich_presentation(quoted);
         let header = blocks.iter().find(|block| block.table_header).unwrap();
         assert_eq!(table_source(quoted, header.source_start.unwrap()).as_deref(), Some("| A | B |\n|---|---|\n| $x$ | 2 |"));
+    }
+
+    #[test]
+    fn callouts_fold_as_obsidian() {
+        let fold = |note: &str| rich_presentation(note).into_iter().find(|b| b.callout_start.is_some()).map(|b| (b.callout_fold, b.runs[0].text.lines().next().unwrap_or("").to_string()));
+        assert_eq!(fold("> [!answer]- Show the answer\n> 42\n"), Some((Some(false), "Show the answer".into())));
+        assert_eq!(fold("> [!tip]+ Open\n> body\n"), Some((Some(true), "Open".into())));
+        assert_eq!(fold("> [!note] Plain\n> body\n"), Some((None, "Plain".into())));
     }
 }

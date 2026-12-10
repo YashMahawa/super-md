@@ -20,4 +20,6 @@
     <string name="copied">Đã sao chép</string>
     <string name="swatch_kind_system">Theo hình nền của bạn</string>
     <string name="swatch_kind_reze">Bảng màu Reze</string>
+    <string name="callout_expanded">Đã mở rộng</string>
+    <string name="callout_collapsed">Đã thu gọn</string>
 </resources>

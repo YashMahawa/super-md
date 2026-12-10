@@ -20,4 +20,6 @@
     <string name="copied">Copied</string>
     <string name="swatch_kind_system">Follows your wallpaper</string>
     <string name="swatch_kind_reze">Reze palette</string>
+    <string name="callout_expanded">Expanded</string>
+    <string name="callout_collapsed">Collapsed</string>
 </resources>

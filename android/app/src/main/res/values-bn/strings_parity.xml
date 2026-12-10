@@ -20,4 +20,6 @@
     <string name="copied">কপি হয়েছে</string>
     <string name="swatch_kind_system">আপনার ওয়ালপেপার অনুসরণ করে</string>
     <string name="swatch_kind_reze">Reze প্যালেট</string>
+    <string name="callout_expanded">প্রসারিত</string>
+    <string name="callout_collapsed">সংকুচিত</string>
 </resources>

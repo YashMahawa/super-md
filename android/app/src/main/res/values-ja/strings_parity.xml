@@ -20,4 +20,6 @@
     <string name="copied">コピーしました</string>
     <string name="swatch_kind_system">壁紙に合わせる</string>
     <string name="swatch_kind_reze">Reze パレット</string>
+    <string name="callout_expanded">展開</string>
+    <string name="callout_collapsed">折りたたみ</string>
 </resources>

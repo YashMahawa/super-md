@@ -20,4 +20,6 @@
     <string name="copied">تم النسخ</string>
     <string name="swatch_kind_system">يتبع خلفية الشاشة</string>
     <string name="swatch_kind_reze">لوحة Reze</string>
+    <string name="callout_expanded">موسّع</string>
+    <string name="callout_collapsed">مطوي</string>
 </resources>

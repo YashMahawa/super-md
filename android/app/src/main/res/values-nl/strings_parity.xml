@@ -20,4 +20,6 @@
     <string name="copied">Gekopieerd</string>
     <string name="swatch_kind_system">Volgt je achtergrond</string>
     <string name="swatch_kind_reze">Reze-palet</string>
+    <string name="callout_expanded">Uitgevouwen</string>
+    <string name="callout_collapsed">Samengevouwen</string>
 </resources>

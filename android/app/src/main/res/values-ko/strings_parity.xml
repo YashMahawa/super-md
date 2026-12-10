@@ -20,4 +20,6 @@
     <string name="copied">복사됨</string>
     <string name="swatch_kind_system">배경화면을 따름</string>
     <string name="swatch_kind_reze">Reze 팔레트</string>
+    <string name="callout_expanded">펼침</string>
+    <string name="callout_collapsed">접힘</string>
 </resources>

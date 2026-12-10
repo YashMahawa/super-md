@@ -20,4 +20,6 @@
     <string name="copied">कॉपी हो गया</string>
     <string name="swatch_kind_system">आपके वॉलपेपर के अनुसार</string>
     <string name="swatch_kind_reze">Reze पैलेट</string>
+    <string name="callout_expanded">विस्तृत</string>
+    <string name="callout_collapsed">संक्षिप्त</string>
 </resources>

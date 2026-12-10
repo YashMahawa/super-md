@@ -20,4 +20,6 @@
     <string name="copied">Скопійовано</string>
     <string name="swatch_kind_system">Як на шпалерах</string>
     <string name="swatch_kind_reze">Палітра Reze</string>
+    <string name="callout_expanded">Розгорнуто</string>
+    <string name="callout_collapsed">Згорнуто</string>
 </resources>

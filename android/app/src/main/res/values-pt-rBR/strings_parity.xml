@@ -20,4 +20,6 @@
     <string name="copied">Copiado</string>
     <string name="swatch_kind_system">Segue seu papel de parede</string>
     <string name="swatch_kind_reze">Paleta Reze</string>
+    <string name="callout_expanded">Expandido</string>
+    <string name="callout_collapsed">Recolhido</string>
 </resources>

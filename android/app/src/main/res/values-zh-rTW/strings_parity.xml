@@ -20,4 +20,6 @@
     <string name="copied">已複製</string>
     <string name="swatch_kind_system">跟隨桌布</string>
     <string name="swatch_kind_reze">Reze 調色盤</string>
+    <string name="callout_expanded">已展開</string>
+    <string name="callout_collapsed">已摺疊</string>
 </resources>

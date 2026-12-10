@@ -42,6 +42,9 @@ pub fn document_json(source: &str) -> String {
             value["source"] = block.source_start.map_or(serde_json::Value::Null, |start| utf16(start).into());
             value["callout"] = serde_json::json!(block.callout_start);
             value["calloutEnd"] = block.callout_end.into();
+            if let Some(open) = block.callout_fold {
+                value["calloutFold"] = (if open { "open" } else { "folded" }).into();
+            }
             value["tableHeader"] = block.table_header.into();
             value
         })

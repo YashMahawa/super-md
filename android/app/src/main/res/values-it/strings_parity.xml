@@ -20,4 +20,6 @@
     <string name="copied">Copiato</string>
     <string name="swatch_kind_system">Segue il tuo sfondo</string>
     <string name="swatch_kind_reze">Tavolozza Reze</string>
+    <string name="callout_expanded">Espanso</string>
+    <string name="callout_collapsed">Compresso</string>
 </resources>

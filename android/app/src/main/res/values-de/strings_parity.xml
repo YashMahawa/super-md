@@ -20,4 +20,6 @@
     <string name="copied">Kopiert</string>
     <string name="swatch_kind_system">Folgt deinem Hintergrundbild</string>
     <string name="swatch_kind_reze">Reze-Palette</string>
+    <string name="callout_expanded">Ausgeklappt</string>
+    <string name="callout_collapsed">Eingeklappt</string>
 </resources>

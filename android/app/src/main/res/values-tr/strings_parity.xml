@@ -20,4 +20,6 @@
     <string name="copied">Kopyalandı</string>
     <string name="swatch_kind_system">Duvar kâğıdınızı izler</string>
     <string name="swatch_kind_reze">Reze paleti</string>
+    <string name="callout_expanded">Genişletildi</string>
+    <string name="callout_collapsed">Daraltıldı</string>
 </resources>

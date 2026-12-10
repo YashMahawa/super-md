@@ -20,4 +20,6 @@
     <string name="copied">Copiado</string>
     <string name="swatch_kind_system">Sigue tu fondo de pantalla</string>
     <string name="swatch_kind_reze">Paleta Reze</string>
+    <string name="callout_expanded">Expandido</string>
+    <string name="callout_collapsed">Contraído</string>
 </resources>

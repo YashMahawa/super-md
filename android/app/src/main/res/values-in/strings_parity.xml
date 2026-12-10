@@ -20,4 +20,6 @@
     <string name="copied">Disalin</string>
     <string name="swatch_kind_system">Mengikuti wallpaper Anda</string>
     <string name="swatch_kind_reze">Palet Reze</string>
+    <string name="callout_expanded">Diperluas</string>
+    <string name="callout_collapsed">Diciutkan</string>
 </resources>

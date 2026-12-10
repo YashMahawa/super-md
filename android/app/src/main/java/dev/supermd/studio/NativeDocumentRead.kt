@@ -129,6 +129,8 @@ import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -161,6 +163,10 @@ internal data class NativeReadBlock(
     val tableHeader: Boolean = false,
     /** Where the block starts in the note (UTF-16), or -1. */
     val source: Int = -1,
+    /** A foldable callout's first state, "folded" (`[!kind]-`) or "open" (`[!kind]+`); null cannot fold. */
+    val calloutFold: String? = null,
+    /** The last block of a callout. */
+    val calloutEnd: Boolean = false,
 ) {
     val plainText get() = runs.joinToString(separator = "") { it.text }
 }
@@ -176,7 +182,7 @@ internal fun decodeNativeDocument(payload: String): List<NativeReadBlock> {
                 NativeReadRun(run.getString("text"), run.getString("kind"), run.getInt("marks"), run.optString("target").ifEmpty { null }, run.optString("link").ifEmpty { null })
             },
             block.optString("language"), block.optString("callout").takeIf { block.has("callout") && !block.isNull("callout") },
-            block.optBoolean("tableHeader"), block.optInt("source", -1))
+            block.optBoolean("tableHeader"), block.optInt("source", -1), block.optString("calloutFold").ifEmpty { null }, block.optBoolean("calloutEnd"))
     }
 }
 
@@ -200,7 +206,13 @@ internal fun readItems(blocks: List<NativeReadBlock>): List<ReadItem> {
                 ReadItem.Table(blocks.subList(index, end))
             }
             block.quoteDepth > 0 -> {
-                while (end < blocks.size && blocks[end].quoteDepth > 0) end++
+                // One box per callout: it ends at its last block, and a new
+                // callout straight after starts its own box.
+                if (!(block.callout != null && block.calloutEnd))
+                    while (end < blocks.size && blocks[end].quoteDepth > 0 && blocks[end].callout == null) {
+                        end++
+                        if (blocks[end - 1].calloutEnd) break
+                    }
                 ReadItem.Quote(blocks.subList(index, end), block.callout)
             }
             else -> ReadItem.Single(block)
@@ -970,19 +982,30 @@ private fun ReadQuote(item: ReadItem.Quote, context: ReadContext) {
         .border(1.dp, accent.copy(alpha = if (kind == null) 0.3f else 0.36f), shape)) {
         Box(Modifier.matchParentSize().padding(vertical = 12.dp).wrapContentWidth(Alignment.Start).width(4.dp)
             .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(accent.copy(alpha = if (kind == null) 0.5f else 1f)))
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 2.dp)) {
+        // `[!kind]-` starts folded and `[!kind]+` open, as Obsidian; the title folds it.
+        val fold = item.blocks.firstOrNull()?.calloutFold?.takeIf { kind != null }
+        var open by androidx.compose.runtime.saveable.rememberSaveable(item.blocks.firstOrNull()?.source) { mutableStateOf(fold != "folded") }
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = if (open) 2.dp else 10.dp)
+            .animateContentSize()) {
             item.blocks.forEachIndexed { index, block ->
                 if (index == 0 && kind != null) {
                     val title = block.plainText.substringBefore('\n')
-                    Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val name = title.ifBlank { kind.replaceFirstChar { it.titlecase(Locale.ROOT) } }
+                    val stateText = stringResource(if (open) R.string.callout_expanded else R.string.callout_collapsed)
+                    Row(Modifier.fillMaxWidth().padding(bottom = if (open) 6.dp else 0.dp)
+                        .then(if (fold != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button,
+                            onClickLabel = name) { open = !open }.semantics { stateDescription = stateText } else Modifier),
+                        verticalAlignment = Alignment.CenterVertically) {
                         Icon(calloutIcon(kind), null, Modifier.size((context.size * 1.15f).dp), tint = accent)
-                        Text(title.ifBlank { kind.replaceFirstChar { it.titlecase(Locale.ROOT) } }, Modifier.padding(start = 8.dp),
+                        Text(name, Modifier.padding(start = 8.dp).weight(1f),
                             fontWeight = FontWeight.SemiBold, color = accent, fontSize = context.size.sp,
                             style = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
+                        if (fold != null) Icon(Icons.Outlined.ExpandMore, null,
+                            Modifier.size((context.size * 1.3f).dp).graphicsLayer { rotationZ = if (open) 180f else 0f }, tint = accent)
                     }
                     val rest = block.runs.dropTitle(title.length)
-                    if (rest.isNotEmpty()) ReadBlock(block.copy(runs = rest), context)
-                } else ReadBlock(block, context)
+                    if (open && rest.isNotEmpty()) ReadBlock(block.copy(runs = rest), context)
+                } else if (open) ReadBlock(block, context)
             }
         }
     }

@@ -20,4 +20,6 @@
     <string name="copied">已复制</string>
     <string name="swatch_kind_system">跟随壁纸</string>
     <string name="swatch_kind_reze">Reze 调色板</string>
+    <string name="callout_expanded">已展开</string>
+    <string name="callout_collapsed">已折叠</string>
 </resources>
