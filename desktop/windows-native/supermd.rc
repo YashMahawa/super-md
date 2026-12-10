@@ -15,7 +15,7 @@ BEGIN
       VALUE "FileDescription", "Reze"
       VALUE "FileVersion", "0.6.34"
       VALUE "InternalName", "reze"
-      VALUE "OriginalFilename", "supermd-windows.exe"
+      VALUE "OriginalFilename", "Reze.exe"
       VALUE "ProductName", "Reze"
       VALUE "ProductVersion", "0.6.34"
       VALUE "LegalCopyright", "MIT licence"

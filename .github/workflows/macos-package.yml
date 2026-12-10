@@ -30,6 +30,16 @@ jobs:
           shared-key: macos-package
       - name: Build Reze.app and the DMG
         run: packaging/macos/make-dmg.sh "${{ inputs.version }}" dist
+      - name: Use a real Mac screen size
+        # Runners start at 1024×768; screenshots should look like a MacBook Air
+        # (1470×956) or, failing that, 1920×1080.
+        run: |
+          brew install --quiet displayplacer >/dev/null 2>&1 || true
+          id=$(displayplacer list 2>/dev/null | awk '/Persistent screen id:/{print $4; exit}')
+          for mode in 1470x956 1440x900 1920x1080; do
+            displayplacer "id:$id res:$mode scaling:off origin:(0,0) degree:0" 2>/dev/null && { echo "screen $mode"; break; }
+          done
+          system_profiler SPDisplaysDataType | grep -i resolution || true
       - name: Open the app from the mounted DMG
         run: |
           dmg=$(ls dist/*.dmg)
