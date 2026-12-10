@@ -114,6 +114,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       "smd-portable": cargo("smd-core/portable/Cargo.toml"),
       linux: cargo("desktop/linux-gtk/Cargo.toml"),
       windows: cargo("desktop/windows-native/Cargo.toml"),
+      macos: cargo("desktop/macos-native/Cargo.toml"),
       android: readFileSync("android/app/build.gradle.kts", "utf8").match(/versionName\s*=\s*"([^"]+)"/)?.[1],
     }));
   } else if (command === "assets") {
