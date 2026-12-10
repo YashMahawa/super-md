@@ -4,14 +4,16 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Reze</name>
-  <summary>Fast native Markdown notes</summary>
+  <summary>Beautiful, fast native Markdown notes</summary>
   <developer id="dev.agichaos">
     <name>Yash Mahawar</name>
   </developer>
   <description>
     <p>
-      Reze — fast native Markdown notes. Reze (formerly Super MD) is a native
-      Markdown editor and reader for study notes. It typesets
+      Reze — beautiful, fast native Markdown notes. Reze (formerly Super MD) is a
+      Markdown editor and reader for study notes with a Material 3 Expressive
+      design, in your colour or a whole palette, and a native GTK4 interface with
+      no web engine, so it starts quickly and stays light. It typesets
       LaTeX maths, renders Mermaid and SVG diagrams, keeps images inside portable
       .reze notes, and exports print-ready PDFs without a browser.
     </p>

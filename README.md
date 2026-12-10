@@ -5,8 +5,8 @@
 <h1 align="center">Reze</h1>
 
 <p align="center">
-  Fast native Markdown notes for LaTeX, diagrams and step-by-step explanations.<br>
-  Native on each system, light on memory. Free and open source.<br>
+  Beautiful, fast native Markdown notes for LaTeX, diagrams and step-by-step explanations.<br>
+  Material 3 Expressive design on every system, no web engine underneath. Free and open source.<br>
   <sub>Reze was previously named Super MD.</sub>
 </p>
 
@@ -25,11 +25,15 @@
 </picture>
 
 Reze opens ordinary Markdown files and folders and renders the maths,
-tables, diagrams and images in them natively. On Linux the interface is GTK4,
-written in Rust; on Android it is Jetpack Compose. Both follow Material 3
-Expressive. There is no bundled browser engine behind the Linux app, which is
-why it starts quickly and stays light, a native alternative to Electron note
-apps such as Obsidian.
+tables, diagrams and images in them natively. Two things set it apart:
+
+- **It looks good.** One Material 3 Expressive design on Linux, Windows,
+  Android and macOS: rounded, tonal surfaces, expressive shapes and motion,
+  typeset maths and your choice of colour or a whole palette.
+- **It is fast, with no web engine.** Each system gets a real native app
+  (GTK4 on Linux, Win32 with Direct2D on Windows, Jetpack Compose on
+  Android, AppKit on macOS) on one Rust engine, so it starts quickly and stays
+  light: a native alternative to Electron note apps such as Obsidian.
 
 No vault, import step, account or note database: write in `.md`, carry a note
 and its images in one portable `.reze` file to share, and export a typeset PDF
@@ -63,6 +67,9 @@ in [`benchmarks/`](benchmarks/README.md). The script can run on your own machine
 
 ## Why it's different
 
+- **Material 3 Expressive, everywhere.** The same considered design on every
+  system, in light and dark, with Reze red or multicolour palettes such as
+  Fuchsia and Marigold that tint the paper, ink and background together.
 - **Native, not a web page in a window.** The Linux app draws text, LaTeX,
   tables and SVG with GTK4 and Rust. Android uses Jetpack Compose. Fewer
   processes, a fraction of the memory and smooth scrolling on modest laptops.
@@ -257,12 +264,16 @@ super-md engine export notes.md notes.pdf
 
 <br clear="right">
 
-## Make it your own
+## Design: Material 3 Expressive
 
-Themes in Reze 0.6 (desktop and Android) can change the whole workspace,
-not just an accent colour: separate reader, sidebar and toolbar artwork,
-coordinated light and dark palettes, and independent styles for code, output,
-tables and callouts.
+Reze is designed, not just themed. Every app follows Material 3 Expressive:
+tonal surfaces instead of hard borders, rounded and expressive shapes, a
+readable type scale with Manrope for prose and real TeX for maths, and motion
+that settles rather than snaps. Windows, Linux, Android and macOS share the
+same layout, icons and colour system, with small touches for each platform.
+Themes can change the whole workspace, not just an accent colour: separate
+reader, sidebar and toolbar artwork, coordinated light and dark palettes, and
+independent styles for code, output, tables and callouts.
 
 <img src="docs/assets/readme/settings-appearance.webp" width="100%" alt="Settings, Appearance with the Fuchsia palette chosen: workspace and fullscreen themes and the theme colour swatches">
 

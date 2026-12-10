@@ -2,7 +2,7 @@
 Type=Application
 Name=Reze
 GenericName=Markdown Notes
-Comment=Reze — fast native Markdown notes: write, read and typeset Markdown and portable .smd study notes
+Comment=Reze — beautiful, fast native Markdown notes: write, read and typeset Markdown and portable .reze study notes
 Exec=@EXEC@ %F
 TryExec=@TRYEXEC@
 Icon=dev.agichaos.Reze
