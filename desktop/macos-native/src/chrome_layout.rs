@@ -236,6 +236,87 @@ pub fn command_at(item: &Item, x: f64) -> Option<Command> {
     }
 }
 
+// ---- Accessibility -------------------------------------------------------
+
+/// What VoiceOver hears for a control, as GTK's accessible roles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Button,
+    /// A toggle button (the sidebar, the centre lock).
+    Toggle,
+    /// A tab, or one of the view modes: one of a group, selectable.
+    Choice,
+    Slider,
+    Text,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Access {
+    pub role: Role,
+    pub label: String,
+    /// A slider's or toggle's value ("150%", on/off), a tab's place.
+    pub value: Option<String>,
+    pub selected: bool,
+    pub enabled: bool,
+    pub rect: Rect,
+    pub command: Option<Command>,
+}
+
+fn command_label(command: Command) -> &'static str {
+    match command {
+        Command::Sidebar => "Folders and contents",
+        Command::OpenFolder => "Open folder",
+        Command::OpenNote => "Open note",
+        Command::Save => "Save",
+        Command::Undo => "Undo",
+        Command::Redo => "Redo",
+        Command::Find => "Find in note",
+        Command::Share => "Share",
+        Command::More => "More options",
+        Command::Export => "Export",
+        Command::Settings => "Settings",
+        Command::NewTab => "New tab",
+        Command::ZoomReset => "Reset zoom",
+        Command::Fullscreen => "Full screen",
+        Command::Lock => "Centre lock",
+        Command::Tab(_) | Command::CloseTab(_) | Command::Mode(_) | Command::Zoom(_) => "",
+    }
+}
+
+/// The chrome's controls for VoiceOver, in reading order; a tab pill gives
+/// two (the tab and its close button).
+pub fn accessible(items: &[Item]) -> Vec<Access> {
+    let mut out = Vec::new();
+    for item in items {
+        let base = |role: Role, label: String| Access { role, label, value: None, selected: false, enabled: true, rect: item.rect, command: item.command };
+        match (&item.part, item.command) {
+            (Part::Tab { title, selected }, Some(Command::Tab(index))) => {
+                let edited = title.ends_with('\u{2022}');
+                let title = title.trim_end_matches('\u{2022}').trim_end();
+                let label = if edited { format!("{title}, edited") } else { title.to_owned() };
+                out.push(Access { selected: *selected, ..base(Role::Choice, label) });
+                out.push(Access { rect: tab_close(item.rect), command: Some(Command::CloseTab(index)), ..base(Role::Button, format!("Close {title}")) });
+            }
+            (Part::Mode { label, selected, enabled }, _) => {
+                out.push(Access { selected: *selected, enabled: *enabled, ..base(Role::Choice, format!("{label} mode")) });
+            }
+            (Part::Slider { fraction }, _) => {
+                out.push(Access { value: Some(format!("{}%", zoom_at(*fraction))), ..base(Role::Slider, "Zoom".to_owned()) });
+            }
+            (Part::Percent(text), _) => out.push(Access { value: Some(text.clone()), ..base(Role::Button, "Reset zoom".to_owned()) }),
+            (Part::Icon { on, .. }, Some(command @ Command::Sidebar)) => {
+                out.push(Access { selected: *on, ..base(Role::Toggle, command_label(command).to_owned()) });
+            }
+            (Part::Lock { locked }, Some(command)) => out.push(Access { selected: *locked, ..base(Role::Toggle, command_label(command).to_owned()) }),
+            (Part::Add, Some(command)) | (Part::Icon { .. } | Part::Labeled { .. } | Part::Primary { .. } | Part::Tonal { .. }, Some(command)) => {
+                out.push(base(Role::Button, command_label(command).to_owned()));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 // ---- Reading typography (GTK's `fonts` and `reader_layout`) -------------
 
 /// The reading size for a screen `height` points tall: 80/3 at 900, scaled
@@ -292,6 +373,12 @@ mod tests {
         assert!(items.iter().all(|item| item.command != Some(Command::Share)));
         assert!(items.iter().any(|item| item.part == Part::Primary { icon: "Export", label: None }));
         assert!(items.iter().any(|item| item.part == Part::Icon { icon: "File", on: false }));
+        // Every control is named for VoiceOver; a tab also offers its close button.
+        let access = accessible(&items);
+        assert!(access.iter().all(|control| !control.label.is_empty()));
+        assert!(access.iter().any(|control| control.role == Role::Choice && control.label == "Read mode" && control.selected));
+        assert!(access.iter().any(|control| control.command == Some(Command::CloseTab(0))));
+        assert!(access.iter().any(|control| control.role == Role::Slider && control.value.as_deref() == Some("100%")));
     }
 
     #[test]

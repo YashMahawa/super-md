@@ -12,12 +12,12 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSAttributedStringNSExtendedStringDrawing, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSColorSpace,
+    NSAccessibility, NSAccessibilityElement, NSAttributedStringNSExtendedStringDrawing, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSColorSpace,
     NSEvent, NSFont, NSFontAttributeName, NSFontVariationAttribute, NSForegroundColorAttributeName, NSImage,
     NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSResponder, NSStringDrawingOptions,
     NSTrackingArea, NSTrackingAreaOptions, NSView,
 };
-use objc2_foundation::{NSAttributedString, NSDictionary, NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSAttributedString, NSDictionary, NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString};
 
 use crate::chrome_layout::{self as layout, Command, Item, Part, Strip};
 use crate::style::Ink;
@@ -381,6 +381,56 @@ pub struct State {
     sliding: Cell<Option<usize>>,
     /// Clicks on the header row, which the title bar would take.
     monitor: OnceCell<Retained<AnyObject>>,
+    /// The controls VoiceOver sees, made again when the chrome changes.
+    access: RefCell<Option<Retained<NSArray<AnyObject>>>>,
+}
+
+/// One chrome control for VoiceOver: pressing it runs its command.
+pub struct Control {
+    owner: objc2::rc::Weak<ChromeView>,
+    command: Cell<Option<Command>>,
+}
+
+define_class!(
+    #[unsafe(super(NSAccessibilityElement, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RezeChromeControl"]
+    #[ivars = Control]
+    struct ControlElement;
+
+    impl ControlElement {
+        #[unsafe(method(accessibilityPerformPress))]
+        fn perform_press(&self) -> bool {
+            self.act(|command| Some(command))
+        }
+
+        #[unsafe(method(accessibilityPerformIncrement))]
+        fn perform_increment(&self) -> bool {
+            self.step(10.0)
+        }
+
+        #[unsafe(method(accessibilityPerformDecrement))]
+        fn perform_decrement(&self) -> bool {
+            self.step(-10.0)
+        }
+    }
+);
+
+impl ControlElement {
+    fn act(&self, pick: impl FnOnce(Command) -> Option<Command>) -> bool {
+        let (Some(owner), Some(command)) = (self.ivars().owner.load(), self.ivars().command.get()) else { return false };
+        let Some(command) = pick(command) else { return false };
+        let at = self.accessibilityFrameInParentSpace();
+        owner.run(command, at);
+        true
+    }
+
+    /// The zoom slider moves 10 points a step.
+    fn step(&self, by: f64) -> bool {
+        let Some(owner) = self.ivars().owner.load() else { return false };
+        let zoom = owner.ivars().strip.borrow().zoom;
+        self.act(|command| matches!(command, Command::Zoom(_)).then(|| Command::Zoom((zoom + by).clamp(layout::ZOOM_MIN, layout::ZOOM_MAX))))
+    }
 }
 
 define_class!(
@@ -459,6 +509,21 @@ define_class!(
             let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
         }
 
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            false
+        }
+
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<NSArray<AnyObject>>> {
+            let cached = self.ivars().access.borrow().clone();
+            Some(cached.unwrap_or_else(|| {
+                let controls = self.controls();
+                self.ivars().access.replace(Some(controls.clone()));
+                controls
+            }))
+        }
+
         #[unsafe(method(setFrameSize:))]
         fn set_frame_size(&self, size: NSSize) {
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
@@ -533,7 +598,12 @@ impl ChromeView {
     fn relayout(&self) {
         let width = self.bounds().size.width;
         let items = layout::layout(width, self.ivars().inset.get(), &self.ivars().strip.borrow(), &measure);
+        let changed = *self.ivars().items.borrow() != items;
         self.ivars().items.replace(items);
+        if changed {
+            self.ivars().access.replace(None);
+            unsafe { objc2_app_kit::NSAccessibilityPostNotification(self, objc2_app_kit::NSAccessibilityLayoutChangedNotification) };
+        }
         self.setNeedsDisplay(true);
     }
 
@@ -597,6 +667,43 @@ impl ChromeView {
         if let Some(handler) = self.ivars().handler.get() {
             handler(command, at);
         }
+    }
+
+    /// The drawn controls as accessibility elements, so VoiceOver reads
+    /// and presses them as GTK's real buttons.
+    fn controls(&self) -> Retained<NSArray<AnyObject>> {
+        use objc2_app_kit::{NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole, NSAccessibilityRadioButtonRole, NSAccessibilitySliderRole, NSAccessibilityStaticTextRole};
+        let mtm = self.mtm();
+        let items = self.ivars().items.borrow().clone();
+        let mut elements: Vec<Retained<AnyObject>> = Vec::new();
+        for access in layout::accessible(&items) {
+            let element = ControlElement::alloc(mtm).set_ivars(Control { owner: objc2::rc::Weak::from(self), command: Cell::new(access.command) });
+            let element: Retained<ControlElement> = unsafe { msg_send![super(element), init] };
+            let role = unsafe {
+                match access.role {
+                    layout::Role::Button => NSAccessibilityButtonRole,
+                    layout::Role::Toggle => NSAccessibilityCheckBoxRole,
+                    layout::Role::Choice => NSAccessibilityRadioButtonRole,
+                    layout::Role::Slider => NSAccessibilitySliderRole,
+                    layout::Role::Text => NSAccessibilityStaticTextRole,
+                }
+            };
+            element.setAccessibilityRole(Some(role));
+            element.setAccessibilityLabel(Some(&NSString::from_str(&access.label)));
+            element.setAccessibilityEnabled(access.enabled);
+            element.setAccessibilitySelected(access.selected);
+            let value: Option<Retained<NSObject>> = match access.role {
+                layout::Role::Toggle | layout::Role::Choice => Some(Retained::into_super(Retained::into_super(NSNumber::new_bool(access.selected)))),
+                _ => access.value.as_deref().map(|value| Retained::into_super(NSString::from_str(value))),
+            };
+            unsafe {
+                element.setAccessibilityValue(value.as_deref().map(|value| value as &AnyObject));
+                element.setAccessibilityParent(Some(self));
+            }
+            element.setAccessibilityFrameInParentSpace(rect(access.rect));
+            elements.push(Retained::into_super(Retained::into_super(Retained::into_super(element))));
+        }
+        NSArray::from_retained_slice(&elements)
     }
 
     /// For the probe: where a control is, in window coordinates.
