@@ -1065,6 +1065,50 @@ impl Surface {
             }
         }
         let visible = self.range(0.0);
+        // Split's active block, as GTK: a faint rounded wash with a 3 px
+        // accent bar, behind the block's content.
+        if !self.highlight.is_empty()
+            && self.highlight.start < visible.end
+            && self.highlight.end > visible.start
+        {
+            let top = self.offsets[self.highlight.start] - self.scroll - 4.0;
+            let bottom = self
+                .offsets
+                .get(self.highlight.end)
+                .copied()
+                .unwrap_or(top + self.scroll)
+                - self.scroll
+                + 4.0;
+            let area = bounds(left - 14.0, top, width + 28.0, (bottom - top).max(1.0));
+            let accent_ink = ink(self.colors.accent);
+            highlight.SetColor(&D2D1_COLOR_F { a: 0.07, ..accent_ink });
+            target.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT { rect: area, radiusX: 10.0, radiusY: 10.0 },
+                &highlight,
+            );
+            highlight.SetColor(&D2D1_COLOR_F { a: 0.75, ..accent_ink });
+            let layer = target.CreateLayer(None)?;
+            let geometry = self.factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                rect: area,
+                radiusX: 10.0,
+                radiusY: 10.0,
+            })?;
+            target.PushLayer(
+                &D2D1_LAYER_PARAMETERS {
+                    contentBounds: area,
+                    geometricMask: std::mem::ManuallyDrop::new(Some(geometry.cast()?)),
+                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    maskTransform: Matrix3x2::identity(),
+                    opacity: 1.0,
+                    opacityBrush: std::mem::ManuallyDrop::new(None),
+                    layerOptions: D2D1_LAYER_OPTIONS_NONE,
+                },
+                &layer,
+            );
+            target.FillRectangle(&bounds(area.left, area.top, 3.0, area.bottom - area.top), &highlight);
+            target.PopLayer();
+            highlight.SetColor(&tint);
+        }
         for index in visible.clone() {
             let Some(tile) = self.tiles.get(&index) else {
                 continue;
@@ -1402,9 +1446,6 @@ impl Surface {
                     target.FillRectangle(&bounds(edge - 1.0, row_top, 1.0, height), &border);
                 }
                 target.FillRectangle(&bounds(start, row_top + height - 1.0, width, 1.0), &border);
-            }
-            if self.highlight.contains(&index) {
-                target.FillRectangle(&clip, &highlight);
             }
             let step = self.step_controls.get(&index);
             if let Some(step) = step {
