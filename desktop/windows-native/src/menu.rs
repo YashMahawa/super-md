@@ -14,6 +14,9 @@ use windows_sys::Win32::{
 };
 
 const CLASS: *const u16 = windows_sys::w!("SuperMD.Menu");
+const RECLAIM: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindow, PostMessageW, GW_OWNER};
 
 pub struct Item {
     pub command: usize,
@@ -79,6 +82,8 @@ struct Menu<'a> {
     dpi: i32,
     /// No system frame (Windows 10, Wine): draw a hairline ourselves.
     edge: Cell<Option<u32>>,
+    /// Times the menu took activation back from its owner.
+    reclaims: Cell<u8>,
 }
 
 impl Menu<'_> {
@@ -140,6 +145,7 @@ pub unsafe fn show(owner: HWND, anchor: RECT, items: &[Item], style: Style) -> u
         rules: Vec::new(),
         dpi,
         edge: Cell::new(None),
+        reclaims: Cell::new(0),
     };
     let with_icons = items.iter().any(|item| item.icon.is_some());
     // Measure: the widest label and shortcut set the width, as Windows 11
@@ -450,7 +456,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }));
             }
         }
-        WM_ACTIVATE if w & 0xffff == WA_INACTIVE as usize => menu.result.set(Some(0)),
+        // On real Windows the owner is activated again just after the menu
+        // opens (the toolbar click finishing); that is not a click away, so
+        // take activation back. Clicks outside still close the menu through
+        // the capture, and switching apps activates another window.
+        WM_ACTIVATE if w & 0xffff == WA_INACTIVE as usize => {
+            if l as HWND == GetWindow(hwnd, GW_OWNER) && menu.reclaims.get() < 4 {
+                menu.reclaims.set(menu.reclaims.get() + 1);
+                PostMessageW(hwnd, RECLAIM, 0, 0);
+            } else {
+                menu.result.set(Some(0));
+            }
+        }
+        RECLAIM => {
+            SetActiveWindow(hwnd);
+            SetFocus(hwnd);
+            SetCapture(hwnd);
+        }
         WM_CAPTURECHANGED | WM_CLOSE | WM_NCDESTROY => {
             if menu.result.get().is_none() {
                 menu.result.set(Some(0));
