@@ -36,8 +36,12 @@ jobs:
         run: |
           brew install --quiet displayplacer >/dev/null 2>&1 || true
           id=$(displayplacer list 2>/dev/null | awk '/Persistent screen id:/{print $4; exit}')
-          for mode in 1470x956 1440x900 1920x1080; do
-            displayplacer "id:$id res:$mode scaling:off origin:(0,0) degree:0" 2>/dev/null && { echo "screen $mode"; break; }
+          # A 13.6-inch MacBook Air is 2560×1664 pixels shown by default as
+          # 1470×956 points at 2× (Retina). Try that first, then 1× sizes.
+          displayplacer list 2>/dev/null | grep -E "res:(1470x956|1280x832|1440x900|1920x1080)" | head -8 || true
+          for choice in "1470x956 scaling:on" "1280x832 scaling:on" "1470x956 scaling:off" "1440x900 scaling:off" "1920x1080 scaling:off"; do
+            set -- $choice
+            displayplacer "id:$id res:$1 $2 origin:(0,0) degree:0" 2>/dev/null && { echo "screen $1 $2"; break; }
           done
           system_profiler SPDisplaysDataType | grep -i resolution || true
       - name: Open the app from the mounted DMG
