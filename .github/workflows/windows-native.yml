@@ -96,14 +96,14 @@ jobs:
           Copy-Item .\target\release\smd-engine.exe .\agent-dist\super-md-cli\
           New-Item -ItemType Directory notes | Out-Null
           Set-Content -Encoding utf8 notes\smoke.md @('# Agent', '', 'Inline math $x^2$.')
-          & $cli --root notes inspect notes\smoke.md > inspect.json
-          if ($LASTEXITCODE -ne 0) { throw "Agent inspect failed" }
-          & $cli --root notes export notes\smoke.md smd notes\smoke.reze > export.json
+          & $cli --root notes inspect smoke.md > inspect.json
+          if ($LASTEXITCODE -ne 0) { Get-Content inspect.json; throw "Agent inspect failed" }
+          & $cli --root notes export smoke.md smd smoke.reze > export.json
           if ($LASTEXITCODE -ne 0) { Get-Content export.json; throw "Agent portable export failed" }
           $bytes = [IO.File]::ReadAllBytes((Resolve-Path notes\smoke.reze))
           if ($bytes[0] -ne 0x1f -or $bytes[1] -ne 0x8b) { throw "Expected a compressed .reze note" }
           & $cli mcp --help > mcp-help.txt
-          if ($LASTEXITCODE -ne 0) { throw "Agent MCP server failed to start" }
+          if ($LASTEXITCODE -ne 0) { Get-Content mcp-help.txt; throw "Agent MCP server failed to start" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-native-test-binaries

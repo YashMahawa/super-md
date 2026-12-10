@@ -14,7 +14,10 @@ if (root / "LICENSE").exists():
     data.append((str(root / "LICENSE"), "resources/licenses"))
 hidden = collect_submodules("mcp", filter=lambda name: name != "mcp.__main__" and not name.startswith("mcp.cli"))
 hidden += collect_submodules("websockets") + ["certifi"]
-hidden += ["agent_cli", "mcp_server", "agent_integrations", "install_skill", "agent_live_cli", "cloudflared_setup"]
+# The agent imports many of its own modules lazily: take them all (not tests).
+desktop = root / "desktop"
+hidden += [p.stem for p in desktop.glob("*.py") if not p.stem.startswith(("test_", "check_"))]
+hidden += ["core." + p.stem for p in (desktop / "core").glob("*.py") if not p.stem.startswith("test_")]
 data += collect_data_files("mcp") + collect_data_files("certifi", includes=["cacert.pem"])
 data += copy_metadata("mcp", recursive=True) + copy_metadata("websockets", recursive=True)
 
