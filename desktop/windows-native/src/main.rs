@@ -76,6 +76,8 @@ mod svg_theme;
 mod syntax;
 #[cfg(windows)]
 mod tips;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod update;
 #[cfg(any(windows, test))]
 mod workspace;
 
