@@ -129,6 +129,30 @@ fn label(text: &str, font: &NSFont, color: &NSColor) -> Retained<NSAttributedStr
     unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attributes) }
 }
 
+/// Draw `text` in `font` from `x`, centred on `middle`, cut short with an
+/// ellipsis past `max` points; its width.
+pub(crate) fn draw_text(text: &str, font: &NSFont, color: &NSColor, x: f64, middle: f64, max: f64) -> f64 {
+    let para = NSMutableParagraphStyle::new();
+    para.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    let keys: [&NSString; 3] = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName] };
+    let values: [&AnyObject; 3] = [font, color, &para];
+    let attributes = NSDictionary::from_slices(&keys, &values);
+    let piece = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attributes) };
+    let size = piece.size();
+    let width = max.max(0.0).min(size.width.ceil() + 1.0);
+    piece.drawWithRect_options_context(
+        NSRect::new(NSPoint::new(x, middle - size.height / 2.0), NSSize::new(width, size.height)),
+        NSStringDrawingOptions::UsesLineFragmentOrigin | NSStringDrawingOptions::TruncatesLastVisibleLine,
+        None,
+    );
+    width
+}
+
+/// `text`'s width in `font`.
+pub(crate) fn width(text: &str, font: &NSFont) -> f64 {
+    label(text, font, &NSColor::textColor()).size().width
+}
+
 /// A chrome label's width at 14 points.
 fn measure(text: &str) -> f64 {
     label(text, &manrope(14.0, 500.0), &NSColor::textColor()).size().width
@@ -144,7 +168,8 @@ macro_rules! icons {
 
 const ICONS: &[(&str, &str)] = icons![
     "SidebarSimple", "FolderOpen", "File", "FloppyDisk", "Undo", "Redo", "MagnifyingGlass", "ShareNetwork", "More",
-    "Export", "GearSix", "Fullscreen", "Lock", "LockOpen", "X", "Plus",
+    "Export", "GearSix", "Fullscreen", "Lock", "LockOpen", "X", "Plus", "FolderSearch", "CaretDown", "MatchCase",
+    "Code",
 ];
 
 /// A colour as sRGB bytes, as it resolves now (dynamic system colours
@@ -155,7 +180,7 @@ fn rgb(color: &NSColor) -> [u8; 3] {
 }
 
 /// The icon `name` in `color`, `size` points square.
-fn icon(name: &str, color: &NSColor, size: f64, scale: f64) -> Option<Retained<NSImage>> {
+pub(crate) fn icon(name: &str, color: &NSColor, size: f64, scale: f64) -> Option<Retained<NSImage>> {
     thread_local! {
         static CACHE: RefCell<HashMap<(String, [u8; 3], u32, u32), Retained<NSImage>>> = RefCell::new(HashMap::new());
     }
@@ -184,13 +209,13 @@ fn rect(r: layout::Rect) -> NSRect {
     NSRect::new(NSPoint::new(r.x, r.y), NSSize::new(r.width, r.height))
 }
 
-fn round(r: NSRect, radius: f64, fill: &NSColor) {
+pub(crate) fn round(r: NSRect, radius: f64, fill: &NSColor) {
     let radius = radius.min(r.size.height / 2.0).min(r.size.width / 2.0);
     fill.setFill();
     NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius).fill();
 }
 
-fn outline(r: NSRect, radius: f64, color: &NSColor) {
+pub(crate) fn outline(r: NSRect, radius: f64, color: &NSColor) {
     let inset = NSRect::new(NSPoint::new(r.origin.x + 0.5, r.origin.y + 0.5), NSSize::new(r.size.width - 1.0, r.size.height - 1.0));
     let radius = (radius.min(inset.size.height / 2.0)).max(0.0);
     let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inset, radius, radius);
@@ -199,7 +224,7 @@ fn outline(r: NSRect, radius: f64, color: &NSColor) {
     path.stroke();
 }
 
-fn mix(a: &NSColor, b: &NSColor, amount: f64) -> Retained<NSColor> {
+pub(crate) fn mix(a: &NSColor, b: &NSColor, amount: f64) -> Retained<NSColor> {
     a.blendedColorWithFraction_ofColor(amount, b).unwrap_or_else(|| a.retain())
 }
 

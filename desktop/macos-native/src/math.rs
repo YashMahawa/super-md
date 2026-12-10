@@ -21,10 +21,11 @@ pub fn typeset(snippets: &[MathSnippet]) -> Vec<Option<FormulaImage>> {
     out
 }
 
-/// One formula as a text attachment at `size` points, rasterised at the
-/// screen's `scale` so it stays sharp on Retina displays, in `ink` (RGB).
+/// One formula as a text attachment for text at `size` points (the engine
+/// sets for 18), rasterised at the screen's `scale` so it stays sharp on
+/// Retina displays, in `ink` (RGB).
 pub fn attachment(image: &FormulaImage, size: f64, scale: f64, ink: [u8; 3]) -> Option<Retained<NSAttributedString>> {
-    let zoom = FIT * size / crate::style::body();
+    let zoom = FIT * size / 18.0;
     let (width, height) = (image.width * zoom, image.height * zoom);
     let tree = resvg::usvg::Tree::from_str(&image.svg, &resvg::usvg::Options::default()).ok()?;
     let pixels = (width * scale).ceil().max(1.0) as u32;
