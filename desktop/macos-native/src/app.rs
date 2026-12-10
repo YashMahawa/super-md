@@ -91,7 +91,7 @@ define_class!(
                 }
             }
             if settings {
-                self.show_settings(None);
+                self.open_settings();
             }
             // For the real-machine probe: how long until the note is on screen.
             if let Some(start) = START.get() {
@@ -159,11 +159,7 @@ define_class!(
 
         #[unsafe(method(showSettings:))]
         fn show_settings(&self, _sender: Option<&AnyObject>) {
-            let settings = self.ivars().settings.get_or_init(|| {
-                let target: &AnyObject = self;
-                Settings::new(self.mtm(), target, sel!(schemeChosen:), sel!(accentChosen:))
-            });
-            settings.show(&self.ivars().appearance.borrow());
+            self.open_settings();
         }
 
         #[unsafe(method(schemeChosen:))]
@@ -410,6 +406,14 @@ impl Delegate {
             modes.setSelectedSegment(mode as isize);
         }
         self.show();
+    }
+
+    fn open_settings(&self) {
+        let settings = self.ivars().settings.get_or_init(|| {
+            let target: &AnyObject = self;
+            Settings::new(self.mtm(), target, sel!(schemeChosen:), sel!(accentChosen:))
+        });
+        settings.show(&self.ivars().appearance.borrow());
     }
 
     /// Save one appearance choice and repaint with it.
