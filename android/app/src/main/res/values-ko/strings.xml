@@ -492,4 +492,8 @@
     <string name="note_properties">속성</string>
     <string name="python_stop">중지</string>
     <string name="python_stopped">중지됨.</string>
+    <string name="find_options">찾기 옵션</string>
+    <string name="whole_word">단어 단위</string>
+    <string name="use_regex">정규식</string>
+    <string name="replace_all">모두 바꾸기</string>
 </resources>

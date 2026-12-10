@@ -492,4 +492,8 @@
     <string name="note_properties">Thuộc tính</string>
     <string name="python_stop">Dừng</string>
     <string name="python_stopped">Đã dừng.</string>
+    <string name="find_options">Tùy chọn tìm</string>
+    <string name="whole_word">Nguyên từ</string>
+    <string name="use_regex">Biểu thức chính quy</string>
+    <string name="replace_all">Thay thế tất cả</string>
 </resources>

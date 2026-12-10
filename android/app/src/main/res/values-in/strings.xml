@@ -492,4 +492,8 @@
     <string name="note_properties">Properti</string>
     <string name="python_stop">Hentikan</string>
     <string name="python_stopped">Dihentikan.</string>
+    <string name="find_options">Opsi pencarian</string>
+    <string name="whole_word">Seluruh kata</string>
+    <string name="use_regex">Ekspresi reguler</string>
+    <string name="replace_all">Ganti semua</string>
 </resources>

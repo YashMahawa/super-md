@@ -498,4 +498,8 @@
     <string name="note_properties">Propriétés</string>
     <string name="python_stop">Arrêter</string>
     <string name="python_stopped">Arrêté.</string>
+    <string name="find_options">Options de recherche</string>
+    <string name="whole_word">Mot entier</string>
+    <string name="use_regex">Expression régulière</string>
+    <string name="replace_all">Tout remplacer</string>
 </resources>

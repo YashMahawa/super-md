@@ -495,4 +495,8 @@
     <string name="note_properties">বৈশিষ্ট্য</string>
     <string name="python_stop">থামান</string>
     <string name="python_stopped">থামানো হয়েছে।</string>
+    <string name="find_options">খোঁজার বিকল্প</string>
+    <string name="whole_word">পুরো শব্দ</string>
+    <string name="use_regex">রেগুলার এক্সপ্রেশন</string>
+    <string name="replace_all">সব প্রতিস্থাপন</string>
 </resources>

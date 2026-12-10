@@ -495,4 +495,8 @@
     <string name="note_properties">गुण</string>
     <string name="python_stop">रोकें</string>
     <string name="python_stopped">रोक दिया गया।</string>
+    <string name="find_options">खोज विकल्प</string>
+    <string name="whole_word">पूरा शब्द</string>
+    <string name="use_regex">रेगुलर एक्सप्रेशन</string>
+    <string name="replace_all">सभी बदलें</string>
 </resources>

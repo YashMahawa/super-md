@@ -507,4 +507,8 @@
     <string name="note_properties">الخصائص</string>
     <string name="python_stop">إيقاف</string>
     <string name="python_stopped">تم الإيقاف.</string>
+    <string name="find_options">خيارات البحث</string>
+    <string name="whole_word">الكلمة كاملة</string>
+    <string name="use_regex">تعبير نمطي</string>
+    <string name="replace_all">استبدال الكل</string>
 </resources>

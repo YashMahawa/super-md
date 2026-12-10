@@ -492,4 +492,8 @@
     <string name="note_properties">属性</string>
     <string name="python_stop">停止</string>
     <string name="python_stopped">已停止。</string>
+    <string name="find_options">查找选项</string>
+    <string name="whole_word">全字匹配</string>
+    <string name="use_regex">正则表达式</string>
+    <string name="replace_all">全部替换</string>
 </resources>

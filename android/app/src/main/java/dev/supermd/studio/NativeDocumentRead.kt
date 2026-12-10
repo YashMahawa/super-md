@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -355,10 +356,10 @@ internal fun NativeDocumentRead(
     }
     // Find in note, as GTK's find bar: every row holding the text, a running
     // "n of total" count, and next/previous stepping through the rows.
-    val hits = remember(query, items) {
-        if (query.isBlank()) emptyList() else items.indices.mapNotNull { index ->
-            val text = itemText(items[index]); var count = 0; var at = text.indexOf(query, ignoreCase = true)
-            while (at >= 0) { count++; at = text.indexOf(query, at + query.length, ignoreCase = true) }
+    val pattern = remember(query, FindOptions.matchCase, FindOptions.wholeWord, FindOptions.regex) { if (query.isBlank()) null else findPattern(query) }
+    val hits = remember(pattern, items) {
+        if (pattern == null) emptyList() else items.indices.mapNotNull { index ->
+            val count = findMatches(itemText(items[index]), pattern).size
             if (count > 0) index to count else null
         }
     }
@@ -591,10 +592,8 @@ private fun Paragraph(
         val needle = context.highlight
         if (needle.isNotEmpty()) {
             val plain = toAnnotatedString().text
-            var at = plain.indexOf(needle, ignoreCase = true)
-            while (at >= 0) {
-                addStyle(SpanStyle(background = context.highlightColor), at, at + needle.length)
-                at = plain.indexOf(needle, at + needle.length, ignoreCase = true)
+            for (range in findMatches(plain, findPattern(needle))) {
+                addStyle(SpanStyle(background = context.highlightColor), range.first, range.last + 1)
             }
         }
     }
@@ -1185,9 +1184,36 @@ internal fun NativeReadFindBar(query: String, onQuery: (String) -> Unit, current
                     decorationBox = { field -> Box { if (query.isEmpty()) Text(stringResource(R.string.find_in_note), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 17.sp); field() } })
                 if (query.isNotBlank()) Text(if (total == 0) stringResource(R.string.find_none) else stringResource(R.string.find_count, current, total),
                     color = if (total == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                FindOptionsButton()
                 IconButton({ onStep(-1) }, enabled = total > 0) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.find_previous)) }
                 IconButton({ onStep(1) }, enabled = total > 0) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.find_next)) }
                 IconButton(onDismiss) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
+            }
+        }
+    }
+}
+
+/** Match case, whole word and regular expression, as on the desktop find bars. */
+@Composable
+internal fun FindOptionsButton() {
+    var open by remember { mutableStateOf(false) }
+    val on = FindOptions.matchCase || FindOptions.wholeWord || FindOptions.regex
+    Box {
+        IconButton({ open = true }) {
+            Icon(Icons.Outlined.Tune, stringResource(R.string.find_options),
+                tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp)) {
+            listOf(
+                Triple(R.string.match_case, FindOptions.matchCase) { v: Boolean -> FindOptions.matchCase = v },
+                Triple(R.string.whole_word, FindOptions.wholeWord) { v: Boolean -> FindOptions.wholeWord = v },
+                Triple(R.string.use_regex, FindOptions.regex) { v: Boolean -> FindOptions.regex = v },
+            ).forEach { (label, checked, set) ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    onClick = { set(!checked) },
+                    trailingIcon = { androidx.compose.material3.Checkbox(checked, { set(it) }) },
+                )
             }
         }
     }

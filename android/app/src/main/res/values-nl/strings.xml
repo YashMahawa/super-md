@@ -495,4 +495,8 @@
     <string name="note_properties">Eigenschappen</string>
     <string name="python_stop">Stoppen</string>
     <string name="python_stopped">Gestopt.</string>
+    <string name="find_options">Zoekopties</string>
+    <string name="whole_word">Heel woord</string>
+    <string name="use_regex">Reguliere expressie</string>
+    <string name="replace_all">Alles vervangen</string>
 </resources>

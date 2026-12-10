@@ -495,4 +495,8 @@
     <string name="note_properties">Özellikler</string>
     <string name="python_stop">Durdur</string>
     <string name="python_stopped">Durduruldu.</string>
+    <string name="find_options">Bulma seçenekleri</string>
+    <string name="whole_word">Tam sözcük</string>
+    <string name="use_regex">Düzenli ifade</string>
+    <string name="replace_all">Tümünü değiştir</string>
 </resources>

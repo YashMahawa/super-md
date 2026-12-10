@@ -492,4 +492,8 @@
     <string name="note_properties">プロパティ</string>
     <string name="python_stop">停止</string>
     <string name="python_stopped">停止しました。</string>
+    <string name="find_options">検索オプション</string>
+    <string name="whole_word">単語単位</string>
+    <string name="use_regex">正規表現</string>
+    <string name="replace_all">すべて置換</string>
 </resources>

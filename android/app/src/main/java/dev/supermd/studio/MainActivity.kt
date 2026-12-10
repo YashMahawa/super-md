@@ -1565,7 +1565,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     }
     if (nativeEditor && nativeFindOpen && !nativeReplaceOpen) {
         // Live and Source share Read's find bar; replace keeps its dialog.
-        LaunchedEffect(nativeQuery) { findMatches = sourceEditor?.findInBar(nativeQuery, 0) ?: (0 to 0) }
+        LaunchedEffect(nativeQuery, FindOptions.matchCase, FindOptions.wholeWord, FindOptions.regex) { findMatches = sourceEditor?.findInBar(nativeQuery, 0) ?: (0 to 0) }
         NativeReadFindBar(nativeQuery, { nativeQuery = it }, findMatches.first, findMatches.second,
             { direction -> findMatches = sourceEditor?.findInBar(nativeQuery, direction) ?: (0 to 0) },
             { sourceEditor?.endFind(nativeQuery); nativeFindOpen = false; nativeQuery = "" })
@@ -1573,6 +1573,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         NativeSourceFindDialog(nativeQuery, { nativeQuery = it }, nativeReplaceOpen,
             onFind = { sourceEditor?.find(nativeQuery, 1) == true },
             onReplace = { sourceEditor?.replaceMatch(nativeQuery, it) == true },
+            onReplaceAll = { sourceEditor?.replaceAll(nativeQuery, it) ?: 0 },
             onDismiss = { nativeFindOpen = false })
     } else if (nativeRead && nativeFindOpen) {
         NativeReadFindBar(nativeQuery, { nativeQuery = it; nativeSearchRequest = 0 }, findMatches.first, findMatches.second,

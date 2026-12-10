@@ -501,4 +501,8 @@
     <string name="note_properties">Властивості</string>
     <string name="python_stop">Зупинити</string>
     <string name="python_stopped">Зупинено.</string>
+    <string name="find_options">Параметри пошуку</string>
+    <string name="whole_word">Ціле слово</string>
+    <string name="use_regex">Регулярний вираз</string>
+    <string name="replace_all">Замінити все</string>
 </resources>

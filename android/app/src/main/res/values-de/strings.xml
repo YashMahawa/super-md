@@ -495,4 +495,8 @@
     <string name="note_properties">Eigenschaften</string>
     <string name="python_stop">Stopp</string>
     <string name="python_stopped">Gestoppt.</string>
+    <string name="find_options">Suchoptionen</string>
+    <string name="whole_word">Ganzes Wort</string>
+    <string name="use_regex">Regulärer Ausdruck</string>
+    <string name="replace_all">Alle ersetzen</string>
 </resources>

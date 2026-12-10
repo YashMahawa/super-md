@@ -542,4 +542,8 @@
     <string name="note_properties">Properties</string>
     <string name="python_stop">Stop</string>
     <string name="python_stopped">Stopped.</string>
+    <string name="find_options">Find options</string>
+    <string name="whole_word">Whole word</string>
+    <string name="use_regex">Regular expression</string>
+    <string name="replace_all">Replace all</string>
 </resources>

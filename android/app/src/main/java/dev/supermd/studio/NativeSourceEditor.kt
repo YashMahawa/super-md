@@ -1,5 +1,7 @@
 package dev.supermd.studio
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.Check
 import dev.agichaos.reze.R
 
 import android.content.Context
@@ -515,25 +517,24 @@ internal open class NativeSourceEditor(
     }
 
     fun find(query: String, direction: Int): Boolean {
-        if (query.isEmpty()) return false
         val source = text ?: return false
+        val all = findMatches(source, findPattern(query))
+        if (all.isEmpty()) return false
         val match = if (direction < 0) {
-            val before = minOf(selectionStart, selectionEnd) - 1
-            val from = if (before >= 0) source.lastIndexOf(query, before, ignoreCase = true) else -1
-            from.takeIf { it >= 0 } ?: source.lastIndexOf(query, ignoreCase = true)
+            val before = minOf(selectionStart, selectionEnd)
+            all.lastOrNull { it.first < before } ?: all.last()
         } else {
             val after = maxOf(0, selectionStart, selectionEnd)
-            source.indexOf(query, after, ignoreCase = true).takeIf { it >= 0 }
-                ?: source.indexOf(query, ignoreCase = true)
+            all.firstOrNull { it.first >= after } ?: all.first()
         }
-        if (match < 0) return false
         requestFocus()
-        setSelection(match, match + query.length)
+        setSelection(match.first, match.last + 1)
         return true
     }
 
     private val findMark = android.text.style.BackgroundColorSpan(0x99F6C945.toInt())
     private var findAt = -1
+    private var findLength = 0
 
     /**
      * The find bar's step: marks the next (or previous) match with a
@@ -543,11 +544,9 @@ internal open class NativeSourceEditor(
     fun findInBar(query: String, direction: Int): Pair<Int, Int> {
         val source = text ?: return 0 to 0
         source.removeSpan(findMark)
-        if (query.isEmpty()) { findAt = -1; return 0 to 0 }
-        val all = ArrayList<Int>()
-        var at = source.indexOf(query, 0, ignoreCase = true)
-        while (at >= 0 && all.size < 10_000) { all += at; at = source.indexOf(query, at + query.length, ignoreCase = true) }
-        if (all.isEmpty()) { findAt = -1; return 0 to 0 }
+        val ranges = findMatches(source, findPattern(query))
+        if (ranges.isEmpty()) { findAt = -1; findLength = 0; return 0 to 0 }
+        val all = ranges.map { it.first }
         val from = if (findAt >= 0) findAt else scrollY.let { y -> layout?.let { it.getLineStart(it.getLineForVertical(y)) } ?: 0 }
         val index = when {
             direction == 0 -> all.indexOfFirst { it >= from }.let { if (it < 0) 0 else it }
@@ -555,7 +554,8 @@ internal open class NativeSourceEditor(
             else -> all.indexOfLast { it < from }.let { if (it < 0) all.lastIndex else it }
         }
         findAt = all[index]
-        source.setSpan(findMark, findAt, findAt + query.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        findLength = ranges[index].last + 1 - findAt
+        source.setSpan(findMark, findAt, findAt + findLength, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         layout?.let { l ->
             val line = l.getLineForOffset(findAt)
             // Just under the toolbar, clear of the keyboard and the find bar.
@@ -567,23 +567,42 @@ internal open class NativeSourceEditor(
     /** Clears the find bar's mark, leaving the caret at the last match. */
     fun endFind(query: String) {
         text?.removeSpan(findMark)
-        if (findAt >= 0 && query.isNotEmpty()) setSelection(findAt, (findAt + query.length).coerceAtMost(text?.length ?: 0))
+        if (findAt >= 0 && query.isNotEmpty()) setSelection(findAt, (findAt + findLength).coerceAtMost(text?.length ?: 0))
         findAt = -1
     }
 
     fun replaceMatch(query: String, replacement: String): Boolean {
-        if (query.isEmpty()) return false
         val source = text ?: return false
+        val pattern = findPattern(query) ?: return false
         val left = minOf(selectionStart, selectionEnd)
         val right = maxOf(selectionStart, selectionEnd)
-        val selected = left >= 0 && right - left == query.length &&
-            source.regionMatches(left, query, 0, query.length, ignoreCase = true)
+        val selected = findMatches(source, pattern).any { it.first == left && it.last + 1 == right }
         if (!selected && !find(query, 1)) return false
         val start = minOf(selectionStart, selectionEnd)
         val end = maxOf(selectionStart, selectionEnd)
-        source.replace(start, end, replacement)
-        setSelection(start + replacement.length)
+        val with = replacementFor(source.substring(start, end), pattern, replacement)
+        source.replace(start, end, with)
+        setSelection(start + with.length)
         return true
+    }
+
+    /** Replaces every match as one edit (one undo step); returns how many. */
+    fun replaceAll(query: String, replacement: String): Int {
+        val source = text ?: return 0
+        val pattern = findPattern(query) ?: return 0
+        val all = findMatches(source, pattern, limit = Int.MAX_VALUE)
+        if (all.isEmpty()) return 0
+        val result = StringBuilder(source.length)
+        var last = 0
+        for (range in all) {
+            result.append(source, last, range.first)
+            result.append(replacementFor(source.substring(range.first, range.last + 1), pattern, replacement))
+            last = range.last + 1
+        }
+        result.append(source, last, source.length)
+        source.replace(0, source.length, result)
+        setSelection(minOf(all.first().first, source.length))
+        return all.size
     }
 }
 
@@ -594,6 +613,7 @@ internal fun NativeSourceFindDialog(
     replace: Boolean,
     onFind: () -> Boolean,
     onReplace: (String) -> Boolean,
+    onReplaceAll: (String) -> Int = { 0 },
     onDismiss: () -> Unit,
 ) {
     var replacement by rememberSaveable { mutableStateOf("") }
@@ -607,6 +627,17 @@ internal fun NativeSourceFindDialog(
                 if (replace) {
                     OutlinedTextField(replacement, { replacement = it }, label = { Text(stringResource(R.string.replace_with)) }, singleLine = true)
                 }
+                // Match case, whole word and regex, shared with the find bar.
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        Triple(R.string.match_case, FindOptions.matchCase) { v: Boolean -> FindOptions.matchCase = v },
+                        Triple(R.string.whole_word, FindOptions.wholeWord) { v: Boolean -> FindOptions.wholeWord = v },
+                        Triple(R.string.use_regex, FindOptions.regex) { v: Boolean -> FindOptions.regex = v },
+                    ).forEach { (label, checked, set) ->
+                        androidx.compose.material3.FilterChip(checked, { set(!checked); noMatch = false }, label = { Text(stringResource(label)) },
+                            leadingIcon = if (checked) ({ androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, androidx.compose.ui.Modifier.size(18.dp)) }) else null)
+                    }
+                }
             }
         },
         confirmButton = {
@@ -615,7 +646,14 @@ internal fun NativeSourceFindDialog(
                 if (found) onDismiss() else noMatch = true
             }) { Text(stringResource(if (replace) R.string.replace else R.string.find_next)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+        dismissButton = {
+            androidx.compose.foundation.layout.Row {
+                if (replace) TextButton(enabled = query.isNotEmpty(), onClick = {
+                    if (onReplaceAll(replacement) > 0) onDismiss() else noMatch = true
+                }) { Text(stringResource(R.string.replace_all)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+            }
+        },
         onDismissRequest = onDismiss,
     )
 }
