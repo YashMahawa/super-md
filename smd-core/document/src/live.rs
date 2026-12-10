@@ -166,6 +166,62 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
     elements
 }
 
+/// `live_elements`, plus each raw-HTML `<img>` that `rich_presentation_html`
+/// renders, as a `LiveElement::Image` over its tag. It fills its line when
+/// nothing but tags and spaces share it (`<p align="center"><img …></p>`).
+pub fn live_elements_html(source: &str) -> Vec<(Range<i32>, LiveElement)> {
+    use crate::html::{self, Element, HtmlTag, Token};
+    let mut elements = live_elements(source);
+    let mut pictures: Vec<(Range<usize>, LiveElement)> = Vec::new();
+    for (event, range) in crate::Prepared::new(source).events() {
+        if !matches!(event, Event::Html(_) | Event::InlineHtml(_)) || range.end > source.len() {
+            continue;
+        }
+        let raw = &source[range.clone()];
+        for (local, token) in html::tokens(raw) {
+            let Token::Tag(text) = token else { continue };
+            let Some(tag) = HtmlTag::parse(text).filter(|tag| tag.supported() == Some(Element::Image)) else { continue };
+            let (start, end) = (range.start + local.start, range.start + local.end);
+            let line_start = source[..start].rfind('\n').map_or(0, |at| at + 1);
+            let line_end = source[end..].find('\n').map_or(source.len(), |at| end + at);
+            let display = html::tokens(&source[line_start..line_end]).iter().all(|(_, token)| match token {
+                Token::Text(text) => text.trim().is_empty(),
+                _ => true,
+            });
+            let title = tag.attribute("alt").or_else(|| tag.attribute("title")).unwrap_or_default();
+            pictures.push((
+                start..end,
+                LiveElement::Image {
+                    target: tag.attribute("src").unwrap_or_default().trim().into(),
+                    title: title.into(),
+                    display,
+                },
+            ));
+        }
+    }
+    if pictures.is_empty() {
+        return elements;
+    }
+    // Byte ranges to character offsets, in one pass over the note.
+    let mut bytes: Vec<usize> = pictures.iter().flat_map(|(range, _)| [range.start, range.end]).collect();
+    bytes.sort_unstable();
+    let mut chars = std::collections::HashMap::with_capacity(bytes.len());
+    let (mut byte, mut count) = (0, 0i32);
+    for at in bytes {
+        count += source[byte..at].chars().count() as i32;
+        byte = at;
+        chars.insert(at, count);
+    }
+    for (range, picture) in pictures {
+        let range = chars[&range.start]..chars[&range.end];
+        if !elements.iter().any(|(other, _)| other.start < range.end && range.start < other.end) {
+            elements.push((range, picture));
+        }
+    }
+    elements.sort_by_key(|(range, _)| range.start);
+    elements
+}
+
 /// A picture fills its line, alone or as the whole of a link
 /// (`[![title](thumbnail)](video)`, a YouTube card).
 fn alone_on_line(before: &str, after: &str) -> bool {
@@ -542,6 +598,27 @@ fn decorate_quote(text: &str, offset: usize, spans: &mut Vec<LiveSpan>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn html_pictures_are_live_images() {
+        let note = "Text <img src=\"icon.png\" alt=\"Icon\"> inline.\n\n<p align=\"center\">\n  <img src=\"docs/logo.svg\" width=\"112\" alt=\"Logo\">\n</p>\n\n$x$ and <img src=x.png onerror=alert(1)>\n\n```html\n<img src=\"code.png\">\n```\n";
+        let elements = live_elements_html(note);
+        let pictures: Vec<_> = elements
+            .iter()
+            .filter_map(|(range, element)| match element {
+                LiveElement::Image { target, title, display } => Some((range.clone(), target.to_string(), title.to_string(), *display)),
+                _ => None,
+            })
+            .collect();
+        let at = |needle: &str| note[..note.find(needle).unwrap()].chars().count() as i32;
+        assert_eq!(pictures.len(), 2, "{pictures:?}");
+        assert_eq!(pictures[0], (at("<img src=\"icon") .. at(" inline."), "icon.png".into(), "Icon".into(), false));
+        assert_eq!(pictures[1].1, "docs/logo.svg");
+        assert!(pictures[1].3, "alone on its line in a centred paragraph");
+        assert!(elements.windows(2).all(|pair| pair[0].0.end <= pair[1].0.start));
+        assert!(elements.iter().any(|(_, element)| matches!(element, LiveElement::Formula(_))));
+        assert_eq!(live_elements(note).len(), 1, "plain live_elements is unchanged");
+    }
 
     #[test]
     fn keeps_table_rows_and_formula_source_in_nested_callouts() {

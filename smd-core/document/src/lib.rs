@@ -7,12 +7,14 @@ use serde::{Deserialize, Serialize};
 
 mod live;
 pub use live::{
-    live_elements, live_layout, live_spans, LiveDecoration, LiveElement, LiveSpan, LiveStyle,
+    live_elements, live_elements_html, live_layout, live_spans, LiveDecoration, LiveElement, LiveSpan, LiveStyle,
 };
 #[cfg(feature = "mermaid")]
 pub mod mermaid;
 pub mod repair;
 pub mod editing;
+pub mod html;
+pub use html::{Align, Details, ImageSize};
 pub mod table_layout;
 pub mod steps;
 pub use steps::{parse_steps, step_images, Step, StepDeck, StepImage};
@@ -20,6 +22,12 @@ pub use steps::{parse_steps, step_images, Step, StepDeck, StepImage};
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
 pub const STRIKE: u8 = 4;
+/// `<sub>`, `<sup>` and `<kbd>` from raw HTML (`rich_presentation_html`).
+/// A `<kbd>` run is also `RunKind::Code`, so hosts without key caps draw
+/// it as inline code.
+pub const SUB: u8 = 8;
+pub const SUP: u8 = 16;
+pub const KBD: u8 = 32;
 
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MathSnippet {
@@ -92,6 +100,24 @@ pub struct Block {
     /// mapping between source and rendered positions (split scroll sync).
     #[serde(skip)]
     pub source_start: Option<usize>,
+    /// `align="center"`/`"right"` from an HTML `<p>`, `<div>` or `<hN>`
+    /// around the block (`rich_presentation_html` only).
+    #[serde(skip_serializing_if = "Align::is_start")]
+    pub align: Align,
+    /// On a `<details>` section's summary block: whether it starts open and
+    /// how many following blocks it folds (`rich_presentation_html` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+    /// `<img width height>` sizes of this block's picture runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub image_sizes: Vec<ImageSize>,
+}
+
+impl Block {
+    /// The `<img width height>` size of picture run `run`, if it had one.
+    pub fn image_size(&self, run: usize) -> Option<&ImageSize> {
+        self.image_sizes.iter().find(|size| size.run == run)
+    }
 }
 
 #[derive(Default)]
@@ -109,6 +135,37 @@ struct Reader {
     table_cells: usize,
     /// Source byte offset of the event being read.
     at: usize,
+    /// Read raw HTML (`rich_presentation_html`); otherwise it stays text.
+    html: bool,
+    /// The lines of the HTML block being read, with their source offsets.
+    html_block: Option<Vec<(String, usize)>>,
+    /// Inline HTML elements open in the current block.
+    html_inline: Vec<InlineOpen>,
+    /// HTML block elements (`<p>`, `<div>`, `<hN>`) open, with their align.
+    html_blocks: Vec<(html::Element, Option<Align>)>,
+    /// `<details>` open: where its blocks start, its summary block, `open`.
+    html_details: Vec<OpenDetails>,
+    html_summary: bool,
+    /// Whitespace seen in HTML text, written as one space before more text.
+    html_space: bool,
+    html_trim: bool,
+    code: u32,
+    kbd: u32,
+    sub: u32,
+    sup: u32,
+}
+
+enum InlineOpen {
+    Element(html::Element),
+    /// `<a>`, and the link that was in effect before it.
+    Link(Option<String>),
+}
+
+struct OpenDetails {
+    start: usize,
+    source: usize,
+    summary: Option<usize>,
+    open: bool,
 }
 
 impl Reader {
@@ -131,6 +188,11 @@ impl Reader {
             Event::HardBreak => self.push("\n", RunKind::Text, None),
             // `<br>` is a line break, also inside table cells and between
             // formulas, where Markdown has no other way to write one.
+            Event::Html(text) if self.html_block.is_some() => {
+                let at = self.at;
+                self.html_block.as_mut().unwrap().push((text.into_string(), at));
+            }
+            Event::InlineHtml(text) if self.html => self.inline_html(&text),
             Event::Html(text) | Event::InlineHtml(text) if is_line_break(&text) => {
                 self.push("\n", RunKind::Text, None)
             }
@@ -164,12 +226,27 @@ impl Reader {
     }
 
     fn flush(&mut self) {
+        if std::mem::take(&mut self.html_trim) {
+            if let Some(last) = self.current.runs.last_mut().filter(|run| run.kind == RunKind::Text) {
+                let kept = last.text.trim_end_matches(' ').len();
+                last.text.truncate(kept);
+                if last.text.is_empty() {
+                    self.current.runs.pop();
+                }
+            }
+        }
+        // Inline HTML never carries past its block (as `</p>` closes `<b>`).
+        while let Some(open) = self.html_inline.pop() {
+            self.undo_inline(open);
+        }
+        self.html_space = false;
         if !self.current.runs.is_empty() || self.current.kind == BlockKind::Rule {
             self.output.push(std::mem::take(&mut self.current));
         }
         self.current = Block {
             quote_depth: self.quote_depth,
             list_depth: self.lists.len().min(u8::MAX as usize) as u8,
+            align: self.html_blocks.iter().rev().find_map(|(_, align)| *align).unwrap_or_default(),
             ..Block::default()
         };
     }
@@ -187,7 +264,15 @@ impl Reader {
         } else {
             0
         } | if self.italic > 0 { ITALIC } else { 0 }
-            | if self.strike > 0 { STRIKE } else { 0 };
+            | if self.strike > 0 { STRIKE } else { 0 }
+            | if self.sub > 0 { SUB } else { 0 }
+            | if self.sup > 0 { SUP } else { 0 }
+            | if self.kbd > 0 { KBD } else { 0 };
+        let kind = if kind == RunKind::Text && (self.code > 0 || self.kbd > 0) && text != "\n" {
+            RunKind::Code
+        } else {
+            kind
+        };
         let target = target.or_else(|| self.link.clone());
         if self.current.runs.is_empty() {
             self.current.source_start.get_or_insert(self.at);
@@ -268,19 +353,25 @@ impl Reader {
                 self.flush();
                 self.push(&format!("[{label}] "), RunKind::Text, None);
             }
+            Tag::HtmlBlock if self.html => self.html_block = Some(Vec::new()),
             _ => {}
         }
     }
 
     fn end(&mut self, tag: TagEnd) {
         match tag {
+            TagEnd::HtmlBlock => {
+                if let Some(lines) = self.html_block.take() {
+                    self.read_html_block(lines);
+                }
+                self.flush();
+            }
             TagEnd::Paragraph
             | TagEnd::Heading(_)
             | TagEnd::CodeBlock
             | TagEnd::Item
             | TagEnd::FootnoteDefinition
-            | TagEnd::TableRow
-            | TagEnd::HtmlBlock => self.flush(),
+            | TagEnd::TableRow => self.flush(),
             TagEnd::TableHead => {
                 self.table_head = false;
                 self.flush();
@@ -307,6 +398,293 @@ impl Reader {
     }
 }
 
+/// Raw HTML (`rich_presentation_html`).
+impl Reader {
+    /// One inline tag (or comment) inside Markdown text.
+    fn inline_html(&mut self, raw: &str) {
+        if raw.trim_start().starts_with("<!--") {
+            return;
+        }
+        let supported = html::HtmlTag::parse(raw.trim())
+            .and_then(|tag| tag.supported().filter(|element| !element.is_block()).map(|element| (element, tag)));
+        match supported {
+            Some((element, tag)) => self.html_element(element, &tag, false, raw),
+            None => self.push(raw, RunKind::Text, None),
+        }
+    }
+
+    /// A whole HTML block. With no tag Reze renders, it stays as written
+    /// (line by line, as before); otherwise its text flows like a browser's,
+    /// whitespace collapsed and unsupported tags left as literal text.
+    fn read_html_block(&mut self, lines: Vec<(String, usize)>) {
+        let mut joined = String::new();
+        let mut starts = Vec::with_capacity(lines.len());
+        for (line, at) in &lines {
+            starts.push((joined.len(), *at));
+            joined.push_str(line);
+        }
+        if !html::has_supported_tag(&joined) {
+            for (line, at) in lines {
+                self.at = at;
+                if is_line_break(&line) {
+                    self.push("\n", RunKind::Text, None);
+                } else if !line.trim_start().starts_with("<!--") {
+                    self.push(&line, RunKind::Text, None);
+                }
+            }
+            return;
+        }
+        let source = |local: usize| {
+            let index = starts.partition_point(|(start, _)| *start <= local).saturating_sub(1);
+            starts.get(index).map_or(0, |(start, at)| at + (local - start))
+        };
+        for (range, token) in html::tokens(&joined) {
+            self.at = source(range.start);
+            match token {
+                html::Token::Text(text) => self.html_text(text, true),
+                html::Token::Comment(_) => {}
+                html::Token::Unfinished(raw) => {
+                    if !raw.starts_with("<!--") {
+                        self.html_text(raw, false);
+                    }
+                }
+                html::Token::Tag(raw) => {
+                    match html::HtmlTag::parse(raw).and_then(|tag| tag.supported().map(|element| (element, tag))) {
+                        Some((element, tag)) => self.html_element(element, &tag, true, raw),
+                        None => self.html_text(raw, false),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Text in an HTML block: entities decoded, whitespace runs one space,
+    /// none at a block's or line's start.
+    fn html_text(&mut self, raw: &str, decode: bool) {
+        let text = if decode { html::decode_entities(raw) } else { raw.into() };
+        let mut out = String::with_capacity(text.len());
+        for character in text.chars() {
+            if matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0c') {
+                self.html_space = true;
+                continue;
+            }
+            if std::mem::take(&mut self.html_space) && (!out.is_empty() || self.mid_line()) {
+                out.push(' ');
+            }
+            out.push(character);
+        }
+        if !out.is_empty() {
+            self.html_trim = true;
+            self.push(&out, RunKind::Text, None);
+        }
+    }
+
+    /// Whether the block has text on its current line (a space may follow).
+    fn mid_line(&self) -> bool {
+        self.current
+            .runs
+            .last()
+            .is_some_and(|run| run.kind != RunKind::Image && !run.text.ends_with(['\n', ' ']))
+    }
+
+    /// Whitespace before an inline tag stays a space (`a <b>b</b>`).
+    fn html_space_out(&mut self) {
+        if std::mem::take(&mut self.html_space) && self.mid_line() {
+            self.push(" ", RunKind::Text, None);
+        }
+    }
+
+    fn html_element(&mut self, element: html::Element, tag: &html::HtmlTag, block: bool, raw: &str) {
+        use html::Element as E;
+        let literal = |reader: &mut Self| {
+            if block {
+                reader.html_text(raw, false);
+            } else {
+                reader.push(raw, RunKind::Text, None);
+            }
+        };
+        match (element, tag.closing) {
+            (E::Break, _) => {
+                self.html_space = false;
+                self.push("\n", RunKind::Text, None);
+            }
+            (E::Image, _) => {
+                if self.image.is_some() {
+                    return;
+                }
+                self.html_space_out();
+                let source = tag.attribute("src").unwrap_or_default().trim().to_owned();
+                let alt = tag.attribute("alt").or_else(|| tag.attribute("title")).unwrap_or_default().to_owned();
+                self.push(&alt, RunKind::Image, Some(source));
+                let (width, height) = (tag.pixels("width"), tag.pixels("height"));
+                if width.is_some() || height.is_some() {
+                    let run = self.current.runs.len() - 1;
+                    self.current.image_sizes.push(ImageSize { run, width, height });
+                }
+            }
+            (E::Source | E::Picture, _) => {}
+            (E::Paragraph | E::Div | E::Heading(_), false) => {
+                self.html_space = false;
+                self.flush();
+                self.html_blocks.push((element, tag.align()));
+                self.current.align = self.html_blocks.iter().rev().find_map(|(_, align)| *align).unwrap_or_default();
+                if let E::Heading(level) = element {
+                    self.current.kind = BlockKind::Heading;
+                    self.current.level = level;
+                    self.current.heading_source = Some(self.at);
+                }
+            }
+            (E::Paragraph | E::Div | E::Heading(_), true) => {
+                let Some(index) = self.html_blocks.iter().rposition(|(open, _)| *open == element) else {
+                    return literal(self);
+                };
+                self.html_space = false;
+                self.flush();
+                self.html_blocks.truncate(index);
+                self.current.align = self.html_blocks.iter().rev().find_map(|(_, align)| *align).unwrap_or_default();
+            }
+            (E::Details, false) => {
+                self.html_space = false;
+                self.flush();
+                self.html_details.push(OpenDetails {
+                    start: self.output.len(),
+                    source: self.at,
+                    summary: None,
+                    open: tag.attribute("open").is_some(),
+                });
+            }
+            (E::Details, true) => {
+                if self.html_details.is_empty() {
+                    return literal(self);
+                }
+                self.close_details();
+            }
+            (E::Summary, false) => {
+                let Some(open) = self.html_details.last().filter(|open| open.summary.is_none()).map(|open| open.open) else {
+                    return literal(self);
+                };
+                self.html_space = false;
+                self.flush();
+                self.html_details.last_mut().unwrap().summary = Some(self.output.len());
+                self.current.details = Some(Details { open, body: 0 });
+                self.current.source_start = Some(self.at);
+                self.html_summary = true;
+            }
+            (E::Summary, true) => {
+                if !self.html_summary {
+                    return literal(self);
+                }
+                self.end_summary();
+            }
+            (_, false) => {
+                self.html_space_out();
+                match element {
+                    E::Link => {
+                        let previous = self.link.clone();
+                        if let Some(href) = tag.attribute("href").map(str::trim).filter(|href| !href.is_empty()) {
+                            self.link = Some(href.to_owned());
+                        }
+                        self.html_inline.push(InlineOpen::Link(previous));
+                        return;
+                    }
+                    E::Bold => self.bold += 1,
+                    E::Italic => self.italic += 1,
+                    E::Code => self.code += 1,
+                    E::Kbd => self.kbd += 1,
+                    E::Sub => self.sub += 1,
+                    E::Sup => self.sup += 1,
+                    _ => return literal(self),
+                }
+                self.html_inline.push(InlineOpen::Element(element));
+            }
+            (_, true) => {
+                let found = self.html_inline.iter().rposition(|open| match open {
+                    InlineOpen::Link(_) => element == E::Link,
+                    InlineOpen::Element(open) => *open == element,
+                });
+                let Some(index) = found else {
+                    return literal(self);
+                };
+                self.html_space_out();
+                while self.html_inline.len() > index {
+                    let open = self.html_inline.pop().unwrap();
+                    self.undo_inline(open);
+                }
+            }
+        }
+    }
+
+    fn undo_inline(&mut self, open: InlineOpen) {
+        use html::Element as E;
+        match open {
+            InlineOpen::Link(previous) => self.link = previous,
+            InlineOpen::Element(element) => {
+                let counter = match element {
+                    E::Bold => &mut self.bold,
+                    E::Italic => &mut self.italic,
+                    E::Code => &mut self.code,
+                    E::Kbd => &mut self.kbd,
+                    E::Sub => &mut self.sub,
+                    E::Sup => &mut self.sup,
+                    _ => return,
+                };
+                *counter = counter.saturating_sub(1);
+            }
+        }
+    }
+
+    fn end_summary(&mut self) {
+        self.html_summary = false;
+        self.html_space = false;
+        if self.current.details.is_some() && self.current.runs.iter().all(|run| run.text.trim().is_empty()) {
+            self.current.runs.clear();
+            self.push("Details", RunKind::Text, None);
+        }
+        self.flush();
+    }
+
+    /// `</details>`: the summary learns how many blocks it folds. One that
+    /// had no `<summary>` gets GitHub's "Details".
+    fn close_details(&mut self) {
+        if self.html_summary {
+            self.end_summary();
+        } else {
+            self.html_space = false;
+            self.flush();
+        }
+        let Some(open) = self.html_details.pop() else { return };
+        let end = self.output.len();
+        match open.summary.filter(|at| self.output.get(*at).is_some_and(|block| block.details.is_some())) {
+            Some(at) => self.output[at].details = Some(Details { open: open.open, body: end - at - 1 }),
+            None => {
+                let summary = Block {
+                    quote_depth: self.quote_depth,
+                    list_depth: self.lists.len().min(u8::MAX as usize) as u8,
+                    runs: vec![Run {
+                        text: "Details".into(),
+                        kind: RunKind::Text,
+                        marks: 0,
+                        target: None,
+                        source_syntax: None,
+                        link: None,
+                    }],
+                    details: Some(Details { open: open.open, body: end - open.start }),
+                    source_start: Some(open.source),
+                    ..Block::default()
+                };
+                self.output.insert(open.start.min(end), summary);
+            }
+        }
+    }
+
+    /// The note ended inside `<details>`: those sections end with it.
+    fn finish_html(&mut self) {
+        while !self.html_details.is_empty() {
+            self.close_details();
+        }
+    }
+}
+
 /// `<br>`, `<br/>` or `<br />`, in any case.
 pub fn is_line_break(html: &str) -> bool {
     let tag = html.trim().to_ascii_lowercase();
@@ -327,11 +705,22 @@ fn markdown_options() -> Options {
 }
 
 pub fn presentation(source: &str) -> Vec<Block> {
-    parse_presentation(source, false)
+    parse_presentation(source, false, false)
 }
 
 pub fn rich_presentation(source: &str) -> Vec<Block> {
-    parse_presentation(source, true)
+    parse_presentation(source, true, false)
+}
+
+/// `rich_presentation`, with the raw HTML notes use for layout rendered
+/// rather than shown as text: `<img>` (with `width`/`height`, see
+/// `Block::image_size`), `<a href>`, `<p>`/`<div>`/`<hN>` with `align`
+/// (`Block::align`), `<br>`, `<sub>`/`<sup>`/`<kbd>` (marks `SUB`, `SUP`,
+/// `KBD`), `<b>`/`<strong>`/`<i>`/`<em>`/`<code>`, `<details>`/`<summary>`
+/// (`Block::details`) and `<picture>` (its `<img>`). Any other tag, and any
+/// tag with an event handler or a script URL, stays literal text.
+pub fn rich_presentation_html(source: &str) -> Vec<Block> {
+    parse_presentation(source, true, true)
 }
 
 /// The leading YAML body, recognized with the same parser as the reader.
@@ -604,9 +993,9 @@ fn table_math_pipes(input: &str) -> Vec<usize> {
     inserts
 }
 
-fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
+fn parse_presentation(source: &str, callouts: bool, html: bool) -> Vec<Block> {
     let prepared = Prepared::new(source);
-    let mut reader = Reader::default();
+    let mut reader = Reader { html, ..Reader::default() };
     let mut metadata = false;
     let mut open_callout: Option<(usize, String, bool)> = None;
     for (event, span) in prepared.events() {
@@ -656,6 +1045,7 @@ fn parse_presentation(source: &str, callouts: bool) -> Vec<Block> {
         }
     }
     reader.flush();
+    reader.finish_html();
     reader.output
 }
 
@@ -838,5 +1228,168 @@ mod fence_language_tests {
         assert_eq!(fence_language("smd-steps"), "smd-steps");
         assert_eq!(fence_language("Python"), "Python");
         assert_eq!(fence_language("rez"), "rez");
+    }
+}
+
+#[cfg(test)]
+mod html_tests {
+    use super::*;
+
+    fn text(block: &Block) -> String {
+        block.runs.iter().map(|run| run.text.as_str()).collect()
+    }
+
+    #[test]
+    fn readme_top_block_renders_like_github() {
+        // The top of Reze's README (2026-12-10), as GitHub shows it.
+        let top = r##"<p align="center">
+  <img src="docs/assets/reze-logo.svg" width="112" height="112" alt="Reze logo">
+</p>
+
+<h1 align="center">Reze</h1>
+
+<p align="center">
+  Beautiful, fast native Markdown notes for LaTeX, diagrams and step-by-step explanations.<br>
+  Material 3 Expressive design on every system, no web engine underneath. Free and open source.<br>
+  <sub>Reze was previously named Super MD.</sub>
+</p>
+
+<p align="center">
+  <a href="https://reze.vexlor.dev">Website</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#benchmarks-vs-obsidian">Benchmarks</a> ·
+  <a href="docs/AUTHORING.md">Authoring guide</a> ·
+  <a href="#build-and-contribute">Build from source</a> ·
+  <a href="LICENSE">MIT License</a>
+</p>
+
+"##;
+        let blocks = rich_presentation_html(top);
+        // Logo: one centred picture with its size and alt.
+        let logo = &blocks[0];
+        assert_eq!(logo.align, Align::Center);
+        assert_eq!(logo.runs.len(), 1, "{:?}", logo.runs.iter().map(|r| &r.text).collect::<Vec<_>>());
+        assert!(logo.runs[0].kind == RunKind::Image);
+        assert_eq!(logo.runs[0].target.as_deref(), Some("docs/assets/reze-logo.svg"));
+        assert_eq!(logo.runs[0].text, "Reze logo");
+        assert_eq!(logo.image_size(0), Some(&ImageSize { run: 0, width: Some(112), height: Some(112) }));
+        // Title: a centred heading the outline can find.
+        let title = &blocks[1];
+        assert!(title.kind == BlockKind::Heading && title.level == 1 && title.align == Align::Center);
+        assert_eq!(text(title), "Reze");
+        assert_eq!(title.heading_source, top.find("<h1"));
+        // Tagline: three lines, the last in subscript, no tag text.
+        let tagline = &blocks[2];
+        assert_eq!(tagline.align, Align::Center);
+        let lines = text(tagline);
+        assert!(lines.starts_with("Beautiful, fast native Markdown notes for LaTeX"), "{lines:?}");
+        assert_eq!(lines.matches('\n').count(), 2, "{lines:?}");
+        assert!(!lines.contains('<') && !lines.contains("  "), "{lines:?}");
+        let sub = tagline.runs.last().unwrap();
+        assert_eq!((sub.text.as_str(), sub.marks), ("Reze was previously named Super MD.", SUB));
+        // Links row: link runs separated by " · ".
+        let links = &blocks[3];
+        assert_eq!(links.align, Align::Center);
+        let targets: Vec<_> = links.runs.iter().filter_map(|run| run.target.as_deref()).collect();
+        assert_eq!(targets[0], "https://reze.vexlor.dev");
+        assert!(targets.contains(&"#install") && targets.contains(&"LICENSE"));
+        assert!(links.runs.iter().any(|run| run.target.is_none() && run.text == " · "), "{:?}", links.runs.iter().map(|r| &r.text).collect::<Vec<_>>());
+        assert!(!text(links).contains('<'));
+        assert_eq!(blocks.len(), 4);
+    }
+
+    #[test]
+    fn picture_shows_its_img_and_drops_sources() {
+        let note = "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"dark.webp\">\n  <img src=\"light.webp\" width=\"100%\" alt=\"Shot\">\n</picture>\n";
+        let blocks = rich_presentation_html(note);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].runs.len(), 1);
+        assert_eq!(blocks[0].runs[0].target.as_deref(), Some("light.webp"));
+        assert!(blocks[0].image_sizes.is_empty(), "percentages are left to the host");
+    }
+
+    #[test]
+    fn inline_tags_mark_runs_inside_markdown() {
+        let note = "H<sub>2</sub>O and x<sup>2</sup>, <b>bold **both**</b>, <em>it</em>, <kbd>Ctrl</kbd>+<kbd>C</kbd>, <code>a<b</code>, <a href=\"https://e.com\">site</a>.\n";
+        let blocks = rich_presentation_html(note);
+        let runs = &blocks[0].runs;
+        let find = |needle: &str| runs.iter().find(|run| run.text == needle).unwrap_or_else(|| panic!("{needle} in {:?}", runs.iter().map(|r| &r.text).collect::<Vec<_>>()));
+        assert_eq!(find("2").marks & (SUB | SUP), SUB);
+        assert_eq!(runs.iter().filter(|run| run.text == "2").nth(1).unwrap().marks, SUP);
+        assert_eq!(find("bold both").marks, BOLD);
+        let code: String = runs.iter().filter(|run| run.kind == RunKind::Code && run.marks == 0).map(|run| run.text.as_str()).collect();
+        assert_eq!(code, "a<b");
+        assert_eq!(find("it").marks, ITALIC);
+        let ctrl = find("Ctrl");
+        assert!(ctrl.kind == RunKind::Code && ctrl.marks == KBD);
+        assert_eq!(find("site").target.as_deref(), Some("https://e.com"));
+        assert!(!runs.iter().any(|run| run.text.contains("<sub>") || run.text.contains("</b>")));
+        // Plain rich_presentation is unchanged: the tags stay text.
+        let plain: String = rich_presentation(note)[0].runs.iter().map(|run| run.text.as_str()).collect();
+        assert!(plain.contains("<sub>2</sub>"));
+    }
+
+    #[test]
+    fn risky_and_unknown_html_stays_literal() {
+        let note = "Before <span class=x>s</span> <script>alert(1)</script> <a href=\"javascript:alert(1)\">x</a> <img src=a.png onerror=alert(1)> <iframe src=x></iframe>\n\n<p align=center>\n<style>body{}</style> <b>ok</b>\n</p>\n\n<table>\n  <tr><td>cell</td></tr>\n</table>\n";
+        let blocks = rich_presentation_html(note);
+        let first = text(&blocks[0]);
+        for literal in ["<span class=x>", "</span>", "<script>", "</script>", "<a href=\"javascript:alert(1)\">", "</a>", "onerror=alert(1)>", "<iframe src=x>"] {
+            assert!(first.contains(literal), "{literal} missing from {first:?}");
+        }
+        assert!(!blocks[0].runs.iter().any(|run| run.kind == RunKind::Image || run.target.is_some()));
+        let centred = &blocks[1];
+        assert_eq!(centred.align, Align::Center);
+        assert_eq!(text(centred), "<style>body{}</style> ok");
+        assert!(centred.runs.iter().any(|run| run.text == "ok" && run.marks == BOLD));
+        // A block with no supported tag reads exactly as before.
+        let table = &blocks[2];
+        assert_eq!(text(table), "<table>\n  <tr><td>cell</td></tr>\n</table>\n");
+        assert_eq!(table.align, Align::Start);
+    }
+
+    #[test]
+    fn details_fold_the_blocks_after_their_summary() {
+        let note = "Intro\n\n<details>\n<summary>Show <b>more</b></summary>\n\nHidden **text**.\n\n- one\n- two\n\n</details>\n\n<details open><summary></summary>\nInline body\n</details>\n\n<details>\n\nNo summary\n\n</details>\n\nAfter\n";
+        let blocks = rich_presentation_html(note);
+        let texts: Vec<_> = blocks.iter().map(text).collect();
+        assert_eq!(texts, ["Intro", "Show more", "Hidden text.", "• one", "• two", "Details", "Inline body", "Details", "No summary", "After"]);
+        assert_eq!(blocks[1].details, Some(Details { open: false, body: 3 }));
+        assert!(blocks[1].runs.iter().any(|run| run.text == "more" && run.marks == BOLD));
+        assert_eq!(blocks[5].details, Some(Details { open: true, body: 1 }));
+        assert_eq!(blocks[7].details, Some(Details { open: false, body: 1 }));
+        assert_eq!(blocks[7].source_start, note.find("<details>\n\nNo"));
+        assert!(blocks.iter().filter(|block| block.details.is_none()).all(|block| block.details.is_none()));
+        // Nested sections count their inner blocks; an unclosed one runs to the end.
+        let nested = rich_presentation_html("<details><summary>Outer</summary>\n\nA\n\n<details><summary>Inner</summary>\n\nB\n\n</details>\n\nC\n\n</details>\n\n<details><summary>Open end</summary>\n\nD\n");
+        let texts: Vec<_> = nested.iter().map(text).collect();
+        assert_eq!(texts, ["Outer", "A", "Inner", "B", "C", "Open end", "D"]);
+        assert_eq!(nested[0].details.unwrap().body, 4);
+        assert_eq!(nested[2].details.unwrap().body, 1);
+        assert_eq!(nested[5].details.unwrap().body, 1);
+    }
+
+    #[test]
+    fn centred_divs_reach_markdown_inside_and_stop_at_their_end() {
+        let note = "<div align=\"right\">\n\n**Signed**\n\n</div>\n\nAfter\n\n<p>plain <i>p</i></p>\n";
+        let blocks = rich_presentation_html(note);
+        assert_eq!(text(&blocks[0]), "Signed");
+        assert_eq!(blocks[0].align, Align::End);
+        assert_eq!(text(&blocks[1]), "After");
+        assert_eq!(blocks[1].align, Align::Start);
+        assert_eq!(text(&blocks[2]), "plain p");
+        assert!(blocks[2].runs.iter().any(|run| run.text == "p" && run.marks == ITALIC));
+    }
+
+    #[test]
+    fn unclosed_inline_tags_end_with_their_block_and_comments_vanish() {
+        let note = "a <b>bold\n\nnext <!-- note --> line <br> two\n\n<p align=center>\n<!-- multi\nline -->\n<img src=\"a.png\" height=40>\n</p>\n";
+        let blocks = rich_presentation_html(note);
+        assert!(blocks[0].runs.iter().any(|run| run.text == "bold" && run.marks == BOLD));
+        assert!(blocks[1].runs.iter().all(|run| run.marks == 0));
+        assert_eq!(text(&blocks[1]), "next  line \n two");
+        assert_eq!(blocks[2].runs.len(), 1);
+        assert_eq!(blocks[2].image_size(0).map(|size| (size.width, size.height)), Some((None, Some(40))));
+        assert_eq!(blocks.len(), 3);
     }
 }

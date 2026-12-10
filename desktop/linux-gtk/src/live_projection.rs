@@ -100,6 +100,8 @@ pub(super) struct Projection {
     rise_tags: RefCell<HashMap<i32, gtk::TextTag>>,
     display: gtk::TextTag,
     elements: RefCell<Elements>,
+    /// `<img width height>` sizes (CSS pixels) of raw-HTML pictures.
+    html_sizes: RefCell<HashMap<LiveElement, crate::graphics::PictureSize>>,
     active: Cell<bool>,
     applying: Cell<bool>,
     mirroring: Cell<bool>,
@@ -229,6 +231,7 @@ impl Projection {
             rise_tags: RefCell::new(HashMap::new()),
             display,
             elements: RefCell::new(Vec::new()),
+            html_sizes: RefCell::new(HashMap::new()),
             active: Cell::new(false),
             applying: Cell::new(false),
             mirroring: Cell::new(false),
@@ -861,11 +864,19 @@ impl Projection {
         let version = self.source_version.get();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let elements = gio::spawn_blocking(move || smd_document::live_elements(&text)).await;
+            // Raw-HTML `<img>` pictures show too (a README's logo).
+            let elements = gio::spawn_blocking(move || {
+                let elements = smd_document::live_elements_html(&text);
+                let sizes = html_picture_sizes(&text, &elements);
+                (elements, sizes)
+            })
+            .await;
             if let Some(editor) = weak.upgrade() {
                 editor.scanning.set(false);
                 if editor.active.get() && editor.source_version.get() == version {
-                    editor.elements.replace(elements.unwrap_or_default());
+                    let (elements, sizes) = elements.unwrap_or_default();
+                    editor.html_sizes.replace(sizes);
+                    editor.elements.replace(elements);
                     editor.parsed_version.set(Some(version));
                 }
                 editor.schedule();
@@ -1094,12 +1105,17 @@ impl Projection {
             .collect();
         let version = self.palette_version.get();
         let font_scale = self.size.get() / crate::fonts::DEFAULT_SIZE;
+        let sizes: HashMap<_, _> = {
+            let known = self.html_sizes.borrow();
+            input.iter().filter_map(|(element, _)| known.get(element).map(|size| (element.clone(), *size))).collect()
+        };
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let output = gio::spawn_blocking(move || {
                 input
                     .into_iter()
                     .map(|(element, source)| {
+                        let sized = sizes.get(&element).copied();
                         let result = source.and_then(|source| {
                             let media = match source {
                                 PendingMedia::Resolved(media) => media,
@@ -1121,9 +1137,24 @@ impl Projection {
                             } else {
                                 (width.min(260.0), 150.0)
                             };
+                            // `<img width height>`: that size at the reading
+                            // scale, as in Read (the aspect comes from the file).
+                            let wanted = |aspect: f64| {
+                                let (w, h) = sized?;
+                                let css = match (w, h) {
+                                    (Some(w), _) => f64::from(w),
+                                    (None, Some(h)) if aspect > 0.0 => f64::from(h) * aspect,
+                                    _ => return None,
+                                };
+                                Some((css * font_scale).clamp(8.0, width))
+                            };
                             if let Some(tree) = media.source.vector_tree(media.look) {
                                 // Vector diagrams: fit the box, drawn as GSK paths.
                                 let size = tree.size();
+                                if let Some(wanted) = wanted(f64::from(size.width()) / f64::from(size.height())) {
+                                    let logical = (wanted, wanted * f64::from(size.height()) / f64::from(size.width()));
+                                    return Some((LiveRender::Vector(tree, logical), media));
+                                }
                                 // As in Read: a small diagram never grows past its
                                 // text scale, so its labels don't dwarf the note's.
                                 let mut cap = (f64::from(size.width()) * 1.25 * font_scale).max(100.0);
@@ -1135,6 +1166,12 @@ impl Projection {
                                 let logical = (f64::from(size.width()) * fit, f64::from(size.height()) * fit);
                                 return Some((LiveRender::Vector(tree, logical), media));
                             }
+                            // A bitmap fits the box its width or height asks for.
+                            let (width, height) = match sized {
+                                Some((Some(w), _)) => ((f64::from(w) * font_scale).clamp(8.0, width), height),
+                                Some((None, Some(h))) => (width, (f64::from(h) * font_scale).clamp(8.0, height)),
+                                _ => (width, height),
+                            };
                             let texture = media.source.themed(width, height, budget, media.look)?;
                             budget = budget.saturating_sub(
                                 texture.width() as u32 * texture.height() as u32 * 4,
@@ -1714,4 +1751,28 @@ fn flush_displays(view: &gtk::TextView) {
     let pixels = view.pixels_above_lines();
     view.set_pixels_above_lines(pixels + 1);
     view.set_pixels_above_lines(pixels);
+}
+
+/// The `<img width height>` of each raw-HTML picture among `elements`.
+fn html_picture_sizes(
+    text: &str,
+    elements: &[(std::ops::Range<i32>, LiveElement)],
+) -> HashMap<LiveElement, crate::graphics::PictureSize> {
+    let mut sizes = HashMap::new();
+    if !text.contains("<img") && !text.contains("<IMG") {
+        return sizes;
+    }
+    let chars: Vec<usize> = text.char_indices().map(|(at, _)| at).chain([text.len()]).collect();
+    for (range, element) in elements {
+        if !matches!(element, LiveElement::Image { .. }) {
+            continue;
+        }
+        let (Some(&start), Some(&end)) = (chars.get(range.start as usize), chars.get(range.end as usize)) else { continue };
+        let Some(tag) = smd_document::html::HtmlTag::parse(&text[start..end]) else { continue };
+        let size = (tag.pixels("width"), tag.pixels("height"));
+        if size != (None, None) {
+            sizes.insert(element.clone(), size);
+        }
+    }
+    sizes
 }

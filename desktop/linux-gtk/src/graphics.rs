@@ -19,9 +19,12 @@ pub enum Graphic {
     Formula(MathSnippet, String),
     Svg(String),
     Mermaid(String),
-    Picture(String, String),
+    /// Target, alt text, and an `<img width height>` size in CSS pixels.
+    Picture(String, String, Option<PictureSize>),
     Table(crate::table::Model),
 }
+
+pub type PictureSize = (Option<u32>, Option<u32>);
 
 pub struct GraphicRange {
     pub start: i32,
@@ -56,7 +59,7 @@ struct Picture {
 }
 
 enum PictureTarget {
-    Fresh(gtk::TextMark, gtk::TextMark, Option<String>),
+    Fresh(gtk::TextMark, gtk::TextMark, Option<String>, Option<PictureSize>),
     Restore(FormulaTexture),
 }
 
@@ -125,7 +128,7 @@ impl GraphicsPreview {
                 let (source, title, raw) = match &item.content {
                     Graphic::Svg(svg) => (Some(Image::Svg(svg.clone().into())), tr("SVG diagram"), String::new()),
                     Graphic::Mermaid(text) => (None, tr("Mermaid diagram"), text.clone()),
-                    Graphic::Picture(target, alt) => (
+                    Graphic::Picture(target, alt, _) => (
                         Image::resolve_titled(&file, &format, target, alt),
                         if alt.is_empty() { tr("Image") } else { alt.as_str() },
                         String::new(),
@@ -549,9 +552,9 @@ impl GraphicsPreview {
             content,
         } in items
         {
-            let link = match &content {
-                Graphic::Picture(target, _) => Some(target.clone()),
-                _ => None,
+            let (link, size) = match &content {
+                Graphic::Picture(target, _, size) => (Some(target.clone()), *size),
+                _ => (None, None),
             };
             let themed = matches!(content, Graphic::Mermaid(_));
             let (source, title) = match content {
@@ -561,7 +564,7 @@ impl GraphicsPreview {
                         .map(|svg| Image::Svg(svg.into())),
                     String::from(tr("Mermaid diagram")),
                 ),
-                Graphic::Picture(target, alt) => (
+                Graphic::Picture(target, alt, _) => (
                     Image::resolve_titled(&self.file, &self.format, &target, &alt),
                     if alt.is_empty() {
                         String::from(tr("Image"))
@@ -571,7 +574,7 @@ impl GraphicsPreview {
                 ),
                 Graphic::Formula(..) | Graphic::Table(_) => unreachable!(),
             };
-            placements.push(PictureTarget::Fresh(start, end, link));
+            placements.push(PictureTarget::Fresh(start, end, link, size));
             let source = source.map(|image| {
                 let look = crate::appearance::Skin::media_look(image.is_vector());
                 (image, if themed { look.mermaid().0 } else { look })
@@ -627,7 +630,7 @@ impl GraphicsPreview {
                         progress |= texture_bytes > 0;
                     }
                     match target {
-                        PictureTarget::Fresh(start, end, link) => {
+                        PictureTarget::Fresh(start, end, link, size) => {
                             processed_fresh = true;
                             if let Some((rendered, (source, look), title, elapsed)) = picture {
                                 let mut cap = if matches!(source, Image::YouTube { .. }) { 560.0 } else { f64::INFINITY };
@@ -665,12 +668,20 @@ impl GraphicsPreview {
                                         ))
                                     }
                                 };
-                                visual.set_framed(true);
+                                let aspect = f64::from(visual.intrinsic_width())
+                                    / f64::from(visual.intrinsic_height().max(1));
+                                // `<img width height>`: that size (CSS pixels at
+                                // the reading size), never wider than the column.
+                                let sized = size.and_then(|size| html_width(size, aspect));
+                                if let Some(wanted) = sized {
+                                    cap = (wanted * preview.font_scale).max(8.0);
+                                }
+                                // A small sized picture (a logo, a badge) is drawn
+                                // as it is, without the photo frame.
+                                visual.set_framed(sized.is_none() || cap >= 200.0);
                                 // Lay the picture out at its logical size; the
                                 // bitmap carries the extra zoom density.
                                 let logical_width = f64::from(width.clamp(100, MAX_PICTURE_WIDTH)).min(cap);
-                                let aspect = f64::from(visual.intrinsic_width())
-                                    / f64::from(visual.intrinsic_height().max(1));
                                 let height = (logical_width / aspect).min(preview.max_height.get()).round().max(1.0);
                                 visual.resize_picture(((height * aspect).round() as i32).max(1), height as i32);
                                 if let Some(at) = preview.insert(&start, &end, &visual, true, 0, false, None) {
@@ -900,6 +911,15 @@ impl GraphicsPreview {
             edit,
         );
         true
+    }
+}
+
+/// The width an `<img width height>` asks for, given the picture's aspect.
+fn html_width(size: PictureSize, aspect: f64) -> Option<f64> {
+    match size {
+        (Some(width), _) => Some(f64::from(width)),
+        (None, Some(height)) if aspect.is_finite() && aspect > 0.0 => Some(f64::from(height) * aspect),
+        _ => None,
     }
 }
 

@@ -113,6 +113,9 @@ struct DocumentWindow {
     /// what scroll value (see `session::reading_place`).
     settled_anchor: RefCell<Option<(session::Anchor, gtk::TextView, f64)>>,
     released_anchor: RefCell<Option<session::Anchor>>,
+    /// `<details>` sections (by order in the note) opened or closed by the
+    /// reader, against their default.
+    details_toggled: RefCell<std::collections::HashSet<usize>>,
     zoom: zoom::Zoom,
     editor: gtk::TextView,
     source: gtk::TextBuffer,
@@ -594,6 +597,7 @@ impl DocumentWindow {
             release_timer: RefCell::new(None),
             settled_anchor: RefCell::new(None),
             released_anchor: RefCell::new(None),
+            details_toggled: RefCell::new(std::collections::HashSet::new()),
             font_anchor: RefCell::new(None),
             zoom,
             editor,
@@ -1393,14 +1397,16 @@ glib::ControlFlow::Break
             .flatten();
         self.graphics.take();
         let text = self.text();
-        let blocks = smd_document::rich_presentation(&text);
+        // Raw HTML (a README's centred logo, links, `<details>`) renders.
+        let blocks = smd_document::rich_presentation_html(&text);
         let size = self.reading_size();
         let properties = frontmatter::parse(&text);
+        let toggled = self.details_toggled.borrow().clone();
         let (buffer, graphics, decorations, headings, code, anchors) =
             // Margins always collapse: the Qt reader's windowing of long notes
             // (over 80,000 characters) doubles every gap, which reads as
             // empty bands around headings; one rhythm for every note.
-            preview_buffer(&blocks, size, properties.is_some(), false);
+            preview_buffer_with(&blocks, size, properties.is_some(), false, &toggled);
         let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
         // The page just rebuilt lays out (and typesets) over a few frames;
         // Split shows the last frame of the old page until the edited
@@ -1930,6 +1936,16 @@ glib::ControlFlow::Break
     }
 
     fn follow_link(self: &Rc<Self>, href: &str) {
+        if let Some(index) = href.strip_prefix(DETAILS_LINK).and_then(|index| index.parse().ok()) {
+            // A `<details>` summary: show or hide its section.
+            let mut toggled = self.details_toggled.borrow_mut();
+            if !toggled.remove(&index) {
+                toggled.insert(index);
+            }
+            drop(toggled);
+            self.render();
+            return;
+        }
         let Some(host) = self.host() else { return };
         if chrome::modal_open(&host.root) || !host.is_active(self) {
             return;
@@ -2267,11 +2283,33 @@ fn char_anchors(text: &str, anchors: Vec<(i32, usize)>) -> Vec<(i32, i32)> {
     out
 }
 
+/// The link a `<details>` summary carries: `follow_link` toggles section N.
+pub(crate) const DETAILS_LINK: &str = "reze-details:";
+
 fn preview_buffer(
     blocks: &[smd_document::Block],
     reading_size: f64,
     properties: bool,
     separated: bool,
+) -> (
+    gtk::TextBuffer,
+    Vec<GraphicRange>,
+    Vec<decorations::Decoration>,
+    Vec<outline::Heading>,
+    Vec<decorations::CodeHeader>,
+    Vec<(i32, usize)>,
+) {
+    preview_buffer_with(blocks, reading_size, properties, separated, &Default::default())
+}
+
+/// `toggled`: the `<details>` sections (by order) shown or hidden against
+/// their default (`<details open>` starts shown, others hidden).
+fn preview_buffer_with(
+    blocks: &[smd_document::Block],
+    reading_size: f64,
+    properties: bool,
+    separated: bool,
+    toggled: &std::collections::HashSet<usize>,
 ) -> (
     gtk::TextBuffer,
     Vec<GraphicRange>,
@@ -2393,6 +2431,21 @@ fn preview_buffer(
     let callout_title_indent = gtk::TextTag::builder()
         .indent((1.65 * 0.89 * em).round() as i32)
         .build();
+    // `<sub>`/`<sup>` from raw HTML, as a browser draws them.
+    let sub_tag = gtk::TextTag::builder()
+        .scale(0.75)
+        .rise(-(0.2 * em * f64::from(pango::SCALE)) as i32)
+        .build();
+    let sup_tag = gtk::TextTag::builder()
+        .scale(0.75)
+        .rise((0.36 * em * f64::from(pango::SCALE)) as i32)
+        .build();
+    // A `<details>` summary: its disclosure triangle and text.
+    let summary_tag = gtk::TextTag::builder().weight(650).build();
+    let chevron_tag = gtk::TextTag::builder()
+        .foreground_rgba(&crate::appearance::Skin::role("primary"))
+        .scale(0.9)
+        .build();
     for tag in [
         &body,
         &bold,
@@ -2413,9 +2466,20 @@ fn preview_buffer(
         &code_pad,
         &dash_glue,
         &cell_slot,
+        &sub_tag,
+        &sup_tag,
+        &summary_tag,
+        &chevron_tag,
     ] {
         table.add(tag);
     }
+    // Added after `display-graphic`, so a picture in a right-aligned
+    // paragraph follows the paragraph rather than centring.
+    let align_tags = [gtk::Justification::Center, gtk::Justification::Right].map(|justification| {
+        let tag = gtk::TextTag::builder().justification(justification).build();
+        table.add(&tag);
+        tag
+    });
     for tag in syntax_tags.values() {
         table.add(tag);
     }
@@ -2454,8 +2518,34 @@ fn preview_buffer(
         ranges.push((widget_line.clone(), 0, offset));
     }
     let mut anchors = Vec::new();
+    let mut summaries: Vec<(usize, i32)> = Vec::new();
+    let mut summary_links: Vec<(String, i32, i32)> = Vec::new();
     let mut rows = blocks.iter().enumerate().peekable();
+    // `<details>` sections: how many met so far, and the end of a hidden body.
+    let mut details_seen = 0usize;
+    let mut hidden_until = 0usize;
     while let Some((index, block)) = rows.next() {
+        let details = block.details.map(|details| {
+            details_seen += 1;
+            (details_seen - 1, details.open != toggled.contains(&(details_seen - 1)), details.body)
+        });
+        if index < hidden_until {
+            // Inside a closed section; a callout ending there ends here.
+            if block.callout_end {
+                if let Some((begin, accent, first, icon)) = active_callout.take() {
+                    reader_layout::close_callout(&mut flows, first, em, decorations.len());
+                    decorations.push(Decoration {
+                        start: begin,
+                        end: offset.saturating_sub(1),
+                        kind: Kind::Callout(accent, 0.0, 0.0, Some(icon)),
+                    });
+                }
+            }
+            continue;
+        }
+        if let Some((_, false, body)) = details {
+            hidden_until = index + 1 + body;
+        }
         let start = offset;
         if let Some(source) = block.source_start {
             anchors.push((start, source));
@@ -2576,6 +2666,13 @@ fn preview_buffer(
                 ranges.push((code_header.clone(), start, offset));
                 flow.inner.push((offset, Gap { fixed: 17.0, margin: 0.0 }));
             }
+            if let Some((number, open, _)) = details {
+                text.push(if open { '▾' } else { '▸' });
+                text.push('\u{2002}');
+                ranges.push((chevron_tag.clone(), offset, offset + 1));
+                offset += 2;
+                summaries.push((number, start));
+            }
             let runs = &block.runs;
             for (position, run) in runs.iter().enumerate() {
                 let display = matches!(run.kind, RunKind::DisplayMath | RunKind::Image);
@@ -2638,10 +2735,11 @@ fn preview_buffer(
                 }
                 if run.kind == RunKind::Image {
                     if let Some(target) = run.target.as_ref() {
+                        let size = block.image_size(position).map(|size| (size.width, size.height));
                         graphics.push(GraphicRange {
                             start,
                             end: offset,
-                            content: Graphic::Picture(target.clone(), run.text.clone()),
+                            content: Graphic::Picture(target.clone(), run.text.clone(), size),
                         });
                     }
                 }
@@ -2666,6 +2764,11 @@ fn preview_buffer(
                 }
                 if run.marks & STRIKE != 0 {
                     ranges.push(((strike).clone(), start, offset));
+                }
+                if run.marks & smd_document::SUB != 0 {
+                    ranges.push((sub_tag.clone(), start, offset));
+                } else if run.marks & smd_document::SUP != 0 {
+                    ranges.push((sup_tag.clone(), start, offset));
                 }
                 if run.kind != RunKind::Text && run.kind != RunKind::Image {
                     ranges.push((
@@ -2708,6 +2811,17 @@ fn preview_buffer(
             at
         });
         flow.end = offset;
+        if matches!(block.kind, BlockKind::Paragraph | BlockKind::Heading) {
+            match block.align {
+                smd_document::Align::Center => ranges.push((align_tags[0].clone(), start, offset)),
+                smd_document::Align::End => ranges.push((align_tags[1].clone(), start, offset)),
+                smd_document::Align::Start => {}
+            }
+        }
+        if let Some(&(number, summary)) = summaries.last().filter(|(_, at)| *at == start) {
+            ranges.push((summary_tag.clone(), summary, offset - 1));
+            summary_links.push((format!("{DETAILS_LINK}{number}"), summary, offset - 1));
+        }
         if block.kind == BlockKind::Heading {
             let level = usize::from(block.level.clamp(1, 6) - 1);
             ranges.push(((headings[level]).clone(), start, offset));
@@ -2821,6 +2935,9 @@ fn preview_buffer(
             &buffer.iter_at_offset(start),
             &buffer.iter_at_offset(end),
         );
+    }
+    for (href, start, end) in summary_links {
+        links::tag_range(&buffer, &buffer.iter_at_offset(start), &buffer.iter_at_offset(end), &href);
     }
     for (href, start, end) in links {
         links::tag_range(
@@ -3163,4 +3280,81 @@ fn study_reveal(surface: &gtk::Overlay, study: &gtk::Revealer, bar: &gtk::Box) {
         })));
     });
     surface.add_controller(motion);
+}
+
+#[cfg(test)]
+mod html_read_tests {
+    use super::*;
+
+    fn tagged(buffer: &gtk::TextBuffer, at: i32, check: impl Fn(&gtk::TextTag) -> bool) -> bool {
+        buffer.iter_at_offset(at).tags().iter().any(check)
+    }
+
+    #[gtk::test]
+    fn readme_html_renders_without_tag_text() {
+        // The top of Reze's README (2026-12-10).
+        let top = r##"<p align="center">
+  <img src="docs/assets/reze-logo.svg" width="112" height="112" alt="Reze logo">
+</p>
+
+<h1 align="center">Reze</h1>
+
+<p align="center">
+  Beautiful, fast native Markdown notes for LaTeX, diagrams and step-by-step explanations.<br>
+  Material 3 Expressive design on every system, no web engine underneath. Free and open source.<br>
+  <sub>Reze was previously named Super MD.</sub>
+</p>
+
+<p align="center">
+  <a href="https://reze.vexlor.dev">Website</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#benchmarks-vs-obsidian">Benchmarks</a> ·
+  <a href="docs/AUTHORING.md">Authoring guide</a> ·
+  <a href="#build-and-contribute">Build from source</a> ·
+  <a href="LICENSE">MIT License</a>
+</p>
+
+"##;
+        let blocks = smd_document::rich_presentation_html(top);
+        let (buffer, graphics, _, headings, _, _) = preview_buffer(&blocks, 18.0, false, false);
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).to_string();
+        assert!(!text.contains('<') && !text.contains("align="), "{text}");
+        assert!(text.contains("Reze\n") && text.contains("Website · Install"), "{text}");
+        let logo = graphics
+            .iter()
+            .find_map(|graphic| match &graphic.content {
+                Graphic::Picture(target, alt, size) => Some((target.clone(), alt.clone(), *size)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(logo, ("docs/assets/reze-logo.svg".into(), "Reze logo".into(), Some((Some(112), Some(112)))));
+        assert_eq!(headings.len(), 1);
+        let centred = |tag: &gtk::TextTag| tag.is_justification_set() && tag.justification() == gtk::Justification::Center;
+        let title = text.find("Reze\n").unwrap() as i32;
+        assert!(tagged(&buffer, title, centred));
+        let tagline = text[..text.find("Beautiful, fast").unwrap()].chars().count() as i32;
+        assert!(tagged(&buffer, tagline, centred));
+        let sub = text[..text.find("Reze was previously").unwrap()].chars().count() as i32;
+        assert!(tagged(&buffer, sub, |tag| tag.is_rise_set() && tag.rise() < 0));
+        let website = text[..text.find("Website").unwrap()].chars().count() as i32;
+        assert_eq!(links::href_at(&buffer.iter_at_offset(website)).as_deref(), Some("https://reze.vexlor.dev"));
+    }
+
+    #[gtk::test]
+    fn details_start_closed_and_open_on_toggle() {
+        let note = "<details>\n<summary>More</summary>\n\nHidden body\n\n</details>\n\n<details open><summary>Shown</summary>\n\nVisible body\n\n</details>\n\nAfter\n";
+        let blocks = smd_document::rich_presentation_html(note);
+        let read = |toggled: &std::collections::HashSet<usize>| {
+            let (buffer, ..) = preview_buffer_with(&blocks, 18.0, false, false, toggled);
+            (buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).to_string(), buffer)
+        };
+        let (text, buffer) = read(&Default::default());
+        assert!(text.contains("▸\u{2002}More") && !text.contains("Hidden body"), "{text}");
+        assert!(text.contains("▾\u{2002}Shown") && text.contains("Visible body") && text.contains("After"), "{text}");
+        let more = text[..text.find("More").unwrap()].chars().count() as i32;
+        assert_eq!(links::href_at(&buffer.iter_at_offset(more)).as_deref(), Some("reze-details:0"));
+        let (text, _) = read(&[0, 1].into_iter().collect());
+        assert!(text.contains("▾\u{2002}More") && text.contains("Hidden body"), "{text}");
+        assert!(text.contains("▸\u{2002}Shown") && !text.contains("Visible body") && text.contains("After"), "{text}");
+    }
 }

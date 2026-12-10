@@ -177,9 +177,11 @@ pub(super) fn tag_range(
         table.add(&gtk::TextTag::new(Some(LINK_INDEX)));
     }
     let tag = table.lookup(&name).unwrap_or_else(|| {
+        // A `<details>` summary toggles in place: no underline.
+        let underline = if href.starts_with(crate::DETAILS_LINK) { pango::Underline::None } else { pango::Underline::Single };
         let tag = gtk::TextTag::builder()
             .name(&name)
-            .underline(pango::Underline::Single)
+            .underline(underline)
             .build();
         table.add(&tag);
         tag
