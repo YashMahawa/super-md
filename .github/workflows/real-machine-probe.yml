@@ -190,6 +190,10 @@ jobs:
           shot chrome-tabs-dark read '{"scheme":"dark","accent":"marigold"}' "$PWD/desktop/macos-native/probe/steps.md" --click tab:0
           shot chrome-zoom read '{"scheme":"light"}' --zoom 150
           shot chrome-sidebar read '{"scheme":"light"}' --click sidebar
+          shot side-contents read '{"scheme":"dark"}' --contents
+          shot side-filter read '{"scheme":"light"}' --filter st
+          shot search read '{"scheme":"light"}' --search pendul
+          shot search-dark read '{"scheme":"dark","accent":"fuchsia"}' --search mode
           # A narrower window: pictures, figures and decks fit the new width.
           shot read-narrow read '{"scheme":"light"}' --resize 620
           shot read-narrow-dark-50 read '{"scheme":"dark"}' --resize 620 --scroll 0.5

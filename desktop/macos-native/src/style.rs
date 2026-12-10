@@ -646,6 +646,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
     let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
     let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false };
     let mut index = 0;
+    let mut headings = 0;
     while index < blocks.len() {
         let block = &blocks[index];
         match block.kind {
@@ -660,6 +661,15 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
                 Some(kind) if kind != crate::visual::Kind::Steps && writer.figure(block) => {}
                 _ => writer.code_block(block),
             },
+            BlockKind::Heading => {
+                // Marked with its place among the headings, for Contents.
+                let start = writer.out.length();
+                writer.paragraph_block(block);
+                let range = objc2_foundation::NSRange::new(start, writer.out.length() - start);
+                let place = NSNumber::new_usize(headings);
+                unsafe { writer.out.addAttribute_value_range(&NSString::from_str(HEADING), &place, range) };
+                headings += 1;
+            }
             _ => writer.paragraph_block(block),
         }
         index += 1;
@@ -667,8 +677,10 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
     writer.out
 }
 
-/// Source mode: the Markdown as typed, in the monospaced face.
-/// Source is GTK's code editor: JetBrains Mono at 0.8 of the reading size
+/// The attribute that numbers Read's headings (as `sidebar::headings`).
+pub const HEADING: &str = "RezeHeading";
+
+/// Source mode: the Markdown as typed; GTK's code editor: JetBrains Mono at 0.8 of the reading size
 /// on a 1.7 leading.
 pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
     let out = NSMutableAttributedString::new();

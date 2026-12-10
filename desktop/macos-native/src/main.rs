@@ -35,6 +35,8 @@ mod stepnav;
 mod steps;
 #[cfg(target_os = "macos")]
 mod sidebar;
+#[cfg(target_os = "macos")]
+mod search_panel;
 // The Windows app's folder walker, shared.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[path = "../../windows-native/src/workspace.rs"]

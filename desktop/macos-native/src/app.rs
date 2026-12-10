@@ -1,7 +1,7 @@
 //! The application, its window and menus.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
@@ -43,6 +43,8 @@ pub struct State {
     laid_width: Cell<f64>,
     /// The header, tab pills and mode bar (`crate::chrome`).
     chrome: OnceCell<Retained<crate::chrome::ChromeView>>,
+    /// "Search across notes", made when first asked for.
+    search_panel: OnceCell<Retained<crate::search_panel::Panel>>,
     /// The reading zoom in percent (0 until first set: 100).
     zoom: Cell<f64>,
     /// The centre lock is on unless this is set.
@@ -90,6 +92,10 @@ define_class!(
             let mut resize: Option<f64> = None;
             let mut clicks: Vec<String> = Vec::new();
             let mut zoom: Option<f64> = None;
+            let mut search: Option<String> = None;
+            let mut contents = false;
+            let mut filter: Option<String> = None;
+            let mut heading: Option<usize> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -106,6 +112,15 @@ define_class!(
                 } else if arg == "--click" {
                     // For the probe: click a chrome control (`probe_click`).
                     clicks.extend(args.next().and_then(|name| name.into_string().ok()));
+                } else if arg == "--search" {
+                    // For the probe: search across notes for these words.
+                    search = args.next().and_then(|words| words.into_string().ok());
+                } else if arg == "--contents" {
+                    contents = true;
+                } else if arg == "--filter" {
+                    filter = args.next().and_then(|words| words.into_string().ok());
+                } else if arg == "--heading" {
+                    heading = args.next().and_then(|n| n.into_string().ok()).and_then(|n| n.parse().ok());
                 } else if arg == "--zoom" {
                     zoom = args.next().and_then(|z| z.into_string().ok()).and_then(|z| z.parse().ok());
                 } else if arg == "--deck" {
@@ -149,6 +164,20 @@ define_class!(
             }
             for name in &clicks {
                 self.probe_click(name);
+            }
+            if let Some(sidebar) = self.ivars().sidebar.get() {
+                if let Some(filter) = &filter {
+                    sidebar.set_filter(filter);
+                }
+                if contents {
+                    sidebar.show_contents(true);
+                }
+            }
+            if let Some(heading) = heading {
+                self.show_heading(heading);
+            }
+            if let Some(words) = &search {
+                self.open_search_for(Some(words));
             }
             if let Some(script) = deck {
                 crate::steps::probe(self, &script);
@@ -335,6 +364,16 @@ define_class!(
             self.open_path(PathBuf::from(path.to_string()));
         }
 
+        #[unsafe(method(openSidebarHeading:))]
+        fn open_sidebar_heading(&self, index: &NSNumber) {
+            self.show_heading(index.as_usize());
+        }
+
+        #[unsafe(method(searchNotes:))]
+        fn search_notes(&self, _sender: Option<&AnyObject>) {
+            self.open_search();
+        }
+
         #[unsafe(method(toggleSidebar:))]
         fn toggle_sidebar(&self, sender: Option<&NSMenuItem>) {
             let hidden = !self.ivars().sidebar_hidden.get();
@@ -467,7 +506,7 @@ impl Delegate {
 
         let side = crate::sidebar::WIDTH;
         let sidebar = crate::sidebar::Sidebar::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, bounds.size.height - bar)));
-        content.addSubview(&sidebar.scroll);
+        content.addSubview(&sidebar.pane);
         let _ = self.ivars().sidebar.set(sidebar);
         let scroll: Retained<NSScrollView> = NSTextView::scrollableTextView(mtm);
         scroll.setFrame(NSRect::new(NSPoint::new(side, 0.0), NSSize::new(bounds.size.width - side, bounds.size.height - bar)));
@@ -566,6 +605,7 @@ impl Delegate {
                 item("Paste", Some(sel!(paste:)), "v"),
                 item("Select All", Some(sel!(selectAll:)), "a"),
                 item("Find…", Some(sel!(performTextFinderAction:)), "f"),
+                item("Search Across Notes…", Some(sel!(searchNotes:)), "F"),
             ],
         );
         submenu(
@@ -686,6 +726,9 @@ impl Delegate {
     /// Window chrome in the scheme: AppKit's own light or dark look (or the
     /// system's), and the page and its frame in the palette's colours.
     fn apply_colors(&self) {
+        if let Some(sidebar) = self.ivars().sidebar.get() {
+            sidebar.set_ink(self.ink().1);
+        }
         let (scheme, ink) = self.ink();
         let chosen = crate::theme::chosen_scheme(&self.ivars().appearance.borrow()).to_owned();
         let app = NSApplication::sharedApplication(self.mtm());
@@ -748,6 +791,9 @@ impl Delegate {
     fn render(&self, keep: bool) {
         let Some(text) = self.ivars().text.get() else { return };
         self.apply_margins();
+        if let Some(sidebar) = self.ivars().sidebar.get() {
+            sidebar.set_headings(crate::sidebar::headings(&self.ivars().source.borrow()));
+        }
         let source = self.ivars().source.borrow().clone();
         let mode = self.mode();
         let (_, ink) = self.ink();
@@ -1135,7 +1181,7 @@ impl Delegate {
         let bounds = content.bounds();
         let height = scroll.frame().size.height;
         let side = if self.ivars().sidebar_hidden.get() { 0.0 } else { crate::sidebar::WIDTH };
-        sidebar.scroll.setHidden(side == 0.0);
+        sidebar.pane.setHidden(side == 0.0);
         scroll.setFrame(NSRect::new(NSPoint::new(side, 0.0), NSSize::new(bounds.size.width - side, height)));
         self.apply_zoom();
         self.refit();
@@ -1256,6 +1302,98 @@ impl Delegate {
     fn zoom(&self) -> f64 {
         let zoom = self.ivars().zoom.get();
         if zoom <= 0.0 { 100.0 } else { zoom }
+    }
+
+    /// Scroll the `index`th heading (as Contents lists them) to the top.
+    fn show_heading(&self, index: usize) {
+        let (Some(text), Some(scroll)) = (self.ivars().text.get(), self.ivars().scroll.get()) else { return };
+        let Some(storage) = (unsafe { text.textStorage() }) else { return };
+        let range = match self.mode() {
+            Mode::Read => {
+                let key = NSString::from_str(style::HEADING);
+                let length = storage.length();
+                let mut at = 0;
+                let mut found = None;
+                while at < length {
+                    let mut span = objc2_foundation::NSRange::new(0, 0);
+                    let value = unsafe { storage.attribute_atIndex_effectiveRange(&key, at, &mut span) };
+                    if let Some(number) = value.and_then(|value| value.downcast::<objc2_foundation::NSNumber>().ok()) {
+                        if number.as_usize() == index {
+                            found = Some(span);
+                            break;
+                        }
+                    }
+                    at = (span.location + span.length).max(at + 1);
+                }
+                found
+            }
+            _ => {
+                let source = self.ivars().source.borrow();
+                heading_line(&source, index).map(|offset| objc2_foundation::NSRange::new(source[..offset].encode_utf16().count(), 0))
+            }
+        };
+        let Some(range) = range else { return };
+        let (Some(layout), Some(container)) = (unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else { return };
+        let glyphs = unsafe { layout.glyphRangeForCharacterRange_actualCharacterRange(range, std::ptr::null_mut()) };
+        let line = unsafe { layout.boundingRectForGlyphRange_inTextContainer(objc2_foundation::NSRange::new(glyphs.location, 1), &container) };
+        let clip = scroll.contentView();
+        let top = (line.origin.y + text.textContainerInset().height - 12.0).max(0.0);
+        let room = (text.frame().size.height - clip.bounds().size.height).max(0.0);
+        clip.scrollToPoint(NSPoint::new(clip.bounds().origin.x, top.min(room)));
+        scroll.reflectScrolledClipView(&clip);
+        text.setSelectedRange(objc2_foundation::NSRange::new(range.location, 0));
+    }
+
+    fn open_search(&self) {
+        self.open_search_for(None);
+    }
+
+    /// Show "Search across notes" over the window, for the sidebar's folder
+    /// (or the open note's).
+    fn open_search_for(&self, words: Option<&str>) {
+        let Some(window) = self.ivars().window.get() else { return };
+        let Some(content) = window.contentView() else { return };
+        let panel = self.ivars().search_panel.get_or_init(|| {
+            let this = self.retain();
+            crate::search_panel::Panel::new(self.mtm(), content.bounds(), move |ask| this.search_answer(ask))
+        });
+        if panel.superview().is_none() {
+            panel.setFrame(content.bounds());
+            content.addSubview(panel);
+        }
+        let root = self
+            .ivars()
+            .sidebar
+            .get()
+            .and_then(|sidebar| sidebar.root())
+            .or_else(|| self.ivars().path.borrow().as_deref().and_then(|path| path.parent()).map(Path::to_path_buf));
+        panel.show(root, self.ink().1, words);
+    }
+
+    fn search_answer(&self, ask: crate::search_panel::Ask) {
+        if let Some(panel) = self.ivars().search_panel.get() {
+            panel.removeFromSuperview();
+        }
+        let hit = match ask {
+            crate::search_panel::Ask::Close => None,
+            crate::search_panel::Ask::Open(hit) => Some(hit),
+        };
+        let Some(text) = self.ivars().text.get() else { return };
+        if let Some(window) = self.ivars().window.get() {
+            window.makeFirstResponder(Some(text));
+        }
+        let Some(hit) = hit else { return };
+        self.open_path(hit.path.clone());
+        if hit.line == 0 {
+            return;
+        }
+        let shown = text.string().to_string();
+        if let Some((start, length)) = crate::search::locate(&shown, &hit.matched, hit.nth) {
+            let range = objc2_foundation::NSRange::new(start, length);
+            text.setSelectedRange(range);
+            text.scrollRangeToVisible(range);
+            text.showFindIndicatorForRange(range);
+        }
     }
 
     /// GTK's reading column: 90% of the pane less its gutters, centred.
@@ -1459,4 +1597,33 @@ impl Delegate {
         }
         eprintln!("reze-probe click {name} at {:.0},{:.0}", point.x, point.y);
     }
+}
+
+/// Where the `index`th heading's line starts in `source` (ATX headings
+/// outside fences, as the Contents list counts them).
+fn heading_line(source: &str, index: usize) -> Option<usize> {
+    let mut fence: Option<char> = None;
+    let mut count = 0;
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let mark = trimmed.chars().next();
+        if let Some(open) = fence {
+            if trimmed.starts_with(&open.to_string().repeat(3)) {
+                fence = None;
+            }
+        } else if matches!(mark, Some('`' | '~')) && trimmed.starts_with(&mark.unwrap().to_string().repeat(3)) {
+            fence = mark;
+        } else {
+            let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+            if (1..=6).contains(&hashes) && trimmed[hashes..].starts_with([' ', '\t']) {
+                if count == index {
+                    return Some(offset);
+                }
+                count += 1;
+            }
+        }
+        offset += line.len();
+    }
+    None
 }

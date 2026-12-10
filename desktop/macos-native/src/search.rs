@@ -23,11 +23,16 @@ pub struct Hit {
 }
 
 pub fn pattern(query: &str) -> Option<Regex> {
+    pattern_with(query, false)
+}
+
+/// The words as a pattern, in any case unless `case` holds.
+pub fn pattern_with(query: &str, case: bool) -> Option<Regex> {
     let query = query.trim();
     if query.is_empty() {
         return None;
     }
-    Regex::new(&format!("(?i){}", regex::escape(query))).ok()
+    Regex::new(&format!("{}{}", if case { "" } else { "(?i)" }, regex::escape(query))).ok()
 }
 
 fn notes(entry: &crate::workspace::Entry, out: &mut Vec<PathBuf>) {
@@ -50,7 +55,13 @@ fn note_text(path: &Path) -> Option<String> {
 }
 
 pub fn run(root: &Path, query: &str, cancelled: impl Fn() -> bool) -> Vec<Hit> {
-    let Some(regex) = pattern(query) else { return Vec::new() };
+    run_with(root, query, false, false, cancelled)
+}
+
+/// As `run`, matching case when `case` holds and looking inside diagram
+/// source when `diagrams` does (GTK's two options).
+pub fn run_with(root: &Path, query: &str, case: bool, diagrams: bool, cancelled: impl Fn() -> bool) -> Vec<Hit> {
+    let Some(regex) = pattern_with(query, case) else { return Vec::new() };
     let mut files = Vec::new();
     notes(&crate::workspace::Entry::scan(root.to_path_buf(), &cancelled), &mut files);
     let mut hits: Vec<Hit> = files
@@ -66,19 +77,19 @@ pub fn run(root: &Path, query: &str, cancelled: impl Fn() -> bool) -> Vec<Hit> {
             break;
         }
         if let Some(text) = note_text(path) {
-            matches_in(path, &text, &regex, &mut hits);
+            matches_in(path, &text, &regex, diagrams, &mut hits);
         }
     }
     hits.truncate(MAX_RESULTS);
     hits
 }
 
-fn matches_in(path: &Path, markdown: &str, regex: &Regex, hits: &mut Vec<Hit>) {
+fn matches_in(path: &Path, markdown: &str, regex: &Regex, diagrams: bool, hits: &mut Vec<Hit>) {
     let initial = hits.len();
     let mut fence = None;
     let mut nth = 0;
     for (index, line) in markdown.split_inclusive('\n').enumerate() {
-        let diagram = in_diagram(line, &mut fence);
+        let diagram = in_diagram(line, &mut fence) && !diagrams;
         let text = line.trim_end_matches(['\r', '\n']);
         for found in regex.find_iter(text) {
             let this = nth;
