@@ -15,6 +15,7 @@ smd-document = { path = "../../smd-core/document" }
 smd-core = { path = "../../smd-core" }
 smd-portable = { path = "../../smd-core/portable" }
 anyhow = "1"
+regex = "1"
 serde_json = "1"
 # Text and system fonts for chart, tree and Mermaid labels.
 resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts"] }
