@@ -263,7 +263,8 @@ impl Typography {
                     pills.push(range);
                 }
             } else if run.kind == RunKind::Text && run.target.is_some() {
-                layout.SetUnderline(true, range)?;
+                // The underline is drawn by the surface, below the
+                // descenders (the font's own position cuts through "(1)").
                 links.push(range);
             }
         }
@@ -1018,6 +1019,40 @@ impl Line {
             }
         }
         boxes
+    }
+
+    /// Where each link's underline runs, one [left, baseline, width] per
+    /// row it spans.
+    pub unsafe fn link_rows(&self) -> Vec<[f32; 3]> {
+        let mut count = 0;
+        let _ = self.layout.GetLineMetrics(None, &mut count);
+        let mut rows = vec![DWRITE_LINE_METRICS::default(); count as usize];
+        if count == 0 || self.layout.GetLineMetrics(Some(&mut rows), &mut count).is_err() {
+            return Vec::new();
+        }
+        let mut tops = Vec::with_capacity(rows.len());
+        let mut top = 0.0;
+        for row in &rows {
+            tops.push((top, top + row.baseline));
+            top += row.height;
+        }
+        let mut out = Vec::new();
+        for range in &self.links {
+            let mut needed = 0;
+            let _ = self.layout.HitTestTextRange(range.startPosition, range.length, 0.0, 0.0, None, &mut needed);
+            let mut hits = vec![DWRITE_HIT_TEST_METRICS::default(); needed as usize];
+            if needed == 0 || self.layout.HitTestTextRange(range.startPosition, range.length, 0.0, 0.0, Some(&mut hits), &mut needed).is_err() {
+                continue;
+            }
+            for hit in hits.iter().take(needed as usize) {
+                let baseline = tops
+                    .iter()
+                    .min_by(|a, b| (a.0 - hit.top).abs().total_cmp(&(b.0 - hit.top).abs()))
+                    .map_or(hit.top + hit.height * 0.8, |row| row.1);
+                out.push([hit.left, baseline, hit.width]);
+            }
+        }
+        out
     }
 
     /// The text units on the first row, when the layout wrapped.

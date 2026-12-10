@@ -178,7 +178,7 @@ pub(super) fn tag_range(
     }
     let tag = table.lookup(&name).unwrap_or_else(|| {
         // A `<details>` summary toggles in place: no underline.
-        let underline = if href.starts_with(crate::DETAILS_LINK) { pango::Underline::None } else { pango::Underline::Single };
+        let underline = if href.starts_with(crate::DETAILS_LINK) { pango::Underline::None } else { pango::Underline::Low };
         let tag = gtk::TextTag::builder()
             .name(&name)
             .underline(underline)

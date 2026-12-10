@@ -1676,6 +1676,14 @@ impl Surface {
                         .layout
                         .SetDrawingEffect(None::<&windows::core::IUnknown>, *range);
                 }
+                if !line.links.is_empty() {
+                    // Below the descenders, as Android and GTK draw it.
+                    let em = self.typography.reading.size as f32;
+                    for [left, baseline, wide] in line.link_rows() {
+                        let top = y + baseline + em * 0.2;
+                        target.FillRectangle(&bounds(x + left, top, wide, (em * 0.06).max(1.0)), &accent);
+                    }
+                }
                 for (range, _) in &line.syntax {
                     let _ = line
                         .layout
@@ -3065,8 +3073,20 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             // A link inside the note (`#heading`, `\ref`'s `#eq-x`) scrolls here.
             if let Some(fragment) = clicked.as_deref().and_then(|target| target.strip_prefix('#')) {
                 let mut surface = state.borrow_mut();
-                if let Some(top) = anchor_block(&surface.blocks, fragment).and_then(|index| surface.offsets.get(index).copied()) {
-                    surface.scroll = (top - surface.view_height() * 0.20).clamp(0.0, surface.max_scroll());
+                // Anchor on the target itself: the blocks above may still be
+                // estimates, and reflow keeps the anchored block in place.
+                if let Some(block) = anchor_block(&surface.blocks, fragment) {
+                    // Shaping the blocks near it corrects their estimated
+                    // heights (and the scroll limit); settle in a few passes.
+                    for _ in 0..8 {
+                        surface.restore(Anchor { block, offset: 0.0 });
+                        let before = surface.offsets.last().copied();
+                        surface.prepare();
+                        if surface.offsets.last().copied() == before {
+                            break;
+                        }
+                    }
+                    surface.restore(Anchor { block, offset: 0.0 });
                     surface.reveal_scrollbar(hwnd);
                     drop(surface);
                     InvalidateRect(hwnd, null(), 0);

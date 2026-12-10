@@ -282,7 +282,7 @@ impl LiveEditor {
         // Live shows a link's whole source, so it takes the accent rather
         // than an underline across its URL.
         self.link.set_foreground_rgba(Some(if live { &formula } else { &link }));
-        self.link.set_underline(if live { pango::Underline::None } else { pango::Underline::Single });
+        self.link.set_underline(if live { pango::Underline::None } else { pango::Underline::Low });
         // As Read's `.callout-title`: smaller, heavier, with room for the icon.
         let em = crate::fonts::ReadingFont::get().map_or(crate::fonts::DEFAULT_SIZE, |font| font.size());
         self.callout_title.set_scale(if live { 0.89 } else { 1.0 });
