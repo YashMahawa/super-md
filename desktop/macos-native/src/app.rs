@@ -417,6 +417,9 @@ impl Delegate {
 
     fn build(&self) {
         let mtm = self.mtm();
+        if let Some(screen) = objc2_app_kit::NSScreen::mainScreen(mtm) {
+            style::fit_screen(screen.frame().size.height);
+        }
         let frame = NSRect::new(NSPoint::new(120.0, 120.0), NSSize::new(1100.0, 760.0));
         // The chrome draws the title bar's row itself, under the traffic
         // lights, as GTK's header does under its window controls.
@@ -744,6 +747,7 @@ impl Delegate {
     /// position (a repaint), else the note shows from the top.
     fn render(&self, keep: bool) {
         let Some(text) = self.ivars().text.get() else { return };
+        self.apply_margins();
         let source = self.ivars().source.borrow().clone();
         let mode = self.mode();
         let (_, ink) = self.ink();
@@ -1254,12 +1258,28 @@ impl Delegate {
         if zoom <= 0.0 { 100.0 } else { zoom }
     }
 
+    /// GTK's reading column: 90% of the pane less its gutters, centred.
+    fn apply_margins(&self) {
+        let (Some(scroll), Some(text)) = (self.ivars().scroll.get(), self.ivars().text.get()) else { return };
+        // Source runs the pane's width, as GTK's code editor.
+        let margin = match self.mode() {
+            Mode::Source => 24.0,
+            _ => crate::chrome_layout::reading_margin(scroll.contentSize().width, 90.0),
+        };
+        let padding = unsafe { text.textContainer() }.map_or(5.0, |container| container.lineFragmentPadding());
+        let inset = text.textContainerInset();
+        if (inset.width - (margin - padding)).abs() >= 0.5 {
+            text.setTextContainerInset(NSSize::new((margin - padding).max(0.0), inset.height));
+        }
+    }
+
     /// The zoom magnifies the page as a whole (GTK's, like a PDF viewer's):
     /// the text keeps its width and scrolls sideways when larger.
     fn apply_zoom(&self) {
         let (Some(scroll), Some(text)) = (self.ivars().scroll.get(), self.ivars().text.get()) else { return };
         let zoom = self.zoom() / 100.0;
         let shown = scroll.contentSize().width;
+        self.apply_margins();
         if (zoom - 1.0).abs() < 1e-6 && (scroll.magnification() - 1.0).abs() < 1e-6 {
             return;
         }

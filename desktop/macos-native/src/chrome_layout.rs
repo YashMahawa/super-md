@@ -236,6 +236,35 @@ pub fn command_at(item: &Item, x: f64) -> Option<Command> {
     }
 }
 
+// ---- Reading typography (GTK's `fonts` and `reader_layout`) -------------
+
+/// The reading size for a screen `height` points tall: 80/3 at 900, scaled
+/// with the height between 0.85 and 2 times.
+pub fn reading_size(height: f64) -> f64 {
+    let height = if height > 0.0 { height } else { 900.0 };
+    80.0 / 3.0 * (height / 900.0).clamp(0.85, 2.0)
+}
+
+/// A heading's size (in body ems), the gaps above and below it (in its
+/// own ems) and its line height (ems).
+pub fn heading(level: u8) -> (f64, f64, f64, f64) {
+    match level {
+        1 => (2.0, 0.25, 0.67, 1.23),
+        2 => (1.5, 1.75, 0.83, 1.23),
+        3 => (1.17, 1.75, 1.0, 1.23),
+        4 => (1.0, 1.33, 1.33, 1.65),
+        5 => (0.83, 1.67, 1.67, 1.65),
+        _ => (0.67, 2.33, 2.33, 1.65),
+    }
+}
+
+/// The side margin for a pane `width` wide whose page takes `percent` of it
+/// less a 16-point gutter each side and the scroll bar, never under 240.
+pub fn reading_margin(width: f64, percent: f64) -> f64 {
+    let page = ((width - 48.0) * percent / 100.0).max(240.0).round();
+    ((width - page) / 2.0).floor().max(8.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +318,16 @@ mod tests {
         assert!((zoom_fraction(100.0) - 60.0 / 260.0).abs() < 1e-9);
         let lock = items.iter().find(|item| item.command == Some(Command::Lock)).unwrap();
         assert_eq!(lock.rect.x + lock.rect.width, 1100.0 - 12.0);
+    }
+
+    #[test]
+    fn reading_follows_gtk() {
+        assert!((reading_size(900.0) - 80.0 / 3.0).abs() < 1e-9);
+        assert!((reading_size(500.0) - 80.0 / 3.0 * 0.85).abs() < 1e-9);
+        assert!((reading_size(956.0) - 28.33).abs() < 0.01);
+        assert_eq!(reading_margin(1100.0, 90.0), 76.0);
+        assert_eq!(reading_margin(260.0, 90.0), 10.0);
+        assert_eq!(heading(1).0, 2.0);
+        assert_eq!(heading(9), heading(6));
     }
 }

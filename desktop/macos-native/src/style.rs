@@ -7,7 +7,7 @@ use objc2::runtime::AnyObject;
 use objc2::AnyThread;
 use objc2_app_kit::{
     NSAttributedStringAttachmentConveniences, NSBackgroundColorAttributeName, NSColor, NSFont,
-    NSFontAttributeName, NSFontWeightBold, NSFontWeightRegular, NSFontWeightSemibold,
+    NSFontAttributeName, NSFontWeightBold, NSFontWeightSemibold,
     NSForegroundColorAttributeName, NSImage, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
     NSStrikethroughStyleAttributeName, NSTextAlignment, NSTextAttachment, NSTextBlock, NSTextBlockDimension, NSTextBlockLayer,
     NSTextBlockValueType, NSTextTable, NSTextTableBlock, NSTextTableLayoutAlgorithm,
@@ -19,19 +19,30 @@ use objc2_foundation::{
 use serde_json::Value;
 use smd_document::{Block, BlockKind, FormulaImage, Run, RunKind, BOLD, ITALIC, STRIKE};
 
-pub const BODY: f64 = 16.0;
+thread_local! {
+    static READING: std::cell::Cell<f64> = const { std::cell::Cell::new(80.0 / 3.0) };
+}
+
+/// The reading size in points: GTK's, 80/3 at a 900-point-tall screen and
+/// following the screen's height from 0.85 to 2 times that.
+pub fn body() -> f64 {
+    READING.with(std::cell::Cell::get)
+}
+
+/// Size the reading text for a screen `height` points tall.
+pub fn fit_screen(height: f64) {
+    READING.with(|body| body.set(crate::chrome_layout::reading_size(height)));
+}
+
+/// GTK's line height for running text, in ems.
+const LEADING: f64 = 1.65;
 
 /// Table cells and code blocks, as the GTK app pads them.
 const CELL_PAD: (f64, f64) = (12.0, 8.0);
 const CODE_PAD: (f64, f64) = (18.0, 14.0);
 
 fn heading_size(level: u8) -> f64 {
-    match level {
-        1 => 30.0,
-        2 => 24.0,
-        3 => 20.0,
-        _ => 17.0,
-    }
+    body() * crate::chrome_layout::heading(level).0
 }
 
 /// The colours a page is painted in: the chosen palette's, or macOS's own
@@ -122,6 +133,14 @@ struct Look {
     shade: Option<Retained<NSColor>>,
 }
 
+/// The line height multiple that makes a line of text at `size` take
+/// `ems` of it (CSS's line-height), from Manrope's natural line.
+fn line_multiple(size: f64, ems: f64) -> f64 {
+    let face = crate::chrome::manrope(size, 400.0);
+    let natural = face.ascender() - face.descender() + face.leading();
+    if natural <= 0.0 { ems } else { ems * size / natural }
+}
+
 fn paragraph(before: f64, after: f64, indent: f64, line: f64) -> Retained<NSMutableParagraphStyle> {
     let style = NSMutableParagraphStyle::new();
     style.setParagraphSpacingBefore(before);
@@ -132,13 +151,15 @@ fn paragraph(before: f64, after: f64, indent: f64, line: f64) -> Retained<NSMuta
     style
 }
 
+/// Manrope for text and JetBrains Mono for code, as GTK reads; bold is
+/// 700, and 800 at a first heading's size.
 fn font(size: f64, bold: bool, italic: bool, mono: bool) -> Retained<NSFont> {
-    let weight = unsafe { if bold { NSFontWeightBold } else { NSFontWeightRegular } };
-    let base = if mono {
-        NSFont::monospacedSystemFontOfSize_weight(size * 0.9, weight)
-    } else {
-        NSFont::systemFontOfSize_weight(size, weight)
+    let weight = match bold {
+        true if size >= body() * 1.9 => 800.0,
+        true => 700.0,
+        false => 400.0,
     };
+    let base = if mono { crate::chrome::mono(size * 0.9, weight) } else { crate::chrome::manrope(size, weight) };
     if italic && !mono {
         let manager = objc2_app_kit::NSFontManager::sharedFontManager(objc2::MainThreadMarker::new().expect("main thread"));
         manager.convertFont_toHaveTrait(&base, objc2_app_kit::NSFontTraitMask::ItalicFontMask)
@@ -320,14 +341,20 @@ impl Writer<'_> {
 
     fn paragraph_block(&mut self, block: &Block) {
         let ink = self.page.ink;
-        let (size, before, after) = match block.kind {
-            BlockKind::Heading => (heading_size(block.level), 18.0, 6.0),
-            _ => (BODY, 0.0, 10.0),
+        // GTK's heading scale, gaps (in the heading's ems) and leading;
+        // paragraphs keep .95em apart at a 1.65 leading.
+        let (size, before, after, leading) = match block.kind {
+            BlockKind::Heading => {
+                let (_, above, below, leading) = crate::chrome_layout::heading(block.level);
+                let size = heading_size(block.level);
+                (size, above * size, below * size, leading)
+            }
+            _ => (body(), 0.0, 0.95 * body(), LEADING),
         };
         let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
-        let para = paragraph(before, after, indent, if block.kind == BlockKind::Heading { 1.1 } else { 1.35 });
+        let para = paragraph(before, after, indent, line_multiple(size, leading));
         if block.kind == BlockKind::Rule {
-            append(&self.out, "\u{2014}\u{2014}\u{2014}\n", &Look { font: font(BODY, false, false, false), color: ink.muted.clone(), paragraph: para, strike: false, shade: None });
+            append(&self.out, "\u{2014}\u{2014}\u{2014}\n", &Look { font: font(body(), false, false, false), color: ink.muted.clone(), paragraph: para, strike: false, shade: None });
             return;
         }
         // A paragraph that is only pictures stands centred, as a figure.
@@ -370,7 +397,7 @@ impl Writer<'_> {
             let label = paragraph(0.0, 6.0, 0.0, 1.0);
             in_block(&label, frame.clone());
             let look = Look {
-                font: NSFont::systemFontOfSize_weight(BODY * 0.72, unsafe { NSFontWeightSemibold }),
+                font: NSFont::systemFontOfSize_weight(body() * 0.72, unsafe { NSFontWeightSemibold }),
                 color: ink.muted.clone(),
                 paragraph: label,
                 strike: false,
@@ -383,7 +410,7 @@ impl Writer<'_> {
         }
         let para = paragraph(0.0, 0.0, 0.0, 1.25);
         in_block(&para, frame);
-        let look = Look { font: font(BODY, false, false, true), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
+        let look = Look { font: font(body(), false, false, true), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
         append(&self.out, &format!("{}\n", if code.is_empty() { " " } else { code }), &look);
     }
 
@@ -408,7 +435,7 @@ impl Writer<'_> {
         let para = paragraph(8.0, 18.0, indent, 1.0);
         para.setAlignment(NSTextAlignment::Center);
         append_attachment(&self.out, &picture, &para);
-        let end = Look { font: font(BODY, false, false, false), color: self.page.ink.text.clone(), paragraph: para, strike: false, shade: None };
+        let end = Look { font: font(body(), false, false, false), color: self.page.ink.text.clone(), paragraph: para, strike: false, shade: None };
         append(&self.out, "\n", &end);
         true
     }
@@ -465,7 +492,7 @@ impl Writer<'_> {
             steps.current(id, count)
         });
         let heading = paragraph(0.0, 6.0, 0.0, 1.1);
-        let title_look = Look { font: NSFont::systemFontOfSize_weight(BODY * 0.86, unsafe { NSFontWeightBold }), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None };
+        let title_look = Look { font: NSFont::systemFontOfSize_weight(body() * 0.86, unsafe { NSFontWeightBold }), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None };
         match place {
             Some(current) => {
                 // One picture: a tab stop inside a text block does not
@@ -477,9 +504,9 @@ impl Writer<'_> {
                 let title = if deck.title.is_empty() { "Steps".to_owned() } else { deck.title.clone() };
                 append(&content, &title, &title_look);
                 let chip = if count == 1 { "1 step".to_owned() } else { format!("{count} steps") };
-                append(&content, "   ", &Look { font: font(BODY * 0.78, false, false, false), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None });
+                append(&content, "   ", &Look { font: font(body() * 0.78, false, false, false), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None });
                 append(&content, &format!("\u{2009}{chip}\u{2009}"), &Look {
-                    font: NSFont::systemFontOfSize_weight(BODY * 0.78, unsafe { NSFontWeightBold }),
+                    font: NSFont::systemFontOfSize_weight(body() * 0.78, unsafe { NSFontWeightBold }),
                     color: ink.accent.clone(),
                     paragraph: heading.clone(),
                     strike: false,
@@ -487,7 +514,7 @@ impl Writer<'_> {
                 });
             }
         }
-        append(&content, "\n", &Look { font: font(BODY * 0.86, false, false, false), color: ink.text.clone(), paragraph: heading, strike: false, shade: None });
+        append(&content, "\n", &Look { font: font(body() * 0.86, false, false, false), color: ink.text.clone(), paragraph: heading, strike: false, shade: None });
         let pictures = if self.presenting { self.max_height } else { CARD_FIGURE };
         if !deck.intro.trim().is_empty() {
             let intro = read_with(&deck.intro, &inner, pictures);
@@ -502,7 +529,7 @@ impl Writer<'_> {
             let Some(step) = deck.steps.get(index) else { continue };
             let kicker = paragraph(if order == 0 { 10.0 } else { 22.0 }, 2.0, 0.0, 1.0);
             append(&content, &format!("STEP {}\n", index + 1), &Look {
-                font: NSFont::systemFontOfSize_weight(BODY * 0.7, unsafe { NSFontWeightBold }),
+                font: NSFont::systemFontOfSize_weight(body() * 0.7, unsafe { NSFontWeightBold }),
                 color: ink.accent.clone(),
                 paragraph: kicker,
                 strike: false,
@@ -510,7 +537,7 @@ impl Writer<'_> {
             });
             let label = paragraph(0.0, 10.0, 0.0, 1.1);
             append(&content, &format!("{}\n", deck.label(index)), &Look {
-                font: NSFont::systemFontOfSize_weight(BODY * 1.42, unsafe { NSFontWeightBold }),
+                font: NSFont::systemFontOfSize_weight(body() * 1.42, unsafe { NSFontWeightBold }),
                 color: ink.text.clone(),
                 paragraph: label,
                 strike: false,
@@ -567,9 +594,9 @@ impl Writer<'_> {
                 let para = paragraph(0.0, 0.0, 0.0, 1.25);
                 in_block(&para, objc2::rc::Retained::into_super(cell));
                 if let Some(runs) = cells.get(column) {
-                    self.runs(runs, BODY, &para, header, false, room);
+                    self.runs(runs, body(), &para, header, false, room);
                 }
-                let end = Look { font: font(BODY, header, false, false), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
+                let end = Look { font: font(body(), header, false, false), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
                 append(&self.out, "\n", &end);
             }
         }
@@ -641,12 +668,17 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
 }
 
 /// Source mode: the Markdown as typed, in the monospaced face.
+/// Source is GTK's code editor: JetBrains Mono at 0.8 of the reading size
+/// on a 1.7 leading.
 pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
     let out = NSMutableAttributedString::new();
+    let face = crate::chrome::mono(body() * 0.8, 400.0);
+    let natural = face.ascender() - face.descender() + face.leading();
+    let line = if natural > 0.0 { 1.7 * body() * 0.8 / natural } else { 1.3 };
     let look = Look {
-        font: font(BODY, false, false, true),
+        font: face,
         color: ink.text.clone(),
-        paragraph: paragraph(0.0, 0.0, 0.0, 1.3),
+        paragraph: paragraph(0.0, 0.0, 0.0, line),
         strike: false,
         shade: None,
     };
@@ -665,11 +697,11 @@ pub fn live(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             fenced = !fenced;
-            append(&out, line, &Look { font: font(BODY, false, false, true), color: faint.clone(), paragraph: paragraph(0.0, 0.0, 0.0, 1.3), strike: false, shade: None });
+            append(&out, line, &Look { font: font(body(), false, false, true), color: faint.clone(), paragraph: paragraph(0.0, 0.0, 0.0, 1.3), strike: false, shade: None });
             continue;
         }
         if fenced {
-            append(&out, line, &Look { font: font(BODY, false, false, true), color: ink_text.clone(), paragraph: paragraph(0.0, 0.0, 0.0, 1.3), strike: false, shade: Some(ink.code.clone()) });
+            append(&out, line, &Look { font: font(body(), false, false, true), color: ink_text.clone(), paragraph: paragraph(0.0, 0.0, 0.0, 1.3), strike: false, shade: Some(ink.code.clone()) });
             continue;
         }
         let hashes = trimmed.chars().take_while(|c| *c == '#').count();
@@ -681,7 +713,7 @@ pub fn live(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
             inline(&out, &line[split..], size, true, &para, &ink_text, &faint);
             continue;
         }
-        inline(&out, line, BODY, false, &paragraph(0.0, 6.0, 0.0, 1.35), &ink_text, &faint);
+        inline(&out, line, body(), false, &paragraph(0.0, 6.0, 0.0, line_multiple(body(), LEADING)), &ink_text, &faint);
     }
     out
 }

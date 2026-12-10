@@ -407,7 +407,7 @@ pub fn heading(title: &str, place: &str, ink: &Ink, presenting: bool, width: f64
     let size = label.size();
     let chip = NSSize::new(size.width.ceil() + 20.0, size.height.ceil() + 6.0);
     let side = chip.width + 8.0 + ICON;
-    let title = text(title, &NSFont::systemFontOfSize_weight(style::BODY * 0.86, unsafe { NSFontWeightBold }), &ink.muted);
+    let title = text(title, &NSFont::systemFontOfSize_weight(style::body() * 0.86, unsafe { NSFontWeightBold }), &ink.muted);
     let room = (width - side - 16.0).max(40.0);
     let wrap = NSStringDrawingOptions::UsesLineFragmentOrigin;
     let tall = title.boundingRectWithSize_options_context(NSSize::new(room, f64::MAX), wrap, None).size.height.ceil();

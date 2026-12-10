@@ -25,6 +25,7 @@ use crate::style::Ink;
 // ---- Manrope --------------------------------------------------------------
 
 static MANROPE: &[u8] = include_bytes!("../../../smd-core/fonts/Manrope.ttf");
+static JETBRAINS: &[u8] = include_bytes!("../../../smd-core/fonts/JetBrainsMono.ttf");
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
@@ -50,8 +51,19 @@ extern "C" {
 /// PostScript name, or `None` if it would not load.
 fn manrope_name() -> Option<&'static str> {
     static NAME: OnceLock<Option<String>> = OnceLock::new();
-    NAME.get_or_init(|| unsafe {
-        let data = CFDataCreate(std::ptr::null(), MANROPE.as_ptr(), MANROPE.len() as isize);
+    NAME.get_or_init(|| register(MANROPE)).as_deref()
+}
+
+/// The bundled JetBrains Mono (GTK's code face), registered once.
+fn mono_name() -> Option<&'static str> {
+    static NAME: OnceLock<Option<String>> = OnceLock::new();
+    NAME.get_or_init(|| register(JETBRAINS)).as_deref()
+}
+
+/// Register a bundled font with the process; its PostScript name.
+fn register(bytes: &'static [u8]) -> Option<String> {
+    unsafe {
+        let data = CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize);
         if data.is_null() {
             return None;
         }
@@ -79,19 +91,27 @@ fn manrope_name() -> Option<&'static str> {
         let text = (*(name as *const NSString)).to_string();
         CFRelease(name);
         if !registered {
-            eprintln!("Manrope was already registered or could not be: using {text}");
+            eprintln!("{text} was already registered or could not be");
         }
         Some(text)
-    })
-    .as_deref()
+    }
 }
 
 /// Manrope at `size` points and `weight` (100–900: GTK's 500 for chrome
 /// labels), else the system face.
 pub fn manrope(size: f64, weight: f64) -> Retained<NSFont> {
     let fallback = || NSFont::systemFontOfSize_weight(size, ((weight - 400.0) / 500.0).clamp(-0.8, 0.8));
-    let Some(name) = manrope_name() else { return fallback() };
-    let Some(base) = NSFont::fontWithName_size(&NSString::from_str(name), size) else { return fallback() };
+    weighted(manrope_name(), size, weight).unwrap_or_else(fallback)
+}
+
+/// JetBrains Mono at `size` points and `weight`, else the system's mono.
+pub fn mono(size: f64, weight: f64) -> Retained<NSFont> {
+    let fallback = || NSFont::monospacedSystemFontOfSize_weight(size, ((weight - 400.0) / 500.0).clamp(-0.8, 0.8));
+    weighted(mono_name(), size, weight).unwrap_or_else(fallback)
+}
+
+fn weighted(name: Option<&str>, size: f64, weight: f64) -> Option<Retained<NSFont>> {
+    let base = NSFont::fontWithName_size(&NSString::from_str(name?), size)?;
     // The variable font's weight axis ('wght').
     let axis = NSNumber::new_u32(0x7767_6874);
     let value = NSNumber::new_f64(weight);
@@ -99,7 +119,7 @@ pub fn manrope(size: f64, weight: f64) -> Retained<NSFont> {
     let key: &NSString = unsafe { NSFontVariationAttribute };
     let attributes: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(&[key], &[&*axes as &AnyObject]);
     let descriptor = unsafe { base.fontDescriptor().fontDescriptorByAddingAttributes(&attributes) };
-    NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(base)
+    Some(NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(base))
 }
 
 fn label(text: &str, font: &NSFont, color: &NSColor) -> Retained<NSAttributedString> {
