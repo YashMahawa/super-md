@@ -5470,16 +5470,24 @@ pub fn run() {
         if RegisterClassW(&registered) == 0 {
             return;
         }
+        // Four fifths of the work area, centred in it: 1080p at 125% opens
+        // roomy and the bottom edge stays above the taskbar.
+        let mut work = RECT::default();
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0) == 0 {
+            work = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+        }
+        let (work_width, work_height) = (work.right - work.left, work.bottom - work.top);
+        let width = (work_width * 4 / 5).max(1150).min(work_width);
+        let height = (work_height * 22 / 25).max(800).min(work_height);
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
             wide("Reze").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            // Four fifths of the screen, so 1080p at 125% opens roomy.
-            (GetSystemMetrics(SM_CXSCREEN) * 4 / 5).max(1150),
-            (GetSystemMetrics(SM_CYSCREEN) * 17 / 20).max(800),
+            work.left + (work_width - width) / 2,
+            work.top + (work_height - height) / 2,
+            width,
+            height,
             null_mut(),
             null_mut(),
             instance,
