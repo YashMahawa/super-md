@@ -343,6 +343,10 @@ impl Widgets {
                 NSPoint::new(rect.origin.x + container.lineFragmentPadding() + origin.x, rect.origin.y + rect.size.height - block.size.height + origin.y),
                 NSSize::new(block.size.width.min(container.size().width), block.size.height),
             );
+            if std::env::var_os("REZE_WIDGET_LOG").is_some() {
+                let before = if glyph > 0 { unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph - 1, std::ptr::null_mut()) } } else { rect };
+                eprintln!("widget start={} end={} size={:?} line={:?} before={:?} frame={:?}", block.start, block.end, (block.size.width, block.size.height), rect, before, frame);
+            }
             let view = Widget::new(mtm, frame, &block.image);
             text.addSubview(&view);
             views.push(view);

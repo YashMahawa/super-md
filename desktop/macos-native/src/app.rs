@@ -105,6 +105,7 @@ define_class!(
             let mut contents = false;
             let mut filter: Option<String> = None;
             let mut heading: Option<usize> = None;
+            let mut caret: Option<String> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -128,6 +129,9 @@ define_class!(
                     contents = true;
                 } else if arg == "--filter" {
                     filter = args.next().and_then(|words| words.into_string().ok());
+                } else if arg == "--caret" {
+                    // For the probe: the caret at the first match of a text.
+                    caret = args.next().and_then(|text| text.into_string().ok());
                 } else if arg == "--heading" {
                     heading = args.next().and_then(|n| n.into_string().ok()).and_then(|n| n.parse().ok());
                 } else if arg == "--zoom" {
@@ -185,6 +189,14 @@ define_class!(
             }
             if let Some(heading) = heading {
                 self.show_heading(heading);
+            }
+            if let (Some(found), Some(text)) = (caret.as_deref(), self.ivars().text.get()) {
+                let source = self.ivars().source.borrow().clone();
+                if let Some(at) = source.find(found) {
+                    let at = source[..at].encode_utf16().count();
+                    text.setSelectedRange(objc2_foundation::NSRange::new(at, 0));
+                    text.scrollRangeToVisible(objc2_foundation::NSRange::new(at, 0));
+                }
             }
             if let Some(words) = &search {
                 self.open_search_for(Some(words));
