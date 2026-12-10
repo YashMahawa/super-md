@@ -6,6 +6,10 @@
 mod app;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod chrome_layout;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod properties;
+#[cfg(target_os = "macos")]
+mod props_card;
 #[cfg(target_os = "macos")]
 mod chrome;
 #[cfg(target_os = "macos")]

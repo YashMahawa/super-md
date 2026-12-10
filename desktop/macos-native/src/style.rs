@@ -64,6 +64,9 @@ pub struct Ink {
     /// its text.
     pub tonal: Retained<NSColor>,
     pub on_tonal: Retained<NSColor>,
+    /// The primary container (a properties card's tags) and its text.
+    pub container: Retained<NSColor>,
+    pub on_container: Retained<NSColor>,
     pub line: Retained<NSColor>,
     /// Table headers: the raised surface.
     pub raised: Retained<NSColor>,
@@ -98,6 +101,10 @@ impl Ink {
                 .map(color)
                 .unwrap_or_else(|| NSColor::controlAccentColor().colorWithAlphaComponent(0.22)),
             on_tonal: pick("on-secondary-container", NSColor::textColor),
+            container: role("primary-container")
+                .map(color)
+                .unwrap_or_else(|| NSColor::controlAccentColor().colorWithAlphaComponent(0.3)),
+            on_container: pick("on-primary-container", NSColor::textColor),
             line: pick("outline", NSColor::separatorColor),
             raised: role("surface-high").map(color).unwrap_or_else(|| NSColor::textColor().colorWithAlphaComponent(0.07)),
             code: crate::theme::code_background(value, scheme)
@@ -647,6 +654,13 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
     let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false };
     let mut index = 0;
     let mut headings = 0;
+    // The front matter as GTK's properties card, above the note.
+    if let Some(properties) = crate::properties::parse(source) {
+        let card = crate::props_card::card(&properties, page.ink, page.width);
+        let para = paragraph(0.0, 0.95 * body(), 0.0, 1.0);
+        append_attachment(&writer.out, &card, &para);
+        append(&writer.out, "\n", &Look { font: font(body(), false, false, false), color: page.ink.text.clone(), paragraph: para, strike: false, shade: None });
+    }
     while index < blocks.len() {
         let block = &blocks[index];
         match block.kind {

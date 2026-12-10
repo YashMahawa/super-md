@@ -311,7 +311,7 @@ fn layout(width: f64, count: usize, current: usize) -> stepnav::Controls {
 /// A picture drawn by `draw` whenever AppKit needs it, at the screen's
 /// own resolution (a top-left origin), as a text attachment `rise` points
 /// below the baseline.
-fn picture(size: NSSize, rise: f64, draw: impl Fn() + 'static) -> Retained<NSAttributedString> {
+pub(crate) fn picture(size: NSSize, rise: f64, draw: impl Fn() + 'static) -> Retained<NSAttributedString> {
     let handler = RcBlock::new(move |_rect: NSRect| -> Bool {
         draw();
         Bool::YES
