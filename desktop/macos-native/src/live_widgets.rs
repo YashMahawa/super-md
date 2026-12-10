@@ -15,7 +15,8 @@ use std::collections::HashMap;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::NSAttributedStringNSExtendedStringDrawing;
 use objc2_app_kit::{
     NSControlCharacterAction, NSFont, NSGlyphProperty, NSImage, NSLayoutManager, NSLayoutManagerDelegate,
     NSStringDrawingOptions, NSTextContainer, NSTextView, NSView,

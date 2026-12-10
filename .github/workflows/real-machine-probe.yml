@@ -170,6 +170,8 @@ jobs:
           }
           shot read read '{"scheme":"light"}'
           shot live live '{"scheme":"light"}'
+          shot live-dark live '{"scheme":"dark"}' --scroll 0.3
+          shot live-diagrams live '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/diagrams.md" --scroll 0.22
           shot source source '{"scheme":"light"}'
           shot read-dark read '{"scheme":"dark"}'
           # Down the note, light and dark: a long note shows every part.
