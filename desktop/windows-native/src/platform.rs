@@ -1763,8 +1763,96 @@ impl Window {
         SendMessageW(source, EM_SETSEL, 0, -1);
         SendMessageW(source, EM_REPLACESEL, 0, text as isize);
         SendMessageW(source, EM_SETSEL, 0, 0);
+        self.hang_paragraphs(None);
         SendMessageW(source, EM_EMPTYUNDOBUFFER, 0, 0);
         self.populating.set(false);
+    }
+
+    /// Wrapped list and quote lines continue under their text, not under
+    /// the marker, as GTK and Android show Source: each paragraph's hanging
+    /// indent is the measured width of its `- `, `1. `, `> ` or `- [ ] `.
+    /// With `near`, only the paragraphs around that character (typing);
+    /// a paragraph whose indent is already right is left alone, so typing
+    /// adds no invisible undo steps.
+    unsafe fn hang_paragraphs(&self, near: Option<usize>) {
+        use windows::Win32::UI::Controls::RichEdit::{PARAFORMAT2, PFM_OFFSET};
+        const EM_SETPARAFORMAT: u32 = WM_USER + 71;
+        const EM_GETPARAFORMAT: u32 = WM_USER + 61;
+        const EM_POSFROMCHAR: u32 = 0x00D6;
+        static PREFIX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let prefix = PREFIX.get_or_init(|| {
+            regex::Regex::new(r"^[ \t]*(?:(?:>[ \t]?)|(?:[-*+][ \t]+(?:\[[ xX]\][ \t]+)?)|(?:\d{1,9}[.)][ \t]+))*").unwrap()
+        });
+        let source = self.source.get();
+        // Indents are layout, not edits: keep them out of the undo history.
+        let document = {
+            use windows::core::Interface;
+            const EM_GETOLEINTERFACE: u32 = WM_USER + 60;
+            let mut raw: *mut core::ffi::c_void = null_mut();
+            SendMessageW(source, EM_GETOLEINTERFACE, 0, &mut raw as *mut _ as isize);
+            (!raw.is_null())
+                .then(|| windows::core::IUnknown::from_raw(raw))
+                .and_then(|unknown| unknown.cast::<windows::Win32::UI::Controls::RichEdit::ITextDocument>().ok())
+        };
+        if let Some(document) = &document {
+            let _ = document.Undo(windows::Win32::UI::Controls::RichEdit::tomSuspend.0);
+        }
+        let text = self.source_text();
+        let dpi = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(source).max(96) as i32;
+        let (mut from, mut to) = (0u32, 0u32);
+        SendMessageW(source, EM_GETSEL, &mut from as *mut u32 as usize, &mut to as *mut u32 as isize);
+        let populating = self.populating.replace(true);
+        if near.is_none() {
+            SendMessageW(source, WM_SETREDRAW, 0, 0);
+        }
+        let x_at = |index: usize| {
+            let mut point = POINT::default();
+            SendMessageW(source, EM_POSFROMCHAR, &mut point as *mut POINT as usize, index as isize);
+            point.x
+        };
+        let lines: Vec<&str> = text.split('\n').map(|line| line.trim_end_matches('\r')).collect();
+        // Typing touches the caret's paragraph and the one before it (Enter).
+        let caret_line = near.map(|at| {
+            let mut start = 0;
+            lines.iter().position(|line| {
+                start += line.encode_utf16().count() + 1;
+                at < start
+            }).unwrap_or(lines.len().saturating_sub(1))
+        });
+        let mut start = 0usize;
+        for (index, line) in lines.iter().enumerate() {
+            let length = line.encode_utf16().count();
+            let wanted = caret_line.is_none_or(|at| index + 1 >= at && index <= at);
+            if wanted {
+                let marker = prefix.find(line).map_or(0, |found| line[..found.end()].encode_utf16().count());
+                let offset = if marker == 0 || marker == length {
+                    0
+                } else {
+                    (x_at(start + marker) - x_at(start)).max(0) * 1440 / dpi
+                };
+                let mut current = PARAFORMAT2::default();
+                current.Base.cbSize = std::mem::size_of::<PARAFORMAT2>() as u32;
+                SendMessageW(source, EM_SETSEL, start, start as isize);
+                SendMessageW(source, EM_GETPARAFORMAT, 0, &mut current as *mut PARAFORMAT2 as isize);
+                if (current.Base.dxOffset - offset).abs() > 15 {
+                    let mut format = PARAFORMAT2::default();
+                    format.Base.cbSize = std::mem::size_of::<PARAFORMAT2>() as u32;
+                    format.Base.dwMask = PFM_OFFSET;
+                    format.Base.dxOffset = offset;
+                    SendMessageW(source, EM_SETPARAFORMAT, 0, &format as *const PARAFORMAT2 as isize);
+                }
+            }
+            start += length + 1;
+        }
+        SendMessageW(source, EM_SETSEL, from as usize, to as isize);
+        if near.is_none() {
+            SendMessageW(source, WM_SETREDRAW, 1, 0);
+            InvalidateRect(source, null(), 1);
+        }
+        if let Some(document) = &document {
+            let _ = document.Undo(windows::Win32::UI::Controls::RichEdit::tomResume.0);
+        }
+        self.populating.set(populating);
     }
 
     unsafe fn load_editor(&self) -> bool {
@@ -1917,6 +2005,7 @@ impl Window {
             }
             SendMessageW(editor, EM_SETSEL, 0, -1);
             SendMessageW(editor, EM_REPLACESEL, 1, wide(&text).as_ptr() as isize);
+            self.hang_paragraphs(None);
             self.find_index.set(0);
             self.update_find(parent, 0);
             self.find_status.replace(crate::i18n::tr("Replaced {count}").replace("{count}", &count.to_string()));
@@ -5124,7 +5213,10 @@ unsafe extern "system" fn window_proc(
                 window.render();
             }
         }
-        WM_CTLCOLOREDIT if lparam as HWND == GetDlgItem(hwnd, FIND_ENTRY as i32) => {
+        WM_CTLCOLOREDIT
+            if lparam as HWND == GetDlgItem(hwnd, FIND_ENTRY as i32)
+                || lparam as HWND == GetDlgItem(hwnd, REPLACE_ENTRY as i32) =>
+        {
             let colors = window.colors();
             SetTextColor(wparam as HDC, colors.text);
             SetBkColor(wparam as HDC, colors.surface);
@@ -5310,6 +5402,9 @@ unsafe extern "system" fn window_proc(
             (EDIT, notification)
                 if notification == EN_CHANGE as usize && !window.populating.get() =>
             {
+                let mut caret = 0u32;
+                SendMessageW(window.source.get(), EM_GETSEL, &mut caret as *mut u32 as usize, 0);
+                window.hang_paragraphs(Some(caret as usize));
                 if !window.document.borrow().dirty {
                     window.document.borrow_mut().dirty = true;
                     window.refresh_tabs(hwnd);
