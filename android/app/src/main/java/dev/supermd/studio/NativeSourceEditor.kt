@@ -277,12 +277,19 @@ internal open class NativeSourceEditor(
         return true
     }
 
+    /** The most leading this editor uses: Source caps it; Live follows Read. */
+    protected open val maxLeading: Float get() = 1.45f
+
     fun bind(content: String, ink: Int, size: Float, lineSpacing: Float, top: Int, gutter: Int) {
         if (currentTextColor != ink) setTextColor(ink)
         if (textSize != size) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
         // A fixed extra, not a multiplier: a multiplier would grow with every
         // larger font, spreading heading lines in Live far apart.
-        val extra = paint.fontSpacing * (lineSpacing - 1f)
+        // The line is the chosen leading times the size, as in Read; the
+        // font's own spacing already gives about 1.17 em, so only the rest is
+        // added (it was stacked on top: 1.65 became about 1.93 em). Source
+        // stays a little tighter so Markdown reads as a block, not a list.
+        val extra = (size * minOf(lineSpacing, maxLeading) - paint.fontSpacing).coerceAtLeast(0f)
         if (lineSpacingExtra != extra || lineSpacingMultiplier != 1f) setLineSpacing(extra, 1f)
         if (paddingTop != top || paddingStart != gutter) {
             // TextView clips its text at the top padding once scrolled, so the

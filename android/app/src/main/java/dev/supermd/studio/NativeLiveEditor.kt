@@ -325,6 +325,8 @@ internal class NativeLiveEditor(
         return super.onKeyPreIme(keyCode, event)
     }
 
+    override val maxLeading: Float get() = Float.MAX_VALUE
+
     override fun tappedAt(x: Float, y: Float): Boolean {
         val content = text ?: return false
         val offset = offsetAt(x, y).takeIf { it >= 0 } ?: return false
