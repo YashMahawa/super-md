@@ -6,6 +6,10 @@ use std::rc::Rc;
 
 pub(super) struct Model {
     rows: Vec<Vec<Vec<Run>>>,
+    /// Where the table's first row starts in the note (`Block::source_start`).
+    source_start: Option<usize>,
+    /// The table's Markdown as written, for Copy as Markdown.
+    source: Option<String>,
 }
 
 impl Model {
@@ -42,7 +46,17 @@ impl Model {
                 cells
             })
             .collect();
-        Self { rows }
+        Self { rows, source_start: blocks.first().and_then(|block| block.source_start), source: None }
+    }
+
+    /// Copy gives the table's own Markdown from `note` (maths, code and
+    /// marks exactly as written) rather than Markdown rebuilt from cells.
+    pub(super) fn find_source(&mut self, note: &str) {
+        self.source = self.source_start.and_then(|at| smd_document::table_source(note, at));
+    }
+
+    pub(super) fn set_source(&mut self, markdown: String) {
+        self.source = Some(markdown);
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -58,7 +72,7 @@ impl Model {
     }
 
     pub(super) fn mount(self, view: &gtk::TextView, font_size: f64) -> Table {
-        let markdown = crate::media_copy::table_markdown(&self.rows);
+        let markdown = self.source.clone().unwrap_or_else(|| crate::media_copy::table_markdown(&self.rows));
         let html = crate::media_copy::table_html(&self.rows);
         let grid = gtk::Grid::new();
         grid.add_css_class("native-table");
@@ -188,7 +202,7 @@ impl Model {
             .build();
         slide.add_css_class("native-table-scroll");
         crate::wide::make(&slide);
-        let frame = copy_frame(&slide, &grid, markdown, html);
+        let (frame, tools) = copy_frame(&slide, &grid, markdown, html);
         frame.set_margin_top(font_size.round() as i32);
         frame.set_margin_bottom((font_size * 0.43).round() as i32);
         let layout = Rc::new(Layout {
@@ -206,17 +220,19 @@ impl Model {
                 }
             });
         }
-        Table { widget: slide, frame, gutter: std::cell::Cell::new(true), layout, cells: found_cells }
+        Table { widget: slide, frame, tools, gutter: std::cell::Cell::new(true), layout, cells: found_cells }
     }
 }
 
 /// Room beside a narrow table for its copy button.
 const GUTTER: i32 = 48;
 
-/// The table in an overlay with a copy button at its top-right corner,
-/// shown while the pointer is over the table: Copy as Markdown or as image.
-/// The right-click menu offers the same through `copy_table_at`.
-fn copy_frame(slide: &gtk::ScrolledWindow, grid: &gtk::Grid, markdown: String, html: String) -> gtk::Overlay {
+/// The table in an overlay with its tools (a copy button; Live adds an
+/// edit button) at its top-right corner, beside a narrow table or over a
+/// full-width one's corner, shown while the pointer is over the table.
+/// Copy offers Markdown (the note's own) or an image; the right-click
+/// menu offers the same through `copy_table_at`.
+fn copy_frame(slide: &gtk::ScrolledWindow, grid: &gtk::Grid, markdown: String, html: String) -> (gtk::Overlay, gtk::Box) {
     let frame = gtk::Overlay::builder().child(slide).css_classes(["native-table-frame"]).build();
     let actions = gio::SimpleActionGroup::new();
     let content = Rc::new((markdown, html));
@@ -237,37 +253,82 @@ fn copy_frame(slide: &gtk::ScrolledWindow, grid: &gtk::Grid, markdown: String, h
     let button = gtk::MenuButton::builder()
         .icon_name("smd-copy-symbolic")
         .menu_model(&menu)
-        .halign(gtk::Align::End)
-        .valign(gtk::Align::Start)
         .css_classes(["media-copy"])
-        .visible(false)
         .focus_on_click(false)
         .build();
     button.set_cursor_from_name(Some("pointer"));
     button.update_property(&[gtk::accessible::Property::Label(crate::i18n::tr("Copy table"))]);
     crate::glass::tip(&button, crate::i18n::tr("Copy table"));
-    frame.add_overlay(&button);
-    let motion = gtk::EventControllerMotion::new();
-    let shown = button.downgrade();
-    motion.connect_enter(move |_, _, _| {
-        if let Some(button) = shown.upgrade() {
-            button.set_visible(true);
+    let tools = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Start)
+        .css_classes(["table-tools"])
+        .visible(false)
+        .build();
+    tools.append(&button);
+    let menu_button = button.downgrade();
+    own_clicks(&button, move || {
+        if let Some(button) = menu_button.upgrade() {
+            button.popup();
         }
     });
-    let shown = button.downgrade();
+    frame.add_overlay(&tools);
+    // Kept while a tool's menu is open or the pointer is on a tool.
+    let busy = |tools: &gtk::Box| {
+        let mut child = tools.first_child();
+        while let Some(widget) = child {
+            if widget.downcast_ref::<gtk::MenuButton>().is_some_and(gtk::MenuButton::is_active)
+                || widget.state_flags().intersects(gtk::StateFlags::PRELIGHT | gtk::StateFlags::ACTIVE)
+            {
+                return true;
+            }
+            child = widget.next_sibling();
+        }
+        false
+    };
+    let motion = gtk::EventControllerMotion::new();
+    let shown = tools.downgrade();
+    motion.connect_enter(move |_, _, _| {
+        if let Some(tools) = shown.upgrade() {
+            tools.set_visible(true);
+        }
+    });
+    let shown = tools.downgrade();
     motion.connect_leave(move |_| {
-        if let Some(button) = shown.upgrade().filter(|button| !button.is_active() && !button.state_flags().intersects(gtk::StateFlags::PRELIGHT | gtk::StateFlags::ACTIVE)) {
-            button.set_visible(false);
+        if let Some(tools) = shown.upgrade().filter(|tools| !busy(tools)) {
+            tools.set_visible(false);
         }
     });
     frame.add_controller(motion);
-    let watched = frame.downgrade();
+    let (watched, shown) = (frame.downgrade(), tools.downgrade());
     button.connect_active_notify(move |button| {
         if !button.is_active() && !watched.upgrade().is_some_and(|frame| frame.state_flags().contains(gtk::StateFlags::PRELIGHT)) {
-            button.set_visible(false);
+            if let Some(tools) = shown.upgrade() {
+                tools.set_visible(false);
+            }
         }
     });
-    frame
+    (frame, tools)
+}
+
+/// A tool button takes its press for itself and acts on release, so the
+/// press never reaches the text view around a table in Live (which would
+/// put the caret into the table and show its source).
+pub(super) fn own_clicks(button: &impl IsA<gtk::Widget>, activate: impl Fn() + 'static) {
+    let click = gtk::GestureClick::new();
+    click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    click.connect_pressed(|gesture, _, _, _| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+    });
+    click.connect_released(move |gesture, _, x, y| {
+        let widget = gesture.widget();
+        if widget.is_some_and(|widget| widget.contains(x, y)) {
+            activate();
+        }
+    });
+    button.add_controller(click);
 }
 
 /// Copy the table under widget point (`x`, `y`) of `view`, if any.
@@ -402,8 +463,9 @@ pub(super) struct Table {
     pub widget: gtk::ScrolledWindow,
     /// What is mounted in the note: the table with its hover copy button.
     pub frame: gtk::Overlay,
-    /// Whether a narrow table's copy button sits beside it (not in Live,
-    /// whose table has its own edit button there).
+    /// The hover tools: Copy, and in Live Edit.
+    pub tools: gtk::Box,
+    /// Whether a narrow table's tools sit beside it, in a gutter.
     pub gutter: std::cell::Cell<bool>,
     layout: Rc<Layout>,
     /// Each cell and its text length in characters, in `search_text` order.
@@ -446,6 +508,13 @@ impl Table {
         let gutter = self.gutter.get() && table + GUTTER <= width;
         self.widget.set_halign(if gutter { gtk::Align::Start } else { gtk::Align::Fill });
         self.frame.set_size_request(if gutter { table + GUTTER } else { -1 }, -1);
+        // A column of tools in the gutter; a row over a wide table's corner.
+        self.tools.set_orientation(if gutter { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+        if gutter {
+            self.tools.remove_css_class("over-table");
+        } else {
+            self.tools.add_css_class("over-table");
+        }
         self.layout.apply(width, false);
     }
 
@@ -642,7 +711,12 @@ impl Formulas {
             // takes the table's real width, so a table that fits never shows
             // a scrollbar or a clipped edge, and a wide one scrolls fully.
             if let Some(widget) = target.upgrade() {
-                widget.set_width_request(layout.available.get().max(180).min(layout.natural_width()));
+                let table = layout.available.get().max(180).min(layout.natural_width());
+                widget.set_width_request(table);
+                // A table with its tools in a gutter: the gutter follows it.
+                if let Some(frame) = widget.parent().filter(|frame| frame.width_request() > 0) {
+                    frame.set_width_request(table + GUTTER);
+                }
             }
             layout.apply(layout.available.get(), true);
         });

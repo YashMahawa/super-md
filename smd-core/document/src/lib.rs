@@ -799,6 +799,37 @@ pub fn copyable_at(source: &str, character: i32) -> Option<Copyable> {
     None
 }
 
+/// The Markdown of the table whose text includes byte `at` of `source`
+/// (a row's `Block::source_start`), exactly as written: maths, code and
+/// inline marks untouched. A table inside a quote or callout loses only
+/// its `>` markers. For copying a table as Markdown.
+pub fn table_source(source: &str, at: usize) -> Option<String> {
+    let range = Prepared::new(source).events().find_map(|(event, range)| {
+        matches!(event, Event::Start(Tag::Table(_))).then_some(range).filter(|range| range.contains(&at))
+    })?;
+    let text = source.get(range)?.trim_end_matches(['\r', '\n']);
+    let lines: Vec<&str> = text
+        .split('\n')
+        .enumerate()
+        .map(|(index, line)| {
+            let line = line.trim_end_matches('\r');
+            if index == 0 {
+                return line;
+            }
+            // Quote markers (and the indent before them) of the lines after the first.
+            let mut rest = line;
+            loop {
+                let trimmed = rest.trim_start_matches([' ', '\t']);
+                match trimmed.strip_prefix('>') {
+                    Some(after) => rest = after.strip_prefix(' ').unwrap_or(after),
+                    None => break trimmed,
+                }
+            }
+        })
+        .collect();
+    Some(lines.join("\n"))
+}
+
 /// Markdown as the parser should read it: a backslash goes where GFM or the
 /// wikilink extension would misread the note, and event ranges map back to
 /// the untouched source.
@@ -1391,5 +1422,24 @@ mod html_tests {
         assert_eq!(blocks[2].runs.len(), 1);
         assert_eq!(blocks[2].image_size(0).map(|size| (size.width, size.height)), Some((None, Some(40))));
         assert_eq!(blocks.len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod table_source_tests {
+    use super::*;
+
+    #[test]
+    fn a_table_copies_as_written() {
+        let table = "| Signal | $\\mathcal{F}$ |\n|:---|---:|\n| $e^{-a|t|}$ | **even**, `x|y` <br> [l](u) |";
+        let note = format!("Intro\n\n{table}\n\nAfter\n");
+        let blocks = rich_presentation(&note);
+        let row = blocks.iter().find(|block| block.kind == BlockKind::TableRow && !block.table_header).unwrap();
+        assert_eq!(table_source(&note, row.source_start.unwrap()).as_deref(), Some(table));
+        assert_eq!(table_source(&note, 0), None);
+        let quoted = "> [!note] Title\n> | A | B |\n> |---|---|\n>  | $x$ | 2 |\n";
+        let blocks = rich_presentation(quoted);
+        let header = blocks.iter().find(|block| block.table_header).unwrap();
+        assert_eq!(table_source(quoted, header.source_start.unwrap()).as_deref(), Some("| A | B |\n|---|---|\n| $x$ | 2 |"));
     }
 }

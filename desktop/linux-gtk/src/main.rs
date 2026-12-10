@@ -1402,11 +1402,17 @@ glib::ControlFlow::Break
         let size = self.reading_size();
         let properties = frontmatter::parse(&text);
         let toggled = self.details_toggled.borrow().clone();
-        let (buffer, graphics, decorations, headings, code, anchors) =
+        let (buffer, mut graphics, decorations, headings, code, anchors) =
             // Margins always collapse: the Qt reader's windowing of long notes
             // (over 80,000 characters) doubles every gap, which reads as
             // empty bands around headings; one rhythm for every note.
             preview_buffer_with(&blocks, size, properties.is_some(), false, &toggled);
+        // Copying a table gives its Markdown as written in the note.
+        for graphic in &mut graphics {
+            if let Graphic::Table(model) = &mut graphic.content {
+                model.find_source(&text);
+            }
+        }
         let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
         // The page just rebuilt lays out (and typesets) over a few frames;
         // Split shows the last frame of the old page until the edited

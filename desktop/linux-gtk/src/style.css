@@ -558,8 +558,10 @@ expressive-slider { min-height: 44px; }
 .supermd-window button.media-copy:hover, .supermd-window .media-copy > button:hover { background: mix(@smd_surface_high, @smd_accent, 0.2); }
 .supermd-window button.media-copy:active, .supermd-window .media-copy > button:active, .supermd-window .media-copy > button:checked { border-radius: 12px; }
 .supermd-window button.media-copy image, .supermd-window .media-copy > button image { -gtk-icon-size: 18px; }
-.native-table-frame > .media-copy { margin: 6px 6px 0 0; }
-.live-table .native-table-frame > .media-copy { margin-right: 52px; }
+/* A table's hover tools (Copy; Live adds Edit): tonal round buttons in
+ * the gutter beside a narrow table, or in a row over a wide one's corner. */
+.native-table-frame > .table-tools { margin: 0; }
+.native-table-frame > .table-tools.over-table { margin: 8px 8px 0 0; }
 
 /* `.cell-output`: the Python cell's printed text and figures. */
 .cell-output {

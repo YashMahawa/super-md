@@ -1338,22 +1338,23 @@ impl Projection {
         view: &gtk::TextView,
         source: &Range<i32>,
         element: &LiveElement,
-        model: crate::table::Model,
+        mut model: crate::table::Model,
     ) {
+        // Copy gives the table's Markdown exactly as written.
+        let (from, to) = (self.source.iter_at_offset(source.start), self.source.iter_at_offset(source.end));
+        model.set_source(self.source.text(&from, &to, true).trim_end_matches(['\r', '\n']).to_owned());
         let table = model.mount(view, self.size.get());
-        table.gutter.set(false);
         table.resize(view.width() - view.left_margin() - view.right_margin());
         let widget = gtk::Overlay::new();
         widget.add_css_class("live-table");
         widget.set_child(Some(&table.frame));
-        let edit = crate::chrome::action_button("smd-code-symbolic", tr("Edit table Markdown"));
-        edit.add_css_class("icon-button");
-        edit.add_css_class("table-edit");
-        edit.set_halign(gtk::Align::End);
-        edit.set_valign(gtk::Align::Start);
-        edit.set_margin_top(4);
-        edit.set_margin_end(4);
-        widget.add_overlay(&edit);
+        // Beside Copy in the table's tools: a pencil puts the caret into
+        // the table's source.
+        let edit = crate::chrome::action_button("smd-edit-note-symbolic", tr("Edit table Markdown"));
+        edit.add_css_class("media-copy");
+        edit.set_focus_on_click(false);
+        edit.set_cursor_from_name(Some("pointer"));
+        table.tools.append(&edit);
         let mark = self.replace_range(source, element, |start| {
             let anchor = self.buffer.create_child_anchor(start);
             view.add_child_at_anchor(&widget, &anchor);
@@ -1362,7 +1363,7 @@ impl Projection {
         let weak = Rc::downgrade(self);
         let mark = mark.downgrade();
         let content = view.downgrade();
-        edit.connect_clicked(move |_| {
+        let open = Rc::new(move || {
             if let (Some(editor), Some(view), Some(mark)) =
                 (weak.upgrade(), content.upgrade(), mark.upgrade())
             {
@@ -1379,6 +1380,22 @@ impl Projection {
                 view.scroll_to_iter(&mut iter, 0.12, false, 0.0, 0.0);
             }
         });
+        let edit_source = open.clone();
+        edit.connect_clicked(move |_| edit_source());
+        let edit_source = open.clone();
+        crate::table::own_clicks(&edit, move || edit_source());
+        // The table is a widget, not text: a click on it (or on its tools)
+        // stays in it, so the caret never lands in the table and its
+        // source never flashes up. A double click edits, as the pencil.
+        let click = gtk::GestureClick::new();
+        click.set_button(0);
+        click.connect_pressed(move |gesture, presses, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if presses == 2 && gesture.current_button() == gtk::gdk::BUTTON_PRIMARY {
+                open();
+            }
+        });
+        widget.add_controller(click);
     }
 
     /// Re-fit display formulas to the room the zoom gives them.
