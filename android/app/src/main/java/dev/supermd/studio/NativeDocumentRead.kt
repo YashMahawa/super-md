@@ -511,10 +511,12 @@ private fun listMarker(block: NativeReadBlock): Pair<String, NativeReadBlock>? {
     val number = Regex("^(\\d+[.)])\\s+").find(first.text)
     val marker = when {
         first.text.startsWith("• ") -> when (block.listDepth) { 0, 1 -> "•"; 2 -> "◦"; else -> "▪" }
+        // A task's box stands where its bullet would.
+        first.text.startsWith("☐ ") || first.text.startsWith("☑ ") -> first.text.substring(0, 1)
         number != null -> number.groupValues[1]
         else -> return null
     }
-    val cut = if (number != null && !first.text.startsWith("• ")) number.value.length else 2
+    val cut = if (number != null && !first.text.startsWith("• ") && !first.text.startsWith("☐ ") && !first.text.startsWith("☑ ")) number.value.length else 2
     val rest = listOf(first.copy(text = first.text.substring(cut))) + block.runs.drop(1)
     return marker to block.copy(runs = rest)
 }

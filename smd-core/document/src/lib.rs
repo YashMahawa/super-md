@@ -219,7 +219,14 @@ impl Reader {
                 self.flush();
             }
             Event::TaskListMarker(done) => {
-                self.push(if done { "☑ " } else { "☐ " }, RunKind::Text, None)
+                // A task's box takes its bullet's place ("- [ ] x" is one
+                // marker, as Obsidian and Typora show it); a numbered task
+                // keeps its number.
+                let task = if done { "☑ " } else { "☐ " };
+                match self.current.runs.as_mut_slice() {
+                    [only] if only.text == "• " => only.text = task.into(),
+                    _ => self.push(task, RunKind::Text, None),
+                }
             }
             Event::FootnoteReference(label) => {
                 self.push(&format!("[{label}]"), RunKind::Text, None)
@@ -1534,6 +1541,16 @@ mod table_source_tests {
         assert_eq!(fold("> [!answer]- Show the answer\n> 42\n"), Some((Some(false), "Show the answer".into())));
         assert_eq!(fold("> [!tip]+ Open\n> body\n"), Some((Some(true), "Open".into())));
         assert_eq!(fold("> [!note] Plain\n> body\n"), Some((None, "Plain".into())));
+    }
+
+    #[test]
+    fn a_task_shows_one_box_in_place_of_its_bullet() {
+        let blocks = rich_presentation("- [ ] open\n- [x] done\n- plain\n\n1. [ ] first\n");
+        let firsts: Vec<_> = blocks.iter().filter(|b| b.list_depth > 0).map(|b| b.runs[0].text.clone()).collect();
+        assert!(firsts[0].starts_with("☐ open"), "{firsts:?}");
+        assert!(firsts[1].starts_with("☑ done"), "{firsts:?}");
+        assert!(firsts[2].starts_with("• plain"), "{firsts:?}");
+        assert!(firsts[3].starts_with("1. ☐ first"), "{firsts:?}");
     }
 
     #[test]

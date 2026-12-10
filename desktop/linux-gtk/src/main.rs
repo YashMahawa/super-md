@@ -2807,6 +2807,17 @@ fn preview_buffer_with(
                     }
                     text.push_str(&run.text["• ".len()..]);
                     offset += run.text.chars().count() as i32;
+                } else if position == 0
+                    && block.list_depth > 0
+                    && (run.text.starts_with("☐ ") || run.text.starts_with("☑ "))
+                {
+                    // A task's box hangs in the bullet's place, with the
+                    // bullet's en space before the text.
+                    let (task, rest) = run.text.split_at("☐ ".len());
+                    text.push_str(task.trim_end());
+                    text.push('\u{2002}');
+                    text.push_str(rest);
+                    offset += run.text.chars().count() as i32;
                 } else if run.kind == RunKind::Code && block.kind != BlockKind::Code && !run.text.is_empty() {
                     text.push('\u{a0}');
                     text.push_str(&run.text);

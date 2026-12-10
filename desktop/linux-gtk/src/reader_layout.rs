@@ -152,6 +152,9 @@ pub(super) fn list_marker(block: &smd_document::Block) -> Option<String> {
     if first.starts_with("• ") {
         return Some(format!("{}\u{2002}", bullet(block.list_depth)));
     }
+    if let Some(task) = ["☐ ", "☑ "].into_iter().find(|task| first.starts_with(task)) {
+        return Some(format!("{}\u{2002}", task.trim_end()));
+    }
     let digits = first.chars().take_while(char::is_ascii_digit).count();
     if digits > 0 && first[digits..].starts_with(". ") {
         return Some(first[..digits + 2].to_owned());

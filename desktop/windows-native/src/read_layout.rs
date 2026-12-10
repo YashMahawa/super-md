@@ -1204,6 +1204,11 @@ fn list_marker(block: &Block) -> Option<(&'static str, usize)> {
         return None;
     }
     let first = block.runs.first()?.text.as_str();
+    for task in ["☐ ", "☑ "] {
+        if first.starts_with(task) {
+            return Some((task.trim_end(), task.len()));
+        }
+    }
     if first.starts_with("• ") {
         let bullet = match block.list_depth {
             0 | 1 => "•",
