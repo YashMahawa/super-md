@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 const RELEASES: &str = "https://github.com/YashMahawa/reze/releases/latest";
-const LATEST_API: &str = "https://api.github.com/repos/YashMahawa/reze/releases/latest";
+pub(crate) const LATEST_API: &str = "https://api.github.com/repos/YashMahawa/reze/releases/latest";
 const MAX_ENTRIES: usize = 20_000;
 const MAX_DEPTH: usize = 6;
 
@@ -329,33 +329,12 @@ pub(super) fn updates_page() -> gtk::Widget {
         button.set_label(tr("Checking…"));
         status.set_visible(true);
         status.set_label(tr("Asking GitHub for the latest release…"));
-        let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE);
-        let argv = [
-            "curl", "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--max-time", "30",
-            "--max-filesize", "1000000", "--header", "Accept: application/vnd.github+json", "--user-agent",
-            "Super-MD-updater", LATEST_API,
-        ]
-        .map(std::ffi::OsStr::new);
         let (button, status, action) = (button.clone(), status.clone(), action.clone());
-        let finish = move |message: String, latest: Option<String>| {
-            button.set_sensitive(true);
-            button.set_label(tr("Check for updates"));
-            status.set_label(&message);
-            if let Some(latest) = latest {
-                offer_update(&action, &status, kind, &latest);
-            }
-        };
-        let process = match launcher.spawn(&argv) {
-            Ok(process) => process,
-            Err(_) => {
-                finish(tr("Could not check: curl is not available. Open the release page instead.").to_owned(), None);
-                return;
-            }
-        };
-        process.communicate_utf8_async(None, gio::Cancellable::NONE, move |outcome| {
-            let (message, latest) = match outcome {
-                Ok((Some(body), _)) if !body.is_empty() => {
-                    match serde_json::from_str::<serde_json::Value>(body.as_str())
+        glib::spawn_future_local(async move {
+            let reply = crate::remote::fetch_with(LATEST_API, 1_000_000, &[("Accept", "application/vnd.github+json")]).await;
+            let (message, latest) = match reply {
+                Some(body) => {
+                    match serde_json::from_slice::<serde_json::Value>(&body)
                         .map_err(|_| tr("The update service sent an unreadable reply.").to_owned())
                         .and_then(|release| newer(&release, env!("CARGO_PKG_VERSION")))
                     {
@@ -364,9 +343,14 @@ pub(super) fn updates_page() -> gtk::Widget {
                         Err(reason) => (reason, None),
                     }
                 }
-                _ => (tr("Could not reach the update service. Check your connection and try again.").to_owned(), None),
+                None => (tr("Could not reach the update service. Check your connection and try again.").to_owned(), None),
             };
-            finish(message, latest);
+            button.set_sensitive(true);
+            button.set_label(tr("Check for updates"));
+            status.set_label(&message);
+            if let Some(latest) = latest {
+                offer_update(&action, &status, kind, &latest);
+            }
         });
     });
     section.upcast()
@@ -442,7 +426,7 @@ fn offer_update(action: &gtk::Box, status: &gtk::Label, kind: crate::updater::Ki
     action.append(&install);
 }
 
-/// Download the AppImage and its signed checksums with curl, verify, swap.
+/// Download the AppImage and its signed checksums, verify, swap.
 fn download_appimage(latest: String, status: gtk::Label, action: gtk::Box) {
     use crate::updater::{appimage, appimage_asset, asset_url, install_appimage, SIGNATURE, SUMS};
     let Some(target) = appimage() else { return };
@@ -451,26 +435,21 @@ fn download_appimage(latest: String, status: gtk::Label, action: gtk::Box) {
     let staged = folder.join(format!(".{name}.download"));
     let sums = folder.join(format!(".{SUMS}.download"));
     let signature = folder.join(format!(".{SIGNATURE}.download"));
-    let mut argv: Vec<String> = ["curl", "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--max-time", "1800"]
-        .map(String::from)
-        .to_vec();
-    for (file, asset) in [(&staged, name.as_str()), (&sums, SUMS), (&signature, SIGNATURE)] {
-        argv.extend(["--output".to_owned(), file.display().to_string(), asset_url(&latest, asset)]);
-    }
-    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
+    let downloads: Vec<(PathBuf, String)> = [(&staged, name.as_str()), (&sums, SUMS), (&signature, SIGNATURE)]
+        .into_iter()
+        .map(|(file, asset)| (file.clone(), asset_url(&latest, asset)))
+        .collect();
     let cleanup = {
         let files = [staged.clone(), sums.clone(), signature.clone()];
         move || files.iter().for_each(|file| drop(std::fs::remove_file(file)))
     };
-    let process = match gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDERR_SILENCE) {
-        Ok(process) => process,
-        Err(_) => {
-            status.set_label(tr("Could not download: curl is not available."));
-            return;
-        }
-    };
-    process.wait_check_async(gio::Cancellable::NONE, move |result| {
-        let outcome = result.map_err(|_| tr("The download failed. Check your connection and try again.").to_owned()).and_then(|_| {
+    glib::spawn_future_local(async move {
+        let fetched = gio::spawn_blocking(move || {
+            downloads.iter().try_for_each(|(file, url)| crate::remote::download(url, file, 1 << 30))
+        })
+        .await
+        .unwrap_or_else(|_| Err(String::new()));
+        let outcome = fetched.map_err(|_| tr("The download failed. Check your connection and try again.").to_owned()).and_then(|_| {
             let sums = std::fs::read(&sums).map_err(|error| error.to_string())?;
             let signature = std::fs::read(&signature).map_err(|error| error.to_string())?;
             install_appimage(&staged, &target, &sums, &signature, &name)
