@@ -96,6 +96,8 @@ struct DocumentWindow {
     format: note::Format,
     saved: RefCell<String>,
     saving: Cell<bool>,
+    /// The note changed on disk while it had unsaved edits, and that was said.
+    disk_notice: Cell<bool>,
     exporting: Cell<bool>,
     export_dialog_open: Cell<bool>,
     mode: Cell<Mode>,
@@ -586,6 +588,7 @@ impl DocumentWindow {
             format,
             saved: RefCell::new(text),
             saving: Cell::new(false),
+            disk_notice: Cell::new(false),
             exporting: Cell::new(false),
             export_dialog_open: Cell::new(false),
             mode: Cell::new(Mode::Read),
@@ -1855,6 +1858,35 @@ glib::ControlFlow::Break
                 Err(error) => document.notify(&trf!("Could not save note. {error}", error = error)),
             }
         });
+    }
+
+    /// A note another program changed reloads when it has no unsaved edits
+    /// (as Android and Windows do); with edits it says so once and keeps
+    /// them, and saving still refuses to overwrite the other version.
+    pub(crate) fn check_disk(&self) {
+        if self.saving.get() || session::is_untitled(&self.file) {
+            return;
+        }
+        let Some(known) = self.etag.borrow().clone() else { return };
+        let Ok(info) = self.file.query_info("etag::value", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE) else {
+            return;
+        };
+        if info.etag().is_none_or(|now| now == known) {
+            return;
+        }
+        if self.is_dirty() {
+            if !self.disk_notice.replace(true) {
+                self.notify(tr("This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions."));
+            }
+            return;
+        }
+        let Ok((text, etag, _)) = note::Format::open(&self.file) else { return };
+        self.etag.replace(etag);
+        self.saved.replace(text.clone());
+        self.source.set_enable_undo(false);
+        self.source.set_text(&text);
+        self.source.set_enable_undo(true);
+        self.disk_notice.set(false);
     }
 
     /// Unsaved text from the previous session, over the file's own.
@@ -3419,6 +3451,31 @@ mod html_read_tests {
         let (text, _) = read(&[0, 1].into_iter().collect());
         assert!(text.contains("▾\u{2002}More") && text.contains("Hidden body"), "{text}");
         assert!(text.contains("▸\u{2002}Shown") && !text.contains("Visible body") && text.contains("After"), "{text}");
+    }
+
+    #[gtk::test]
+    fn a_note_changed_on_disk_reloads_unless_edited() {
+        let app = gtk::Application::builder()
+            .application_id("dev.supermd.DiskTest")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "First version\n").unwrap();
+        let host = crate::tabs::open(&app, &gio::File::for_path(file.path()), None).unwrap();
+        let note = host.active_document();
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(1100));
+        wait();
+        std::fs::write(file.path(), "Second version, from another program\n").unwrap();
+        note.check_disk();
+        assert_eq!(note.text().as_str(), "Second version, from another program\n");
+        assert!(!note.is_dirty());
+        note.source.set_text("My unsaved edit\n");
+        wait();
+        std::fs::write(file.path(), "Third version\n").unwrap();
+        note.check_disk();
+        assert_eq!(note.text().as_str(), "My unsaved edit\n");
+        assert!(note.disk_notice.get());
     }
 
     #[gtk::test]

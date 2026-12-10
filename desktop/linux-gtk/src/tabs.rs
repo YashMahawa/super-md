@@ -328,6 +328,16 @@ impl Window {
             tabs: RefCell::new(Vec::new()),
         });
         WINDOWS.with(|known| known.borrow_mut().push(Rc::downgrade(&host)));
+        // Back in the window: notes another program changed reload (or say so).
+        let weak = Rc::downgrade(&host);
+        host.window.connect_is_active_notify(move |window| {
+            if let (true, Some(host)) = (window.is_active(), weak.upgrade()) {
+                let documents: Vec<_> = host.tabs.borrow().iter().map(|tab| tab.document.clone()).collect();
+                for document in documents {
+                    document.check_disk();
+                }
+            }
+        });
         crate::session::thaw();
         host.connect_tab_drops(&row);
 
