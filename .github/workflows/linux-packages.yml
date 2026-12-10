@@ -496,16 +496,24 @@ jobs:
           - { name: debian-13, image: "debian:trixie", family: apt, fits: package }
     container: ${{ matrix.image }}
     steps:
-      - name: Install a virtual display, D-Bus, fonts and Mesa
+      - name: Install a virtual display, D-Bus, fonts and the desktop baseline
+        # What every desktop has and the AppImage takes from the system
+        # (package.py HOST_LIBRARIES): Mesa's GL/EGL/GLES, X11 and xcb,
+        # the Wayland client libraries, fontconfig and FreeType.
         run: |
           case "${{ matrix.family }}" in
             apt) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb dbus \
-                   x11-apps python3 python3-venv fonts-dejavu-core libgl1-mesa-dri libegl1 openssl ca-certificates \
-                   xdg-utils shared-mime-info desktop-file-utils binutils ;;
+                   x11-apps python3 python3-venv fonts-dejavu-core libgl1-mesa-dri libegl1 libgles2 libgl1 \
+                   libwayland-client0 libwayland-cursor0 libwayland-egl1 libx11-6 libx11-xcb1 libxcb-render0 libxcb-shm0 \
+                   libfontconfig1 libfreetype6 openssl ca-certificates xdg-utils shared-mime-info desktop-file-utils binutils ;;
             dnf) dnf -y --setopt=strict=0 install xorg-x11-server-Xvfb dbus-daemon dbus-tools xorg-x11-apps python3 \
-                   dejavu-sans-fonts mesa-dri-drivers mesa-libEGL openssl findutils procps-ng xdg-utils binutils ;;
-            zypper) zypper -n install --no-recommends xorg-x11-server-Xvfb dbus-1 xwd python3 dejavu-fonts Mesa-dri \
-                   Mesa-libEGL1 openssl xdg-utils binutils gzip ;;
+                   dejavu-sans-fonts mesa-dri-drivers mesa-libEGL mesa-libGL libglvnd-gles libwayland-client \
+                   libwayland-cursor libwayland-egl libX11 libX11-xcb libxcb fontconfig freetype openssl findutils \
+                   procps-ng xdg-utils binutils ;;
+            zypper) zypper -n install --no-recommends tar gzip xorg-x11-server-Xvfb dbus-1 xwd python3 dejavu-fonts \
+                   Mesa-dri Mesa-libEGL1 Mesa-libGL1 Mesa-libGLESv2-2 libwayland-client0 libwayland-cursor0 \
+                   libwayland-egl1 libX11-6 libX11-xcb1 libxcb-render0 libxcb-shm0 fontconfig libfreetype6 openssl \
+                   xdg-utils binutils ;;
           esac
       - uses: actions/checkout@v4
         with:
@@ -558,7 +566,9 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/home" APPIMAGE_EXTRACT_AND_RUN=1
           (cd "$RUNNER_TEMP" && "$HOME/.local/lib/reze/Reze.AppImage" --appimage-extract >/dev/null)
-          ! ldd "$RUNNER_TEMP/squashfs-root/usr/lib/reze/bin/reze" | grep 'not found'
+          # Enchant may come from the bundled fallback (AppRun adds it where the system has none).
+          ! LD_LIBRARY_PATH="$RUNNER_TEMP/squashfs-root/usr/lib/reze/lib/fallback" \
+            ldd "$RUNNER_TEMP/squashfs-root/usr/lib/reze/bin/reze" | grep 'not found'
           SMOKE_OUT="$GITHUB_WORKSPACE/smoke-out" sh packaging/linux/smoke-distro.sh "${{ matrix.name }}-appimage" "$HOME/.local/bin/reze"
           sh packaging/linux/install.sh --uninstall
           test ! -e "$HOME/.local/bin/reze"
