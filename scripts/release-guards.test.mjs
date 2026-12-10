@@ -26,10 +26,10 @@ test("stable and dotted pre-release tags are accepted; malformed ones are not", 
   }
   assert.throws(() => validateVersions("v0.3.0", { android: "0.2.0" }));
 });
-test("versions CLI checks package.json, smd-core, smd-document, smd-portable, Linux and Android", () => {
+test("versions CLI checks package.json, smd-core, smd-document, smd-portable, Linux, macOS and Android", () => {
   const fixture = mkdtempSync(path.join(os.tmpdir(), "supermd-release-guards-"));
   try {
-    for (const dir of ["smd-core/document", "smd-core/portable", "desktop/linux-gtk", "desktop/windows-native", "android/app"]) mkdirSync(path.join(fixture, dir), { recursive: true });
+    for (const dir of ["smd-core/document", "smd-core/portable", "desktop/linux-gtk", "desktop/windows-native", "desktop/macos-native", "android/app"]) mkdirSync(path.join(fixture, dir), { recursive: true });
     const version = "0.7.0-beta.3";
     const writeManifests = (overrides = {}) => {
       const v = (name) => overrides[name] ?? version;
@@ -40,6 +40,7 @@ test("versions CLI checks package.json, smd-core, smd-document, smd-portable, Li
       writeFileSync(path.join(fixture, "smd-core/portable/Cargo.toml"), cargo("smd-portable"));
       writeFileSync(path.join(fixture, "desktop/linux-gtk/Cargo.toml"), `[package]\nname = "supermd-linux"\nversion = "${v("linux")}"\n`);
       writeFileSync(path.join(fixture, "desktop/windows-native/Cargo.toml"), `[package]\nname = "supermd-windows"\nversion = "${v("windows")}"\n`);
+      writeFileSync(path.join(fixture, "desktop/macos-native/Cargo.toml"), `[package]\nname = "reze-macos"\nversion = "${v("macos")}"\n`);
       writeFileSync(path.join(fixture, "android/app/build.gradle.kts"), `defaultConfig { versionCode = 1060; versionName = "${v("android")}" }\n`);
     };
     writeManifests();
@@ -47,7 +48,7 @@ test("versions CLI checks package.json, smd-core, smd-document, smd-portable, Li
     const run = (tag) => execFileSync(process.execPath, [guardScript, "versions", tag], { cwd: fixture, encoding: "utf8", stdio: "pipe" }).trim();
     assert.equal(run(`v${version}`), version);
     assert.throws(() => run("v0.0.0"), /does not match v0\.0\.0/);
-    for (const name of ["package", "smd-core", "smd-document", "smd-portable", "linux", "android"]) {
+    for (const name of ["package", "smd-core", "smd-document", "smd-portable", "linux", "macos", "android"]) {
       writeManifests({ [name]: "0.1.0" });
       assert.throws(() => run(`v${version}`), new RegExp(`${name} version 0\\.1\\.0 does not match`));
     }
