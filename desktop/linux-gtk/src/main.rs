@@ -2291,6 +2291,34 @@ fn char_anchors(text: &str, anchors: Vec<(i32, usize)>) -> Vec<(i32, i32)> {
 
 /// The link a `<details>` summary carries: `follow_link` toggles section N.
 pub(crate) const DETAILS_LINK: &str = "reze-details:";
+/// Foldable callouts share the details toggles, numbered from here.
+const CALLOUT_FOLDS: usize = 1 << 20;
+
+/// A foldable callout's first block with a chevron after its title; folded,
+/// the title alone (the first paragraph shares the title's block).
+fn fold_callout_title(runs: &[smd_document::Run], open: bool) -> Vec<smd_document::Run> {
+    let chevron = if open { "\u{2002}▾" } else { "\u{2002}▸" };
+    let mut out = Vec::with_capacity(runs.len() + 1);
+    for (index, run) in runs.iter().enumerate() {
+        if let Some(at) = run.text.find('\n') {
+            let mut title = run.clone();
+            title.text = format!("{}{chevron}", &run.text[..at]);
+            out.push(title);
+            if open {
+                let mut rest = run.clone();
+                rest.text = run.text[at..].to_string();
+                out.push(rest);
+                out.extend(runs[index + 1..].iter().cloned());
+            }
+            return out;
+        }
+        out.push(run.clone());
+    }
+    if let Some(last) = out.last_mut() {
+        last.text.push_str(chevron);
+    }
+    out
+}
 
 fn preview_buffer(
     blocks: &[smd_document::Block],
@@ -2530,6 +2558,20 @@ fn preview_buffer_with(
     // `<details>` sections: how many met so far, and the end of a hidden body.
     let mut details_seen = 0usize;
     let mut hidden_until = 0usize;
+    // Foldable callouts (`[!kind]-`/`[!kind]+`), numbered apart from `<details>`.
+    let mut callouts_seen = 0usize;
+    // Their title blocks, with the chevron (and folded to the title), made
+    // first: links borrow from the runs until the end.
+    let folded_titles: std::collections::HashMap<usize, Vec<smd_document::Run>> = blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| Some((index, block.callout_start.as_ref().and(block.callout_fold)?)))
+        .enumerate()
+        .map(|(number, (index, initial))| {
+            let open = initial != toggled.contains(&(CALLOUT_FOLDS + number));
+            (index, fold_callout_title(&blocks[index].runs, open))
+        })
+        .collect();
     while let Some((index, block)) = rows.next() {
         let details = block.details.map(|details| {
             details_seen += 1;
@@ -2563,6 +2605,18 @@ fn preview_buffer_with(
         if let Some(kind) = block.callout_start.as_deref() {
             active_callout = Some((start, decorations::callout_color(kind), flows.len(), decorations::callout_icon(kind)));
         }
+        // A foldable callout: its title toggles it; folded, only the title
+        // shows and the callout's other blocks are skipped (as `<details>`).
+        let callout_fold = block.callout_start.as_ref().and(block.callout_fold).map(|initial| {
+            callouts_seen += 1;
+            let number = CALLOUT_FOLDS + callouts_seen - 1;
+            let open = initial != toggled.contains(&number);
+            if !open && !block.callout_end {
+                let last = blocks[index..].iter().position(|next| next.callout_end).map_or(blocks.len() - 1, |at| index + at);
+                hidden_until = last + 1;
+            }
+            (number, open)
+        });
         let mut flow = Flow::new(start, block.list_depth, em);
         if block.kind == BlockKind::TableRow && block.table_header {
             let end = blocks[index + 1..]
@@ -2679,7 +2733,7 @@ fn preview_buffer_with(
                 offset += 2;
                 summaries.push((number, start));
             }
-            let runs = &block.runs;
+            let runs = folded_titles.get(&index).unwrap_or(&block.runs);
             for (position, run) in runs.iter().enumerate() {
                 let display = matches!(run.kind, RunKind::DisplayMath | RunKind::Image);
                 if display && !text.ends_with('\n') {
@@ -2904,6 +2958,9 @@ fn preview_buffer_with(
                         .chars()
                         .count() as i32;
                 callout_titles.push((start, end, accent));
+                if let Some((number, _)) = callout_fold {
+                    summary_links.push((format!("{DETAILS_LINK}{number}"), start, end));
+                }
                 ranges.push((callout_title.clone(), start, end));
                 ranges.push((callout_title_indent.clone(), start, end));
                 flow.top = Gap::margin(0.25 * 0.89 * em);
@@ -3362,5 +3419,22 @@ mod html_read_tests {
         let (text, _) = read(&[0, 1].into_iter().collect());
         assert!(text.contains("▾\u{2002}More") && text.contains("Hidden body"), "{text}");
         assert!(text.contains("▸\u{2002}Shown") && !text.contains("Visible body") && text.contains("After"), "{text}");
+    }
+
+    #[gtk::test]
+    fn callouts_fold_as_obsidian() {
+        let note = "> [!answer]- Show the answer\n> The answer is 42.\n>\n> More detail.\n\n> [!tip]+ Open tip\n> Tip body.\n\nAfter\n";
+        let blocks = smd_document::rich_presentation_html(note);
+        let read = |toggled: &std::collections::HashSet<usize>| {
+            let (buffer, ..) = preview_buffer_with(&blocks, 18.0, false, false, toggled);
+            (buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).to_string(), buffer)
+        };
+        let (text, buffer) = read(&Default::default());
+        assert!(text.contains("Show the answer\u{2002}▸") && !text.contains("42") && !text.contains("More detail"), "{text}");
+        assert!(text.contains("Open tip\u{2002}▾") && text.contains("Tip body") && text.contains("After"), "{text}");
+        let title = text[..text.find("Show the").unwrap()].chars().count() as i32;
+        assert_eq!(links::href_at(&buffer.iter_at_offset(title)).as_deref(), Some(format!("reze-details:{}", super::CALLOUT_FOLDS).as_str()));
+        let (text, _) = read(&[super::CALLOUT_FOLDS, super::CALLOUT_FOLDS + 1].into_iter().collect());
+        assert!(text.contains("The answer is 42") && text.contains("More detail") && !text.contains("Tip body") && text.contains("After"), "{text}");
     }
 }
