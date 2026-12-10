@@ -169,6 +169,8 @@ fn pad(block: &NSTextBlock, x: f64, y: f64) {
     }
 }
 
+/// Margins sit outside a block's border and fill. AppKit ignores a table's
+/// own margins, so tables carry them on their cells.
 fn margin(block: &NSTextBlock, left: f64, top: f64, bottom: f64) {
     let absolute = NSTextBlockValueType::AbsoluteValueType;
     block.setWidth_type_forLayer_edge(left, absolute, NSTextBlockLayer::Margin, NSRectEdge::MinX);
@@ -306,7 +308,6 @@ impl Writer<'_> {
         holder.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::AutomaticLayoutAlgorithm);
         holder.setValue_type_forDimension(100.0, NSTextBlockValueType::PercentageValueType, NSTextBlockDimension::Width);
         let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
-        margin(&holder, indent, 4.0, 16.0);
         let cell = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(
             NSTextTableBlock::alloc(),
             &holder,
@@ -317,6 +318,7 @@ impl Writer<'_> {
         );
         cell.setBackgroundColor(Some(&ink.code));
         pad(&cell, CODE_PAD.0, CODE_PAD.1);
+        margin(&cell, indent, 4.0, 16.0);
         let frame: Retained<NSTextBlock> = Retained::into_super(cell);
         let language = block.language.trim();
         if !language.is_empty() {
@@ -350,7 +352,6 @@ impl Writer<'_> {
         table.setCollapsesBorders(true);
         table.setHidesEmptyCells(false);
         let indent = 22.0 * f64::from(rows[0].list_depth.max(rows[0].quote_depth));
-        margin(&table, indent, 4.0, 16.0);
         let room = ((self.page.width - indent) / columns as f64 - 2.0 * CELL_PAD.0).max(48.0);
         for (index, (row, cells)) in rows.iter().zip(&grid).enumerate() {
             let header = row.table_header;
@@ -367,6 +368,9 @@ impl Writer<'_> {
                 cell.setBorderColor(Some(&ink.line));
                 cell.setBackgroundColor(Some(if header { &ink.raised } else { &ink.paper }));
                 pad(&cell, CELL_PAD.0, CELL_PAD.1);
+                let top = if index == 0 { 4.0 } else { 0.0 };
+                let bottom = if index + 1 == rows.len() { 16.0 } else { 0.0 };
+                margin(&cell, if column == 0 { indent } else { 0.0 }, top, bottom);
                 let para = paragraph(0.0, 0.0, 0.0, 1.25);
                 in_block(&para, objc2::rc::Retained::into_super(cell));
                 if let Some(runs) = cells.get(column) {
