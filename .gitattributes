@@ -1,1 +1,5 @@
 package-lock.json text eol=lf
+# Keep GitHub's language bar about the apps: the website and bundled
+# licence pages are not counted.
+website/** linguist-documentation
+desktop/licenses/** linguist-documentation

@@ -4,7 +4,10 @@ never keep a stale capture under an unchanged filename (assets are cached 7 days
 import hashlib, pathlib, re
 
 site = pathlib.Path(__file__).resolve().parent
-for page in ['index.html']:
+# styles.css first: its font URLs must carry the same ?v as index.html's
+# preload (else the browser fetches the font twice and warns), and its own
+# hash must include them.
+for page in ['styles.css', 'index.html']:
     p = site / page
     s = p.read_text()
 
