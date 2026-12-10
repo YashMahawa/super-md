@@ -373,6 +373,11 @@ impl Projection {
                 && self.size.get() == size
                 && self.cached_paper.get() == paper
                 && self.parsed_version.get() == Some(self.source_version.get());
+            if !kept {
+                // Drop the stale text before Live is active: emptying it
+                // while active would be mirrored into the note itself.
+                self.clear();
+            }
             self.active.set(true);
             self.size.set(size);
             if kept {
@@ -415,7 +420,6 @@ impl Projection {
                 crate::memory::mode_shown("kept");
                 return;
             }
-            self.clear();
             if self.cached_paper.replace(paper) != paper {
                 self.cached.borrow_mut().clear();
             }
@@ -642,8 +646,11 @@ impl Projection {
     fn clear(&self) {
         self.kept.set(None);
         self.kept_children.take();
+        // Never mirrored into the note: this only drops Live's copy.
+        let applying = self.applying.replace(true);
         self.delete_all_placements();
         self.buffer.set_text("");
+        self.applying.set(applying);
         self.elements.borrow_mut().clear();
         self.parsed_version.set(None);
         self.palette_version
@@ -1599,6 +1606,36 @@ mod tests {
         assert_eq!(text(&source), original);
         projected.clear_find();
         assert!(projected.find_range().is_none());
+    }
+
+    /// Live → Source → an edit → Live: the kept Live text is stale and
+    /// dropped. Dropping it once deleted the note (it ran with Live already
+    /// active, so the emptied copy was mirrored into the source).
+    #[gtk::test]
+    fn returning_to_live_after_a_source_edit_keeps_the_note() {
+        let source = gtk::TextBuffer::new(None);
+        let original = "# Title\n\nπ $x^2$ and **bold**\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n";
+        source.set_text(original);
+        let view = crate::decorations::ReaderView::new();
+        view.set_buffer(Some(&source));
+        let projected = Projection::new(
+            &view,
+            &source,
+            gio::File::for_path("/tmp/supermd-live-return-test.md"),
+            note::Format::Markdown { utf8_bom: false },
+        );
+        projected.toggle(true, 18.0);
+        // As if the parse had landed, so leaving keeps the Live text.
+        projected.parsed_version.set(Some(projected.source_version.get()));
+        projected.toggle(false, 18.0);
+        assert!(projected.kept.get().is_some());
+        source.insert(&mut source.end_iter(), "xyz");
+        projected.toggle(true, 18.0);
+        let edited = format!("{original}xyz");
+        assert_eq!(text(&source), edited);
+        assert_eq!(text(&view.buffer()), edited);
+        projected.toggle(false, 18.0);
+        assert_eq!(text(&source), edited);
     }
 
     #[gtk::test]
