@@ -43,6 +43,8 @@ mod sidebar;
 mod search_panel;
 #[cfg(target_os = "macos")]
 mod split;
+#[cfg(target_os = "macos")]
+mod youtube;
 // The Windows app's folder walker, shared.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[path = "../../windows-native/src/workspace.rs"]

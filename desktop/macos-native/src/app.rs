@@ -259,6 +259,15 @@ define_class!(
             }
         }
 
+        #[unsafe(method(youtubeArrived:))]
+        fn youtube_arrived(&self, _sender: Option<&AnyObject>) {
+            match self.mode() {
+                Mode::Read => self.render(true),
+                Mode::Split => self.render_split(),
+                _ => {}
+            }
+        }
+
         #[unsafe(method(splitScrolled:))]
         fn split_scrolled(&self, notification: &NSNotification) {
             self.follow_split(notification);

@@ -296,7 +296,13 @@ impl Writer<'_> {
                 }
             }
             if run.kind == RunKind::Image {
-                if let Some(picture) = run.target.as_deref().and_then(|target| self.picture(target, room)) {
+                // A YouTube thumbnail is GTK's card (title, play button).
+                let card = run
+                    .target
+                    .as_deref()
+                    .and_then(smd_document::editing::youtube_thumbnail_id)
+                    .and_then(|id| crate::youtube::card(id, &run.text, room));
+                if let Some(picture) = card.or_else(|| run.target.as_deref().and_then(|target| self.picture(target, room))) {
                     append_attachment(&self.out, &picture, para);
                     continue;
                 }
@@ -603,11 +609,16 @@ impl Writer<'_> {
         }
         let (mut widths, scroll) = smd_document::table_layout::table_column_widths(&measures, room as f32, body() as f32);
         if scroll {
-            // Text can't scroll one table sideways here: the least widths
-            // shrink together to the column instead of running off it.
+            // One table can't scroll sideways inside the text here (GTK's
+            // does): the least widths and the cells' text shrink together
+            // to the column, so words stay whole instead of breaking.
             let total: f32 = widths.iter().sum();
             if total > 0.0 {
-                widths.iter_mut().for_each(|width| *width *= room as f32 / total);
+                let fit = (room as f32 / total).min(1.0);
+                widths.iter_mut().for_each(|width| *width *= fit);
+                for piece in pieces.iter().flatten() {
+                    shrink(piece, f64::from(fit));
+                }
             }
         }
         let table = NSTextTable::new();
@@ -654,6 +665,23 @@ impl Writer<'_> {
     }
 }
 
+/// Scale a laid-out cell's text by `fit` (its pictures keep their size).
+fn shrink(piece: &NSMutableAttributedString, fit: f64) {
+    let length = piece.length();
+    let mut at = 0;
+    while at < length {
+        let mut span = objc2_foundation::NSRange::new(0, 0);
+        let value = unsafe { piece.attribute_atIndex_effectiveRange(NSFontAttributeName, at, &mut span) };
+        if let Some(face) = value.and_then(|value| value.downcast::<NSFont>().ok()) {
+            let descriptor = face.fontDescriptor();
+            if let Some(smaller) = NSFont::fontWithDescriptor_size(&descriptor, face.pointSize() * fit) {
+                unsafe { piece.addAttribute_value_range(NSFontAttributeName, &smaller, span) };
+            }
+        }
+        at = (span.location + span.length).max(at + 1);
+    }
+}
+
 /// A laid-out cell's longest word, widest picture or formula, and width on
 /// one line, in points.
 fn measure_cell(piece: &NSMutableAttributedString) -> (f64, f64, f64) {
@@ -662,7 +690,8 @@ fn measure_cell(piece: &NSMutableAttributedString) -> (f64, f64, f64) {
     let text = piece.string().to_string();
     let chars = text.chars().count().max(1) as f64;
     let longest = text.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0) as f64;
-    let word = one * longest / chars;
+    // A little over, so the measured word never needs to break.
+    let word = one * longest / chars + 4.0;
     let mut object: f64 = 0.0;
     let length = piece.length();
     let mut at = 0;

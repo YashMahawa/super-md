@@ -29,3 +29,7 @@ A line with <kbd>Ctrl</kbd> + <kbd>S</kbd> and <mark>marked</mark> words.
 Hidden until opened.
 
 </details>
+
+## Watch
+
+[![Normal modes of coupled pendulums](https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg)](https://www.youtube.com/watch?v=dQw4w9WgXcQ)
