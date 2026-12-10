@@ -162,7 +162,7 @@ jobs:
           shot source source '{"scheme":"light"}'
           shot read-dark read '{"scheme":"dark"}'
           # Down the note, light and dark: a long note shows every part.
-          for at in 25 50 75 100; do
+          for at in 15 30 45 60 75 90 100; do
             shot "read-$at" read '{"scheme":"light"}' --scroll "$(awk "BEGIN{print $at/100}")"
             shot "read-dark-$at" read '{"scheme":"dark"}' --scroll "$(awk "BEGIN{print $at/100}")"
           done

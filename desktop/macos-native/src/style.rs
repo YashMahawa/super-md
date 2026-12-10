@@ -360,7 +360,10 @@ impl Writer<'_> {
                 strike: false,
                 shade: None,
             };
-            append(&self.out, &format!("{}\n", language.to_uppercase()), &look);
+            // Reze's own fences by their Reze names (`smd-chart` → `reze-chart`), as GTK.
+            let name = language.to_lowercase();
+            let name = name.strip_prefix("smd-").map_or(name.clone(), |rest| format!("reze-{rest}"));
+            append(&self.out, &format!("{}\n", name.to_uppercase()), &look);
         }
         let para = paragraph(0.0, 0.0, 0.0, 1.25);
         in_block(&para, frame);
