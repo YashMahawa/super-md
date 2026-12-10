@@ -147,6 +147,7 @@ fun reorderedNotes(notes: List<Note>, id: String, index: Int): List<Note> {
 }
 
 class StudioViewModel(app: Application, val workspaceKey: String = "main") : AndroidViewModel(app) {
+    init { GuardedIo.bind(app) }
     private val prefs = app.getSharedPreferences("studio", 0)
     private val confirmedTreeDocumentKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private fun isConfirmedTreeChild(treeUri: Uri, documentId: String): Boolean {
@@ -264,11 +265,11 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     private fun diskMatchesBaseline(target: Uri, note: Note, baselineAssets: JSONObject? = null): Boolean =
         if (note.portable) {
             val expectedAssets = baselineAssets ?: baselinePortableAssets(note)
-            resolver.openInputStream(target)?.use { stream ->
+            resolver.openGuardedInputStream(target)?.use { stream ->
                 media.portableEnvelopeMatches(stream, note.saved, expectedAssets)
             } ?: error("Cannot read the current portable note")
         } else {
-            val current = resolver.openInputStream(target)?.use { readLimited(it, 20_000_000).toString(Charsets.UTF_8).removePrefix("\uFEFF") }
+            val current = resolver.openGuardedInputStream(target)?.use { readLimited(it, 20_000_000).toString(Charsets.UTF_8).removePrefix("\uFEFF") }
                 ?: error("Cannot read the current note")
             current == note.saved.removePrefix("\uFEFF")
         }
@@ -701,7 +702,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             if(!remember)delay(250)
             try {
                 val canonical=withContext(Dispatchers.IO){
-                    val raw = resolver.openInputStream(uri)?.use(::readBoundedThemeStream) ?: error("Cannot read theme")
+                    val raw = resolver.openGuardedInputStream(uri)?.use(::readBoundedThemeStream) ?: error("Cannot read theme")
                     validateThemeRaw(raw, themeValidator)
                 }
                 val name = JSONObject(canonical).getString("name")
@@ -750,7 +751,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     }
     fun exportCustomTheme(uri:Uri)=viewModelScope.launch {
         val raw=themeForSharing(mutable.value)
-        try{withContext(Dispatchers.IO){resolver.openOutputStream(uri,"wt")?.use {it.write(raw.toByteArray(Charsets.UTF_8))}?:error("Cannot write theme")};mutable.value=mutable.value.copy(message="Theme exported. Edit the JSON and import it to apply.")}
+        try{withContext(Dispatchers.IO){resolver.openGuardedOutputStream(uri,"wt")?.use {it.write(raw.toByteArray(Charsets.UTF_8))}?:error("Cannot write theme")};mutable.value=mutable.value.copy(message="Theme exported. Edit the JSON and import it to apply.")}
         catch(error:Exception){fail(t(R.string.could_not_export_theme, error.message.orEmpty()))}
     }
     private var metadataJob:Job?=null
@@ -986,7 +987,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                             try {
                                 staged.outputStream().use { if(note.portable) media.writeLocalPortable(it,note.content,note.assetDirectory) else it.write(note.content.toByteArray()) }
                                 if (!note.portable) copyAttachments(note,target)
-                                resolver.openOutputStream(target,"wt")?.use { staged.inputStream().use { input->input.copyTo(it) } } ?: error("Cannot write this document")
+                                resolver.openGuardedOutputStream(target,"wt")?.use { staged.inputStream().use { input->input.copyTo(it) } } ?: error("Cannot write this document")
                             } finally {staged.delete()}
                             target
                         }
@@ -1865,7 +1866,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                             confirmedTreeDocumentKeys.addAll(passLazy.value.confirmedTreeKeys)
                         }
                         val writable = documentAccess.hasWriteGrant(scopedTarget) &&
-                            runCatching { resolver.openFileDescriptor(scopedTarget, "rw")?.use { true } == true }.getOrDefault(false)
+                            runCatching { resolver.openGuardedFileDescriptor(scopedTarget, "rw")?.use { true } == true }.getOrDefault(false)
                         if (writable) raw to scopedTarget else null
                     }
                     val discoveredKeys = if (passLazy.isInitialized()) passLazy.value.confirmedTreeKeys else emptySet()
@@ -1948,7 +1949,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             val verifyStream = if (externalIntentFlags != null) {
                 ExternalDocumentEntryGuard.openVerifiedExternalInputStream(app, resolver, target, externalIntentFlags, externalCaller)
             } else {
-                resolver.openInputStream(target) ?: error("Document permission is unavailable; choose it again")
+                resolver.openGuardedInputStream(target) ?: error("Document permission is unavailable; choose it again")
             }
             verifyStream.use { }
             val keepExistingUri = existing.uri != null &&
@@ -1962,7 +1963,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         val inputStream = if (externalIntentFlags != null) {
             ExternalDocumentEntryGuard.openVerifiedExternalInputStream(app, resolver, target, externalIntentFlags, externalCaller)
         } else {
-            resolver.openInputStream(target) ?: error("Document permission is unavailable; choose it again")
+            resolver.openGuardedInputStream(target) ?: error("Document permission is unavailable; choose it again")
         }
         return inputStream.use { stream ->
             val name = resolveDisplayName(target)
@@ -2046,7 +2047,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     }
                     val candidateVerified = callerAllowsWrite &&
                         documentAccess.hasWriteGrant(writeTarget) &&
-                        runCatching { resolver.openFileDescriptor(writeTarget, "rw")?.use { true } == true }.getOrDefault(false)
+                        runCatching { resolver.openGuardedFileDescriptor(writeTarget, "rw")?.use { true } == true }.getOrDefault(false)
                     if (candidateVerified) {
                         if (writeTarget.toString() != loadedUriStr) {
                             loaded = loaded.copy(uri = writeTarget.toString())
@@ -2057,7 +2058,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                             writeTarget != parsedLoaded &&
                             callerAllowsWrite &&
                             documentAccess.hasWriteGrant(parsedLoaded) &&
-                            runCatching { resolver.openFileDescriptor(parsedLoaded, "rw")?.use { true } == true }.getOrDefault(false)
+                            runCatching { resolver.openGuardedFileDescriptor(parsedLoaded, "rw")?.use { true } == true }.getOrDefault(false)
                         if (fallbackLoadedVerified) {
                             loaded to DocumentWriteOpenState.RESTORED
                         } else {
@@ -2073,14 +2074,14 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     }
                     if (externalIntentFlags == null && documentAccess.hasWriteGrant(writeTarget) && writeTarget.toString() != loadedUriStr) {
                         val writeVerified = runCatching {
-                            resolver.openFileDescriptor(writeTarget, "rw")?.use { true } == true
+                            resolver.openGuardedFileDescriptor(writeTarget, "rw")?.use { true } == true
                         }.getOrDefault(false)
                         if (writeVerified) {
                             loaded = loaded.copy(uri = writeTarget.toString())
                             loaded to DocumentWriteOpenState.UNCHANGED
                         } else {
                             val loadedWritable = documentAccess.hasWriteGrant(parsedLoaded) &&
-                                runCatching { resolver.openFileDescriptor(parsedLoaded, "rw")?.use { true } == true }.getOrDefault(false)
+                                runCatching { resolver.openGuardedFileDescriptor(parsedLoaded, "rw")?.use { true } == true }.getOrDefault(false)
                             if (parsedLoaded.authority != ownShareAuthority && !loadedWritable) {
                                 loaded to DocumentWriteOpenState.BLOCKED
                             } else {
@@ -2196,7 +2197,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     ) {
         val staged = File(getApplication<Application>().cacheDir, "agent-portable-${UUID.randomUUID()}.smd.gz")
         try {
-            val backup = resolver.openInputStream(target)?.use { readLimited(it, 120_000_000) }
+            val backup = resolver.openGuardedInputStream(target)?.use { readLimited(it, 120_000_000) }
                 ?: error("Cannot read the current portable note")
             require(media.portableEnvelopeMatches(backup.inputStream(), savedBaselineMarkdown, baselineAssets)) {
                 diskChangedMessage
@@ -2206,12 +2207,12 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             verifyExportHeader(staged, NativeExportFormat.PORTABLE_SMD)
             val stagedBytes = staged.readBytes()
             prepareBeforeWrite()
-            val latestBytes = resolver.openInputStream(target)?.use { readLimited(it, 120_000_000) }
+            val latestBytes = resolver.openGuardedInputStream(target)?.use { readLimited(it, 120_000_000) }
                 ?: error("Cannot recheck the current portable note before saving")
             require(latestBytes.contentEquals(backup)) { "The portable note changed on disk; no changes were saved" }
             recheckSnapshotBeforeWrite()
             try {
-                resolver.openOutputStream(target, "wt")?.use { output -> staged.inputStream().use { it.copyTo(output) }; output.flush() }
+                resolver.openGuardedOutputStream(target, "wt")?.use { output -> staged.inputStream().use { it.copyTo(output) }; output.flush() }
                     ?: error(writeFailureMessage)
                 val postWriteObserver = portablePostWriteObserver
                 postWriteObserver?.takeIf { portablePostWriteObserver === it }?.invoke()
@@ -2219,14 +2220,14 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             } catch (error: Exception) {
                 withContext(kotlinx.coroutines.NonCancellable) {
                     runCatching {
-                        val current = resolver.openInputStream(target)?.use { readLimited(it, 120_000_000) }
+                        val current = resolver.openGuardedInputStream(target)?.use { readLimited(it, 120_000_000) }
                             ?: error("Cannot inspect the portable note after the failed write")
                         when (portableSaveRecovery(current, backup, stagedBytes)) {
                             PortableSaveRecovery.ORIGINAL_INTACT -> Unit
                             PortableSaveRecovery.RESTORE_OUR_WRITE -> {
-                                resolver.openOutputStream(target, "wt")?.use { it.write(backup); it.flush() }
+                                resolver.openGuardedOutputStream(target, "wt")?.use { it.write(backup); it.flush() }
                                     ?: error("Cannot restore the previous portable note")
-                                val restored = resolver.openInputStream(target)?.use { readLimited(it, 120_000_000) }
+                                val restored = resolver.openGuardedInputStream(target)?.use { readLimited(it, 120_000_000) }
                                 require(restored != null && restored.contentEquals(backup)) { "Cannot confirm restoration of the previous portable note" }
                             }
                             PortableSaveRecovery.LEAVE_CONCURRENT_BYTES -> error("The portable destination changed after the write; it was left intact to avoid overwriting newer bytes")
@@ -2732,7 +2733,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 val destination = if (uri != null) prepareExportDestination(target, NativeExportFormat.MARKDOWN, allowRename = true) else resolveVerifiedWriteDestination(target)
                 if (guardDisk && !diskMatchesBaseline(destination, note)) throw ExternalConflictDetectedException()
                 copyAttachments(note, destination)
-                resolver.openOutputStream(destination, "wt")?.use { it.write(note.content.toByteArray()) } ?: error("Writing permission is unavailable; use Save as")
+                resolver.openGuardedOutputStream(destination, "wt")?.use { it.write(note.content.toByteArray()) } ?: error("Writing permission is unavailable; use Save as")
                 documentAccess.persist(destination)
                 val resolvedName = resolveDisplayName(destination) ?: ExportFilename.suggestedName(note.name, NativeExportFormat.MARKDOWN)
                 Triple(destination, resolvedName, resolveOpenFolderRelativeOnIo(destination))
@@ -2860,7 +2861,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                                 ?: error("The selected folder could not create '$fileName'")
                             val createdUri = canonicalTreeScopedUri(resolvedParent.treeUri, rawCreatedUri)
                             try {
-                                resolver.openOutputStream(createdUri, "wt")?.use { out ->
+                                resolver.openGuardedOutputStream(createdUri, "wt")?.use { out ->
                                     staged?.inputStream()?.use { it.copyTo(out) }
                                     out.flush()
                                 } ?: error("Could not write to '$fileName'")
@@ -3253,7 +3254,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                         canonicalTreeDocumentKey(candidate.uri)?.let(confirmedTreeDocumentKeys::add)
                         val targetUri = documentAccess.resolve(candidate.uri)
                         if (documentAccess.hasReadGrant(targetUri) &&
-                            runCatching { resolver.openInputStream(targetUri)?.use { true } == true }.getOrDefault(false)
+                            runCatching { resolver.openGuardedInputStream(targetUri)?.use { true } == true }.getOrDefault(false)
                         ) {
                             return candidate.copy(uri = targetUri)
                         }
@@ -3318,7 +3319,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                             continue
                         }
                         val readable = try {
-                            resolver.openInputStream(candidateUri)?.use { true } == true
+                            resolver.openGuardedInputStream(candidateUri)?.use { true } == true
                         } catch (_: java.io.FileNotFoundException) {
                             false
                         } catch (error: Exception) {
@@ -3357,7 +3358,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 linkedAssetUri(sourceNote, cleaned)?.let { grantedUri ->
                     val resolvedGranted = documentAccess.resolve(grantedUri)
                     val grantedReadable = documentAccess.hasReadGrant(resolvedGranted) &&
-                        runCatching { resolver.openInputStream(resolvedGranted)?.use { true } == true }.getOrDefault(false)
+                        runCatching { resolver.openGuardedInputStream(resolvedGranted)?.use { true } == true }.getOrDefault(false)
                     if (grantedReadable) {
                         val firstParts = candidateLists.first()
                         return@withContext WorkspaceResolvedNote(resolvedGranted, firstParts.last(), firstParts.joinToString("/"))
@@ -3382,7 +3383,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                         continue
                     }
                     val readable = try {
-                        resolver.openInputStream(candidateUri)?.use { true } == true
+                        resolver.openGuardedInputStream(candidateUri)?.use { true } == true
                     } catch (_: java.io.FileNotFoundException) {
                         false
                     } catch (error: Exception) {
@@ -3429,7 +3430,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             // Up to 64 KB of the linked note, for the long-press preview card.
             val text = withContext(Dispatchers.IO) {
                 runCatching {
-                    resolver.openInputStream(resolved.uri)?.use { stream ->
+                    resolver.openGuardedInputStream(resolved.uri)?.use { stream ->
                         val bytes = ByteArray(64 * 1024)
                         var read = 0
                         while (read < bytes.size) { val n = stream.read(bytes, read, bytes.size - read); if (n < 0) break; read += n }
@@ -3522,7 +3523,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             var diskAssets: String? = null
             try {
                 // Refuse to overwrite a portable file whose saved bytes changed outside this app.
-                val disk = resolver.openInputStream(noteUri)?.use(media::openFmd) ?: error("Cannot read the current portable note")
+                val disk = resolver.openGuardedInputStream(noteUri)?.use(media::openFmd) ?: error("Cannot read the current portable note")
                 diskAssets = disk.directory
                 require(disk.markdown == note.saved) { "The portable note's Markdown changed on disk; reopen it before replacement" }
                 val sources = JSONArray(markdownImageSourcesJson(note.content))
@@ -3547,7 +3548,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 }
                 stagedNote.outputStream().use { media.writeLocalPortable(it, note.content, note.assetDirectory) }
                 verifyExportHeader(stagedNote, NativeExportFormat.PORTABLE_SMD)
-                resolver.openOutputStream(noteUri, "wt")?.use { output -> stagedNote.inputStream().use { it.copyTo(output) } }
+                resolver.openGuardedOutputStream(noteUri, "wt")?.use { output -> stagedNote.inputStream().use { it.copyTo(output) } }
                     ?: error("Cannot save the updated portable note")
                 withContext(Dispatchers.Main) {
                     invalidateNoteAssets(id)
@@ -3699,12 +3700,12 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             val name = source.substringAfter('/')
             val existing = assets.findFile(name)
             if (existing != null) {
-                val bytes = resolver.openInputStream(existing.uri)?.use { readLimited(it, 25_000_000) }
+                val bytes = resolver.openGuardedInputStream(existing.uri)?.use { readLimited(it, 25_000_000) }
                 require(bytes != null && bytes.contentEquals(file.readBytes())) { "A different image already exists at assets/$name; use FMD export instead." }
             } else {
                 val type = media.data(file).substringAfter("data:").substringBefore(';')
                 val target = assets.createFile(type, name) ?: error("Cannot create image $name")
-                resolver.openOutputStream(target.uri, "wt")?.use { output -> file.inputStream().use { it.copyTo(output) } } ?: error("Cannot write image")
+                resolver.openGuardedOutputStream(target.uri, "wt")?.use { output -> file.inputStream().use { it.copyTo(output) } } ?: error("Cannot write image")
             }
         }
         readerFolderIndex.clear()
@@ -3771,7 +3772,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 } else null
                 staged.outputStream().use { media.writeFmd(it, content, effectiveAssets, savedPortableAssets[effectiveId]) }
                 verifyExportHeader(staged, NativeExportFormat.PORTABLE_SMD)
-                resolver.openOutputStream(destination, "wt")?.use { output -> staged.inputStream().use { it.copyTo(output) } } ?: error("Cannot write portable file")
+                resolver.openGuardedOutputStream(destination, "wt")?.use { output -> staged.inputStream().use { it.copyTo(output) } } ?: error("Cannot write portable file")
                 documentAccess.persist(destination)
                 val savedName = if (rebindId != null) {
                     resolveDisplayName(destination) ?: ExportFilename.suggestedName(note.name, NativeExportFormat.PORTABLE_SMD)
@@ -3883,7 +3884,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 check(job.beginPublishing()) { "PDF export cancelled" }
                 onPublishing?.invoke(job)
             }
-            resolver.openOutputStream(outputTarget, "wt")?.use { stream -> output.inputStream().use { it.copyTo(stream) } } ?: error("Cannot write PDF destination")
+            resolver.openGuardedOutputStream(outputTarget, "wt")?.use { stream -> output.inputStream().use { it.copyTo(stream) } } ?: error("Cannot write PDF destination")
             job?.succeed()
             withContext(Dispatchers.Main) { if (!finishShare(outputTarget)) mutable.value = mutable.value.copy(busy = false, exported = ExportedFile(outputTarget.toString(), exportName(outputTarget), "application/pdf", null)); outputUri = null; pdfDestinationIsNew = false }
         } catch (error: Exception) {

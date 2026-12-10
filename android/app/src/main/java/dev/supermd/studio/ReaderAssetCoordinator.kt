@@ -60,7 +60,7 @@ internal class ReaderAssetCoordinator(
         require(Uri.decode(source).substringBefore('?').substringBefore('#').substringAfterLast('.').lowercase() in setOf("mmd", "mermaid")) { "Choose a Mermaid source file" }
         val uri = resolveLinkedAssetUri(noteForAsset(document), source)
         querySafAssetMetadata(resolver, uri)
-        val bytes = resolver.openInputStream(uri)?.use { readLimited(it, 2_000_000) } ?: error("Cannot read diagram source")
+        val bytes = resolver.openGuardedInputStream(uri)?.use { readLimited(it, 2_000_000) } ?: error("Cannot read diagram source")
         val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(bytes)).toString()
         JSONObject().put("text", text)
@@ -72,7 +72,7 @@ internal class ReaderAssetCoordinator(
         val uri = resolveLinkedAssetUri(note, source)
         val meta = querySafAssetMetadata(resolver, uri)
         if (meta.size >= 0L) require(meta.size <= MAX_READER_ASSET_BYTES) { "Image exceeds 25 MB" }
-        val bytes = resolver.openInputStream(uri)?.use { readLimited(it, 25_000_000) } ?: error("Cannot read image")
+        val bytes = resolver.openGuardedInputStream(uri)?.use { readLimited(it, 25_000_000) } ?: error("Cannot read image")
         val mime = media.imageMime(meta.displayName ?: Uri.decode(source).substringAfterLast('/'), meta.mimeType)
         "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
     }
@@ -83,7 +83,7 @@ internal class ReaderAssetCoordinator(
         val uri = resolveLinkedAssetUri(note, source)
         val meta = querySafAssetMetadata(resolver, uri)
         if (meta.size >= 0L) require(meta.size <= MAX_READER_ASSET_BYTES) { "Image exceeds 25 MB" }
-        val open = { resolver.openInputStream(uri) ?: error("Cannot read image") }
+        val open = { resolver.openGuardedInputStream(uri) ?: error("Cannot read image") }
         val mime = media.imageMime(meta.displayName ?: Uri.decode(source).substringAfterLast('/'), meta.mimeType)
         val identity = "${note.id}|$source|$uri"
         val fingerprint = readerAssetFingerprint(identity, meta.size, meta.lastModified, open)

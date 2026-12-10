@@ -267,6 +267,9 @@ internal object ExternalDocumentEntryGuard {
         }
     }
 
+    /** The opened descriptor's real file is not app-private (for [GuardedIo]). */
+    internal fun verifyDescriptor(context: Context, uri: Uri, pfd: ParcelFileDescriptor) = verifyOpenedDescriptor(context, uri, pfd)
+
     private fun verifyOpenedDescriptor(context: Context, uri: Uri, pfd: ParcelFileDescriptor) {
         val stat = runCatching { Os.fstat(pfd.fileDescriptor) }.getOrNull()
         if (stat != null && stat.st_mode != 0) {
@@ -306,6 +309,12 @@ internal object ExternalDocumentEntryGuard {
                 ?.takeIf(String::isNotBlank)?.let { return it }
         }
         return null
+    }
+
+    /** Inside Reze's own storage (its data, files and cache folders). */
+    internal fun isAppOwnPath(context: Context, rawPath: String): Boolean {
+        val normalized = runCatching { Paths.get(rawPath).normalize().toString() }.getOrDefault(rawPath)
+        return appPrivateRoots(context).any { isSameOrChildPath(normalized, it) }
     }
 
     internal fun isForbiddenExternalPath(context: Context, rawPath: String): Boolean {

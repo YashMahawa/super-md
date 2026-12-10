@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
         override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = StudioViewModel(application, workspaceKey) as T
     } }
     override fun onCreate(savedInstanceState: Bundle?) {
+        GuardedIo.bind(this)
         super.onCreate(savedInstanceState)
         workspaceKey = (savedInstanceState?.getString("workspace") ?: intent.getStringExtra("workspace") ?: "main").takeIf { it == "main" || runCatching { java.util.UUID.fromString(it) }.isSuccess } ?: "main"
         enableEdgeToEdge()
@@ -1592,7 +1593,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         activity.incomingPicture = null
         when (incoming) {
             is IncomingPicture.View -> viewer = ViewerRequest(incoming.name) { maxSide ->
-                decodeViewerContent({ activity.contentResolver.openInputStream(incoming.uri) ?: error("unreadable") }, incoming.mime, maxSide)
+                decodeViewerContent({ activity.contentResolver.openGuardedInputStream(incoming.uri) ?: error("unreadable") }, incoming.mime, maxSide)
             }
             is IncomingPicture.Share -> {
                 imageNote = state.active.id
@@ -2766,7 +2767,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(mimeType)) { uri ->
         val bytes = pendingBytes; pendingBytes = null
         if (uri != null && bytes != null) runCatching {
-            currentResolver.openOutputStream(uri, "w")?.use { it.write(bytes); it.flush() } ?: error(missingStreamError)
+            currentResolver.openGuardedOutputStream(uri, "w")?.use { it.write(bytes); it.flush() } ?: error(missingStreamError)
         }.onSuccess { currentOnMessage(successMessage) }.onFailure { currentOnMessage("$failurePrefix: ${it.message}") }
     }
     return { suggestedName, bytes -> pendingBytes = bytes; launcher.launch(suggestedName) }
@@ -2800,7 +2801,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     val pairingImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val raw = runCatching { withContext(Dispatchers.IO) {
-                activity.contentResolver.openInputStream(uri)?.use { input ->
+                activity.contentResolver.openGuardedInputStream(uri)?.use { input ->
                     val bytes = ByteArray(8 * 1024 + 1); val count = input.read(bytes)
                     require(count in 1..8 * 1024) { activity.getString(R.string.pairing_empty) }
                     String(bytes, 0, count, Charsets.UTF_8)

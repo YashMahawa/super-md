@@ -370,7 +370,7 @@ class MediaStorage(private val context: Context) {
                 continue
             }
             require(result.length() < 32) { "Insert at most 32 images at a time" }
-            val bytes = context.contentResolver.openInputStream(uri)?.use { readLimited(it, 25_000_000) } ?: error("Image permission is unavailable")
+            val bytes = context.contentResolver.openGuardedInputStream(uri)?.use { readLimited(it, 25_000_000) } ?: error("Image permission is unavailable")
             val validSignature = runCatching { requireMediaSignature(resolvedMime, bytes) }.isSuccess
             if (!validSignature) {
                 skipped++

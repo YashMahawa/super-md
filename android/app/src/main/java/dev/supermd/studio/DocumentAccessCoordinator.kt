@@ -177,7 +177,7 @@ internal class DocumentAccessCoordinator(
                     documentAccess.persist(chosen)
                     val name = DocumentFile.fromSingleUri(app, chosen)?.name
                     require(name == request.name) { "Choose ${request.name}; the selected file has a different name." }
-                    resolver.openFileDescriptor(chosen, "r")?.use { } ?: error("Android did not grant read access")
+                    resolver.openGuardedFileDescriptor(chosen, "r")?.use { } ?: error("Android did not grant read access")
                 }
                 rememberLinkedAsset(note, request.assetSource, chosen)
                 promptedAssetAccess.remove("${note.id}\n${request.assetSource}")
@@ -196,20 +196,20 @@ internal class DocumentAccessCoordinator(
                 if (request.writing && DocumentsContract.isTreeUri(target) && !documentAccess.hasWriteGrant(target)) {
                     throw SecurityException("Android did not grant write access to this file")
                 }
-                resolver.openFileDescriptor(target, if (request.writing) "rw" else "r")?.use { }
+                resolver.openGuardedFileDescriptor(target, if (request.writing) "rw" else "r")?.use { }
                     ?: error("Android did not grant access to this file")
                 if (request.writing) {
                     target to true
                 } else {
                     val writeCandidate = documentAccess.resolve(chosen, writing = true)
                     val candidateWritable = documentAccess.hasWriteGrant(writeCandidate) &&
-                        runCatching { resolver.openFileDescriptor(writeCandidate, "rw")?.use { true } == true }.getOrDefault(false)
+                        runCatching { resolver.openGuardedFileDescriptor(writeCandidate, "rw")?.use { true } == true }.getOrDefault(false)
                     if (candidateWritable) {
                         writeCandidate to true
                     } else {
                         val targetWritable = target != writeCandidate &&
                             documentAccess.hasWriteGrant(target) &&
-                            runCatching { resolver.openFileDescriptor(target, "rw")?.use { true } == true }.getOrDefault(false)
+                            runCatching { resolver.openGuardedFileDescriptor(target, "rw")?.use { true } == true }.getOrDefault(false)
                         target to targetWritable
                     }
                 }
@@ -227,7 +227,7 @@ internal class DocumentAccessCoordinator(
                 val keepExistingNoteUri = !writeRestored &&
                     DocumentsContract.isTreeUri(resolved) &&
                     documentAccess.resolveReadAccess(resolved) is SafReadAccess.PendingTreeMembership &&
-                    runCatching { resolver.openFileDescriptor(Uri.parse(existingNoteUri), "r")?.use { true } == true }.getOrDefault(false)
+                    runCatching { resolver.openGuardedFileDescriptor(Uri.parse(existingNoteUri), "r")?.use { true } == true }.getOrDefault(false)
                 val updatedNoteUri = if (keepExistingNoteUri) existingNoteUri else resolved.toString()
                 val currentActiveId = readState().active.id
                 var barrierRejected = false

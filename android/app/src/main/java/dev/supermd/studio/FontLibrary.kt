@@ -30,7 +30,7 @@ class FontLibrary(private val context: Context) {
         val name = DocumentFile.fromSingleUri(context, uri)?.name ?: "Font.ttf"
         val extension = name.substringAfterLast('.').lowercase()
         require(extension in listOf("ttf", "otf")) { "Choose a TTF or OTF font under 20 MB" }
-        val bytes = context.contentResolver.openInputStream(uri)?.use { readLimited(it, 20_000_000) } ?: error("Cannot read this font")
+        val bytes = context.contentResolver.openGuardedInputStream(uri)?.use { readLimited(it, 20_000_000) } ?: error("Cannot read this font")
         require(bytes.isNotEmpty()) { "This font is empty" }
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val file = File(directory, "$hash.$extension")

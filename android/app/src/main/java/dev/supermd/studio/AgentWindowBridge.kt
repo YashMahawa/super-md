@@ -109,7 +109,7 @@ internal class AgentWindowController(
         val remaining = artifact.bytes - offset
         val size = minOf(limit.toLong(), remaining).toInt()
         val body = ByteArray(size)
-        activity.contentResolver.openInputStream(artifact.uri)?.use { input ->
+        activity.contentResolver.openGuardedInputStream(artifact.uri)?.use { input ->
             var skipped = 0L
             while (skipped < offset) {
                 val amount = input.skip(offset - skipped)
@@ -134,7 +134,7 @@ internal class AgentWindowController(
     private fun fingerprintAgentExport(uri: Uri): Pair<Long, String> {
         val digest = MessageDigest.getInstance("SHA-256")
         var bytes = 0L
-        activity.contentResolver.openInputStream(uri)?.use { input ->
+        activity.contentResolver.openGuardedInputStream(uri)?.use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val count = input.read(buffer)

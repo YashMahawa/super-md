@@ -410,7 +410,7 @@ internal open class DocumentAccess(
         return try {
             val readTarget = resolve(uri, writing = false)
             val writeTarget = resolve(uri, writing = true)
-            val descriptor = resolver.openFileDescriptor(readTarget, "r")
+            val descriptor = resolver.openGuardedFileDescriptor(readTarget, "r")
                 ?: return DocumentWriteGuardOutcome.ORDINARY_PROVIDER_ERROR
             descriptor.use { }
             val effectiveWriteTarget = if (hasWriteGrant(writeTarget)) writeTarget else readTarget

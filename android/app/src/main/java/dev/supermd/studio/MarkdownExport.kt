@@ -171,7 +171,7 @@ internal class MarkdownExport(private val context: Context, val filename: String
                 }
                 val document = target.createFile(item.second, parts.last()) ?: error("Cannot create export file")
                 require(document.name == parts.last()) { "The provider changed an asset filename; use ZIP instead" }
-                context.contentResolver.openOutputStream(document.uri, "w")?.use { out -> item.first.inputStream().use { it.copyTo(out) } } ?: error("Cannot write export file")
+                context.contentResolver.openGuardedOutputStream(document.uri, "w")?.use { out -> item.first.inputStream().use { it.copyTo(out) } } ?: error("Cannot write export file")
                 if (path == filename) result = document.uri
             }
             return requireNotNull(result) to filename
@@ -194,7 +194,7 @@ internal class MarkdownExport(private val context: Context, val filename: String
                 }
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Cannot create Downloads export")
                 created += uri
-                resolver.openOutputStream(uri, "w")?.use { out -> item.first.inputStream().use { it.copyTo(out) } } ?: error("Cannot write Downloads export")
+                resolver.openGuardedOutputStream(uri, "w")?.use { out -> item.first.inputStream().use { it.copyTo(out) } } ?: error("Cannot write Downloads export")
                 resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { cursor ->
                     require(cursor.moveToFirst() && cursor.getString(0) == name) { "Android changed an asset filename; use ZIP instead" }
                 } ?: error("Cannot verify export filenames")

@@ -110,7 +110,7 @@ class AppUpdates internal constructor(
             // Persist ownership before copying so interrupted downloads can be cleaned up.
             saved.put("publicUri",uri.toString());saveReceipt(saved)
             try {
-                app.contentResolver.openOutputStream(uri)?.use{output->file.inputStream().use{it.copyTo(output)}} ?: error("Could not write Downloads entry")
+                app.contentResolver.openGuardedOutputStream(uri)?.use{output->file.inputStream().use{it.copyTo(output)}} ?: error("Could not write Downloads entry")
                 val updated=app.contentResolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)
                 val entry=app.contentResolver.query(uri,arrayOf(MediaStore.MediaColumns.SIZE,MediaStore.MediaColumns.IS_PENDING,MediaStore.MediaColumns.OWNER_PACKAGE_NAME),null,null,null)?.use{cursor->
                     if(cursor.moveToFirst())PublicUpdateEntry(cursor.getString(2),cursor.getLong(0),cursor.getInt(1)!=0) else null

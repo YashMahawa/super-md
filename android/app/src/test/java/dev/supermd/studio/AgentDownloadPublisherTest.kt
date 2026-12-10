@@ -50,6 +50,7 @@ class AgentDownloadPublisherTest {
     @Before
     fun setUp() {
         val app = RuntimeEnvironment.getApplication()
+        GuardedIo.bind(app)
         tempDir = Files.createTempDirectory("agent-download-publisher-test").toFile()
         downloadsProvider = TestDownloadsProvider(File(tempDir, "downloads").apply { mkdirs() }).apply {
             attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })

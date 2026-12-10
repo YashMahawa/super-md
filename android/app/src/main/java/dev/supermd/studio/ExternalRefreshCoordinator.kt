@@ -272,7 +272,7 @@ internal class ExternalRefreshCoordinator<Snapshot>(
                                 preIoBaselineAssets(snapshot) ?: baselinePortableAssets(note).also { writeResolvedBaseline(snapshot, it) }
                             } else null
                             val matches = try {
-                                val stream = resolver.openInputStream(target) ?: return@withLock
+                                val stream = resolver.openGuardedInputStream(target) ?: return@withLock
                                 stream.use { input ->
                                     if (note.portable) {
                                         media.portableEnvelopeMatches(input, note.saved, expectedAssets ?: JSONObject())
@@ -290,7 +290,7 @@ internal class ExternalRefreshCoordinator<Snapshot>(
                             if (!matches) dirtyConflicts[note.id] = snapshot
                         } else if (note.portable) {
                             val disk = try {
-                                resolver.openInputStream(target)?.use(media::openFmd)
+                                resolver.openGuardedInputStream(target)?.use(media::openFmd)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Throwable) {
@@ -313,7 +313,7 @@ internal class ExternalRefreshCoordinator<Snapshot>(
                             }
                         } else {
                             val text = try {
-                                resolver.openInputStream(target)?.use { readLimited(it, 20_000_000).toString(Charsets.UTF_8).removePrefix("\uFEFF") }
+                                resolver.openGuardedInputStream(target)?.use { readLimited(it, 20_000_000).toString(Charsets.UTF_8).removePrefix("\uFEFF") }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Throwable) {

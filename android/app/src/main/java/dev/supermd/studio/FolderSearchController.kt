@@ -116,7 +116,7 @@ internal class FolderSearchController(
                 openUriStream = { candidateUri ->
                     val target = documentAccess.resolve(candidateUri, writing = false)
                     if (target.scheme == "file") target.path?.let(::File)?.inputStream()
-                    else app.contentResolver.openInputStream(target)
+                    else app.contentResolver.openGuardedInputStream(target)
                 },
                 activeTabId = activeTabId,
                 caseSensitive = caseSensitive,

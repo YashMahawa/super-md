@@ -83,7 +83,7 @@ internal class AgentDownloadPublisher(private val context: Context) {
             val name = uniqueName(requestedName) { parent.findFile(it) != null }
             val file = parent.createFile(mime, name) ?: error("The configured folder cannot create files")
             try {
-                context.contentResolver.openOutputStream(file.uri, "w")?.use { writer(file.uri, it) }
+                context.contentResolver.openGuardedOutputStream(file.uri, "w")?.use { writer(file.uri, it) }
                     ?: error("The configured folder cannot write files")
             } catch (error: Exception) {
                 runCatching { file.delete() }
@@ -108,7 +108,7 @@ internal class AgentDownloadPublisher(private val context: Context) {
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: error("Android could not create a Downloads entry")
         try {
-            resolver.openOutputStream(uri, "w")?.use { writer(uri, it) }
+            resolver.openGuardedOutputStream(uri, "w")?.use { writer(uri, it) }
                 ?: error("Android could not write the Downloads entry")
             val published = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
             require(resolver.update(uri, published, null, null) > 0) { "Android could not publish the Downloads entry" }

@@ -135,7 +135,7 @@ internal class ReloadFromDiskCoordinator(
                             snapshotNote = note
                             rawUri = noteUri
                             val target = documentAccess().resolve(Uri.parse(noteUri))
-                            val loaded = resolver.openInputStream(target)?.use { stream ->
+                            val loaded = resolver.openGuardedInputStream(target)?.use { stream ->
                                 if (note.portable) {
                                     val opened = media.openFmd(stream)
                                     cleanupDirs.add(opened.directory)
