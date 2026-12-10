@@ -302,11 +302,11 @@ define_class!(
                 return;
             }
             let Some(text) = self.ivars().text.get() else { return };
-            *self.ivars().source.borrow_mut() = text.string().to_string();
+            let previous = std::mem::replace(&mut *self.ivars().source.borrow_mut(), text.string().to_string());
             self.ivars().dirty.set(true);
             self.update_title();
             if self.mode() == Mode::Live {
-                self.restyle_live();
+                self.restyle_live(&previous);
             }
             if self.mode() == Mode::Split {
                 self.schedule_split();
@@ -929,19 +929,35 @@ impl Delegate {
         }
     }
 
-    /// Live restyles in place after an edit, keeping the caret.
-    fn restyle_live(&self) {
+    /// Live restyles after an edit only the lines it touched (to the end
+    /// when a code fence opened or closed), setting attributes in place:
+    /// the text, caret and undo stay as they are.
+    fn restyle_live(&self, previous: &str) {
         let Some(text) = self.ivars().text.get() else { return };
-        let selection = text.selectedRange();
+        let Some(storage) = (unsafe { text.textStorage() }) else { return };
+        let source = self.ivars().source.borrow().clone();
+        let (start, end) = crate::live_edit::changed_lines(previous, &source);
         let (_, ink) = self.ink();
-        let styled = style::live(&self.ivars().source.borrow(), &ink);
-        self.ivars().applying.set(true);
-        if let Some(storage) = unsafe { text.textStorage() } {
-            storage.beginEditing();
-            storage.setAttributedString(&styled);
-            storage.endEditing();
+        let fenced = source[..start].lines().filter(|line| {
+            let line = line.trim_start();
+            line.starts_with("```") || line.starts_with("~~~")
+        }).count() % 2 == 1;
+        let styled = style::live_from(&source[start..end], fenced, &ink);
+        let offset = source[..start].encode_utf16().count();
+        let length = styled.length();
+        if offset + length > storage.length() {
+            return;
         }
-        text.setSelectedRange(selection);
+        self.ivars().applying.set(true);
+        storage.beginEditing();
+        let mut at = 0;
+        while at < length {
+            let mut span = objc2_foundation::NSRange::new(0, 0);
+            let attributes = unsafe { styled.attributesAtIndex_effectiveRange(at, &mut span) };
+            unsafe { storage.setAttributes_range(Some(&attributes), objc2_foundation::NSRange::new(offset + span.location, span.length)) };
+            at = (span.location + span.length).max(at + 1);
+        }
+        storage.endEditing();
         self.ivars().applying.set(false);
         self.update_widgets();
     }
@@ -966,6 +982,7 @@ impl Delegate {
 }
 
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 
 impl Delegate {
     /// Save in the note's own format; returns whether the file is now current.

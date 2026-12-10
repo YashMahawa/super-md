@@ -43,6 +43,8 @@ mod sidebar;
 mod search_panel;
 #[cfg(target_os = "macos")]
 mod split;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod live_edit;
 #[cfg(target_os = "macos")]
 mod live_widgets;
 #[cfg(target_os = "macos")]

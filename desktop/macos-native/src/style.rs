@@ -839,10 +839,16 @@ pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
 /// Live mode: the Markdown stays editable; headings, emphasis and code take
 /// their shape while their marks fade.
 pub fn live(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
+    live_from(text, false, ink)
+}
+
+/// Live's styling for `text`, which starts inside a code fence when
+/// `fenced`; an edit restyles only the lines it touched with it.
+pub fn live_from(text: &str, fenced: bool, ink: &Ink) -> Retained<NSMutableAttributedString> {
     let out = NSMutableAttributedString::new();
     let faint = ink.faint.clone();
     let ink_text = ink.text.clone();
-    let mut fenced = false;
+    let mut fenced = fenced;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {

@@ -104,6 +104,39 @@ define_class!(
             }
         }
 
+        /// A widget's line is as tall as the widget, so the text after it
+        /// starts below it.
+        #[unsafe(method(layoutManager:shouldSetLineFragmentRect:lineFragmentUsedRect:baselineOffset:inTextContainer:forGlyphRange:))]
+        unsafe fn line_fragment(
+            &self,
+            layout: &NSLayoutManager,
+            rect: *mut NSRect,
+            used: *mut NSRect,
+            baseline: *mut f64,
+            _container: &NSTextContainer,
+            glyphs: NSRange,
+        ) -> Bool {
+            let hidden = self.ivars().hidden.borrow();
+            if hidden.is_empty() || glyphs.length == 0 {
+                return Bool::NO;
+            }
+            let first = layout.characterIndexForGlyphAtIndex(glyphs.location);
+            let last = layout.characterIndexForGlyphAtIndex(glyphs.location + glyphs.length - 1);
+            let Some(block) = hidden.iter().find(|block| block.start >= first && block.start <= last) else { return Bool::NO };
+            let height = block.size.height;
+            unsafe {
+                let (rect, used, baseline) = (&mut *rect, &mut *used, &mut *baseline);
+                if rect.size.height >= height {
+                    return Bool::NO;
+                }
+                let grow = height - rect.size.height;
+                rect.size.height = height;
+                used.size.height += grow;
+                *baseline += grow;
+            }
+            Bool::YES
+        }
+
         #[unsafe(method(layoutManager:boundingBoxForControlGlyphAtIndex:forTextContainer:proposedLineFragment:glyphPosition:characterIndex:))]
         fn bounding_box(
             &self,
@@ -116,7 +149,8 @@ define_class!(
         ) -> NSRect {
             let hidden = self.ivars().hidden.borrow();
             match hidden.iter().find(|block| block.start == index) {
-                Some(block) => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(block.size.width.min(proposed.size.width), block.size.height)),
+                // As wide as the widget; its line grows to its height.
+                Some(block) => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(block.size.width.min(proposed.size.width), 1.0)),
                 None => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
             }
         }
@@ -303,9 +337,10 @@ impl Widgets {
         let mut views = self.ivars().views.borrow_mut();
         for block in hidden.iter() {
             let glyph = layout.glyphIndexForCharacterAtIndex(block.start);
-            let rect = layout.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container);
+            // The top of the widget's line (grown to the widget's height).
+            let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) };
             let frame = NSRect::new(
-                NSPoint::new(rect.origin.x + origin.x, rect.origin.y + origin.y),
+                NSPoint::new(rect.origin.x + container.lineFragmentPadding() + origin.x, rect.origin.y + rect.size.height - block.size.height + origin.y),
                 NSSize::new(block.size.width.min(container.size().width), block.size.height),
             );
             let view = Widget::new(mtm, frame, &block.image);
