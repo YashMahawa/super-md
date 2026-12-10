@@ -11,7 +11,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSScrollView,
+    NSAutoresizingMaskOptions, NSControlTextEditingDelegate, NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSScrollView,
     NSTableColumn, NSTableViewDelegate, NSTableViewStyle, NSTableViewDataSource,
 };
 use objc2_foundation::{ns_string, NSIndexSet, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSRect, NSString};
@@ -20,6 +20,8 @@ use crate::workspace::Entry;
 
 struct Node {
     item: Retained<NSString>,
+    /// What the row shows: a folder's name, a note's name without suffix.
+    label: Retained<NSString>,
     children: Vec<usize>,
     folder: bool,
 }
@@ -44,6 +46,7 @@ define_class!(
     unsafe impl NSObjectProtocol for Tree {}
 
     unsafe impl NSTableViewDataSource for Tree {}
+    unsafe impl NSControlTextEditingDelegate for Tree {}
     unsafe impl NSTableViewDelegate for Tree {}
 
     unsafe impl NSOutlineViewDataSource for Tree {
@@ -53,11 +56,11 @@ define_class!(
         }
 
         #[unsafe(method(outlineView:child:ofItem:))]
-        fn child(&self, _view: &NSOutlineView, index: NSInteger, item: Option<&AnyObject>) -> Retained<AnyObject> {
+        fn child(&self, _view: &NSOutlineView, index: NSInteger, item: Option<&AnyObject>) -> *mut AnyObject {
+            // The nodes own their items for as long as the tree is shown.
             let children = self.children_of(item);
             let node = children[index.max(0) as usize];
-            let item = self.ivars().nodes.borrow()[node].item.clone();
-            item.into_super().into_super()
+            Retained::as_ptr(&self.ivars().nodes.borrow()[node].item) as *mut AnyObject
         }
 
         #[unsafe(method(outlineView:isItemExpandable:))]
@@ -66,15 +69,11 @@ define_class!(
         }
 
         #[unsafe(method(outlineView:objectValueForTableColumn:byItem:))]
-        fn value(&self, _view: &NSOutlineView, _column: Option<&NSTableColumn>, item: Option<&AnyObject>) -> Option<Retained<AnyObject>> {
-            let path = self.path_of(item?)?;
-            let folder = self.node(item).is_some_and(|node| self.ivars().nodes.borrow()[node].folder);
-            let name = if folder {
-                path.file_name().map(|n| n.to_string_lossy().into_owned())
-            } else {
-                path.file_stem().map(|n| n.to_string_lossy().into_owned())
-            }?;
-            Some(NSString::from_str(&name).into_super().into_super())
+        fn value(&self, _view: &NSOutlineView, _column: Option<&NSTableColumn>, item: Option<&AnyObject>) -> *mut AnyObject {
+            match self.node(item) {
+                Some(node) => Retained::as_ptr(&self.ivars().nodes.borrow()[node].label) as *mut AnyObject,
+                None => std::ptr::null_mut(),
+            }
         }
     }
 
@@ -133,7 +132,10 @@ impl Tree {
         let children: Vec<usize> = entry.children.iter().map(|child| self.add(child)).collect();
         let key = entry.path.to_string_lossy().into_owned();
         let mut nodes = self.ivars().nodes.borrow_mut();
-        nodes.push(Node { item: NSString::from_str(&key), children, folder: entry.path.is_dir() });
+        let folder = entry.path.is_dir();
+        let name = if folder { entry.path.file_name() } else { entry.path.file_stem() };
+        let label = NSString::from_str(&name.map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        nodes.push(Node { item: NSString::from_str(&key), label, children, folder });
         let index = nodes.len() - 1;
         self.ivars().by_path.borrow_mut().insert(key, index);
         index
@@ -216,7 +218,7 @@ fn select(tree: &Tree, view: &NSOutlineView, note: &Path) {
     let key = note.to_string_lossy().into_owned();
     let Some(&index) = tree.ivars().by_path.borrow().get(&key) else {
         tree.ivars().quiet.set(true);
-        view.deselectAll(None);
+        unsafe { view.deselectAll(None) };
         tree.ivars().quiet.set(false);
         return;
     };
