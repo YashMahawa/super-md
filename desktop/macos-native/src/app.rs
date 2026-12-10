@@ -334,11 +334,15 @@ define_class!(
     }
     unsafe impl NSTextViewDelegate for Delegate {
         /// Live: the block the caret enters shows its Markdown, the one it
-        /// leaves its widget.
+        /// leaves its widget; with typewriter scrolling the caret's line
+        /// stays in the middle of the page.
         #[unsafe(method(textViewDidChangeSelection:))]
         fn text_view_did_change_selection(&self, _notification: &NSNotification) {
             if !self.ivars().applying.get() && self.mode() == Mode::Live {
                 self.update_widgets();
+            }
+            if !self.ivars().applying.get() && typewriter_on() && self.mode() != Mode::Read {
+                self.centre_caret();
             }
         }
 
@@ -459,6 +463,19 @@ define_class!(
         #[unsafe(method(searchNotes:))]
         fn search_notes(&self, _sender: Option<&AnyObject>) {
             self.open_search();
+        }
+
+        #[unsafe(method(toggleTypewriter:))]
+        fn toggle_typewriter(&self, sender: Option<&NSMenuItem>) {
+            let on = !typewriter_on();
+            let _ = crate::theme::save("typewriter", serde_json::Value::Bool(on));
+            TYPEWRITER.set(Some(on));
+            if let Some(item) = sender {
+                item.setState(if on { 1 } else { 0 });
+            }
+            if on {
+                self.centre_caret();
+            }
         }
 
         #[unsafe(method(toggleSidebar:))]
@@ -723,6 +740,13 @@ impl Delegate {
                 item("Read", Some(sel!(showRead:)), "3"),
                 NSMenuItem::separatorItem(mtm),
                 sidebar_item,
+                {
+                    // GTK's and Windows's typewriter scrolling: the line being
+                    // written stays in the middle of the page.
+                    let typewriter = item("Typewriter Scrolling", Some(sel!(toggleTypewriter:)), "");
+                    typewriter.setState(if typewriter_on() { 1 } else { 0 });
+                    typewriter
+                },
                 item("Show Next Tab", Some(sel!(nextTab:)), "}"),
                 item("Show Previous Tab", Some(sel!(previousTab:)), "{"),
             ],
@@ -1532,6 +1556,47 @@ impl Delegate {
         if let Some(scroll) = ivars.scroll.get() {
             let clip = scroll.contentView();
             clip.scrollToPoint(NSPoint::new(0.0, place));
+            scroll.reflectScrolledClipView(&clip);
+        }
+    }
+}
+
+thread_local! {
+    static TYPEWRITER: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Whether typewriter scrolling is on (saved as `typewriter`).
+fn typewriter_on() -> bool {
+    TYPEWRITER.with(|cell| {
+        cell.get().unwrap_or_else(|| {
+            let on = crate::theme::load()["typewriter"].as_bool().unwrap_or(false);
+            cell.set(Some(on));
+            on
+        })
+    })
+}
+
+impl Delegate {
+    /// Keep the caret's line in the middle of the page while writing.
+    fn centre_caret(&self) {
+        let (Some(text), Some(scroll)) = (self.ivars().text.get(), self.ivars().scroll.get()) else { return };
+        let (Some(layout), Some(container)) = (unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else { return };
+        let caret = text.selectedRange();
+        let length = unsafe { text.textStorage() }.map_or(0, |storage| storage.length());
+        let at = caret.location.min(length.saturating_sub(1));
+        let line = if length == 0 {
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0))
+        } else {
+            let glyphs = unsafe { layout.glyphRangeForCharacterRange_actualCharacterRange(objc2_foundation::NSRange::new(at, 1), std::ptr::null_mut()) };
+            layout.boundingRectForGlyphRange_inTextContainer(glyphs, &container)
+        };
+        let clip = scroll.contentView();
+        let visible = clip.bounds();
+        let middle = line.origin.y + text.textContainerInset().height + line.size.height / 2.0;
+        let room = (text.frame().size.height - visible.size.height).max(0.0);
+        let top = (middle - visible.size.height / 2.0).clamp(0.0, room);
+        if (top - visible.origin.y).abs() > 1.0 {
+            clip.scrollToPoint(NSPoint::new(visible.origin.x, top));
             scroll.reflectScrolledClipView(&clip);
         }
     }
