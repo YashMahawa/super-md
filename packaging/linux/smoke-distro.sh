@@ -75,7 +75,7 @@ elif command -v xwd >/dev/null 2>&1 && python=$(command -v python3 || command -v
 fi
 kill -TERM "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
-if grep -nE "symbol lookup error|undefined symbol|cannot open shared object|version .GLIBC|panicked at|SIGSEGV|SIGABRT|Aborted|core dumped|Could not register the bundled|-ERROR \*\*|Settings schema .* is not installed" "$log"; then
+if grep -nE "symbol lookup error|undefined symbol|cannot open shared object|version .GLIBC|panicked at|SIGSEGV|SIGABRT|Aborted|core dumped|Could not register the bundled|-ERROR \*\*|Settings schema .* is not installed|Failed to load icon" "$log"; then
     echo "smoke: $name: errors in the log" >&2
     status=1
 fi

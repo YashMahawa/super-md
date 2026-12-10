@@ -69,9 +69,11 @@ build graphene "$(field graphene 2)" "$(field graphene 3)" "$(field graphene 4)"
     -Dintrospection=disabled -Dtests=false -Dinstalled_tests=false -Dgtk_doc=false
 # Relocatable: the loaders and loaders.cache are found next to the binary
 # (bin/../lib), so the AppImage needs no GDK_PIXBUF_* variables, which would
-# leak into the programs Reze starts.
+# leak into the programs Reze starts. Images are recognised by the
+# loaders' own signatures, not the system's MIME database (which a minimal
+# system may lack).
 build gdk-pixbuf "$(field gdk-pixbuf 2)" "$(field gdk-pixbuf 3)" "$(field gdk-pixbuf 4)" \
-    -Drelocatable=true -Dbuiltin_loaders=png,jpeg -Dtiff=disabled -Dothers=disabled -Dintrospection=disabled \
+    -Drelocatable=true -Dgio_sniffing=false -Dbuiltin_loaders=png,jpeg -Dtiff=disabled -Dothers=disabled -Dintrospection=disabled \
     -Dman=false -Dgtk_doc=false -Dtests=false -Dinstalled_tests=false
 build pango "$(field pango 2)" "$(field pango 3)" "$(field pango 4)" \
     -Dintrospection=disabled -Dbuild-testsuite=false -Dbuild-examples=false -Dgtk_doc=false \
