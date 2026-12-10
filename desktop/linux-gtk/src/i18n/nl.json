@@ -1,4 +1,7 @@
 {
+ "Replaced {count}": "{count} vervangen",
+ "Replace with": "Vervangen door",
+ "Replace all": "Alles vervangen",
  "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Deze notitie is op schijf gewijzigd. Je niet-opgeslagen wijzigingen blijven bewaard; gebruik Opslaan als om beide versies te houden.",
  " (export)": " (export)",
  "1 LaTeX issue found": "1 LaTeX-probleem gevonden",

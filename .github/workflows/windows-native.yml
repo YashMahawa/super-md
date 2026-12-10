@@ -18,6 +18,22 @@ on:
       - desktop/test_mcp_server.py
       - smd-core/**
       - .github/workflows/windows-native.yml
+  pull_request:
+    paths:
+      - desktop/windows-native/**
+      - desktop/icons/**
+      - desktop/linux-gtk/src/seed.rs
+      - docs/skills/super-md/**
+      - desktop/agent_*.py
+      - desktop/agent-cli.spec
+      - desktop/core/**
+      - packaging/linux/agent-requirements.lock
+      - desktop/cloudflared_setup.py
+      - desktop/mcp_server.py
+      - desktop/test_windows_cloudflared_setup.py
+      - desktop/test_mcp_server.py
+      - smd-core/**
+      - .github/workflows/windows-native.yml
   workflow_dispatch:
 
 permissions:

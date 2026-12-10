@@ -1,4 +1,7 @@
 {
+ "Replaced {count}": "Заменено: {count}",
+ "Replace with": "Заменить на",
+ "Replace all": "Заменить все",
  "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Эта заметка изменилась на диске. Несохранённые правки сохранены; используйте «Сохранить как», чтобы оставить обе версии.",
  " (export)": " (экспорт)",
  "1 LaTeX issue found": "Найдена 1 проблема LaTeX",

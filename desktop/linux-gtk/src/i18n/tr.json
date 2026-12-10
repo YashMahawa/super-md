@@ -1,4 +1,7 @@
 {
+ "Replaced {count}": "{count} değiştirildi",
+ "Replace with": "Şununla değiştir",
+ "Replace all": "Tümünü değiştir",
  "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Bu not diskte değişti. Kaydedilmemiş düzenlemeleriniz korunuyor; iki sürümü de tutmak için Farklı Kaydet’i kullanın.",
  " (export)": " (dışa aktarım)",
  "1 LaTeX issue found": "1 LaTeX sorunu bulundu",

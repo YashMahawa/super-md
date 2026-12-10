@@ -1,4 +1,7 @@
 {
+ "Replaced {count}": "تم استبدال {count}",
+ "Replace with": "استبدال بـ",
+ "Replace all": "استبدال الكل",
  "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "تغيّرت هذه الملاحظة على القرص. احتفظنا بتعديلاتك غير المحفوظة؛ استخدم «حفظ باسم» للاحتفاظ بالنسختين.",
  " (export)": " (تصدير)",
  "1 LaTeX issue found": "تم العثور على مشكلة LaTeX واحدة",

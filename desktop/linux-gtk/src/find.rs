@@ -7,8 +7,11 @@ pub(super) fn bar(
     editor: &gtk::TextView,
     preview: &gtk::TextView,
 ) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    // The card holds the find line and, in Source, the replace line.
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 8);
     row.add_css_class("find-bar");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    row.append(&line);
     // Qt's reading search: a floating card, centred, at most 960 px wide.
     row.set_valign(gtk::Align::Start);
     row.set_halign(gtk::Align::Center);
@@ -22,16 +25,16 @@ pub(super) fn bar(
         .hexpand(true)
         .build();
     input.update_property(&[gtk::accessible::Property::Label(tr("Find in note"))]);
-    row.append(&input);
+    line.append(&input);
     let status = gtk::Label::new(None);
     crate::glass::install(&status);
     status.add_css_class("find-status");
-    row.append(&status);
+    line.append(&status);
     let previous = crate::chrome::action_button("smd-find-previous-symbolic", tr("Previous match (Shift+Enter)"));
     let next = crate::chrome::action_button("smd-find-next-symbolic", tr("Next match (Enter)"));
     for button in [&previous, &next] {
         button.add_css_class("find-option");
-        row.append(button);
+        line.append(button);
     }
     let [case, word, pattern] = [
         ("smd-match-case-symbolic", tr("Match case")),
@@ -44,12 +47,32 @@ pub(super) fn bar(
         toggle.add_css_class("find-option");
         crate::glass::tip(&toggle, hint);
         toggle.update_property(&[gtk::accessible::Property::Label(hint)]);
-        row.append(&toggle);
+        line.append(&toggle);
         toggle
     });
     let close = crate::chrome::action_button("smd-close-symbolic", tr("Close search (Esc)"));
     close.add_css_class("find-option");
-    row.append(&close);
+    line.append(&close);
+
+    // Replace edits the Markdown, so it is offered in Source only.
+    let replace_line = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    let replacement = gtk::Entry::builder()
+        .placeholder_text(tr("Replace with"))
+        .width_chars(40)
+        .hexpand(true)
+        .build();
+    replacement.update_property(&[gtk::accessible::Property::Label(tr("Replace with"))]);
+    replace_line.append(&replacement);
+    let replace_one = gtk::Button::with_label(tr("Replace"));
+    let replace_all = gtk::Button::with_label(tr("Replace all"));
+    for button in [&replace_one, &replace_all] {
+        button.add_css_class("find-option");
+        button.add_css_class("find-text");
+        replace_line.append(button);
+    }
+    replace_line.set_visible(false);
+    row.append(&replace_line);
+    let source_view = editor.downgrade();
 
     let editor = editor.downgrade();
     let preview = preview.downgrade();
@@ -63,6 +86,7 @@ pub(super) fn bar(
     let label = status.downgrade();
     let field = input.downgrade();
     let options = [case.downgrade(), word.downgrade(), pattern.downgrade()];
+    let replace_row = replace_line.downgrade();
     let search = move |movement| {
         let (Some(view), Some(input), Some(status)) = (view(), field.upgrade(), label.upgrade())
         else {
@@ -71,6 +95,9 @@ pub(super) fn bar(
         let [case, word, pattern] = options
             .each_ref()
             .map(|button| button.upgrade().is_some_and(|button| button.is_active()));
+        if let Some(line) = replace_row.upgrade() {
+            line.set_visible(is_source(&view));
+        }
         let (result, loose) = select_match(&view, &input.text(), movement, case, word, pattern);
         status.set_text(&result);
         if loose {
@@ -87,7 +114,7 @@ pub(super) fn bar(
     input.connect_changed(move |_| update(Movement::Update));
     let update = search.clone();
     input.connect_activate(move |_| update(Movement::Next));
-    for button in [case, word, pattern] {
+    for button in [&case, &word, &pattern] {
         let update = search.clone();
         button.connect_toggled(move |_| update(Movement::Update));
     }
@@ -106,6 +133,30 @@ pub(super) fn bar(
         });
         actions.add_action(&action);
         button.set_action_name(Some(&format!("note.{id}")));
+    }
+
+    for (button, all) in [(replace_one, false), (replace_all, true)] {
+        let run = search.clone();
+        let view = source_view.clone();
+        let field = input.downgrade();
+        let with = replacement.downgrade();
+        let label = status.downgrade();
+        let options = [case.downgrade(), word.downgrade(), pattern.downgrade()];
+        button.connect_clicked(move |_| {
+            let (Some(view), Some(field), Some(with)) = (view.upgrade(), field.upgrade(), with.upgrade()) else { return };
+            if !is_source(&view) {
+                return;
+            }
+            let [case, word, pattern] = options.each_ref().map(|button| button.upgrade().is_some_and(|button| button.is_active()));
+            let Ok(regex) = find_regex(&field.text(), case, word, pattern) else { return };
+            let replaced = replace(&view.buffer(), &regex, &with.text(), pattern, all);
+            run(Movement::Update);
+            if all {
+                if let Some(label) = label.upgrade() {
+                    label.set_text(&tr("Replaced {count}").replace("{count}", &replaced.to_string()));
+                }
+            }
+        });
     }
 
     let target = row.downgrade();
@@ -287,6 +338,62 @@ fn typo_ranges(text: &str, terms: &[Vec<char>]) -> Vec<(usize, usize)> {
     found
 }
 
+/// The search as a regular expression, as the find bar's options say.
+fn find_regex(term: &str, case: bool, word: bool, pattern: bool) -> Result<regex::Regex, regex::Error> {
+    let source = if pattern { term.to_owned() } else { regex::escape(term) };
+    let source = if word { format!(r"\b(?:{source})\b") } else { source };
+    regex::RegexBuilder::new(&source).case_insensitive(!case).size_limit(1 << 20).build()
+}
+
+/// Whether `view` is the editor showing Markdown (Source, not Live or Read).
+fn is_source(view: &gtk::TextView) -> bool {
+    view.is_mapped()
+        && view.is_editable()
+        && view.downcast_ref::<crate::decorations::ReaderView>().is_none_or(|reader| reader.active_projection().is_none())
+}
+
+/// Replace the active match (or, with `all`, every match) as one undoable
+/// edit; `$1` groups expand when the search is a regular expression.
+/// Returns how many were replaced.
+fn replace(buffer: &gtk::TextBuffer, regex: &regex::Regex, with: &str, pattern: bool, all: bool) -> usize {
+    let (head, tail) = buffer.bounds();
+    let text = buffer.text(&head, &tail, true).to_string();
+    let expand = |found: &regex::Captures| {
+        let mut out = String::new();
+        if pattern { found.expand(with, &mut out) } else { out.push_str(with) }
+        out
+    };
+    if all {
+        let count = regex.find_iter(&text).count();
+        if count > 0 {
+            let out = regex.replace_all(&text, |found: &regex::Captures| expand(found)).into_owned();
+            buffer.begin_user_action();
+            buffer.set_text(&out);
+            buffer.end_user_action();
+            buffer.place_cursor(&buffer.start_iter());
+        }
+        return count;
+    }
+    // The highlighted match, or else the first one after the caret.
+    let mark_at = |name| buffer.mark(name).map(|mark| buffer.iter_at_mark(&mark).offset());
+    let from = mark_at("find-active-start").unwrap_or_else(|| buffer.cursor_position());
+    let byte = text.char_indices().nth(from.max(0) as usize).map_or(text.len(), |(at, _)| at);
+    let Some(found) = regex.captures_at(&text, byte).or_else(|| regex.captures(&text)) else { return 0 };
+    let whole = found.get(0).unwrap();
+    let start = text[..whole.start()].chars().count() as i32;
+    let end = start + whole.as_str().chars().count() as i32;
+    let out = expand(&found);
+    clear_match(buffer);
+    buffer.begin_user_action();
+    let (mut a, mut b) = (buffer.iter_at_offset(start), buffer.iter_at_offset(end));
+    buffer.delete(&mut a, &mut b);
+    let mut at = buffer.iter_at_offset(start);
+    buffer.insert(&mut at, &out);
+    buffer.end_user_action();
+    buffer.place_cursor(&buffer.iter_at_offset(start + out.chars().count() as i32));
+    1
+}
+
 /// Runs a search; returns the status text and whether the matches are
 /// only close ones (no exact match).
 fn select_match(
@@ -306,13 +413,7 @@ fn select_match(
         clear_view_match(view);
         return (String::new(), false);
     }
-    let source = if pattern { term.to_owned() } else { regex::escape(term) };
-    let source = if word { format!(r"\b(?:{source})\b") } else { source };
-    let Ok(regex) = regex::RegexBuilder::new(&source)
-        .case_insensitive(!case)
-        .size_limit(1 << 20)
-        .build()
-    else {
+    let Ok(regex) = find_regex(term, case, word, pattern) else {
         clear_view_match(view);
         return (tr("Invalid pattern").into(), false);
     };
@@ -490,6 +591,23 @@ mod loose_tests {
             .into_iter()
             .map(|(a, b)| text.chars().skip(a).take(b - a).collect())
             .collect()
+    }
+
+    #[gtk::test]
+    fn replaces_one_then_all_as_undoable_edits() {
+        let buffer = gtk::TextBuffer::new(None);
+        buffer.set_text("cat concat Cat cat");
+        let word = find_regex("cat", false, true, false).unwrap();
+        buffer.place_cursor(&buffer.iter_at_offset(1));
+        assert_eq!(replace(&buffer, &word, "dog", false, false), 1);
+        let text = |buffer: &gtk::TextBuffer| buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).to_string();
+        assert_eq!(text(&buffer), "cat concat dog cat");
+        assert_eq!(replace(&buffer, &word, "$0!", false, true), 2);
+        assert_eq!(text(&buffer), "$0! concat dog $0!");
+        buffer.set_text("me@home");
+        let groups = find_regex(r"(\w+)@(\w+)", true, false, true).unwrap();
+        assert_eq!(replace(&buffer, &groups, "$2 at $1", true, true), 1);
+        assert_eq!(text(&buffer), "home at me");
     }
 
     #[test]

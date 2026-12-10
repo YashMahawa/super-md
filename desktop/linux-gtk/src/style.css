@@ -436,6 +436,7 @@ expressive-slider { min-height: 44px; }
   box-shadow: 0 7px 24px rgba(0, 0, 0, .34);
 }
 .find-status { padding: 0 5px; }
+
 .supermd-window .find-option {
   min-height: 36px;
   min-width: 36px;
@@ -847,6 +848,7 @@ popover.smd-menu .menu-stats { color: @smd_secondary; font-size: 14px; padding: 
 .supermd-window .find-bar button.find-option image { -gtk-icon-size: 20px; }
 .supermd-window .find-bar button.find-option:hover { background: mix(@smd_surface, @smd_text, .1); }
 .supermd-window .find-bar button.find-option:checked { background: @smd_accent; color: @smd_on_accent; }
+.supermd-window .find-bar button.find-option.find-text { padding: 0 16px; }
 /* Step decks: slide-like cards, a step at a time. The card sits a tone
    above the page (an elevated surface from the theme) and keeps the height
    of its tallest step. */

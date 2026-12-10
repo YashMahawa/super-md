@@ -38,6 +38,27 @@ impl Search {
         Ok(Self { exact, fuzzy })
     }
 
+    /// What one match becomes: `with` as written, or with `$1`-style groups
+    /// filled in when the search is a regular expression.
+    pub fn replacement(&self, matched: &str, with: &str, regex: bool) -> String {
+        if regex {
+            self.exact.replace(matched, with).into_owned()
+        } else {
+            with.to_owned()
+        }
+    }
+
+    /// The whole text with every exact match replaced, and how many there were.
+    pub fn replace_all(&self, text: &str, with: &str, regex: bool) -> (String, usize) {
+        let count = self.exact.find_iter(text).count();
+        let out = if regex {
+            self.exact.replace_all(text, with)
+        } else {
+            self.exact.replace_all(text, regex::NoExpand(with))
+        };
+        (out.into_owned(), count)
+    }
+
     pub fn matches(&self, text: &str, loose: bool) -> Vec<Range<u32>> {
         let bytes = if loose {
             let Some(fuzzy) = &self.fuzzy else {
@@ -223,5 +244,21 @@ mod tests {
         let query = Search::new("timeseries", Options::default()).unwrap();
         assert_eq!(query.matches("😀 time-series", true), [3..14]);
         assert_eq!(query.matches("A timeseres.", true), [2..11]);
+    }
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+
+    #[test]
+    fn replaces_literally_or_with_groups() {
+        let plain = Search::new("a.b", Options::default()).unwrap();
+        assert_eq!(plain.replace_all("a.b axb a.b", "$0!", false), ("$0! axb $0!".into(), 2));
+        let word = Search::new("cat", Options { word: true, ..Default::default() }).unwrap();
+        assert_eq!(word.replace_all("cat concat Cat", "dog", false), ("dog concat dog".into(), 2));
+        let groups = Search::new(r"(\w+)@(\w+)", Options { regex: true, case: true, ..Default::default() }).unwrap();
+        assert_eq!(groups.replace_all("me@home", "$2 at $1", true).0, "home at me");
+        assert_eq!(groups.replacement("you@work", "$2/$1", true), "work/you");
     }
 }

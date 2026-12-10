@@ -1,4 +1,7 @@
 {
+ "Replaced {count}": "Đã thay {count}",
+ "Replace with": "Thay bằng",
+ "Replace all": "Thay thế tất cả",
  "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Ghi chú này đã thay đổi trên ổ đĩa. Các chỉnh sửa chưa lưu vẫn được giữ; dùng Lưu thành để giữ cả hai phiên bản.",
  " (export)": " (xuất)",
  "1 LaTeX issue found": "Tìm thấy 1 lỗi LaTeX",

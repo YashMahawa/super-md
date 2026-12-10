@@ -1,4 +1,7 @@
 {
+ "Replaced {count}": "{count} ersetzt",
+ "Replace with": "Ersetzen durch",
+ "Replace all": "Alle ersetzen",
  "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Diese Notiz wurde auf dem Datenträger geändert. Deine ungespeicherten Änderungen bleiben erhalten; mit „Speichern unter“ behältst du beide Fassungen.",
  " (export)": " (Export)",
  "1 LaTeX issue found": "1 LaTeX-Problem gefunden",

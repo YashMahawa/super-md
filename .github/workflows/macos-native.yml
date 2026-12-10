@@ -1,0 +1,43 @@
+name: macOS native
+
+# Build and test the native macOS app on every change that can affect it,
+# so macOS keeps pace with Linux, Windows and Android.
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/macos-native/**
+      - smd-core/**
+      - .github/workflows/macos-native.yml
+  pull_request:
+    paths:
+      - desktop/macos-native/**
+      - smd-core/**
+      - .github/workflows/macos-native.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/macos-native -> ../../target
+          shared-key: macos-native
+      - name: Test
+        run: cargo test --locked --manifest-path desktop/macos-native/Cargo.toml
+      - name: Build
+        run: cargo build --locked --release --manifest-path desktop/macos-native/Cargo.toml

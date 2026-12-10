@@ -1,4 +1,7 @@
 {
+ "Replaced {count}": "{count}টি প্রতিস্থাপিত",
+ "Replace with": "এটি দিয়ে প্রতিস্থাপন",
+ "Replace all": "সব প্রতিস্থাপন",
  "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "এই নোটটি ডিস্কে বদলেছে। আপনার অসংরক্ষিত সম্পাদনা রাখা আছে; দুটি সংস্করণ রাখতে \"এভাবে সংরক্ষণ করুন\" ব্যবহার করুন।",
  " (export)": " (এক্সপোর্ট)",
  "1 LaTeX issue found": "১টি LaTeX সমস্যা পাওয়া গেছে",

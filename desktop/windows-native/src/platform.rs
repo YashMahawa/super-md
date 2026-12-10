@@ -103,6 +103,10 @@ const FIND_CLOSE: usize = 148;
 const FIND_CASE: usize = 151;
 const FIND_WORD: usize = 152;
 const FIND_REGEX: usize = 153;
+const REPLACE_ENTRY: usize = 154;
+const REPLACE_ONE: usize = 155;
+const REPLACE_ALL: usize = 156;
+const REPLACE_ACTIONS: &[(usize, &str)] = &[(REPLACE_ONE, "Replace"), (REPLACE_ALL, "Replace all")];
 pub const FIND_DOCUMENT_READY: u32 = WM_APP + 4;
 pub const READER_MENU: u32 = WM_APP + 5;
 pub const READER_MEDIA: u32 = WM_APP + 6;
@@ -461,7 +465,27 @@ impl Window {
             windows_sys::w!("Find in this note") as isize,
         );
         SendMessageW(field, EM_LIMITTEXT, 256, 0);
-        for &(id, name) in FIND_ACTIONS {
+        let replace = CreateWindowExW(
+            0,
+            windows_sys::w!("EDIT"),
+            null(),
+            WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            0,
+            0,
+            0,
+            0,
+            parent,
+            REPLACE_ENTRY as HMENU,
+            instance,
+            null(),
+        );
+        if replace.is_null() {
+            return false;
+        }
+        SendMessageW(replace, WM_SETFONT, self.font.get() as usize, 1);
+        SendMessageW(replace, 0x1501, 0, wide(&crate::i18n::tr("Replace with")).as_ptr() as isize);
+        SendMessageW(replace, EM_LIMITTEXT, 256, 0);
+        for &(id, name) in FIND_ACTIONS.iter().chain(REPLACE_ACTIONS) {
             let control = CreateWindowExW(
                 0,
                 windows_sys::w!("BUTTON"),
@@ -634,8 +658,12 @@ impl Window {
             self.scale(parent, 184)
         };
         let find_open = self.find_active.get();
+        // Replace edits the Markdown, so it shows where the Markdown is.
+        let replace_open = find_open && matches!(self.mode.get(), Mode::Source | Mode::Split);
         let find_top = top;
-        let top = top + if find_open { self.scale(parent, 54) } else { 0 };
+        let top = top
+            + if find_open { self.scale(parent, 54) } else { 0 }
+            + if replace_open { self.scale(parent, 44) } else { 0 };
         let height = (client.bottom - top).max(0);
         let left = ((width - self.scale(parent, 900)) / 2).max(self.scale(parent, 24));
         let right = width - left;
@@ -670,6 +698,15 @@ impl Window {
                 1,
             );
             ShowWindow(button, if find_open { SW_SHOWNA } else { SW_HIDE });
+        }
+        let replace_y = find_y + self.scale(parent, 44);
+        let replace = GetDlgItem(parent, REPLACE_ENTRY as i32);
+        MoveWindow(replace, left, replace_y, (right - left - self.scale(parent, 392)).max(0), find_h, 1);
+        ShowWindow(replace, if replace_open { SW_SHOWNA } else { SW_HIDE });
+        for ((id, _), (offset, size)) in REPLACE_ACTIONS.iter().zip([(385, 150), (227, 179)]) {
+            let button = GetDlgItem(parent, *id as i32);
+            MoveWindow(button, right - self.scale(parent, offset), replace_y, self.scale(parent, size), find_h, 1);
+            ShowWindow(button, if replace_open { SW_SHOWNA } else { SW_HIDE });
         }
         let chrome_visibility = if fullscreen { SW_HIDE } else { SW_SHOWNA };
         MoveWindow(
@@ -1002,6 +1039,8 @@ impl Window {
             FIND_WORD => "Match whole word",
             FIND_REGEX => "Regular expression",
             FIND_CLOSE => "×",
+            REPLACE_ONE => "Replace",
+            REPLACE_ALL => "Replace all",
             _ => {
                 let Some(&(_, name)) = TOOLBAR.iter().find(|&&(command, _)| command == id) else {
                     return;
@@ -1027,7 +1066,7 @@ impl Window {
             _ => false,
         };
         let prominent = active || enabled || id == EXPORT_MENU;
-        let background = if FIND_ACTIONS.iter().any(|&(command, _)| command == id) {
+        let background = if FIND_ACTIONS.iter().chain(REPLACE_ACTIONS).any(|&(command, _)| command == id) {
             colors.canvas
         } else {
             colors.surface_low
@@ -1851,6 +1890,52 @@ impl Window {
             String::new()
         });
         InvalidateRect(GetDlgItem(parent, FIND_STATUS as i32), null(), 0);
+    }
+
+    /// Replace the current match (then go to the next) or every match, in
+    /// the Markdown, as one undoable edit.
+    unsafe fn replace_found(&self, parent: HWND, all: bool) {
+        if !matches!(self.mode.get(), Mode::Source | Mode::Split) {
+            return;
+        }
+        let read = |id: usize| {
+            let mut buffer = [0u16; 257];
+            let len = GetWindowTextW(GetDlgItem(parent, id as i32), buffer.as_mut_ptr(), buffer.len() as i32).max(0) as usize;
+            String::from_utf16_lossy(&buffer[..len])
+        };
+        let (query, with) = (read(FIND_ENTRY), read(REPLACE_ENTRY));
+        let options = self.find_options.get();
+        let Some(Ok(search)) = (!query.is_empty()).then(|| find::Search::new(&query, options)) else {
+            return;
+        };
+        let source = self.source_text();
+        let editor = self.source.get();
+        if all {
+            let (text, count) = search.replace_all(&source, &with, options.regex);
+            if count == 0 {
+                return;
+            }
+            SendMessageW(editor, EM_SETSEL, 0, -1);
+            SendMessageW(editor, EM_REPLACESEL, 1, wide(&text).as_ptr() as isize);
+            self.find_index.set(0);
+            self.update_find(parent, 0);
+            self.find_status.replace(crate::i18n::tr("Replaced {count}").replace("{count}", &count.to_string()));
+            InvalidateRect(GetDlgItem(parent, FIND_STATUS as i32), null(), 0);
+            return;
+        }
+        let matches = search.matches(&source, false);
+        let Some(range) = matches.get(self.find_index.get().min(matches.len().saturating_sub(1))).cloned() else {
+            return;
+        };
+        let units: Vec<u16> = source.encode_utf16().collect();
+        let matched = String::from_utf16_lossy(&units[range.start as usize..range.end as usize]);
+        let replacement = search.replacement(&matched, &with, options.regex);
+        SendMessageW(editor, EM_SETSEL, range.start as usize, range.end as isize);
+        SendMessageW(editor, EM_REPLACESEL, 1, wide(&replacement).as_ptr() as isize);
+        // The next match now sits at the same index (update_find steps by one).
+        let at = self.find_index.get().min(matches.len() - 1);
+        self.find_index.set(at.wrapping_sub(1));
+        self.update_find(parent, 1);
     }
 
     unsafe fn new_tab(&self, parent: HWND) {
@@ -5048,6 +5133,8 @@ unsafe extern "system" fn window_proc(
         WM_COMMAND => match (wparam & 0xffff, wparam >> 16) {
             (FIND, 0) => window.open_find(hwnd),
             (FIND_CLOSE, 0) => window.close_find(hwnd),
+            (REPLACE_ONE, 0) => window.replace_found(hwnd, false),
+            (REPLACE_ALL, 0) => window.replace_found(hwnd, true),
             (id @ (FIND_CASE | FIND_WORD | FIND_REGEX), 0) => {
                 let mut options = window.find_options.get();
                 match id {
