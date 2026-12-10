@@ -140,7 +140,9 @@ import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextDirection
 
-internal data class NativeReadRun(val text: String, val kind: String, val marks: Int, val target: String?, val link: String? = null)
+internal data class NativeReadRun(val text: String, val kind: String, val marks: Int, val target: String?, val link: String? = null,
+    /** A display equation's `\\tag` number, "(1)", and its `\\label`s as `eq-` anchors. */
+    val tag: String? = null, val anchors: List<String> = emptyList())
 
 /** A run as Markdown again, so copying a table gives its source: $maths$, `code`, emphasis and links. */
 internal fun runMarkdown(run: NativeReadRun): String {
@@ -179,7 +181,8 @@ internal fun decodeNativeDocument(payload: String): List<NativeReadBlock> {
         NativeReadBlock(block.getString("kind"), block.getInt("level"), block.getInt("quoteDepth"), block.getInt("listDepth"),
             List(runs.length()) { runIndex ->
                 val run = runs.getJSONObject(runIndex)
-                NativeReadRun(run.getString("text"), run.getString("kind"), run.getInt("marks"), run.optString("target").ifEmpty { null }, run.optString("link").ifEmpty { null })
+                NativeReadRun(run.getString("text"), run.getString("kind"), run.getInt("marks"), run.optString("target").ifEmpty { null }, run.optString("link").ifEmpty { null },
+                    run.optString("tag").ifEmpty { null }, run.optJSONArray("anchors")?.let { list -> List(list.length()) { list.getString(it) } }.orEmpty())
             },
             block.optString("language"), block.optString("callout").takeIf { block.has("callout") && !block.isNull("callout") },
             block.optBoolean("tableHeader"), block.optInt("source", -1), block.optString("calloutFold").ifEmpty { null }, block.optBoolean("calloutEnd"))
@@ -364,6 +367,7 @@ internal fun NativeDocumentRead(
     LaunchedEffect(jump, anchor, items) {
         if (jump == null && anchor == null) return@LaunchedEffect
         val resolved = jump ?: anchor?.takeIf { it.startsWith("^") }?.let { blockAnchorItem(note.content, it.removePrefix("^"), items) }
+            ?: anchor?.takeIf { it.startsWith("eq-") }?.let { equationItem(it, items) }
             ?: headings.firstOrNull { nativeHeadingSlug(it.second.plainText) == nativeHeadingSlug(anchor.orEmpty()) }?.first
         if (resolved != null && resolved in items.indices) list.scrollToItem(resolved)
         onJumped()
@@ -543,7 +547,7 @@ private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Mod
         pieces.forEach { piece ->
             val only = piece.singleOrNull()
             when (only?.kind) {
-                "displayMath" -> DisplayMath(only.text, context)
+                "displayMath" -> DisplayMath(only.text, context, only.tag)
                 "image" -> ReadPicture(only.target.orEmpty(), only.text, context, link = only.link)
                 else -> Paragraph(piece, context, context.size, Modifier)
             }
@@ -682,7 +686,7 @@ private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Densit
 }
 
 @Composable
-private fun DisplayMath(tex: String, context: ReadContext) {
+private fun DisplayMath(tex: String, context: ReadContext, tag: String? = null) {
     val density = LocalDensity.current
     val pxPerPt = Pictures.mathScale(with(density) { context.size.sp.toPx() })
     val formulas = remember(tex) { listOf(tex to true) }
@@ -704,6 +708,7 @@ private fun DisplayMath(tex: String, context: ReadContext) {
                     if (index > 0) append(" ")
                     appendInlineContent("p$index", if (index == 0) "$$" + tex.trim().replace('\n', ' ') + "$$" else "\u200B")
                 }
+                if (tag != null) append("\u2003$tag")
             }
             Text(text, Modifier.fillMaxWidth().padding(vertical = 10.dp), inlineContent = inline, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 lineHeight = (context.size * 1.2f).sp, style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES))
@@ -714,7 +719,9 @@ private fun DisplayMath(tex: String, context: ReadContext) {
     // A wide equation scrolls sideways; a fade at the edge shows there is
     // more. No buttons over it: they hid the formula's end.
     Box(Modifier.fillMaxWidth()) {
-    Box(Modifier.fillMaxWidth().sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+    // `\tag{…}`: the number at the right margin, as MathJax sets it.
+    if (tag != null) Text(tag, Modifier.align(Alignment.CenterEnd), color = context.ink)
+    Box(Modifier.fillMaxWidth().padding(end = if (tag != null) (context.size * 2.5f).dp else 0.dp).sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
         val picture = result?.firstOrNull()
         when {
             picture != null -> with(density) {
@@ -1255,6 +1262,16 @@ private val NOTE_LINE_BREAK = LineBreak(LineBreak.Strategy.Simple, LineBreak.Str
 private val GROWING_LINES = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None, LineHeightStyle.Mode.Minimum)
 
 /** The row holding the `^id` block: the last row that starts at or before the block's offset. */
+/** The row holding the equation labelled `\\label{x}` (anchor `eq-x`), for `\\ref` links. */
+internal fun equationItem(anchor: String, items: List<ReadItem>): Int? = items.indexOfFirst { item ->
+    val blocks = when (item) {
+        is ReadItem.Single -> listOf(item.block)
+        is ReadItem.Table -> item.rows
+        is ReadItem.Quote -> item.blocks
+    }
+    blocks.any { block -> block.runs.any { anchor in it.anchors } }
+}.takeIf { it >= 0 }
+
 internal fun blockAnchorItem(content: String, id: String, items: List<ReadItem>): Int? {
     val offset = MarkdownEditing.blockOffset(content, id) ?: return null
     var found: Int? = null
