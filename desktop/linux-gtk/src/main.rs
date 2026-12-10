@@ -51,7 +51,6 @@ mod source_chrome;
 mod step_cards;
 mod step_layout;
 mod settings;
-mod qt_import;
 mod svg_theme;
 mod choice;
 mod context_menu;
@@ -3017,7 +3016,6 @@ fn main() -> glib::ExitCode {
         if let Some(display) = gdk::Display::default() {
             chrome::load_icons(&display);
             fonts::register_bundled();
-            qt_import::run();
             appearance::Skin::install(&display);
             appearance::apply_motion();
             settings::apply_accessibility();
