@@ -643,9 +643,8 @@ impl Writer<'_> {
                 cell.setBorderColor(Some(&ink.line));
                 cell.setBackgroundColor(Some(if header { &ink.raised } else { &ink.paper }));
                 pad(&cell, CELL_PAD.0, CELL_PAD.1);
-                // AppKit's fixed layout counts a cell's padding and border
-                // in its width.
-                let content = f64::from(widths[column]).max(8.0);
+                // The widths include the cell's padding and border.
+                let content = (f64::from(widths[column]) - edge).max(8.0);
                 cell.setValue_type_forDimension(content, NSTextBlockValueType::AbsoluteValueType, NSTextBlockDimension::Width);
                 let top = if index == 0 { 4.0 } else { 0.0 };
                 margin(&cell, if column == 0 { indent } else { 0.0 }, top, 0.0);
@@ -689,11 +688,24 @@ fn shrink(piece: &NSMutableAttributedString, fit: f64) {
 fn measure_cell(piece: &NSMutableAttributedString) -> (f64, f64, f64) {
     use objc2_app_kit::NSAttributedStringNSStringDrawing;
     let one = piece.size().width.ceil();
-    let text = piece.string().to_string();
-    let chars = text.chars().count().max(1) as f64;
-    let longest = text.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0) as f64;
-    // A little over, so the measured word never needs to break.
-    let word = one * longest / chars + 4.0;
+    // Each word measured in its own fonts; a little over, so the widest
+    // never needs to break.
+    let text: Vec<u16> = piece.string().to_string().encode_utf16().collect();
+    let mut word: f64 = 0.0;
+    let mut start = None;
+    for (at, unit) in text.iter().copied().chain([u16::from(b' ')]).enumerate() {
+        let space = unit == u16::from(b' ') || unit == u16::from(b'\n') || unit == u16::from(b'\t') || unit == 0xa0 || unit == 0xfffc;
+        match (space, start) {
+            (false, None) => start = Some(at),
+            (true, Some(first)) => {
+                let range = objc2_foundation::NSRange::new(first, at - first);
+                word = word.max(piece.attributedSubstringFromRange(range).size().width);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let word = word.ceil() + 4.0;
     let mut object: f64 = 0.0;
     let length = piece.length();
     let mut at = 0;

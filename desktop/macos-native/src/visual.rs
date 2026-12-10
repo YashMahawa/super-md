@@ -93,9 +93,42 @@ pub fn svg(language: &str, source: &str, look: &Look) -> Option<String> {
         Kind::Mermaid => smd_document::mermaid::render_with(source, &look.mermaid()),
         Kind::Engine => smd_core::render_visual_block(&language.to_ascii_lowercase(), source)
             .ok()
+            .map(|svg| titled(svg, source))
             .map(|svg| themed(&svg, look)),
         Kind::Steps => None,
     }
+}
+
+/// A tree's or diagram's `title`, drawn above it as a chart draws its own
+/// (17-point bold, centred); the engine keeps it only as a label.
+fn titled(svg: String, source: &str) -> String {
+    let Some(title) = serde_json::from_str::<serde_json::Value>(source)
+        .ok()
+        .and_then(|value| value.get("title")?.as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned))
+    else {
+        return svg;
+    };
+    // Charts draw their title already.
+    if svg.contains("font-weight=\"700\"") && svg.contains(&format!(">{}</text>", escape(&title))) {
+        return svg;
+    }
+    let Some(view) = svg.split_once("viewBox=\"0 0 ").and_then(|(_, rest)| rest.split_once('"')).map(|(view, _)| view.to_owned()) else {
+        return svg;
+    };
+    let mut numbers = view.split_whitespace().filter_map(|number| number.parse::<f64>().ok());
+    let (Some(width), Some(height)) = (numbers.next(), numbers.next()) else { return svg };
+    let top = 40.0;
+    let inner = svg.replacen("<svg ", &format!("<svg x=\"0\" y=\"{top}\" width=\"{width}\" height=\"{height}\" "), 1);
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {}"><text x="{}" y="26" text-anchor="middle" font-size="17" font-weight="700" fill="#1d1b20">{}</text>{inner}</svg>"##,
+        height + top,
+        width / 2.0,
+        escape(&title)
+    )
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 /// A figure's size in the column, as GTK sizes SVG diagrams: landscape ones
@@ -146,6 +179,18 @@ mod tests {
         let tree = r#"{"title":"Heap","values":["9","5","7","1"]}"#;
         assert!(svg("smd-tree", tree, &LIGHT).is_some_and(|svg| svg.contains("<svg")));
         assert!(svg("smd-chart", "not json", &LIGHT).is_none());
+    }
+
+    #[test]
+    fn trees_and_diagrams_show_their_title() {
+        let tree = svg("smd-tree", r#"{"title":"Max <heap>","values":["9","7"]}"#, &LIGHT).unwrap();
+        assert!(tree.contains(">Max &lt;heap&gt;</text>"));
+        let tree = resvg::usvg::Tree::from_str(&tree, &resvg::usvg::Options::default()).unwrap();
+        assert!(tree.size().height() > 40.0);
+        let untitled = svg("smd-tree", r#"{"values":["9","7"]}"#, &LIGHT).unwrap();
+        assert!(!untitled.contains("font-size=\"17\""));
+        let chart = svg("smd-chart", r#"{"title":"Modes","x":{"min":0,"max":6},"series":[{"expression":"x"}]}"#, &LIGHT).unwrap();
+        assert_eq!(chart.matches(">Modes</text>").count(), 1);
     }
 
     #[test]
