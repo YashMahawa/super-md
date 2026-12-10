@@ -35,10 +35,38 @@ fn project(markdown: &str, interactive: Option<DeckView<'_>>) -> Vec<Block> {
             let line = line.trim_start();
             !line.is_empty() && !line.starts_with('#')
         });
-        let mut text = String::from("Properties");
+        // GTK's properties card: the title first, then each other field
+        // as a small-caps key and its value.
+        let mut title = None;
+        let mut rows = Vec::new();
         for line in lines {
+            match line.split_once(':') {
+                Some((key, value)) if !line.starts_with([' ', '\t', '-']) => {
+                    let value = value.trim().trim_matches(['"', '\'']).to_owned();
+                    if key.trim().eq_ignore_ascii_case("title") && title.is_none() {
+                        title = Some(value);
+                    } else {
+                        rows.push(format!("{}   {value}", key.trim().to_uppercase()));
+                    }
+                }
+                // A block list item joins its key's value: TAGS   a, b.
+                _ => {
+                    let item = line.trim().trim_start_matches('-').trim();
+                    match rows.last_mut() {
+                        Some(row) if row.ends_with("   ") => row.push_str(item),
+                        Some(row) => {
+                            row.push_str(", ");
+                            row.push_str(item);
+                        }
+                        None => rows.push(item.to_owned()),
+                    }
+                }
+            }
+        }
+        let mut text = title.unwrap_or_else(|| "Properties".to_owned());
+        for row in rows {
             text.push('\n');
-            text.push_str(line);
+            text.push_str(&row);
         }
         if text.contains('\n') {
             let mut block = label(text, 0);
@@ -269,7 +297,7 @@ mod tests {
         let blocks = blocks("---\r\ntitle: Example\r\ntags:\r\n  - first\r\n---\r\n# Note");
         assert_eq!(
             blocks[0].runs[0].text,
-            "Properties\ntitle: Example\ntags:\n  - first"
+            "Example\nTAGS   first"
         );
         assert_eq!(blocks[1].runs[0].text, "Note");
     }

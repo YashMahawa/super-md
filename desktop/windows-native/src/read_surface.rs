@@ -1159,8 +1159,9 @@ impl Surface {
                             ..ink(self.colors.callout_surface)
                         });
                         target.FillRoundedRectangle(&shape, &accent);
+                        let neutral = kind == "properties";
                         accent.SetColor(&D2D1_COLOR_F {
-                            a: 0.08,
+                            a: if neutral { 0.0 } else { 0.08 },
                             ..callout_ink
                         });
                         target.FillRoundedRectangle(&shape, &accent);
@@ -1174,7 +1175,8 @@ impl Surface {
                             1.0,
                             None::<&ID2D1StrokeStyle>,
                         );
-                        accent.SetColor(&callout_ink);
+                        // The properties card is neutral, as GTK's: no side bar.
+                        accent.SetColor(&D2D1_COLOR_F { a: if neutral { 0.0 } else { 1.0 }, ..callout_ink });
                         let bar = bounds(left, start + 12.0, 4.0, (end - start - 24.0).max(1.0));
                         target.FillRoundedRectangle(
                             &D2D1_ROUNDED_RECT {
@@ -1508,7 +1510,11 @@ impl Surface {
                     }
                 }
                 let title = block.callout_start.as_deref().filter(|_| line_index == 0);
-                if let Some(kind) = title {
+                if title == Some("properties") {
+                    // The card's title reads in the text colour, as GTK's.
+                    accent.SetColor(&ink(self.colors.text));
+                }
+                if let Some(kind) = title.filter(|kind| *kind != "properties") {
                     accent.SetColor(&crate::callout::accent(
                         kind,
                         canvas.r + canvas.g + canvas.b > 1.5,
