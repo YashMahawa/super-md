@@ -4,6 +4,7 @@
     <file alias="smd-find-previous-symbolic.svg">FindPrevious.svg</file>
     <file alias="smd-find-next-symbolic.svg">FindNext.svg</file>
     <file alias="smd-match-case-symbolic.svg">MatchCase.svg</file>
+    <file alias="smd-find-replace-symbolic.symbolic.png">FindReplace.symbolic.png</file>
     <file alias="smd-whole-word-symbolic.svg">WholeWord.svg</file>
     <file alias="smd-regex-symbolic.svg">Regex.svg</file>
     <file alias="smd-add-symbolic.svg">Plus.svg</file>

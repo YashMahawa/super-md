@@ -15,6 +15,8 @@ mod chrome;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(any(windows, test))]
+mod dib;
+#[cfg(any(windows, test))]
 mod editor;
 #[cfg(windows)]
 mod export;

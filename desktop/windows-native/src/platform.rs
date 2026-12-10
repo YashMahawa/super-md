@@ -107,6 +107,7 @@ const REPLACE_ENTRY: usize = 154;
 const REPLACE_ONE: usize = 155;
 const REPLACE_ALL: usize = 156;
 const REPLACE_OPEN: usize = 157;
+const REPLACE_TOGGLE: usize = 158;
 const REPLACE_ACTIONS: &[(usize, &str)] = &[(REPLACE_ONE, "Replace"), (REPLACE_ALL, "Replace all")];
 pub const FIND_DOCUMENT_READY: u32 = WM_APP + 4;
 pub const READER_MENU: u32 = WM_APP + 5;
@@ -148,6 +149,7 @@ const FIND_ACTIONS: &[(usize, &str)] = &[
     (FIND_CASE, "Match case"),
     (FIND_WORD, "Match whole word"),
     (FIND_REGEX, "Regular expression"),
+    (REPLACE_TOGGLE, "Find and replace"),
     (FIND_CLOSE, "Close find"),
 ];
 
@@ -305,6 +307,11 @@ fn from_rgb(value: u32) -> u32 {
     rgb(value >> 16, (value >> 8) & 255, value & 255)
 }
 
+/// The find card's fields and buttons: lighter than the card, as Linux.
+fn find_field(colors: &Palette) -> u32 {
+    mix(colors.surface, colors.canvas, 60)
+}
+
 fn mix(a: u32, b: u32, percent: u32) -> u32 {
     let channel = |shift: u32| -> u32 {
         (((a >> shift) & 255_u32) * (100 - percent) + ((b >> shift) & 255_u32) * percent + 50_u32)
@@ -326,6 +333,15 @@ struct Document {
     reader_anchor: read_surface::Anchor,
     source_anchor: isize,
     step_positions: crate::projection::StepPositions,
+    /// This tab's own undo history, kept across tab switches (the shared
+    /// editor's undo stack is cleared when another note loads into it):
+    /// the text as it stood at each pause in typing.
+    history: Vec<String>,
+    future: Vec<String>,
+    /// The text at the last pause; `history` entries from `native_from` on
+    /// were made since the note last loaded, so the editor can undo them.
+    settled: Option<String>,
+    native_from: usize,
 }
 
 impl Document {
@@ -377,6 +393,10 @@ struct Window {
     find_options: Cell<find::Options>,
     find_status: RefCell<String>,
     find_background: Cell<HBRUSH>,
+    /// The Replace row is open (the bar's Replace toggle, Ctrl+H).
+    replace_shown: Cell<bool>,
+    /// The find card, its band and its two fields, for painting.
+    find_rects: Cell<[RECT; 4]>,
     fullscreen: Cell<Option<WINDOWPLACEMENT>>,
     /// The toolbar button under the pointer.
     hovered: Cell<usize>,
@@ -659,56 +679,80 @@ impl Window {
             self.scale(parent, 184)
         };
         let find_open = self.find_active.get();
-        // Replace edits the Markdown, so it shows where the Markdown is.
-        let replace_open = find_open && matches!(self.mode.get(), Mode::Source | Mode::Split);
+        // Replace edits the Markdown, so it is offered where the Markdown is.
+        let editing = matches!(self.mode.get(), Mode::Source | Mode::Split);
+        let replace_open = find_open && editing && self.replace_shown.get();
+        let s = |value: i32| self.scale(parent, value);
         let find_top = top;
-        let top = top
-            + if find_open { self.scale(parent, 54) } else { 0 }
-            + if replace_open { self.scale(parent, 44) } else { 0 };
+        let band = if find_open { s(72) + if replace_open { s(48) } else { 0 } } else { 0 };
+        let top = top + band;
         let height = (client.bottom - top).max(0);
-        let left = ((width - self.scale(parent, 900)) / 2).max(self.scale(parent, 24));
+        let left = ((width - s(900)) / 2).max(s(24));
         let right = width - left;
-        let find_y = find_top + self.scale(parent, 6);
-        let find_h = self.scale(parent, 36);
-        let field = GetDlgItem(parent, FIND_ENTRY as i32);
-        MoveWindow(
-            field,
-            left,
-            find_y,
-            (right - left - self.scale(parent, 392)).max(0),
-            find_h,
-            1,
-        );
-        ShowWindow(field, if find_open { SW_SHOWNA } else { SW_HIDE });
-        for ((id, _), (offset, size)) in FIND_ACTIONS.iter().zip([
-            (385, 116),
-            (263, 36),
-            (220, 36),
-            (177, 36),
-            (134, 36),
-            (91, 36),
-            (48, 36),
-        ]) {
-            let button = GetDlgItem(parent, *id as i32);
+        // A floating card, as Linux: the find row, then Replace when open.
+        let card_width = (right - left).min(s(760));
+        let card = RECT {
+            left: (width - card_width) / 2,
+            top: find_top + s(6),
+            right: (width + card_width) / 2,
+            bottom: find_top + band - s(4),
+        };
+        let (pad, size, gap) = (s(11), s(40), s(6));
+        let row = card.top + pad;
+        let options = self.find_options.get();
+        let mut x = card.right - pad;
+        for &(id, _) in FIND_ACTIONS.iter().rev() {
+            let shown = find_open
+                && match id {
+                    FIND_WORD => options.word,
+                    FIND_REGEX => options.regex,
+                    REPLACE_TOGGLE => editing,
+                    _ => true,
+                };
+            let button = GetDlgItem(parent, id as i32);
+            if shown {
+                let wide = if id == FIND_STATUS { s(72) } else { size };
+                x -= wide;
+                MoveWindow(button, x, row, wide, size, 1);
+                // A toggle's state can change without it moving.
+                InvalidateRect(button, null(), 0);
+                x -= gap;
+            }
+            ShowWindow(button, if shown { SW_SHOWNA } else { SW_HIDE });
+        }
+        let field_rect = RECT { left: card.left + pad, top: row, right: x - gap, bottom: row + size };
+        let text_height = s(20);
+        let place = |control: HWND, rect: RECT, shown: bool| {
             MoveWindow(
-                button,
-                right - self.scale(parent, offset),
-                find_y,
-                self.scale(parent, size),
-                find_h,
+                control,
+                rect.left + s(14),
+                rect.top + (size - text_height) / 2,
+                (rect.right - rect.left - s(28)).max(0),
+                text_height,
                 1,
             );
-            ShowWindow(button, if find_open { SW_SHOWNA } else { SW_HIDE });
-        }
-        let replace_y = find_y + self.scale(parent, 44);
-        let replace = GetDlgItem(parent, REPLACE_ENTRY as i32);
-        MoveWindow(replace, left, replace_y, (right - left - self.scale(parent, 392)).max(0), find_h, 1);
-        ShowWindow(replace, if replace_open { SW_SHOWNA } else { SW_HIDE });
-        for ((id, _), (offset, size)) in REPLACE_ACTIONS.iter().zip([(385, 150), (227, 179)]) {
-            let button = GetDlgItem(parent, *id as i32);
-            MoveWindow(button, right - self.scale(parent, offset), replace_y, self.scale(parent, size), find_h, 1);
+            ShowWindow(control, if shown { SW_SHOWNA } else { SW_HIDE });
+        };
+        place(GetDlgItem(parent, FIND_ENTRY as i32), field_rect, find_open);
+        let replace_y = row + s(48);
+        let mut x = card.right - pad;
+        for &(id, _) in REPLACE_ACTIONS.iter().rev() {
+            let button = GetDlgItem(parent, id as i32);
+            let wide = if id == REPLACE_ALL { s(116) } else { s(96) };
+            x -= wide;
+            MoveWindow(button, x, replace_y, wide, size, 1);
+            x -= gap;
             ShowWindow(button, if replace_open { SW_SHOWNA } else { SW_HIDE });
         }
+        let replace_rect = RECT { left: card.left + pad, top: replace_y, right: x - gap, bottom: replace_y + size };
+        place(GetDlgItem(parent, REPLACE_ENTRY as i32), replace_rect, replace_open);
+        let band_rect = RECT { left: 0, top: find_top, right: width, bottom: find_top + band };
+        self.find_rects.set(if find_open {
+            [band_rect, card, field_rect, if replace_open { replace_rect } else { RECT::default() }]
+        } else {
+            [RECT::default(); 4]
+        });
+        InvalidateRect(parent, &band_rect, 1);
         let chrome_visibility = if fullscreen { SW_HIDE } else { SW_SHOWNA };
         MoveWindow(
             self.tabs.get(),
@@ -1039,6 +1083,7 @@ impl Window {
             FIND_CASE => "Match case",
             FIND_WORD => "Match whole word",
             FIND_REGEX => "Regular expression",
+            REPLACE_TOGGLE => "Find and replace",
             FIND_CLOSE => "×",
             REPLACE_ONE => "Replace",
             REPLACE_ALL => "Replace all",
@@ -1064,14 +1109,14 @@ impl Window {
             FIND_CASE => options.case,
             FIND_WORD => options.word,
             FIND_REGEX => options.regex,
+            REPLACE_TOGGLE => self.replace_shown.get(),
             _ => false,
         };
         let prominent = active || enabled || id == EXPORT_MENU;
-        let background = if FIND_ACTIONS.iter().chain(REPLACE_ACTIONS).any(|&(command, _)| command == id) {
-            colors.canvas
-        } else {
-            colors.surface_low
-        };
+        let in_find = FIND_ACTIONS.iter().chain(REPLACE_ACTIONS).any(|&(command, _)| command == id);
+        // On the find card: round light buttons, as Linux; the count is bare.
+        let background = if in_find { colors.surface } else { colors.surface_low };
+        let rest = if in_find && id != FIND_STATUS { find_field(&colors) } else { background };
         let locked = id == CENTER_LOCK && self.session.borrow().center_lock.unwrap_or(true);
         let tonal = matches!(id, ZOOM_RESET | FULLSCREEN) || locked;
         let hovered = self.hovered.get() == id;
@@ -1090,12 +1135,12 @@ impl Window {
             } else {
                 colors.secondary
             }
-        } else if hovered {
-            mix(background, colors.text, 9)
-        } else if item.itemState & ODS_FOCUS != 0 {
+        } else if hovered && id != FIND_STATUS {
+            mix(rest, colors.text, 9)
+        } else if item.itemState & ODS_FOCUS != 0 && !in_find {
             colors.surface
         } else {
-            background
+            rest
         };
         let mut rect = item.rcItem;
         let focused = item.itemState & ODS_FOCUS != 0;
@@ -1173,6 +1218,7 @@ impl Window {
             FIND_CASE => Some(Icon::MatchCase),
             FIND_WORD => Some(Icon::WholeWord),
             FIND_REGEX => Some(Icon::Regex),
+            REPLACE_TOGGLE => Some(Icon::FindReplace),
             FIND_PREVIOUS => Some(Icon::FindPrevious),
             FIND_NEXT => Some(Icon::FindNext),
             CENTER_LOCK => Some(if self.session.borrow().center_lock.unwrap_or(true) {
@@ -1497,7 +1543,7 @@ impl Window {
         let colors = self.colors();
         let brush = self
             .find_background
-            .replace(CreateSolidBrush(colors.surface));
+            .replace(CreateSolidBrush(find_field(&colors)));
         if !brush.is_null() {
             DeleteObject(brush);
         }
@@ -1749,6 +1795,89 @@ impl Window {
         self.title(parent);
     }
 
+    /// The find card, painted behind its fields and buttons.
+    unsafe fn paint_find(&self, parent: HWND, hdc: HDC) {
+        let [band, card, field, replace] = self.find_rects.get();
+        if !self.find_active.get() || band.bottom <= band.top {
+            return;
+        }
+        let colors = self.colors();
+        let focus = GetFocus();
+        let radius = self.scale(parent, 22) as f32;
+        let corner = self.scale(parent, 12) as f32;
+        let fill = find_field(&colors);
+        let painted = self
+            .chrome
+            .get_or_init(|| chrome::Canvas::new().ok())
+            .as_ref()
+            .is_some_and(|canvas| {
+                canvas
+                    .paint(hdc, band, colors.canvas, |canvas| {
+                        canvas.rounded(card, radius, colors.surface, Some(mix(colors.surface, colors.outline, 30)));
+                        for (rect, id) in [(field, FIND_ENTRY), (replace, REPLACE_ENTRY)] {
+                            if rect.right > rect.left {
+                                let focused = focus == GetDlgItem(parent, id as i32);
+                                let outline = if focused { colors.accent } else { mix(fill, colors.outline, 45) };
+                                canvas.rounded(rect, corner, fill, Some(outline));
+                            }
+                        }
+                    })
+                    .is_ok()
+            });
+        if !painted {
+            let brush = CreateSolidBrush(colors.surface);
+            FillRect(hdc, &card, brush);
+            DeleteObject(brush);
+        }
+    }
+
+    /// The Source editor's Text Object Model document.
+    unsafe fn text_document(&self) -> Option<windows::Win32::UI::Controls::RichEdit::ITextDocument> {
+        use windows::core::Interface;
+        const EM_GETOLEINTERFACE: u32 = WM_USER + 60;
+        let mut raw: *mut core::ffi::c_void = null_mut();
+        SendMessageW(self.source.get(), EM_GETOLEINTERFACE, 0, &mut raw as *mut _ as isize);
+        (!raw.is_null())
+            .then(|| windows::core::IUnknown::from_raw(raw))
+            .and_then(|unknown| unknown.cast::<windows::Win32::UI::Controls::RichEdit::ITextDocument>().ok())
+    }
+
+    /// A quiet wash behind every find match in Source (the active one is
+    /// the selection), kept out of the undo history; empty clears it.
+    unsafe fn wash_source(&self, ranges: &[std::ops::Range<u32>], active: Option<usize>) {
+        use windows::Win32::UI::Controls::RichEdit::{tomAutoColor, tomResume, tomSuspend};
+        thread_local!(static WASHED: Cell<bool> = const { Cell::new(false) });
+        if ranges.is_empty() && !WASHED.get() {
+            return;
+        }
+        let Some(document) = self.text_document() else { return };
+        let populating = self.populating.replace(true);
+        let _ = document.Undo(tomSuspend.0);
+        if WASHED.get() {
+            if let Ok(font) = document.Range(0, i32::MAX).and_then(|all| all.GetFont()) {
+                let _ = font.SetBackColor(tomAutoColor.0);
+            }
+        }
+        let colors = self.colors();
+        let tint = |amount: f32| {
+            let mix = |shift: u32| {
+                let channel = |color: u32| ((color >> shift) & 0xff) as f32;
+                ((channel(colors.canvas) * (1.0 - amount) + channel(colors.accent) * amount).round() as u32) << shift
+            };
+            (mix(0) | mix(8) | mix(16)) as i32
+        };
+        // The current match stands out as Read shows it; the rest are quieter.
+        let (wash, current) = (tint(0.16), tint(0.42));
+        for (index, range) in ranges.iter().enumerate().take(5_000) {
+            if let Ok(font) = document.Range(range.start as i32, range.end as i32).and_then(|found| found.GetFont()) {
+                let _ = font.SetBackColor(if Some(index) == active { current } else { wash });
+            }
+        }
+        WASHED.set(!ranges.is_empty());
+        let _ = document.Undo(tomResume.0);
+        self.populating.set(populating);
+    }
+
     /// Put back unsaved text from the last run (a crash included): over
     /// its note when the file still differs, or as a new untitled tab.
     unsafe fn restore_drafts(&self, parent: HWND, drafts: std::collections::BTreeMap<String, String>) {
@@ -1780,6 +1909,7 @@ impl Window {
     }
 
     unsafe fn stash(&self) {
+        self.settle();
         let draft = self.document.borrow().dirty.then(|| self.source_text());
         let mut document = self.document.borrow_mut();
         if let Some(draft) = draft {
@@ -1814,6 +1944,73 @@ impl Window {
         self.hang_paragraphs(None);
         SendMessageW(source, EM_EMPTYUNDOBUFFER, 0, 0);
         self.populating.set(false);
+        if let Ok(mut document) = self.document.try_borrow_mut() {
+            document.native_from = document.history.len();
+            if document.settled.is_none() {
+                document.settled = Some(document.text().replace("\r\n", "\n").replace('\r', "\n"));
+            }
+        }
+    }
+
+    /// Record a pause in typing in this tab's history.
+    unsafe fn settle(&self) {
+        if !self.source_loaded.get() {
+            return;
+        }
+        let now = self.source_text();
+        let mut document = self.document.borrow_mut();
+        match document.settled.replace(now.clone()) {
+            Some(before) if before != now => {
+                document.history.push(before);
+                document.future.clear();
+                if document.history.len() > 100 {
+                    document.history.remove(0);
+                    document.native_from = document.native_from.saturating_sub(1);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Ctrl+Z / Ctrl+Y: the editor's own undo first; past what it holds
+    /// (after a tab switch or reload), this tab's history.
+    unsafe fn undo_redo(&self, undo: bool) -> bool {
+        const EM_CANUNDO: u32 = 0x00C6;
+        const EM_CANREDO: u32 = WM_USER + 85;
+        let source = self.source.get();
+        let native = if undo { EM_CANUNDO } else { EM_CANREDO };
+        if SendMessageW(source, native, 0, 0) != 0 {
+            return SendMessageW(source, if undo { EM_UNDO } else { EM_REDO }, 0, 0) != 0;
+        }
+        self.settle();
+        let now = self.source_text();
+        let target = {
+            let mut document = self.document.borrow_mut();
+            if undo {
+                let floor = document.native_from;
+                document.history.truncate(floor);
+                let target = document.history.pop();
+                if target.is_some() {
+                    document.future.push(now);
+                }
+                target
+            } else {
+                let target = document.future.pop();
+                if target.is_some() {
+                    document.history.push(now);
+                }
+                target
+            }
+        };
+        let Some(target) = target else { return false };
+        SendMessageW(source, EM_SETSEL, 0, -1);
+        SendMessageW(source, EM_REPLACESEL, 1, wide(&target).as_ptr() as isize);
+        SendMessageW(source, EM_EMPTYUNDOBUFFER, 0, 0);
+        self.hang_paragraphs(None);
+        let mut document = self.document.borrow_mut();
+        document.settled = Some(target);
+        document.native_from = document.history.len();
+        true
     }
 
     /// Wrapped list and quote lines continue under their text, not under
@@ -1833,15 +2030,7 @@ impl Window {
         });
         let source = self.source.get();
         // Indents are layout, not edits: keep them out of the undo history.
-        let document = {
-            use windows::core::Interface;
-            const EM_GETOLEINTERFACE: u32 = WM_USER + 60;
-            let mut raw: *mut core::ffi::c_void = null_mut();
-            SendMessageW(source, EM_GETOLEINTERFACE, 0, &mut raw as *mut _ as isize);
-            (!raw.is_null())
-                .then(|| windows::core::IUnknown::from_raw(raw))
-                .and_then(|unknown| unknown.cast::<windows::Win32::UI::Controls::RichEdit::ITextDocument>().ok())
-        };
+        let document = self.text_document();
         if let Some(document) = &document {
             let _ = document.Undo(windows::Win32::UI::Controls::RichEdit::tomSuspend.0);
         }
@@ -1960,7 +2149,8 @@ impl Window {
 
     unsafe fn close_find(&self, parent: HWND) {
         self.find_active.set(false);
-        read_surface::show_match(self.reader.get(), None);
+        read_surface::show_match(self.reader.get(), None, Vec::new());
+        self.wash_source(&[], None);
         self.layout(parent);
         SetFocus(if self.mode.get() == Mode::Read {
             self.reader.get()
@@ -2018,12 +2208,15 @@ impl Window {
         };
         self.find_index.set(index);
         if in_reader {
-            read_surface::show_match(self.reader.get(), reader_matches.get(index).cloned());
+            read_surface::show_match(self.reader.get(), reader_matches.get(index).cloned(), reader_matches.clone());
         } else if let Some(range) = source_matches.get(index) {
+            self.wash_source(&source_matches, Some(index));
             let source = self.source.get();
             SendMessageW(source, EM_SETSEL, range.start as usize, range.end as isize);
             SendMessageW(source, EM_SCROLLCARET, 0, 0);
             self.highlight_reader();
+        } else {
+            self.wash_source(&[], None);
         }
         self.find_status.replace(if loose {
             format!("{} / {count} close", index + 1)
@@ -3011,6 +3204,14 @@ impl Window {
         );
     }
 
+    unsafe fn paste_image(&self) -> bool {
+        let Some(bytes) = clipboard::read(self.source.get()).filter(|contents| contents.text.is_none()).and_then(|contents| contents.png) else {
+            return false;
+        };
+        self.insert_image(&bytes, "image.png");
+        true
+    }
+
     unsafe fn paste(&self) -> bool {
         let Some(contents) = clipboard::read(self.source.get()) else {
             return false;
@@ -3228,7 +3429,10 @@ impl Window {
                 && event.wParam == 86
                 && GetKeyState(VK_CONTROL as i32) < 0
             {
-                SendMessageW(event.hwnd, EM_PASTESPECIAL, CF_UNICODETEXT as usize, 0);
+                // Text goes in as it is; an image still becomes a picture.
+                if !self.paste_image() {
+                    SendMessageW(event.hwnd, EM_PASTESPECIAL, CF_UNICODETEXT as usize, 0);
+                }
                 return true;
             }
             return false;
@@ -3326,12 +3530,20 @@ impl Window {
                 .size,
         );
         let populating = self.populating.replace(true);
+        // A mode's look is not an edit: Ctrl+Z must never undo it.
+        let document = self.text_document();
+        if let Some(document) = &document {
+            let _ = document.Undo(windows::Win32::UI::Controls::RichEdit::tomSuspend.0);
+        }
         SendMessageW(
             source,
             EM_SETCHARFORMAT,
             SCF_ALL,
             (&format as *const CharFormat) as isize,
         );
+        if let Some(document) = &document {
+            let _ = document.Undo(windows::Win32::UI::Controls::RichEdit::tomResume.0);
+        }
         self.populating.set(populating);
         restore_character(source, anchor);
     }
@@ -4988,7 +5200,9 @@ unsafe extern "system" fn edit_proc(
         return 0;
     } else if msg == WM_PASTE {
         let window = &*(state as *const Window);
-        if window.mode.get() == Mode::Source || !window.paste() {
+        // Source pastes text as it is, but an image still becomes a picture.
+        let handled = if window.mode.get() == Mode::Source { window.paste_image() } else { window.paste() };
+        if !handled {
             SendMessageW(hwnd, EM_PASTESPECIAL, CF_UNICODETEXT as usize, 0);
         }
         return 0;
@@ -5227,6 +5441,7 @@ unsafe extern "system" fn window_proc(
                 FillRect(wparam as HDC, &divider, brush);
                 DeleteObject(brush);
             }
+            window.paint_find(hwnd, wparam as HDC);
             return 1;
         }
         WM_NOTIFY if lparam != 0 => {
@@ -5279,15 +5494,19 @@ unsafe extern "system" fn window_proc(
         {
             let colors = window.colors();
             SetTextColor(wparam as HDC, colors.text);
-            SetBkColor(wparam as HDC, colors.surface);
+            SetBkColor(wparam as HDC, find_field(&colors));
             return window.find_background.get() as isize;
         }
         WM_COMMAND => match (wparam & 0xffff, wparam >> 16) {
             (FIND, 0) => window.open_find(hwnd),
             // Ctrl+H: find with the replace field ready (Source and Split).
             (REPLACE_OPEN, 0) => {
+                window.replace_shown.set(true);
                 window.open_find(hwnd);
-                if matches!(window.mode.get(), Mode::Source | Mode::Split) {
+                // The replace field, once there is something to find.
+                if matches!(window.mode.get(), Mode::Source | Mode::Split)
+                    && GetWindowTextLengthW(GetDlgItem(hwnd, FIND_ENTRY as i32)) > 0
+                {
                     let field = GetDlgItem(hwnd, REPLACE_ENTRY as i32);
                     SetFocus(field);
                     SendMessageW(field, EM_SETSEL, 0, -1);
@@ -5304,11 +5523,23 @@ unsafe extern "system" fn window_proc(
                     _ => options.regex = !options.regex,
                 }
                 window.find_options.set(options);
+                window.layout(hwnd);
                 InvalidateRect(GetDlgItem(hwnd, id as i32), null(), 0);
                 window.update_find(hwnd, 0);
             }
             (FIND_NEXT, 0) => window.update_find(hwnd, 1),
             (FIND_PREVIOUS, 0) => window.update_find(hwnd, -1),
+            (FIND_ENTRY | REPLACE_ENTRY, 0x0100 | 0x0200) => {
+                // Focus moves the accent outline between the fields.
+                let band = window.find_rects.get()[0];
+                InvalidateRect(hwnd, &band, 1);
+            }
+            (REPLACE_TOGGLE, 0) => {
+                window.replace_shown.set(!window.replace_shown.get());
+                window.layout(hwnd);
+                let field = if window.replace_shown.get() { REPLACE_ENTRY } else { FIND_ENTRY };
+                SetFocus(GetDlgItem(hwnd, field as i32));
+            }
             (FIND_ENTRY, notification) if notification == EN_CHANGE as usize => {
                 window.update_find(hwnd, 0)
             }
@@ -5368,9 +5599,8 @@ unsafe extern "system" fn window_proc(
             (AGENTS, 0) => window.agents(hwnd),
             (SAVE_AS, 0) => window.save(hwnd, true),
             (action @ (UNDO | REDO), 0) => {
-                let message = if action == UNDO { EM_UNDO } else { EM_REDO };
                 if window.source_loaded.get()
-                    && SendMessageW(window.source.get(), message, 0, 0) != 0
+                    && window.undo_redo(action == UNDO)
                     && window.mode.get() == Mode::Read
                 {
                     window.render();
@@ -5474,6 +5704,8 @@ unsafe extern "system" fn window_proc(
                 let mut caret = 0u32;
                 SendMessageW(window.source.get(), EM_GETSEL, &mut caret as *mut u32 as usize, 0);
                 window.hang_paragraphs(Some(caret as usize));
+                // Typed text would take a match's wash; it returns on the next search.
+                window.wash_source(&[], None);
                 if !window.document.borrow().dirty {
                     window.document.borrow_mut().dirty = true;
                     window.refresh_tabs(hwnd);
@@ -5498,6 +5730,7 @@ unsafe extern "system" fn window_proc(
         },
         WM_TIMER if wparam == DRAFT_TIMER => {
             KillTimer(hwnd, DRAFT_TIMER);
+            window.settle();
             let _ = window.persist();
         }
         WM_TIMER if wparam == AUTOSAVE_TIMER => {
@@ -5533,6 +5766,14 @@ unsafe extern "system" fn window_proc(
                 return 0;
             }
             if window.allow_close(hwnd) {
+                if !extra_window() {
+                    let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..std::mem::zeroed() };
+                    if GetWindowPlacement(hwnd, &mut placement) != 0 && window.fullscreen.get().is_none() {
+                        let r = placement.rcNormalPosition;
+                        window.session.borrow_mut().window =
+                            Some(([r.left, r.top, r.right, r.bottom], IsZoomed(hwnd) != 0));
+                    }
+                }
                 if let Err(error) = window.persist() {
                     message(
                         hwnd,
@@ -5741,6 +5982,8 @@ pub fn run() {
         find_options: Cell::new(find::Options::default()),
         find_status: RefCell::new(String::new()),
         find_background: Cell::new(null_mut()),
+        replace_shown: Cell::new(false),
+        find_rects: Cell::new([RECT::default(); 4]),
         fullscreen: Cell::new(None),
         hovered: Cell::new(0),
         study: Cell::new(null_mut()),
@@ -5793,15 +6036,34 @@ pub fn run() {
         let (work_width, work_height) = (work.right - work.left, work.bottom - work.top);
         let width = (work_width * 4 / 5).max(1150).min(work_width);
         let height = (work_height * 22 / 25).max(800).min(work_height);
+        let mut frame = RECT {
+            left: work.left + (work_width - width) / 2,
+            top: work.top + (work_height - height) / 2,
+            right: work.left + (work_width + width) / 2,
+            bottom: work.top + (work_height + height) / 2,
+        };
+        // First run opens maximized (the system's own maximize, not Reze's
+        // fullscreen); after that, as the window was last left, if that
+        // place is still on a screen.
+        let mut maximized = !extra_window();
+        if let Some(([left, top, right, bottom], was_maximized)) = window.session.borrow().window.filter(|_| !extra_window()) {
+            let saved = RECT { left, top, right, bottom };
+            if right - left >= 480 && bottom - top >= 360
+                && !windows_sys::Win32::Graphics::Gdi::MonitorFromRect(&saved, windows_sys::Win32::Graphics::Gdi::MONITOR_DEFAULTTONULL).is_null()
+            {
+                frame = saved;
+            }
+            maximized = was_maximized;
+        }
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
             wide("Reze").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            work.left + (work_width - width) / 2,
-            work.top + (work_height - height) / 2,
-            width,
-            height,
+            frame.left,
+            frame.top,
+            frame.right - frame.left,
+            frame.bottom - frame.top,
             null_mut(),
             null_mut(),
             instance,
@@ -5854,7 +6116,7 @@ pub fn run() {
         if let Some(path) = std::env::args_os().skip(1).find(|arg| arg != "--new-window") {
             window.open(hwnd, path.into());
         }
-        ShowWindow(hwnd, SW_SHOW);
+        ShowWindow(hwnd, if maximized { SW_SHOWMAXIMIZED } else { SW_SHOW });
         window.refresh_workspace(hwnd);
         window.live_agents(hwnd);
         let mut event = MSG::default();
@@ -5889,6 +6151,11 @@ pub fn run() {
                     window.update_find(hwnd, movement);
                     continue;
                 }
+            }
+            // Alt+W, Alt+R: whole word and regular expression, as VS Code.
+            if event.message == WM_SYSKEYDOWN && window.find_active.get() && matches!(event.wParam, 0x57 | 0x52) {
+                SendMessageW(hwnd, WM_COMMAND, if event.wParam == 0x57 { FIND_WORD } else { FIND_REGEX }, 0);
+                continue;
             }
             if event.message == WM_KEYDOWN && GetKeyState(VK_CONTROL as i32) < 0 {
                 let command = match event.wParam {

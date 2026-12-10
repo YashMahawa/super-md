@@ -13,6 +13,7 @@ fn main() {
     // Make alpha masks of outlined icons so their geometry survives tinting.
     for icon in [
         "ContentCopy",
+        "FindReplace",
         "FolderSearch",
         "Lock",
         "LockOpen",

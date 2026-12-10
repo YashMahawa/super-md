@@ -252,6 +252,8 @@ struct Surface {
     source_position: Option<usize>,
     selection: Option<((usize, u32), (usize, u32))>,
     search: Option<(usize, Range<u32>)>,
+    /// Every match of the current find, sorted by block, for a quieter wash.
+    search_all: Vec<(usize, Range<u32>)>,
     dragging: bool,
     hovered_link: Option<String>,
     link_tip: HWND,
@@ -321,6 +323,7 @@ impl Surface {
             source_position: None,
             selection: None,
             search: None,
+            search_all: Vec::new(),
             dragging: false,
             hovered_link: None,
             link_tip: null_mut(),
@@ -641,6 +644,7 @@ impl Surface {
         self.update_highlight();
         self.selection = None;
         self.search = None;
+        self.search_all.clear();
         self.active_wide = None;
         self.reset_layout(self.restore);
         self.follow_source();
@@ -1071,6 +1075,7 @@ impl Surface {
         };
         let highlight = target.CreateSolidColorBrush(&tint, None)?;
         let selection = target.CreateSolidColorBrush(&D2D1_COLOR_F { a: 0.34, ..tint }, None)?;
+        let others = target.CreateSolidColorBrush(&D2D1_COLOR_F { a: 0.14, ..tint }, None)?;
         let mut formula_error = None;
         let mut syntax_brushes: [Option<ID2D1SolidColorBrush>; 7] = Default::default();
         let selected = self.selection.map(|(a, b)| (a.min(b), a.max(b)));
@@ -1549,6 +1554,15 @@ impl Surface {
                         target.FillRectangle(
                             &bounds(x + rect.left, y + rect.top, rect.width, rect.height),
                             &selection,
+                        );
+                    }
+                }
+                let first = self.search_all.partition_point(|(block, _)| *block < index);
+                for (_, range) in self.search_all[first..].iter().take_while(|(block, _)| *block == index) {
+                    for rect in line.selection_rects(range.clone()).iter().map(|r| line.hug(r)) {
+                        target.FillRectangle(
+                            &bounds(x + rect.left, y + rect.top, rect.width, rect.height),
+                            &others,
                         );
                     }
                 }
@@ -2902,9 +2916,10 @@ pub unsafe fn find_matches(
         .collect()
 }
 
-pub unsafe fn show_match(hwnd: HWND, search: Option<(usize, Range<u32>)>) {
+pub unsafe fn show_match(hwnd: HWND, search: Option<(usize, Range<u32>)>, all: Vec<(usize, Range<u32>)>) {
     if let Some(state) = state(hwnd) {
         let mut surface = state.borrow_mut();
+        surface.search_all = all;
         if let Some((index, _)) = &search {
             if let Some(top) = surface.offsets.get(*index) {
                 surface.scroll =

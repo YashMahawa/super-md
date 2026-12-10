@@ -50,6 +50,18 @@ pub(super) fn bar(
         line.append(&toggle);
         toggle
     });
+    // Whole word and regular expression are for the few who want them
+    // (Alt+W, Alt+R); each shows in the bar only while it is on.
+    for toggle in [&word, &pattern] {
+        toggle.set_visible(false);
+        toggle.connect_toggled(|toggle| toggle.set_visible(toggle.is_active()));
+    }
+    let replace_toggle = gtk::ToggleButton::new();
+    replace_toggle.set_icon_name("smd-find-replace-symbolic");
+    replace_toggle.add_css_class("find-option");
+    crate::glass::tip(&replace_toggle, tr("Find and replace"));
+    replace_toggle.update_property(&[gtk::accessible::Property::Label(tr("Find and replace"))]);
+    line.append(&replace_toggle);
     let close = crate::chrome::action_button("smd-close-symbolic", tr("Close search (Esc)"));
     close.add_css_class("find-option");
     line.append(&close);
@@ -87,6 +99,7 @@ pub(super) fn bar(
     let field = input.downgrade();
     let options = [case.downgrade(), word.downgrade(), pattern.downgrade()];
     let replace_row = replace_line.downgrade();
+    let replace_switch = replace_toggle.downgrade();
     let search = move |movement| {
         let (Some(view), Some(input), Some(status)) = (view(), field.upgrade(), label.upgrade())
         else {
@@ -95,8 +108,13 @@ pub(super) fn bar(
         let [case, word, pattern] = options
             .each_ref()
             .map(|button| button.upgrade().is_some_and(|button| button.is_active()));
-        if let Some(line) = replace_row.upgrade() {
-            line.set_visible(is_source(&view));
+        // Replace edits the Markdown, so it is offered where the Markdown is.
+        let source = is_source(&view);
+        if let Some(switch) = replace_switch.upgrade() {
+            switch.set_visible(source);
+            if let Some(line) = replace_row.upgrade() {
+                line.set_visible(source && switch.is_active());
+            }
         }
         let (result, loose) = select_match(&view, &input.text(), movement, case, word, pattern);
         status.set_text(&result);
@@ -114,9 +132,19 @@ pub(super) fn bar(
     input.connect_changed(move |_| update(Movement::Update));
     let update = search.clone();
     input.connect_activate(move |_| update(Movement::Next));
-    for button in [&case, &word, &pattern] {
+    for button in [&case, &word, &pattern, &replace_toggle] {
         let update = search.clone();
         button.connect_toggled(move |_| update(Movement::Update));
+    }
+    for (id, toggle) in [("find-word", &word), ("find-regex", &pattern)] {
+        let action = gio::SimpleAction::new(id, None);
+        let toggle = toggle.downgrade();
+        action.connect_activate(move |_, _| {
+            if let Some(toggle) = toggle.upgrade() {
+                toggle.set_active(!toggle.is_active());
+            }
+        });
+        actions.add_action(&action);
     }
     for (id, button, step) in [
         ("find-previous", previous, Movement::Previous),
@@ -205,13 +233,18 @@ pub(super) fn bar(
     let field = input.downgrade();
     let with = replacement.downgrade();
     let line = replace_line.downgrade();
+    let switch = replace_toggle.downgrade();
     let view = source_view.clone();
     action.connect_activate(move |_, _| {
         let (Some(row), Some(field), Some(with), Some(line)) = (target.upgrade(), field.upgrade(), with.upgrade(), line.upgrade()) else { return };
         row.set_visible(true);
         let source = view.upgrade().is_some_and(|view| is_source(&view));
+        if let Some(switch) = switch.upgrade() {
+            switch.set_active(source);
+        }
         line.set_visible(source);
-        if source { with.grab_focus(); with.select_region(0, -1); } else { field.grab_focus(); field.select_region(0, -1); }
+        // The replace field, once there is something to find.
+        if source && !field.text().is_empty() { with.grab_focus(); with.select_region(0, -1); } else { field.grab_focus(); field.select_region(0, -1); }
     });
     actions.add_action(&action);
     open.set_action_name(Some("note.find"));
@@ -530,7 +563,7 @@ fn select_match(
             let _ = view.steal_data::<(i32, usize)>("find-table-key");
         }
     }
-    let range = projection.map_or_else(|| from..to, |projection| projection.reveal_find(from..to));
+    let range = projection.as_ref().map_or_else(|| from..to, |projection| projection.reveal_find(from..to));
     let mut start = buffer.iter_at_offset(range.start);
     let end = buffer.iter_at_offset(range.end);
     // Close matches are marked in a cooler colour than exact ones.
@@ -548,6 +581,22 @@ fn select_match(
         buffer.tag_table().add(&tag);
         tag
     });
+    // Every other match in the text gets a quieter wash, as in Typora and
+    // Obsidian (not in Live, whose projection maps offsets itself).
+    if projection.is_none() {
+        let other = buffer.tag_table().lookup("find-other").unwrap_or_else(|| {
+            let tag = gtk::TextTag::builder()
+                .name("find-other")
+                .background_rgba(&gtk::gdk::RGBA::new(0.95, 0.77, 0.57, 0.38))
+                .build();
+            buffer.tag_table().add(&tag);
+            tag.set_priority(0);
+            tag
+        });
+        for found in matches.iter().filter(|found| found.inside == Inside::Text).take(5_000) {
+            buffer.apply_tag(&other, &buffer.iter_at_offset(found.range.0), &buffer.iter_at_offset(found.range.1));
+        }
+    }
     if chosen.inside == Inside::Text {
         buffer.apply_tag(&tag, &start, &end);
     }
@@ -585,6 +634,10 @@ fn clear_view_match(view: &gtk::TextView) {
 }
 
 fn clear_match(buffer: &gtk::TextBuffer) {
+    if buffer.tag_table().lookup("find-other").is_some() {
+        let (head, tail) = buffer.bounds();
+        buffer.remove_tag_by_name("find-other", &head, &tail);
+    }
     if let (Some(start), Some(end)) = (
         buffer.mark("find-active-start"),
         buffer.mark("find-active-end"),

@@ -32,6 +32,8 @@ pub(super) const SHORTCUTS: &[Shortcut] = &[
     entry("redo", n_("Redo"), "note.redo", &["<Control>y"]),
     entry("find", n_("Find in note"), "note.find", &["<Control>f"]),
     entry("replace", n_("Find and replace"), "note.replace", &["<Control>h"]),
+    entry("find-word", n_("Match whole word"), "note.find-word", &["<Alt>w"]),
+    entry("find-regex", n_("Regular expression"), "note.find-regex", &["<Alt>r"]),
     entry("find_next", n_("Find next match"), "note.find-next", &["F3"]),
     entry("find_previous", n_("Find previous match"), "note.find-previous", &["<Shift>F3"]),
     entry("quick_switcher", n_("Quick switcher"), "note.quick-switcher", &["<Control>p"]),

@@ -58,6 +58,9 @@ pub unsafe fn read(hwnd: HWND) -> Option<Clipboard> {
             (smd_portable::sniff_image(bytes) == Some("image/png")).then(|| bytes.to_vec())
         })
     };
+    // Print Screen and many apps put only a bitmap on the clipboard.
+    // (Office copies text with a bitmap beside it: text wins there.)
+    let png = png.or_else(|| text.is_none().then(|| read_bytes(8 /* CF_DIB */, crate::dib::to_png)).flatten());
     CloseClipboard();
     Some(Clipboard { text, html, png })
 }

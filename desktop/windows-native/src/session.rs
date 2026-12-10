@@ -211,6 +211,10 @@ pub struct Session {
     /// visible character), for "Continue from the last reading position".
     #[serde(default)]
     pub positions: BTreeMap<PathBuf, (crate::read_surface::Anchor, isize)>,
+    /// The main window's restored-size rectangle (left, top, right, bottom)
+    /// and whether it was maximized; None on first run (opens maximized).
+    #[serde(default)]
+    pub window: Option<([i32; 4], bool)>,
     /// Unsaved text, by note path ("untitled:N" for new notes), written a
     /// few seconds after typing stops, so a crash or power cut loses nothing.
     #[serde(default)]
