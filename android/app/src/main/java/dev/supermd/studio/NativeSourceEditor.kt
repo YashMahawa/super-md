@@ -614,7 +614,10 @@ internal open class NativeSourceEditor(
     /** Clears the find bar's mark, leaving the caret at the last match. */
     fun endFind(query: String) {
         text?.removeSpan(findMark)
-        if (findAt >= 0 && query.isNotEmpty()) setSelection(findAt, (findAt + findLength).coerceAtMost(text?.length ?: 0))
+        // A caret after the match, not a selected range: a selection left
+        // behind showed as a faded accent-tinted box (pink with rose or
+        // System accents), most visibly at the top of fullscreen.
+        if (findAt >= 0 && query.isNotEmpty()) setSelection((findAt + findLength).coerceAtMost(text?.length ?: 0))
         findAt = -1
     }
 
