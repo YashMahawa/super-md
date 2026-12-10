@@ -17,15 +17,4 @@ class ReadParityTest {
         assertNull(noteProperties("# No front matter\n---\n"))
         assertNull(noteProperties("---\nunterminated: yes\n"))
     }
-
-    @Test fun tableColumnsFitBeforeScrolling() {
-        // Fits on one line: the last column takes the rest.
-        assertArrayEquals(intArrayOf(100, 200), tableColumnWidths(intArrayOf(100, 150), intArrayOf(50, 60), 300))
-        // Too wide: wide columns give up room down to their narrowest.
-        val squeezed = tableColumnWidths(intArrayOf(200, 400, 600), intArrayOf(150, 100, 150), 700)
-        assertEquals(700, squeezed.sum())
-        assert(squeezed.indices.all { squeezed[it] in intArrayOf(150, 100, 150)[it]..intArrayOf(200, 400, 600)[it] })
-        // Even the narrowest is too wide: it scrolls at the narrowest widths.
-        assertArrayEquals(intArrayOf(150, 100, 150), tableColumnWidths(intArrayOf(200, 400, 600), intArrayOf(150, 100, 150), 300))
-    }
 }

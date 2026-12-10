@@ -1015,8 +1015,8 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
     val palette = MaterialTheme.colorScheme
     val cells = remember(rows) { rows.map(::tableCells) }
     val columns = cells.maxOf { it.size }
-    val cap = with(LocalDensity.current) { 300.dp.roundToPx() }
-    val floor = with(LocalDensity.current) { 64.dp.roundToPx() }
+    val density = LocalDensity.current
+    val mathColumns = remember(cells) { BooleanArray(columns) { c -> cells.any { row -> row.getOrElse(c) { emptyList() }.any { it.kind == "math" } } } }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
     val viewport = constraints.maxWidth
     // Row bottoms from the last layout: the header band and the row rules are
@@ -1053,26 +1053,27 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
                     val header = rows[row].tableHeader
                     // A cell paints only inside itself: no fragments in its neighbours.
                     Box(Modifier.clipToBounds().padding(12.dp, 8.dp)) {
-                        Paragraph(line.getOrElse(column) { emptyList() }, context, context.size * 0.94f, Modifier,
+                        Paragraph(line.getOrElse(column) { emptyList() }.map { if (it.kind == "code") it.copy(text = breakableCode(it.text)) else it }, context, context.size * 0.94f, Modifier,
                             weight = if (header) FontWeight.Bold else FontWeight.Normal, leading = 1.4f, keepFormulasWhole = true)
                     }
                 }
             }
         }) { measurables, constraints ->
-            // The least width a column can take: its longest word or formula.
-            val words = IntArray(columns) { column ->
-                (column until measurables.size step columns).maxOf { measurables[it].minIntrinsicWidth(Constraints.Infinity) }
+            // The shared rule (smd-core table_layout): words stay whole up to
+            // 14 em, prose wraps to about four lines before anything squeezes,
+            // spare room is shared, and only a table too wide even then scrolls.
+            val em = with(density) { (context.size * 0.94f).sp.toPx() }
+            val pad = with(density) { 24.dp.toPx() }
+            val measures = List(columns) { column ->
+                val cellsOf = (column until measurables.size step columns)
+                val word = cellsOf.maxOf { measurables[it].minIntrinsicWidth(Constraints.Infinity) }.toFloat()
+                val line = cellsOf.maxOf { measurables[it].maxIntrinsicWidth(Constraints.Infinity) }.toFloat()
+                // Formulas never break: a column holding one keeps its whole width.
+                if (mathColumns[column]) ColumnMeasure(word, word, line) else ColumnMeasure(word, 0f, line)
             }
-            // Prose is capped so it wraps, but never below a formula's width.
-            val widest = IntArray(columns) { column ->
-                maxOf(words[column], (column until measurables.size step columns).maxOf { measurables[it].maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(cap))
+            val widths = tableColumnWidths(measures, viewport.toFloat(), em).first.let { w ->
+                IntArray(columns) { w[it].roundToInt().coerceAtLeast(pad.roundToInt()) }
             }
-            // Adaptive widths: a column may shrink until its longest word or a
-            // quarter of its one-line width (prose wraps to about four lines).
-            val narrowest = IntArray(columns) { column ->
-                maxOf(words[column], minOf(widest[column], maxOf(floor, widest[column] / 4))).coerceAtMost(widest[column])
-            }
-            val widths = tableColumnWidths(widest, narrowest, viewport)
             val placeables = measurables.mapIndexed { index, m -> m.measure(Constraints.fixedWidth(widths[index % columns])) }
             val heights = placeables.chunked(columns).map { row -> row.maxOf { it.height } }
             bands.clear(); heights.runningReduce(Int::plus).let(bands::addAll)
@@ -1090,23 +1091,6 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
     }
 }
 
-/**
- * Column widths for a table [viewport] wide: one-line widths when they fit
- * (the last column takes any rest); otherwise wide columns give up room in
- * proportion to their slack down to [narrowest]; if even that is too wide,
- * the narrowest widths, and the table scrolls sideways.
- */
-internal fun tableColumnWidths(widest: IntArray, narrowest: IntArray, viewport: Int): IntArray {
-    val full = widest.sum()
-    if (full <= viewport || viewport <= 0) return widest.copyOf().also { if (viewport > 0) it[it.lastIndex] += viewport - full }
-    val least = narrowest.sum()
-    if (least >= viewport) return narrowest.copyOf()
-    val slack = (full - least).toDouble()
-    val give = full - viewport
-    val widths = IntArray(widest.size) { widest[it] - ((widest[it] - narrowest[it]) * give / slack).toInt() }
-    widths[widths.lastIndex] += viewport - widths.sum()
-    return widths
-}
 
 /** A Python cell's run state, shared by the header's Run triangle and the output below. */
 internal class CellRun { var output by mutableStateOf<JSONObject?>(null); var running by mutableStateOf(false) }
