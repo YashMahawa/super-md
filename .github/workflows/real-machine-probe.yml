@@ -170,6 +170,18 @@ jobs:
           shot read-lazy-sunday read '{"scheme":"light","accent":"lazy-sunday"}'
           shot read-system-black read '{"scheme":"black","accent":"system"}'
           shot settings read '{"scheme":"light","accent":"marigold"}' --settings
+          # Step decks: clicks and keys on the first deck (or the one `deck:N`
+          # picks), the last through the event queue (see `steps::probe`).
+          if grep -q 'steps' "$note"; then
+            shot steps-next read '{"scheme":"light"}' --deck "next"
+            shot steps-next-dark read '{"scheme":"dark"}' --deck "next"
+            shot steps-dot read '{"scheme":"light","accent":"fuchsia"}' --deck "next;dot:3"
+            shot steps-keys-dark read '{"scheme":"dark"}' --deck "next;key:124"
+            shot steps-slider read '{"scheme":"light"}' --deck "deck:1;next;key:119"
+            shot present read '{"scheme":"light"}' --deck "present;key:124"
+            shot present-dark read '{"scheme":"dark"}' --deck "next;present;key:124"
+            shot present-exit read '{"scheme":"light"}' --deck "present;key:124;key:53"
+          fi
           { echo "| Shot | Window shown (ms) | Memory (MB) |"; echo "|---|---|---|"
             python3 -c "import json;[print(f\"| {r['mode']} | {r['windowShownMs']} | {r['rssMB']} |\") for r in map(json.loads,open('probe/report.jsonl'))]"; } >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4

@@ -56,6 +56,8 @@ pub struct State {
     recent: RefCell<Vec<PathBuf>>,
     /// Notes Finder asked to open before the window existed.
     pending: RefCell<Vec<PathBuf>>,
+    /// Step decks in Read: their places and the presenter.
+    steps: crate::steps::Steps,
 }
 
 define_class!(
@@ -75,6 +77,7 @@ define_class!(
             let mut paths = Vec::new();
             let mut settings = false;
             let mut scroll: Option<f64> = None;
+            let mut deck = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -84,6 +87,9 @@ define_class!(
                 } else if arg == "--scroll" {
                     // For the probe: `--scroll 0.5` shows the middle.
                     scroll = args.next().and_then(|f| f.into_string().ok()).and_then(|f| f.parse().ok());
+                } else if arg == "--deck" {
+                    // For the probe: work the first deck (`steps::probe`).
+                    deck = args.next().and_then(|script| script.into_string().ok());
                 } else if arg == "--mode" {
                     let mode = match args.next().and_then(|m| m.into_string().ok()).as_deref() {
                         Some("live") => Mode::Live,
@@ -110,6 +116,9 @@ define_class!(
                 let room = (text.frame().size.height - clip.bounds().size.height).max(0.0);
                 clip.scrollToPoint(NSPoint::new(0.0, (fraction.clamp(0.0, 1.0) * room).round()));
                 view.reflectScrolledClipView(&clip);
+            }
+            if let Some(script) = deck {
+                crate::steps::probe(self, &script);
             }
             if settings {
                 self.open_settings();
@@ -430,6 +439,7 @@ impl Delegate {
             );
         }
         window.makeKeyAndOrderFront(None);
+        crate::steps::watch(self.retain());
         let app = NSApplication::sharedApplication(mtm);
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
@@ -641,10 +651,12 @@ impl Delegate {
         }
     }
 
-    /// After a resize: pictures are fitted to the text width, so Read lays
-    /// a note with pictures out again when that width changed.
+    /// After a resize: pictures, figures and step decks are fitted to the
+    /// text width, so Read lays a note with any out again when that width
+    /// changed.
     fn refit(&self) {
-        if self.mode() != Mode::Read || !self.ivars().source.borrow().contains("![") {
+        let fitted = ["![", "```", "~~~"].iter().any(|mark| self.ivars().source.borrow().contains(mark));
+        if self.mode() != Mode::Read || !fitted {
             return;
         }
         if (self.text_width() - self.ivars().laid_width.get()).abs() >= 1.0 {
@@ -671,7 +683,7 @@ impl Delegate {
                 let path = self.ivars().path.borrow().clone();
                 let width = self.text_width();
                 self.ivars().laid_width.set(width);
-                let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width };
+                let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width, steps: Some(&self.ivars().steps) };
                 style::read(&source, &page)
             }
             Mode::Source => style::source(&source, &ink),
@@ -876,6 +888,7 @@ impl Delegate {
             dirty: ivars.dirty.replace(false),
             mode: ivars.mode.get(),
             scroll,
+            decks: ivars.steps.park(),
         }
     }
 
@@ -886,6 +899,7 @@ impl Delegate {
         *ivars.container.borrow_mut() = tab.container;
         ivars.dirty.set(tab.dirty);
         ivars.mode.set(tab.mode);
+        ivars.steps.unpark(tab.decks);
         if let Some(modes) = ivars.modes.get() {
             modes.setSelectedSegment(tab.mode as isize);
         }
@@ -908,7 +922,7 @@ impl Delegate {
             tabs.slots.insert(current + 1, crate::tabs::Parked::default());
             tabs.current = current + 1;
         }
-        self.unpark(crate::tabs::Parked { path, source, container, dirty: false, mode, scroll: 0.0 });
+        self.unpark(crate::tabs::Parked { path, source, container, dirty: false, mode, ..Default::default() });
     }
 
     fn switch_to(&self, index: usize) {
@@ -1094,4 +1108,31 @@ pub fn run() {
     let delegate = Delegate::new(mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.run();
+}
+
+impl crate::steps::Host for Delegate {
+    fn steps(&self) -> &crate::steps::Steps {
+        &self.ivars().steps
+    }
+
+    fn reader(&self) -> Option<(Retained<NSWindow>, Retained<NSTextView>)> {
+        if self.mode() != Mode::Read {
+            return None;
+        }
+        Some((self.ivars().window.get()?.clone(), self.ivars().text.get()?.clone()))
+    }
+
+    fn repaint(&self) {
+        if self.mode() == Mode::Read {
+            self.render(true);
+        }
+    }
+
+    fn ink(&self) -> style::Ink {
+        Delegate::ink(self).1
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        self.ivars().path.borrow().as_deref().and_then(|path| path.parent()).map(PathBuf::from)
+    }
 }

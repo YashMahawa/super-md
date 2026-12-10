@@ -47,6 +47,8 @@ pub struct Ink {
     pub muted: Retained<NSColor>,
     pub faint: Retained<NSColor>,
     pub accent: Retained<NSColor>,
+    /// Text on the accent (a deck's Next button).
+    pub on_accent: Retained<NSColor>,
     pub line: Retained<NSColor>,
     /// Table headers: the raised surface.
     pub raised: Retained<NSColor>,
@@ -76,6 +78,7 @@ impl Ink {
             muted: pick("muted", NSColor::secondaryLabelColor),
             faint: role("muted").map(|rgb| color(rgb).colorWithAlphaComponent(0.55)).unwrap_or_else(NSColor::tertiaryLabelColor),
             accent: pick("primary", NSColor::controlAccentColor),
+            on_accent: pick("on-primary", NSColor::whiteColor),
             line: pick("outline", NSColor::separatorColor),
             raised: role("surface-high").map(color).unwrap_or_else(|| NSColor::textColor().colorWithAlphaComponent(0.07)),
             code: crate::theme::code_background(value, scheme)
@@ -98,6 +101,9 @@ pub struct Page<'a> {
     pub ink: &'a Ink,
     pub folder: Option<&'a Path>,
     pub width: f64,
+    /// Where step decks keep their place; without it a deck lists every
+    /// step (a nested reader, an export).
+    pub steps: Option<&'a crate::steps::Steps>,
 }
 
 struct Look {
@@ -209,6 +215,8 @@ struct Writer<'a> {
     formulas: Formulas,
     /// Tallest a figure may be (step cards keep theirs shorter, as GTK).
     max_height: f64,
+    /// The presenter: one deck, full screen.
+    presenting: bool,
 }
 
 /// GTK's tallest picture in the page and in a step card.
@@ -398,13 +406,19 @@ impl Writer<'_> {
     }
 
     /// A step deck as GTK's card: a raised, bordered panel with the deck's
-    /// title and step count, its introduction, then every step under its
-    /// "STEP n" kicker and title, each body read as a note of its own
-    /// (pictures in it kept shorter). GTK shows one step at a time with
-    /// Previous and Next; a static page shows them in order.
+    /// title, its place ("2 / 5") and the presenter button, its
+    /// introduction, then the current step under its "STEP n" kicker and
+    /// title (its body read as a note of its own, pictures kept shorter),
+    /// and Previous, a dot per step and Next. Without a place to keep the
+    /// step (`Page::steps`), every step shows in order.
     fn deck(&mut self, block: &Block) -> bool {
         let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-        let Some(deck) = smd_document::parse_steps(&source) else { return false };
+        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
+        self.card(&source, indent)
+    }
+
+    fn card(&mut self, source: &str, indent: f64) -> bool {
+        let Some(deck) = smd_document::parse_steps(source) else { return false };
         let ink = self.page.ink;
         let holder = NSTextTable::new();
         holder.setNumberOfColumns(1);
@@ -415,39 +429,79 @@ impl Writer<'_> {
         cell.setBackgroundColor(Some(&fill));
         cell.setWidth_type_forLayer(1.0, NSTextBlockValueType::AbsoluteValueType, NSTextBlockLayer::Border);
         cell.setBorderColor(Some(&ink.line));
-        pad(&cell, CARD_PAD.0, CARD_PAD.1);
-        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
-        margin(&cell, indent, 10.0, 22.0);
+        // The presenter's card: GTK's 18/44 padding at 1.45x, here in
+        // the magnified page's points.
+        let card_pad = if self.presenting { (30.0, 12.0) } else { CARD_PAD };
+        pad(&cell, card_pad.0, card_pad.1);
+        if self.presenting {
+            margin(&cell, 0.0, 0.0, 0.0);
+        } else {
+            margin(&cell, indent, 10.0, 22.0);
+        }
         let card: Retained<NSTextBlock> = Retained::into_super(cell);
 
         let inner = Page {
             scale: self.page.scale,
             ink,
             folder: self.page.folder,
-            width: (self.page.width - indent - 2.0 * (CARD_PAD.0 + 1.0)).max(120.0),
+            width: (self.page.width - indent - 2.0 * (card_pad.0 + 1.0)).max(120.0),
+            steps: self.page.steps,
         };
         let content = NSMutableAttributedString::new();
         let count = deck.steps.len();
-        let heading = paragraph(0.0, 6.0, 0.0, 1.1);
-        let title = if deck.title.is_empty() { "Steps".to_owned() } else { deck.title.clone() };
-        append(&content, &title, &Look { font: NSFont::systemFontOfSize_weight(BODY * 0.86, unsafe { NSFontWeightBold }), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None });
-        let chip = if count == 1 { "1 step".to_owned() } else { format!("{count} steps") };
-        append(&content, "   ", &Look { font: font(BODY * 0.78, false, false, false), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None });
-        append(&content, &format!("\u{2009}{chip}\u{2009}"), &Look {
-            font: NSFont::systemFontOfSize_weight(BODY * 0.78, unsafe { NSFontWeightBold }),
-            color: ink.accent.clone(),
-            paragraph: heading.clone(),
-            strike: false,
-            shade: Some(ink.accent.colorWithAlphaComponent(0.14)),
+        let id = crate::stepnav::identity(source);
+        let place = self.page.steps.map(|steps| {
+            steps.remember(id, source);
+            steps.current(id, count)
         });
+        let heading = paragraph(0.0, 6.0, 0.0, 1.1);
+        let title_look = Look { font: NSFont::systemFontOfSize_weight(BODY * 0.86, unsafe { NSFontWeightBold }), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None };
+        match place {
+            Some(current) => {
+                // The title on the left; the place and the presenter
+                // button against the right edge.
+                let stop = unsafe {
+                    objc2_app_kit::NSTextTab::initWithTextAlignment_location_options(
+                        objc2_app_kit::NSTextTab::alloc(),
+                        NSTextAlignment::Right,
+                        inner.width - 2.0,
+                        &NSDictionary::new(),
+                    )
+                };
+                heading.setTabStops(Some(&NSArray::from_retained_slice(&[stop])));
+                append(&content, deck.title.trim(), &title_look);
+                append(&content, "\t", &title_look);
+                let accessory = crate::steps::heading(&format!("{} / {}", current + 1, count), ink, self.presenting);
+                tagged(&content, &accessory, &heading, id, "heading");
+            }
+            None => {
+                let title = if deck.title.is_empty() { "Steps".to_owned() } else { deck.title.clone() };
+                append(&content, &title, &title_look);
+                let chip = if count == 1 { "1 step".to_owned() } else { format!("{count} steps") };
+                append(&content, "   ", &Look { font: font(BODY * 0.78, false, false, false), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None });
+                append(&content, &format!("\u{2009}{chip}\u{2009}"), &Look {
+                    font: NSFont::systemFontOfSize_weight(BODY * 0.78, unsafe { NSFontWeightBold }),
+                    color: ink.accent.clone(),
+                    paragraph: heading.clone(),
+                    strike: false,
+                    shade: Some(ink.accent.colorWithAlphaComponent(0.14)),
+                });
+            }
+        }
         append(&content, "\n", &Look { font: font(BODY * 0.86, false, false, false), color: ink.text.clone(), paragraph: heading, strike: false, shade: None });
+        let pictures = if self.presenting { self.max_height } else { CARD_FIGURE };
         if !deck.intro.trim().is_empty() {
-            let intro = read_with(&deck.intro, &inner, CARD_FIGURE);
+            let intro = read_with(&deck.intro, &inner, pictures);
             quiet(&intro, &ink.muted);
             content.appendAttributedString(&intro);
         }
-        for (index, step) in deck.steps.iter().enumerate() {
-            let kicker = paragraph(if index == 0 { 10.0 } else { 22.0 }, 2.0, 0.0, 1.0);
+        let shown: Vec<usize> = match place {
+            Some(current) => vec![current],
+            None => (0..count).collect(),
+        };
+        for (order, &index) in shown.iter().enumerate() {
+            let Some(step) = deck.steps.get(index) else { continue };
+            let kicker = paragraph(if order == 0 { 10.0 } else { 22.0 }, 2.0, 0.0, 1.0);
             append(&content, &format!("STEP {}\n", index + 1), &Look {
                 font: NSFont::systemFontOfSize_weight(BODY * 0.7, unsafe { NSFontWeightBold }),
                 color: ink.accent.clone(),
@@ -463,7 +517,17 @@ impl Writer<'_> {
                 strike: false,
                 shade: None,
             });
-            content.appendAttributedString(&read_with(&step.body, &inner, CARD_FIGURE));
+            content.appendAttributedString(&read_with(&step.body, &inner, pictures));
+        }
+        if let Some(current) = place {
+            let row = paragraph(12.0, 0.0, 0.0, 1.0);
+            let controls = crate::steps::controls(inner.width - 2.0, count, current, ink);
+            tagged(&content, &controls, &row, id, "controls");
+            append(&content, "\n", &Look { font: font(4.0, false, false, false), color: ink.text.clone(), paragraph: row, strike: false, shade: None });
+            // Any of the card answers the arrow keys under the pointer.
+            let length = content.length();
+            let tag = NSString::from_str(&crate::stepnav::tag(id, "card"));
+            unsafe { content.addAttribute_value_range(crate::steps::deck_key(), &tag, objc2_foundation::NSRange::new(0, length)) };
         }
         crate::figures::nest(&content, &card);
         self.out.appendAttributedString(&content);
@@ -517,6 +581,27 @@ impl Writer<'_> {
     }
 }
 
+/// A deck control (a picture) that answers clicks: tagged with its deck
+/// and part, under the pointing hand.
+fn tagged(target: &NSMutableAttributedString, picture: &NSAttributedString, paragraph: &NSMutableParagraphStyle, deck: u64, part: &str) {
+    let start = target.length();
+    append_attachment(target, picture, paragraph);
+    let range = objc2_foundation::NSRange::new(start, target.length() - start);
+    let tag = NSString::from_str(&crate::stepnav::tag(deck, part));
+    let hand = objc2_app_kit::NSCursor::pointingHandCursor();
+    unsafe {
+        target.addAttribute_value_range(crate::steps::part_key(), &tag, range);
+        target.addAttribute_value_range(objc2_app_kit::NSCursorAttributeName, &hand, range);
+    }
+}
+
+/// The presenter's page: one deck alone, its pictures up to `pictures` tall.
+pub fn presenter(source: &str, page: &Page, pictures: f64) -> Retained<NSMutableAttributedString> {
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true };
+    writer.card(source, 0.0);
+    writer.out
+}
+
 /// Read mode: the note as the reader sees it.
 pub fn read(source: &str, page: &Page) -> Retained<NSMutableAttributedString> {
     read_with(source, page, PAGE_FIGURE)
@@ -533,7 +618,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
         .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
         .collect();
     let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false };
     let mut index = 0;
     while index < blocks.len() {
         let block = &blocks[index];

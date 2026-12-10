@@ -23,6 +23,10 @@ mod tabs;
 mod seed;
 #[cfg(target_os = "macos")]
 mod settings;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod stepnav;
+#[cfg(target_os = "macos")]
+mod steps;
 #[cfg(target_os = "macos")]
 mod style;
 // The GTK app's SVG theming, shared by path as the Windows app does.

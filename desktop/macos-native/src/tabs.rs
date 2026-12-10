@@ -14,6 +14,8 @@ pub struct Parked {
     pub mode: u8,
     /// Scroll offset from the top, restored on return.
     pub scroll: f64,
+    /// The step each of the note's decks shows, by deck (`stepnav::identity`).
+    pub decks: std::collections::HashMap<u64, usize>,
 }
 
 impl Parked {
