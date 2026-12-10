@@ -465,14 +465,7 @@ fn thumbnail(id: &str) -> Option<Vec<u8>> {
         return None;
     }
     let url = smd_document::editing::youtube_thumbnail(id);
-    let output = std::process::Command::new("curl")
-        .args(["--silent", "--fail", "--location", "--proto", "=https", "--connect-timeout", "4", "--max-time", "10"])
-        .args(["--max-filesize", "2000000", "--", &url])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success() && output.stdout.starts_with(&[0xff, 0xd8]));
-    let Some(output) = output else {
+    let Some(bytes) = crate::remote::get(&url, 2_000_000).filter(|bytes| bytes.starts_with(&[0xff, 0xd8])) else {
         if let Ok(mut failed) = FAILED.lock() {
             failed.get_or_insert_with(HashMap::new).insert(id.to_owned(), Instant::now());
         }
@@ -480,10 +473,10 @@ fn thumbnail(id: &str) -> Option<Vec<u8>> {
     };
     let _ = std::fs::create_dir_all(&folder);
     let partial = path.with_extension("part");
-    if std::fs::write(&partial, &output.stdout).is_ok() {
+    if std::fs::write(&partial, &bytes).is_ok() {
         let _ = std::fs::rename(&partial, &path);
     }
-    Some(output.stdout)
+    Some(bytes)
 }
 
 fn escape_xml(text: &str) -> String {

@@ -837,6 +837,21 @@ impl GraphicsPreview {
             for tag in tags {
                 self.buffer.apply_tag(&tag, &first, &start);
             }
+            // A linked picture (a YouTube card, a badge) keeps its link but
+            // not the link's underline under it.
+            if crate::links::tags(&first).next().is_some() {
+                let table = self.buffer.tag_table();
+                let plain = table.lookup("picture-no-underline").unwrap_or_else(|| {
+                    let tag = gtk::TextTag::builder()
+                        .name("picture-no-underline")
+                        .underline(gtk::pango::Underline::None)
+                        .build();
+                    table.add(&tag);
+                    tag
+                });
+                plain.set_priority(table.size() - 1);
+                self.buffer.apply_tag(&plain, &first, &start);
+            }
             if centered {
                 self.buffer
                     .apply_tag_by_name("display-graphic", &first, &start);
