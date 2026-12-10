@@ -117,9 +117,7 @@ define_class!(
     unsafe impl NSTableViewDelegate for List {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn cell_for(&self, view: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
-            let Some(line) = self.ivars().lines.borrow().get(row as usize).cloned() else { return None };
-            let cell = HitCell::new(view.mtm(), line, self.ivars().words.borrow().clone(), self.ivars().case.get());
-            Some(Retained::into_super(cell))
+            self.cell(view, row)
         }
 
         #[unsafe(method_id(tableView:rowViewForRow:))]
@@ -152,6 +150,14 @@ define_class!(
         }
     }
 );
+
+impl List {
+    fn cell(&self, view: &NSTableView, row: NSInteger) -> Option<Retained<NSView>> {
+        let line = self.ivars().lines.borrow().get(row as usize)?.clone();
+        let cell = HitCell::new(view.mtm(), line, self.ivars().words.borrow().clone(), self.ivars().case.get());
+        Some(Retained::into_super(cell))
+    }
+}
 
 #[derive(Default)]
 pub struct HitRowState {

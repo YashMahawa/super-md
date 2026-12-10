@@ -168,11 +168,7 @@ define_class!(
     unsafe impl NSOutlineViewDelegate for Tree {
         #[unsafe(method_id(outlineView:viewForTableColumn:item:))]
         fn cell_for(&self, view: &NSOutlineView, _column: Option<&NSTableColumn>, item: &AnyObject) -> Option<Retained<NSView>> {
-            let Some(node) = self.node(Some(item)) else { return None };
-            let nodes = self.ivars().nodes.borrow();
-            let node = &nodes[node];
-            let cell = NoteCell::new(view.mtm(), &node.label, node.folder, node.level);
-            Some(Retained::into_super(cell))
+            self.cell(view, item)
         }
 
         #[unsafe(method_id(outlineView:rowViewForItem:))]
@@ -248,6 +244,13 @@ fn mark_dirty(view: &NSView) {
 }
 
 impl Tree {
+    fn cell(&self, view: &NSOutlineView, item: &AnyObject) -> Option<Retained<NSView>> {
+        let node = self.node(Some(item))?;
+        let nodes = self.ivars().nodes.borrow();
+        let node = &nodes[node];
+        Some(Retained::into_super(NoteCell::new(view.mtm(), &node.label, node.folder, node.level)))
+    }
+
     fn node(&self, item: Option<&AnyObject>) -> Option<usize> {
         let key = item?.downcast_ref::<NSString>()?.to_string();
         self.ivars().by_path.borrow().get(&key).copied()
