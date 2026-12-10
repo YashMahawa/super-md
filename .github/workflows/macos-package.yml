@@ -1,0 +1,53 @@
+name: macOS package
+
+# Build the universal Reze.app and DMG the release ships, then open the app
+# from the mounted DMG on a real Mac and keep its screenshot.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to stamp into the app
+        default: 0.0.0-dev.1
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/macos-native -> ../../target
+          shared-key: macos-package
+      - name: Build Reze.app and the DMG
+        run: packaging/macos/make-dmg.sh "${{ inputs.version }}" dist
+      - name: Open the app from the mounted DMG
+        run: |
+          dmg=$(ls dist/*.dmg)
+          ls -l "$dmg"
+          mount=$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}')
+          app="$mount/Reze.app/Contents/MacOS/Reze"
+          test -L "$mount/Applications"
+          "$app" "$PWD/examples/physics-notes.smd" --mode read 2> dist/launch.log & pid=$!
+          for i in $(seq 1 600); do grep -q 'reze-probe shown-ms' dist/launch.log && break; sleep 0.05; done
+          grep 'reze-probe shown-ms' dist/launch.log
+          sleep 4
+          screencapture -x dist/from-dmg.png || true
+          kill $pid; wait $pid 2>/dev/null || true
+          hdiutil detach "$mount"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reze-macos
+          path: |
+            dist/*.dmg
+            dist/from-dmg.png
+            dist/launch.log
