@@ -35,11 +35,6 @@ internal open class NativeSourceEditor(
     init {
         background = null
         gravity = Gravity.TOP or Gravity.START
-        // Settings › Writing › Spell check turns the keyboard's suggestions
-        // and the system spell checker on; off, the keyboard stays literal.
-        val spellCheck = context.getSharedPreferences("studio", 0).getBoolean("spellCheck", false)
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-            if (spellCheck) InputType.TYPE_TEXT_FLAG_AUTO_CORRECT else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         setHorizontallyScrolling(false)
         // High-quality breaking and hyphenation made a 200 KB note take over a
         // second to lay out; simple breaking reads the same for prose.
@@ -63,6 +58,89 @@ internal open class NativeSourceEditor(
             if (loading != null && !updating) dest.subSequence(dstart, dend) else null
         }
     }
+
+    private val settings = context.getSharedPreferences("studio", 0)
+    private var spellCheck = false
+    private var grammarCheck = false
+    /** Settings › Writing › Typewriter scrolling: the caret's line stays mid-screen. */
+    private var typewriter = false
+
+    /**
+     * Settings › Writing, read again on every bind so a change applies to
+     * open notes at once. Spell check turns the keyboard's suggestions and
+     * the system spell checker on; off, the keyboard stays literal.
+     */
+    private fun readWritingSettings(force: Boolean = false) {
+        val spell = settings.getBoolean("spellCheck", false)
+        if (force || spell != spellCheck) {
+            spellCheck = spell
+            val start = selectionStart; val end = selectionEnd
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                if (spell) InputType.TYPE_TEXT_FLAG_AUTO_CORRECT else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            if (!force && start >= 0) setSelection(start.coerceAtMost(length()), end.coerceAtMost(length()))
+        }
+        val grammar = settings.getBoolean("grammarCheck", false)
+        if (force || grammar != grammarCheck) { grammarCheck = grammar; scheduleGrammar() }
+        typewriter = settings.getBoolean("typewriterScroll", false)
+    }
+
+    private fun centreCaret(offset: Int): Boolean {
+        if (!typewriter || !hasFocus() || loading != null || height == 0) return false
+        val layout = layout ?: return false
+        val line = layout.getLineForOffset(offset.coerceIn(0, length()))
+        val middle = totalPaddingTop + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2
+        // The band the person sees: below the toolbar's inset (the top
+        // padding) and above the keyboard, which covers this view's foot.
+        val window = IntArray(2).also { getLocationInWindow(it) }
+        val keyboard = rootWindowInsets?.let {
+            androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(it, this)
+                .getInsets(androidx.core.view.WindowInsetsCompat.Type.ime() or androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
+        } ?: 0
+        val shown = minOf(height, rootView.height - keyboard - window[1])
+        val centre = (paddingTop + shown) / 2
+        // Past the end too, so the last lines also reach the middle: TextView
+        // clips its text to the padding, so no bottom inset can make that room.
+        val target = (middle - centre).coerceAtLeast(0)
+        if (target != scrollY) scrollTo(scrollX, target)
+        return true
+    }
+
+    override fun bringPointIntoView(offset: Int): Boolean = centreCaret(offset) || super.bringPointIntoView(offset)
+    override fun bringPointIntoView(offset: Int, requestRectWithoutFocus: Boolean): Boolean =
+        centreCaret(offset) || super.bringPointIntoView(offset, requestRectWithoutFocus)
+
+    /** Settings › Writing › Grammar check: the desktop's offline hints, as the system's grammar underline. */
+    private val grammarMarks = ArrayList<Pair<android.text.style.SuggestionSpan, GrammarCheck.Issue>>()
+    private val grammarPass = Runnable { markGrammar() }
+    private fun scheduleGrammar() {
+        removeCallbacks(grammarPass)
+        postDelayed(grammarPass, 700)
+    }
+    private fun markGrammar() {
+        val editable = text ?: return
+        if (loading != null) { scheduleGrammar(); return }
+        val wanted = if (grammarCheck && editable.length < 400_000 && GrammarCheck.english(editable)) GrammarCheck.issues(editable) else emptyList()
+        // Only the difference: re-marking every hint re-lays out its lines.
+        val kept = HashSet<GrammarCheck.Issue>()
+        grammarMarks.removeAll { (span, issue) ->
+            val start = editable.getSpanStart(span)
+            val current = issue.copy(start = start, end = editable.getSpanEnd(span))
+            val keep = start >= 0 && current in wanted
+            if (keep) kept += current else editable.removeSpan(span)
+            !keep
+        }
+        val flag = if (android.os.Build.VERSION.SDK_INT >= 31) android.text.style.SuggestionSpan.FLAG_GRAMMAR_ERROR
+            else android.text.style.SuggestionSpan.FLAG_EASY_CORRECT
+        for (issue in wanted) {
+            if (issue in kept) continue
+            val span = android.text.style.SuggestionSpan(context, arrayOf(issue.fix), flag)
+            editable.setSpan(span, issue.start, issue.end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            grammarMarks += span to issue
+        }
+    }
+
+    // After the settings' fields above exist (an earlier init block runs first).
+    init { readWritingSettings(force = true) }
 
     /** Lists continue, brackets pair and pastes convert, as in the desktop editor. */
     var smartEditing = true
@@ -193,6 +271,7 @@ internal open class NativeSourceEditor(
             dirtyTo = maxOf(dirtyTo, start + count)
         }
         override fun afterTextChanged(s: android.text.Editable?) {
+            if (grammarCheck) scheduleGrammar()
             if (s == null || dirtyFrom < 0 || !hangingIndents) { dirtyFrom = -1; dirtyTo = -1; return }
             val from = dirtyFrom; val to = dirtyTo
             dirtyFrom = -1; dirtyTo = -1
@@ -326,6 +405,7 @@ internal open class NativeSourceEditor(
     protected open val maxLeading: Float get() = 1.45f
 
     fun bind(content: String, ink: Int, size: Float, lineSpacing: Float, top: Int, gutter: Int) {
+        readWritingSettings()
         if (currentTextColor != ink) setTextColor(ink)
         if (textSize != size) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
         // A fixed extra, not a multiplier: a multiplier would grow with every

@@ -269,8 +269,6 @@
     <string name="no_matching_fonts">Geen passende lettertypen</string>
     <string name="reading">Lezen</string>
     <string name="continue_position">Verdergaan vanaf de laatste leespositie</string>
-    <string name="full_document_accessibility">Toegankelijkheid van het hele document</string>
-    <string name="full_document_accessibility_desc">Houdt het hele document in de semantische boom voor hulptechnologie en zoeken in de browser. Grote notities kunnen veel meer geheugen gebruiken.</string>
     <string name="import_font">Lettertype importeren…</string>
     <string name="text_size">Tekstgrootte · %1$d px</string>
     <string name="reading_width">Leesbreedte · %1$d%%</string>

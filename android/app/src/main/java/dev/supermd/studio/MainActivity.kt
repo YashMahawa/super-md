@@ -2667,8 +2667,6 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
             }
             if (section == "Reading & media") SettingsGroup(stringResource(R.string.reading)) {
                 SwitchRow(stringResource(R.string.continue_position), state.restorePosition, onChange = model::restorePosition)
-                SwitchRow(stringResource(R.string.full_document_accessibility), state.fullDocumentAccessibility, onChange = model::fullDocumentAccessibility)
-                Text(stringResource(R.string.full_document_accessibility_desc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 FontChoice(stringResource(R.string.reading_font), if(state.font=="sans") "Manrope" else state.font, listOf("Manrope" to "Manrope", "roboto" to "Roboto", "noto" to "Noto Sans", "serif" to "Noto Serif", "mono" to "JetBrains Mono", "system" to stringResource(R.string.theme_system))+state.customFonts.map {it to it}) { model.appearance(font = it) }
                 FilledTonalButton(onClick=importFont){Text(stringResource(R.string.import_font))}
                 StudySlider(label={v->Text(stringResource(R.string.text_size, v.toInt()), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))},value = state.size, onCommit = { model.appearance(size = it) }, valueRange = 6f..32f)

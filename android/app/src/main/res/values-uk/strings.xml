@@ -271,8 +271,6 @@
     <string name="no_matching_fonts">Відповідних шрифтів немає</string>
     <string name="reading">Читання</string>
     <string name="continue_position">Продовжувати з останнього місця читання</string>
-    <string name="full_document_accessibility">Доступність усього документа</string>
-    <string name="full_document_accessibility_desc">Тримає весь документ у семантичному дереві для спеціальних можливостей і пошуку в браузері. Великі нотатки можуть займати помітно більше пам’яті.</string>
     <string name="import_font">Імпорт шрифту…</string>
     <string name="text_size">Розмір тексту · %1$d пікс.</string>
     <string name="reading_width">Ширина тексту · %1$d%%</string>

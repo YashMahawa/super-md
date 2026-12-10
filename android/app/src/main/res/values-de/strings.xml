@@ -269,8 +269,6 @@
     <string name="no_matching_fonts">Keine passenden Schriften</string>
     <string name="reading">Lesen</string>
     <string name="continue_position">An der letzten Leseposition fortfahren</string>
-    <string name="full_document_accessibility">Barrierefreiheit für das ganze Dokument</string>
-    <string name="full_document_accessibility_desc">Hält das vollständige Dokument im Semantikbaum für Hilfstechnologien und die Browsersuche. Große Notizen können deutlich mehr Speicher benötigen.</string>
     <string name="import_font">Schrift importieren…</string>
     <string name="text_size">Textgröße · %1$d px</string>
     <string name="reading_width">Lesebreite · %1$d %%</string>

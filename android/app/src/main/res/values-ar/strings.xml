@@ -273,8 +273,6 @@
     <string name="no_matching_fonts">لا توجد خطوط مطابقة</string>
     <string name="reading">القراءة</string>
     <string name="continue_position">المتابعة من آخر موضع للقراءة</string>
-    <string name="full_document_accessibility">إمكانية الوصول للمستند كاملًا</string>
-    <string name="full_document_accessibility_desc">يُبقي المستند كاملًا في الشجرة الدلالية للتقنيات المساعدة والبحث في المتصفح. قد تستهلك الملاحظات الكبيرة ذاكرة أكبر بكثير.</string>
     <string name="import_font">استيراد خط…</string>
     <string name="text_size">حجم النص · %1$d بكسل</string>
     <string name="reading_width">عرض القراءة · %1$d%%</string>

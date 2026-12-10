@@ -268,8 +268,6 @@
     <string name="no_matching_fonts">Tidak ada font yang cocok</string>
     <string name="reading">Membaca</string>
     <string name="continue_position">Lanjutkan dari posisi baca terakhir</string>
-    <string name="full_document_accessibility">Aksesibilitas dokumen penuh</string>
-    <string name="full_document_accessibility_desc">Menyimpan seluruh dokumen di pohon semantik untuk teknologi bantu dan pencarian browser. Catatan besar dapat memakai memori jauh lebih banyak.</string>
     <string name="import_font">Impor font…</string>
     <string name="text_size">Ukuran teks · %1$d px</string>
     <string name="reading_width">Lebar bacaan · %1$d%%</string>

@@ -268,8 +268,6 @@
     <string name="no_matching_fonts">沒有相符的字型</string>
     <string name="reading">閱讀</string>
     <string name="continue_position">從上次閱讀的位置繼續</string>
-    <string name="full_document_accessibility">完整文件無障礙</string>
-    <string name="full_document_accessibility_desc">將整份文件保留在語意樹中，供輔助技術和瀏覽器尋找使用。大型筆記可能會使用明顯更多的記憶體。</string>
     <string name="import_font">匯入字型…</string>
     <string name="text_size">文字大小 · %1$d px</string>
     <string name="reading_width">閱讀寬度 · %1$d%%</string>

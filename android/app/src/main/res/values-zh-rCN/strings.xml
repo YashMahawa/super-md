@@ -268,8 +268,6 @@
     <string name="no_matching_fonts">没有匹配的字体</string>
     <string name="reading">阅读</string>
     <string name="continue_position">从上次阅读的位置继续</string>
-    <string name="full_document_accessibility">全文无障碍</string>
-    <string name="full_document_accessibility_desc">将整篇文档保留在语义树中，供辅助技术和浏览器查找使用。大型笔记可能占用明显更多的内存。</string>
     <string name="import_font">导入字体…</string>
     <string name="text_size">文字大小 · %1$d px</string>
     <string name="reading_width">阅读宽度 · %1$d%%</string>

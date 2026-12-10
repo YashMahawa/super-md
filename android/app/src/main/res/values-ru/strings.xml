@@ -271,8 +271,6 @@
     <string name="no_matching_fonts">Подходящих шрифтов нет</string>
     <string name="reading">Чтение</string>
     <string name="continue_position">Продолжать с последнего места чтения</string>
-    <string name="full_document_accessibility">Доступность всего документа</string>
-    <string name="full_document_accessibility_desc">Держит весь документ в семантическом дереве для специальных возможностей и поиска в браузере. Большие заметки могут занимать заметно больше памяти.</string>
     <string name="import_font">Импорт шрифта…</string>
     <string name="text_size">Размер текста · %1$d пикс.</string>
     <string name="reading_width">Ширина текста · %1$d%%</string>

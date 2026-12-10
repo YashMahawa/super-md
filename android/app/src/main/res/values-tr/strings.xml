@@ -269,8 +269,6 @@
     <string name="no_matching_fonts">Eşleşen yazı tipi yok</string>
     <string name="reading">Okuma</string>
     <string name="continue_position">Son okuma konumundan devam et</string>
-    <string name="full_document_accessibility">Tam belge erişilebilirliği</string>
-    <string name="full_document_accessibility_desc">Yardımcı teknolojiler ve tarayıcı araması için belgenin tamamını anlamsal ağaçta tutar. Büyük notlar çok daha fazla bellek kullanabilir.</string>
     <string name="import_font">Yazı tipi içe aktar…</string>
     <string name="text_size">Metin boyutu · %1$d px</string>
     <string name="reading_width">Okuma genişliği · %%%1$d</string>

@@ -303,8 +303,6 @@
     <!-- Reading & media -->
     <string name="reading">Reading</string>
     <string name="continue_position">Continue from last reading position</string>
-    <string name="full_document_accessibility">Full document accessibility</string>
-    <string name="full_document_accessibility_desc">Keeps the complete document in the semantic tree for assistive technology and browser Find. Large notes may use substantially more memory.</string>
     <string name="import_font">Import font…</string>
     <string name="text_size">Text size · %1$d px</string>
     <string name="reading_width">Reading width · %1$d%%</string>

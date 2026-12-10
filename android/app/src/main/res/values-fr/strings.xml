@@ -270,8 +270,6 @@
     <string name="no_matching_fonts">Aucune police correspondante</string>
     <string name="reading">Lecture</string>
     <string name="continue_position">Reprendre à la dernière position de lecture</string>
-    <string name="full_document_accessibility">Accessibilité du document entier</string>
-    <string name="full_document_accessibility_desc">Garde tout le document dans l\'arbre sémantique pour les technologies d\'assistance et la recherche du navigateur. Les grandes notes peuvent utiliser nettement plus de mémoire.</string>
     <string name="import_font">Importer une police…</string>
     <string name="text_size">Taille du texte · %1$d px</string>
     <string name="reading_width">Largeur de lecture · %1$d%%</string>

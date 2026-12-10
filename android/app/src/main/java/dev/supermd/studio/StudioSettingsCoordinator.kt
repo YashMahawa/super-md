@@ -67,7 +67,6 @@ internal class StudioSettingsCoordinator(
         patternSpacing = prefs.getFloat("patternSpacing", 0f),
         centerLock = prefs.getBoolean("centerLock", true),
         restorePosition = prefs.getBoolean("restorePosition", true),
-        fullDocumentAccessibility = prefs.getBoolean("fullDocumentAccessibility", false),
         startup = prefs.getString("startup", "restore") ?: "restore",
         imageAppearance = prefs.getString("imageAppearance", "auto") ?: "auto",
         svgAppearance = prefs.getString("svgAppearance", "auto") ?: "auto",
@@ -89,7 +88,6 @@ internal class StudioSettingsCoordinator(
     }
 
     fun restorePosition(value: Boolean) { prefs.edit().putBoolean("restorePosition", value).apply() }
-    fun fullDocumentAccessibility(value: Boolean) { prefs.edit().putBoolean("fullDocumentAccessibility", value).apply() }
     fun centerLock(value: Boolean) { prefs.edit().putBoolean("centerLock", value).apply() }
     fun imageContrast(value: Float) { if (value.isFinite()) prefs.edit().putFloat("imageContrast", value.coerceIn(1f, 2f)).apply() }
 

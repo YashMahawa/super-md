@@ -270,8 +270,6 @@
     <string name="no_matching_fonts">Nessun carattere corrispondente</string>
     <string name="reading">Lettura</string>
     <string name="continue_position">Riprendi dall\'ultima posizione di lettura</string>
-    <string name="full_document_accessibility">Accessibilità dell\'intero documento</string>
-    <string name="full_document_accessibility_desc">Mantiene l\'intero documento nell\'albero semantico per le tecnologie assistive e la ricerca del browser. Le note grandi possono usare molta più memoria.</string>
     <string name="import_font">Importa carattere…</string>
     <string name="text_size">Dimensione testo · %1$d px</string>
     <string name="reading_width">Larghezza di lettura · %1$d%%</string>

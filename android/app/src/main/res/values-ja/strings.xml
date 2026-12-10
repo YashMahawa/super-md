@@ -268,8 +268,6 @@
     <string name="no_matching_fonts">一致するフォントはありません</string>
     <string name="reading">閲覧</string>
     <string name="continue_position">前回の閲覧位置から続ける</string>
-    <string name="full_document_accessibility">ドキュメント全体のアクセシビリティ</string>
-    <string name="full_document_accessibility_desc">支援技術とブラウザの検索のため、ドキュメント全体をセマンティックツリーに保持します。大きなノートではメモリ使用量が大幅に増えることがあります。</string>
     <string name="import_font">フォントを読み込む…</string>
     <string name="text_size">文字サイズ · %1$d px</string>
     <string name="reading_width">閲覧幅 · %1$d%%</string>

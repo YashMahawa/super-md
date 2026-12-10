@@ -269,8 +269,6 @@
     <string name="no_matching_fonts">कोई मिलता फ़ॉन्ट नहीं</string>
     <string name="reading">पढ़ना</string>
     <string name="continue_position">पढ़ने की पिछली जगह से जारी रखें</string>
-    <string name="full_document_accessibility">पूरे दस्तावेज़ की सुलभता</string>
-    <string name="full_document_accessibility_desc">सहायक तकनीक और ब्राउज़र की खोज के लिए पूरा दस्तावेज़ सिमेंटिक ट्री में रखता है। बड़े नोट्स काफ़ी ज़्यादा मेमोरी ले सकते हैं।</string>
     <string name="import_font">फ़ॉन्ट इम्पोर्ट करें…</string>
     <string name="text_size">टेक्स्ट आकार · %1$d px</string>
     <string name="reading_width">पढ़ने की चौड़ाई · %1$d%%</string>

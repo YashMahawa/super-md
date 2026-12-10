@@ -269,8 +269,6 @@
     <string name="no_matching_fonts">কোনো মিলে যাওয়া ফন্ট নেই</string>
     <string name="reading">পড়া</string>
     <string name="continue_position">শেষ পড়ার অবস্থান থেকে চালিয়ে যান</string>
-    <string name="full_document_accessibility">পুরো ডকুমেন্টের অ্যাক্সেসিবিলিটি</string>
-    <string name="full_document_accessibility_desc">সহায়ক প্রযুক্তি ও ব্রাউজারে খোঁজার জন্য পুরো ডকুমেন্ট সেমান্টিক ট্রিতে রাখে। বড় নোট অনেক বেশি মেমরি ব্যবহার করতে পারে।</string>
     <string name="import_font">ফন্ট ইমপোর্ট করুন…</string>
     <string name="text_size">লেখার আকার · %1$d px</string>
     <string name="reading_width">পড়ার প্রস্থ · %1$d%%</string>

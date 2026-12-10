@@ -268,8 +268,6 @@
     <string name="no_matching_fonts">Không có phông chữ phù hợp</string>
     <string name="reading">Đọc</string>
     <string name="continue_position">Tiếp tục từ vị trí đọc gần nhất</string>
-    <string name="full_document_accessibility">Hỗ trợ tiếp cận toàn bộ tài liệu</string>
-    <string name="full_document_accessibility_desc">Giữ toàn bộ tài liệu trong cây ngữ nghĩa cho công nghệ hỗ trợ và tìm kiếm của trình duyệt. Ghi chú lớn có thể dùng nhiều bộ nhớ hơn đáng kể.</string>
     <string name="import_font">Nhập phông chữ…</string>
     <string name="text_size">Cỡ chữ · %1$d px</string>
     <string name="reading_width">Độ rộng đọc · %1$d%%</string>

@@ -268,8 +268,6 @@
     <string name="no_matching_fonts">일치하는 글꼴 없음</string>
     <string name="reading">읽기</string>
     <string name="continue_position">마지막으로 읽은 위치부터 계속</string>
-    <string name="full_document_accessibility">문서 전체 접근성</string>
-    <string name="full_document_accessibility_desc">보조 기술과 브라우저 찾기를 위해 문서 전체를 시맨틱 트리에 유지합니다. 큰 노트는 메모리를 훨씬 많이 사용할 수 있습니다.</string>
     <string name="import_font">글꼴 가져오기…</string>
     <string name="text_size">텍스트 크기 · %1$d px</string>
     <string name="reading_width">읽기 너비 · %1$d%%</string>

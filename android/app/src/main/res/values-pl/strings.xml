@@ -271,8 +271,6 @@
     <string name="no_matching_fonts">Brak pasujących czcionek</string>
     <string name="reading">Czytanie</string>
     <string name="continue_position">Kontynuuj od ostatniego miejsca czytania</string>
-    <string name="full_document_accessibility">Dostępność całego dokumentu</string>
-    <string name="full_document_accessibility_desc">Utrzymuje cały dokument w drzewie semantycznym dla technologii wspomagających i wyszukiwania w przeglądarce. Duże notatki mogą zużywać znacznie więcej pamięci.</string>
     <string name="import_font">Importuj czcionkę…</string>
     <string name="text_size">Rozmiar tekstu · %1$d px</string>
     <string name="reading_width">Szerokość tekstu · %1$d%%</string>
