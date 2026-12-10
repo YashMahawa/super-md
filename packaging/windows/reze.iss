@@ -46,6 +46,8 @@ Name: mdassoc; Description: "Add Reze to ""Open with"" for .md files"
 Source: "{#Source}\Reze.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\smd-engine.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Source}\super-md-cli.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#Source}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\Reze"; Filename: "{app}\Reze.exe"

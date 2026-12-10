@@ -64,6 +64,11 @@ def data_home() -> Path:
 
 def sessions_dir() -> Path:
     """The private live-session discovery folder the desktop apps write."""
+    if os.name == "nt" and not os.environ.get("XDG_DATA_HOME"):
+        # Windows' app writes %LOCALAPPDATA%\Reze\agent-sessions (bridge.rs).
+        local = os.environ.get("LOCALAPPDATA")
+        base = Path(local) if local and Path(local).is_absolute() else home() / "AppData" / "Local"
+        return base / "Reze" / "agent-sessions"
     return data_home() / "SuperMD" / "super-md" / "qt-studio" / "agent-sessions"
 
 

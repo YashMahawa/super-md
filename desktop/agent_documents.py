@@ -535,7 +535,7 @@ class DocumentStore:
         outline = outline_source(entry.text, _fm_end=fm_end)
         headings = outline["headings"]
         result = {
-            "path": self.display_path(path), "format": "smd" if entry.portable or path.suffix.lower() == ".smd" else "markdown",
+            "path": self.display_path(path), "format": "smd" if entry.portable or path.suffix.lower() in (".reze", ".smd") else "markdown",
             "portable": entry.portable, "revision": entry.revision, "sha256": entry.revision,
             "bytes": entry.raw_size, "characters": len(entry.text), "lines": len(entry.text.splitlines()),
             "heading_count": outline["total"], "headings": headings,
@@ -576,7 +576,7 @@ class DocumentStore:
             raise AgentDocumentError("content must be UTF-8 text no larger than 20 MB")
         if path.exists():
             raise RevisionConflict("A file already exists at this path; creation never overwrites")
-        portable = path.suffix.lower() == ".smd"
+        portable = path.suffix.lower() in (".reze", ".smd")
         data = _serialize(path, content, {}, portable=portable)
         revision = digest_bytes(data)
         with _path_lock(path):
@@ -857,7 +857,7 @@ def note_links(text: str) -> list[dict]:
         if in_code(match.start()) or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", destination) or destination.startswith("#"):
             continue
         target, _, fragment = destination.partition("#")
-        if Path(target).suffix.lower() not in (".md", ".smd", ".fmd", ".markdown", ".txt"):
+        if Path(target).suffix.lower() not in (".md", ".reze", ".smd", ".fmd", ".markdown", ".txt"):
             continue
         record = {"kind": "markdown", "target": target, "source": match.group(0), "offset": match.start()}
         if fragment:
@@ -969,7 +969,7 @@ def _resolve_asset_id(assets: dict[str, str], asset_id: str) -> str:
 
 
 def _serialize(path: Path, text: str, assets: dict[str, str], *, portable: bool | None = None) -> bytes:
-    use_portable = (path.suffix.lower() == ".smd") if portable is None else portable
+    use_portable = (path.suffix.lower() in (".reze", ".smd")) if portable is None else portable
     if use_portable:
         try:
             return documents.compressed_bundle(text, assets)

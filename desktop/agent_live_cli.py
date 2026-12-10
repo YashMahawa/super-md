@@ -396,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "create":
             content = _read_limited(args.content_file, MAX_CONTENT, "content file")
             requested_name = args.title or args.filename or ""
-            document_format = args.format or ("smd" if Path(requested_name).suffix.lower() == ".smd" else "md")
+            document_format = args.format or ("smd" if Path(requested_name).suffix.lower() in (".reze", ".smd") else "md")
             result = client.document_action(None, "create_document", content=content,
                                             title=args.title or "", filename=args.filename or "", format=document_format,
                                             background=args.background)

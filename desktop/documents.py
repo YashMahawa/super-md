@@ -474,7 +474,7 @@ def _decode_text_note(raw: str, path: Path, *, decode_assets: bool = True) -> tu
             if re.search(r'"format"\s*:\s*"supermd-(?:smd|fmd)"', raw[:65536]):
                 raise ValueError("This portable note is damaged")
         else:
-            if isinstance(value, dict) and (value.get("format") in ("supermd-smd", "supermd-fmd") or path.suffix.lower() in (".smd", ".fmd") and "format" in value):
+            if isinstance(value, dict) and (value.get("format") in ("supermd-smd", "supermd-fmd") or path.suffix.lower() in (".reze", ".smd", ".fmd") and "format" in value):
                 if decode_assets:
                     validate(value)
                 else:

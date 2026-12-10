@@ -439,7 +439,7 @@ def build_mcp_server(roots: list[str], live_client=None):
                 raise AgentDocumentError("filename must be a safe naming hint")
             naming_hint = title or filename or ""
             if format is None:
-                format = "smd" if Path(naming_hint).suffix.lower() == ".smd" else "md"
+                format = "smd" if Path(naming_hint).suffix.lower() in (".reze", ".smd") else "md"
             if not isinstance(background, bool):
                 raise AgentDocumentError("background must be a boolean")
             result = live_call("document_action", None, "create_document", content=content,

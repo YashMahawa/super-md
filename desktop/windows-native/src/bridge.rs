@@ -36,19 +36,19 @@ impl Drop for Bridge {
     }
 }
 
-/// The folder the MCP server reads, shared with GTK and Qt.
+/// The folder the agent tools (super-md-cli.exe) read: Windows' own
+/// %LOCALAPPDATA%\Reze\agent-sessions, unless XDG_DATA_HOME is set (as the
+/// agent's sessions_dir() decides the same way).
 fn sessions_dir() -> PathBuf {
-    let data = std::env::var_os("XDG_DATA_HOME")
+    if let Some(data) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|path| path.is_absolute()) {
+        return data.join("SuperMD").join("super-md").join("qt-studio").join("agent-sessions");
+    }
+    std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .map(|home| PathBuf::from(home).join(".local").join("share"))
-        })
-        .unwrap_or_else(|| PathBuf::from("."));
-    data.join("SuperMD")
-        .join("super-md")
-        .join("qt-studio")
+        .or_else(|| std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Local")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Reze")
         .join("agent-sessions")
 }
 

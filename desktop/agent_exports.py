@@ -167,7 +167,8 @@ def find_engine(explicit: str | os.PathLike[str] | None = None) -> Path:
             return candidate
         raise AgentDocumentError("Native export engine is not a file")
     executable = "smd-engine.exe" if os.name == "nt" else "smd-engine"
-    packaged = (resource_root() / "desktop" / executable,) if getattr(sys, "frozen", False) else ()
+    # A frozen agent (Windows' super-md-cli.exe) sits beside Reze.exe and the engine.
+    packaged = (resource_root() / "desktop" / executable, Path(sys.executable).parent / executable) if getattr(sys, "frozen", False) else ()
     # Installed layouts keep the engine beside the launchers, one level above
     # the agent sources: ~/.local/opt/super-md-*/, /usr/lib/super-md/ and the
     # AppImage's $APPDIR/usr/lib/super-md/.
@@ -365,8 +366,8 @@ def export_smd(store: DocumentStore, source_value: str, output_value: str, *, en
     target = store.resolve(output_value, must_exist=False)
     if source == target:
         raise AgentDocumentError("SMD export output must be a separate file")
-    if target.suffix.lower() != ".smd":
-        raise AgentDocumentError("SMD export output must use the .smd extension")
+    if target.suffix.lower() not in (".reze", ".smd"):
+        raise AgentDocumentError("Portable export output must use the .reze or .smd extension")
     if target.exists():
         raise RevisionConflict("Export never overwrites an existing file")
     markdown, assets, portable, _raw = store._load(source)

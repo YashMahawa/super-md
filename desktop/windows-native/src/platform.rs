@@ -1546,7 +1546,9 @@ impl Window {
             let Some(text) = std::fs::metadata(path)
                 .ok()
                 .filter(|meta| meta.len() <= 4 * 1024 * 1024)
-                .and_then(|_| std::fs::read_to_string(path).ok())
+                // Portable notes are compressed: decode them, as opening does.
+                .and_then(|_| crate::storage::OpenNote::open(path).ok())
+                .map(|note| note.markdown().to_owned())
             else {
                 continue;
             };
