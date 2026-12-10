@@ -586,7 +586,9 @@ impl Writer<'_> {
         // measured for the shared column rule, as GTK and Windows do.
         let mut pieces: Vec<Vec<Retained<NSMutableAttributedString>>> = Vec::new();
         let mut measures = vec![smd_document::table_layout::ColumnMeasure { longest_word: 0.0, widest_object: 0.0, one_line: 0.0 }; columns];
-        let edge = 2.0 * CELL_PAD.0 + 1.0;
+        // Padding, the hairline, and the text container's line-fragment
+        // padding (5 points a side), which AppKit applies inside every cell.
+        let edge = 2.0 * CELL_PAD.0 + 1.0 + 10.0;
         for (row, cells) in rows.iter().zip(&grid) {
             let mut line = Vec::new();
             for column in 0..columns {
@@ -643,8 +645,9 @@ impl Writer<'_> {
                 cell.setBorderColor(Some(&ink.line));
                 cell.setBackgroundColor(Some(if header { &ink.raised } else { &ink.paper }));
                 pad(&cell, CELL_PAD.0, CELL_PAD.1);
-                // The widths include the cell's padding and border.
-                let content = (f64::from(widths[column]) - edge).max(8.0);
+                // The widths include the cell's padding and border; the
+                // block's width holds the line-fragment padding too.
+                let content = (f64::from(widths[column]) - edge + 10.0).max(8.0);
                 cell.setValue_type_forDimension(content, NSTextBlockValueType::AbsoluteValueType, NSTextBlockDimension::Width);
                 let top = if index == 0 { 4.0 } else { 0.0 };
                 margin(&cell, if column == 0 { indent } else { 0.0 }, top, 0.0);

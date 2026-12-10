@@ -199,6 +199,7 @@ jobs:
           shot split read '{"scheme":"light"}' --mode split
           shot split-dark read '{"scheme":"dark"}' --mode split --scroll 0.5
           shot youtube read '{"scheme":"dark"}' "$PWD/desktop/macos-native/probe/properties.md" --heading 1
+          shot diagrams read '{"scheme":"dark"}' "$PWD/desktop/macos-native/probe/diagrams.md" --scroll 0.12
           shot table-narrow read '{"scheme":"light"}' --resize 700
           shot props-html read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --scroll-end
           # A narrower window: pictures, figures and decks fit the new width.
