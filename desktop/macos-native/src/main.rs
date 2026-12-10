@@ -4,6 +4,10 @@
 
 #[cfg(target_os = "macos")]
 mod app;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod chrome_layout;
+#[cfg(target_os = "macos")]
+mod chrome;
 #[cfg(target_os = "macos")]
 mod figures;
 // Platform-free parts, also built (and tested) on other systems.

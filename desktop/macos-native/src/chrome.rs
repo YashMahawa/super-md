@@ -1,0 +1,528 @@
+//! The window's chrome, drawn as the GTK app's M3 header (see
+//! `chrome_layout`): Manrope labels, the shared icon set tinted to the
+//! palette, round and pill buttons, tab pills and the zoom slider. One view
+//! draws and answers for all of it.
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::OnceLock;
+
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2_app_kit::{
+    NSAttributedStringNSExtendedStringDrawing, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSColorSpace,
+    NSEvent, NSFont, NSFontAttributeName, NSFontVariationAttribute, NSForegroundColorAttributeName, NSImage,
+    NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSResponder, NSStringDrawingOptions,
+    NSTrackingArea, NSTrackingAreaOptions, NSView,
+};
+use objc2_foundation::{NSAttributedString, NSDictionary, NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString};
+
+use crate::chrome_layout::{self as layout, Command, Item, Part, Strip};
+use crate::style::Ink;
+
+// ---- Manrope --------------------------------------------------------------
+
+static MANROPE: &[u8] = include_bytes!("../../../smd-core/fonts/Manrope.ttf");
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
+    fn CFRelease(object: *const c_void);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGDataProviderCreateWithCFData(data: *const c_void) -> *const c_void;
+    fn CGDataProviderRelease(provider: *const c_void);
+    fn CGFontCreateWithDataProvider(provider: *const c_void) -> *const c_void;
+    fn CGFontCopyPostScriptName(font: *const c_void) -> *const c_void;
+    fn CGFontRelease(font: *const c_void);
+}
+
+#[link(name = "CoreText", kind = "framework")]
+extern "C" {
+    fn CTFontManagerRegisterGraphicsFont(font: *const c_void, error: *mut *const c_void) -> bool;
+}
+
+/// Register the bundled Manrope (GTK's interface face) once; its
+/// PostScript name, or `None` if it would not load.
+fn manrope_name() -> Option<&'static str> {
+    static NAME: OnceLock<Option<String>> = OnceLock::new();
+    NAME.get_or_init(|| unsafe {
+        let data = CFDataCreate(std::ptr::null(), MANROPE.as_ptr(), MANROPE.len() as isize);
+        if data.is_null() {
+            return None;
+        }
+        let provider = CGDataProviderCreateWithCFData(data);
+        CFRelease(data);
+        if provider.is_null() {
+            return None;
+        }
+        let font = CGFontCreateWithDataProvider(provider);
+        CGDataProviderRelease(provider);
+        if font.is_null() {
+            return None;
+        }
+        let mut error = std::ptr::null();
+        let registered = CTFontManagerRegisterGraphicsFont(font, &mut error);
+        if !error.is_null() {
+            CFRelease(error);
+        }
+        let name = CGFontCopyPostScriptName(font);
+        CGFontRelease(font);
+        if name.is_null() {
+            return None;
+        }
+        // A CFString is an NSString.
+        let text = (*(name as *const NSString)).to_string();
+        CFRelease(name);
+        if !registered {
+            eprintln!("Manrope was already registered or could not be: using {text}");
+        }
+        Some(text)
+    })
+    .as_deref()
+}
+
+/// Manrope at `size` points and `weight` (100–900: GTK's 500 for chrome
+/// labels), else the system face.
+pub fn manrope(size: f64, weight: f64) -> Retained<NSFont> {
+    let fallback = || NSFont::systemFontOfSize_weight(size, ((weight - 400.0) / 500.0).clamp(-0.8, 0.8));
+    let Some(name) = manrope_name() else { return fallback() };
+    let Some(base) = NSFont::fontWithName_size(&NSString::from_str(name), size) else { return fallback() };
+    // The variable font's weight axis ('wght').
+    let axis = NSNumber::new_u32(0x7767_6874);
+    let value = NSNumber::new_f64(weight);
+    let axes: Retained<NSDictionary<NSNumber, AnyObject>> = NSDictionary::from_slices(&[&*axis], &[&*value as &AnyObject]);
+    let key: &NSString = unsafe { NSFontVariationAttribute };
+    let attributes: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(&[key], &[&*axes as &AnyObject]);
+    let descriptor = unsafe { base.fontDescriptor().fontDescriptorByAddingAttributes(&attributes) };
+    NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(base)
+}
+
+fn label(text: &str, font: &NSFont, color: &NSColor) -> Retained<NSAttributedString> {
+    let keys: [&NSString; 2] = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
+    let values: [&AnyObject; 2] = [font, color];
+    let attributes = NSDictionary::from_slices(&keys, &values);
+    unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attributes) }
+}
+
+/// A chrome label's width at 14 points.
+fn measure(text: &str) -> f64 {
+    label(text, &manrope(14.0, 500.0), &NSColor::textColor()).size().width
+}
+
+// ---- Icons ----------------------------------------------------------------
+
+macro_rules! icons {
+    ($($name:literal),* $(,)?) => {
+        &[$(($name, include_str!(concat!("../../icons/", $name, ".svg")))),*]
+    };
+}
+
+const ICONS: &[(&str, &str)] = icons![
+    "SidebarSimple", "FolderOpen", "File", "FloppyDisk", "Undo", "Redo", "MagnifyingGlass", "ShareNetwork", "More",
+    "Export", "GearSix", "Fullscreen", "Lock", "LockOpen", "X", "Plus",
+];
+
+/// A colour as sRGB bytes, as it resolves now (dynamic system colours
+/// follow the drawing appearance).
+fn rgb(color: &NSColor) -> [u8; 3] {
+    let Some(color) = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) else { return [0, 0, 0] };
+    [color.redComponent(), color.greenComponent(), color.blueComponent()].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// The icon `name` in `color`, `size` points square.
+fn icon(name: &str, color: &NSColor, size: f64, scale: f64) -> Option<Retained<NSImage>> {
+    thread_local! {
+        static CACHE: RefCell<HashMap<(String, [u8; 3], u32, u32), Retained<NSImage>>> = RefCell::new(HashMap::new());
+    }
+    let ink = rgb(color);
+    let key = (name.to_owned(), ink, (size * 10.0) as u32, (scale * 10.0) as u32);
+    if let Some(image) = CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        return Some(image);
+    }
+    let source = ICONS.iter().find(|(icon, _)| *icon == name)?.1;
+    let hex = format!("#{:02x}{:02x}{:02x}", ink[0], ink[1], ink[2]);
+    let mut svg = source.replace("#000", &hex);
+    // Filled icons leave the fill to the default (black): set it.
+    let root = svg.find('>').unwrap_or(0);
+    if !svg[..root].contains("fill=") {
+        svg.insert_str(4, &format!(" fill=\"{hex}\""));
+    }
+    let (image, _) = crate::figures::svg_image(&svg, scale.max(1.0), |_| (size, size))?;
+    image.setSize(NSSize::new(size, size));
+    CACHE.with(|cache| cache.borrow_mut().insert(key, image.clone()));
+    Some(image)
+}
+
+// ---- Drawing --------------------------------------------------------------
+
+fn rect(r: layout::Rect) -> NSRect {
+    NSRect::new(NSPoint::new(r.x, r.y), NSSize::new(r.width, r.height))
+}
+
+fn round(r: NSRect, radius: f64, fill: &NSColor) {
+    let radius = radius.min(r.size.height / 2.0).min(r.size.width / 2.0);
+    fill.setFill();
+    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius).fill();
+}
+
+fn outline(r: NSRect, radius: f64, color: &NSColor) {
+    let inset = NSRect::new(NSPoint::new(r.origin.x + 0.5, r.origin.y + 0.5), NSSize::new(r.size.width - 1.0, r.size.height - 1.0));
+    let radius = (radius.min(inset.size.height / 2.0)).max(0.0);
+    let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inset, radius, radius);
+    path.setLineWidth(1.0);
+    color.setStroke();
+    path.stroke();
+}
+
+fn mix(a: &NSColor, b: &NSColor, amount: f64) -> Retained<NSColor> {
+    a.blendedColorWithFraction_ofColor(amount, b).unwrap_or_else(|| a.retain())
+}
+
+struct Painter<'a> {
+    ink: &'a Ink,
+    scale: f64,
+}
+
+impl Painter<'_> {
+    fn icon(&self, name: &str, color: &NSColor, size: f64, centre: NSPoint) {
+        if let Some(image) = icon(name, color, size, self.scale) {
+            image.drawInRect(NSRect::new(NSPoint::new(centre.x - size / 2.0, centre.y - size / 2.0), NSSize::new(size, size)));
+        }
+    }
+
+    fn text(&self, text: &str, color: &NSColor, x: f64, r: NSRect, max: f64) {
+        let font = manrope(14.0, 500.0);
+        let piece = label(text, &font, color);
+        let size = piece.size();
+        let para = NSMutableParagraphStyle::new();
+        para.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        let keys: [&NSString; 3] = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName] };
+        let values: [&AnyObject; 3] = [&font, color, &para];
+        let attributes = NSDictionary::from_slices(&keys, &values);
+        let piece = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attributes) };
+        let y = r.origin.y + (r.size.height - size.height) / 2.0;
+        piece.drawWithRect_options_context(
+            NSRect::new(NSPoint::new(x, y), NSSize::new(max.min(size.width.ceil() + 1.0), size.height)),
+            NSStringDrawingOptions::UsesLineFragmentOrigin | NSStringDrawingOptions::TruncatesLastVisibleLine,
+            None,
+        );
+    }
+
+    fn centre(r: NSRect) -> NSPoint {
+        NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0)
+    }
+
+    fn item(&self, item: &Item, hover: bool) {
+        let ink = self.ink;
+        let r = rect(item.rect);
+        let hovered = mix(&ink.raised, &ink.text, 0.09);
+        match &item.part {
+            Part::Icon { icon, on } => {
+                let color = if *on {
+                    round(r, 18.0, &ink.accent);
+                    &ink.on_accent
+                } else {
+                    if hover {
+                        round(r, 18.0, &ink.raised);
+                    }
+                    &ink.text
+                };
+                self.icon(icon, color, 22.0, Self::centre(r));
+            }
+            Part::Labeled { icon, label } => {
+                if hover {
+                    round(r, 18.0, &ink.raised);
+                }
+                self.icon(icon, &ink.text, 22.0, NSPoint::new(r.origin.x + 16.0 + 11.0, Self::centre(r).y));
+                self.text(label, &ink.text, r.origin.x + 16.0 + 22.0 + 8.0, r, r.size.width);
+            }
+            Part::Primary { icon, label } => {
+                let fill = if hover { mix(&ink.accent, &ink.text, 0.12) } else { ink.accent.clone() };
+                round(r, 20.0, &fill);
+                match label {
+                    Some(label) => {
+                        self.icon(icon, &ink.on_accent, 22.0, NSPoint::new(r.origin.x + 16.0 + 11.0, Self::centre(r).y));
+                        self.text(label, &ink.on_accent, r.origin.x + 16.0 + 22.0 + 8.0, r, r.size.width);
+                    }
+                    None => self.icon(icon, &ink.on_accent, 22.0, Self::centre(r)),
+                }
+            }
+            Part::Tab { title, selected } => {
+                let color = if *selected {
+                    round(r, 18.0, &ink.tonal);
+                    &ink.on_tonal
+                } else {
+                    if hover {
+                        round(r, 18.0, &mix(&ink.paper, &ink.raised, 0.5));
+                    }
+                    &ink.text
+                };
+                let close = rect(layout::tab_close(item.rect));
+                self.text(title, color, r.origin.x + 30.0, r, close.origin.x - r.origin.x - 30.0 - 4.0);
+                self.icon("X", color, 16.0, Self::centre(close));
+            }
+            Part::Add => {
+                if hover {
+                    round(r, 20.0, &ink.text.colorWithAlphaComponent(0.09));
+                }
+                self.icon("Plus", &ink.text, 18.0, Self::centre(r));
+            }
+            Part::Mode { label, selected, enabled } => {
+                let color = if *selected {
+                    round(r, 18.0, &ink.accent);
+                    ink.on_accent.clone()
+                } else {
+                    if hover && *enabled {
+                        round(r, 18.0, &ink.raised);
+                    }
+                    if *enabled { ink.text.clone() } else { ink.text.colorWithAlphaComponent(0.5) }
+                };
+                let width = measure(label);
+                self.text(label, &color, r.origin.x + (r.size.width - width) / 2.0, r, r.size.width);
+            }
+            Part::Slider { fraction } => {
+                let middle = r.origin.y + r.size.height / 2.0;
+                let handle = r.origin.x + 6.0 + fraction * (r.size.width - 12.0);
+                if handle - 6.0 > r.origin.x + 2.0 {
+                    round(NSRect::new(NSPoint::new(r.origin.x, middle - 8.0), NSSize::new(handle - 6.0 - r.origin.x, 16.0)), 8.0, &ink.accent);
+                }
+                if r.origin.x + r.size.width > handle + 8.0 {
+                    round(NSRect::new(NSPoint::new(handle + 6.0, middle - 8.0), NSSize::new(r.origin.x + r.size.width - handle - 6.0, 16.0)), 8.0, &ink.tonal);
+                }
+                round(NSRect::new(NSPoint::new(handle - 2.0, middle - 14.0), NSSize::new(4.0, 28.0)), 2.0, &ink.accent);
+            }
+            Part::Percent(text) => {
+                round(r, 12.0, &if hover { mix(&ink.tonal, &ink.on_tonal, 0.08) } else { ink.tonal.clone() });
+                let width = measure(text);
+                self.text(text, &ink.on_tonal, r.origin.x + (r.size.width - width) / 2.0, r, r.size.width);
+            }
+            Part::Tonal { icon } => {
+                round(r, 18.0, if hover { &hovered } else { &ink.raised });
+                outline(r, 18.0, &ink.line);
+                self.icon(icon, &ink.text, 24.0, Self::centre(r));
+            }
+            Part::Lock { locked } => {
+                if *locked {
+                    round(r, 18.0, if hover { &hovered } else { &ink.raised });
+                    outline(r, 18.0, &ink.line);
+                } else if hover {
+                    round(r, 18.0, &ink.raised);
+                }
+                self.icon(if *locked { "Lock" } else { "LockOpen" }, &ink.text, 22.0, Self::centre(r));
+            }
+        }
+    }
+}
+
+// ---- The view -------------------------------------------------------------
+
+type Handler = Box<dyn Fn(Command, NSRect)>;
+
+#[derive(Default)]
+pub struct State {
+    strip: RefCell<Strip>,
+    items: RefCell<Vec<Item>>,
+    hover: Cell<Option<usize>>,
+    inset: Cell<f64>,
+    ink: RefCell<Option<Ink>>,
+    handler: OnceCell<Handler>,
+    /// The slider follows the pointer while it is held.
+    sliding: Cell<Option<usize>>,
+}
+
+define_class!(
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RezeChrome"]
+    #[ivars = State]
+    pub struct ChromeView;
+
+    impl ChromeView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(mouseDownCanMoveWindow))]
+        fn mouse_down_can_move_window(&self) -> bool {
+            false
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            self.paint();
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            self.press(event);
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.slide(event);
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: &NSEvent) {
+            self.ivars().sliding.set(None);
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            let hover = layout::hit(&self.ivars().items.borrow(), point.x, point.y);
+            if self.ivars().hover.replace(hover) != hover {
+                self.setNeedsDisplay(true);
+            }
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            if self.ivars().hover.replace(None).is_some() {
+                self.setNeedsDisplay(true);
+            }
+        }
+
+        #[unsafe(method(updateTrackingAreas))]
+        fn update_tracking_areas(&self) {
+            for area in self.trackingAreas().iter() {
+                self.removeTrackingArea(&area);
+            }
+            let options = NSTrackingAreaOptions::MouseMoved
+                | NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveInKeyWindow
+                | NSTrackingAreaOptions::InVisibleRect;
+            let owner: &AnyObject = self;
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(NSTrackingArea::alloc(), self.bounds(), options, Some(owner), None)
+            };
+            self.addTrackingArea(&area);
+            let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
+        }
+
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            self.relayout();
+        }
+    }
+);
+
+impl ChromeView {
+    pub fn new(mtm: MainThreadMarker, frame: NSRect, handler: impl Fn(Command, NSRect) + 'static) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(State::default());
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        this.ivars().inset.set(84.0);
+        let _ = this.ivars().handler.set(Box::new(handler));
+        this.relayout();
+        this
+    }
+
+    pub fn set_strip(&self, strip: Strip) {
+        if *self.ivars().strip.borrow() == strip {
+            return;
+        }
+        self.ivars().strip.replace(strip);
+        self.relayout();
+    }
+
+    pub fn set_ink(&self, ink: Ink) {
+        self.ivars().ink.replace(Some(ink));
+        self.setNeedsDisplay(true);
+    }
+
+    /// Room on the left of the header for the window's traffic lights
+    /// (none in full screen).
+    pub fn set_inset(&self, inset: f64) {
+        self.ivars().inset.set(inset);
+        self.relayout();
+    }
+
+    fn relayout(&self) {
+        let width = self.bounds().size.width;
+        let items = layout::layout(width, self.ivars().inset.get(), &self.ivars().strip.borrow(), &measure);
+        self.ivars().items.replace(items);
+        self.setNeedsDisplay(true);
+    }
+
+    fn paint(&self) {
+        let ink = self.ivars().ink.borrow();
+        let Some(ink) = ink.as_ref() else { return };
+        let width = self.bounds().size.width;
+        let band = |y: f64, height: f64, color: &NSColor| {
+            color.setFill();
+            NSBezierPath::fillRect(NSRect::new(NSPoint::new(0.0, y), NSSize::new(width, height)));
+        };
+        band(0.0, layout::HEADER, &ink.frame);
+        band(layout::HEADER, layout::TABS, &ink.paper);
+        band(layout::HEADER + layout::TABS, layout::MODES, &ink.frame);
+        band(layout::HEIGHT - 1.0, 1.0, &ink.line.colorWithAlphaComponent(0.4));
+        let scale = self.window().map_or(2.0, |window| window.backingScaleFactor());
+        let painter = Painter { ink, scale };
+        let hover = self.ivars().hover.get();
+        for (index, item) in self.ivars().items.borrow().iter().enumerate() {
+            painter.item(item, hover == Some(index));
+        }
+    }
+
+    fn press(&self, event: &NSEvent) {
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        let items = self.ivars().items.borrow().clone();
+        let Some(index) = layout::hit(&items, point.x, point.y) else {
+            // The header's bare surface moves the window, as a title bar.
+            if point.y < layout::HEADER {
+                if let Some(window) = self.window() {
+                    if event.clickCount() == 2 {
+                        window.performZoom(None);
+                    } else {
+                        window.performWindowDragWithEvent(event);
+                    }
+                }
+            }
+            return;
+        };
+        let item = &items[index];
+        if matches!(item.part, Part::Slider { .. }) {
+            self.ivars().sliding.set(Some(index));
+        }
+        if let Some(command) = layout::command_at(item, point.x) {
+            self.run(command, rect(item.rect));
+        }
+    }
+
+    fn slide(&self, event: &NSEvent) {
+        let Some(index) = self.ivars().sliding.get() else { return };
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        let item = self.ivars().items.borrow().get(index).cloned();
+        if let Some(item) = item {
+            if let Some(command) = layout::command_at(&item, point.x) {
+                self.run(command, rect(item.rect));
+            }
+        }
+    }
+
+    fn run(&self, command: Command, at: NSRect) {
+        if let Some(handler) = self.ivars().handler.get() {
+            handler(command, at);
+        }
+    }
+
+    /// For the probe: where a control is, in window coordinates.
+    pub fn locate(&self, command: Command) -> Option<NSPoint> {
+        let items = self.ivars().items.borrow();
+        let item = items.iter().find(|item| item.command == Some(command))?;
+        let centre = NSPoint::new(item.rect.x + item.rect.width / 2.0, item.rect.y + item.rect.height / 2.0);
+        Some(self.convertPoint_toView(centre, None))
+    }
+}

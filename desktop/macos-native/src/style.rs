@@ -49,6 +49,10 @@ pub struct Ink {
     pub accent: Retained<NSColor>,
     /// Text on the accent (a deck's Next button).
     pub on_accent: Retained<NSColor>,
+    /// The secondary container (the chosen tab, the zoom percentage) and
+    /// its text.
+    pub tonal: Retained<NSColor>,
+    pub on_tonal: Retained<NSColor>,
     pub line: Retained<NSColor>,
     /// Table headers: the raised surface.
     pub raised: Retained<NSColor>,
@@ -79,6 +83,10 @@ impl Ink {
             faint: role("muted").map(|rgb| color(rgb).colorWithAlphaComponent(0.55)).unwrap_or_else(NSColor::tertiaryLabelColor),
             accent: pick("primary", NSColor::controlAccentColor),
             on_accent: pick("on-primary", NSColor::whiteColor),
+            tonal: role("secondary-container")
+                .map(color)
+                .unwrap_or_else(|| NSColor::controlAccentColor().colorWithAlphaComponent(0.22)),
+            on_tonal: pick("on-secondary-container", NSColor::textColor),
             line: pick("outline", NSColor::separatorColor),
             raised: role("surface-high").map(color).unwrap_or_else(|| NSColor::textColor().colorWithAlphaComponent(0.07)),
             code: crate::theme::code_background(value, scheme)

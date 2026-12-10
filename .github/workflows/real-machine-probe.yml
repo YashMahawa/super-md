@@ -135,6 +135,17 @@ jobs:
           workspaces: desktop/macos-native -> target
       - name: Build the app
         run: cargo build --locked --release --manifest-path desktop/macos-native/Cargo.toml
+      - name: Set the screen to a MacBook Air's
+        # Runners start at 1024×768; shots should look like a MacBook Air
+        # (1470×956), as macos-package.yml sets it, or else 1440×900 or 1920×1080.
+        run: |
+          brew install --quiet displayplacer >/dev/null 2>&1 || true
+          id=$(displayplacer list 2>/dev/null | awk '/Persistent screen id:/{print $4; exit}')
+          for choice in "1470x956 scaling:on" "1280x832 scaling:on" "1470x956 scaling:off" "1440x900 scaling:off" "1920x1080 scaling:off"; do
+            set -- $choice
+            displayplacer "id:$id res:$1 $2 origin:(0,0) degree:0" 2>/dev/null && { echo "screen $1 $2"; break; }
+          done
+          system_profiler SPDisplaysDataType | grep -i resolution || true
       - name: Run the app on the note in each mode and theme, screenshot, measure
         run: |
           mkdir -p probe
@@ -170,6 +181,15 @@ jobs:
           shot read-lazy-sunday read '{"scheme":"light","accent":"lazy-sunday"}'
           shot read-system-black read '{"scheme":"black","accent":"system"}'
           shot settings read '{"scheme":"light","accent":"marigold"}' --settings
+          # The chrome: its controls clicked through the window, two tabs, a zoom.
+          shot chrome-source read '{"scheme":"light"}' --click mode:1
+          shot chrome-settings read '{"scheme":"dark"}' --click settings
+          shot chrome-export read '{"scheme":"light"}' --click export
+          shot chrome-more-dark read '{"scheme":"dark"}' --click more
+          shot chrome-tabs read '{"scheme":"light","accent":"fuchsia"}' "$PWD/desktop/macos-native/probe/steps.md"
+          shot chrome-tabs-dark read '{"scheme":"dark","accent":"marigold"}' "$PWD/desktop/macos-native/probe/steps.md" --click tab:0
+          shot chrome-zoom read '{"scheme":"light"}' --zoom 150
+          shot chrome-sidebar read '{"scheme":"light"}' --click sidebar
           # A narrower window: pictures, figures and decks fit the new width.
           shot read-narrow read '{"scheme":"light"}' --resize 620
           shot read-narrow-dark-50 read '{"scheme":"dark"}' --resize 620 --scroll 0.5

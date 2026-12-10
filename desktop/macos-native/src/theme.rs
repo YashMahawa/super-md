@@ -294,3 +294,17 @@ mod tests {
         assert_eq!(chosen_scheme(&json!({"scheme": "sepia"})), "system");
     }
 }
+
+#[cfg(test)]
+mod chrome_roles {
+    #[test]
+    fn containers_resolve_for_chrome() {
+        for accent in ["red", "fuchsia", "marigold", "lazy-sunday"] {
+            for scheme in ["light", "dark"] {
+                let value = serde_json::json!({ "accent": accent });
+                assert!(super::role(&value, scheme, "secondary-container").is_some(), "{accent} {scheme}");
+                assert!(super::role(&value, scheme, "on-secondary-container").is_some(), "{accent} {scheme}");
+            }
+        }
+    }
+}

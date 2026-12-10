@@ -1,0 +1,293 @@
+//! Where the window's chrome puts each control, as the GTK app's M3 header:
+//! a row of icon buttons with "Open note" and the Export pill, the tab
+//! pills, and the mode switcher with the zoom slider, its percentage, full
+//! screen and the centre lock. Sizes are the GTK stylesheet's.
+
+/// The three rows, top to bottom.
+pub const HEADER: f64 = 56.0;
+pub const TABS: f64 = 48.0;
+pub const MODES: f64 = 68.0;
+pub const HEIGHT: f64 = HEADER + TABS + MODES;
+
+/// Below this width GTK drops the "Open note" and "Export" labels and the
+/// share button.
+pub const NARROW: f64 = 1060.0;
+
+const PAD: f64 = 12.0;
+const BUTTON: (f64, f64) = (40.0, 36.0);
+const GAP: f64 = 12.0;
+const ICON: f64 = 22.0;
+const LABEL_GAP: f64 = 8.0;
+const LABEL_PAD: f64 = 16.0;
+const TAB_PAD: f64 = 30.0;
+const TAB_CLOSE: f64 = 36.0;
+const TAB_MAX_TITLE: f64 = 220.0;
+const MODE_PAD: f64 = 16.0;
+const SLIDER: f64 = 140.0;
+const PERCENT: f64 = 76.0;
+const TONAL: f64 = 44.0;
+const VIEW_GAP: f64 = 5.0;
+
+/// The reading zoom's range, in percent (GTK `zoom.rs`).
+pub const ZOOM_MIN: f64 = 40.0;
+pub const ZOOM_MAX: f64 = 300.0;
+
+pub const MODE_NAMES: [&str; 4] = ["Live", "Source", "Read", "Split"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    Sidebar,
+    OpenFolder,
+    OpenNote,
+    Save,
+    Undo,
+    Redo,
+    Find,
+    Share,
+    More,
+    Export,
+    Settings,
+    Tab(usize),
+    CloseTab(usize),
+    NewTab,
+    Mode(u8),
+    /// A zoom in percent, from the slider.
+    Zoom(f64),
+    ZoomReset,
+    Fullscreen,
+    Lock,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    pub fn holds(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    /// A round icon button on the header (transparent until hovered;
+    /// `on` for a toggle that is on).
+    Icon { icon: &'static str, on: bool },
+    /// An icon with its label (Open note).
+    Labeled { icon: &'static str, label: &'static str },
+    /// The accent pill (Export); the label is dropped when narrow.
+    Primary { icon: &'static str, label: Option<&'static str> },
+    /// A tab pill, its close button inside on the right.
+    Tab { title: String, selected: bool },
+    Add,
+    Mode { label: &'static str, selected: bool, enabled: bool },
+    /// The zoom slider, at `fraction` of its range.
+    Slider { fraction: f64 },
+    Percent(String),
+    /// A tonal round button (full screen).
+    Tonal { icon: &'static str },
+    /// The centre lock: tonal when locked, bare when not.
+    Lock { locked: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub rect: Rect,
+    pub part: Part,
+    pub command: Option<Command>,
+}
+
+/// What the chrome shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Strip {
+    pub tabs: Vec<String>,
+    pub current: usize,
+    pub mode: u8,
+    /// Split is offered once the app has it.
+    pub split: bool,
+    pub zoom: f64,
+    pub locked: bool,
+    pub sidebar: bool,
+}
+
+impl Default for Strip {
+    fn default() -> Self {
+        Self { tabs: vec!["Untitled".to_owned()], current: 0, mode: 2, split: false, zoom: 100.0, locked: true, sidebar: false }
+    }
+}
+
+pub fn zoom_fraction(zoom: f64) -> f64 {
+    ((zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)).clamp(0.0, 1.0)
+}
+
+pub fn zoom_at(fraction: f64) -> f64 {
+    (ZOOM_MIN + fraction.clamp(0.0, 1.0) * (ZOOM_MAX - ZOOM_MIN)).round()
+}
+
+/// The chrome `width` wide, its first header button `inset` from the left
+/// (room for the window's traffic lights). `measure(text)` is a label's
+/// width at 14 points.
+pub fn layout(width: f64, inset: f64, strip: &Strip, measure: &dyn Fn(&str) -> f64) -> Vec<Item> {
+    let mut items = Vec::new();
+    let narrow = width < NARROW;
+    let button_y = (HEADER - BUTTON.1) / 2.0;
+
+    // The header, left: folders, open folder, open note, save, undo, redo.
+    let mut x = inset;
+    let mut push = |items: &mut Vec<Item>, x: &mut f64, width: f64, part: Part, command: Command| {
+        items.push(Item { rect: Rect { x: *x, y: button_y, width, height: BUTTON.1 }, part, command: Some(command) });
+        *x += width + GAP;
+    };
+    push(&mut items, &mut x, BUTTON.0, Part::Icon { icon: "SidebarSimple", on: strip.sidebar }, Command::Sidebar);
+    push(&mut items, &mut x, BUTTON.0, Part::Icon { icon: "FolderOpen", on: false }, Command::OpenFolder);
+    if narrow {
+        push(&mut items, &mut x, BUTTON.0, Part::Icon { icon: "File", on: false }, Command::OpenNote);
+    } else {
+        let label = "Open note";
+        let wide = LABEL_PAD * 2.0 + ICON + LABEL_GAP + measure(label).ceil();
+        push(&mut items, &mut x, wide, Part::Labeled { icon: "File", label }, Command::OpenNote);
+    }
+    push(&mut items, &mut x, BUTTON.0, Part::Icon { icon: "FloppyDisk", on: false }, Command::Save);
+    push(&mut items, &mut x, BUTTON.0, Part::Icon { icon: "Undo", on: false }, Command::Undo);
+    push(&mut items, &mut x, BUTTON.0, Part::Icon { icon: "Redo", on: false }, Command::Redo);
+
+    // The header, right: find, share, more, Export, settings.
+    let mut right = width - PAD;
+    let mut back = |items: &mut Vec<Item>, right: &mut f64, width: f64, height: f64, part: Part, command: Command| {
+        *right -= width;
+        items.push(Item { rect: Rect { x: *right, y: (HEADER - height) / 2.0, width, height }, part, command: Some(command) });
+        *right -= GAP;
+    };
+    back(&mut items, &mut right, BUTTON.0, BUTTON.1, Part::Icon { icon: "GearSix", on: false }, Command::Settings);
+    let export = if narrow { None } else { Some("Export") };
+    let export_width = match export {
+        Some(label) => LABEL_PAD * 2.0 + ICON + LABEL_GAP + measure(label).ceil(),
+        None => 44.0,
+    };
+    back(&mut items, &mut right, export_width, 40.0, Part::Primary { icon: "Export", label: export }, Command::Export);
+    back(&mut items, &mut right, BUTTON.0, BUTTON.1, Part::Icon { icon: "More", on: false }, Command::More);
+    if !narrow {
+        back(&mut items, &mut right, BUTTON.0, BUTTON.1, Part::Icon { icon: "ShareNetwork", on: false }, Command::Share);
+    }
+    back(&mut items, &mut right, BUTTON.0, BUTTON.1, Part::Icon { icon: "MagnifyingGlass", on: false }, Command::Find);
+    // A window too narrow for both sides keeps the right side whole.
+    items.retain(|item| item.rect.x >= right + GAP || item.rect.x + item.rect.width <= right);
+
+    // The tab pills, then the add button.
+    let top = HEADER;
+    let mut x = 16.0;
+    for (index, title) in strip.tabs.iter().enumerate() {
+        let text = measure(title).ceil().min(TAB_MAX_TITLE);
+        let wide = TAB_PAD * 2.0 + text + TAB_CLOSE;
+        let pill = Rect { x, y: top + 4.0, width: wide, height: 40.0 };
+        items.push(Item { rect: pill, part: Part::Tab { title: title.clone(), selected: index == strip.current }, command: Some(Command::Tab(index)) });
+        x += wide + 4.0;
+    }
+    items.push(Item { rect: Rect { x, y: top + 4.0, width: 40.0, height: 40.0 }, part: Part::Add, command: Some(Command::NewTab) });
+
+    // The mode switcher, and the view controls on the right.
+    let top = HEADER + TABS;
+    let row_y = top + (MODES - 36.0) / 2.0;
+    let mut x = PAD + 4.0;
+    for (index, label) in MODE_NAMES.iter().enumerate() {
+        let enabled = index < 3 || strip.split;
+        let wide = MODE_PAD * 2.0 + measure(label).ceil();
+        items.push(Item {
+            rect: Rect { x, y: row_y, width: wide, height: 36.0 },
+            part: Part::Mode { label, selected: strip.mode as usize == index, enabled },
+            command: enabled.then_some(Command::Mode(index as u8)),
+        });
+        x += wide;
+    }
+    let mut right = width - PAD;
+    let mut view = |items: &mut Vec<Item>, width: f64, part: Part, command: Command| {
+        right -= width;
+        items.push(Item { rect: Rect { x: right, y: row_y, width, height: 36.0 }, part, command: Some(command) });
+        right -= VIEW_GAP;
+    };
+    view(&mut items, TONAL, Part::Lock { locked: strip.locked }, Command::Lock);
+    view(&mut items, TONAL, Part::Tonal { icon: "Fullscreen" }, Command::Fullscreen);
+    view(&mut items, PERCENT, Part::Percent(format!("{:.0}%", strip.zoom)), Command::ZoomReset);
+    view(&mut items, SLIDER, Part::Slider { fraction: zoom_fraction(strip.zoom) }, Command::Zoom(strip.zoom));
+    items
+}
+
+/// The control at `(x, y)` (top-left origin), if any.
+pub fn hit(items: &[Item], x: f64, y: f64) -> Option<usize> {
+    items.iter().position(|item| item.command.is_some() && item.rect.holds(x, y))
+}
+
+/// A tab's close button: the right end of its pill.
+pub fn tab_close(rect: Rect) -> Rect {
+    Rect { x: rect.x + rect.width - TAB_CLOSE, y: rect.y, width: TAB_CLOSE, height: rect.height }
+}
+
+/// What a click at `x` on an item asks: a tab's close button closes it,
+/// the slider takes the zoom under the pointer.
+pub fn command_at(item: &Item, x: f64) -> Option<Command> {
+    match (&item.part, item.command?) {
+        (Part::Tab { .. }, Command::Tab(index)) if tab_close(item.rect).holds(x, item.rect.y + 1.0) => Some(Command::CloseTab(index)),
+        (Part::Slider { .. }, _) => Some(Command::Zoom(zoom_at((x - item.rect.x) / item.rect.width))),
+        (_, command) => Some(command),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measure(text: &str) -> f64 {
+        7.5 * text.chars().count() as f64
+    }
+
+    #[test]
+    fn a_wide_window_shows_every_header_control() {
+        let items = layout(1100.0, 78.0, &Strip::default(), &measure);
+        let commands: Vec<Command> = items.iter().filter(|item| item.rect.y < HEADER).filter_map(|item| item.command).collect();
+        assert_eq!(
+            commands,
+            [Command::Sidebar, Command::OpenFolder, Command::OpenNote, Command::Save, Command::Undo, Command::Redo, Command::Settings, Command::Export, Command::More, Command::Share, Command::Find]
+        );
+        let settings = items.iter().find(|item| item.command == Some(Command::Settings)).unwrap();
+        assert_eq!(settings.rect.x + settings.rect.width, 1100.0 - 12.0);
+        assert!(items.iter().any(|item| item.part == Part::Labeled { icon: "File", label: "Open note" }));
+    }
+
+    #[test]
+    fn a_narrow_window_drops_labels_and_share() {
+        let items = layout(900.0, 78.0, &Strip::default(), &measure);
+        assert!(items.iter().all(|item| item.command != Some(Command::Share)));
+        assert!(items.iter().any(|item| item.part == Part::Primary { icon: "Export", label: None }));
+        assert!(items.iter().any(|item| item.part == Part::Icon { icon: "File", on: false }));
+    }
+
+    #[test]
+    fn tabs_close_on_their_right_end_and_split_waits() {
+        let strip = Strip { tabs: vec!["a.md".into(), "parity.md".into()], current: 1, ..Strip::default() };
+        let items = layout(1100.0, 78.0, &strip, &measure);
+        let tab = items.iter().find(|item| item.command == Some(Command::Tab(1))).unwrap();
+        assert_eq!(command_at(tab, tab.rect.x + 5.0), Some(Command::Tab(1)));
+        assert_eq!(command_at(tab, tab.rect.x + tab.rect.width - 4.0), Some(Command::CloseTab(1)));
+        assert!(matches!(tab.part, Part::Tab { selected: true, .. }));
+        let split = items.iter().find(|item| matches!(item.part, Part::Mode { label: "Split", .. })).unwrap();
+        assert_eq!(split.command, None);
+        let read = items.iter().find(|item| item.command == Some(Command::Mode(2))).unwrap();
+        assert!(matches!(read.part, Part::Mode { selected: true, .. }));
+        assert_eq!(hit(&items, read.rect.x + 2.0, read.rect.y + 2.0).map(|i| items[i].command), Some(Some(Command::Mode(2))));
+    }
+
+    #[test]
+    fn the_slider_spans_the_zoom_range() {
+        let items = layout(1100.0, 78.0, &Strip::default(), &measure);
+        let slider = items.iter().find(|item| matches!(item.part, Part::Slider { .. })).unwrap();
+        assert_eq!(command_at(slider, slider.rect.x), Some(Command::Zoom(ZOOM_MIN)));
+        assert_eq!(command_at(slider, slider.rect.x + slider.rect.width), Some(Command::Zoom(ZOOM_MAX)));
+        assert!((zoom_fraction(100.0) - 60.0 / 260.0).abs() < 1e-9);
+        let lock = items.iter().find(|item| item.command == Some(Command::Lock)).unwrap();
+        assert_eq!(lock.rect.x + lock.rect.width, 1100.0 - 12.0);
+    }
+}

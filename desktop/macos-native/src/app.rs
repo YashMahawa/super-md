@@ -9,7 +9,7 @@ use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThr
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy,
     NSApplicationDelegate, NSAutoresizingMaskOptions, NSBackingStoreType, NSMenu, NSMenuItem, NSModalResponseOK,
-    NSOpenPanel, NSPopUpButton, NSScrollView, NSSegmentSwitchTracking, NSSegmentedControl, NSTextDelegate,
+    NSOpenPanel, NSPopUpButton, NSScrollView, NSTextDelegate,
     NSTextView, NSTextViewDelegate, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
@@ -20,6 +20,9 @@ use serde_json::{json, Value};
 
 use crate::settings::Settings;
 use crate::style;
+
+/// Room for the traffic lights before the header's first button.
+const CHROME_INSET: f64 = 84.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -38,7 +41,12 @@ pub struct State {
     appearance: RefCell<Value>,
     /// The text width Read last laid pictures out for.
     laid_width: Cell<f64>,
-    modes: OnceCell<Retained<NSSegmentedControl>>,
+    /// The header, tab pills and mode bar (`crate::chrome`).
+    chrome: OnceCell<Retained<crate::chrome::ChromeView>>,
+    /// The reading zoom in percent (0 until first set: 100).
+    zoom: Cell<f64>,
+    /// The centre lock is on unless this is set.
+    unlocked: Cell<bool>,
     path: RefCell<Option<PathBuf>>,
     source: RefCell<String>,
     mode: Cell<u8>,
@@ -51,7 +59,6 @@ pub struct State {
     exporting: Cell<bool>,
     /// Every open note; the one on screen lives in the fields above.
     tabs: RefCell<crate::tabs::Tabs>,
-    tab_bar: OnceCell<Retained<NSSegmentedControl>>,
     recent_menu: OnceCell<Retained<NSMenu>>,
     recent: RefCell<Vec<PathBuf>>,
     sidebar: OnceCell<crate::sidebar::Sidebar>,
@@ -81,6 +88,8 @@ define_class!(
             let mut scroll: Option<f64> = None;
             let mut deck = None;
             let mut resize: Option<f64> = None;
+            let mut clicks: Vec<String> = Vec::new();
+            let mut zoom: Option<f64> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -94,6 +103,11 @@ define_class!(
                     // For the probe: narrow (or widen) the window to this
                     // width once the note shows, as a person dragging it would.
                     resize = args.next().and_then(|w| w.into_string().ok()).and_then(|w| w.parse().ok());
+                } else if arg == "--click" {
+                    // For the probe: click a chrome control (`probe_click`).
+                    clicks.extend(args.next().and_then(|name| name.into_string().ok()));
+                } else if arg == "--zoom" {
+                    zoom = args.next().and_then(|z| z.into_string().ok()).and_then(|z| z.parse().ok());
                 } else if arg == "--deck" {
                     // For the probe: work the first deck (`steps::probe`).
                     deck = args.next().and_then(|script| script.into_string().ok());
@@ -129,6 +143,12 @@ define_class!(
                 let room = (text.frame().size.height - clip.bounds().size.height).max(0.0);
                 clip.scrollToPoint(NSPoint::new(0.0, (fraction.clamp(0.0, 1.0) * room).round()));
                 view.reflectScrolledClipView(&clip);
+            }
+            if let Some(zoom) = zoom {
+                self.chrome_command(crate::chrome_layout::Command::Zoom(zoom), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)));
+            }
+            for name in &clicks {
+                self.probe_click(name);
             }
             if let Some(script) = deck {
                 crate::steps::probe(self, &script);
@@ -178,6 +198,7 @@ define_class!(
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) {
             let live = self.ivars().window.get().is_some_and(|window| window.inLiveResize());
+            self.apply_zoom();
             if !live {
                 self.refit();
             }
@@ -186,6 +207,20 @@ define_class!(
         #[unsafe(method(windowDidEndLiveResize:))]
         fn window_did_end_live_resize(&self, _notification: &NSNotification) {
             self.refit();
+        }
+
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn window_did_enter_full_screen(&self, _notification: &NSNotification) {
+            if let Some(chrome) = self.ivars().chrome.get() {
+                chrome.set_inset(12.0);
+            }
+        }
+
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn window_did_exit_full_screen(&self, _notification: &NSNotification) {
+            if let Some(chrome) = self.ivars().chrome.get() {
+                chrome.set_inset(CHROME_INSET);
+            }
         }
     }
     unsafe impl NSTextDelegate for Delegate {
@@ -206,11 +241,6 @@ define_class!(
     unsafe impl NSTextViewDelegate for Delegate {}
 
     impl Delegate {
-        #[unsafe(method(modeChanged:))]
-        fn mode_changed(&self, sender: &NSSegmentedControl) {
-            self.set_mode(sender.selectedSegment() as u8);
-        }
-
         #[unsafe(method(showLive:))]
         fn show_live(&self, _sender: Option<&AnyObject>) {
             self.set_mode(Mode::Live as u8);
@@ -284,11 +314,6 @@ define_class!(
             self.save_as();
         }
 
-        #[unsafe(method(tabChosen:))]
-        fn tab_chosen(&self, sender: &NSSegmentedControl) {
-            self.switch_to(sender.selectedSegment().max(0) as usize);
-        }
-
         #[unsafe(method(nextTab:))]
         fn next_tab(&self, _sender: Option<&AnyObject>) {
             let tabs = self.ivars().tabs.borrow();
@@ -315,6 +340,7 @@ define_class!(
             let hidden = !self.ivars().sidebar_hidden.get();
             self.ivars().sidebar_hidden.set(hidden);
             self.layout_sidebar();
+            self.sync_chrome();
             if let Some(item) = sender {
                 item.setTitle(if hidden { ns_string!("Show Sidebar") } else { ns_string!("Hide Sidebar") });
             }
@@ -392,10 +418,13 @@ impl Delegate {
     fn build(&self) {
         let mtm = self.mtm();
         let frame = NSRect::new(NSPoint::new(120.0, 120.0), NSSize::new(1100.0, 760.0));
+        // The chrome draws the title bar's row itself, under the traffic
+        // lights, as GTK's header does under its window controls.
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
             | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
+            | NSWindowStyleMask::Resizable
+            | NSWindowStyleMask::FullSizeContentView;
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
@@ -407,45 +436,30 @@ impl Delegate {
         };
         unsafe { window.setReleasedWhenClosed(false) };
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
-        window.setMinSize(NSSize::new(480.0, 320.0));
+        window.setMinSize(NSSize::new(640.0, 420.0));
+        window.setTitlebarAppearsTransparent(true);
+        window.setTitleVisibility(objc2_app_kit::NSWindowTitleVisibility::Hidden);
+        // An empty unified toolbar makes the title bar tall enough to set
+        // the traffic lights in the middle of the header row.
+        let toolbar = objc2_app_kit::NSToolbar::initWithIdentifier(objc2_app_kit::NSToolbar::alloc(mtm), ns_string!("RezeHeader"));
+        window.setToolbar(Some(&toolbar));
+        window.setToolbarStyle(objc2_app_kit::NSWindowToolbarStyle::Unified);
+        window.setTitlebarSeparatorStyle(objc2_app_kit::NSTitlebarSeparatorStyle::None);
 
         let content = window.contentView().expect("content view");
         let bounds = content.bounds();
-        let bar = 44.0;
+        let bar = crate::chrome_layout::HEIGHT;
 
-        let labels = NSArray::from_retained_slice(&[
-            NSString::from_str("Live"),
-            NSString::from_str("Source"),
-            NSString::from_str("Read"),
-        ]);
-        let modes = unsafe {
-            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
-                &labels,
-                NSSegmentSwitchTracking::SelectOne,
-                Some(self),
-                Some(sel!(modeChanged:)),
-                mtm,
-            )
-        };
-        modes.setFrame(NSRect::new(NSPoint::new(16.0, bounds.size.height - bar + 8.0), NSSize::new(240.0, 28.0)));
-        modes.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
-        modes.setSelectedSegment(Mode::Read as isize);
-        content.addSubview(&modes);
-
-        let tab_bar = NSSegmentedControl::new(mtm);
-        tab_bar.setFrame(NSRect::new(
-            NSPoint::new(272.0, bounds.size.height - bar + 8.0),
-            NSSize::new((bounds.size.width - 288.0).max(100.0), 28.0),
-        ));
-        tab_bar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin | NSAutoresizingMaskOptions::ViewWidthSizable);
-        tab_bar.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
-        unsafe {
-            tab_bar.setTarget(Some(self));
-            tab_bar.setAction(Some(sel!(tabChosen:)));
-        }
-        tab_bar.setHidden(true);
-        content.addSubview(&tab_bar);
-        let _ = self.ivars().tab_bar.set(tab_bar);
+        let this = self.retain();
+        let chrome = crate::chrome::ChromeView::new(
+            mtm,
+            NSRect::new(NSPoint::new(0.0, bounds.size.height - bar), NSSize::new(bounds.size.width, bar)),
+            move |command, at| this.chrome_command(command, at),
+        );
+        chrome.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin);
+        chrome.set_inset(CHROME_INSET);
+        content.addSubview(&chrome);
+        let _ = self.ivars().chrome.set(chrome);
         self.ivars().tabs.borrow_mut().slots.push(crate::tabs::Parked::default());
 
         let side = crate::sidebar::WIDTH;
@@ -474,7 +488,6 @@ impl Delegate {
         let _ = self.ivars().window.set(window.clone());
         let _ = self.ivars().scroll.set(scroll);
         let _ = self.ivars().text.set(text);
-        let _ = self.ivars().modes.set(modes);
         self.ivars().mode.set(Mode::Read as u8);
         *self.ivars().appearance.borrow_mut() = crate::theme::load();
         self.apply_colors();
@@ -629,9 +642,7 @@ impl Delegate {
             return;
         }
         self.ivars().mode.set(mode);
-        if let Some(modes) = self.ivars().modes.get() {
-            modes.setSelectedSegment(mode as isize);
-        }
+        self.sync_chrome();
         self.show();
     }
 
@@ -691,6 +702,9 @@ impl Delegate {
             text.setBackgroundColor(&ink.paper);
             text.setDrawsBackground(true);
             text.setInsertionPointColor(Some(&ink.text));
+        }
+        if let Some(chrome) = self.ivars().chrome.get() {
+            chrome.set_ink(self.ink().1);
         }
     }
 
@@ -957,9 +971,6 @@ impl Delegate {
         ivars.dirty.set(tab.dirty);
         ivars.mode.set(tab.mode);
         ivars.steps.unpark(tab.decks);
-        if let Some(modes) = ivars.modes.get() {
-            modes.setSelectedSegment(tab.mode as isize);
-        }
         self.update_title();
         self.show();
         self.sync_sidebar();
@@ -1122,34 +1133,14 @@ impl Delegate {
         let side = if self.ivars().sidebar_hidden.get() { 0.0 } else { crate::sidebar::WIDTH };
         sidebar.scroll.setHidden(side == 0.0);
         scroll.setFrame(NSRect::new(NSPoint::new(side, 0.0), NSSize::new(bounds.size.width - side, height)));
+        self.apply_zoom();
         self.refit();
+        self.sync_chrome();
     }
 
-    /// The tab strip: hidden for a single note, else one segment per note.
+    /// The tab pills follow the open notes.
     fn refresh_tabs(&self) {
-        let Some(bar) = self.ivars().tab_bar.get() else { return };
-        let tabs = self.ivars().tabs.borrow();
-        let count = tabs.slots.len();
-        bar.setHidden(count <= 1);
-        if count <= 1 {
-            return;
-        }
-        bar.setSegmentCount(count as isize);
-        for (index, slot) in tabs.slots.iter().enumerate() {
-            let title = if index == tabs.current {
-                crate::tabs::Parked {
-                    path: self.ivars().path.borrow().clone(),
-                    dirty: self.ivars().dirty.get(),
-                    ..Default::default()
-                }
-                .title()
-            } else {
-                slot.title()
-            };
-            bar.setLabel_forSegment(&NSString::from_str(&title), index as isize);
-            bar.setWidth_forSegment(0.0, index as isize);
-        }
-        bar.setSelectedSegment(tabs.current as isize);
+        self.sync_chrome();
     }
 
     fn rebuild_recent(&self) {
@@ -1222,5 +1213,230 @@ impl crate::steps::Host for Delegate {
 
     fn folder(&self) -> Option<PathBuf> {
         self.ivars().path.borrow().as_deref().and_then(|path| path.parent()).map(PathBuf::from)
+    }
+}
+
+/// The chrome: what it shows, and what its controls do.
+impl Delegate {
+    fn sync_chrome(&self) {
+        let Some(chrome) = self.ivars().chrome.get() else { return };
+        let ivars = self.ivars();
+        let tabs = ivars.tabs.borrow();
+        let title = |path: Option<&std::path::Path>, dirty: bool| {
+            let name = path.and_then(|path| path.file_name()).map_or_else(|| "Untitled".to_owned(), |name| name.to_string_lossy().into_owned());
+            if dirty { format!("{name} \u{2022}") } else { name }
+        };
+        let titles = tabs
+            .slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| {
+                if index == tabs.current {
+                    title(ivars.path.borrow().as_deref(), ivars.dirty.get())
+                } else {
+                    title(slot.path.as_deref(), slot.dirty)
+                }
+            })
+            .collect();
+        chrome.set_strip(crate::chrome_layout::Strip {
+            tabs: titles,
+            current: tabs.current,
+            mode: ivars.mode.get(),
+            split: false,
+            zoom: self.zoom(),
+            locked: !ivars.unlocked.get(),
+            sidebar: !ivars.sidebar_hidden.get(),
+        });
+    }
+
+    fn zoom(&self) -> f64 {
+        let zoom = self.ivars().zoom.get();
+        if zoom <= 0.0 { 100.0 } else { zoom }
+    }
+
+    /// The zoom magnifies the page as a whole (GTK's, like a PDF viewer's):
+    /// the text keeps its width and scrolls sideways when larger.
+    fn apply_zoom(&self) {
+        let (Some(scroll), Some(text)) = (self.ivars().scroll.get(), self.ivars().text.get()) else { return };
+        let zoom = self.zoom() / 100.0;
+        let shown = scroll.contentSize().width;
+        if (zoom - 1.0).abs() < 1e-6 && (scroll.magnification() - 1.0).abs() < 1e-6 {
+            return;
+        }
+        scroll.setAllowsMagnification(true);
+        text.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
+        let width = if zoom >= 1.0 { shown } else { shown / zoom };
+        let height = text.frame().size.height;
+        text.setFrameSize(NSSize::new(width, height));
+        scroll.setHasHorizontalScroller(zoom > 1.0);
+        let clip = scroll.contentView();
+        let mut origin = clip.bounds().origin;
+        scroll.setMagnification(zoom);
+        if !self.ivars().unlocked.get() {
+            // Locked to the centre: the page's middle stays in the middle.
+            origin.x = ((width - clip.bounds().size.width) / 2.0).max(0.0);
+            clip.scrollToPoint(origin);
+            scroll.reflectScrolledClipView(&clip);
+        }
+    }
+
+    fn chrome_command(&self, command: crate::chrome_layout::Command, at: NSRect) {
+        use crate::chrome_layout::Command;
+        match command {
+            Command::Sidebar => {
+                let hidden = !self.ivars().sidebar_hidden.get();
+                self.ivars().sidebar_hidden.set(hidden);
+                self.layout_sidebar();
+            }
+            Command::OpenFolder => self.open_folder(None),
+            Command::OpenNote => self.open_document(None),
+            Command::Save => self.save_document(None),
+            Command::Undo | Command::Redo => {
+                if let Some(manager) = self.ivars().text.get().and_then(|text| text.undoManager()) {
+                    if command == Command::Undo {
+                        manager.undo();
+                    } else {
+                        manager.redo();
+                    }
+                }
+            }
+            Command::Find => {
+                let (Some(window), Some(text)) = (self.ivars().window.get(), self.ivars().text.get()) else { return };
+                window.makeFirstResponder(Some(&**text as &objc2_app_kit::NSResponder));
+                let sender = NSMenuItem::new(self.mtm());
+                sender.setTag(objc2_app_kit::NSTextFinderAction::ShowFindInterface.0);
+                unsafe { text.performTextFinderAction(Some(&sender)) };
+            }
+            Command::Share => self.share(at),
+            Command::More => self.more_menu(at),
+            Command::Export => self.export_menu(at),
+            Command::Settings => self.open_settings(),
+            Command::Tab(index) => self.switch_to(index),
+            Command::CloseTab(index) => {
+                self.switch_to(index);
+                self.close_current();
+            }
+            Command::NewTab => self.new_document(None),
+            Command::Mode(mode) => self.set_mode(mode),
+            Command::Zoom(zoom) => {
+                self.ivars().zoom.set(zoom.clamp(crate::chrome_layout::ZOOM_MIN, crate::chrome_layout::ZOOM_MAX));
+                self.apply_zoom();
+                self.sync_chrome();
+            }
+            Command::ZoomReset => {
+                self.ivars().zoom.set(100.0);
+                self.apply_zoom();
+                self.sync_chrome();
+            }
+            Command::Fullscreen => {
+                if let Some(window) = self.ivars().window.get() {
+                    window.toggleFullScreen(None);
+                }
+            }
+            Command::Lock => {
+                self.ivars().unlocked.set(!self.ivars().unlocked.get());
+                self.apply_zoom();
+                self.sync_chrome();
+            }
+        }
+    }
+
+    /// A menu under a chrome control.
+    fn chrome_menu(&self, at: NSRect, items: &[(&str, Option<Sel>)]) {
+        let Some(chrome) = self.ivars().chrome.get() else { return };
+        let mtm = self.mtm();
+        let menu = NSMenu::new(mtm);
+        menu.setAutoenablesItems(false);
+        for (title, action) in items {
+            if title.is_empty() {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+                continue;
+            }
+            let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(title), *action, ns_string!("")) };
+            let target: &AnyObject = self;
+            match action {
+                Some(_) => unsafe { item.setTarget(Some(target)) },
+                None => item.setEnabled(false),
+            }
+            menu.addItem(&item);
+        }
+        let view: &NSView = chrome;
+        menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(at.origin.x, at.origin.y + at.size.height + 4.0), Some(view));
+    }
+
+    fn export_menu(&self, at: NSRect) {
+        self.chrome_menu(at, &[
+            ("PDF…", Some(sel!(exportPDF:))),
+            ("Obsidian (ZIP)…", Some(sel!(exportObsidian:))),
+            ("Reze note (.smd)…", Some(sel!(exportPortable:))),
+        ]);
+    }
+
+    /// Less frequent note actions, and the note's counts (GTK's ⋮ menu).
+    fn more_menu(&self, at: NSRect) {
+        let source = self.ivars().source.borrow().clone();
+        let words = source.split_whitespace().count();
+        let characters = source.chars().filter(|c| !c.is_whitespace()).count();
+        let minutes = words.div_ceil(200).max(1);
+        let stats = format!("{words} words · {characters} characters · {minutes} min read");
+        self.chrome_menu(at, &[
+            ("New note", Some(sel!(newDocument:))),
+            ("Save as…", Some(sel!(saveDocumentAs:))),
+            ("", None),
+            (stats.as_str(), None),
+        ]);
+    }
+
+    /// Share the note through macOS (Mail, Messages, AirDrop…).
+    fn share(&self, at: NSRect) {
+        let Some(chrome) = self.ivars().chrome.get() else { return };
+        let item: Retained<AnyObject> = match self.ivars().path.borrow().as_ref() {
+            Some(path) => Retained::into_super(Retained::into_super(objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())))),
+            None => Retained::into_super(Retained::into_super(NSString::from_str(&self.ivars().source.borrow()))),
+        };
+        let items = NSArray::from_retained_slice(&[item]);
+        let picker = unsafe { objc2_app_kit::NSSharingServicePicker::initWithItems(objc2_app_kit::NSSharingServicePicker::alloc(), &items) };
+        picker.showRelativeToRect_ofView_preferredEdge(at, chrome, objc2_foundation::NSRectEdge::MaxY);
+    }
+
+    /// For the probe: click a chrome control, through the window as a
+    /// person's click arrives.
+    fn probe_click(&self, name: &str) {
+        use crate::chrome_layout::Command;
+        let command = match name {
+            "settings" => Command::Settings,
+            "export" => Command::Export,
+            "more" => Command::More,
+            "sidebar" => Command::Sidebar,
+            "lock" => Command::Lock,
+            "new" => Command::NewTab,
+            "zoom" => Command::Zoom(self.zoom()),
+            _ => match name.strip_prefix("mode:").and_then(|m| m.parse().ok()) {
+                Some(mode) => Command::Mode(mode),
+                None => match name.strip_prefix("tab:").and_then(|m| m.parse().ok()) {
+                    Some(tab) => Command::Tab(tab),
+                    None => return eprintln!("reze-probe click {name}: unknown"),
+                },
+            },
+        };
+        let (Some(chrome), Some(window)) = (self.ivars().chrome.get(), self.ivars().window.get()) else { return };
+        let Some(point) = chrome.locate(command) else { return eprintln!("reze-probe click {name}: not shown") };
+        let app = NSApplication::sharedApplication(self.mtm());
+        for kind in [objc2_app_kit::NSEventType::LeftMouseDown, objc2_app_kit::NSEventType::LeftMouseUp] {
+            if let Some(event) = objc2_app_kit::NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind,
+                point,
+                objc2_app_kit::NSEventModifierFlags::empty(),
+                0.0,
+                window.windowNumber(),
+                None,
+                0,
+                1,
+                1.0,
+            ) {
+                app.postEvent_atStart(&event, false);
+            }
+        }
+        eprintln!("reze-probe click {name} at {:.0},{:.0}", point.x, point.y);
     }
 }
