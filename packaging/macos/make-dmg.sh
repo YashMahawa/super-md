@@ -13,6 +13,8 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 
 for triple in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo build --locked --release --manifest-path "$manifest" --target "$triple"
+  # The shared engine exports PDF, Obsidian ZIP and portable notes.
+  cargo build --locked --release --manifest-path "$root/smd-core/Cargo.toml" --bin smd-engine --target "$triple"
 done
 
 app="$out/Reze.app"
@@ -20,6 +22,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/Reze" \
   "$target/aarch64-apple-darwin/release/Reze" "$target/x86_64-apple-darwin/release/Reze"
+lipo -create -output "$app/Contents/MacOS/smd-engine" \
+  "$target/aarch64-apple-darwin/release/smd-engine" "$target/x86_64-apple-darwin/release/smd-engine"
 cp "$root/desktop/brand/icon.icns" "$app/Contents/Resources/Reze.icns"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -44,6 +48,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
+codesign --force --sign - "$app/Contents/MacOS/smd-engine"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 lipo -archs "$app/Contents/MacOS/Reze"

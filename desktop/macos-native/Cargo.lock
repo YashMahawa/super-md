@@ -2375,6 +2375,8 @@ dependencies = [
 name = "reze-macos"
 version = "0.8.0-beta.1"
 dependencies = [
+ "anyhow",
+ "block2",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -2382,6 +2384,7 @@ dependencies = [
  "serde_json",
  "smd-core",
  "smd-document",
+ "smd-portable",
 ]
 
 [[package]]

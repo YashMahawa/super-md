@@ -7,6 +7,10 @@ mod app;
 // Platform-free parts, also built (and tested) on other systems.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod layout;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod export;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod note;
 #[cfg(target_os = "macos")]
 mod math;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

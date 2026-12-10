@@ -44,6 +44,11 @@ pub struct State {
     mode: Cell<u8>,
     applying: Cell<bool>,
     dirty: Cell<bool>,
+    /// How the open note is stored, so Save keeps Markdown or `.smd`.
+    container: RefCell<Option<crate::note::Container>>,
+    /// The last PDF options, offered again next time.
+    pdf: RefCell<serde_json::Value>,
+    exporting: Cell<bool>,
 }
 
 define_class!(
@@ -201,15 +206,23 @@ define_class!(
 
         #[unsafe(method(saveDocument:))]
         fn save_document(&self, _sender: Option<&AnyObject>) {
-            let Some(path) = self.ivars().path.borrow().clone() else { return };
-            let text = self.ivars().source.borrow().clone();
-            match std::fs::write(&path, text) {
-                Ok(()) => {
-                    self.ivars().dirty.set(false);
-                    self.update_title();
-                }
-                Err(error) => eprintln!("Could not save {}: {error}", path.display()),
-            }
+            self.save();
+        }
+
+        #[unsafe(method(exportPDF:))]
+        fn export_pdf(&self, _sender: Option<&AnyObject>) {
+            let Some(options) = self.ask_pdf_options() else { return };
+            self.export(crate::export::Format::Pdf { options });
+        }
+
+        #[unsafe(method(exportObsidian:))]
+        fn export_obsidian(&self, _sender: Option<&AnyObject>) {
+            self.export(crate::export::Format::Obsidian);
+        }
+
+        #[unsafe(method(exportPortable:))]
+        fn export_portable(&self, _sender: Option<&AnyObject>) {
+            self.export(crate::export::Format::Portable);
         }
     }
 );
@@ -333,7 +346,17 @@ impl Delegate {
             bar.addItem(&holder);
         };
         submenu("Reze", vec![item("Settings…", Some(sel!(showSettings:)), ","), item("Quit Reze", Some(sel!(terminate:)), "q")]);
-        submenu("File", vec![item("Open…", Some(sel!(openDocument:)), "o"), item("Save", Some(sel!(saveDocument:)), "s")]);
+        submenu(
+            "File",
+            vec![
+                item("Open…", Some(sel!(openDocument:)), "o"),
+                item("Save", Some(sel!(saveDocument:)), "s"),
+                NSMenuItem::separatorItem(mtm),
+                item("Export PDF…", Some(sel!(exportPDF:)), "e"),
+                item("Export Obsidian ZIP…", Some(sel!(exportObsidian:)), ""),
+                item("Export Reze…", Some(sel!(exportPortable:)), ""),
+            ],
+        );
         submenu(
             "Edit",
             vec![
@@ -361,13 +384,15 @@ impl Delegate {
     }
 
     fn open_path(&self, path: PathBuf) {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
+        let (text, container) = match crate::note::open(&path) {
+            Ok(opened) => opened,
             Err(error) => {
                 eprintln!("Could not open {}: {error}", path.display());
+                alert(self.mtm(), &format!("Could not open {}", path.display()), &error.to_string());
                 return;
             }
         };
+        *self.ivars().container.borrow_mut() = Some(container);
         *self.ivars().source.borrow_mut() = text;
         *self.ivars().path.borrow_mut() = Some(path);
         self.ivars().dirty.set(false);
@@ -565,6 +590,151 @@ impl Delegate {
 }
 
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+impl Delegate {
+    /// Save in the note's own format; returns whether the file is now current.
+    fn save(&self) -> bool {
+        let Some(path) = self.ivars().path.borrow().clone() else { return false };
+        let text = self.ivars().source.borrow().clone();
+        let mut container = self.ivars().container.borrow_mut();
+        let container = container.get_or_insert(crate::note::Container::Markdown { bom: false });
+        match crate::note::save(&path, container, &text) {
+            Ok(()) => {
+                self.ivars().dirty.set(false);
+                self.update_title();
+                true
+            }
+            Err(error) => {
+                alert(self.mtm(), &format!("Could not save {}", path.display()), &error.to_string());
+                false
+            }
+        }
+    }
+
+    /// Paper, margins, text size, line spacing and page numbers, as GTK's sheet.
+    fn ask_pdf_options(&self) -> Option<String> {
+        use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSButton, NSPopUpButton, NSTextField};
+        let mtm = self.mtm();
+        let saved = self.ivars().pdf.borrow().clone();
+        let number = |key: &str, default: f64| saved[key].as_f64().unwrap_or(default);
+        unsafe {
+            let view = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 170.0)));
+            let row = |index: f64, label: &str| {
+                let text = NSTextField::labelWithString(&NSString::from_str(label), mtm);
+                text.setFrame(NSRect::new(NSPoint::new(0.0, 142.0 - index * 34.0), NSSize::new(130.0, 22.0)));
+                view.addSubview(&text);
+                NSRect::new(NSPoint::new(140.0, 140.0 - index * 34.0), NSSize::new(170.0, 26.0))
+            };
+            let paper = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), row(0.0, "Paper"), false);
+            let current = saved["pageSize"].as_str().unwrap_or("a4");
+            for (index, (code, name)) in crate::export::SIZES.iter().enumerate() {
+                paper.addItemWithTitle(&NSString::from_str(name));
+                if *code == current {
+                    paper.selectItemAtIndex(index as isize);
+                }
+            }
+            view.addSubview(&paper);
+            let field = |index: f64, label: &str, value: f64| {
+                let field = NSTextField::textFieldWithString(&NSString::from_str(&format!("{value}")), mtm);
+                let mut frame = row(index, label);
+                frame.size.width = 80.0;
+                field.setFrame(frame);
+                view.addSubview(&field);
+                field
+            };
+            let margin = field(1.0, "Margins (mm)", number("margin", 14.0));
+            let size = field(2.0, "Text size (pt)", number("fontSize", 10.5));
+            let spacing = field(3.0, "Line spacing", number("lineHeight", 1.5));
+            let numbers = NSButton::checkboxWithTitle_target_action(&NSString::from_str("Page numbers"), None, None, mtm);
+            numbers.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(200.0, 22.0)));
+            numbers.setState(if saved["pageNumbers"].as_bool().unwrap_or(true) { 1 } else { 0 });
+            view.addSubview(&numbers);
+
+            let alert = NSAlert::new(mtm);
+            alert.setMessageText(&NSString::from_str("PDF options"));
+            alert.addButtonWithTitle(&NSString::from_str("Export PDF…"));
+            alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+            alert.setAccessoryView(Some(&view));
+            if alert.runModal() != NSAlertFirstButtonReturn {
+                return None;
+            }
+            let read = |field: &NSTextField, low: f64, high: f64, default: f64| {
+                field.stringValue().to_string().trim().replace(',', ".").parse::<f64>().ok()
+                    .filter(|value| value.is_finite()).map_or(default, |value| value.clamp(low, high))
+            };
+            let index = paper.indexOfSelectedItem().clamp(0, crate::export::SIZES.len() as isize - 1) as usize;
+            let options = serde_json::json!({
+                "pageSize": crate::export::SIZES[index].0,
+                "margin": read(&margin, 4.0, 60.0, 14.0),
+                "fontSize": (read(&size, 5.0, 24.0, 10.5) * 2.0).round() / 2.0,
+                "lineHeight": read(&spacing, 0.9, 2.2, 1.5),
+                "pageNumbers": numbers.state() == 1,
+            });
+            *self.ivars().pdf.borrow_mut() = options.clone();
+            Some(options.to_string())
+        }
+    }
+
+    /// Save first, ask where, then run the engine off the main thread.
+    fn export(&self, format: crate::export::Format) {
+        use objc2_app_kit::NSSavePanel;
+        use objc2_foundation::NSURL;
+        let mtm = self.mtm();
+        if self.ivars().exporting.get() {
+            alert(mtm, "An export is already in progress.", "");
+            return;
+        }
+        let Some(source) = self.ivars().path.borrow().clone() else {
+            alert(mtm, "Save the note before exporting.", "Open or save a note file first.");
+            return;
+        };
+        if self.ivars().dirty.get() && !self.save() {
+            return;
+        }
+        let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Note".into());
+        let output = unsafe {
+            let panel = NSSavePanel::savePanel(mtm);
+            panel.setNameFieldStringValue(&NSString::from_str(&format!("{stem}.{}", format.extension())));
+            if let Some(folder) = source.parent() {
+                let url = NSURL::fileURLWithPath(&NSString::from_str(&folder.to_string_lossy()));
+                panel.setDirectoryURL(Some(&url));
+            }
+            if panel.runModal() != NSModalResponseOK {
+                return;
+            }
+            let Some(path) = panel.URL().and_then(|url| url.path()) else { return };
+            PathBuf::from(path.to_string())
+        };
+        self.ivars().exporting.set(true);
+        let this = self.retain();
+        let finished = std::sync::Arc::new(std::sync::Mutex::new(None::<Result<(), String>>));
+        let slot = finished.clone();
+        std::thread::spawn(move || {
+            let result = crate::export::run(&source, &output, &format).map_err(|error| format!("{error:#}"));
+            *slot.lock().unwrap() = Some(result);
+        });
+        // Poll from the main run loop; the export reports once it ends.
+        let block = block2::RcBlock::new(move |timer: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+            let Some(result) = finished.lock().unwrap().take() else { return };
+            unsafe { timer.as_ref().invalidate() };
+            this.ivars().exporting.set(false);
+            match result {
+                Ok(()) => alert(this.mtm(), "Export saved.", ""),
+                Err(error) => alert(this.mtm(), "The export failed.", &error),
+            }
+        });
+        unsafe {
+            objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.1, true, &block);
+        }
+    }
+}
+
+fn alert(mtm: MainThreadMarker, message: &str, detail: &str) {
+    let alert = objc2_app_kit::NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(message));
+    alert.setInformativeText(&NSString::from_str(detail));
+    alert.runModal();
+}
 
 pub fn run() {
     START.get_or_init(std::time::Instant::now);

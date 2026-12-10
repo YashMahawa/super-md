@@ -43,6 +43,10 @@ jobs:
           sleep 4
           screencapture -x dist/from-dmg.png || true
           kill $pid; wait $pid 2>/dev/null || true
+          # The bundled engine exports a PDF of a note with maths.
+          "$mount/Reze.app/Contents/MacOS/smd-engine" export "$PWD/examples/physics-notes.smd" dist/physics.pdf
+          head -c 5 dist/physics.pdf | grep -q '%PDF-'
+          ls -l dist/physics.pdf
           hdiutil detach "$mount"
       - uses: actions/upload-artifact@v4
         with:
@@ -51,3 +55,4 @@ jobs:
             dist/*.dmg
             dist/from-dmg.png
             dist/launch.log
+            dist/physics.pdf
