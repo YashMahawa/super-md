@@ -105,6 +105,9 @@ pub(super) struct Projection {
     active: Cell<bool>,
     applying: Cell<bool>,
     mirroring: Cell<bool>,
+    /// A note change (undo, redo, a change made elsewhere) was carried
+    /// into Live's text in place: no rebuild for it.
+    followed: Cell<bool>,
     rebuild: Cell<bool>,
     scanning: Cell<bool>,
     source_version: Cell<u64>,
@@ -235,6 +238,7 @@ impl Projection {
             active: Cell::new(false),
             applying: Cell::new(false),
             mirroring: Cell::new(false),
+            followed: Cell::new(false),
             rebuild: Cell::new(false),
             scanning: Cell::new(false),
             source_version: Cell::new(0),
@@ -310,14 +314,31 @@ impl Projection {
                 }
             }
         });
+        // Undo, redo and changes made elsewhere reach Live as the same small
+        // edits, made before the note's own (its offsets are still those of
+        // the text Live shows): only what they touch shows its source,
+        // and every other block stays drawn.
+        let weak = Rc::downgrade(self);
+        self.source.connect_insert_text(move |_, location, text| {
+            if let Some(editor) = weak.upgrade().filter(|editor| editor.can_follow()) {
+                editor.follow_insert(location.offset(), text);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.source.connect_delete_range(move |_, start, end| {
+            if let Some(editor) = weak.upgrade().filter(|editor| editor.can_follow()) {
+                editor.follow_delete(start.offset(), end.offset());
+            }
+        });
         let weak = Rc::downgrade(self);
         self.source.connect_changed(move |_| {
             if let Some(editor) = weak.upgrade() {
                 editor
                     .source_version
                     .set(editor.source_version.get().wrapping_add(1));
+                let followed = editor.followed.take();
                 if editor.active.get() {
-                    if !editor.mirroring.get() {
+                    if !editor.mirroring.get() && !followed {
                         editor.rebuild.set(true);
                     }
                     editor.schedule();
@@ -512,7 +533,57 @@ impl Projection {
             if let Some(view) = self.view.upgrade() {
                 self.reset_buffer(&view);
             }
+        } else if self.active.get() {
+            let applying = self.applying.replace(true);
+            self.restore_selection();
+            self.applying.set(applying);
         }
+    }
+
+    /// Whether a note change not typed in Live can be carried into it.
+    fn can_follow(&self) -> bool {
+        self.active.get() && !self.mirroring.get() && !self.applying.get() && !self.rebuild.get()
+    }
+
+    /// Show the source of every projected block that the note's change
+    /// over `first..last` touches (`first == last`: an insertion there,
+    /// which touches a block only strictly inside it).
+    fn unproject_touched(&self, first: i32, last: i32) {
+        let installed = self.placements.take();
+        let mut kept = Vec::with_capacity(installed.len());
+        for entry in installed {
+            let bounds = self.source_bounds(&entry);
+            let touched = if first == last {
+                bounds.start < first && first < bounds.end
+            } else {
+                bounds.start < last && first < bounds.end
+            };
+            if touched {
+                self.unproject(entry, bounds);
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.placements.replace(kept);
+    }
+
+    fn follow_insert(&self, offset: i32, text: &str) {
+        let applying = self.applying.replace(true);
+        self.unproject_touched(offset, offset);
+        let mut at = self.buffer.iter_at_offset(self.to_view(offset));
+        self.buffer.insert(&mut at, text);
+        self.applying.set(applying);
+        self.followed.set(true);
+    }
+
+    fn follow_delete(&self, first: i32, last: i32) {
+        let applying = self.applying.replace(true);
+        self.unproject_touched(first, last);
+        let mut start = self.buffer.iter_at_offset(self.to_view(first));
+        let mut end = self.buffer.iter_at_offset(self.to_view(last));
+        self.buffer.delete(&mut start, &mut end);
+        self.applying.set(applying);
+        self.followed.set(true);
     }
 
     pub(super) fn text_at(&self, first: i32, last: i32) -> Option<glib::GString> {
@@ -1752,6 +1823,89 @@ mod tests {
         assert_eq!(projected.to_source(999_999), source.char_count());
         projected.toggle(false, 18.0);
         assert_eq!(view.buffer(), source);
+    }
+
+    /// Undo and redo in Live change only what they touch: other blocks
+    /// stay drawn, with no rebuild of the whole note (a flash of raw text).
+    #[gtk::test]
+    fn undo_keeps_untouched_blocks_drawn() {
+        let source = gtk::TextBuffer::new(None);
+        let original = "$a$ one\n\n$b$ two\n";
+        source.set_text(original);
+        source.set_enable_undo(true);
+        let view = crate::decorations::ReaderView::new();
+        view.set_buffer(Some(&source));
+        let projected = Projection::new(
+            &view,
+            &source,
+            gio::File::for_path("/tmp/supermd-live-test.md"),
+            note::Format::Markdown { utf8_bom: false },
+        );
+        projected.toggle(true, 18.0);
+        let bytes = glib::Bytes::from_static(&[0, 0, 0, 255]);
+        let glyph = gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::R8g8b8a8, &bytes, 4);
+        let visual = Visual {
+            glyph: FormulaTexture::new(glyph.upcast(), 1.0),
+            rise: 0,
+            media: None,
+            seen: Cell::new(0),
+        };
+        let project_all = || {
+            projected.applying.set(true);
+            for (range, element) in smd_document::live_elements(&text(&source)) {
+                // As a refresh does: only blocks not drawn yet.
+                let placed = projected.placements.borrow().iter().any(|entry| projected.source_bounds(entry) == range);
+                if !placed {
+                    projected.project(&range, &element, &visual);
+                }
+            }
+            projected.applying.set(false);
+        };
+        project_all();
+        let buffer = view.buffer();
+        // `slice` keeps a drawn block's U+FFFC.
+        let shown = |buffer: &gtk::TextBuffer| {
+            let (start, end) = buffer.bounds();
+            buffer.slice(&start, &end, true).to_string()
+        };
+        let drawn = || shown(&buffer).matches('\u{FFFC}').count();
+        assert_eq!(shown(&buffer), "\u{FFFC} one\n\n\u{FFFC} two\n");
+
+        // Typed in Live after "one", then undone and redone.
+        buffer.begin_user_action();
+        buffer.insert(&mut buffer.iter_at_offset(5), " more");
+        buffer.end_user_action();
+        assert_eq!(text(&source), "$a$ one more\n\n$b$ two\n");
+        projected.history(false);
+        assert_eq!(text(&source), original);
+        assert!(!projected.rebuild.get(), "an undo rebuilds nothing");
+        assert_eq!(shown(&buffer), "\u{FFFC} one\n\n\u{FFFC} two\n");
+        assert_eq!(projected.placements.borrow().len(), 2);
+        projected.history(true);
+        assert_eq!(shown(&buffer), "\u{FFFC} one more\n\n\u{FFFC} two\n");
+        assert_eq!(drawn(), 2);
+
+        // Deleting a drawn formula, then undoing: it comes back as its
+        // source (to be drawn again); the other formula never left.
+        buffer.begin_user_action();
+        buffer.delete(&mut buffer.iter_at_offset(0), &mut buffer.iter_at_offset(1));
+        buffer.end_user_action();
+        assert_eq!(text(&source), " one more\n\n$b$ two\n");
+        projected.history(false);
+        assert_eq!(text(&source), "$a$ one more\n\n$b$ two\n");
+        assert!(!projected.rebuild.get());
+        assert_eq!(shown(&buffer), "$a$ one more\n\n\u{FFFC} two\n");
+        assert_eq!(projected.text_at(14, 15).unwrap(), "$b$");
+
+        // A change made to the note elsewhere (an edit inside a drawn
+        // formula) shows that formula's source and keeps the other.
+        project_all();
+        assert_eq!(drawn(), 2);
+        source.insert(&mut source.iter_at_offset(16), "+1");
+        assert_eq!(text(&source), "$a$ one more\n\n$b+1$ two\n");
+        assert_eq!(shown(&buffer), "\u{FFFC} one more\n\n$b+1$ two\n");
+        assert!(!projected.rebuild.get());
+        projected.toggle(false, 18.0);
     }
 }
 
