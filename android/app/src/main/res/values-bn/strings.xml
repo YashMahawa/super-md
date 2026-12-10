@@ -493,4 +493,6 @@
     <string name="command_palette_search">কমান্ড ও নোট খুঁজুন</string>
     <string name="command_palette_empty">মিলে যাওয়া কমান্ড বা নোট নেই</string>
     <string name="note_properties">বৈশিষ্ট্য</string>
+    <string name="python_stop">থামান</string>
+    <string name="python_stopped">থামানো হয়েছে।</string>
 </resources>

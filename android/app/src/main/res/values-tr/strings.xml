@@ -493,4 +493,6 @@
     <string name="command_palette_search">Komut ve not ara</string>
     <string name="command_palette_empty">Eşleşen komut veya not yok</string>
     <string name="note_properties">Özellikler</string>
+    <string name="python_stop">Durdur</string>
+    <string name="python_stopped">Durduruldu.</string>
 </resources>

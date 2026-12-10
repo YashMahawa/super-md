@@ -490,4 +490,6 @@
     <string name="command_palette_search">搜尋命令和筆記</string>
     <string name="command_palette_empty">沒有符合的命令或筆記</string>
     <string name="note_properties">屬性</string>
+    <string name="python_stop">停止</string>
+    <string name="python_stopped">已停止。</string>
 </resources>

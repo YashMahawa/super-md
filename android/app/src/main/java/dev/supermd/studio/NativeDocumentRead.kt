@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -879,8 +880,13 @@ private fun CodeContents(block: NativeReadBlock, context: ReadContext, language:
                 color = palette.onSurfaceVariant, fontSize = 12.sp)
             // Run is a triangle beside Copy.
             val runner = context.runPython?.takeIf { language == "python" }
-            if (runner != null) IconButton({ cell.start(cellScope, block.plainText, failed, runner) }, enabled = !cell.running) {
-                if (cell.running) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            // While it runs, the same button stops it (the worker is killed).
+            val stopped = stringResource(R.string.python_stopped)
+            if (runner != null) IconButton({ if (cell.running) cell.stop(stopped) else cell.start(cellScope, block.plainText, failed, runner) }) {
+                if (cell.running) Box(contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+                    Icon(Icons.Rounded.Stop, stringResource(R.string.python_stop), Modifier.size(14.dp), tint = palette.primary)
+                }
                 else Icon(Icons.Rounded.PlayArrow, stringResource(R.string.run), Modifier.size(22.dp), tint = palette.primary)
             }
             IconButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(code))
@@ -1093,15 +1099,32 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
 
 
 /** A Python cell's run state, shared by the header's Run triangle and the output below. */
-internal class CellRun { var output by mutableStateOf<JSONObject?>(null); var running by mutableStateOf(false) }
+internal class CellRun {
+    var output by mutableStateOf<JSONObject?>(null)
+    var running by mutableStateOf(false)
+    var job: kotlinx.coroutines.Job? = null
+}
 
 private fun CellRun.start(scope: kotlinx.coroutines.CoroutineScope, code: String, failed: String, run: suspend (String) -> JSONObject) {
     if (running) return
     running = true
-    scope.launch {
-        output = runCatching { run(code) }.getOrElse { JSONObject().put("stderr", it.message ?: failed) }
-        running = false
+    job = scope.launch {
+        try {
+            output = runCatching { run(code) }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                JSONObject().put("stderr", it.message ?: failed)
+            }
+        } finally {
+            running = false
+            job = null
+        }
     }
+}
+
+/** Cancels the run; the runner kills its Python worker on cancellation. */
+private fun CellRun.stop(message: String) {
+    job?.cancel()
+    output = JSONObject().put("stderr", message)
 }
 
 /** Runs a Python cell in the app's Python worker; shows text and SVG figures. */

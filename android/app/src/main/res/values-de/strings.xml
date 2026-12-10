@@ -493,4 +493,6 @@
     <string name="command_palette_search">Befehle und Notizen suchen</string>
     <string name="command_palette_empty">Keine passenden Befehle oder Notizen</string>
     <string name="note_properties">Eigenschaften</string>
+    <string name="python_stop">Stopp</string>
+    <string name="python_stopped">Gestoppt.</string>
 </resources>

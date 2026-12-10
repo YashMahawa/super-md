@@ -490,4 +490,6 @@
     <string name="command_palette_search">Tìm lệnh và ghi chú</string>
     <string name="command_palette_empty">Không tìm thấy lệnh hay ghi chú phù hợp</string>
     <string name="note_properties">Thuộc tính</string>
+    <string name="python_stop">Dừng</string>
+    <string name="python_stopped">Đã dừng.</string>
 </resources>

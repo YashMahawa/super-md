@@ -505,4 +505,6 @@
     <string name="command_palette_search">البحث في الأوامر والملاحظات</string>
     <string name="command_palette_empty">لا توجد أوامر أو ملاحظات مطابقة</string>
     <string name="note_properties">الخصائص</string>
+    <string name="python_stop">إيقاف</string>
+    <string name="python_stopped">تم الإيقاف.</string>
 </resources>

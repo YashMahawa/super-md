@@ -540,4 +540,6 @@
     <string name="command_palette_search">Search commands and notes</string>
     <string name="command_palette_empty">No matching commands or notes</string>
     <string name="note_properties">Properties</string>
+    <string name="python_stop">Stop</string>
+    <string name="python_stopped">Stopped.</string>
 </resources>

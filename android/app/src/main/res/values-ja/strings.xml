@@ -490,4 +490,6 @@
     <string name="command_palette_search">コマンドとノートを検索</string>
     <string name="command_palette_empty">一致するコマンドやノートがありません</string>
     <string name="note_properties">プロパティ</string>
+    <string name="python_stop">停止</string>
+    <string name="python_stopped">停止しました。</string>
 </resources>

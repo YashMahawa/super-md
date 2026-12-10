@@ -490,4 +490,6 @@
     <string name="command_palette_search">Cari perintah dan catatan</string>
     <string name="command_palette_empty">Tidak ada perintah atau catatan yang cocok</string>
     <string name="note_properties">Properti</string>
+    <string name="python_stop">Hentikan</string>
+    <string name="python_stopped">Dihentikan.</string>
 </resources>

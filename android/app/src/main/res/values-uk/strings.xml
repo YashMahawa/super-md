@@ -499,4 +499,6 @@
     <string name="command_palette_search">Шукати команди та нотатки</string>
     <string name="command_palette_empty">Немає відповідних команд чи нотаток</string>
     <string name="note_properties">Властивості</string>
+    <string name="python_stop">Зупинити</string>
+    <string name="python_stopped">Зупинено.</string>
 </resources>

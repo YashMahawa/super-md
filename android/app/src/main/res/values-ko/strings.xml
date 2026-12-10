@@ -490,4 +490,6 @@
     <string name="command_palette_search">명령 및 노트 검색</string>
     <string name="command_palette_empty">일치하는 명령 또는 노트가 없습니다</string>
     <string name="note_properties">속성</string>
+    <string name="python_stop">중지</string>
+    <string name="python_stopped">중지됨.</string>
 </resources>

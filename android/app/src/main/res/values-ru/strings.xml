@@ -499,4 +499,6 @@
     <string name="command_palette_search">Поиск команд и заметок</string>
     <string name="command_palette_empty">Подходящие команды и заметки не найдены</string>
     <string name="note_properties">Свойства</string>
+    <string name="python_stop">Остановить</string>
+    <string name="python_stopped">Остановлено.</string>
 </resources>

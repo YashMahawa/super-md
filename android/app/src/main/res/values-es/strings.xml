@@ -496,4 +496,6 @@
     <string name="command_palette_search">Buscar comandos y notas</string>
     <string name="command_palette_empty">No hay comandos ni notas que coincidan</string>
     <string name="note_properties">Propiedades</string>
+    <string name="python_stop">Detener</string>
+    <string name="python_stopped">Detenido.</string>
 </resources>

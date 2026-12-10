@@ -493,4 +493,6 @@
     <string name="command_palette_search">Opdrachten en notities zoeken</string>
     <string name="command_palette_empty">Geen overeenkomende opdrachten of notities</string>
     <string name="note_properties">Eigenschappen</string>
+    <string name="python_stop">Stoppen</string>
+    <string name="python_stopped">Gestopt.</string>
 </resources>
