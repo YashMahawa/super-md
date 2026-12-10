@@ -268,6 +268,63 @@ internal class NativeLiveEditor(
     var onOpenSteps: ((StepDeck) -> Unit)? = null
     var onOpenPicture: ((ViewerRequest) -> Unit)? = null
 
+    // Live mode reads first: a single tap only opens pictures and decks, and
+    // a double tap starts editing where it lands, so scrolling and reading
+    // never move the caret or raise the keyboard by accident. Once editing,
+    // taps place the caret as usual; Back ends editing.
+    private var downX = 0f
+    private var downY = 0f
+    private var downTime = 0L
+    private var moved = false
+    private var lastTap = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (isFocused) return super.onTouchEvent(event)
+        val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; downTime = event.downTime; moved = false }
+            android.view.MotionEvent.ACTION_MOVE -> if (kotlin.math.hypot(event.x - downX, event.y - downY) > slop) moved = true
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> moved = true
+            android.view.MotionEvent.ACTION_UP -> {
+                val tap = !moved && event.eventTime - downTime < android.view.ViewConfiguration.getLongPressTimeout()
+                if (tap) {
+                    val cancel = android.view.MotionEvent.obtain(event).apply { action = android.view.MotionEvent.ACTION_CANCEL }
+                    super.onTouchEvent(cancel)
+                    cancel.recycle()
+                    if (tappedAt(event.x, event.y)) return true
+                    val second = event.eventTime - lastTap < android.view.ViewConfiguration.getDoubleTapTimeout() &&
+                        kotlin.math.hypot(event.x - lastTapX, event.y - lastTapY) < slop * 4
+                    if (second) {
+                        lastTap = 0L
+                        startEditing(event.x, event.y)
+                    } else {
+                        lastTap = event.eventTime; lastTapX = event.x; lastTapY = event.y
+                    }
+                    return true
+                }
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun startEditing(x: Float, y: Float) {
+        val offset = getOffsetForPosition(x, y).coerceIn(0, text?.length ?: 0)
+        requestFocus()
+        setSelection(offset)
+        (context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+            .showSoftInput(this, 0)
+    }
+
+    override fun onKeyPreIme(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP && isFocused) {
+            // Back hides the keyboard and ends editing, so the next single tap reads again.
+            post { clearFocus() }
+        }
+        return super.onKeyPreIme(keyCode, event)
+    }
+
     override fun tappedAt(x: Float, y: Float): Boolean {
         val content = text ?: return false
         val offset = offsetAt(x, y).takeIf { it >= 0 } ?: return false
