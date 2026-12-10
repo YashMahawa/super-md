@@ -13,10 +13,18 @@ pub(super) fn window(
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(title)
-        .decorated(false)
         .default_width(width)
         .default_height(height)
         .build();
+    // Reze draws its own header (`header`), but the window stays
+    // decorated by GTK with an empty title bar: GTK then draws no title
+    // bar of its own and asks for none from the desktop, yet keeps its
+    // client-side frame, whose invisible edges and corners resize a
+    // floating window on any desktop (and fall away when it is tiled or
+    // maximized). `decorated(false)` lost those edges.
+    let titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    titlebar.set_visible(false);
+    window.set_titlebar(Some(&titlebar));
     crate::memory::watch_frames(window.upcast_ref());
     window.add_css_class("supermd-window");
     window
@@ -104,6 +112,26 @@ pub(super) fn header(title: &str) -> Header {
     controls.append(&minimize);
     controls.append(&maximize);
     controls.append(&close);
+    // The desktop's own choice of caption buttons (GNOME shows only
+    // Close), and none that do nothing on a tiling desktop.
+    let show = {
+        let (minimize, maximize) = (minimize.downgrade(), maximize.downgrade());
+        move |settings: &gtk::Settings| {
+            let layout = settings.gtk_decoration_layout().map(|layout| layout.to_string());
+            let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+            let (min, max) = caption_buttons(layout.as_deref(), &desktop);
+            if let Some(button) = minimize.upgrade() {
+                button.set_visible(min);
+            }
+            if let Some(button) = maximize.upgrade() {
+                button.set_visible(max);
+            }
+        }
+    };
+    if let Some(settings) = gtk::Settings::default() {
+        show(&settings);
+        settings.connect_gtk_decoration_layout_notify(move |settings| show(settings));
+    }
     let previous = RefCell::new(None::<(glib::WeakRef<gtk::Window>, glib::SignalHandlerId)>);
     maximize.connect_root_notify(move |button| {
         if let Some((window, handler)) = previous.take() {
@@ -133,6 +161,68 @@ pub(super) fn header(title: &str) -> Header {
     let handle = gtk::WindowHandle::new();
     handle.set_child(Some(&row));
     Header { handle, start, end }
+}
+
+/// Dragging `widget` moves the window, as the header it covers would; a
+/// click (no movement) still reaches its other gestures.
+fn move_window_on_drag(widget: &impl IsA<gtk::Widget>) {
+    let drag = gtk::GestureDrag::new();
+    drag.connect_drag_update(|gesture, dx, dy| {
+        if dx.hypot(dy) < 8.0 {
+            return;
+        }
+        let Some(widget) = gesture.widget() else { return };
+        let (Some(native), Some((x, y))) = (widget.native(), gesture.start_point()) else { return };
+        let Some(toplevel) = native.surface().and_downcast::<gdk::Toplevel>() else { return };
+        let Some(point) = widget.compute_point(&native, &gtk::graphene::Point::new(x as f32, y as f32)) else { return };
+        let (shift_x, shift_y) = native.surface_transform();
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        if let Some(device) = gesture.device() {
+            toplevel.begin_move(
+                &device,
+                gesture.current_button() as i32,
+                point.x() as f64 + shift_x,
+                point.y() as f64 + shift_y,
+                gesture.current_event_time(),
+            );
+        }
+        gesture.reset();
+    });
+    widget.as_ref().add_controller(drag);
+}
+
+/// Whether to show Minimize and Maximize: as the desktop's decoration
+/// layout lists them (all when it says nothing), never on a tiling desktop
+/// where they do nothing. Close always shows.
+fn caption_buttons(layout: Option<&str>, desktop: &str) -> (bool, bool) {
+    const TILING: [&str; 6] = ["sway", "hyprland", "i3", "river", "niri", "dwl"];
+    let desktop = desktop.to_ascii_lowercase();
+    if desktop.split(':').any(|name| TILING.contains(&name)) {
+        return (false, false);
+    }
+    match layout.filter(|layout| !layout.trim().is_empty()) {
+        None => (true, true),
+        Some(layout) => {
+            let has = |name: &str| layout.split([':', ',']).any(|item| item.trim() == name);
+            (has("minimize"), has("maximize"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::caption_buttons;
+
+    #[test]
+    fn caption_buttons_follow_the_desktop() {
+        assert_eq!(caption_buttons(Some("appmenu:close"), "GNOME"), (false, false));
+        assert_eq!(caption_buttons(Some("icon:minimize,maximize,close"), "KDE"), (true, true));
+        assert_eq!(caption_buttons(Some(":minimize,close"), "XFCE"), (true, false));
+        assert_eq!(caption_buttons(None, "KDE"), (true, true));
+        assert_eq!(caption_buttons(Some("icon:minimize,maximize,close"), "sway"), (false, false));
+        assert_eq!(caption_buttons(None, "Hyprland"), (false, false));
+        assert_eq!(caption_buttons(None, "niri:GNOME"), (false, false));
+    }
 }
 
 /// Run `changed` with `widget`'s width whenever it is resized (deferred to
@@ -269,6 +359,7 @@ pub(super) fn dialog(
     };
     shade.add_css_class("modal-scrim");
     stage.set_child(Some(&shade));
+    move_window_on_drag(&shade);
     if full {
         panel.add_css_class("full-viewer");
     } else {
