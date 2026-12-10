@@ -211,6 +211,10 @@ pub struct Session {
     /// visible character), for "Continue from the last reading position".
     #[serde(default)]
     pub positions: BTreeMap<PathBuf, (crate::read_surface::Anchor, isize)>,
+    /// Unsaved text, by note path ("untitled:N" for new notes), written a
+    /// few seconds after typing stops, so a crash or power cut loses nothing.
+    #[serde(default)]
+    pub drafts: BTreeMap<String, String>,
     pub active: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     pub recent: Vec<PathBuf>,

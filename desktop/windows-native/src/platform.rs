@@ -1689,6 +1689,23 @@ impl Window {
             .filter_map(|note| Some((note.path()?.to_owned(), note.mode)))
             .chain(active.path().map(|path| (path.to_owned(), self.mode.get())))
             .collect();
+        if !extra_window() {
+            let mut drafts = std::collections::BTreeMap::new();
+            let mut untitled = 0;
+            let mut keep = |path: Option<&Path>, text: String| {
+                let key = path.map_or_else(|| { untitled += 1; format!("untitled:{untitled}") }, |path| path.display().to_string());
+                drafts.insert(key, text);
+            };
+            if active.dirty {
+                keep(active.path(), unsafe { self.source_text() });
+            }
+            for note in self.inactive.borrow().iter().filter(|note| note.dirty) {
+                if let Some(text) = &note.draft {
+                    keep(note.path(), text.clone());
+                }
+            }
+            session.drafts = drafts;
+        }
         session.new_note_folder = crate::session::NEW_NOTE_FOLDER.lock().ok().and_then(|folder| folder.clone());
         if let Some(choice) = crate::fonts::CHOSEN.lock().ok().and_then(|mut chosen| chosen.take()) {
             session.reading_font = choice;
@@ -1730,6 +1747,36 @@ impl Window {
         self.tab_names.replace(names);
         InvalidateRect(self.tabs.get(), null(), 0);
         self.title(parent);
+    }
+
+    /// Put back unsaved text from the last run (a crash included): over
+    /// its note when the file still differs, or as a new untitled tab.
+    unsafe fn restore_drafts(&self, parent: HWND, drafts: std::collections::BTreeMap<String, String>) {
+        if drafts.is_empty() {
+            return;
+        }
+        self.stash();
+        let apply = |doc: &mut Document| {
+            let Some(path) = doc.path() else { return };
+            if let Some(text) = drafts.get(&path.display().to_string()) {
+                if doc.file.as_ref().is_none_or(|file| file.markdown() != text) {
+                    doc.draft = Some(text.clone());
+                    doc.dirty = true;
+                }
+            }
+        };
+        apply(&mut self.document.borrow_mut());
+        self.inactive.borrow_mut().iter_mut().for_each(apply);
+        for (key, text) in drafts.iter().filter(|(key, _)| key.starts_with("untitled:")) {
+            let _ = key;
+            self.inactive.borrow_mut().push(Document {
+                mode: Mode::Live,
+                draft: Some(text.clone()),
+                dirty: true,
+                ..Default::default()
+            });
+        }
+        self.activate(parent);
     }
 
     unsafe fn stash(&self) {
@@ -1953,8 +2000,19 @@ impl Window {
             }
         }
         let count = reader_matches.len() + source_matches.len();
-        let index = if count == 0 || movement == 0 {
+        let index = if count == 0 {
             0
+        } else if movement == 0 {
+            // Typing keeps the search where the reader is: in the editor,
+            // the first match at or after the selection (the match being
+            // grown); in Read, the match shown before, if it still exists.
+            if in_reader {
+                self.find_index.get().min(count - 1)
+            } else {
+                let mut caret = 0u32;
+                SendMessageW(self.source.get(), EM_GETSEL, &mut caret as *mut u32 as usize, 0);
+                source_matches.iter().position(|range| range.start >= caret).unwrap_or(0)
+            }
         } else {
             (self.find_index.get() as i32 + movement).rem_euclid(count as i32) as usize
         };
@@ -4705,6 +4763,7 @@ unsafe extern "system" fn zoom_proc(
 
 const BAR_TIMER: usize = 0x5BA2;
 const AUTOSAVE_TIMER: usize = 0x5BA3;
+const DRAFT_TIMER: usize = 0x5BA4;
 const EM_LINEFROMCHAR: u32 = 0x00C9;
 
 /// Rich Edit's own spell checking (Windows 8 and later), as GTK's switch.
@@ -5424,6 +5483,7 @@ unsafe extern "system" fn window_proc(
                 {
                     SetTimer(hwnd, AUTOSAVE_TIMER, 1500, None);
                 }
+                SetTimer(hwnd, DRAFT_TIMER, 3000, None);
                 if window.mode.get() == Mode::Split {
                     KillTimer(hwnd, 1);
                     SetTimer(hwnd, 1, 140, None);
@@ -5436,6 +5496,10 @@ unsafe extern "system" fn window_proc(
             }
             _ => {}
         },
+        WM_TIMER if wparam == DRAFT_TIMER => {
+            KillTimer(hwnd, DRAFT_TIMER);
+            let _ = window.persist();
+        }
         WM_TIMER if wparam == AUTOSAVE_TIMER => {
             KillTimer(hwnd, AUTOSAVE_TIMER);
             let ready = {
@@ -5772,9 +5836,20 @@ pub fn run() {
             for path in restored.into_iter().take(24).filter(|path| path.is_file()) {
                 window.open(hwnd, path);
             }
+            // Drafts of notes not reopened above come back too.
+            let drafts = std::mem::take(&mut window.session.borrow_mut().drafts);
+            for key in drafts.keys().filter(|key| !key.starts_with("untitled:")) {
+                let path = PathBuf::from(key);
+                if path.is_file() && window.document.borrow().path() != Some(path.as_path())
+                    && !window.inactive.borrow().iter().any(|doc| doc.path() == Some(path.as_path()))
+                {
+                    window.open(hwnd, path);
+                }
+            }
             if let Some(path) = active.filter(|path| path.is_file()) {
                 window.open(hwnd, path);
             }
+            window.restore_drafts(hwnd, drafts);
         }
         if let Some(path) = std::env::args_os().skip(1).find(|arg| arg != "--new-window") {
             window.open(hwnd, path.into());

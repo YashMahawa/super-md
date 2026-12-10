@@ -35,8 +35,11 @@ internal open class NativeSourceEditor(
     init {
         background = null
         gravity = Gravity.TOP or Gravity.START
+        // Settings › Writing › Spell check turns the keyboard's suggestions
+        // and the system spell checker on; off, the keyboard stays literal.
+        val spellCheck = context.getSharedPreferences("studio", 0).getBoolean("spellCheck", false)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            if (spellCheck) InputType.TYPE_TEXT_FLAG_AUTO_CORRECT else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         setHorizontallyScrolling(false)
         // High-quality breaking and hyphenation made a 200 KB note take over a
         // second to lay out; simple breaking reads the same for prose.
