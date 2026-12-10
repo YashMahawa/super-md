@@ -71,6 +71,8 @@ pub struct State {
     conflict: Cell<bool>,
     /// While the outside-change question is up.
     asking: Cell<bool>,
+    /// A drafts write is waiting for the typing to pause.
+    drafts_due: Cell<bool>,
     /// The last PDF options, offered again next time.
     pdf: RefCell<serde_json::Value>,
     exporting: Cell<bool>,
@@ -214,6 +216,7 @@ define_class!(
             if settings {
                 self.open_settings();
             }
+            self.restore_drafts();
             // For the real-machine probe: how long until the note is on screen.
             if let Some(start) = START.get() {
                 eprintln!("reze-probe shown-ms={}", start.elapsed().as_millis());
@@ -235,6 +238,8 @@ define_class!(
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _app: &NSApplication) -> objc2_app_kit::NSApplicationTerminateReply {
             if self.confirm_unsaved() {
+                // A clean quit: everything was saved or let go.
+                crate::drafts::write(&[]);
                 objc2_app_kit::NSApplicationTerminateReply::TerminateNow
             } else {
                 objc2_app_kit::NSApplicationTerminateReply::TerminateCancel
@@ -324,6 +329,7 @@ define_class!(
             let previous = std::mem::replace(&mut *self.ivars().source.borrow_mut(), text.string().to_string());
             self.ivars().dirty.set(true);
             self.update_title();
+            self.schedule_drafts();
             if self.mode() == Mode::Live {
                 self.restyle_live(&previous);
             }
@@ -427,6 +433,7 @@ define_class!(
         #[unsafe(method(performClose:))]
         fn close_tab(&self, _sender: Option<&AnyObject>) {
             self.close_current();
+            self.write_drafts();
         }
 
         #[unsafe(method(saveDocumentAs:))]
@@ -1076,6 +1083,7 @@ impl Delegate {
                 self.ivars().disk.set(crate::note::Disk::read(&path));
                 self.ivars().conflict.set(false);
                 self.ivars().dirty.set(false);
+                self.write_drafts();
                 self.update_title();
                 true
             }
@@ -1558,6 +1566,74 @@ impl Delegate {
             clip.scrollToPoint(NSPoint::new(0.0, place));
             scroll.reflectScrolledClipView(&clip);
         }
+    }
+}
+
+impl Delegate {
+    /// Keep the unsaved notes a second after the typing stops.
+    fn schedule_drafts(&self) {
+        if self.ivars().drafts_due.replace(true) {
+            return;
+        }
+        let this = self.retain();
+        let block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+            this.ivars().drafts_due.set(false);
+            this.write_drafts();
+        });
+        unsafe {
+            objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0, false, &block);
+        }
+    }
+
+    /// Every note with unsaved changes, kept for the next launch.
+    fn write_drafts(&self) {
+        let ivars = self.ivars();
+        let tabs = ivars.tabs.borrow();
+        let mut drafts = Vec::new();
+        for (index, slot) in tabs.slots.iter().enumerate() {
+            if index == tabs.current {
+                if ivars.dirty.get() {
+                    drafts.push((crate::drafts::key(ivars.path.borrow().as_deref(), index), ivars.source.borrow().clone()));
+                }
+            } else if slot.dirty {
+                drafts.push((crate::drafts::key(slot.path.as_deref(), index), slot.source.clone()));
+            }
+        }
+        crate::drafts::write(&drafts);
+    }
+
+    /// Bring back the last session's unsaved notes as unsaved tabs.
+    fn restore_drafts(&self) {
+        let drafts = crate::drafts::read();
+        if drafts.is_empty() {
+            return;
+        }
+        for (key, text) in drafts {
+            if key.starts_with("untitled:") {
+                let blank = self.ivars().path.borrow().is_none() && !self.ivars().dirty.get();
+                if blank {
+                    *self.ivars().source.borrow_mut() = text;
+                } else {
+                    self.new_tab(None, text, None);
+                }
+            } else {
+                let path = PathBuf::from(&key);
+                if !path.is_file() {
+                    // Its file is gone: keep the words as an untitled note.
+                    self.new_tab(None, text, None);
+                } else {
+                    self.open_path(path);
+                    if *self.ivars().source.borrow() == text {
+                        continue;
+                    }
+                    *self.ivars().source.borrow_mut() = text;
+                }
+            }
+            self.ivars().dirty.set(true);
+            self.update_title();
+            self.show();
+        }
+        self.write_drafts();
     }
 }
 

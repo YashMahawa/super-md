@@ -20,6 +20,7 @@ mod layout;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod export;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod drafts;
 mod note;
 #[cfg(target_os = "macos")]
 mod math;
