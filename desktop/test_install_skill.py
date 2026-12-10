@@ -165,5 +165,17 @@ class InstallSkillReplaceRollbackTests(unittest.TestCase):
                 self.assertEqual([entry.name for entry in temp_root.iterdir()], [dest.name])
 
 
+class InstallSkillScopeTests(unittest.TestCase):
+    def test_replace_never_moves_a_folder_that_is_not_a_skill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "keys"
+            dest.mkdir()
+            (dest / "id_ed25519").write_text("private")
+            with self.assertRaises(ValueError):
+                install_skill.main(["--destination", str(dest), "--replace"])
+            self.assertEqual((dest / "id_ed25519").read_text(), "private")
+            self.assertEqual(sorted(path.name for path in Path(tmp).iterdir()), ["keys"])
+
+
 if __name__ == "__main__":
     unittest.main()

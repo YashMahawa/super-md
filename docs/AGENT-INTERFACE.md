@@ -126,9 +126,12 @@ desktop page controls: `pageSize`, `margin`, `fontSize`, `lineHeight`,
 `paragraphSpacing`, `fontFamily`, `pageNumbers`, `themed`, and `themeAccent`.
 The engine is found automatically beside the installed launchers (the install
 folder, `/usr/lib/reze`, the AppImage's `$APPDIR`), from `SUPERMD_ENGINE` or
-on `PATH`; `--engine` overrides it. Its fonts are built in; `--font-dir` (or a
-`fonts` folder beside the engine) adds bounded TTF/OTF assets. Local images are
-loaded only from inside the note's folder. Mermaid diagrams and `reze-chart`
+on `PATH`; `--engine` overrides it with another executable named `smd-engine`
+that only you or the system can change. Its fonts are built in; `--font-dir` (a
+folder inside the roots, or a `fonts` folder beside the engine) adds bounded
+TTF/OTF assets. Local images are loaded only from inside the note's folder,
+never from hidden folders or through symlinks. Agent edits never leave a file
+executable. Mermaid diagrams and `reze-chart`
 blocks are drawn as static snapshots (sliders at their saved values).
 
 ## MCP server

@@ -290,6 +290,8 @@ fn dispatch(payload: &Value) -> Result<Value, String> {
     let source = document.source_text();
     let current = revision(&source);
     let base = json!({ "tabId": tab.id, "revision": current, "sourceLength": source.chars().count() });
+    let path = document.file.path();
+    let editable = || refuse_executable(path.as_deref());
     let check_revision = || -> Result<(), String> {
         (payload["expectedRevision"].as_str() == Some(current.as_str()))
             .then_some(())
@@ -309,6 +311,7 @@ fn dispatch(payload: &Value) -> Result<Value, String> {
             "isDirty": document.is_dirty(),
         }))),
         "set_source" => {
+            editable()?;
             check_revision()?;
             let next = payload["source"].as_str().ok_or("source must be text")?;
             replace_source(&document.source_buffer(), &source, next);
@@ -356,6 +359,7 @@ fn dispatch(payload: &Value) -> Result<Value, String> {
             Ok(merge(json!({ "repairs": view, "total": repairs.len(), "truncated": truncated })))
         }
         "latex_apply" => {
+            editable()?;
             check_revision()?;
             let repairs = smd_document::repair::suggest_repairs(&source);
             let mut indices: Vec<usize> = payload["repairIndices"]
@@ -407,11 +411,25 @@ fn dispatch(payload: &Value) -> Result<Value, String> {
             Ok(merge(json!({ "active": true })))
         }
         "save_document" => {
+            editable()?;
             check_revision()?;
             document.save();
             Ok(merge(json!({ "saving": true })))
         }
         _ => Err("This operation is not available in the GTK edition yet".into()),
+    }
+}
+
+/// Agents edit notes, not programs: a file with an execute bit (a script
+/// opened as text) is never changed through the bridge, so an agent cannot
+/// plant code that the next double-click or autosave turns into a program.
+fn refuse_executable(path: Option<&std::path::Path>) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    match path.and_then(|path| std::fs::metadata(path).ok()) {
+        Some(meta) if meta.is_file() && meta.permissions().mode() & 0o111 != 0 => {
+            Err("This file is executable; agents can only edit notes. Remove its execute permission to allow edits".into())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -434,4 +452,25 @@ fn replace_source(buffer: &gtk::TextBuffer, current: &str, next: &str) {
     buffer.delete(&mut start, &mut end);
     buffer.insert(&mut start, &middle);
     buffer.end_user_action();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn agents_never_edit_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let note = folder.path().join("note.md");
+        std::fs::write(&note, "# Note\n").unwrap();
+        std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(super::refuse_executable(Some(&note)).is_ok());
+        assert!(super::refuse_executable(None).is_ok(), "unsaved drafts are editable");
+        assert!(super::refuse_executable(Some(&folder.path().join("new.md"))).is_ok());
+        let script = folder.path().join("build.md");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(super::refuse_executable(Some(&script)).is_err());
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o744)).unwrap();
+        assert!(super::refuse_executable(Some(&script)).is_err());
+    }
 }

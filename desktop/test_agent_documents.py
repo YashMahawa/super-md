@@ -202,6 +202,16 @@ class AgentDocumentsTest(unittest.TestCase):
         self.assertIn("Body 🧭", second["text"])
         self.assertNotIn("Do not include this text.", second["text"])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
+    def test_agent_edits_never_leave_an_executable_file(self):
+        path = self.root / "run.md"
+        path.write_text("# Notes\n", encoding="utf-8")
+        path.chmod(0o755)
+        revision = self.store.inspect("run.md")["revision"]
+        self.store.patch("run.md", expected_revision=revision,
+                         operations=[{"type": "replace", "old": "# Notes", "new": "# Edited"}])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
     def test_stale_or_ambiguous_patch_refuses_without_changing_bytes(self):
         path = self.root / "plain.md"
         atomic_write(path, b"same same\n")

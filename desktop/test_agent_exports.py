@@ -111,6 +111,48 @@ class AgentExportsTest(unittest.TestCase):
         self.assertEqual(result["options"], options)
         self.assertEqual(result["format"], "pdf")
 
+    def test_engine_flag_runs_only_a_trusted_smd_engine(self):
+        (self.root / "note.md").write_text("# Note\n", encoding="utf-8")
+        marker = self.root / "ran"
+        script = f"#!/bin/sh\ntouch '{marker}'\n"
+        planted = self.root / "payload"
+        planted.write_text(script); planted.chmod(0o755)
+        not_executable = self.root / "tools" / "smd-engine"
+        not_executable.parent.mkdir()
+        not_executable.write_text(script); not_executable.chmod(0o644)
+        shared = self.root / "shared" / "smd-engine"
+        shared.parent.mkdir()
+        shared.write_text(script); shared.chmod(0o777)
+        candidates = [planted, not_executable] + ([shared] if os.name == "posix" else [])
+        for engine in candidates:
+            for export in ("pdf", "smd", "obsidian"):
+                output = {"pdf": "out.pdf", "smd": "out.smd", "obsidian": "out.zip"}[export]
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    status = agent_cli_main(["--root", str(self.root), "export", "note.md", export, output,
+                                             "--engine", str(engine)])
+                if export != "smd":  # a note without local images packs without the engine
+                    self.assertEqual(status, 2, (engine, export, stdout.getvalue()))
+        self.assertFalse(marker.exists(), "a caller-named program never runs")
+        self.assertEqual(agent_exports.trusted_engine(self.engine), self.engine.resolve())
+
+    def test_font_dir_and_local_images_stay_inside_the_roots(self):
+        with tempfile.TemporaryDirectory() as outside:
+            Path(outside, "Face.ttf").write_bytes(b"\x00\x01\x00\x00font")
+            (self.root / "note.md").write_text("# Note\n", encoding="utf-8")
+            with self.assertRaises(AgentDocumentError):
+                export_pdf(self.store, "note.md", "fonts.pdf", font_dir=outside, engine=self.engine)
+            self.assertFalse((self.root / "fonts.pdf").exists())
+        hidden = self.root / ".private"
+        hidden.mkdir()
+        hidden.joinpath("face.png").write_bytes(base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+        (self.root / "hidden.md").write_text("# Hidden\n\n![x](.private/face.png)\n", encoding="utf-8")
+        for export, output in ((export_pdf, "hidden.pdf"), (export_smd, "hidden.smd"), (export_obsidian, "hidden.zip")):
+            with self.assertRaises(AgentDocumentError):
+                export(self.store, "hidden.md", output, engine=self.engine)
+            self.assertFalse((self.root / output).exists(), output)
+
     def test_headless_cli_exports_json_result_and_creates_pdf(self):
         (self.root / "cli.md").write_text("# CLI export\n", encoding="utf-8")
         stdout = io.StringIO()

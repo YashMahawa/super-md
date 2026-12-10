@@ -1031,7 +1031,9 @@ def _atomic_replace(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(handle, "wb") as stream:
             if path.exists() and hasattr(os, "fchmod"):
-                os.fchmod(stream.fileno(), stat.S_IMODE(path.stat().st_mode))
+                # Keep the note's permissions but never its execute bits: an
+                # agent edit must not leave a runnable program behind.
+                os.fchmod(stream.fileno(), stat.S_IMODE(path.stat().st_mode) & ~0o111)
             stream.write(data); stream.flush(); os.fsync(stream.fileno())
         # Symlink may have appeared after initial path validation.
         if _symlink_component(path) is not None:

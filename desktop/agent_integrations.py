@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import uuid
 from dataclasses import dataclass
@@ -163,6 +164,32 @@ def default_launcher() -> str:
     raise IntegrationError("The reze command is not on PATH; pass --launcher")
 
 
+_LAUNCHER_NAME = re.compile(r"(?i)(reze|super-md)(\.exe)?|super-md-cli\.exe|(reze|super-md|supermd)[-_.\w]*\.appimage")
+
+
+def validate_launcher(launcher: str) -> str:
+    """An explicit --launcher goes into every AI client's MCP config, which
+    those clients run on their next start: accept only a Reze command that
+    is already an executable file only its owner (or root) can change."""
+    if not os.path.isabs(launcher):
+        raise IntegrationError("--launcher must be an absolute path")
+    path = Path(launcher)
+    if not _LAUNCHER_NAME.fullmatch(path.name):
+        raise IntegrationError("--launcher must be the reze command (reze, super-md or a Reze AppImage)")
+    try:
+        info = path.resolve(strict=True).stat()
+    except OSError as error:
+        raise IntegrationError("--launcher does not exist") from error
+    if not stat.S_ISREG(info.st_mode):
+        raise IntegrationError("--launcher must be a file")
+    if os.name != "nt":
+        if not os.access(path, os.X_OK):
+            raise IntegrationError("--launcher must be executable")
+        if info.st_mode & 0o022 or info.st_uid not in (0, os.getuid()):
+            raise IntegrationError("--launcher must belong to you or the system and not be writable by others")
+    return launcher
+
+
 def server_entry(launcher: str) -> dict[str, Any]:
     return {"command": launcher, "args": ["agent", "mcp", "--live-sessions-dir", str(sessions_dir())]}
 
@@ -245,7 +272,8 @@ def install_skill_copy(destination: Path, source: Path | None = None) -> str:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / relative, target)
         preferences = destination / PRESERVED
-        if preferences.is_file():
+        # Never follow a link: the preferences file is copied, not its target.
+        if preferences.is_file() and not preferences.is_symlink() and not preferences.parent.is_symlink():
             (stage / PRESERVED).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(preferences, stage / PRESERVED)
         old = None
@@ -489,9 +517,7 @@ def main(argv: list[str]) -> int:
                 keys += [item.key for item in CLIENTS if item.detect() and item.key not in keys]
             if not keys:
                 raise IntegrationError("Choose --client KEY or --all-detected")
-            launcher = args.launcher or default_launcher()
-            if not os.path.isabs(launcher):
-                raise IntegrationError("--launcher must be an absolute path")
+            launcher = validate_launcher(args.launcher) if args.launcher else default_launcher()
             result = install(keys, launcher, skill=not args.no_skill, mcp=not args.no_mcp)
         elif args.action == "uninstall":
             result = uninstall(args.client or None)

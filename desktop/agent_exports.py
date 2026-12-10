@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import stat
 import sys
 import tempfile
 import urllib.parse
@@ -160,12 +161,36 @@ def validate_pdf_options(value: dict[str, Any] | None) -> dict[str, Any]:
     return options
 
 
+ENGINE_NAMES = ("smd-engine", "smd-engine.exe")
+
+
+def trusted_engine(path: Path) -> Path:
+    """Check a caller-named engine before running it.
+
+    ``--engine`` comes from the command line an agent writes, so it must name
+    a real, already-executable smd-engine that only its owner (or root) can
+    change. Files the agent CLI itself writes are never executable, so an
+    agent cannot plant an engine and then run it.
+    """
+    candidate = path.expanduser().resolve(strict=True)
+    if candidate.name.lower() not in ENGINE_NAMES:
+        raise AgentDocumentError("--engine must be an smd-engine executable")
+    info = candidate.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise AgentDocumentError("Native export engine is not a file")
+    if os.name != "nt":
+        if not info.st_mode & stat.S_IXUSR or not os.access(candidate, os.X_OK):
+            raise AgentDocumentError("Native export engine is not executable")
+        if info.st_mode & 0o022:
+            raise AgentDocumentError("Native export engine must not be writable by other users")
+        if info.st_uid not in (0, os.getuid()):
+            raise AgentDocumentError("Native export engine must belong to you or to the system")
+    return candidate
+
+
 def find_engine(explicit: str | os.PathLike[str] | None = None) -> Path:
     if explicit:
-        candidate = Path(explicit).expanduser().resolve(strict=True)
-        if candidate.is_file():
-            return candidate
-        raise AgentDocumentError("Native export engine is not a file")
+        return trusted_engine(Path(explicit))
     executable = "smd-engine.exe" if os.name == "nt" else "smd-engine"
     # A frozen agent (Windows' super-md-cli.exe) sits beside Reze.exe and the engine.
     packaged = (resource_root() / "desktop" / executable, Path(sys.executable).parent / executable) if getattr(sys, "frozen", False) else ()
@@ -292,8 +317,11 @@ def _resolve_image_assets(store: DocumentStore, note: Path, markdown: str,
         if "://" in source:
             raise AgentDocumentError(f"Unsupported image URL scheme in {source[:160]!r}")
         relative = urllib.parse.unquote(source.split("#", 1)[0].split("?", 1)[0])
-        if not relative or Path(relative).is_absolute():
+        if not relative or Path(relative).is_absolute() or re.match(r"[A-Za-z]:", relative):
             raise AgentDocumentError("Image path must be relative to its note")
+        if any(part.startswith(".") and part not in (".", "..") for part in re.split(r"[\\/]", relative)):
+            # Same rule as DocumentStore: hidden files and folders stay private.
+            raise AgentDocumentError(f"Hidden image paths are not allowed: {source[:160]!r}")
         candidate = (note_dir / relative).absolute()
         if _symlink_component(candidate):
             raise AgentDocumentError(f"Symlink image paths are not allowed: {source[:160]!r}")
@@ -313,6 +341,29 @@ def _resolve_image_assets(store: DocumentStore, note: Path, markdown: str,
             raise AgentDocumentError("Local image exceeds 25 MB")
         assets[source] = base64.b64encode(payload).decode("ascii")
     return assets
+
+
+def _check_local_images(note: Path, markdown: str, embedded: dict[str, str]) -> None:
+    """Refuse a note whose local images the native engine would read from
+    hidden folders, through symlinks or outside the note's folder; the same
+    limits PDF export applies. Remote and embedded images are left alone."""
+    note_dir = note.parent.resolve(strict=True)
+    for source in _image_destinations(markdown):
+        if source in embedded or source.startswith("data:") or "://" in source or source.startswith("//"):
+            continue
+        relative = urllib.parse.unquote(source.split("#", 1)[0].split("?", 1)[0])
+        if not relative:
+            continue
+        if Path(relative).is_absolute() or re.match(r"[A-Za-z]:", relative):
+            raise AgentDocumentError("Image path must be relative to its note")
+        if any(part.startswith(".") and part not in (".", "..") for part in re.split(r"[\\/]", relative)):
+            raise AgentDocumentError(f"Hidden image paths are not allowed: {source[:160]!r}")
+        candidate = (note_dir / relative).absolute()
+        if _symlink_component(candidate):
+            raise AgentDocumentError(f"Symlink image paths are not allowed: {source[:160]!r}")
+        resolved = candidate.resolve(strict=False)
+        if resolved != note_dir and note_dir not in resolved.parents:
+            raise AgentDocumentError("Image is outside the note's folder")
 
 
 def _read_font_assets(font_dir: str | os.PathLike[str] | None) -> dict[str, str]:
@@ -371,6 +422,7 @@ def export_smd(store: DocumentStore, source_value: str, output_value: str, *, en
     if target.exists():
         raise RevisionConflict("Export never overwrites an existing file")
     markdown, assets, portable, _raw = store._load(source)
+    _check_local_images(source, markdown, assets)
     sources = _image_destinations(markdown)
     unresolved = [item for item in sources if item not in assets and not item.startswith("data:")]
     if not unresolved:
@@ -411,6 +463,8 @@ def export_obsidian(store: DocumentStore, source_value: str, output_value: str, 
         raise AgentDocumentError("Obsidian export output must use the .zip extension")
     if target.exists():
         raise RevisionConflict("Export never overwrites an existing file")
+    markdown, assets, _portable, _raw = store._load(source)
+    _check_local_images(source, markdown, assets)
     executable = find_engine(engine)
     fd, stage_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".stage.zip", dir=target.parent)
     os.close(fd)
@@ -451,7 +505,8 @@ def export_pdf(store: DocumentStore, source_value: str, output_value: str, *, op
     # The engine draws Mermaid and smd-chart blocks itself (static snapshots).
     assets = _resolve_image_assets(store, source, markdown, embedded)
     executable = find_engine(engine)
-    assets.update(_read_font_assets(font_dir if font_dir else default_font_dir(executable)))
+    # A caller's font folder is read like any other input: inside the roots.
+    assets.update(_read_font_assets(store.resolve(font_dir) if font_dir else default_font_dir(executable)))
     request = {"content": markdown, "assets": assets, "options": normalized}
     try:
         encoded = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

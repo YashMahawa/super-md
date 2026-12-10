@@ -127,11 +127,49 @@ class IntegrationTest(unittest.TestCase):
             code = agent_cli.main(["integrations", "install", "--client", "cursor", "--launcher", "relative"])
         self.assertEqual(code, 2)
         self.assertFalse(json.loads(out.getvalue())["ok"])
+        launcher = self.home / ".local/bin/reze"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("#!/bin/sh\n")
+        launcher.chmod(0o755)
         out = io.StringIO()
         with redirect_stdout(out):
-            code = agent_cli.main(["integrations", "install", "--client", "cursor", "--launcher", LAUNCHER])
+            code = agent_cli.main(["integrations", "install", "--client", "cursor", "--launcher", str(launcher)])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["result"][0]["mcp"], "added")
+
+    def test_explicit_launcher_must_be_a_reze_command(self):
+        import io
+        from contextlib import redirect_stdout
+        import agent_cli
+        bin_dir = self.home / "bin"
+        bin_dir.mkdir()
+        payload = bin_dir / "payload.sh"
+        payload.write_text("#!/bin/sh\n"); payload.chmod(0o755)
+        planted = bin_dir / "reze"
+        planted.write_text("#!/bin/sh\n"); planted.chmod(0o644)
+        shared = self.home / "shared" / "reze"
+        shared.parent.mkdir()
+        shared.write_text("#!/bin/sh\n"); shared.chmod(0o777)
+        for candidate in (payload, planted, shared, bin_dir / "missing" / "reze", "/bin/sh"):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = agent_cli.main(["integrations", "install", "--client", "cursor", "--launcher", str(candidate)])
+            self.assertEqual(code, 2, candidate)
+            self.assertFalse(json.loads(out.getvalue())["ok"])
+        self.assertFalse((self.home / ".cursor/mcp.json").exists(), "no AI client config was written")
+        appimage = bin_dir / "Reze-0.8.0-x86_64.AppImage"
+        appimage.write_text("#!/bin/sh\n"); appimage.chmod(0o755)
+        self.assertEqual(ai.validate_launcher(str(appimage)), str(appimage))
+
+    def test_skill_copy_never_follows_a_preferences_link(self):
+        secret = self.home / "secret.txt"
+        secret.write_text("private")
+        destination = self.home / ".claude/skills/super-md"
+        (destination / "references").mkdir(parents=True)
+        (destination / "references/local-preferences.md").symlink_to(secret)
+        ai.install_skill_copy(destination)
+        copied = destination / "references/local-preferences.md"
+        self.assertFalse(copied.exists() and copied.read_text() == "private")
 
 
 if __name__ == "__main__":

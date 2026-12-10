@@ -61,13 +61,17 @@ def main(argv):
     if dest.exists():
         if not args.replace:
             raise ValueError("Skill directory exists; use --replace to back it up and update it")
+        # --replace moves only an installed skill aside, never an arbitrary folder.
+        if not dest.is_dir() or not (dest / "SKILL.md").is_file():
+            raise ValueError("--replace updates an installed skill folder (one containing SKILL.md); choose an empty or skill destination")
         backup = dest.with_name(dest.name + ".backup-" + uuid.uuid4().hex[:8])
         dest.rename(backup)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, dest, ignore=shutil.ignore_patterns("local-preferences.md", ".*"))
-        if backup and (backup / "references/local-preferences.md").is_file():
-            shutil.copyfile(backup / "references/local-preferences.md", dest / "references/local-preferences.md")
+        preferences = backup / "references/local-preferences.md" if backup else None
+        if preferences and preferences.is_file() and not preferences.is_symlink() and not preferences.parent.is_symlink():
+            shutil.copyfile(preferences, dest / "references/local-preferences.md")
     except Exception:
         if dest.exists():
             shutil.rmtree(dest)
