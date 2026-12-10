@@ -450,6 +450,8 @@ impl Writer<'_> {
         let content = NSMutableAttributedString::new();
         let count = deck.steps.len();
         let id = crate::stepnav::identity(source);
+        // A line inside the card is shorter by its line-fragment padding.
+        let usable = inner.width - 12.0;
         let place = self.page.steps.map(|steps| {
             steps.remember(id, source);
             steps.current(id, count)
@@ -464,7 +466,7 @@ impl Writer<'_> {
                     objc2_app_kit::NSTextTab::initWithTextAlignment_location_options(
                         objc2_app_kit::NSTextTab::alloc(),
                         NSTextAlignment::Right,
-                        inner.width - 2.0,
+                        usable,
                         &NSDictionary::new(),
                     )
                 };
@@ -521,7 +523,7 @@ impl Writer<'_> {
         }
         if let Some(current) = place {
             let row = paragraph(12.0, 0.0, 0.0, 1.0);
-            let controls = crate::steps::controls(inner.width - 2.0, count, current, ink);
+            let controls = crate::steps::controls(usable, count, current, ink);
             tagged(&content, &controls, &row, id, "controls");
             append(&content, "\n", &Look { font: font(4.0, false, false, false), color: ink.text.clone(), paragraph: row, strike: false, shade: None });
             // Any of the card answers the arrow keys under the pointer.

@@ -513,6 +513,13 @@ fn paint_presenter<H: Host>(host: &H) {
     let (wide, tall) = (shown.width / ZOOM, shown.height / ZOOM);
     let side = 12.0;
     let padding = unsafe { text.textContainer() }.map_or(5.0, |container| container.lineFragmentPadding());
+    // The page is the magnified view's width: AppKit leaves the text
+    // view as wide as the unmagnified screen.
+    let height = text.frame().size.height;
+    text.setFrameSize(NSSize::new(wide, height));
+    if let Some(container) = unsafe { text.textContainer() } {
+        container.setSize(NSSize::new(wide - 2.0 * side, f64::MAX));
+    }
     let folder = host.folder();
     let page = style::Page {
         scale: window.backingScaleFactor() * ZOOM,
