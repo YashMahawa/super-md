@@ -15,7 +15,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
-    NSApplication, NSAttributedStringAttachmentConveniences, NSAttributedStringNSStringDrawing, NSAutoresizingMaskOptions, NSBackingStoreType, NSBezierPath,
+    NSApplication, NSAttributedStringAttachmentConveniences, NSAttributedStringNSExtendedStringDrawing,
+    NSAttributedStringNSStringDrawing, NSStringDrawingOptions, NSAutoresizingMaskOptions, NSBackingStoreType, NSBezierPath,
     NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSFontAttributeName, NSFontWeightBold,
     NSFontWeightRegular, NSForegroundColorAttributeName, NSImage, NSResponder, NSScreen, NSScrollView,
     NSStatusWindowLevel, NSTextAttachment, NSTextView, NSView, NSWindow, NSWindowStyleMask,
@@ -201,7 +202,7 @@ fn click<H: Host>(host: &H, view: &NSTextView, point: NSPoint) -> bool {
     let (x, y) = (point.x - rect.origin.x, point.y - rect.origin.y);
     let presenting = steps.presenter.borrow().as_ref().is_some_and(|p| p.deck == deck);
     let action = match part {
-        "heading" if x >= rect.size.width - ICON => Some(if presenting { Action::Exit } else { Action::Present }),
+        "heading" if x >= rect.size.width - ICON && y <= ICON => Some(if presenting { Action::Exit } else { Action::Present }),
         "controls" => {
             let count = steps.counts.borrow().get(&deck).copied().unwrap_or(0);
             let current = steps.current(deck, count);
@@ -398,18 +399,31 @@ pub fn controls(width: f64, count: usize, current: usize, ink: &Ink) -> Retained
     })
 }
 
-/// A deck heading's right side: its place ("2 / 5") on an accent chip,
-/// and the button that presents it full screen (or leaves the presenter).
-pub fn heading(place: &str, ink: &Ink, presenting: bool) -> Retained<NSAttributedString> {
+/// A deck's heading, `width` wide: its title on the left (wrapping), and
+/// against the right edge its place ("2 / 5") on an accent chip and the
+/// button that presents it full screen (or leaves the presenter).
+pub fn heading(title: &str, place: &str, ink: &Ink, presenting: bool, width: f64) -> Retained<NSAttributedString> {
     let label = text(place, &NSFont::systemFontOfSize_weight(12.5, unsafe { NSFontWeightBold }), &ink.accent);
     let size = label.size();
     let chip = NSSize::new(size.width.ceil() + 20.0, size.height.ceil() + 6.0);
-    let width = chip.width + 8.0 + ICON;
+    let side = chip.width + 8.0 + ICON;
+    let title = text(title, &NSFont::systemFontOfSize_weight(style::BODY * 0.86, unsafe { NSFontWeightBold }), &ink.muted);
+    let room = (width - side - 16.0).max(40.0);
+    let wrap = NSStringDrawingOptions::UsesLineFragmentOrigin;
+    let tall = title.boundingRectWithSize_options_context(NSSize::new(room, f64::MAX), wrap, None).size.height.ceil();
+    let height = ICON.max(tall);
     let fill = ink.accent.colorWithAlphaComponent(0.14);
     let icon = ink.muted.clone();
     let well = ink.text.colorWithAlphaComponent(0.06);
-    picture(NSSize::new(width, ICON), 10.0, move || {
-        let chip_rect = NSRect::new(NSPoint::new(0.0, (ICON - chip.height) / 2.0), chip);
+    picture(NSSize::new(width, height), 0.0, move || {
+        // The title's first line centred on the buttons.
+        let first = title.size().height.min(tall);
+        title.drawWithRect_options_context(
+            NSRect::new(NSPoint::new(0.0, ((ICON - first) / 2.0).max(0.0)), NSSize::new(room, tall)),
+            wrap,
+            None,
+        );
+        let chip_rect = NSRect::new(NSPoint::new(width - side, (ICON - chip.height) / 2.0), chip);
         pill(chip_rect, &fill, None);
         centred(&label, chip_rect);
         let button = NSRect::new(NSPoint::new(width - ICON, 0.0), NSSize::new(ICON, ICON));

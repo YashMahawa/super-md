@@ -460,20 +460,9 @@ impl Writer<'_> {
         let title_look = Look { font: NSFont::systemFontOfSize_weight(BODY * 0.86, unsafe { NSFontWeightBold }), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None };
         match place {
             Some(current) => {
-                // The title on the left; the place and the presenter
-                // button against the right edge.
-                let stop = unsafe {
-                    objc2_app_kit::NSTextTab::initWithTextAlignment_location_options(
-                        objc2_app_kit::NSTextTab::alloc(),
-                        NSTextAlignment::Right,
-                        usable,
-                        &NSDictionary::new(),
-                    )
-                };
-                heading.setTabStops(Some(&NSArray::from_retained_slice(&[stop])));
-                append(&content, deck.title.trim(), &title_look);
-                append(&content, "\t", &title_look);
-                let accessory = crate::steps::heading(&format!("{} / {}", current + 1, count), ink, self.presenting);
+                // One picture: a tab stop inside a text block does not
+                // hold, and the place and button sit against its right edge.
+                let accessory = crate::steps::heading(deck.title.trim(), &format!("{} / {}", current + 1, count), ink, self.presenting, usable);
                 tagged(&content, &accessory, &heading, id, "heading");
             }
             None => {
