@@ -137,6 +137,17 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextDirection
 
 internal data class NativeReadRun(val text: String, val kind: String, val marks: Int, val target: String?, val link: String? = null)
+
+/** A run as Markdown again, so copying a table gives its source: $maths$, `code`, emphasis and links. */
+internal fun runMarkdown(run: NativeReadRun): String {
+    if (run.kind == "math") return run.link ?: "$" + run.text + "$"
+    var out = if (run.kind == "code") "`" + run.text + "`" else run.text
+    if (run.marks and 4 != 0) out = "~~$out~~"
+    if (run.marks and 2 != 0) out = "*$out*"
+    if (run.marks and 1 != 0) out = "**$out**"
+    if (run.target != null) out = "[$out](${run.target})"
+    return out
+}
 internal data class NativeReadBlock(
     val kind: String,
     val level: Int,
@@ -535,6 +546,10 @@ private fun Paragraph(
     // The widest a formula may be: the window less page margins and a list indent.
     val columnPx = with(density) { (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 88.dp).toPx() }
     val inline = HashMap<String, InlineTextContent>()
+    // Compose sizes a paragraph's minimum line height from its first line only,
+    // so a tall formula on a later line would paint over the line above. The
+    // tallest formula's slot sets every line of its paragraph instead.
+    var tallestSlot = 0f
     val text = buildAnnotatedString {
         var math = 0
         runs.forEach { run ->
@@ -550,7 +565,10 @@ private fun Paragraph(
             when {
                 picture != null -> {
                     val id = "m$mathIndex"
-                    inline[id] = mathContent(picture, density, with(density) { size.sp.toPx() }, if (keepFormulasWhole) Float.MAX_VALUE else columnPx)
+                    val emPx = with(density) { size.sp.toPx() }
+                    val limit = if (keepFormulasWhole) Float.MAX_VALUE else columnPx
+                    inline[id] = mathContent(picture, density, emPx, limit)
+                    tallestSlot = maxOf(tallestSlot, mathSlot(picture, emPx, limit))
                     // Copying a selection gives the formula's Markdown source, dollars included.
                     appendInlineContent(id, run.link ?: ("$" + run.text + "$"))
                 }
@@ -611,7 +629,8 @@ private fun Paragraph(
     // never breaks, and its placeholder's text would otherwise let the cell be
     // measured narrower than the formula, clipping it.
     val formulaWidth = if (keepFormulasWhole) with(density) { (drawn?.maxOfOrNull { it?.width ?: 0f } ?: 0f).toDp() } else 0.dp
-    Text(text, modifier.widthIn(min = formulaWidth).fillMaxWidth().then(peek), onTextLayout = { laidOut = it }, inlineContent = inline, fontSize = size.sp, lineHeight = (size * leading).sp, fontWeight = weight,
+    Text(text, modifier.widthIn(min = formulaWidth).fillMaxWidth().then(peek), onTextLayout = { laidOut = it }, inlineContent = inline, fontSize = size.sp,
+        lineHeight = maxOf((size * leading).sp.value, with(density) { (tallestSlot + 0.12f * size.sp.toPx()).toSp().value }).sp, fontWeight = weight,
         style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES, textDirection = TextDirection.Content, lineBreak = NOTE_LINE_BREAK, hyphens = Hyphens.None))
 }
 
@@ -621,6 +640,13 @@ private fun Paragraph(
  * formula's depth below the baseline as well as its height above, and the
  * line grows instead of overlapping its neighbours.
  */
+/** The height [mathContent] reserves for [picture], in pixels. */
+private fun mathSlot(picture: Drawn, emPx: Float, maxWidthPx: Float): Float {
+    val k = if (maxWidthPx > 0f && picture.width > maxWidthPx) maxWidthPx / picture.width else 1f
+    val middle = 0.34f * emPx
+    return 2 * (maxOf(picture.base * k - middle, (picture.height - picture.base) * k + middle) + 0.08f * emPx)
+}
+
 private fun mathContent(picture: Drawn, density: androidx.compose.ui.unit.Density, emPx: Float, maxWidthPx: Float = Float.MAX_VALUE): InlineTextContent = with(density) {
     // Last resort only: a single unbreakable piece wider than the whole column.
     val k = if (maxWidthPx > 0f && picture.width > maxWidthPx) maxWidthPx / picture.width else 1f
@@ -666,8 +692,8 @@ private fun DisplayMath(tex: String, context: ReadContext) {
         }
     }
     val sideways = rememberScrollState()
-    // A wide equation scrolls sideways (as on GTK), with arrows at the edges
-    // that show there is more and step through it.
+    // A wide equation scrolls sideways; a fade at the edge shows there is
+    // more. No buttons over it: they hid the formula's end.
     Box(Modifier.fillMaxWidth()) {
     Box(Modifier.fillMaxWidth().sidewaysFade(sideways).horizontalScroll(sideways).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
         val picture = result?.firstOrNull()
@@ -687,18 +713,6 @@ private fun DisplayMath(tex: String, context: ReadContext) {
                 style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr))
         }
     }
-        val scope = rememberCoroutineScope()
-        val step = with(density) { (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp * 0.6f).toPx() }
-        for ((forward, can) in listOf(false to sideways.canScrollBackward, true to sideways.canScrollForward)) {
-            if (!can) continue
-            androidx.compose.material3.FilledTonalIconButton(
-                onClick = { scope.launch { sideways.animateScrollBy(if (forward) step else -step) } },
-                modifier = Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart).size(32.dp),
-            ) {
-                Icon(if (forward) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    stringResource(if (forward) R.string.scroll_right else R.string.scroll_left), Modifier.size(20.dp))
-            }
-        }
     }
 }
 
@@ -1016,7 +1030,7 @@ private fun ReadTable(rows: List<NativeReadBlock>, context: ReadContext) {
     // Double-tap copies the table as Markdown (long-press stays text selection).
     val markdown = remember(cells) {
         cells.mapIndexed { index, line ->
-            val row = "| " + List(columns) { c -> line.getOrElse(c) { emptyList() }.joinToString("") { it.text }.replace("|", "\\|").trim() }.joinToString(" | ") + " |"
+            val row = "| " + List(columns) { c -> line.getOrElse(c) { emptyList() }.joinToString("") { runMarkdown(it) }.replace("|", "\\|").trim() }.joinToString(" | ") + " |"
             if (index == 0 && rows[0].tableHeader) row + "\n|" + " --- |".repeat(columns) else row
         }.joinToString("\n")
     }

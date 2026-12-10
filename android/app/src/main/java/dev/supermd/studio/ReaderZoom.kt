@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -140,9 +141,17 @@ internal object PageZoom {
                 }
             }
         }, content = content)
-    // A quiet chip while zoomed; a tap returns to 100%.
+    // The percentage shows while the zoom changes and fades 1.2 s after it
+    // settles; a tap on it returns to 100%.
+    var chipShown by remember { mutableStateOf(false) }
+    LaunchedEffect(scale) {
+        if (abs(scale - 1f) <= 0.01f) { chipShown = false; return@LaunchedEffect }
+        chipShown = true
+        kotlinx.coroutines.delay(1200)
+        chipShown = false
+    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        AnimatedVisibility(abs(scale - 1f) > 0.01f, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+        AnimatedVisibility(chipShown, enter = fadeIn(tween(150)), exit = fadeOut(tween(250))) {
             FilledTonalButton(onClick = { scale = 1f; pan = 0f; report(1f) }, modifier = Modifier.padding(bottom = 16.dp)) {
                 Text("${(scale * 100).roundToInt()}%")
             }

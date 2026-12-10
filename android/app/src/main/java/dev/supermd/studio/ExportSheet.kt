@@ -18,6 +18,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -85,7 +87,15 @@ internal fun exportPrimaryActionLabel(format: String, sharing: Boolean): Int = w
                     formats.chunked(2).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {
                             row.forEach { (key, label) ->
-                                FilterChip(selected = format == key, onClick = { format = key }, label = { Text(label) }, modifier = Modifier.semantics { role = Role.RadioButton }.weight(1f).padding(horizontal = 4.dp, vertical = 2.dp).heightIn(min = 48.dp))
+                                FilterChip(selected = format == key, onClick = { format = key }, label = { Text(label) },
+                                    // The chosen format reads clearly on every palette: filled, with a check.
+                                    leadingIcon = if (format == key) ({ Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier.semantics { role = Role.RadioButton }.weight(1f).padding(horizontal = 4.dp, vertical = 2.dp).heightIn(min = 48.dp))
                             }
                         }
                     }
