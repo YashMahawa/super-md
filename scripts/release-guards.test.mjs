@@ -70,6 +70,9 @@ test("a release needs every Linux package and, when asked, the Android release A
     const apk = { name: `Reze-${version}-arm64-release.apk`, size: 30_000_000, state: "uploaded" };
     assert.equal(validateAssets(tag, [...linux, apk], { android: true }), true);
     assert.throws(() => validateAssets(tag, [...linux, { ...apk, name: "app-debug.apk" }], { android: true }));
+    const dmg = { name: `Reze-${version}-macos-universal.dmg`, size: 9_000_000, state: "uploaded" };
+    assert.throws(() => validateAssets(tag, linux, { macos: true }), /macOS/);
+    assert.equal(validateAssets(tag, [...linux, dmg], { macos: true }), true);
   }
   // Another version's packages do not count.
   assert.throws(() => validateAssets("v0.7.0", uploaded(linuxNames("0.7.0-beta.3"))));

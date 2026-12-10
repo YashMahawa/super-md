@@ -26,7 +26,7 @@ export function validateVersions(tag, versions) {
 }
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The release assets a Linux (and optionally Android) release must carry. */
-export function expectedAssets(version, { android = false, windows = false } = {}) {
+export function expectedAssets(version, { android = false, windows = false, macos = false } = {}) {
   // GitHub turns the rpm's "~" into "."; pacman drops the "-" (0.7.0beta.3).
   const rpm = `(?:${escape(version.replace("-", "~"))}|${escape(version.replace("-", "."))})`;
   const pacman = escape(version.replace("-", ""));
@@ -41,6 +41,7 @@ export function expectedAssets(version, { android = false, windows = false } = {
   };
   if (windows) roles["Windows x64 ZIP"] = new RegExp(`^Reze-${escape(version)}-windows-x64\\.zip$`);
   if (windows) roles["Windows x64 installer"] = new RegExp(`^Reze-${escape(version)}-windows-x64-setup\\.exe$`);
+  if (macos) roles["macOS universal DMG"] = new RegExp(`^Reze-${escape(version)}-macos-universal\\.dmg$`);
   if (android) roles["Android arm64 release APK"] = new RegExp(`^Reze-${escape(version)}-arm64-release\\.apk$`);
   return roles;
 }
@@ -118,9 +119,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   } else if (command === "assets") {
     const android = process.argv.includes("--android");
     const windows = process.argv.includes("--windows");
-    validateAssets(tag, JSON.parse(readFileSync(input, "utf8")), { android, windows });
-    console.log("Every Linux package" + (windows ? ", the Windows ZIP" : "") + (android ? " and the Android APK" : "") + " is uploaded");
+    const macos = process.argv.includes("--macos");
+    validateAssets(tag, JSON.parse(readFileSync(input, "utf8")), { android, windows, macos });
+    console.log("Every Linux package" + (windows ? ", the Windows packages" : "") + (macos ? ", the macOS DMG" : "") + (android ? " and the Android APK" : "") + " is uploaded");
   } else if (command === "readme") {
     validateReadmeReleaseLinks(readFileSync(tag || "README.md", "utf8")); console.log("README release links route through latest release");
-  } else throw new Error("Expected versions TAG, assets TAG ASSETS_JSON [--android] [--windows], or readme [README_MD]");
+  } else throw new Error("Expected versions TAG, assets TAG ASSETS_JSON [--android] [--windows] [--macos], or readme [README_MD]");
 }

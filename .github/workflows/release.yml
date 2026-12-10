@@ -207,9 +207,41 @@ jobs:
           gh release upload $env:RELEASE_TAG $setup --clobber
           if ($LASTEXITCODE -ne 0) { throw "Upload failed" }
 
+  macos:
+    needs: prepare
+    if: ${{ !inputs.attach_android }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/macos-native -> ../../target
+          shared-key: macos-release
+      - name: Build the universal app and DMG
+        run: packaging/macos/make-dmg.sh "${{ needs.prepare.outputs.version }}" dist
+      - name: Open the app from the DMG before shipping it
+        run: |
+          dmg="dist/Reze-${{ needs.prepare.outputs.version }}-macos-universal.dmg"
+          mount=$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}')
+          "$mount/Reze.app/Contents/MacOS/Reze" "$PWD/examples/physics-notes.smd" --mode read 2> launch.log & pid=$!
+          for i in $(seq 1 600); do grep -q 'reze-probe shown-ms' launch.log && break; sleep 0.05; done
+          kill $pid; wait $pid 2>/dev/null || true
+          hdiutil detach "$mount"
+          grep 'reze-probe shown-ms' launch.log
+      - name: Attach the DMG to the draft
+        run: gh release upload "$RELEASE_TAG" "dist/Reze-${{ needs.prepare.outputs.version }}-macos-universal.dmg" --clobber
+
   publish:
-    needs: [prepare, linux, android, windows]
-    # Linux is required; Android and Windows ship only when their jobs passed.
+    needs: [prepare, linux, android, windows, macos]
+    # Linux is required; Android, Windows and macOS ship only when their jobs passed.
     if: ${{ always() && !inputs.attach_android && needs.prepare.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
@@ -242,10 +274,15 @@ jobs:
         run: |
           gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E -- '-windows-x64(\.zip|-setup\.exe)$' | while read -r zip; do gh release delete-asset "$RELEASE_TAG" "$zip" --yes; done
           echo "::warning::The Windows job did not pass; publishing without Windows."
+      - name: Without a verified macOS build, drop any stale DMG
+        if: needs.macos.result != 'success'
+        run: |
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E -- '-macos-universal\.dmg$' | while read -r dmg; do gh release delete-asset "$RELEASE_TAG" "$dmg" --yes; done
+          echo "::warning::The macOS job did not pass; publishing without macOS."
       - name: Require every package and write the combined checksums
         run: |
           gh release view "$RELEASE_TAG" --json assets --jq .assets > "$RUNNER_TEMP/assets.json"
-          node scripts/release-guards.mjs assets "$RELEASE_TAG" "$RUNNER_TEMP/assets.json" ${{ needs.android.result == 'success' && '--android' || '' }} ${{ needs.windows.result == 'success' && '--windows' || '' }}
+          node scripts/release-guards.mjs assets "$RELEASE_TAG" "$RUNNER_TEMP/assets.json" ${{ needs.android.result == 'success' && '--android' || '' }} ${{ needs.windows.result == 'success' && '--windows' || '' }} ${{ needs.macos.result == 'success' && '--macos' || '' }}
           mkdir "$RUNNER_TEMP/packages"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/packages"
           cd "$RUNNER_TEMP/packages"
