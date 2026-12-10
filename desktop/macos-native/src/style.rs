@@ -369,8 +369,7 @@ impl Writer<'_> {
                 cell.setBackgroundColor(Some(if header { &ink.raised } else { &ink.paper }));
                 pad(&cell, CELL_PAD.0, CELL_PAD.1);
                 let top = if index == 0 { 4.0 } else { 0.0 };
-                let bottom = if index + 1 == rows.len() { 16.0 } else { 0.0 };
-                margin(&cell, if column == 0 { indent } else { 0.0 }, top, bottom);
+                margin(&cell, if column == 0 { indent } else { 0.0 }, top, 0.0);
                 let para = paragraph(0.0, 0.0, 0.0, 1.25);
                 in_block(&para, objc2::rc::Retained::into_super(cell));
                 if let Some(runs) = cells.get(column) {
@@ -380,6 +379,10 @@ impl Writer<'_> {
                 append(&self.out, "\n", &end);
             }
         }
+        // AppKit drops margins below a table with collapsed borders: a
+        // short empty line gives the space instead.
+        let gap = Look { font: font(9.0, false, false, false), color: ink.text.clone(), paragraph: paragraph(0.0, 0.0, 0.0, 1.0), strike: false, shade: None };
+        append(&self.out, "\n", &gap);
     }
 }
 

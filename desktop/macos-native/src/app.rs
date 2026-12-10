@@ -536,6 +536,13 @@ impl Delegate {
                 clip.scrollToPoint(origin);
                 scroll.reflectScrolledClipView(&clip);
             }
+            (false, Some(scroll), _) => {
+                // The very top, inset included (showing character 0 alone
+                // can leave the top inset scrolled away).
+                let clip = scroll.contentView();
+                clip.scrollToPoint(NSPoint::new(0.0, 0.0));
+                scroll.reflectScrolledClipView(&clip);
+            }
             _ => text.scrollRangeToVisible(objc2_foundation::NSRange::new(0, 0)),
         }
     }
