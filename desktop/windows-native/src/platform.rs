@@ -2382,7 +2382,12 @@ impl Window {
             "smd" => "Reze note\0*.smd\0\0",
             _ => "Obsidian ZIP\0*.zip\0\0",
         };
-        let Some(output) = file_dialog(hwnd, true, filter, suffix) else {
+        let suggested = path
+            .file_stem()
+            .map(|stem| format!("{}.{suffix}", stem.to_string_lossy()));
+        let Some(output) =
+            file_dialog_in(hwnd, true, filter, suffix, path.parent(), suggested.as_deref())
+        else {
             return;
         };
         self.exporting.set(true);
@@ -3968,6 +3973,7 @@ unsafe fn choose_file(parent: HWND, save: bool) -> Option<PathBuf> {
         "Reze notes\0*.md;*.reze;*.fmd;*.smd;*.markdown\0All files\0*.*\0\0",
         "md",
         folder.as_deref(),
+        None,
     )
 }
 
@@ -3977,7 +3983,7 @@ pub(crate) unsafe fn file_dialog(
     filter: &str,
     suffix: &str,
 ) -> Option<PathBuf> {
-    file_dialog_in(parent, save, filter, suffix, None)
+    file_dialog_in(parent, save, filter, suffix, None, None)
 }
 
 unsafe fn file_dialog_in(
@@ -3986,9 +3992,16 @@ unsafe fn file_dialog_in(
     filter: &str,
     suffix: &str,
     folder: Option<&Path>,
+    name: Option<&str>,
 ) -> Option<PathBuf> {
     let initial = folder.map(|folder| wide(&folder.to_string_lossy()));
     let mut file = vec![0_u16; 32_768];
+    // A suggested name, as GTK's save sheet: the note's own, with the new suffix.
+    if let Some(name) = name {
+        for (slot, unit) in file.iter_mut().zip(name.encode_utf16().take(32_000)) {
+            *slot = unit;
+        }
+    }
     let filters = wide(filter);
     let suffix = wide(suffix);
     let mut options = OPENFILENAMEW {
