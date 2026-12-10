@@ -1735,7 +1735,7 @@ impl Window {
             .filter_map(|note| Some((note.path()?.to_owned(), note.mode)))
             .chain(active.path().map(|path| (path.to_owned(), self.mode.get())))
             .collect();
-        if !extra_window() {
+        {
             let mut drafts = std::collections::BTreeMap::new();
             let mut untitled = 0;
             let mut keep = |path: Option<&Path>, text: String| {
@@ -1750,7 +1750,12 @@ impl Window {
                     keep(note.path(), text.clone());
                 }
             }
-            session.drafts = drafts;
+            if extra_window() {
+                // Its own file: the session's drafts are the first window's.
+                crate::window_drafts::write(path, std::process::id(), &drafts)?;
+            } else {
+                session.drafts = drafts;
+            }
         }
         session.new_note_folder = crate::session::NEW_NOTE_FOLDER.lock().ok().and_then(|folder| folder.clone());
         if let Some(choice) = crate::fonts::CHOSEN.lock().ok().and_then(|mut chosen| chosen.take()) {
@@ -5781,6 +5786,13 @@ unsafe extern "system" fn window_proc(
                         MB_OK | MB_ICONERROR,
                     );
                 }
+                // Closed on purpose (allow_close asked about unsaved notes):
+                // its drafts are not a crash's to bring back.
+                if extra_window() {
+                    if let Some(session) = window.session_path.as_deref() {
+                        let _ = std::fs::remove_file(crate::window_drafts::path(session, std::process::id()));
+                    }
+                }
                 DestroyWindow(hwnd);
             }
         }
@@ -5867,6 +5879,21 @@ fn folder_notes(root: &Path) -> Vec<PathBuf> {
 }
 
 /// Started from New window: opens empty and leaves the saved tabs alone.
+/// Whether process `pid` is still running (a second window's drafts are its own until it ends).
+fn process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let running = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE as u32;
+        CloseHandle(handle);
+        running
+    }
+}
+
 fn extra_window() -> bool {
     std::env::args_os().any(|arg| arg == "--new-window")
 }
@@ -6098,8 +6125,14 @@ pub fn run() {
             for path in restored.into_iter().take(24).filter(|path| path.is_file()) {
                 window.open(hwnd, path);
             }
-            // Drafts of notes not reopened above come back too.
-            let drafts = std::mem::take(&mut window.session.borrow_mut().drafts);
+            // Drafts of notes not reopened above come back too, with those
+            // of second windows that crashed.
+            let mut drafts = std::mem::take(&mut window.session.borrow_mut().drafts);
+            let orphans = window
+                .session_path
+                .as_deref()
+                .map(|session| crate::window_drafts::take_orphans(session, process_alive, &mut drafts))
+                .unwrap_or_default();
             for key in drafts.keys().filter(|key| !key.starts_with("untitled:")) {
                 let path = PathBuf::from(key);
                 if path.is_file() && window.document.borrow().path() != Some(path.as_path())
@@ -6112,6 +6145,10 @@ pub fn run() {
                 window.open(hwnd, path);
             }
             window.restore_drafts(hwnd, drafts);
+            // Safe in the session first, then the windows' files go.
+            if !orphans.is_empty() && window.persist().is_ok() {
+                orphans.iter().for_each(|file| drop(std::fs::remove_file(file)));
+            }
         }
         if let Some(path) = std::env::args_os().skip(1).find(|arg| arg != "--new-window") {
             window.open(hwnd, path.into());

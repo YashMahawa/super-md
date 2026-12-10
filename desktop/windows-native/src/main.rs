@@ -62,6 +62,8 @@ mod repair;
 #[cfg(windows)]
 mod session;
 #[cfg(any(windows, test))]
+mod window_drafts;
+#[cfg(any(windows, test))]
 #[allow(dead_code)]
 #[rustfmt::skip]
 #[path = "../../linux-gtk/src/seed.rs"]

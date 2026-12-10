@@ -268,3 +268,4 @@ impl Session {
         self.recent.truncate(12);
     }
 }
+
