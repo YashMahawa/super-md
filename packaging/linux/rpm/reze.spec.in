@@ -20,6 +20,8 @@ Obsoletes:      super-md < %{version}-%{release}
 Requires:       gtk4 >= 4.14
 Requires:       pango >= 1.50
 Requires:       enchant2
+# GIO's TLS module: YouTube thumbnails and titles come over HTTPS.
+Requires:       glib-networking
 Requires:       hicolor-icon-theme
 Requires:       shared-mime-info
 Recommends:     python3 >= 3.10

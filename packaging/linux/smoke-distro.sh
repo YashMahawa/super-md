@@ -8,6 +8,8 @@
 #   e.g. smoke-distro.sh ubuntu-22.04 "$HOME/.local/bin/reze"
 #
 # Needs Xvfb and dbus-run-session; xwd and python3 for the screenshot.
+# SMOKE_REQUIRE_TLS=1 also requires the note's YouTube thumbnail to arrive
+# over HTTPS (GIO's TLS module, glib-networking; needs the network).
 set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
 name=$1; shift
@@ -34,6 +36,8 @@ $$\sum_{n=0}^{\infty} \frac{x^n}{n!} = e^x$$
 ```mermaid
 graph TD; Start --> Running
 ```
+
+[![Me at the zoo](https://img.youtube.com/vi/jNQXAC9IVRw/hqdefault.jpg)](https://www.youtube.com/watch?v=jNQXAC9IVRw)
 NOTE
 
 Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 3>"$work/display" 2>"$work/xvfb.log" &
@@ -74,6 +78,14 @@ wait "$pid" 2>/dev/null || true
 if grep -nE "symbol lookup error|undefined symbol|cannot open shared object|version .GLIBC|panicked at|SIGSEGV|SIGABRT|Aborted|core dumped|Could not register the bundled|-ERROR \*\*|Settings schema .* is not installed" "$log"; then
     echo "smoke: $name: errors in the log" >&2
     status=1
+fi
+if [ "${SMOKE_REQUIRE_TLS-}" = 1 ]; then
+    if ls "$work/home/.cache/reze/youtube/"* >/dev/null 2>&1; then
+        echo "smoke: $name: the YouTube thumbnail came over HTTPS (GIO TLS)"
+    else
+        echo "smoke: $name: no YouTube thumbnail: GIO TLS (glib-networking) is not working" >&2
+        status=1
+    fi
 fi
 if ! grep -q "^Prepared note" "$log"; then
     echo "smoke: $name: the note was never prepared" >&2

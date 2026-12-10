@@ -120,7 +120,9 @@ on AlmaLinux 9 by `bundled/build-runtime.sh` (`package.py appimage
 it needs only glibc ≥ 2.34: Ubuntu 22.04 (Mint 21, Pop!_OS 22.04), Debian
 12, openSUSE Leap 15.6, RHEL/Alma/Rocky 9, Fedora 39 and everything newer.
 The GPU drivers (Mesa, libglvnd), X11/Wayland client libraries, fontconfig
-and FreeType come from the system. `install.sh` checks the system's GTK
+and FreeType come from the system, and so do GIO's modules (glib-networking
+for HTTPS such as YouTube thumbnails, dconf), used when the system's GLib is
+not newer than the bundled one. `install.sh` checks the system's GTK
 and glibc (`install.sh --check` says which build fits) and installs the
 package where it can run, otherwise the AppImage; a package that cannot
 run is removed. What the AppImage lacks against the packages: the GL

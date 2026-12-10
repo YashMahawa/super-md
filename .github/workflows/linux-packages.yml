@@ -477,8 +477,9 @@ jobs:
     # Each distribution people use, in a clean container: install.sh --check
     # names the build that fits, that build is installed (the system
     # package where GTK is 4.14+, else the AppImage through the installer)
-    # and Reze starts on a virtual display with a note open
-    # (smoke-distro.sh; log and screenshot in the artifact). Systems that
+    # and Reze starts on a virtual display with a note open, fetching its
+    # YouTube thumbnail over GIO TLS (smoke-distro.sh; log and screenshot
+    # in the artifact). Systems that
     # take the package also run the AppImage, as AppImage users there do.
     needs: [build, rpm, appimage]
     runs-on: ubuntu-24.04
@@ -505,15 +506,18 @@ jobs:
             apt) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb dbus \
                    x11-apps python3 python3-venv fonts-dejavu-core libgl1-mesa-dri libegl1 libgles2 libgl1 \
                    libwayland-client0 libwayland-cursor0 libwayland-egl1 libx11-6 libx11-xcb1 libxcb-render0 libxcb-shm0 \
-                   libfontconfig1 libfreetype6 openssl ca-certificates xdg-utils shared-mime-info desktop-file-utils binutils ;;
+                   libfontconfig1 libfreetype6 glib-networking openssl ca-certificates xdg-utils shared-mime-info \
+                   desktop-file-utils binutils ;;
             dnf) dnf -y --setopt=strict=0 install xorg-x11-server-Xvfb dbus-daemon dbus-tools xorg-x11-apps python3 \
                    dejavu-sans-fonts mesa-dri-drivers mesa-libEGL mesa-libGL libglvnd-gles libwayland-client \
-                   libwayland-cursor libwayland-egl libX11 libX11-xcb libxcb fontconfig freetype openssl findutils \
+                   libwayland-cursor libwayland-egl libX11 libX11-xcb libxcb fontconfig freetype glib-networking \
+                   ca-certificates openssl findutils \
                    procps-ng xdg-utils binutils ;;
             # Leap's python3 is 3.6; package.py (which signs the test release) needs 3.7+.
             zypper) zypper -n install --no-recommends tar gzip xorg-x11-server-Xvfb dbus-1 xwd python311 dejavu-fonts \
                    Mesa-dri Mesa-libEGL1 Mesa-libGL1 Mesa-libGLESv2-2 libwayland-client0 libwayland-cursor0 \
-                   libwayland-egl1 libX11-6 libX11-xcb1 libxcb-render0 libxcb-shm0 fontconfig libfreetype6 openssl \
+                   libwayland-egl1 libX11-6 libX11-xcb1 libxcb-render0 libxcb-shm0 fontconfig libfreetype6 glib-networking \
+                   ca-certificates openssl \
                    xdg-utils binutils ;;
           esac
       - uses: actions/checkout@v4
@@ -548,12 +552,14 @@ jobs:
         if: matrix.fits == 'package'
         run: |
           ! ldd /usr/lib/reze/bin/reze | grep 'not found'
-          SMOKE_OUT=smoke-out sh packaging/linux/smoke-distro.sh "${{ matrix.name }}-package" reze
+          SMOKE_REQUIRE_TLS=1 SMOKE_OUT=smoke-out sh packaging/linux/smoke-distro.sh "${{ matrix.name }}-package" reze
       - name: One-line installer (AppImage, throwaway release key)
         run: |
           openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/test.pem"
           export SUPERMD_TEST_RELEASE_KEY="$(openssl pkey -in "$RUNNER_TEMP/test.pem" -pubout -outform DER | base64 -w0)"
           mkdir release && cp dist/Reze-*-x86_64.AppImage release/
+          # Containers have no /dev/fuse (Fedora's has fusermount, so the launcher would try FUSE).
+          export APPIMAGE_EXTRACT_AND_RUN=1
           python=$(command -v python3.11 || command -v python3)
           "$python" packaging/linux/package.py sums --dir release --key "$RUNNER_TEMP/test.pem" --public "$SUPERMD_TEST_RELEASE_KEY"
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
@@ -571,7 +577,7 @@ jobs:
           # Enchant may come from the bundled fallback (AppRun adds it where the system has none).
           ! LD_LIBRARY_PATH="$RUNNER_TEMP/squashfs-root/usr/lib/reze/lib/fallback" \
             ldd "$RUNNER_TEMP/squashfs-root/usr/lib/reze/bin/reze" | grep 'not found'
-          SMOKE_OUT="$GITHUB_WORKSPACE/smoke-out" sh packaging/linux/smoke-distro.sh "${{ matrix.name }}-appimage" "$HOME/.local/bin/reze"
+          SMOKE_REQUIRE_TLS=1 SMOKE_OUT="$GITHUB_WORKSPACE/smoke-out" sh packaging/linux/smoke-distro.sh "${{ matrix.name }}-appimage" "$HOME/.local/bin/reze"
           sh packaging/linux/install.sh --uninstall
           test ! -e "$HOME/.local/bin/reze"
       - uses: actions/upload-artifact@v4

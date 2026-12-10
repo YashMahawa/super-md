@@ -65,7 +65,9 @@ MIN_GTK = "4.14"
 MIN_GLIBC = "2.39"
 DEB_DEPENDS = (
     f"libgtk-4-1 (>= {MIN_GTK}), libpango-1.0-0 (>= 1.50), libglib2.0-0t64 | libglib2.0-0, "
-    f"libcairo2, libgdk-pixbuf-2.0-0, libgraphene-1.0-0, libenchant-2-2, libgcc-s1, libc6 (>= {MIN_GLIBC})"
+    f"libcairo2, libgdk-pixbuf-2.0-0, libgraphene-1.0-0, libenchant-2-2, libgcc-s1, libc6 (>= {MIN_GLIBC}), "
+    # GIO's TLS module: YouTube thumbnails and titles come over HTTPS.
+    "glib-networking"
 )
 SUMS = "SHA256SUMS-linux"
 
@@ -187,12 +189,30 @@ export APPDIR="${APPDIR:-$here}"
 # Reze starts see the system as it is.
 APPRUN_RUNTIME = """\
 export GSETTINGS_SCHEMA_DIR="$here/usr/lib/reze/share/glib-2.0/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
+# HTTPS (YouTube thumbnails) uses the system's GIO modules: its TLS module
+# (glib-networking) knows the system's certificates, and dconf keeps
+# settings. A module built for an older GLib loads into this newer one;
+# one from a newer GLib might need functions this one lacks, so then none.
+for dir in /usr/lib/x86_64-linux-gnu/gio/modules /usr/lib64/gio/modules /usr/lib/gio/modules; do
+    [ -d "$dir" ] || continue
+    for glib in "${dir%/gio/modules}"/libglib-2.0.so.0.*; do
+        minor=${glib##*.so.0.}; minor=${minor%%.*}
+        case "$minor" in ''|*[!0-9]*) continue ;; esac
+        if [ $((minor / 100)) -le @GLIB_MINOR@ ]; then
+            export GIO_EXTRA_MODULES="$dir${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
+        fi
+        break
+    done
+    break
+done
 # Spell checking uses the system's Enchant, which finds the system's
 # dictionaries; only a system without it gets the bundled copy.
 if ! { /sbin/ldconfig -p 2>/dev/null || ldconfig -p 2>/dev/null; } | grep -q 'libenchant-2\\.so\\.2 '; then
     export LD_LIBRARY_PATH="$here/usr/lib/reze/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 """
+
+GLIB_FAMILY = ("libglib-2.0.so.0", "libgobject-2.0.so.0", "libgio-2.0.so.0", "libgmodule-2.0.so.0")
 
 # Bundled only as a fallback (see APPRUN_RUNTIME): the system's copy knows
 # where the system keeps its plug-ins and data.
@@ -223,6 +243,15 @@ def linked_libraries(paths: list[Path], runtime: Path) -> dict[str, Path]:
     return found
 
 
+def glib_minor(runtime: Path) -> int:
+    """The bundled GLib's minor version (84 for 2.84.4), from its library name."""
+    names = [p.name for p in (runtime / "lib").glob("libglib-2.0.so.0.*")]
+    match = re.search(r"\.so\.0\.(\d+)\.", " ".join(names) + " ")
+    if not match:
+        sys.exit(f"no libglib-2.0.so.0.* in {runtime}/lib")
+    return int(match.group(1)) // 100
+
+
 def bundle_runtime(appdir: Path, runtime: Path) -> list[str]:
     """Copy the GTK runtime the binary links (bundled/build-runtime.sh) into
     usr/lib/reze/lib and point the binary and every library there with
@@ -249,6 +278,15 @@ def bundle_runtime(appdir: Path, runtime: Path) -> list[str]:
         (libdir / name).chmod(0o755)
         bundled.append(name)
     patchelf = shutil.which("patchelf") or sys.exit("patchelf is required")
+    # System libraries loaded into Reze (Enchant, GIO modules) need GLib by
+    # soname and have no RUNPATH: had they loaded it first, the system's
+    # older copy would stand in for the bundled one. As direct dependencies
+    # of the binary, the bundled GLib libraries are always loaded first.
+    needed = subprocess.run([patchelf, "--print-needed", str(binary)], check=True, capture_output=True,
+                            text=True).stdout.split()
+    for soname in GLIB_FAMILY:
+        if soname in bundled and soname not in needed:
+            subprocess.run([patchelf, "--add-needed", soname, str(binary)], check=True)
     for path, origin in ([(binary, "$ORIGIN/../lib"), (loaders / svg.name, "$ORIGIN/../../..")] +
                          [(libdir / name, "$ORIGIN/.." if name.startswith("fallback/") else "$ORIGIN")
                           for name in bundled]):
@@ -288,7 +326,8 @@ def build_appimage(args) -> Path:
         appdir = staging.stage(Path(work) / "Reze.AppDir", "appimage", gtk, engine)
         if args.runtime_prefix:
             bundle_runtime(appdir, args.runtime_prefix)
-        (appdir / "AppRun").write_text(APPRUN.replace("@RUNTIME@", APPRUN_RUNTIME if args.runtime_prefix else ""))
+        runtime = APPRUN_RUNTIME.replace("@GLIB_MINOR@", str(glib_minor(args.runtime_prefix))) if args.runtime_prefix else ""
+        (appdir / "AppRun").write_text(APPRUN.replace("@RUNTIME@", runtime))
         (appdir / "AppRun").chmod(0o755)
         shutil.copyfile(appdir / f"usr/share/applications/{APP_ID}.desktop", appdir / f"{APP_ID}.desktop")
         shutil.copyfile(appdir / f"usr/share/icons/hicolor/256x256/apps/{APP_ID}.png", appdir / f"{APP_ID}.png")
