@@ -103,6 +103,11 @@ impl OpenNote {
         Ok(target)
     }
 
+    /// Whether another program changed the note since it was opened or saved.
+    pub fn changed_on_disk(&self) -> bool {
+        fingerprint(&self.path).is_ok_and(|now| now != self.loaded)
+    }
+
     pub fn save(&mut self, markdown: String) -> Result<()> {
         if fingerprint(&self.path)? != self.loaded {
             bail!("The note changed on disk. Use Save As to save a separate copy.");

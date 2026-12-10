@@ -345,6 +345,8 @@ struct Window {
     bar_drag: Cell<Option<i32>>,
     bar_line: Cell<isize>,
     source_loaded: Cell<bool>,
+    /// The note changed on disk while it had unsaved edits, and that was said.
+    disk_notice: Cell<bool>,
     editor_fonts: OnceCell<crate::fonts::Bundled>,
     live: RefCell<Option<live::Projection>>,
     /// Set while Read is shown after Live: Live's styling stays in the hidden
@@ -1975,6 +1977,37 @@ impl Window {
             inactive.insert(self.active.get(), old);
             self.active.set(inactive.len());
         }
+        self.activate(parent);
+    }
+
+    /// Coming back to the window: a note another program changed reloads
+    /// when it has no unsaved edits (as Android does); with edits, it says
+    /// so once and keeps them (saving then asks for Save As).
+    unsafe fn check_disk(&self, parent: HWND) {
+        let (path, dirty) = {
+            let document = self.document.borrow();
+            match document.file.as_ref() {
+                Some(file) if file.changed_on_disk() => (file.path.clone(), document.dirty),
+                _ => return,
+            }
+        };
+        if dirty {
+            if !self.disk_notice.replace(true) {
+                message(
+                    parent,
+                    "This note changed on disk. Your unsaved edits are kept here; use Save As to keep both versions.",
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
+            return;
+        }
+        let Ok(file) = OpenNote::open(&path) else { return };
+        {
+            let mut document = self.document.borrow_mut();
+            document.file = Some(file);
+            document.draft = None;
+        }
+        self.disk_notice.set(false);
         self.activate(parent);
     }
 
@@ -4875,6 +4908,9 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam == SIDEBAR_TIMER => window.sidebar_frame(hwnd),
         WM_ACTIVATE => {
             InvalidateRect(window.reader.get(), null(), 0);
+            if wparam & 0xffff != 0 {
+                window.check_disk(hwnd);
+            }
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         WM_SYSCOLORCHANGE | WM_SETTINGCHANGE => {
@@ -5421,6 +5457,7 @@ pub fn run() {
     let window = Box::new(Window {
         source: Cell::new(null_mut()),
         source_loaded: Cell::new(false),
+        disk_notice: Cell::new(false),
         editor_fonts: OnceCell::new(),
         live: RefCell::new(None),
         live_parked: Cell::new(None),
