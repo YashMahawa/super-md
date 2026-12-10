@@ -50,6 +50,8 @@ pub(super) struct LiveEditor {
     lists: RefCell<std::collections::HashMap<(u8, i32), gtk::TextTag>>,
     /// Source's hanging indents by marker width in pixels.
     hangs: RefCell<std::collections::HashMap<i32, gtk::TextTag>>,
+    /// Code colours in fenced blocks (`syntax::KINDS` order), as Read's.
+    syntax: [gtk::TextTag; 7],
 }
 
 impl LiveEditor {
@@ -100,6 +102,7 @@ impl LiveEditor {
             title_kinds: RefCell::new(std::collections::HashMap::new()),
             lists: RefCell::new(std::collections::HashMap::new()),
             hangs: RefCell::new(std::collections::HashMap::new()),
+            syntax: std::array::from_fn(|_| gtk::TextTag::new(None)),
         });
         for tag in editor
             .tags()
@@ -107,6 +110,10 @@ impl LiveEditor {
             .into_iter()
             .chain([&editor.reveal, &editor.code_block, &editor.code_fence])
         {
+            editor.buffer.tag_table().add(tag);
+        }
+        // Above the code tag, so a keyword's colour wins over code's own.
+        for tag in &editor.syntax {
             editor.buffer.tag_table().add(tag);
         }
         // Lowest priority: a next line that sets its own space above (a
@@ -236,6 +243,7 @@ impl LiveEditor {
                 .values()
                 .chain(self.title_kinds.borrow().values())
                 .chain(self.hangs.borrow().values())
+                .chain(self.syntax.iter())
             {
                 clear_tag(&self.buffer, tag, &start, &end);
             }
@@ -285,6 +293,18 @@ impl LiveEditor {
         self.marker.set_foreground_rgba(Some(&quiet));
         self.properties.set_foreground_rgba(Some(&quiet));
         self.code.set_foreground_rgba((!live).then_some(&code));
+        // Read's highlight.js colours, comments quiet and italic.
+        let surface = crate::appearance::Skin::role("surface");
+        let dark = 0.2126 * surface.red() + 0.7152 * surface.green() + 0.0722 * surface.blue() < 0.5;
+        for (kind, tag) in crate::syntax::KINDS.iter().zip(&self.syntax) {
+            if *kind == crate::syntax::Kind::Comment {
+                let muted = crate::appearance::Skin::role("muted");
+                tag.set_foreground_rgba(Some(&if dark { muted } else { rgba("#5d6675") }));
+                tag.set_style(pango::Style::Italic);
+            } else {
+                tag.set_foreground(Some(crate::syntax::color(*kind, dark)));
+            }
+        }
         self.code_fence.set_foreground_rgba(Some(&quiet));
         self.math.set_foreground_rgba(Some(&formula));
         self.math_command.set_foreground_rgba(Some(&if live { formula } else { command }));
@@ -401,6 +421,7 @@ impl LiveEditor {
             self.sync_lists(&text, &spans, &offset_at);
         }
         self.sync_hangs((!self.live.get()).then_some(text.as_str()));
+        self.sync_syntax(&text, &spans);
         let block_ranges: Vec<_> = blocks.iter().map(|(block, _)| offset_at(block.start)..offset_at(block.end)).collect();
         let fence_ranges: Vec<_> = blocks
             .iter()
@@ -536,6 +557,36 @@ impl LiveEditor {
         }
         for (key, tag) in lists.iter() {
             let mut ranges = wanted.remove(key).unwrap_or_default();
+            ranges.sort_unstable_by_key(|range| range.start);
+            self.update_tag(tag, &ranges);
+        }
+    }
+
+    /// Fenced code coloured by its language, as Read colours it.
+    fn sync_syntax(&self, text: &str, spans: &[smd_document::LiveSpan]) {
+        let mut wanted: [Vec<Range<i32>>; 7] = Default::default();
+        let (mut last_byte, mut last_char) = (0usize, 0i32);
+        for (block, fences) in fenced_blocks(text, spans) {
+            let Some(opening) = fences.first() else { continue };
+            let body_start = (opening.end + 1).min(block.end);
+            let body_end = fences.get(1).map_or(block.end, |closing| closing.start);
+            if body_start >= body_end || body_end - body_start > 200_000 || body_start < last_byte {
+                continue;
+            }
+            let language = text[opening.clone()]
+                .trim_start_matches([' ', '`', '~'])
+                .split(|c: char| c.is_whitespace() || c == '{')
+                .next()
+                .unwrap_or_default();
+            last_char += text[last_byte..body_start].chars().count() as i32;
+            last_byte = body_start;
+            for (from, to, kind) in crate::syntax::spans(language, &text[body_start..body_end]) {
+                if let Some(index) = crate::syntax::KINDS.iter().position(|known| *known == kind) {
+                    wanted[index].push(last_char + from as i32..last_char + to as i32);
+                }
+            }
+        }
+        for (tag, mut ranges) in self.syntax.iter().zip(wanted) {
             ranges.sort_unstable_by_key(|range| range.start);
             self.update_tag(tag, &ranges);
         }
@@ -951,3 +1002,41 @@ mod hang_tests {
     }
 }
 
+
+#[cfg(test)]
+mod syntax_tests {
+    use super::LiveEditor;
+    use gtk::prelude::*;
+
+    /// Fenced code is coloured in Source and Live by its language, with
+    /// Read's colours; prose and unknown languages are left alone.
+    #[gtk::test]
+    fn fenced_code_is_coloured_in_both_editors() {
+        let buffer = gtk::TextBuffer::new(None);
+        buffer.set_text("def x\n\n```python\ndef area(r):\n    return 2  # two\n```\n\n```text\ndef plain\n```\n");
+        let view = crate::decorations::ReaderView::new();
+        view.set_buffer(Some(&buffer));
+        let editor = LiveEditor::attach(buffer.clone(), view.upcast_ref());
+        for live in [false, true] {
+            editor.set_mode(true, live);
+            let at = |offset: i32| {
+                let iter = buffer.iter_at_offset(offset);
+                crate::syntax::KINDS
+                    .iter()
+                    .zip(&editor.syntax)
+                    .find(|(_, tag)| iter.has_tag(*tag))
+                    .map(|(kind, _)| *kind)
+            };
+            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).to_string();
+            let offset = |needle: &str| text[..text.find(needle).unwrap()].chars().count() as i32;
+            assert_eq!(at(offset("def area")), Some(crate::syntax::Kind::Keyword), "live {live}");
+            assert_eq!(at(offset("area(")), Some(crate::syntax::Kind::Function));
+            assert_eq!(at(offset("2  #")), Some(crate::syntax::Kind::Number));
+            assert_eq!(at(offset("# two")), Some(crate::syntax::Kind::Comment));
+            assert_eq!(at(0), None, "prose is not code");
+            assert_eq!(at(offset("def plain")), None, "no grammar for text");
+            assert_eq!(at(offset("```python") + 3), None, "the fence line stays as it is");
+            editor.set_mode(false, false);
+        }
+    }
+}

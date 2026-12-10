@@ -86,7 +86,7 @@ fn transfer(url: &str, limit: usize, headers: &[(&str, &str)], timeout: u32, sin
         connection.output_stream().write_all(message.as_bytes(), gio::Cancellable::NONE).ok()?;
         let input = connection.input_stream();
         let mut buffer = vec![0u8; 64 * 1024];
-        let mut read = |buffer: &mut [u8]| input.read(buffer, gio::Cancellable::NONE).ok();
+        let read = |buffer: &mut [u8]| input.read(buffer, gio::Cancellable::NONE).ok();
         // The head: up to the blank line.
         let mut head = Vec::new();
         let split = loop {
