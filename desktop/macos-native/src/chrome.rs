@@ -334,6 +334,8 @@ pub struct State {
     handler: OnceCell<Handler>,
     /// The slider follows the pointer while it is held.
     sliding: Cell<Option<usize>>,
+    /// Clicks on the header row, which the title bar would take.
+    monitor: OnceCell<Retained<AnyObject>>,
 }
 
 define_class!(
@@ -427,7 +429,40 @@ impl ChromeView {
         this.ivars().inset.set(84.0);
         let _ = this.ivars().handler.set(Box::new(handler));
         this.relayout();
+        // The header row lies under the (transparent) title bar, which
+        // takes its clicks for itself: a click on one of its controls is
+        // answered here first; elsewhere the title bar still moves the window.
+        let target = this.clone();
+        let block = block2::RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit hands the monitor a live event.
+            let shown = unsafe { event.as_ref() };
+            if target.header_click(shown) {
+                std::ptr::null_mut()
+            } else {
+                event.as_ptr()
+            }
+        });
+        let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(objc2_app_kit::NSEventMask::LeftMouseDown, &block) };
+        if let Some(monitor) = monitor {
+            let _ = this.ivars().monitor.set(monitor);
+        }
         this
+    }
+
+    fn header_click(&self, event: &NSEvent) -> bool {
+        let Some(window) = self.window() else { return false };
+        if event.windowNumber() != window.windowNumber() {
+            return false;
+        }
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        if point.y < 0.0 || point.y >= layout::HEADER || point.x < 0.0 || point.x > self.bounds().size.width {
+            return false;
+        }
+        if layout::hit(&self.ivars().items.borrow(), point.x, point.y).is_none() {
+            return false;
+        }
+        self.press(event);
+        true
     }
 
     pub fn set_strip(&self, strip: Strip) {
