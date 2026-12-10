@@ -47,6 +47,8 @@ class FontLibrary(private val context: Context) {
         try { stream.write(data.toString().toByteArray()); atomic.finishWrite(stream) } catch (error: Exception) { atomic.failWrite(stream); throw error }
         family
     }
+    /** The imported file holding [family], for drawing Read in it. */
+    fun fileFor(family: String): File? = records().find { family in it.second }?.first
     fun reader(family: String): JSONObject {
         val file = records().find { family in it.second }?.first ?: error("Imported font is unavailable")
         return JSONObject().put("family", family).put("data", "data:font/ttf;base64," + Base64.encodeToString(file.readBytes(), Base64.NO_WRAP))

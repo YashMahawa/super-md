@@ -1635,6 +1635,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         media.saveAgentMedia(args, noteLocation()).also { readerFolderIndex.clear() }
     }
     fun noteLocation(uri: Uri) = studioSettings.noteLocation(uri)
+    fun importedFontFile(family: String): java.io.File? = fonts.fileFor(family)
     fun reading(widthPercent: Float? = null, lineHeight: Float? = null, autosave: Boolean? = null) =
         studioSettings.reading(widthPercent, lineHeight, autosave)
     fun writing(spellCheck: Boolean? = null, grammarCheck: Boolean? = null) = studioSettings.writing(spellCheck, grammarCheck)

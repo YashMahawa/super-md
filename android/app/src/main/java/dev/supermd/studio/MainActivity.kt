@@ -1410,6 +1410,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                                 // An accent tint that keeps text, maths and code readable under a selection.
                                 editor.highlightColor = palette.primary.copy(alpha = if (dark) .34f else .26f).toArgb()
                                 editor.look = look
+                                editor.useReadingFont(NativeLiveEditor.readingTypeface(editor.context, state.font) { model.importedFontFile(it) })
                                 editor.bind(state.active.content, palette.onSurface.toArgb(), liveSize, state.lineHeight, (if (chromeShown) chromeHeight else 0) + gutter, gutter)
                             },
                             onRelease = { editor ->
@@ -1469,6 +1470,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             svgAppearance = state.svgAppearance,
                             onZoom = { model.readerZoom(it * 100f, state.fullscreen) },
                             lineHeight = state.lineHeight,
+                            fontFamily = remember(state.font, state.customFonts) { readingFontFamily(state.font) { model.importedFontFile(it) } },
+                            widthPercent = state.widthPercent,
                             query = nativeQuery,
                             searchRequest = nativeSearchRequest,
                             searchDirection = nativeSearchDirection,

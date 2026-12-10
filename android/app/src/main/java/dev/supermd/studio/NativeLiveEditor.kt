@@ -75,7 +75,7 @@ internal class NativeLiveEditor(
     private var ready = false
 
     init {
-        if (!sourceMode) typeface = Typeface.DEFAULT
+        if (!sourceMode) typeface = base
         doOnLayout { schedule(0) }
         ready = true
     }
@@ -326,7 +326,7 @@ internal class NativeLiveEditor(
     }
 
     override val maxLeading: Float get() = Float.MAX_VALUE
-    override val hangingIndents: Boolean get() = false
+    override val hangingIndents: Boolean get() = sourceMode
 
     override fun tappedAt(x: Float, y: Float): Boolean {
         val content = text ?: return false
@@ -585,6 +585,14 @@ internal class NativeLiveEditor(
         }
     }
 
+    /** Live writes in the reading font; Source stays monospaced. */
+    fun useReadingFont(face: Typeface) {
+        if (sourceMode || typeface === face) return
+        setBase(face)
+        typeface = face
+        restyle(force = true)
+    }
+
     companion object {
         /** Works out Live's layout for [source] off the main thread, ready for the switch. */
         suspend fun prefetch(source: String) {
@@ -614,9 +622,28 @@ internal class NativeLiveEditor(
         /** What Source colours; the rest (indents, rules, pictures) belongs to Live. */
         val SOURCE_STYLES = setOf("heading", "bold", "italic", "strike", "code", "math", "link", "calloutTitle")
         // Measuring calls style spans constantly; create each face once.
-        val BOLD: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        val ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
-        val BOLD_ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
+        var BOLD: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); private set
+        var ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC); private set
+        var BOLD_ITALIC: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC); private set
+        private var base: Typeface = Typeface.DEFAULT
+        private fun setBase(face: Typeface) {
+            if (face === base) return
+            base = face
+            BOLD = Typeface.create(face, Typeface.BOLD); ITALIC = Typeface.create(face, Typeface.ITALIC)
+            BOLD_ITALIC = Typeface.create(face, Typeface.BOLD_ITALIC)
+        }
+        private val faces = HashMap<String, Typeface>()
+        /** The Android face for the reading font setting (Manrope by default), as Read uses. */
+        fun readingTypeface(context: android.content.Context, font: String, imported: (String) -> java.io.File?): Typeface = faces.getOrPut(font) {
+            when (font) {
+                "Manrope", "sans", "" -> androidx.core.content.res.ResourcesCompat.getFont(context, dev.agichaos.reze.R.font.manrope)
+                "mono" -> androidx.core.content.res.ResourcesCompat.getFont(context, dev.agichaos.reze.R.font.jetbrains_mono)
+                "serif" -> Typeface.SERIF
+                "roboto", "noto" -> Typeface.SANS_SERIF
+                "system" -> Typeface.DEFAULT
+                else -> imported(font)?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() }
+            } ?: Typeface.DEFAULT
+        }
     }
 }
 

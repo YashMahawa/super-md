@@ -265,6 +265,8 @@ internal fun NativeDocumentRead(
     size: Float,
     lineHeight: Float,
     query: String,
+    fontFamily: FontFamily = FontFamily.Default,
+    widthPercent: Float = 100f,
     searchRequest: Int,
     searchDirection: Int,
     jump: Int?,
@@ -380,11 +382,15 @@ internal fun NativeDocumentRead(
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight, centerLock) { androidx.compose.runtime.CompositionLocalProvider(LocalFormulaSharpness provides formulaSharpness(zoom)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The reading width setting sets the column; the rest is even margins.
+        val side = ((maxWidth.value - readingColumn(maxWidth.value, widthPercent)) / 2f).coerceAtLeast(12f).dp
+        androidx.compose.material3.ProvideTextStyle(LocalTextStyle.current.copy(fontFamily = fontFamily)) {
         LazyColumn(
             state = list,
             // Transparent, so the theme's artwork and pattern show behind the page.
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = chromeHeight + 18.dp, bottom = 64.dp),
+            contentPadding = PaddingValues(start = side, end = side, top = chromeHeight + 18.dp, bottom = 64.dp),
         ) {
             items(items.size, key = { "${readItemOffset(items[it])}:$it" }, contentType = { items[it]::class }) { index ->
                 // Front matter shows as a properties card above the first block (indices stay jump targets).
@@ -398,6 +404,7 @@ internal fun NativeDocumentRead(
                 }
             }
         }
+        } }
     } } }
     ReadScrollbar(list, chromeHeight) }
 }

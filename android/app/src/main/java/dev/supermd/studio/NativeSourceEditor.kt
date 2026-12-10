@@ -206,7 +206,8 @@ internal open class NativeSourceEditor(
         while (start <= end && start <= length) {
             val lineEnd = text.indexOf('\n', start).let { if (it < 0) length else it }
             val spanEnd = if (lineEnd < length) lineEnd + 1 else lineEnd
-            for (old in text.getSpans(start, lineEnd, HangingIndent::class.java)) text.removeSpan(old)
+            // Only this line's own mark: the previous line's ends where this one starts.
+            for (old in text.getSpans(start, lineEnd, HangingIndent::class.java)) if (text.getSpanStart(old) == start) text.removeSpan(old)
             val prefix = MarkdownEditing.hangingPrefix(text, start, lineEnd)
             if (prefix > 0 && spanEnd > start) {
                 val width = paint.measureText(text, start, start + prefix).toInt()
