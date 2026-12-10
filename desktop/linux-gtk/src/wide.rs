@@ -265,27 +265,9 @@ pub(super) fn make(scroller: &gtk::ScrolledWindow) {
                 fade.adjustment_changed();
             }
         });
-        // ‹ › step the block sideways (in Read the page passes clicks on:
-        // `step_cards::open_click` finds any anchored button).
-        let arrow = |label: &str, tip: &str, direction: f64| {
-            let button = gtk::Button::with_label(label);
-            button.add_css_class("wide-arrow");
-            button.set_focus_on_click(false);
-            button.set_can_focus(false);
-            button.set_visible(false);
-            crate::glass::tip(&button, tip);
-            button.update_property(&[gtk::accessible::Property::Label(tip)]);
-            let adjustment = adjustment.clone();
-            button.connect_clicked(move |_| {
-                let step = (adjustment.page_size() * 0.8).max(40.0) * direction;
-                adjustment.set_value((adjustment.value() + step).clamp(0.0, adjustment.upper() - adjustment.page_size()));
-            });
-            button.set_parent(&fade);
-            button
-        };
-        let back = arrow("‹", crate::i18n::tr("Scroll left"), -1.0);
-        let forward = arrow("›", crate::i18n::tr("Scroll right"), 1.0);
-        fade.imp().arrows.replace(Some((back, forward)));
+        // No ‹ › buttons over the block: they covered the formula's ends.
+        // The edge fades and the block's own indicator show there is more;
+        // the wheel, a drag on the indicator and the keyboard scroll it.
         fade.imp().adjustment.replace(Some(adjustment));
         scroller.set_child(Some(&fade));
         // The block's own indicator replaces GTK's scrollbar.

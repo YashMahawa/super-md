@@ -39,7 +39,7 @@ CloseApplications=yes
 
 [Tasks]
 Name: desktopicon; Description: "Create a &desktop shortcut"; Flags: unchecked
-Name: smdassoc; Description: "Open .smd notes with Reze"
+Name: smdassoc; Description: "Open .reze and .smd notes with Reze"
 Name: mdassoc; Description: "Add Reze to ""Open with"" for .md files"
 
 [Files]
@@ -55,9 +55,12 @@ Name: "{autodesktop}\Reze"; Filename: "{app}\Reze.exe"; Tasks: desktopicon
 Root: HKA; Subkey: "Software\Classes\Reze.Note"; ValueType: string; ValueName: ""; ValueData: "Reze note"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Reze.Note\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Reze.exe,0"
 Root: HKA; Subkey: "Software\Classes\Reze.Note\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Reze.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.reze"; ValueType: string; ValueName: ""; ValueData: "Reze.Note"; Flags: uninsdeletevalue; Tasks: smdassoc
 Root: HKA; Subkey: "Software\Classes\.smd"; ValueType: string; ValueName: ""; ValueData: "Reze.Note"; Flags: uninsdeletevalue; Tasks: smdassoc
+Root: HKA; Subkey: "Software\Classes\.reze\OpenWithProgids"; ValueType: string; ValueName: "Reze.Note"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.smd\OpenWithProgids"; ValueType: string; ValueName: "Reze.Note"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.md\OpenWithProgids"; ValueType: string; ValueName: "Reze.Note"; ValueData: ""; Flags: uninsdeletevalue; Tasks: mdassoc
+Root: HKA; Subkey: "Software\Classes\Applications\Reze.exe\SupportedTypes"; ValueType: string; ValueName: ".reze"; ValueData: ""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\Reze.exe\SupportedTypes"; ValueType: string; ValueName: ".smd"; ValueData: ""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\Reze.exe\SupportedTypes"; ValueType: string; ValueName: ".md"; ValueData: ""
 

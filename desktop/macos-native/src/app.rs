@@ -1094,7 +1094,7 @@ impl Delegate {
             PathBuf::from(path.to_string())
         };
         // Markdown unless the name asks for Reze's portable note.
-        let portable = matches!(path.extension().and_then(|e| e.to_str()), Some("smd" | "fmd"));
+        let portable = matches!(path.extension().and_then(|e| e.to_str()), Some("reze" | "smd" | "fmd"));
         let keep = matches!(*self.ivars().container.borrow(), Some(crate::note::Container::Portable { .. }));
         if portable && !keep {
             *self.ivars().container.borrow_mut() = Some(crate::note::Container::portable());

@@ -17,7 +17,7 @@ impl Format {
         match self {
             Self::Pdf { .. } => "pdf",
             Self::Obsidian => "zip",
-            Self::Portable => "smd",
+            Self::Portable => "reze",
         }
     }
 }

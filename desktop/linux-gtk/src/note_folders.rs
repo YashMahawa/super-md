@@ -26,7 +26,7 @@ const MAX_EXPANDED: usize = 2000;
 /// The note extensions that make a folder worth showing.
 fn holds_note(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|suffix| {
-        ["md", "markdown", "smd", "fmd"].iter().any(|extension| suffix.eq_ignore_ascii_case(extension))
+        ["md", "markdown", "reze", "smd", "fmd"].iter().any(|extension| suffix.eq_ignore_ascii_case(extension))
     })
 }
 

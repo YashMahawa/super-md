@@ -144,7 +144,7 @@ pub fn create(path: &Path, markdown: String, original: Option<&OpenNote>) -> Res
         .join(path.file_name().context("Missing note name")?);
     let note = if matches!(
         extension(&path).to_ascii_lowercase().as_str(),
-        "smd" | "fmd"
+        "reze" | "smd" | "fmd"
     ) {
         let assets = match original.map(|original| original.note.as_ref()) {
             Some(Note::Portable { document, .. }) => document.assets.clone(),
@@ -153,7 +153,7 @@ pub fn create(path: &Path, markdown: String, original: Option<&OpenNote>) -> Res
         let document = PortableDocument::new(markdown, assets);
         Note::Portable {
             document,
-            compressed: extension(&path).eq_ignore_ascii_case("smd"),
+            compressed: ["smd", "reze"].iter().any(|e| extension(&path).eq_ignore_ascii_case(e)),
         }
     } else {
         if matches!(original.map(|original| original.note.as_ref()), Some(Note::Portable { document, .. }) if !document.assets.is_empty())

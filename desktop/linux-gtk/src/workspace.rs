@@ -700,7 +700,7 @@ fn is_note(info: &gio::FileInfo) -> bool {
 
 pub(super) fn is_note_path(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|suffix| {
-        ["md", "markdown", "smd", "fmd", "txt"]
+        ["md", "markdown", "reze", "smd", "fmd", "txt"]
             .iter()
             .any(|extension| suffix.eq_ignore_ascii_case(extension))
     })

@@ -13,7 +13,7 @@
       Reze — fast native Markdown notes. Reze (formerly Super MD) is a native
       Markdown editor and reader for study notes. It typesets
       LaTeX maths, renders Mermaid and SVG diagrams, keeps images inside portable
-      .smd notes, and exports print-ready PDFs without a browser.
+      .reze notes, and exports print-ready PDFs without a browser.
     </p>
     <p>
       AI agents such as Claude, Codex, Gemini CLI and Cursor can read and edit the

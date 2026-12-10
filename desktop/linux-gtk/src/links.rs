@@ -109,7 +109,7 @@ pub(super) fn resolve_link(source: &Path, workspace: &Path, relative: &str) -> O
     if crate::workspace::is_note_path(Path::new(relative)) {
         return None;
     }
-    for extension in ["md", "smd"] {
+    for extension in ["md", "reze", "smd"] {
         if let Some(path) = resolve_note(source, workspace, &format!("{relative}.{extension}")) {
             return Some(path);
         }

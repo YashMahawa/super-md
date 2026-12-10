@@ -72,7 +72,7 @@ class DesktopIntegration(unittest.TestCase):
         ns = {"m": "http://www.freedesktop.org/standards/shared-mime-info"}
         types = {node.get("type"): [g.get("pattern") for g in node.findall("m:glob", ns)]
                  for node in root.findall("m:mime-type", ns)}
-        self.assertEqual(types["application/vnd.supermd.smd"], ["*.smd"])
+        self.assertEqual(types["application/vnd.supermd.smd"], ["*.reze", "*.smd"])
         self.assertEqual(types["application/vnd.supermd.fmd"], ["*.fmd"])
         entry = (HERE / "files/dev.agichaos.Reze.desktop").read_text()
         mime_line = next(line for line in entry.splitlines() if line.startswith("MimeType="))

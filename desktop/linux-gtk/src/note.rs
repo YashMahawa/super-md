@@ -25,7 +25,7 @@ impl Format {
     pub(super) fn agent_name(&self) -> &'static str {
         match self {
             Self::Markdown { .. } => "markdown",
-            Self::Portable { .. } => "smd",
+            Self::Portable { .. } => "reze",
         }
     }
 

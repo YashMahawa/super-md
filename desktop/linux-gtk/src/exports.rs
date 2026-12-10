@@ -38,7 +38,7 @@ impl Output {
     fn extension(self) -> &'static str {
         match self {
             Self::Pdf => "pdf",
-            Self::Note(bundle::Export::Portable) => "smd",
+            Self::Note(bundle::Export::Portable) => "reze",
             Self::Note(bundle::Export::Markdown) => "md",
             Self::Note(bundle::Export::Archive) => "zip",
         }

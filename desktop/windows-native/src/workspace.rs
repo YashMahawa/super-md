@@ -8,7 +8,7 @@ pub struct Entry {
 
 pub fn note_path(path: &Path) -> bool {
     path.extension().is_some_and(|ext| {
-        ["md", "markdown", "fmd", "smd"]
+        ["md", "markdown", "fmd", "reze", "smd"]
             .iter()
             .any(|suffix| ext.eq_ignore_ascii_case(suffix))
     })

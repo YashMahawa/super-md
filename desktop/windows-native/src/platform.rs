@@ -2401,7 +2401,7 @@ impl Window {
         let suffix = format.extension();
         let filter = match suffix {
             "pdf" => "PDF document\0*.pdf\0\0",
-            "smd" => "Reze note\0*.smd\0\0",
+            "reze" => "Reze note\0*.reze\0\0",
             _ => "Obsidian ZIP\0*.zip\0\0",
         };
         let suggested = path
@@ -5318,7 +5318,7 @@ fn folder_notes(root: &Path) -> Vec<PathBuf> {
             } else if path
                 .extension()
                 .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "fmd" | "reze"))
+                .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "fmd" | "reze" | "smd"))
             {
                 notes.push(path);
                 if notes.len() >= 4000 {

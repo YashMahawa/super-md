@@ -80,10 +80,15 @@ pub(crate) fn launcher() -> Option<PathBuf> {
             return Some(image);
         }
     }
+    // The app's own binary is never the launcher: in a preview or development
+    // copy it is itself named `reze`, and `reze agent runtime-status` would
+    // then start the app, which opened "runtime-status" as a note.
+    let own = exe.canonicalize().unwrap_or_else(|_| exe.clone());
+    let not_self = |path: &Path| path.canonicalize().map(|path| path != own).unwrap_or(true);
     // `reze`, or `super-md` in a copy from before the rename to Reze.
     for name in ["reze", "super-md"] {
         let Some(beside) = crate::app_dirs::installed(name) else { continue };
-        if beside.is_file() {
+        if beside.is_file() && not_self(&beside) {
             let system = Path::new("/usr/bin").join(name);
             if beside.starts_with("/usr/lib") && system.exists() {
                 return Some(system);
@@ -91,7 +96,10 @@ pub(crate) fn launcher() -> Option<PathBuf> {
             return Some(beside);
         }
     }
-    glib::find_program_in_path("reze").or_else(|| glib::find_program_in_path("super-md"))
+    ["reze", "super-md"]
+        .into_iter()
+        .filter_map(glib::find_program_in_path)
+        .find(|path| not_self(path))
 }
 
 /// Keep the skill copies Super MD installed into agents (recorded in

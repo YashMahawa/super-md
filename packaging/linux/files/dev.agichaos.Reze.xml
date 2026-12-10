@@ -6,6 +6,7 @@
     <expanded-acronym>Super Markdown</expanded-acronym>
     <generic-icon name="text-x-generic"/>
     <icon name="dev.agichaos.Reze"/>
+    <glob pattern="*.reze" weight="80"/>
     <glob pattern="*.smd" weight="80"/>
   </mime-type>
   <mime-type type="application/vnd.supermd.fmd">
