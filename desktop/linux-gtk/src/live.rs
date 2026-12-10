@@ -17,7 +17,9 @@ pub(super) struct LiveEditor {
     /// line reveals its syntax only afterwards, so the words under the
     /// pointer do not move between the clicks of a double click.
     held: Cell<bool>,
-    hold_end: RefCell<Option<glib::SourceId>>,
+    /// Where the last first click landed: a double or triple click
+    /// selects there, even once the click's line shows its syntax.
+    press_mark: gtk::TextMark,
     line_start: gtk::TextMark,
     line_end: gtk::TextMark,
     marker: gtk::TextTag,
@@ -66,7 +68,7 @@ impl LiveEditor {
             live: Cell::new(false),
             pending: RefCell::new(None),
             held: Cell::new(false),
-            hold_end: RefCell::new(None),
+            press_mark: gtk::TextMark::new(None, true),
             marker: gtk::TextTag::builder().invisible(true).build(),
             headings: decorations::HEADINGS
                 .map(|(_, weight, _, _)| gtk::TextTag::builder().weight(weight).build()),
@@ -130,35 +132,44 @@ impl LiveEditor {
                 }
             }
         });
+        // A click shows its line's syntax as soon as the button is up (no
+        // wait for a possible second click). Showing the syntax moves the
+        // words, so a double or triple click selects the word or line
+        // where the first click landed rather than what is under it now.
         let press = gtk::GestureClick::new();
         press.set_button(gtk::gdk::BUTTON_PRIMARY);
         press.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&editor);
-        press.connect_pressed(move |_, _, _, _| {
-            if let Some(editor) = weak.upgrade() {
-                editor.held.set(true);
-                if let Some(timer) = editor.hold_end.take() {
-                    timer.remove();
+        press.connect_pressed(move |gesture, presses, x, y| {
+            let Some(editor) = weak.upgrade() else { return };
+            editor.held.set(true);
+            let Some(view) = editor.view.upgrade() else { return };
+            if presses == 1 {
+                let (bx, by) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+                if let Some(iter) = view.iter_at_location(bx, by) {
+                    if editor.press_mark.buffer().is_none() {
+                        editor.buffer.add_mark(&editor.press_mark, &iter);
+                    } else {
+                        editor.buffer.move_mark(&editor.press_mark, &iter);
+                    }
                 }
+                return;
             }
+            if !editor.live.get() || editor.press_mark.buffer().is_none() {
+                return;
+            }
+            let at = editor.buffer.iter_at_mark(&editor.press_mark);
+            let (start, end) = if presses == 2 { word_at(&at) } else { line_at(&at) };
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            editor.buffer.select_range(&end, &start);
         });
         let weak = Rc::downgrade(&editor);
         let release = move || {
             let Some(editor) = weak.upgrade() else { return };
-            if let Some(timer) = editor.hold_end.take() {
-                timer.remove();
+            editor.held.set(false);
+            if editor.live.get() {
+                editor.reveal_line(editor.buffer.iter_at_mark(&editor.buffer.get_insert()));
             }
-            let later = Rc::downgrade(&editor);
-            let delay = view_double_click_time(&editor);
-            editor.hold_end.replace(Some(glib::timeout_add_local_once(delay, move || {
-                if let Some(editor) = later.upgrade() {
-                    editor.hold_end.take();
-                    editor.held.set(false);
-                    if editor.live.get() {
-                        editor.reveal_line(editor.buffer.iter_at_mark(&editor.buffer.get_insert()));
-                    }
-                }
-            })));
         };
         let on_stop = release.clone();
         press.connect_released(move |_, _, _, _| release());
@@ -728,14 +739,29 @@ fn fenced_blocks(text: &str, spans: &[smd_document::LiveSpan]) -> Vec<(Range<usi
 /// A callout's padding below its last line, as Read's.
 pub(super) const CALLOUT_BELOW: i32 = 13;
 
-/// How long to wait after a click for a possible second click.
-fn view_double_click_time(editor: &LiveEditor) -> Duration {
-    let millis = editor
-        .view
-        .upgrade()
-        .map(|view| view.settings().gtk_double_click_time())
-        .unwrap_or(400);
-    Duration::from_millis(millis.clamp(150, 600) as u64)
+/// The word around `at`, or the one character there if it is not in a word.
+fn word_at(at: &gtk::TextIter) -> (gtk::TextIter, gtk::TextIter) {
+    let (mut start, mut end) = (*at, *at);
+    if at.inside_word() || at.ends_word() {
+        if !start.starts_word() {
+            start.backward_word_start();
+        }
+        if !end.ends_word() || end == start {
+            end.forward_word_end();
+        }
+    } else {
+        end.forward_char();
+    }
+    (start, end)
+}
+
+/// The whole line of `at`, its newline included.
+fn line_at(at: &gtk::TextIter) -> (gtk::TextIter, gtk::TextIter) {
+    let mut start = *at;
+    start.set_line_offset(0);
+    let mut end = start;
+    end.forward_line();
+    (start, end)
 }
 
 /// `text` faded `amount` of the way towards `surface`, but never below
@@ -1038,5 +1064,23 @@ mod syntax_tests {
             assert_eq!(at(offset("```python") + 3), None, "the fence line stays as it is");
             editor.set_mode(false, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod click_tests {
+    use super::{line_at, word_at};
+    use gtk::prelude::*;
+
+    #[gtk::test]
+    fn a_double_click_takes_the_word_a_triple_the_line() {
+        let buffer = gtk::TextBuffer::new(None);
+        buffer.set_text("Some **bold** words\nnext");
+        let text = |(start, end): (gtk::TextIter, gtk::TextIter)| buffer.text(&start, &end, true).to_string();
+        assert_eq!(text(word_at(&buffer.iter_at_offset(8))), "bold");
+        assert_eq!(text(word_at(&buffer.iter_at_offset(0))), "Some");
+        assert_eq!(text(word_at(&buffer.iter_at_offset(4))), "Some", "at a word's end");
+        assert_eq!(text(word_at(&buffer.iter_at_offset(5))), "*");
+        assert_eq!(text(line_at(&buffer.iter_at_offset(8))), "Some **bold** words\n");
     }
 }
