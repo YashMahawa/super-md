@@ -355,29 +355,32 @@ impl Layout {
     }
 }
 
-/// The narrowest a column wraps to before the table scrolls: its longest
-/// cell in about four lines, within `minimum..=desired`.
-fn floor(column: &Column) -> i32 {
-    (column.full / 4 + 32).clamp(column.minimum, column.desired.max(column.minimum))
-}
-
-/// Column widths for `room` pixels of cells (see `Layout::apply`).
+/// Column widths for `room` pixels of cells (see `Layout::apply`): the
+/// one rule every Reze reader shares (`smd_document::table_layout`).
 fn balance(columns: &[Column], room: i32) -> Vec<i32> {
+    use smd_document::table_layout::{table_column_widths, ColumnMeasure};
+    // A wide window keeps each column at its capped wish (680 px) instead of
+    // stretching the table across it.
     let desired: Vec<i32> = columns.iter().map(|column| column.desired.max(column.minimum)).collect();
-    let floors: Vec<i32> = columns.iter().map(floor).collect();
-    let (want, least) = (desired.iter().sum::<i32>(), floors.iter().sum::<i32>());
-    if want <= room {
+    if desired.iter().sum::<i32>() <= room {
         return desired;
     }
-    if least >= room {
-        return floors;
-    }
-    let ratio = f64::from(room - least) / f64::from((want - least).max(1));
-    let mut widths: Vec<i32> = floors
+    let measures: Vec<ColumnMeasure> = columns
         .iter()
-        .zip(&desired)
-        .map(|(floor, desired)| floor + (f64::from(desired - floor) * ratio).floor() as i32)
+        .map(|column| ColumnMeasure {
+            longest_word: column.minimum as f32,
+            // A minimum above the 260 px word cap comes from a formula or
+            // picture, which never shrinks.
+            widest_object: if column.minimum > 260 { column.minimum as f32 } else { 0.0 },
+            one_line: column.full.max(column.minimum) as f32,
+        })
         .collect();
+    // Cells are about 16 px text; the rule's em-based limits use it.
+    let (shared, _) = table_column_widths(&measures, room as f32, 16.0);
+    let mut widths: Vec<i32> = shared.iter().map(|width| width.floor() as i32).collect();
+    if widths.iter().sum::<i32>() > room {
+        return widths;
+    }
     // Hand the pixels lost to rounding to the widest columns, so the grid
     // fills its scroller exactly (no strip, no 1 px overflow).
     let mut short = room - widths.iter().sum::<i32>();
@@ -691,7 +694,7 @@ mod wide_tests {
     fn a_table_whose_floors_do_not_fit_scrolls_and_keeps_formulas_whole() {
         let (layout, cells) = layout(&[(300, 300, 120), (900, 680, 560), (260, 260, 90)]);
         layout.apply(400, true);
-        assert_eq!(widths(&cells), vec![120, 560, 97]);
+        assert_eq!(widths(&cells), vec![120, 560, 90]);
         assert_eq!(layout.grid.margin_bottom(), 14);
         assert!(layout.width.get() > 400);
     }

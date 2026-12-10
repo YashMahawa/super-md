@@ -191,6 +191,10 @@ impl Typography {
         )?;
         if nowrap {
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        } else {
+            // A word longer than its column (a long code token in a table
+            // cell) breaks inside the word instead of spilling out.
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
         }
         if let Ok(format) = format.cast::<IDWriteTextFormat3>() {
             let _ = format.SetLineSpacing(&DWRITE_LINE_SPACING {
@@ -674,15 +678,20 @@ impl Typography {
         available: f32,
         zoom: f32,
     ) -> windows::core::Result<Vec<f32>> {
+        // The rule every Reze reader shares (smd_document::table_layout).
         let mut natural = Vec::<f32>::new();
-        let mut minimum = Vec::<f32>::new();
+        let mut objects = Vec::<f32>::new();
+        let mut words = Vec::<f32>::new();
+        let mut em = 16.0 * zoom;
         for (block, pictures) in rows {
             let style = Style::for_block(block, self.reading);
+            em = style.size * zoom;
             for (index, cell) in cells(block, pictures).iter().enumerate() {
                 if natural.len() <= index {
                     natural.push(0.0);
+                    words.push(0.0);
                     let picture = picture_widths.get(index).copied().unwrap_or(0.0);
-                    minimum.push(58.0_f32.max(picture + 24.0) * zoom);
+                    objects.push(if picture > 0.0 { (picture + 24.0) * zoom } else { 0.0 });
                 }
                 let line = self.line(cell, style, 1.0, zoom, true)?;
                 // Leave room for DirectWrite's cluster rounding at the edge
@@ -693,24 +702,25 @@ impl Typography {
                     .iter()
                     .map(|graphic| graphic.width)
                     .fold(0.0, f32::max);
-                minimum[index] = minimum[index].max(graphic + 24.0 * zoom);
+                if graphic > 0.0 {
+                    objects[index] = objects[index].max(graphic + 24.0 * zoom);
+                }
+                // The longest word, in proportion to the cell's one-line width.
+                let text: String = cell.iter().map(|fragment| fragment.text).collect();
+                let chars = text.chars().count().max(1) as f32;
+                let longest = text.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0) as f32;
+                words[index] = words[index].max(line.width * longest / chars + 24.0 * zoom);
             }
         }
-        for (natural, minimum) in natural.iter_mut().zip(&minimum) {
-            *natural = (*natural).max(*minimum);
-        }
-        let preferred: f32 = natural.iter().sum();
-        let floor: f32 = minimum.iter().sum();
-        let ratio = if preferred > floor {
-            ((available - floor) / (preferred - floor)).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        Ok(natural
-            .into_iter()
-            .zip(minimum)
-            .map(|(ideal, floor)| floor + ratio * (ideal - floor))
-            .collect())
+        use smd_document::table_layout::{table_column_widths, ColumnMeasure};
+        let measures: Vec<ColumnMeasure> = (0..natural.len())
+            .map(|index| ColumnMeasure {
+                longest_word: words[index].max(58.0 * zoom),
+                widest_object: objects[index],
+                one_line: natural[index].max(objects[index]),
+            })
+            .collect();
+        Ok(table_column_widths(&measures, available, em).0)
     }
 }
 

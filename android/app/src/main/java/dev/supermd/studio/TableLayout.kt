@@ -1,7 +1,7 @@
 package dev.supermd.studio
 
 /**
- * Android's copy of smd-core's `table_layout::table_column_widths`, the one
+ * Android's copy of smd-document's `table_layout::table_column_widths`, the one
  * column-width rule every Reze reader uses. Keep the two in step; the tests
  * mirror each other.
  */
