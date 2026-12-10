@@ -2,6 +2,9 @@ use crate::session::Reading;
 use crate::{fonts, formulas::Picture, reader};
 use smd_document::{Block, BlockKind, Run, RunKind, BOLD, ITALIC, STRIKE};
 use std::{ops::Range, sync::Arc};
+
+/// Space kept outside an inline-code pill on each side, in ems.
+const PILL_GAP: f32 = 0.16;
 use windows::core::{implement, w, IUnknown, Interface, Ref, BOOL};
 use windows::Win32::Graphics::DirectWrite::*;
 
@@ -106,6 +109,7 @@ impl Typography {
         let mut inline = Vec::new();
         let mut rejected = Vec::new();
         let mut pills = Vec::new();
+        let mut pill_gap = 0.0;
         let mut links = Vec::new();
         let mut selection = Vec::new();
         let available = width;
@@ -238,6 +242,20 @@ impl Typography {
                     layout.SetFontSize(style.size * 0.9 * zoom, range)?;
                 }
                 if run.kind == RunKind::Code && !style.mono {
+                    // Room outside the pill, so it never touches the words
+                    // beside it (GTK pads inline code with no-break spaces).
+                    if let Ok(spaced) = layout.cast::<IDWriteTextLayout1>() {
+                        let gap = style.size * zoom * PILL_GAP;
+                        let last = range.startPosition + range.length - 1;
+                        let one = |at: u32| DWRITE_TEXT_RANGE { startPosition: at, length: 1 };
+                        if range.length == 1 {
+                            spaced.SetCharacterSpacing(gap, gap, 0.0, one(last))?;
+                        } else {
+                            spaced.SetCharacterSpacing(gap, 0.0, 0.0, one(range.startPosition))?;
+                            spaced.SetCharacterSpacing(0.0, gap, 0.0, one(last))?;
+                        }
+                        pill_gap = gap;
+                    }
                     pills.push(range);
                 }
             } else if run.kind == RunKind::Text && run.target.is_some() {
@@ -307,6 +325,7 @@ impl Typography {
             graphics,
             rejected,
             pills,
+            pill_gap,
             links,
             syntax: Vec::new(),
             selection,
@@ -890,6 +909,8 @@ pub struct Line {
     pub rejected: Vec<DWRITE_TEXT_RANGE>,
     /// Inline code runs, drawn on a tonal pill.
     pub pills: Vec<DWRITE_TEXT_RANGE>,
+    /// Spacing added outside each pill's ends, excluded from its box.
+    pub pill_gap: f32,
     /// Links, drawn in the accent as GTK does.
     pub links: Vec<DWRITE_TEXT_RANGE>,
     /// Code colouring as layout ranges, painted with the reader's palette.
@@ -961,8 +982,9 @@ impl Line {
             ) else {
                 continue;
             };
+            let (x0, x1) = (x0 + self.pill_gap, x1 - self.pill_gap);
             if (top0 - top1).abs() < 1.0 {
-                boxes.push([x0, top0, x1 - x0, h0]);
+                boxes.push([x0, top0, (x1 - x0).max(1.0), h0]);
             } else {
                 boxes.push([x0, top0, self.width - x0, h0]);
                 boxes.push([0.0, top1, x1, h1]);
