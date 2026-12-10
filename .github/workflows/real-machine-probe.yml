@@ -196,6 +196,7 @@ jobs:
           shot search-dark read '{"scheme":"dark","accent":"fuchsia"}' --search mode
           shot props read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md"
           shot props-dark read '{"scheme":"dark"}' "$PWD/desktop/macos-native/probe/properties.md"
+          shot table-narrow read '{"scheme":"light"}' --resize 700
           shot props-html read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --scroll-end
           # A narrower window: pictures, figures and decks fit the new width.
           shot read-narrow read '{"scheme":"light"}' --resize 620

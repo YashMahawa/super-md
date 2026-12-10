@@ -574,16 +574,52 @@ impl Writer<'_> {
         let ink = self.page.ink;
         let grid: Vec<Vec<Vec<Run>>> = rows.iter().map(|row| crate::layout::cells(&row.runs)).collect();
         let columns = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
+        let indent = 22.0 * f64::from(rows[0].list_depth.max(rows[0].quote_depth));
+        let room = (self.page.width - indent).max(80.0);
+        // Each cell laid out once (formulas are handed out in order), then
+        // measured for the shared column rule, as GTK and Windows do.
+        let mut pieces: Vec<Vec<Retained<NSMutableAttributedString>>> = Vec::new();
+        let mut measures = vec![smd_document::table_layout::ColumnMeasure { longest_word: 0.0, widest_object: 0.0, one_line: 0.0 }; columns];
+        let edge = 2.0 * CELL_PAD.0 + 1.0;
+        for (row, cells) in rows.iter().zip(&grid) {
+            let mut line = Vec::new();
+            for column in 0..columns {
+                let saved = std::mem::replace(&mut self.out, NSMutableAttributedString::new());
+                let para = paragraph(0.0, 0.0, 0.0, 1.25);
+                if let Some(runs) = cells.get(column) {
+                    self.runs(runs, body(), &para, row.table_header, false, room - edge);
+                }
+                let piece = std::mem::replace(&mut self.out, saved);
+                let (word, object, one) = measure_cell(&piece);
+                let measure = &mut measures[column];
+                measure.longest_word = measure.longest_word.max((word + edge) as f32);
+                if object > 0.0 {
+                    measure.widest_object = measure.widest_object.max((object + edge) as f32);
+                }
+                measure.one_line = measure.one_line.max((one + edge) as f32);
+                line.push(piece);
+            }
+            pieces.push(line);
+        }
+        let (mut widths, scroll) = smd_document::table_layout::table_column_widths(&measures, room as f32, body() as f32);
+        if scroll {
+            // Text can't scroll one table sideways here: the least widths
+            // shrink together to the column instead of running off it.
+            let total: f32 = widths.iter().sum();
+            if total > 0.0 {
+                widths.iter_mut().for_each(|width| *width *= room as f32 / total);
+            }
+        }
         let table = NSTextTable::new();
         table.setNumberOfColumns(columns);
-        table.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::AutomaticLayoutAlgorithm);
+        table.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::FixedLayoutAlgorithm);
         table.setCollapsesBorders(true);
         table.setHidesEmptyCells(false);
-        let indent = 22.0 * f64::from(rows[0].list_depth.max(rows[0].quote_depth));
-        let room = ((self.page.width - indent) / columns as f64 - 2.0 * CELL_PAD.0).max(48.0);
-        for (index, (row, cells)) in rows.iter().zip(&grid).enumerate() {
+        let total: f64 = widths.iter().map(|width| f64::from(*width)).sum::<f64>() + indent;
+        table.setValue_type_forDimension(total.min(self.page.width), NSTextBlockValueType::AbsoluteValueType, NSTextBlockDimension::Width);
+        for (index, (row, line)) in rows.iter().zip(pieces).enumerate() {
             let header = row.table_header;
-            for column in 0..columns {
+            for (column, piece) in line.into_iter().enumerate() {
                 let cell = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(
                     NSTextTableBlock::alloc(),
                     &table,
@@ -596,12 +632,16 @@ impl Writer<'_> {
                 cell.setBorderColor(Some(&ink.line));
                 cell.setBackgroundColor(Some(if header { &ink.raised } else { &ink.paper }));
                 pad(&cell, CELL_PAD.0, CELL_PAD.1);
+                let content = (f64::from(widths[column]) - edge).max(8.0);
+                cell.setValue_type_forDimension(content, NSTextBlockValueType::AbsoluteValueType, NSTextBlockDimension::Width);
                 let top = if index == 0 { 4.0 } else { 0.0 };
                 margin(&cell, if column == 0 { indent } else { 0.0 }, top, 0.0);
                 let para = paragraph(0.0, 0.0, 0.0, 1.25);
                 in_block(&para, objc2::rc::Retained::into_super(cell));
-                if let Some(runs) = cells.get(column) {
-                    self.runs(runs, body(), &para, header, false, room);
+                let length = piece.length();
+                if length > 0 {
+                    unsafe { piece.addAttribute_value_range(NSParagraphStyleAttributeName, &para, objc2_foundation::NSRange::new(0, length)) };
+                    self.out.appendAttributedString(&piece);
                 }
                 let end = Look { font: font(body(), header, false, false), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
                 append(&self.out, "\n", &end);
@@ -612,6 +652,29 @@ impl Writer<'_> {
         let gap = Look { font: font(9.0, false, false, false), color: ink.text.clone(), paragraph: paragraph(0.0, 0.0, 0.0, 1.0), strike: false, shade: None };
         append(&self.out, "\n", &gap);
     }
+}
+
+/// A laid-out cell's longest word, widest picture or formula, and width on
+/// one line, in points.
+fn measure_cell(piece: &NSMutableAttributedString) -> (f64, f64, f64) {
+    use objc2_app_kit::NSAttributedStringNSStringDrawing;
+    let one = piece.size().width.ceil();
+    let text = piece.string().to_string();
+    let chars = text.chars().count().max(1) as f64;
+    let longest = text.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0) as f64;
+    let word = one * longest / chars;
+    let mut object: f64 = 0.0;
+    let length = piece.length();
+    let mut at = 0;
+    while at < length {
+        let mut span = objc2_foundation::NSRange::new(0, 0);
+        let value = unsafe { piece.attribute_atIndex_effectiveRange(objc2_app_kit::NSAttachmentAttributeName, at, &mut span) };
+        if let Some(attachment) = value.and_then(|value| value.downcast::<NSTextAttachment>().ok()) {
+            object = object.max(attachment.bounds().size.width);
+        }
+        at = (span.location + span.length).max(at + 1);
+    }
+    (word, object, one)
 }
 
 /// A deck control (a picture) that answers clicks: tagged with its deck
@@ -656,7 +719,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
     let mut headings = 0;
     // The front matter as GTK's properties card, above the note.
     if let Some(properties) = crate::properties::parse(source) {
-        let card = crate::props_card::card(&properties, page.ink, page.width - 4.0);
+        let card = crate::props_card::card(&properties, page.ink, page.width - 12.0);
         let para = paragraph(8.0, 0.95 * body(), 0.0, 1.0);
         append_attachment(&writer.out, &card, &para);
         append(&writer.out, "\n", &Look { font: font(body(), false, false, false), color: page.ink.text.clone(), paragraph: para, strike: false, shade: None });

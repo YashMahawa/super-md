@@ -543,6 +543,11 @@ impl Delegate {
                 None,
             );
         }
+        // The note takes the keys first, not the sidebar's filter.
+        if let Some(text) = self.ivars().text.get() {
+            window.setInitialFirstResponder(Some(text));
+            window.makeFirstResponder(Some(text));
+        }
         window.makeKeyAndOrderFront(None);
         crate::steps::watch(self.retain());
         let app = NSApplication::sharedApplication(mtm);
