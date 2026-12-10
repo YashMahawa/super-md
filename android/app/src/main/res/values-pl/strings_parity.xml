@@ -19,4 +19,5 @@
     <string name="copy_code">Kopiuj kod</string>
     <string name="copied">Skopiowano</string>
     <string name="swatch_kind_system">Zgodnie z tapetą</string>
+    <string name="swatch_kind_reze">Paleta Reze</string>
 </resources>

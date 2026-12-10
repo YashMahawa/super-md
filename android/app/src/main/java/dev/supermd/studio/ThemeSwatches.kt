@@ -52,7 +52,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /** What a theme colour swatch shows (as Linux ee8f50d8). */
-internal enum class SwatchKind { System, Mono, Multi, Cat, Custom }
+internal enum class SwatchKind { System, Reze, Mono, Multi, Cat, Custom }
 
 internal data class Swatch(val id: String, val label: Int, val kind: SwatchKind)
 
@@ -60,7 +60,7 @@ internal data class Swatch(val id: String, val label: Int, val kind: SwatchKind)
  * the files in public/palettes (staged to assets/bundled/palettes). */
 internal val SWATCHES = listOf(
     Swatch("system", R.string.swatch_system, SwatchKind.System),
-    Swatch("red", R.string.swatch_red, SwatchKind.Mono),
+    Swatch("red", R.string.swatch_red, SwatchKind.Reze),
     Swatch("blue", R.string.swatch_blue, SwatchKind.Mono),
     Swatch("green", R.string.swatch_green, SwatchKind.Mono),
     Swatch("violet", R.string.swatch_violet, SwatchKind.Mono),
@@ -98,6 +98,8 @@ private fun hex(value: String?): Color? = value?.takeIf { Regex("#[0-9a-fA-F]{6}
 /** The colours a swatch shows for the scheme on screen. */
 internal fun swatchColors(swatch: Swatch, dark: Boolean, system: Pair<Color, Color>?, assets: AssetManager?): List<Color> = when (swatch.kind) {
     SwatchKind.Mono -> listOfNotNull(namedSeed(swatch.id)?.let { seedColors(it, dark).primary })
+    // Reze red is a whole palette from one seed, shown as four of its tones (as Linux and Windows).
+    SwatchKind.Reze -> seedColors(seedOf(DEFAULT_SEED)!!, dark).let { listOf(it.primary, it.secondaryContainer, it.tertiary, it.surfaceContainerHigh) }
     SwatchKind.System -> system?.toList() ?: seedColors(seedOf(DEFAULT_SEED)!!, dark).let { listOf(it.primary, it.primaryContainer) }
     SwatchKind.Multi, SwatchKind.Cat -> {
         val colors = themeVariant(paletteDocument(assets, swatch.id), if (dark) "dark" else "light", dark)?.optJSONObject("colors")
@@ -125,7 +127,7 @@ internal fun swatchColors(swatch: Swatch, dark: Boolean, system: Pair<Color, Col
         }
         Text(stringResource(chosen.label), style = MaterialTheme.typography.titleSmall)
         Text(stringResource(when (chosen.kind) {
-            SwatchKind.System -> R.string.swatch_kind_system; SwatchKind.Mono -> R.string.swatch_kind_mono
+            SwatchKind.System -> R.string.swatch_kind_system; SwatchKind.Reze -> R.string.swatch_kind_reze; SwatchKind.Mono -> R.string.swatch_kind_mono
             SwatchKind.Multi -> R.string.swatch_kind_multi; SwatchKind.Cat -> R.string.swatch_kind_cat; SwatchKind.Custom -> R.string.swatch_kind_custom
         }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -161,6 +163,13 @@ private fun DrawScope.drawSwatch(kind: SwatchKind, colors: List<Color>, dark: Bo
             drawRect(colors[2])
             drawRect(colors[0], size = Size(w, h / 2))
             drawRect(colors[1], Offset(0f, h / 2), Size(w / 2, h / 2))
+        }
+        kind == SwatchKind.Reze && colors.size >= 4 -> {
+            // Four tones of one seed, in quarters.
+            drawRect(colors[0], Offset.Zero, Size(w / 2, h / 2))
+            drawRect(colors[2], Offset(w / 2, 0f), Size(w / 2, h / 2))
+            drawRect(colors[1], Offset(0f, h / 2), Size(w / 2, h / 2))
+            drawRect(colors[3], Offset(w / 2, h / 2), Size(w / 2, h / 2))
         }
         kind == SwatchKind.Cat && colors.size >= 2 -> {
             drawRect(colors[0]); drawCat(colors[1], colors[0], w / 28f)
@@ -265,4 +274,19 @@ private fun patternTile(pattern: ThemePattern, density: Float): android.graphics
         }
     }
     return bitmap
+}
+
+/**
+ * The Lazy Sunday easter egg: one short meow when the cats arrive, as on
+ * Linux and Windows, unless the phone is on silent or vibrate.
+ */
+internal fun meow(context: android.content.Context) {
+    val audio = context.getSystemService(android.media.AudioManager::class.java)
+    if (audio?.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL) return
+    runCatching {
+        android.media.MediaPlayer.create(context, R.raw.meow, android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build(), 0)
+            ?.apply { setOnCompletionListener { it.release() }; start() }
+    }
 }

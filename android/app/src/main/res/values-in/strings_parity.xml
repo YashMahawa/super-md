@@ -19,4 +19,5 @@
     <string name="copy_code">Salin kode</string>
     <string name="copied">Disalin</string>
     <string name="swatch_kind_system">Mengikuti wallpaper Anda</string>
+    <string name="swatch_kind_reze">Palet Reze</string>
 </resources>

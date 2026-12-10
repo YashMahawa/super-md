@@ -19,4 +19,5 @@
     <string name="copy_code">Копировать код</string>
     <string name="copied">Скопировано</string>
     <string name="swatch_kind_system">Как на обоях</string>
+    <string name="swatch_kind_reze">Палитра Reze</string>
 </resources>

@@ -19,4 +19,5 @@
     <string name="copy_code">Code kopieren</string>
     <string name="copied">Kopiert</string>
     <string name="swatch_kind_system">Folgt deinem Hintergrundbild</string>
+    <string name="swatch_kind_reze">Reze-Palette</string>
 </resources>

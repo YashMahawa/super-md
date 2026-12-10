@@ -19,4 +19,5 @@
     <string name="copy_code">Copiar código</string>
     <string name="copied">Copiado</string>
     <string name="swatch_kind_system">Sigue tu fondo de pantalla</string>
+    <string name="swatch_kind_reze">Paleta Reze</string>
 </resources>

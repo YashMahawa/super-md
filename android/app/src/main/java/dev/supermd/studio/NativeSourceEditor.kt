@@ -362,8 +362,16 @@ internal open class NativeSourceEditor(
     var initialReadingOffset: Int? = null
     private var followingReader = false
 
+    private var laidOutWidth = 0
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        val anchor = initialReadingOffset ?: visibleRange()?.first?.takeIf { changed }
+        // Only a new width reflows the text and needs the reading place kept.
+        // A height change is the keyboard opening or closing: EditText already
+        // keeps the caret in view, and re-anchoring as well made the two
+        // scrolls fight, so a tap jumped the page.
+        val reflowed = changed && right - left != laidOutWidth
+        laidOutWidth = right - left
+        val anchor = initialReadingOffset ?: visibleRange()?.first?.takeIf { reflowed }
         super.onLayout(changed, left, top, right, bottom)
         if (anchor != null && anchor <= (text?.length ?: 0)) {
             initialReadingOffset = null

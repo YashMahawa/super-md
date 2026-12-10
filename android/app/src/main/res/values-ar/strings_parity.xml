@@ -19,4 +19,5 @@
     <string name="copy_code">نسخ الشيفرة</string>
     <string name="copied">تم النسخ</string>
     <string name="swatch_kind_system">يتبع خلفية الشاشة</string>
+    <string name="swatch_kind_reze">لوحة Reze</string>
 </resources>

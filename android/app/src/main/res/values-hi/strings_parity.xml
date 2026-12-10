@@ -19,4 +19,5 @@
     <string name="copy_code">कोड कॉपी करें</string>
     <string name="copied">कॉपी हो गया</string>
     <string name="swatch_kind_system">आपके वॉलपेपर के अनुसार</string>
+    <string name="swatch_kind_reze">Reze पैलेट</string>
 </resources>

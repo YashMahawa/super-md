@@ -1354,7 +1354,10 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             last = change.position
                             if (kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
                                 travel = if (travel * delta.y < 0) delta.y else travel + delta.y
-                                if (travel < -step && !scrollHidden) scrollHidden = true
+                                // Near the top of an editor the inset cannot be scrolled
+                                // away, so hiding the toolbar there would jump the text.
+                                val editorTop = sourceEditor?.let { it.isAttachedToWindow && it.scrollY < chromeHeight } == true
+                                if (travel < -step && !scrollHidden && !editorTop) scrollHidden = true
                                 else if (travel > step && scrollHidden) scrollHidden = false
                             }
                             if (!change.pressed) break
@@ -2565,6 +2568,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
                     val systemPair = if (Build.VERSION.SDK_INT >= 31) (if (dark) dynamicDarkColorScheme(activity) else dynamicLightColorScheme(activity)).let { it.primary to it.primaryContainer } else null
                     ThemeSwatchRow(state.accent, dark, state.motion, systemPair) { swatch ->
+                        if (swatch.kind == SwatchKind.Cat && state.accent != swatch.id) meow(activity)
                         if (swatch.kind == SwatchKind.Custom) { if (seedOf(state.accent) == null) model.appearance(accent = seedNear(primary)) } else model.appearance(accent = swatch.id)
                     }
                     SeedColorPicker(state.accent, state.motion, onApply = { model.appearance(accent = it) }, onReset = { model.appearance(accent = "system") })

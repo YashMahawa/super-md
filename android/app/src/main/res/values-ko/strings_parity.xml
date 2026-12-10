@@ -19,4 +19,5 @@
     <string name="copy_code">코드 복사</string>
     <string name="copied">복사됨</string>
     <string name="swatch_kind_system">배경화면을 따름</string>
+    <string name="swatch_kind_reze">Reze 팔레트</string>
 </resources>

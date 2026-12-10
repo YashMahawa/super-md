@@ -19,4 +19,5 @@
     <string name="copy_code">Kodu kopyala</string>
     <string name="copied">Kopyalandı</string>
     <string name="swatch_kind_system">Duvar kâğıdınızı izler</string>
+    <string name="swatch_kind_reze">Reze paleti</string>
 </resources>

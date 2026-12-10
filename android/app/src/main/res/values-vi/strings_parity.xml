@@ -19,4 +19,5 @@
     <string name="copy_code">Sao chép mã</string>
     <string name="copied">Đã sao chép</string>
     <string name="swatch_kind_system">Theo hình nền của bạn</string>
+    <string name="swatch_kind_reze">Bảng màu Reze</string>
 </resources>
