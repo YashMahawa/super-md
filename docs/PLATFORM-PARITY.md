@@ -31,7 +31,7 @@ block references and the reading-time count.
 | Live, Source, Read | ✓ | ✓ | ✓ | ✓ |
 | Split view | ✓ | ✓ | ✓ (tablet width) | ◐ |
 | Tabs, multiple windows | ✓ | ✓ | ✓ (Android tasks) | ◐ |
-| Unsaved drafts survive restarts | ✓ | ✓ | ✓ | ✗ |
+| Unsaved drafts survive restarts and crashes (every window) | ✓ | ✓ | ✓ | ✗ |
 | Reload a note another program changed | ✓ | ✓ | ✓ (asks first) | ✗ |
 | Formulas, Mermaid, SVG, plots | ✓ | ✓ | ✓ | ◐ |
 | Callout boxes | ✓ | ✓ | ✓ | ✗ |
@@ -45,6 +45,7 @@ block references and the reading-time count.
 | PDF export | ✓ | ✓ | ✓ | ✓ |
 | Python cells (NumPy, Matplotlib) | ✓ system Python | ✓ system Python | ✓ bundled | ◐ |
 | Spelling and basic grammar | ✓ | ✓ | ✓ | ◐ |
+| Typewriter scrolling (Source and Live) | ✓ | ✓ | ✓ | ✗ |
 | Screen reader support | ✓ (GTK) | ◐ (UI Automation in progress) | ✓ (TalkBack) | ◐ |
 | AI agents (MCP) | ✓ | ✓ | ✓ | ◐ |
 
