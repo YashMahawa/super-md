@@ -72,7 +72,7 @@ define_class!(
         fn did_finish_launching(&self, _notification: &NSNotification) {
             self.build();
             let mut args = std::env::args_os().skip(1);
-            let mut path = None;
+            let mut paths = Vec::new();
             let mut settings = false;
             let mut scroll: Option<f64> = None;
             while let Some(arg) = args.next() {
@@ -91,15 +91,15 @@ define_class!(
                         _ => Mode::Read,
                     };
                     self.set_mode(mode as u8);
-                } else if path.is_none() {
-                    path = Some(PathBuf::from(arg));
+                } else {
+                    paths.push(PathBuf::from(arg));
                 }
             }
             let pending = std::mem::take(&mut *self.ivars().pending.borrow_mut());
-            if path.is_none() && pending.is_empty() {
+            if paths.is_empty() && pending.is_empty() {
                 self.show_welcome();
             }
-            for path in path.into_iter().chain(pending) {
+            for path in paths.into_iter().chain(pending) {
                 self.open_path(path);
             }
             if let (Some(fraction), Some(text), Some(view)) = (scroll, self.ivars().text.get(), self.ivars().scroll.get()) {
