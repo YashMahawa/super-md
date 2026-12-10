@@ -10,7 +10,7 @@ use objc2_app_kit::{
     NSFontAttributeName, NSFontWeightBold, NSFontWeightSemibold,
     NSForegroundColorAttributeName, NSImage, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
     NSStrikethroughStyleAttributeName, NSTextAlignment, NSTextAttachment, NSTextBlock, NSTextBlockDimension, NSTextBlockLayer,
-    NSTextBlockValueType, NSTextTable, NSTextTableBlock, NSTextTableLayoutAlgorithm,
+    NSTextBlockValueType, NSTextTab, NSTextTable, NSTextTableBlock, NSTextTableLayoutAlgorithm,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSNumber, NSPoint, NSRect,
@@ -253,6 +253,8 @@ struct Writer<'a> {
     max_height: f64,
     /// The presenter: one deck, full screen.
     presenting: bool,
+    /// The callout the blocks being written sit in: its panel and accent.
+    callout: Option<(Retained<NSTextBlock>, Retained<NSColor>)>,
 }
 
 /// GTK's tallest picture in the page and in a step card.
@@ -285,6 +287,22 @@ impl Writer<'_> {
             if math {
                 let image = self.formulas.0.next().flatten();
                 if let Some(picture) = image.and_then(|image| crate::math::attachment(&image, size, self.page.scale, ink.text_rgb)) {
+                    if let (RunKind::DisplayMath, Some(tag)) = (run.kind, run.tag.as_deref()) {
+                        // GTK's numbered equation: the formula centred on the
+                        // line, its number ("(3)") at the right margin.
+                        append(&self.out, "\n", &look);
+                        let line = objc2_foundation::NSMutableCopying::mutableCopy(&**para);
+                        let tabs = [
+                            unsafe { NSTextTab::initWithTextAlignment_location_options(NSTextTab::alloc(), NSTextAlignment::Center, room / 2.0, &NSDictionary::new()) },
+                            unsafe { NSTextTab::initWithTextAlignment_location_options(NSTextTab::alloc(), NSTextAlignment::Right, room - 4.0, &NSDictionary::new()) },
+                        ];
+                        line.setTabStops(Some(&NSArray::from_retained_slice(&tabs)));
+                        let tabbed = Look { paragraph: line.clone(), ..look };
+                        append(&self.out, "\t", &tabbed);
+                        append_attachment(&self.out, &picture, &line);
+                        append(&self.out, &format!("\t{tag}\n"), &Look { color: ink.muted.clone(), ..tabbed });
+                        continue;
+                    }
                     if run.kind == RunKind::DisplayMath {
                         append(&self.out, "\n", &look);
                     }
@@ -364,8 +382,13 @@ impl Writer<'_> {
             }
             _ => (body(), 0.0, 0.95 * body(), LEADING),
         };
-        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
+        // In a callout the panel is the quote: no extra indent, ink not muted.
+        let quote_depth = block.quote_depth.saturating_sub(u8::from(self.callout.is_some()));
+        let indent = 22.0 * f64::from(block.list_depth.max(quote_depth));
         let para = paragraph(before, after, indent, line_multiple(size, leading));
+        if let Some((panel, _)) = &self.callout {
+            in_block(&para, panel.clone());
+        }
         if block.kind == BlockKind::Rule {
             append(&self.out, "\u{2014}\u{2014}\u{2014}\n", &Look { font: font(body(), false, false, false), color: ink.muted.clone(), paragraph: para, strike: false, shade: None });
             return;
@@ -374,8 +397,19 @@ impl Writer<'_> {
         if !block.runs.is_empty() && block.runs.iter().all(|run| run.kind == RunKind::Image || run.text.trim().is_empty()) {
             para.setAlignment(NSTextAlignment::Center);
         }
-        let room = (self.page.width - indent).max(80.0);
-        self.runs(&block.runs, size, &para, block.kind == BlockKind::Heading, block.quote_depth > 0, room);
+        let room = (self.page.width - indent - if self.callout.is_some() { 2.0 * CALLOUT_PAD.0 } else { 0.0 }).max(80.0);
+        let mut body: &[Run] = &block.runs;
+        let rest;
+        if let (Some(kind), Some((panel, accent))) = (block.callout_start.as_deref(), self.callout.clone()) {
+            let (title, after_title) = callout_title(&block.runs);
+            self.callout_heading(kind, &title, &accent, &panel);
+            rest = after_title;
+            body = &rest;
+            if body.iter().all(|run| run.text.trim().is_empty() && run.kind == RunKind::Text) {
+                return;
+            }
+        }
+        self.runs(body, size, &para, block.kind == BlockKind::Heading, quote_depth > 0, room);
         let end = Look { font: font(size, false, false, false), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
         append(&self.out, "\n", &end);
     }
@@ -405,6 +439,11 @@ impl Writer<'_> {
         pad(&cell, CODE_PAD.0, CODE_PAD.1);
         margin(&cell, indent, 4.0, 16.0);
         let frame: Retained<NSTextBlock> = Retained::into_super(cell);
+        let outer = self.callout.as_ref().map(|(panel, _)| panel.clone());
+        let in_block = |style: &NSMutableParagraphStyle, frame: Retained<NSTextBlock>| match &outer {
+            Some(panel) => style.setTextBlocks(&NSArray::from_retained_slice(&[panel.clone(), frame])),
+            None => in_block(style, frame),
+        };
         let language = block.language.trim();
         if !language.is_empty() {
             let label = paragraph(0.0, 6.0, 0.0, 1.0);
@@ -739,7 +778,7 @@ fn tagged(target: &NSMutableAttributedString, picture: &NSAttributedString, para
 
 /// The presenter's page: one deck alone, its pictures up to `pictures` tall.
 pub fn presenter(source: &str, page: &Page, pictures: f64) -> Retained<NSMutableAttributedString> {
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true };
     writer.card(source, 0.0);
     writer.out
 }
@@ -747,6 +786,118 @@ pub fn presenter(source: &str, page: &Page, pictures: f64) -> Retained<NSMutable
 /// Read mode: the note as the reader sees it.
 pub fn read(source: &str, page: &Page) -> Retained<NSMutableAttributedString> {
     read_with(source, page, PAGE_FIGURE)
+}
+
+/// A callout's padding inside its panel (GTK `.callout`: 18 px across, 12 down).
+const CALLOUT_PAD: (f64, f64) = (20.0, 12.0);
+
+/// GTK's callout accents (`decorations::callout_color`): dark, then light;
+/// other kinds take the theme's accent.
+fn callout_accent(kind: &str, ink: &Ink) -> Retained<NSColor> {
+    let (dark, light) = match kind {
+        "tip" | "success" | "check" => (0x39aa7a, 0x1b6948),
+        "warning" | "caution" => (0xd49a3d, 0x7d520d),
+        "error" | "danger" | "failure" => (0xdf6f72, 0xa52b30),
+        "info" | "question" => (0x65a7e6, 0x245d92),
+        "example" | "abstract" | "summary" => (0xad8be3, 0x6b3998),
+        _ => return ink.accent.clone(),
+    };
+    let rgb: u32 = if ink.dark { dark } else { light };
+    let channel = |shift: u32| f64::from((rgb >> shift) & 0xff) / 255.0;
+    NSColor::colorWithSRGBRed_green_blue_alpha(channel(16), channel(8), channel(0), 1.0)
+}
+
+/// The shared reader's callout icons (`.callout-title::before`).
+fn callout_icon(kind: &str) -> &'static str {
+    match kind {
+        "tip" | "hint" => include_str!("../../../public/icons/CalloutTip.svg"),
+        "warning" | "caution" => include_str!("../../../public/icons/CalloutWarning.svg"),
+        "error" | "danger" => include_str!("../../../public/icons/CalloutError.svg"),
+        "success" => include_str!("../../../public/icons/CalloutSuccess.svg"),
+        "question" | "faq" => include_str!("../../../public/icons/CalloutQuestion.svg"),
+        "answer" | "solution" => include_str!("../../../public/icons/CalloutAnswer.svg"),
+        "example" => include_str!("../../../public/icons/CalloutExample.svg"),
+        "quote" => include_str!("../../../public/icons/CalloutQuote.svg"),
+        _ => include_str!("../../../public/icons/CalloutInfo.svg"),
+    }
+}
+
+/// A callout's first line (its title) and the runs after it.
+fn callout_title(runs: &[Run]) -> (String, Vec<Run>) {
+    let mut title = String::new();
+    let mut rest = Vec::new();
+    let mut split = false;
+    for run in runs {
+        if split {
+            rest.push(run.clone());
+            continue;
+        }
+        match run.text.split_once('\n') {
+            Some((head, tail)) if run.kind == RunKind::Text => {
+                title.push_str(head);
+                if !tail.is_empty() {
+                    rest.push(Run { text: tail.to_string(), ..run.clone() });
+                }
+                split = true;
+            }
+            _ => title.push_str(&run.text),
+        }
+    }
+    (title.trim().to_string(), rest)
+}
+
+/// GTK's callout panel: tinted with its accent, a hairline edge, and the
+/// accent's bar down the left.
+fn callout_panel(accent: &NSColor, indent: f64) -> Retained<NSTextBlock> {
+    let holder = NSTextTable::new();
+    holder.setNumberOfColumns(1);
+    holder.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::AutomaticLayoutAlgorithm);
+    holder.setValue_type_forDimension(100.0, NSTextBlockValueType::PercentageValueType, NSTextBlockDimension::Width);
+    let cell = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(NSTextTableBlock::alloc(), &holder, 0, 1, 0, 1);
+    cell.setBackgroundColor(Some(&accent.colorWithAlphaComponent(0.08)));
+    pad(&cell, CALLOUT_PAD.0, CALLOUT_PAD.1);
+    margin(&cell, indent, 6.0, 18.0);
+    let absolute = NSTextBlockValueType::AbsoluteValueType;
+    let edge = accent.colorWithAlphaComponent(0.36);
+    for side in [NSRectEdge::MaxX, NSRectEdge::MinY, NSRectEdge::MaxY] {
+        cell.setWidth_type_forLayer_edge(1.0, absolute, NSTextBlockLayer::Border, side);
+        cell.setBorderColor_forEdge(Some(&edge), side);
+    }
+    cell.setWidth_type_forLayer_edge(4.0, absolute, NSTextBlockLayer::Border, NSRectEdge::MinX);
+    cell.setBorderColor_forEdge(Some(accent), NSRectEdge::MinX);
+    Retained::into_super(cell)
+}
+
+impl Writer<'_> {
+    /// A callout's title line: its icon in the accent, then the title in bold.
+    fn callout_heading(&mut self, kind: &str, title: &str, accent: &Retained<NSColor>, panel: &Retained<NSTextBlock>) {
+        let para = paragraph(0.0, 0.45 * body(), 0.0, line_multiple(body(), LEADING));
+        in_block(&para, panel.clone());
+        let size = (1.15 * 0.89 * body()).round();
+        let ink = callout_hex(accent);
+        let svg = regex::Regex::new(r##"fill="#[0-9a-fA-F]{3,6}""##)
+            .map(|fill| fill.replace_all(callout_icon(kind), format!("fill=\"{ink}\"").as_str()).into_owned())
+            .unwrap_or_else(|_| callout_icon(kind).to_string());
+        if let Some((image, _)) = crate::figures::svg_image(&svg, self.page.scale, |_| (size, size)) {
+            image.setSize(NSSize::new(size, size));
+            let attachment = NSTextAttachment::new();
+            attachment.setImage(Some(&image));
+            // Centred on the title's x-height, as GTK places it.
+            attachment.setBounds(NSRect::new(NSPoint::new(0.0, -0.18 * size), NSSize::new(size, size)));
+            append_attachment(&self.out, &NSAttributedString::attributedStringWithAttachment(&attachment), &para);
+            append(&self.out, "\u{2002}", &Look { font: font(body(), true, false, false), color: accent.clone(), paragraph: para.clone(), strike: false, shade: None });
+        }
+        let look = Look { font: font(body(), true, false, false), color: accent.clone(), paragraph: para, strike: false, shade: None };
+        append(&self.out, &format!("{title}\n"), &look);
+    }
+}
+
+/// An sRGB colour as `#rrggbb`, for tinting an SVG.
+fn callout_hex(color: &NSColor) -> String {
+    let srgb = objc2_app_kit::NSColorSpace::sRGBColorSpace();
+    let color = color.colorUsingColorSpace(&srgb).unwrap_or_else(|| objc2::Message::retain(color));
+    let byte = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", byte(color.redComponent()), byte(color.greenComponent()), byte(color.blueComponent()))
 }
 
 fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAttributedString> {
@@ -760,7 +911,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
         .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
         .collect();
     let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false, callout: None };
     let mut index = 0;
     let mut headings = 0;
     // The front matter as GTK's properties card, above the note.
@@ -785,12 +936,21 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
     while index < blocks.len() {
         let block = &blocks[index];
         let begin = writer.out.length();
+        if let Some(kind) = block.callout_start.as_deref() {
+            let accent = callout_accent(kind, page.ink);
+            let indent = 22.0 * f64::from(block.list_depth);
+            writer.callout = Some((callout_panel(&accent, indent), accent));
+        }
+        let closes = block.callout_end;
         match block.kind {
             BlockKind::TableRow => {
                 let rows: Vec<&Block> = blocks[index..].iter().take_while(|row| row.kind == BlockKind::TableRow).collect();
                 index += rows.len();
                 writer.table(&rows);
                 mark(&writer.out, begin, block.source_start);
+                if rows.iter().any(|row| row.callout_end) {
+                    writer.callout = None;
+                }
                 continue;
             }
             BlockKind::Code => match crate::visual::kind(&block.language) {
@@ -810,6 +970,9 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
             _ => writer.paragraph_block(block),
         }
         mark(&writer.out, begin, block.source_start);
+        if closes {
+            writer.callout = None;
+        }
         index += 1;
     }
     writer.out
