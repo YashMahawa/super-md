@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2::{define_class, msg_send, AnyThread, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy,
     NSApplicationDelegate, NSAutoresizingMaskOptions, NSBackingStoreType, NSMenu, NSMenuItem, NSModalResponseOK,
@@ -1288,9 +1288,9 @@ impl Delegate {
                 self.ivars().sidebar_hidden.set(hidden);
                 self.layout_sidebar();
             }
-            Command::OpenFolder => self.open_folder(None),
-            Command::OpenNote => self.open_document(None),
-            Command::Save => self.save_document(None),
+            Command::OpenFolder => unsafe { msg_send![self, openFolder: None::<&AnyObject>] },
+            Command::OpenNote => unsafe { msg_send![self, openDocument: None::<&AnyObject>] },
+            Command::Save => unsafe { msg_send![self, saveDocument: None::<&AnyObject>] },
             Command::Undo | Command::Redo => {
                 if let Some(manager) = self.ivars().text.get().and_then(|text| text.undoManager()) {
                     if command == Command::Undo {
@@ -1316,7 +1316,7 @@ impl Delegate {
                 self.switch_to(index);
                 self.close_current();
             }
-            Command::NewTab => self.new_document(None),
+            Command::NewTab => unsafe { msg_send![self, newDocument: None::<&AnyObject>] },
             Command::Mode(mode) => self.set_mode(mode),
             Command::Zoom(zoom) => {
                 self.ivars().zoom.set(zoom.clamp(crate::chrome_layout::ZOOM_MIN, crate::chrome_layout::ZOOM_MAX));

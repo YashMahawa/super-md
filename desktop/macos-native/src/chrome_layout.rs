@@ -138,7 +138,7 @@ pub fn layout(width: f64, inset: f64, strip: &Strip, measure: &dyn Fn(&str) -> f
 
     // The header, left: folders, open folder, open note, save, undo, redo.
     let mut x = inset;
-    let mut push = |items: &mut Vec<Item>, x: &mut f64, width: f64, part: Part, command: Command| {
+    let push = |items: &mut Vec<Item>, x: &mut f64, width: f64, part: Part, command: Command| {
         items.push(Item { rect: Rect { x: *x, y: button_y, width, height: BUTTON.1 }, part, command: Some(command) });
         *x += width + GAP;
     };
@@ -157,7 +157,7 @@ pub fn layout(width: f64, inset: f64, strip: &Strip, measure: &dyn Fn(&str) -> f
 
     // The header, right: find, share, more, Export, settings.
     let mut right = width - PAD;
-    let mut back = |items: &mut Vec<Item>, right: &mut f64, width: f64, height: f64, part: Part, command: Command| {
+    let back = |items: &mut Vec<Item>, right: &mut f64, width: f64, height: f64, part: Part, command: Command| {
         *right -= width;
         items.push(Item { rect: Rect { x: *right, y: (HEADER - height) / 2.0, width, height }, part, command: Some(command) });
         *right -= GAP;

@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::{
     NSAttributedStringNSExtendedStringDrawing, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSColorSpace,
     NSEvent, NSFont, NSFontAttributeName, NSFontVariationAttribute, NSForegroundColorAttributeName, NSImage,
@@ -297,7 +297,8 @@ impl Painter<'_> {
                 round(NSRect::new(NSPoint::new(handle - 2.0, middle - 14.0), NSSize::new(4.0, 28.0)), 2.0, &ink.accent);
             }
             Part::Percent(text) => {
-                round(r, 12.0, &if hover { mix(&ink.tonal, &ink.on_tonal, 0.08) } else { ink.tonal.clone() });
+                let fill = if hover { mix(&ink.tonal, &ink.on_tonal, 0.08) } else { ink.tonal.clone() };
+                round(r, 12.0, &fill);
                 let width = measure(text);
                 self.text(text, &ink.on_tonal, r.origin.x + (r.size.width - width) / 2.0, r, r.size.width);
             }
