@@ -11,6 +11,37 @@ fn heading_level(line: &str) -> Option<usize> {
     ((1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t'])).then_some(hashes)
 }
 
+/// Fences with more than this many lines start folded in Source.
+const LONG_FENCE: usize = 40;
+
+/// Fenced blocks of `text` (code, svg, mermaid, smd-* …) whose body has
+/// more than `longer_than` lines, as (opening line, closing line). A fence
+/// with no closing line is left alone.
+fn long_fences(text: &str, longer_than: usize) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let mut open: Option<(usize, u8, usize)> = None;
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start_matches([' ', '\t', '>']).trim_start();
+        let marker = trimmed.bytes().next().filter(|&b| b == b'`' || b == b'~');
+        let run = marker.map_or(0, |marker| trimmed.bytes().take_while(|&b| b == marker).count());
+        match (open, marker) {
+            (None, Some(marker)) if run >= 3 && !(marker == b'`' && trimmed[run..].contains('`')) => {
+                open = Some((index, marker, run));
+            }
+            (Some((start, fence, length)), Some(marker))
+                if marker == fence && run >= length && trimmed[run..].trim().is_empty() =>
+            {
+                if index - start - 1 > longer_than {
+                    found.push((start, index));
+                }
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 fn line_text(buffer: &gtk::TextBuffer, line: i32) -> String {
     let Some(start) = buffer.iter_at_line(line) else { return String::new() };
     let mut end = start;
@@ -18,6 +49,16 @@ fn line_text(buffer: &gtk::TextBuffer, line: i32) -> String {
         end.forward_to_line_end();
     }
     buffer.text(&start, &end, true).to_string()
+}
+
+/// The Source editor's monospace face, as `fonts::apply` styles it.
+pub(super) fn source_font() -> pango::FontDescription {
+    let size = crate::fonts::ReadingFont::get().map_or(18.0, |font| font.size())
+        * crate::settings::system_text_scale()
+        * crate::fonts::SOURCE_SCALE;
+    let mut font = pango::FontDescription::from_string("JetBrains Mono, JetBrainsMono Nerd Font Mono, Noto Sans Mono, monospace");
+    font.set_absolute_size(size * f64::from(pango::SCALE));
+    font
 }
 
 /// The editor's monospace face (see `fonts::apply`) for line numbers.
@@ -77,8 +118,10 @@ pub(super) struct SourceChrome {
     gutter: Gutter,
     active: gtk::TextTag,
     folded: gtk::TextTag,
-    /// Folded heading lines, tracked by marks at their line starts.
+    /// Folded heading and fence lines, tracked by marks at their line starts.
     folds: RefCell<Vec<gtk::TextMark>>,
+    /// Long fences as (opening line, closing line); `None` once the text changes.
+    fences: RefCell<Option<Vec<(i32, i32)>>>,
     enabled: Cell<bool>,
     typewriter: Cell<bool>,
     wrap: Cell<bool>,
@@ -155,6 +198,7 @@ impl SourceChrome {
             active,
             folded,
             folds: RefCell::new(Vec::new()),
+            fences: RefCell::new(None),
             enabled: Cell::new(false),
             typewriter: Cell::new(settings_flag("Typewriter", false)),
             wrap: Cell::new(settings_flag("Wrap", true)),
@@ -188,15 +232,25 @@ impl SourceChrome {
             }
         });
         let weak = Rc::downgrade(&chrome);
-        buffer.connect_mark_set(move |_, _, mark| {
-            if mark.name().as_deref() == Some("insert") {
+        buffer.connect_mark_set(move |_, at, mark| {
+            let name = mark.name();
+            if matches!(name.as_deref(), Some("insert" | "find-active-start")) {
                 if let Some(chrome) = weak.upgrade().filter(|chrome| chrome.enabled.get()) {
-                    chrome.cursor_moved();
+                    // The caret or a find match never sits in folded text.
+                    if at.has_tag(&chrome.folded) {
+                        chrome.unfold_around(at.offset());
+                    }
+                    if name.as_deref() == Some("insert") {
+                        chrome.cursor_moved();
+                    }
                 }
             }
         });
         let weak = Rc::downgrade(&chrome);
         buffer.connect_changed(move |_| {
+            if let Some(chrome) = weak.upgrade() {
+                chrome.fences.replace(None);
+            }
             if let Some(chrome) = weak.upgrade().filter(|chrome| chrome.enabled.get()) {
                 chrome.update_width();
                 chrome.cursor_moved();
@@ -239,6 +293,7 @@ impl SourceChrome {
         if enabled {
             view.add_css_class("source-code");
             view.set_gutter(gtk::TextWindowType::Left, Some(&self.gutter));
+            self.fold_long_fences();
             self.update_width();
             self.cursor_moved();
         } else {
@@ -342,35 +397,109 @@ impl SourceChrome {
             .position(|mark| self.buffer.iter_at_mark(mark).line() == line)
     }
 
+    fn long_fence_lines(&self) -> Vec<(i32, i32)> {
+        self.fences
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let (start, end) = self.buffer.bounds();
+                long_fences(&self.buffer.text(&start, &end, true), LONG_FENCE)
+                    .into_iter()
+                    .map(|(open, close)| (open as i32, close as i32))
+                    .collect()
+            })
+            .clone()
+    }
+
+    /// The text a fold at `line` hides: from the end of a heading line to
+    /// the end of its section, or a long fence's body.
+    /// Whole lines are hidden, newlines too: a line that keeps a visible
+    /// newline keeps its height and leaves a gap under the fold.
+    fn fold_range(&self, line: i32) -> Option<(gtk::TextIter, gtk::TextIter)> {
+        let from = self.buffer.iter_at_line(line + 1).filter(|from| from.line() == line + 1)?;
+        let end_line = if let Some(level) = heading_level(&line_text(&self.buffer, line)) {
+            self.fold_end(line, level)
+        } else {
+            // The closing fence stays in sight under the opening one.
+            let (_, close) = self.long_fence_lines().into_iter().find(|(open, _)| *open == line)?;
+            close
+        };
+        let to = self.buffer.iter_at_line(end_line).filter(|to| to.line() == end_line).unwrap_or_else(|| self.buffer.end_iter());
+        (from.offset() < to.offset()).then_some((from, to))
+    }
+
+    /// Hide every folded range again (after one opens, so a fold nested
+    /// in it stays folded, or after an edit moved the text).
+    fn refold(&self) {
+        let (start, end) = self.buffer.bounds();
+        crate::live::clear_tag(&self.buffer, &self.folded, &start, &end);
+        let mut folds = self.folds.borrow_mut();
+        folds.retain(|mark| {
+            let line = self.buffer.iter_at_mark(mark).line();
+            let keep = self.fold_range(line).map(|(from, to)| self.buffer.apply_tag(&self.folded, &from, &to)).is_some();
+            if !keep {
+                self.buffer.delete_mark(mark);
+            }
+            keep
+        });
+    }
+
+    fn fold(&self, line: i32) {
+        let Some((from, _)) = self.fold_range(line) else { return };
+        let start = self.buffer.iter_at_line(line).unwrap_or(from);
+        self.folds.borrow_mut().push(self.buffer.create_mark(None, &start, true));
+        self.refold();
+        // Keep the caret out of hidden text: at the end of the fold's line.
+        let insert = self.buffer.iter_at_mark(&self.buffer.get_insert());
+        if insert.has_tag(&self.folded) {
+            let mut end = start;
+            end.forward_to_line_end();
+            self.buffer.place_cursor(&end);
+        }
+    }
+
+    /// Long fences start folded, unless the caret is in one.
+    fn fold_long_fences(&self) {
+        let caret = self.buffer.iter_at_mark(&self.buffer.get_insert()).line();
+        for (open, close) in self.long_fence_lines() {
+            if self.is_folded(open).is_none() && !(open < caret && caret <= close) {
+                self.fold(open);
+            }
+        }
+        self.gutter.queue_draw();
+    }
+
+    /// Open every fold that hides the character at `offset`.
+    fn unfold_around(&self, offset: i32) {
+        let hiding: Vec<i32> = self
+            .folds
+            .borrow()
+            .iter()
+            .map(|mark| self.buffer.iter_at_mark(mark).line())
+            .filter(|&fold| {
+                self.fold_range(fold).is_some_and(|(from, to)| from.offset() <= offset && offset < to.offset().max(from.offset() + 1))
+            })
+            .collect();
+        for fold in hiding {
+            if let Some(index) = self.is_folded(fold) {
+                let mark = self.folds.borrow_mut().remove(index);
+                self.buffer.delete_mark(&mark);
+            }
+        }
+        self.refold();
+        self.gutter.queue_draw();
+    }
+
     fn click(&self, y: f64) {
         let Some(view) = self.view.upgrade() else { return };
         let (_, buffer_y) = view.window_to_buffer_coords(gtk::TextWindowType::Left, 0, y as i32);
         let (iter, _) = view.line_at_y(buffer_y);
         let line = iter.line();
-        let Some(level) = heading_level(&line_text(&self.buffer, line)) else { return };
-        let mut from = iter;
-        from.forward_to_line_end();
-        let end_line = self.fold_end(line, level);
-        let to = if end_line >= self.buffer.line_count() {
-            self.buffer.end_iter()
-        } else {
-            let mut to = self.buffer.iter_at_line(end_line).unwrap_or_else(|| self.buffer.end_iter());
-            to.backward_char();
-            to
-        };
         if let Some(index) = self.is_folded(line) {
             let mark = self.folds.borrow_mut().remove(index);
             self.buffer.delete_mark(&mark);
-            self.buffer.remove_tag(&self.folded, &from, &to);
-        } else if from.offset() < to.offset() {
-            let start = self.buffer.iter_at_line(line).unwrap_or(iter);
-            self.folds.borrow_mut().push(self.buffer.create_mark(None, &start, true));
-            self.buffer.apply_tag(&self.folded, &from, &to);
-            // Keep the caret out of hidden text.
-            let insert = self.buffer.iter_at_mark(&self.buffer.get_insert());
-            if insert.offset() > from.offset() && insert.offset() <= to.offset() {
-                self.buffer.place_cursor(&from);
-            }
+            self.refold();
+        } else {
+            self.fold(line);
         }
         self.gutter.queue_draw();
     }
@@ -387,6 +516,7 @@ impl SourceChrome {
         let mut bold = font.clone();
         bold.set_weight(pango::Weight::Semibold);
         let number_right = width - 32.0;
+        let fences = self.long_fence_lines();
         loop {
             let (line_y, _) = view.line_yrange(&iter);
             if line_y > visible.y() + visible.height() {
@@ -404,7 +534,9 @@ impl SourceChrome {
             snapshot.translate(&graphene::Point::new(number_right - text_width as f32, y));
             snapshot.append_layout(&layout, if current { &primary } else { &muted });
             snapshot.restore();
-            if let Some(_level) = heading_level(&line_text(&self.buffer, line)) {
+            if heading_level(&line_text(&self.buffer, line)).is_some()
+                || fences.iter().any(|(open, _)| *open == line)
+            {
                 let folded = self.is_folded(line).is_some();
                 let cx = width - 16.0;
                 let cy = window_y as f32 + location.height() as f32 / 2.0 + 3.0;
@@ -436,5 +568,35 @@ impl SourceChrome {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod fence_tests {
+    use super::long_fences;
+
+    fn note(body: usize, fence: &str, info: &str) -> String {
+        let mut text = format!("# Title\n\n{fence}{info}\n");
+        for line in 0..body {
+            text.push_str(&format!("line {line}\n"));
+        }
+        text.push_str(fence);
+        text.push_str("\nafter\n");
+        text
+    }
+
+    #[test]
+    fn long_fences_fold_short_ones_do_not() {
+        assert_eq!(long_fences(&note(41, "```", "mermaid"), 40), [(2, 44)]);
+        assert_eq!(long_fences(&note(41, "~~~~", "smd-plot"), 40), [(2, 44)]);
+        assert!(long_fences(&note(40, "```", "python"), 40).is_empty());
+    }
+
+    #[test]
+    fn a_fence_closes_only_on_its_own_marker() {
+        let text = "````svg\n```\n~~~\nx\n````\n";
+        assert_eq!(long_fences(text, 2), [(0, 4)]);
+        assert!(long_fences("```\na\nb\nc\n", 1).is_empty(), "an unclosed fence stays open");
+        assert!(long_fences("``inline`` code\na\nb\n``\n", 1).is_empty());
     }
 }

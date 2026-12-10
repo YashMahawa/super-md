@@ -48,6 +48,8 @@ pub(super) struct LiveEditor {
     title_kinds: RefCell<std::collections::HashMap<String, gtk::TextTag>>,
     /// Hanging list indents by (depth, visible marker width in pixels).
     lists: RefCell<std::collections::HashMap<(u8, i32), gtk::TextTag>>,
+    /// Source's hanging indents by marker width in pixels.
+    hangs: RefCell<std::collections::HashMap<i32, gtk::TextTag>>,
 }
 
 impl LiveEditor {
@@ -97,6 +99,7 @@ impl LiveEditor {
             after_callout: gtk::TextTag::new(None),
             title_kinds: RefCell::new(std::collections::HashMap::new()),
             lists: RefCell::new(std::collections::HashMap::new()),
+            hangs: RefCell::new(std::collections::HashMap::new()),
         });
         for tag in editor
             .tags()
@@ -227,7 +230,13 @@ impl LiveEditor {
             {
                 clear_tag(&self.buffer, tag, &start, &end);
             }
-            for tag in self.lists.borrow().values().chain(self.title_kinds.borrow().values()) {
+            for tag in self
+                .lists
+                .borrow()
+                .values()
+                .chain(self.title_kinds.borrow().values())
+                .chain(self.hangs.borrow().values())
+            {
                 clear_tag(&self.buffer, tag, &start, &end);
             }
         }
@@ -391,6 +400,7 @@ impl LiveEditor {
         if self.live.get() {
             self.sync_lists(&text, &spans, &offset_at);
         }
+        self.sync_hangs((!self.live.get()).then_some(text.as_str()));
         let block_ranges: Vec<_> = blocks.iter().map(|(block, _)| offset_at(block.start)..offset_at(block.end)).collect();
         let fence_ranges: Vec<_> = blocks
             .iter()
@@ -526,6 +536,50 @@ impl LiveEditor {
         }
         for (key, tag) in lists.iter() {
             let mut ranges = wanted.remove(key).unwrap_or_default();
+            ranges.sort_unstable_by_key(|range| range.start);
+            self.update_tag(tag, &ranges);
+        }
+    }
+
+    /// Source's hanging indents: a wrapped line under `- `, `1. `, `> `,
+    /// `# ` or `- [ ] ` continues under the text, not under the marker.
+    /// `None` (Live) takes them away.
+    fn sync_hangs(&self, text: Option<&str>) {
+        let Some(view) = self.view.upgrade() else { return };
+        let mut wanted: std::collections::HashMap<i32, Vec<Range<i32>>> = std::collections::HashMap::new();
+        let mut widths: std::collections::HashMap<&str, i32> = std::collections::HashMap::new();
+        let font = crate::source_chrome::source_font();
+        let mut offset = 0i32;
+        for line in text.unwrap_or_default().split_inclusive('\n') {
+            let length = line.chars().count() as i32;
+            let prefix = hang_prefix(line);
+            if prefix > 0 && prefix < line.trim_end_matches(['\n', '\r']).len() {
+                let marker = &line[..prefix];
+                let width = *widths
+                    .entry(marker)
+                    .or_insert_with(|| {
+                        let layout = view.create_pango_layout(Some(marker));
+                        layout.set_font_description(Some(&font));
+                        layout.pixel_size().0
+                    });
+                if width > 0 {
+                    wanted.entry(width).or_default().push(offset..offset + length);
+                }
+            }
+            offset += length;
+        }
+        let mut hangs = self.hangs.borrow_mut();
+        for &width in wanted.keys() {
+            hangs.entry(width).or_insert_with(|| {
+                // A negative indent keeps the first line at the margin and
+                // moves the wrapped ones in by `width`.
+                let tag = gtk::TextTag::builder().indent(-width).build();
+                self.buffer.tag_table().add(&tag);
+                tag
+            });
+        }
+        for (width, tag) in hangs.iter() {
+            let mut ranges = wanted.remove(width).unwrap_or_default();
             ranges.sort_unstable_by_key(|range| range.start);
             self.update_tag(tag, &ranges);
         }
@@ -820,3 +874,80 @@ mod pointer_tests {
         window.destroy();
     }
 }
+
+/// The bytes a wrapped Source line hangs under: its indent, quote markers,
+/// then a heading's hashes, a list marker and a task box.
+pub(super) fn hang_prefix(line: &str) -> usize {
+    let bytes = line.as_bytes();
+    let mut at = 0;
+    let spaces = |at: &mut usize| {
+        while *at < bytes.len() && matches!(bytes[*at], b' ' | b'\t') {
+            *at += 1;
+        }
+    };
+    spaces(&mut at);
+    while at < bytes.len() && bytes[at] == b'>' {
+        at += 1;
+        spaces(&mut at);
+    }
+    let marker_end = |end: usize| (end < bytes.len() && matches!(bytes[end], b' ' | b'\t')).then_some(end + 1);
+    let hashes = bytes[at..].iter().take_while(|&&b| b == b'#').count();
+    if (1..=6).contains(&hashes) {
+        if let Some(end) = marker_end(at + hashes) {
+            at = end;
+            spaces(&mut at);
+            return at;
+        }
+    }
+    let digits = bytes[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let list = if at < bytes.len() && matches!(bytes[at], b'-' | b'*' | b'+') {
+        marker_end(at + 1)
+    } else if (1..=9).contains(&digits) && matches!(bytes.get(at + digits), Some(b'.' | b')')) {
+        marker_end(at + digits + 1)
+    } else {
+        None
+    };
+    if let Some(end) = list {
+        at = end;
+        spaces(&mut at);
+        if bytes.len() >= at + 4 && bytes[at] == b'[' && matches!(bytes[at + 1], b' ' | b'x' | b'X') && bytes[at + 2] == b']' && matches!(bytes[at + 3], b' ' | b'\t') {
+            at += 4;
+            spaces(&mut at);
+        }
+    }
+    at
+}
+
+#[cfg(test)]
+mod hang_tests {
+    use super::hang_prefix;
+
+    fn marker(line: &str) -> &str {
+        &line[..hang_prefix(line)]
+    }
+
+    #[test]
+    fn wrapped_lines_hang_under_the_text() {
+        assert_eq!(marker("- item"), "- ");
+        assert_eq!(marker("* item"), "* ");
+        assert_eq!(marker("1. item"), "1. ");
+        assert_eq!(marker("12) item"), "12) ");
+        assert_eq!(marker("> quote"), "> ");
+        assert_eq!(marker("> > - deep"), "> > - ");
+        assert_eq!(marker("# Title"), "# ");
+        assert_eq!(marker("###### Six"), "###### ");
+        assert_eq!(marker("- [ ] task"), "- [ ] ");
+        assert_eq!(marker("  - [x] done"), "  - [x] ");
+        assert_eq!(marker("    continued"), "    ");
+    }
+
+    #[test]
+    fn plain_text_does_not_hang() {
+        assert_eq!(marker("plain text"), "");
+        assert_eq!(marker("#hashtag"), "");
+        assert_eq!(marker("####### seven"), "");
+        assert_eq!(marker("-dash"), "");
+        assert_eq!(marker("3.14 is pi"), "");
+    }
+}
+
