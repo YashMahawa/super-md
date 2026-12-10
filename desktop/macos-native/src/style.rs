@@ -255,6 +255,8 @@ struct Writer<'a> {
     presenting: bool,
     /// The callout the blocks being written sit in: its panel and accent.
     callout: Option<(Retained<NSTextBlock>, Retained<NSColor>)>,
+    /// The open callout's fold: its number and whether it is open.
+    fold: Option<(usize, bool)>,
 }
 
 /// GTK's tallest picture in the page and in a step card.
@@ -328,7 +330,11 @@ impl Writer<'_> {
                 append(&self.out, &format!("[{alt}]"), &Look { color: ink.muted.clone(), ..look });
                 continue;
             }
+            let start = self.out.length();
             append(&self.out, &run.text, &look);
+            if let Some(target) = run.target.as_deref().filter(|_| run.kind != RunKind::Image) {
+                link(&self.out, start, target);
+            }
         }
     }
 
@@ -403,6 +409,9 @@ impl Writer<'_> {
         if let (Some(kind), Some((panel, accent))) = (block.callout_start.as_deref(), self.callout.clone()) {
             let (title, after_title) = callout_title(&block.runs);
             self.callout_heading(kind, &title, &accent, &panel);
+            if self.fold.is_some_and(|(_, open)| !open) {
+                return;
+            }
             rest = after_title;
             body = &rest;
             if body.iter().all(|run| run.text.trim().is_empty() && run.kind == RunKind::Text) {
@@ -778,7 +787,7 @@ fn tagged(target: &NSMutableAttributedString, picture: &NSAttributedString, para
 
 /// The presenter's page: one deck alone, its pictures up to `pictures` tall.
 pub fn presenter(source: &str, page: &Page, pictures: f64) -> Retained<NSMutableAttributedString> {
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true };
     writer.card(source, 0.0);
     writer.out
 }
@@ -888,7 +897,18 @@ impl Writer<'_> {
             append(&self.out, "\u{2002}", &Look { font: font(body(), true, false, false), color: accent.clone(), paragraph: para.clone(), strike: false, shade: None });
         }
         let look = Look { font: font(body(), true, false, false), color: accent.clone(), paragraph: para, strike: false, shade: None };
-        append(&self.out, &format!("{title}\n"), &look);
+        let start = self.out.length();
+        // A foldable callout's title toggles it, its chevron showing which way.
+        let chevron = match self.fold {
+            Some((_, true)) => " \u{25BE}",
+            Some((_, false)) => " \u{25B8}",
+            None => "",
+        };
+        append(&self.out, &format!("{title}{chevron}"), &look);
+        if let Some((number, _)) = self.fold {
+            link(&self.out, start, &format!("{CALLOUT_LINK}{number}"));
+        }
+        append(&self.out, "\n", &look);
     }
 }
 
@@ -911,9 +931,10 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
         .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
         .collect();
     let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false, callout: None };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false, callout: None, fold: None };
     let mut index = 0;
     let mut headings = 0;
+    let mut callouts = 0;
     // The front matter as GTK's properties card, above the note.
     if let Some(properties) = crate::properties::parse(source) {
         let card = crate::props_card::card(&properties, page.ink, page.width - 12.0);
@@ -940,6 +961,11 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
             let accent = callout_accent(kind, page.ink);
             let indent = 22.0 * f64::from(block.list_depth);
             writer.callout = Some((callout_panel(&accent, indent), accent));
+            writer.fold = block.callout_fold.map(|initial| {
+                callouts += 1;
+                let number = callouts - 1;
+                (number, initial != FOLDED.with(|folded| folded.borrow().contains(&number)))
+            });
         }
         let closes = block.callout_end;
         match block.kind {
@@ -970,12 +996,80 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
             _ => writer.paragraph_block(block),
         }
         mark(&writer.out, begin, block.source_start);
+        anchor(&writer.out, begin, block);
+        // A folded callout shows its title alone.
+        if block.callout_start.is_some() && !closes && writer.fold.is_some_and(|(_, open)| !open) {
+            index += blocks[index..].iter().position(|next| next.callout_end).unwrap_or(blocks.len() - index - 1);
+            writer.callout = None;
+            writer.fold = None;
+            index += 1;
+            continue;
+        }
         if closes {
             writer.callout = None;
+            writer.fold = None;
         }
         index += 1;
     }
     writer.out
+}
+
+/// The link a foldable callout's title carries: `reze-callout:<n>`.
+pub const CALLOUT_LINK: &str = "reze-callout:";
+
+thread_local! {
+    /// Callouts the reader toggled from their written fold, by number.
+    static FOLDED: std::cell::RefCell<std::collections::HashSet<usize>> = Default::default();
+}
+
+/// Open a folded callout or fold an open one.
+pub fn toggle_callout(number: usize) {
+    FOLDED.with(|folded| {
+        let mut folded = folded.borrow_mut();
+        if !folded.remove(&number) {
+            folded.insert(number);
+        }
+    });
+}
+
+/// A new note starts with its callouts as written.
+pub fn reset_callouts() {
+    FOLDED.with(|folded| folded.borrow_mut().clear());
+}
+
+/// Where in-note links land: `RezeAnchor` holds a heading's slug or an
+/// equation's `eq-<label>`s, one per line.
+pub const ANCHOR: &str = "RezeAnchor";
+
+/// A heading's slug, as the other apps match `#heading` links.
+pub fn slug(text: &str) -> String {
+    text.trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { Some(c) } else if c.is_whitespace() { Some('-') } else { None })
+        .collect()
+}
+
+fn link(out: &NSMutableAttributedString, start: usize, target: &str) {
+    let end = out.length();
+    if end > start {
+        unsafe {
+            out.addAttribute_value_range(objc2_app_kit::NSLinkAttributeName, &NSString::from_str(target), objc2_foundation::NSRange::new(start, end - start));
+        }
+    }
+}
+
+fn anchor(out: &NSMutableAttributedString, begin: usize, block: &Block) {
+    let mut names: Vec<String> = block.runs.iter().flat_map(|run| run.anchors.iter().cloned()).collect();
+    if block.kind == BlockKind::Heading {
+        names.push(slug(&block.runs.iter().map(|run| run.text.as_str()).collect::<String>()));
+    }
+    if names.is_empty() || out.length() <= begin {
+        return;
+    }
+    unsafe {
+        out.addAttribute_value_range(&NSString::from_str(ANCHOR), &NSString::from_str(&names.join("\n")), objc2_foundation::NSRange::new(begin, 1));
+    }
 }
 
 /// The attribute that numbers Read's headings (as `sidebar::headings`).

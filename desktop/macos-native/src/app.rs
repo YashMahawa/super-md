@@ -341,6 +341,19 @@ define_class!(
                 self.update_widgets();
             }
         }
+
+        #[unsafe(method(textView:clickedOnLink:atIndex:))]
+        fn clicked_on_link(&self, _view: &NSTextView, link: &AnyObject, _index: usize) -> objc2::runtime::Bool {
+            let target = if let Some(text) = link.downcast_ref::<NSString>() {
+                text.to_string()
+            } else if let Some(url) = link.downcast_ref::<objc2_foundation::NSURL>() {
+                url.absoluteString().map(|text| text.to_string()).unwrap_or_default()
+            } else {
+                return objc2::runtime::Bool::NO;
+            };
+            self.follow_link(&target);
+            objc2::runtime::Bool::YES
+        }
     }
 
     impl Delegate {
@@ -930,6 +943,11 @@ impl Delegate {
             self.render_split();
         }
         self.update_widgets();
+        // Links in the accent, with the pointing hand (not AppKit's blue).
+        let cursor = objc2_app_kit::NSCursor::pointingHandCursor();
+        let keys: [&NSString; 2] = unsafe { [objc2_app_kit::NSForegroundColorAttributeName, objc2_app_kit::NSCursorAttributeName] };
+        let values: [&AnyObject; 2] = [&ink.accent, &cursor];
+        unsafe { text.setLinkTextAttributes(Some(&objc2_foundation::NSDictionary::from_slices(&keys, &values))) };
         text.setEditable(mode != Mode::Read);
         text.setContinuousSpellCheckingEnabled(mode != Mode::Read);
         match (keep, scroll, origin) {
@@ -1190,6 +1208,7 @@ impl Delegate {
         ivars.steps.unpark(tab.decks);
         ivars.disk.set(tab.disk);
         ivars.conflict.set(tab.conflict);
+        style::reset_callouts();
         self.update_title();
         self.show();
         self.sync_sidebar();
@@ -1518,6 +1537,25 @@ impl Delegate {
     }
 }
 
+/// `%20` and friends in a link, as the other apps decode them.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Some(byte) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn alert(mtm: MainThreadMarker, message: &str, detail: &str) {
     let alert = objc2_app_kit::NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(message));
@@ -1675,6 +1713,69 @@ impl Delegate {
         self.ivars().split_busy.set(false);
     }
 
+    /// A link in Read: a callout's fold, a place in the note, another note,
+    /// a file or a web page.
+    fn follow_link(&self, target: &str) {
+        if let Some(number) = target.strip_prefix(style::CALLOUT_LINK).and_then(|n| n.parse().ok()) {
+            style::toggle_callout(number);
+            self.render(true);
+            return;
+        }
+        if let Some(fragment) = target.strip_prefix('#') {
+            self.show_anchor(&percent_decode(fragment));
+            return;
+        }
+        let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+        if target.contains("://") || target.starts_with("mailto:") {
+            if let Some(url) = objc2_foundation::NSURL::URLWithString(&NSString::from_str(target)) {
+                workspace.openURL(&url);
+            }
+            return;
+        }
+        // A file beside the note: a note opens in Reze, anything else in its app.
+        let (file, fragment) = target.split_once('#').map_or((target, None), |(file, fragment)| (file, Some(fragment)));
+        let folder = self.ivars().path.borrow().as_ref().and_then(|path| path.parent().map(PathBuf::from));
+        let decoded = percent_decode(file);
+        let mut path = if decoded.starts_with('/') { PathBuf::from(&decoded) } else if let Some(folder) = folder { folder.join(&decoded) } else { return };
+        if path.extension().is_none() && !path.exists() {
+            path.set_extension("md");
+        }
+        if !path.exists() {
+            alert(self.mtm(), &format!("“{decoded}” was not found"), "The link points at a file that is not beside this note.");
+            return;
+        }
+        let note = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "smd" | "fmd" | "txt"));
+        if note {
+            self.open_path(path);
+            if let Some(fragment) = fragment {
+                self.show_anchor(&percent_decode(fragment));
+            }
+        } else {
+            workspace.openURL(&objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())));
+        }
+    }
+
+    /// Scroll to the heading or equation an in-note link names.
+    fn show_anchor(&self, fragment: &str) {
+        let Some(text) = self.ivars().text.get() else { return };
+        let Some(storage) = (unsafe { text.textStorage() }) else { return };
+        let wanted = if fragment.starts_with("eq-") { fragment.to_owned() } else { style::slug(fragment) };
+        let key = NSString::from_str(style::ANCHOR);
+        let length = storage.length();
+        let mut at = 0;
+        while at < length {
+            let mut span = objc2_foundation::NSRange::new(0, 0);
+            let value = unsafe { storage.attribute_atIndex_effectiveRange(&key, at, &mut span) };
+            if let Some(names) = value.and_then(|value| value.downcast::<NSString>().ok()) {
+                if names.to_string().lines().any(|name| name == wanted) {
+                    self.scroll_to(objc2_foundation::NSRange::new(span.location, 0));
+                    return;
+                }
+            }
+            at = (span.location + span.length).max(at + 1);
+        }
+    }
+
     /// Scroll the `index`th heading (as Contents lists them) to the top.
     fn show_heading(&self, index: usize) {
         let (Some(text), Some(scroll)) = (self.ivars().text.get(), self.ivars().scroll.get()) else { return };
@@ -1704,6 +1805,12 @@ impl Delegate {
             }
         };
         let Some(range) = range else { return };
+        self.scroll_to(range);
+    }
+
+    /// Put `range`'s line at the top of the page.
+    fn scroll_to(&self, range: objc2_foundation::NSRange) {
+        let (Some(text), Some(scroll)) = (self.ivars().text.get(), self.ivars().scroll.get()) else { return };
         let (Some(layout), Some(container)) = (unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else { return };
         let glyphs = unsafe { layout.glyphRangeForCharacterRange_actualCharacterRange(range, std::ptr::null_mut()) };
         let line = layout.boundingRectForGlyphRange_inTextContainer(objc2_foundation::NSRange::new(glyphs.location, 1), &container);
