@@ -46,6 +46,49 @@ const THEME_IMPORT: i32 = 1744;
 const FONT_IMPORT: i32 = 1745;
 const FONT_DEFAULT: i32 = 1746;
 
+/// Ask GitHub off the UI thread; the answer comes back as a message box.
+unsafe fn check_updates(hwnd: HWND) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CHECKING: AtomicBool = AtomicBool::new(false);
+    if CHECKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let button = GetDlgItem(hwnd, UPDATES);
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    SetWindowTextW(button, wide("Checking…").as_ptr());
+    windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, 0);
+    let (owner, button) = (hwnd as usize, button as usize);
+    std::thread::spawn(move || {
+        let answer = crate::update::fetch().and_then(|list| crate::update::newer(&list, env!("CARGO_PKG_VERSION")));
+        let (owner, button) = (owner as HWND, button as HWND);
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        // Settings may have closed meanwhile; then the answer has no owner.
+        let owner = if IsWindow(owner) != 0 { owner } else { std::ptr::null_mut() };
+        if IsWindow(button) != 0 {
+            SetWindowTextW(button, wide("Check for updates…").as_ptr());
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, 1);
+        }
+        match answer {
+            Ok(Some((latest, page))) => {
+                let text = wide(&format!("Reze {latest} is available (you have {}).\n\nOpen its download page?", env!("CARGO_PKG_VERSION")));
+                if MessageBoxW(owner, text.as_ptr(), windows_sys::w!("Reze"), MB_YESNO | MB_ICONINFORMATION) == IDYES {
+                    let page = wide(if page.starts_with("https://github.com/") { &page } else { "https://github.com/YashMahawa/reze/releases" });
+                    windows_sys::Win32::UI::Shell::ShellExecuteW(owner, windows_sys::w!("open"), page.as_ptr(), null(), null(), SW_SHOWNORMAL);
+                }
+            }
+            Ok(None) => {
+                let text = wide(&format!("You have the latest version ({}).", env!("CARGO_PKG_VERSION")));
+                MessageBoxW(owner, text.as_ptr(), windows_sys::w!("Reze"), MB_OK | MB_ICONINFORMATION);
+            }
+            Err(reason) => {
+                let text = wide(&reason);
+                MessageBoxW(owner, text.as_ptr(), windows_sys::w!("Reze"), MB_OK | MB_ICONWARNING);
+            }
+        }
+        CHECKING.store(false, Ordering::SeqCst);
+    });
+}
+
 unsafe fn choose_font(hwnd: HWND, import: bool) {
     let say = |text: &str| {
         let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
@@ -963,7 +1006,7 @@ unsafe fn paint(hwnd: HWND, state: &Dialog) {
             );
             view.text(
                 dc,
-                "The Windows ZIP updates by hand: download the newest release and replace this folder.",
+                "Check for updates asks GitHub for the newest release; nothing is downloaded until you choose to.",
                 x,
                 212,
                 width,
@@ -1128,14 +1171,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             return 1;
         }
         WM_COMMAND if (w >> 16) == 0 && (w & 0xffff) as i32 == UPDATES => {
-            windows_sys::Win32::UI::Shell::ShellExecuteW(
-                hwnd,
-                windows_sys::w!("open"),
-                windows_sys::w!("https://github.com/YashMahawa/reze/releases"),
-                null(),
-                null(),
-                SW_SHOWNORMAL,
-            );
+            check_updates(hwnd);
             return 1;
         }
         WM_COMMAND if (w >> 16) == 0 && matches!((w & 0xffff) as i32, THEME_EXPORT | THEME_GUIDE_BUTTON) => {
