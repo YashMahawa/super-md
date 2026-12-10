@@ -80,6 +80,7 @@ define_class!(
             let mut settings = false;
             let mut scroll: Option<f64> = None;
             let mut deck = None;
+            let mut resize: Option<f64> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -89,6 +90,10 @@ define_class!(
                 } else if arg == "--scroll" {
                     // For the probe: `--scroll 0.5` shows the middle.
                     scroll = args.next().and_then(|f| f.into_string().ok()).and_then(|f| f.parse().ok());
+                } else if arg == "--resize" {
+                    // For the probe: narrow (or widen) the window to this
+                    // width once the note shows, as a person dragging it would.
+                    resize = args.next().and_then(|w| w.into_string().ok()).and_then(|w| w.parse().ok());
                 } else if arg == "--deck" {
                     // For the probe: work the first deck (`steps::probe`).
                     deck = args.next().and_then(|script| script.into_string().ok());
@@ -109,6 +114,12 @@ define_class!(
             }
             for path in paths.into_iter().chain(pending) {
                 self.open_path(path);
+            }
+            if let (Some(width), Some(window)) = (resize, self.ivars().window.get()) {
+                let mut frame = window.frame();
+                frame.size.width = width;
+                window.setFrame_display(frame, true);
+                eprintln!("reze-probe resized to {width} (laid out at {:.0})", self.ivars().laid_width.get());
             }
             if let (Some(fraction), Some(text), Some(view)) = (scroll, self.ivars().text.get(), self.ivars().scroll.get()) {
                 // Showing the end lays the whole note out; then the fraction.
