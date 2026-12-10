@@ -4,6 +4,8 @@
 
 #[cfg(target_os = "macos")]
 mod app;
+#[cfg(target_os = "macos")]
+mod figures;
 // Platform-free parts, also built (and tested) on other systems.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod layout;
@@ -19,8 +21,14 @@ mod seed;
 mod settings;
 #[cfg(target_os = "macos")]
 mod style;
+// The GTK app's SVG theming, shared by path as the Windows app does.
+#[path = "../../linux-gtk/src/svg_theme.rs"]
+#[allow(dead_code)]
+mod svg_theme;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod theme;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod visual;
 
 #[cfg(target_os = "macos")]
 fn main() {

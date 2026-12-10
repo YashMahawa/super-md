@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSTextBlockValueType, NSTextTable, NSTextTableBlock, NSTextTableLayoutAlgorithm,
 };
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSData, NSDictionary, NSMutableAttributedString, NSNumber, NSPoint, NSRect,
+    NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSNumber, NSPoint, NSRect,
     NSRectEdge, NSSize, NSString,
 };
 use serde_json::Value;
@@ -52,6 +52,8 @@ pub struct Ink {
     pub raised: Retained<NSColor>,
     /// Code blocks and inline code.
     pub code: Retained<NSColor>,
+    /// The page figures are recoloured for.
+    pub media: crate::visual::Look,
 }
 
 fn color(rgb: u32) -> Retained<NSColor> {
@@ -79,6 +81,12 @@ impl Ink {
             code: crate::theme::code_background(value, scheme)
                 .map(color)
                 .unwrap_or_else(|| NSColor::textColor().colorWithAlphaComponent(0.055)),
+            // macOS's own page and accent for the System accent.
+            media: crate::visual::Look::new(
+                role("surface").map(crate::theme::rgb).unwrap_or(if dark { [30, 30, 30] } else { [255, 255, 255] }),
+                role("primary").map(crate::theme::rgb).unwrap_or(if dark { [10, 132, 255] } else { [0, 122, 255] }),
+                dark,
+            ),
         }
     }
 }
@@ -145,6 +153,16 @@ fn append(target: &NSMutableAttributedString, text: &str, look: &Look) {
     target.appendAttributedString(&piece);
 }
 
+/// A deck's introduction in the secondary colour (GTK `.step-cards-intro`).
+fn quiet(text: &NSMutableAttributedString, color: &NSColor) {
+    let length = text.length();
+    if length > 0 {
+        unsafe {
+            text.addAttribute_value_range(NSForegroundColorAttributeName, color, objc2_foundation::NSRange::new(0, length));
+        }
+    }
+}
+
 /// An attachment (a picture or formula) carrying the paragraph's style, so
 /// it stays inside its table cell or code block.
 fn append_attachment(target: &NSMutableAttributedString, attachment: &NSAttributedString, paragraph: &NSMutableParagraphStyle) {
@@ -189,7 +207,15 @@ struct Writer<'a> {
     out: Retained<NSMutableAttributedString>,
     page: &'a Page<'a>,
     formulas: Formulas,
+    /// Tallest a figure may be (step cards keep theirs shorter, as GTK).
+    max_height: f64,
 }
+
+/// GTK's tallest picture in the page and in a step card.
+const PAGE_FIGURE: f64 = 950.0;
+const CARD_FIGURE: f64 = 360.0;
+/// A step card's padding (GTK `.step-cards`) and border.
+const CARD_PAD: (f64, f64) = (26.0, 16.0);
 
 impl Writer<'_> {
     /// One paragraph's runs. `bold` makes every run bold (headings, table
@@ -246,7 +272,10 @@ impl Writer<'_> {
         }
         let vector = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
         let (image, size) = if vector {
-            svg_picture(&path, room, self.page.scale)?
+            // Recoloured for the page, as GTK draws an SVG picture.
+            let svg = std::fs::read_to_string(&path).ok()?;
+            let svg = crate::visual::themed(&svg, &self.page.ink.media);
+            crate::figures::svg_image(&svg, self.page.scale, |natural| crate::layout::fit(natural, room))?
         } else {
             let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(&path.to_string_lossy()))?;
             // Pixels, as a browser and the GTK app size a picture: a photo's
@@ -339,6 +368,105 @@ impl Writer<'_> {
         append(&self.out, &format!("{}\n", if code.is_empty() { " " } else { code }), &look);
     }
 
+    /// A chart, tree, diagram, Mermaid or SVG block as a centred picture;
+    /// `false` when it does not render (it then shows as code).
+    fn figure(&mut self, block: &Block) -> bool {
+        let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+        let Some(svg) = crate::visual::svg(&block.language, &source, &self.page.ink.media) else { return false };
+        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
+        let room = (self.page.width - indent).max(80.0);
+        let max_height = self.max_height;
+        let Some((image, (width, height))) =
+            crate::figures::svg_image(&svg, self.page.scale, |natural| crate::visual::fit(natural, room, max_height))
+        else {
+            return false;
+        };
+        image.setSize(NSSize::new(width, height));
+        let attachment = NSTextAttachment::new();
+        attachment.setImage(Some(&image));
+        attachment.setBounds(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height)));
+        let picture = NSAttributedString::attributedStringWithAttachment(&attachment);
+        let para = paragraph(8.0, 18.0, indent, 1.0);
+        para.setAlignment(NSTextAlignment::Center);
+        append_attachment(&self.out, &picture, &para);
+        let end = Look { font: font(BODY, false, false, false), color: self.page.ink.text.clone(), paragraph: para, strike: false, shade: None };
+        append(&self.out, "\n", &end);
+        true
+    }
+
+    /// A step deck as GTK's card: a raised, bordered panel with the deck's
+    /// title and step count, its introduction, then every step under its
+    /// "STEP n" kicker and title, each body read as a note of its own
+    /// (pictures in it kept shorter). GTK shows one step at a time with
+    /// Previous and Next; a static page shows them in order.
+    fn deck(&mut self, block: &Block) -> bool {
+        let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+        let Some(deck) = smd_document::parse_steps(&source) else { return false };
+        let ink = self.page.ink;
+        let holder = NSTextTable::new();
+        holder.setNumberOfColumns(1);
+        holder.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::AutomaticLayoutAlgorithm);
+        holder.setValue_type_forDimension(100.0, NSTextBlockValueType::PercentageValueType, NSTextBlockDimension::Width);
+        let cell = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(NSTextTableBlock::alloc(), &holder, 0, 1, 0, 1);
+        let fill = ink.paper.blendedColorWithFraction_ofColor(0.62, &ink.raised).unwrap_or_else(|| ink.raised.clone());
+        cell.setBackgroundColor(Some(&fill));
+        cell.setWidth_type_forLayer(1.0, NSTextBlockValueType::AbsoluteValueType, NSTextBlockLayer::Border);
+        cell.setBorderColor(Some(&ink.line));
+        pad(&cell, CARD_PAD.0, CARD_PAD.1);
+        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
+        margin(&cell, indent, 10.0, 22.0);
+        let card: Retained<NSTextBlock> = Retained::into_super(cell);
+
+        let inner = Page {
+            scale: self.page.scale,
+            ink,
+            folder: self.page.folder,
+            width: (self.page.width - indent - 2.0 * (CARD_PAD.0 + 1.0)).max(120.0),
+        };
+        let content = NSMutableAttributedString::new();
+        let count = deck.steps.len();
+        let heading = paragraph(0.0, 6.0, 0.0, 1.1);
+        let title = if deck.title.is_empty() { "Steps".to_owned() } else { deck.title.clone() };
+        append(&content, &title, &Look { font: NSFont::systemFontOfSize_weight(BODY * 0.86, unsafe { NSFontWeightBold }), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None });
+        let chip = if count == 1 { "1 step".to_owned() } else { format!("{count} steps") };
+        append(&content, "   ", &Look { font: font(BODY * 0.78, false, false, false), color: ink.muted.clone(), paragraph: heading.clone(), strike: false, shade: None });
+        append(&content, &format!("\u{2009}{chip}\u{2009}"), &Look {
+            font: NSFont::systemFontOfSize_weight(BODY * 0.78, unsafe { NSFontWeightBold }),
+            color: ink.accent.clone(),
+            paragraph: heading.clone(),
+            strike: false,
+            shade: Some(ink.accent.colorWithAlphaComponent(0.14)),
+        });
+        append(&content, "\n", &Look { font: font(BODY * 0.86, false, false, false), color: ink.text.clone(), paragraph: heading, strike: false, shade: None });
+        if !deck.intro.trim().is_empty() {
+            let intro = read_with(&deck.intro, &inner, CARD_FIGURE);
+            quiet(&intro, &ink.muted);
+            content.appendAttributedString(&intro);
+        }
+        for (index, step) in deck.steps.iter().enumerate() {
+            let kicker = paragraph(if index == 0 { 10.0 } else { 22.0 }, 2.0, 0.0, 1.0);
+            append(&content, &format!("STEP {}\n", index + 1), &Look {
+                font: NSFont::systemFontOfSize_weight(BODY * 0.7, unsafe { NSFontWeightBold }),
+                color: ink.accent.clone(),
+                paragraph: kicker,
+                strike: false,
+                shade: None,
+            });
+            let label = paragraph(0.0, 10.0, 0.0, 1.1);
+            append(&content, &format!("{}\n", deck.label(index)), &Look {
+                font: NSFont::systemFontOfSize_weight(BODY * 1.42, unsafe { NSFontWeightBold }),
+                color: ink.text.clone(),
+                paragraph: label,
+                strike: false,
+                shade: None,
+            });
+            content.appendAttributedString(&read_with(&step.body, &inner, CARD_FIGURE));
+        }
+        crate::figures::nest(&content, &card);
+        self.out.appendAttributedString(&content);
+        true
+    }
+
     /// Consecutive table rows as one bordered grid: a raised, bold header
     /// row and padded cells on the paper, with hairlines in the outline
     /// colour (the GTK app's `.native-table`).
@@ -386,25 +514,12 @@ impl Writer<'_> {
     }
 }
 
-/// An SVG picture drawn by resvg at the screen's scale, shrunk to `room`.
-fn svg_picture(path: &Path, room: f64, scale: f64) -> Option<(Retained<NSImage>, (f64, f64))> {
-    let data = std::fs::read(path).ok()?;
-    let options = resvg::usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
-    let tree = resvg::usvg::Tree::from_data(&data, &options).ok()?;
-    let natural = (f64::from(tree.size().width()), f64::from(tree.size().height()));
-    let (width, height) = crate::layout::fit(natural, room);
-    let pixels = ((width * scale).ceil().max(1.0) as u32).min(8192);
-    let rows = ((height * scale).ceil().max(1.0) as u32).min(8192);
-    let mut bitmap = resvg::tiny_skia::Pixmap::new(pixels, rows)?;
-    let zoom = pixels as f32 / tree.size().width();
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(zoom, zoom), &mut bitmap.as_mut());
-    let png = bitmap.encode_png().ok()?;
-    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png))?;
-    Some((image, (width, height)))
-}
-
 /// Read mode: the note as the reader sees it.
 pub fn read(source: &str, page: &Page) -> Retained<NSMutableAttributedString> {
+    read_with(source, page, PAGE_FIGURE)
+}
+
+fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAttributedString> {
     let blocks = smd_document::rich_presentation(source);
     // Every formula of the note in one engine pass.
     let snippets: Vec<smd_document::MathSnippet> = blocks
@@ -415,7 +530,7 @@ pub fn read(source: &str, page: &Page) -> Retained<NSMutableAttributedString> {
         .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
         .collect();
     let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()) };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height };
     let mut index = 0;
     while index < blocks.len() {
         let block = &blocks[index];
@@ -426,7 +541,11 @@ pub fn read(source: &str, page: &Page) -> Retained<NSMutableAttributedString> {
                 writer.table(&rows);
                 continue;
             }
-            BlockKind::Code => writer.code_block(block),
+            BlockKind::Code => match crate::visual::kind(&block.language) {
+                Some(crate::visual::Kind::Steps) if writer.deck(block) => {}
+                Some(kind) if kind != crate::visual::Kind::Steps && writer.figure(block) => {}
+                _ => writer.code_block(block),
+            },
             _ => writer.paragraph_block(block),
         }
         index += 1;

@@ -67,13 +67,16 @@ define_class!(
             let mut args = std::env::args_os().skip(1);
             let mut path = None;
             let mut settings = false;
-            let mut scroll_end = false;
+            let mut scroll: Option<f64> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
                 } else if arg == "--scroll-end" {
                     // For the probe: show the end of the note.
-                    scroll_end = true;
+                    scroll = Some(1.0);
+                } else if arg == "--scroll" {
+                    // For the probe: `--scroll 0.5` shows the middle.
+                    scroll = args.next().and_then(|f| f.into_string().ok()).and_then(|f| f.parse().ok());
                 } else if arg == "--mode" {
                     let mode = match args.next().and_then(|m| m.into_string().ok()).as_deref() {
                         Some("live") => Mode::Live,
@@ -89,11 +92,14 @@ define_class!(
                 Some(path) => self.open_path(path),
                 None => self.show_welcome(),
             }
-            if scroll_end {
-                if let Some(text) = self.ivars().text.get() {
-                    let length = unsafe { text.textStorage() }.map_or(0, |storage| storage.length());
-                    text.scrollRangeToVisible(objc2_foundation::NSRange::new(length, 0));
-                }
+            if let (Some(fraction), Some(text), Some(view)) = (scroll, self.ivars().text.get(), self.ivars().scroll.get()) {
+                // Showing the end lays the whole note out; then the fraction.
+                let length = unsafe { text.textStorage() }.map_or(0, |storage| storage.length());
+                text.scrollRangeToVisible(objc2_foundation::NSRange::new(length, 0));
+                let clip = view.contentView();
+                let room = (text.frame().size.height - clip.bounds().size.height).max(0.0);
+                clip.scrollToPoint(NSPoint::new(0.0, (fraction.clamp(0.0, 1.0) * room).round()));
+                view.reflectScrolledClipView(&clip);
             }
             if settings {
                 self.open_settings();

@@ -16,7 +16,12 @@ smd-core = { path = "../../smd-core" }
 smd-portable = { path = "../../smd-core/portable" }
 anyhow = "1"
 serde_json = "1"
-resvg = { version = "0.47", default-features = false }
+# Text and system fonts for chart, tree and Mermaid labels.
+resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts"] }
+# For the GTK app's SVG theming (`svg_theme.rs`, shared by path).
+roxmltree = "0.21"
+svgtypes = "0.16"
+simplecss = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

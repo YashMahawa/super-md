@@ -160,9 +160,12 @@ jobs:
           shot read read '{"scheme":"light"}'
           shot live live '{"scheme":"light"}'
           shot source source '{"scheme":"light"}'
-          shot read-end read '{"scheme":"light"}' --scroll-end
           shot read-dark read '{"scheme":"dark"}'
-          shot read-dark-end read '{"scheme":"dark"}' --scroll-end
+          # Down the note, light and dark: a long note shows every part.
+          for at in 25 50 75 100; do
+            shot "read-$at" read '{"scheme":"light"}' --scroll "$(awk "BEGIN{print $at/100}")"
+            shot "read-dark-$at" read '{"scheme":"dark"}' --scroll "$(awk "BEGIN{print $at/100}")"
+          done
           shot read-fuchsia-dark read '{"scheme":"dark","accent":"fuchsia"}'
           shot read-lazy-sunday read '{"scheme":"light","accent":"lazy-sunday"}'
           shot read-system-black read '{"scheme":"black","accent":"system"}'
