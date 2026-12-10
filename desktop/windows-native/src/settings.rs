@@ -1,8 +1,8 @@
 use crate::python;
+use crate::icons::{Icon, Icons};
 use crate::{
     accents::{self, Kind, SWATCHES},
     chrome::Canvas,
-    picker,
     session::{Preferences, Reading, Theme},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +19,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::{DRAWITEMSTRUCT, EM_LIMITTEXT, ODS_FOCUS},
         HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::SetFocus,
+        Input::KeyboardAndMouse::{GetFocus, SetFocus},
         WindowsAndMessaging::*,
     },
 };
@@ -46,54 +46,27 @@ const THEME_IMPORT: i32 = 1744;
 const FONT_IMPORT: i32 = 1745;
 const FONT_DEFAULT: i32 = 1746;
 
-/// Ask GitHub off the UI thread; the answer comes back as a message box.
+/// Ask GitHub off the UI thread; the answer comes back to the Updates page.
 unsafe fn check_updates(hwnd: HWND) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static CHECKING: AtomicBool = AtomicBool::new(false);
-    if CHECKING.swap(true, Ordering::SeqCst) {
+    let button = GetDlgItem(hwnd, UPDATES);
+    if windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(button) == 0 {
         return;
     }
-    let button = GetDlgItem(hwnd, UPDATES);
-    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    SetWindowTextW(button, wide("Checking…").as_ptr());
+    SetWindowTextW(button, wide(crate::i18n::tr("Checking…")).as_ptr());
     windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, 0);
-    let (owner, button) = (hwnd as usize, button as usize);
+    let owner = hwnd as usize;
     std::thread::spawn(move || {
         let answer = crate::update::fetch().and_then(|list| crate::update::newer(&list, env!("CARGO_PKG_VERSION")));
-        let (owner, button) = (owner as HWND, button as HWND);
-        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        // Settings may have closed meanwhile; then the answer has no owner.
-        let owner = if IsWindow(owner) != 0 { owner } else { std::ptr::null_mut() };
-        if IsWindow(button) != 0 {
-            SetWindowTextW(button, wide("Check for updates…").as_ptr());
-            windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, 1);
+        let message = Box::into_raw(Box::new(answer));
+        // Settings may have closed meanwhile; then the answer is dropped.
+        if PostMessageW(owner as HWND, UPDATE_EVENT, 0, message as isize) == 0 {
+            drop(Box::from_raw(message));
         }
-        match answer {
-            Ok(Some((latest, page))) => {
-                let text = wide(&format!("Reze {latest} is available (you have {}).\n\nOpen its download page?", env!("CARGO_PKG_VERSION")));
-                if MessageBoxW(owner, text.as_ptr(), windows_sys::w!("Reze"), MB_YESNO | MB_ICONINFORMATION) == IDYES {
-                    let page = wide(if page.starts_with("https://github.com/") { &page } else { "https://github.com/YashMahawa/reze/releases" });
-                    windows_sys::Win32::UI::Shell::ShellExecuteW(owner, windows_sys::w!("open"), page.as_ptr(), null(), null(), SW_SHOWNORMAL);
-                }
-            }
-            Ok(None) => {
-                let text = wide(&format!("You have the latest version ({}).", env!("CARGO_PKG_VERSION")));
-                MessageBoxW(owner, text.as_ptr(), windows_sys::w!("Reze"), MB_OK | MB_ICONINFORMATION);
-            }
-            Err(reason) => {
-                let text = wide(&reason);
-                MessageBoxW(owner, text.as_ptr(), windows_sys::w!("Reze"), MB_OK | MB_ICONWARNING);
-            }
-        }
-        CHECKING.store(false, Ordering::SeqCst);
     });
 }
 
 unsafe fn choose_font(hwnd: HWND, import: bool) {
-    let say = |text: &str| {
-        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
-        MessageBoxW(hwnd, wide.as_ptr(), windows_sys::w!("Reze"), MB_OK);
-    };
+    let say = |text: &str| crate::notice::tell(hwnd, text);
     if !import {
         if let Ok(mut chosen) = crate::fonts::CHOSEN.lock() {
             *chosen = Some(None);
@@ -134,10 +107,7 @@ unsafe fn choose_font(hwnd: HWND, import: bool) {
 /// (as GTK does), kept as theme.json in Reze's folder and used until
 /// another swatch is chosen.
 unsafe fn import_theme(hwnd: HWND, state: &Dialog) {
-    let say = |text: &str| {
-        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
-        MessageBoxW(hwnd, wide.as_ptr(), windows_sys::w!("Reze"), MB_OK);
-    };
+    let say = |text: &str| crate::notice::tell(hwnd, text);
     let Some(path) = crate::platform::file_dialog(hwnd, false, "Reze theme\0*.json\0\0", "json") else {
         return;
     };
@@ -201,8 +171,7 @@ unsafe fn export_theme(hwnd: HWND, guide: bool) {
         Ok(()) => format!("Exported {}", path.file_name().unwrap_or_default().to_string_lossy()),
         Err(error) => format!("Could not export. {error}"),
     };
-    let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
-    MessageBoxW(hwnd, wide.as_ptr(), windows_sys::w!("Reze"), MB_OK);
+    crate::notice::tell(hwnd, &message);
 }
 
 unsafe fn state_accent(hwnd: HWND) -> usize {
@@ -234,7 +203,7 @@ const PY_UPDATE: i32 = 1713;
 const PY_REMOVE: i32 = 1714;
 const PY_FIX: i32 = 1715;
 const PY_COUNT: i32 = 16;
-const PY_PAGE: usize = 4;
+const PY_PAGE: usize = 5;
 /// A worker's news for the Python page (lparam: Box<PyEvent>).
 const PY_EVENT: u32 = WM_APP + 40;
 
@@ -257,15 +226,18 @@ struct PyPage {
 const SWATCH_SIDE: i32 = 44;
 const SWATCH_STEP: i32 = 54;
 
-const PAGES: [&str; 8] = [
-    "Appearance",
-    "Reading",
-    "Writing",
-    "Accessibility",
-    "Python",
-    "Keyboard shortcuts",
-    "About",
-    "AI agents",
+const PAGES: [(&str, Icon); 11] = [
+    ("Appearance", Icon::Palette),
+    ("Reading", Icon::Book),
+    ("Writing", Icon::Words),
+    ("Language", Icon::Language),
+    ("Accessibility", Icon::Accessibility),
+    ("Python", Icon::Code),
+    ("Updates", Icon::Download),
+    ("Storage", Icon::Storage),
+    ("AI agents", Icon::Robot),
+    ("Keyboard shortcuts", Icon::Keyboard),
+    ("About", Icon::Info),
 ];
 
 const OPTIONS: [(Theme, &str); 4] = [
@@ -275,10 +247,8 @@ const OPTIONS: [(Theme, &str); 4] = [
     (Theme::Black, "Pure black"),
 ];
 
-const METRICS: [&str; 3] = ["Text size (%)", "Reading width (%)", "Vertical spacing"];
 /// Images and Diagrams appearance, GTK's choices in media.rs code order.
 const LOOKS: [&str; 5] = ["Original", "Invert in dark themes", "Auto adapt to theme", "Theme monochrome", "Separate from theme"];
-const LOOK_TITLES: [&str; 2] = ["Images", "Diagrams"];
 const LOOK: i32 = READING + 3;
 const TOUCHPAD: i32 = READING + 5;
 const SWITCHES: [&str; 12] = [
@@ -319,6 +289,7 @@ pub struct Values {
     pub preferences: Preferences,
 }
 
+#[derive(Clone, Copy)]
 pub struct Style {
     pub background: u32,
     pub card: u32,
@@ -371,47 +342,79 @@ unsafe fn meow() {
 
 struct Dialog {
     values: Cell<Values>,
-    style: Style,
+    style: Cell<Style>,
     chrome: Canvas,
-    background: HBRUSH,
-    entry: HBRUSH,
+    background: Cell<HBRUSH>,
+    entry: Cell<HBRUSH>,
+    /// Title, help and heading fonts, derived from the app's font.
+    fonts: (HFONT, HFONT, HFONT),
+    icons: RefCell<Icons>,
     page: Cell<usize>,
+    scroll: Cell<i32>,
+    extent: Cell<i32>,
     invalid: Cell<Option<usize>>,
+    /// Controls the current state leaves out (the Python page's).
+    hidden: RefCell<Vec<i32>>,
+    update: RefCell<String>,
+    release: RefCell<String>,
+    storage: RefCell<Vec<(String, String, u64, bool)>>,
+    storage_status: RefCell<String>,
     python: RefCell<PyPage>,
+    apply: &'static dyn Fn(Values) -> Style,
 }
 
 impl Drop for Dialog {
     fn drop(&mut self) {
         unsafe {
-            DeleteObject(self.background);
-            DeleteObject(self.entry);
+            DeleteObject(self.background.get());
+            DeleteObject(self.entry.get());
+            DeleteObject(self.fonts.0);
+            DeleteObject(self.fonts.1);
+            DeleteObject(self.fonts.2);
         }
     }
 }
 
-pub unsafe fn open(owner: HWND, values: Values, style: Style) -> Option<Values> {
+/// Settings as GTK shows them: a rounded sheet over the dimmed window,
+/// applying every change at once through `apply`, which returns the
+/// restyled colors.
+pub unsafe fn open(owner: HWND, values: Values, style: Style, apply: &dyn Fn(Values) -> Style) -> Values {
+    // The sheet is modal and gone before `open` returns, so the borrow
+    // outlives every use.
+    let apply: &'static dyn Fn(Values) -> Style = std::mem::transmute(apply);
     let state = Dialog {
         values: Cell::new(values),
-        background: CreateSolidBrush(style.background),
-        entry: CreateSolidBrush(style.card),
-        style,
+        background: Cell::new(CreateSolidBrush(style.background)),
+        entry: Cell::new(CreateSolidBrush(field_color(&style))),
+        fonts: (
+            derive_font(style.font, 150, FW_BOLD as i32),
+            derive_font(style.font, 92, FW_NORMAL as i32),
+            derive_font(style.font, 100, FW_BOLD as i32),
+        ),
+        icons: RefCell::new(Icons::default()),
+        style: Cell::new(style),
         chrome: Canvas::default(),
         page: Cell::new(0),
+        scroll: Cell::new(0),
+        extent: Cell::new(0),
         invalid: Cell::new(None),
+        hidden: RefCell::new(Vec::new()),
+        update: RefCell::new(crate::i18n::tr("This copy updates by hand: Reze shows new releases here, and you download them from GitHub.").to_owned()),
+        release: RefCell::new(String::new()),
+        storage: RefCell::new(Vec::new()),
+        storage_status: RefCell::new(crate::i18n::tr("No inventory has been run.").to_owned()),
         python: RefCell::new(PyPage::default()),
+        apply,
     };
-    let result = picker::dialog(
-        owner,
-        "Settings",
-        (380, 232),
-        0,
-        Some(proc),
-        (&state as *const Dialog) as isize,
-    );
+    let dim = backdrop(owner);
+    sheet(owner, &state);
+    if !dim.is_null() {
+        DestroyWindow(dim);
+    }
     if let Some(busy) = &state.python.borrow().busy {
         busy.store(true, Ordering::Relaxed);
     }
-    (result == IDOK as isize).then(|| state.values.get())
+    state.values.get()
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -450,164 +453,807 @@ impl Layout {
             1,
         );
     }
+}
 
-    unsafe fn wrapped(&self, dc: HDC, text: &str, x: i32, y: i32, width: i32) {
-        let mut rect = RECT {
-            left: scale(self.dialog, x),
-            top: scale(self.dialog, y),
-            right: scale(self.dialog, x + width),
-            bottom: scale(self.dialog, y + 64),
-        };
-        DrawTextW(
-            dc,
-            wide(text).as_ptr(),
-            -1,
-            &mut rect,
-            DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
+/// Settings › Updates and Storage, as GTK's pages.
+const RELEASES: i32 = 1747;
+const STORAGE_SCAN: i32 = 1748;
+/// The sheet's close button, top right, as GTK's.
+const CLOSE: i32 = IDCANCEL;
+const UPDATE_EVENT: u32 = WM_APP + 41;
+
+const P_APPEARANCE: usize = 0;
+const P_READING: usize = 1;
+const P_WRITING: usize = 2;
+const P_LANGUAGE: usize = 3;
+const P_ACCESSIBILITY: usize = 4;
+const P_UPDATES: usize = 6;
+const P_STORAGE: usize = 7;
+const P_AGENTS: usize = 8;
+const P_SHORTCUTS: usize = 9;
+const P_ABOUT: usize = 10;
+
+/// The navigation column and the fixed header above the scrolling page,
+/// in 96-DPI pixels.
+const NAV_WIDTH: i32 = 248;
+const HEADER: i32 = 64;
+const SWITCH_WIDTH: i32 = 56;
+
+/// One row of a settings card, as GTK's boxed rows: a label, an optional
+/// help line, a control at the right edge and lines of controls below
+/// (width 0 shares what is left of the line).
+#[derive(Default)]
+struct Row {
+    label: String,
+    help: String,
+    value: String,
+    right: Option<(i32, i32)>,
+    lines: Vec<Vec<(i32, i32, i32)>>,
+    grid: bool,
+}
+
+impl Row {
+    fn new(label: &str, help: &str) -> Self {
+        Self {
+            label: crate::i18n::tr(label).to_owned(),
+            help: crate::i18n::tr(help).to_owned(),
+            ..Self::default()
+        }
     }
 
-    unsafe fn text(&self, dc: HDC, text: &str, x: i32, y: i32, width: i32) {
-        let text = crate::i18n::tr(text);
-        let mut rect = RECT {
-            left: scale(self.dialog, x),
-            top: scale(self.dialog, y),
-            right: scale(self.dialog, x + width),
-            bottom: scale(self.dialog, y + 32),
-        };
-        DrawTextW(
-            dc,
-            wide(text).as_ptr(),
-            -1,
-            &mut rect,
-            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
+    fn right(mut self, id: i32, width: i32) -> Self {
+        self.right = Some((id, width));
+        self
+    }
+
+    fn line(mut self, items: &[(i32, i32, i32)]) -> Self {
+        self.lines.push(items.to_vec());
+        self
     }
 }
 
-unsafe fn position(hwnd: HWND) {
-    let layout = Layout::new(hwnd);
-    for i in 0..PAGES.len() as i32 {
-        layout.place(NAV + i, 24, 64 + i * 43, 196, 38);
-    }
-    let start = 250;
-    let available = layout.width - start - 32;
-    let span = (available / 4).max(25);
-    for row in 0..2 {
-        for option in 0..4 {
-            layout.place(
-                WORKSPACE + row * 4 + option,
-                start + option * span,
-                108 + row * 77,
-                span - 5,
-                36,
+struct Group {
+    heading: &'static str,
+    rows: Vec<Row>,
+}
+
+fn segments(first: i32) -> [(i32, i32, i32); 4] {
+    [(first, 0, 36), (first + 1, 0, 36), (first + 2, 0, 36), (first + 3, 0, 36)]
+}
+
+fn is_switch(id: i32) -> bool {
+    (WRITING..WRITING + SWITCHES.len() as i32).contains(&id) || matches!(id, MOTION | 1666 | 1668)
+}
+
+fn is_edit(id: i32) -> bool {
+    matches!(id, SEED | READING | 1641 | 1642 | TOUCHPAD | PY_SPEC)
+}
+
+fn is_combo(id: i32) -> bool {
+    matches!(id, LOOK | 1644 | 1667 | 1669)
+}
+
+/// The page as GTK lays it out: its introduction and its cards.
+fn model(state: &Dialog, page: usize) -> (String, Vec<Group>) {
+    let tr = crate::i18n::tr;
+    let values = state.values.get();
+    let switch = |index: i32, help: &str| Row::new(SWITCHES[index as usize], help).right(WRITING + index, SWITCH_WIDTH);
+    let intro = |text: &str| tr(text).to_owned();
+    match page {
+        P_APPEARANCE => {
+            let (_, name, kind) = SWATCHES[values.accent];
+            let imported = values.preferences.imported_theme.then(accents::imported_name).flatten();
+            let caption = imported.map_or_else(
+                || format!("{name} · {}", accents::kind_label(kind)),
+                |theme| format!("{theme} · {}", tr("Imported theme")),
             );
+            let mut color = Row::new("Theme color", "");
+            color.grid = true;
+            color.help = format!(
+                "{caption}\n\n{}",
+                tr("Each color tints the whole app, paper included. System follows your desktop accent; multicolor palettes add a quiet background pattern.")
+            );
+            (
+                intro("System follows your desktop colors. Fullscreen can have a different theme."),
+                vec![
+                    Group {
+                        heading: "",
+                        rows: vec![
+                            Row::new("Workspace theme", "").line(&segments(WORKSPACE)),
+                            Row::new("Fullscreen theme", "").line(&segments(STUDY)),
+                            color,
+                            Row::new("Custom color", "Type a #RRGGBB color to build the whole palette from it.").right(SEED, 150),
+                            Row::new("Expressive motion", "Springy transitions. Off when Windows turns animations off.")
+                                .right(MOTION + 3, SWITCH_WIDTH),
+                        ],
+                    },
+                    Group {
+                        heading: "Custom theme",
+                        rows: vec![Row::new(
+                            "Theme file",
+                            "Import a Reze theme, or start one from the template and the authoring guide.",
+                        )
+                        .line(&[(THEME_IMPORT, 170, 36), (THEME_EXPORT, 240, 36), (THEME_GUIDE_BUTTON, 230, 36)])],
+                    },
+                ],
+            )
+        }
+        P_READING => (
+            String::new(),
+            vec![
+                Group {
+                    heading: "",
+                    rows: vec![
+                        Row::new("Reading font", "Read and Live use it from the next start.")
+                            .line(&[(FONT_IMPORT, 170, 36), (FONT_DEFAULT, 190, 36)]),
+                        Row::new("Text size", "Percent, 50–200. Text also follows the screen and Windows scaling.").right(READING, 110),
+                        Row::new("Reading width", "Percent, 50–150. Adapts to this window and fullscreen, without a fixed pixel limit.")
+                            .right(READING + 1, 110),
+                        Row::new("Vertical spacing", "Line height, 1.15–2.20.").right(READING + 2, 110),
+                        Row::new("Touchpad scroll speed", "Percent, 25–400.").right(TOUCHPAD, 110),
+                    ],
+                },
+                Group {
+                    heading: "Pictures",
+                    rows: vec![
+                        Row::new("Images", "").right(LOOK, 250),
+                        Row::new("Diagrams", "Auto recolours pictures and diagrams to the theme.").right(LOOK + 1, 250),
+                    ],
+                },
+            ],
+        ),
+        P_WRITING => (
+            String::new(),
+            vec![
+                Group {
+                    heading: "",
+                    rows: vec![
+                        switch(0, "Unsaved drafts are recovered either way. Welcome is shown only on first use."),
+                        Row::new("New note location", "New notes stay recoverable until you choose a file. Empty untitled notes are discarded.")
+                            .line(&[(NOTE_FOLDER, 0, 36)]),
+                        switch(5, ""),
+                        switch(9, ""),
+                        switch(8, "Off by default. Vertically centers the active line in Source, Split and Live while typing."),
+                    ],
+                },
+                Group {
+                    heading: "Writing assistance",
+                    rows: vec![
+                        switch(6, "Repairs validated LaTeX and escaped Markdown in pasted text. Code, links and currency are protected."),
+                        switch(7, "Uses the Windows spelling dictionaries. A note’s lang property (for example lang: de) overrides them."),
+                        switch(10, "Repeated words and a/an checks in English."),
+                        switch(1, "Typing an opening bracket, quote, backtick or $ adds its partner; typing it over a selection wraps the selection."),
+                        switch(2, "A pasted YouTube link becomes a thumbnail card that opens the video."),
+                        switch(3, "The rendered side follows the source as you scroll either one."),
+                    ],
+                },
+                Group {
+                    heading: "Math and zoom",
+                    rows: vec![
+                        switch(4, "Off by default: a wide equation scrolls sideways instead."),
+                        switch(11, "When zoomed out, the page re-fits the window instead of leaving empty margins."),
+                    ],
+                },
+            ],
+        ),
+        P_LANGUAGE => (
+            intro("Notes can be written in any language and script. Right-to-left paragraphs (Arabic, Hebrew, Urdu) align on their own."),
+            vec![Group {
+                heading: "",
+                rows: vec![
+                    Row::new("Interface language", "Restart Reze to apply.").right(MOTION + 4, 260),
+                    Row::new(
+                        "Spell-check dictionaries",
+                        "Reze checks spelling with the dictionaries of the languages added in Windows Settings › Time & language.",
+                    ),
+                ],
+            }],
+        ),
+        P_ACCESSIBILITY => (
+            intro("Every control can be reached with Tab and the arrow keys; Ctrl+, opens Settings. Screen readers announce buttons, switches and messages."),
+            vec![Group {
+                heading: "",
+                rows: vec![
+                    Row::new(
+                        "Interface text size",
+                        "Menus, buttons and settings grow with this and with Windows text scaling. Note text follows Reading › Text size. Applies on restart.",
+                    )
+                    .right(MOTION + 2, 200),
+                    Row::new("Strong focus rings", "A thicker, fully opaque outline around whatever the keyboard focus is on.")
+                        .right(MOTION + 1, SWITCH_WIDTH),
+                    Row::new("Reduce motion", "Turns off springs, slides and fades. Also follows the Windows animation setting.")
+                        .right(MOTION, SWITCH_WIDTH),
+                ],
+            }],
+        ),
+        PY_PAGE => {
+            let python = state.python.borrow();
+            let mut chips = Row::new("Popular", "");
+            chips.lines.push((0..python::POPULAR.len() as i32).map(|i| (PY_CHIP + i, 96, 34)).collect());
+            let mut chosen = Row::new("", "");
+            chosen.help = python.status.clone();
+            (
+                intro("Run Python code blocks in your notes. Reze uses a Python you already have, or installs one only if you ask."),
+                vec![
+                    Group {
+                        heading: "Python to use",
+                        rows: vec![chosen
+                            .line(&[(PY_LIST, 0, 128)])
+                            .line(&[(PY_BROWSE, 220, 36), (PY_INSTALL, 170, 36), (PY_REMOVE_OWN, 220, 36)])],
+                    },
+                    Group {
+                        heading: "Packages",
+                        rows: vec![
+                            Row::new("Install a package", "").line(&[(PY_SPEC, 0, 36), (PY_ADD, 120, 36)]),
+                            chips,
+                            Row::new(&format!("{} ({})", tr("Installed"), python.packages.len()), "")
+                                .line(&[(PY_PACKAGES, 0, 200)])
+                                .line(&[(PY_UPDATE, 110, 36), (PY_REMOVE, 110, 36), (PY_FIX, 250, 36)]),
+                        ],
+                    },
+                ],
+            )
+        }
+        P_UPDATES => {
+            let mut status = Row::new("", "");
+            status.label = state.update.borrow().clone();
+            (
+                format!(
+                    "Reze {} (native Windows). {}",
+                    env!("CARGO_PKG_VERSION"),
+                    tr("Checking asks GitHub for the latest published release; nothing is downloaded or installed.")
+                ),
+                vec![Group {
+                    heading: "",
+                    rows: vec![status.line(&[(UPDATES, 200, 36), (RELEASES, 270, 36)])],
+                }],
+            )
+        }
+        P_STORAGE => {
+            let mut rows = vec![{
+                let mut scan = Row::new("App storage", "");
+                scan.help = state.storage_status.borrow().clone();
+                scan.line(&[(STORAGE_SCAN, 210, 36)])
+            }];
+            for (name, path, size, protected) in state.storage.borrow().iter() {
+                let mut row = Row::new(name, "");
+                row.help = path.clone();
+                row.value = format!("{} · {}", human_size(*size), tr(if *protected { "Protected" } else { "Clearable" }));
+                rows.push(row);
+            }
+            (
+                intro("Inspect the data this app keeps. Notes, settings, fonts and agent sessions are protected; only regenerable caches can be cleared."),
+                vec![Group { heading: "", rows }],
+            )
+        }
+        P_AGENTS => (
+            intro("Agents such as Claude connect to Reze over MCP, locally or through a cloud link."),
+            vec![Group {
+                heading: "",
+                rows: vec![Row::new(
+                    "Live Agent Access",
+                    "Lets a connected agent list, read and edit your open tabs while Reze runs.",
+                )
+                .line(&[(AGENTS_OPEN, 220, 36)])],
+            }],
+        ),
+        P_SHORTCUTS => (
+            String::new(),
+            vec![Group {
+                heading: "",
+                rows: SHORTCUTS
+                    .iter()
+                    .map(|(label, keys)| {
+                        let mut row = Row::new(label, "");
+                        row.value = (*keys).to_owned();
+                        row
+                    })
+                    .collect(),
+            }],
+        ),
+        _ => (
+            String::new(),
+            vec![Group {
+                heading: "",
+                rows: vec![Row::new(
+                    concat!("Reze ", env!("CARGO_PKG_VERSION"), " (native Windows)"),
+                    "Rendered natively with Direct2D and the Reze Typst engine: no web view. Preferences are kept in %LOCALAPPDATA%\\Reze. Formerly Super MD: your notes and settings carry over.",
+                )],
+            }],
+        ),
+    }
+}
+
+fn human_size(bytes: u64) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.0),
+        1_048_576..1_073_741_824 => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+        _ => format!("{:.2} GB", bytes as f64 / 1_073_741_824.0),
+    }
+}
+
+/// What Reze keeps under %LOCALAPPDATA%\Reze, as GTK's Storage page; a
+/// bounded walk, so a huge folder cannot stall the sheet.
+fn inventory() -> (Vec<(String, String, u64, bool)>, usize) {
+    fn size(path: &std::path::Path, budget: &mut usize) -> u64 {
+        if *budget == 0 {
+            return 0;
+        }
+        *budget -= 1;
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => std::fs::read_dir(path)
+                .map(|entries| entries.flatten().map(|entry| size(&entry.path(), budget)).sum())
+                .unwrap_or(0),
+            Ok(meta) => meta.len(),
+            Err(_) => 0,
         }
     }
-    let (per_row, rows) = swatch_grid(available);
-    for index in 0..SWATCHES.len() as i32 {
-        layout.place(
-            SWATCH + index,
-            start + (index % per_row) * SWATCH_STEP,
-            272 + (index / per_row) * SWATCH_STEP,
-            SWATCH_SIDE,
-            SWATCH_SIDE,
-        );
+    let Some(root) = std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Reze")) else {
+        return (Vec::new(), 0);
+    };
+    let mut budget = 50_000;
+    let mut found = Vec::new();
+    let mut loose = 0;
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                loose += size(&path, &mut budget);
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let title = match name.as_str() {
+                "fonts" => "Fonts".to_owned(),
+                "python" | "env" => format!("Reze’s Python ({name})"),
+                "envs" => "Note Python environments".to_owned(),
+                _ => name.clone(),
+            };
+            found.push((title, path.display().to_string(), size(&path, &mut budget), true));
+        }
     }
-    layout.place(SEED, start, 272 + rows * SWATCH_STEP + 34, 184, 36);
-    let below = 272 + rows * SWATCH_STEP + 34 + 132;
-    layout.place(THEME_EXPORT, start, below, 236, 38);
-    layout.place(UPDATES, start, 250, 236, 38);
-    layout.place(AGENTS_OPEN, start, 176, 236, 38);
-    layout.place(THEME_GUIDE_BUTTON, start + 248, below, 236, 38);
-    layout.place(THEME_IMPORT, start + 496, below, 180, 38);
-    for i in 0..METRICS.len() as i32 {
-        layout.place(READING + i, start + 240, 80 + 58 * i, 110, 38);
+    found.sort();
+    found.insert(0, ("Settings and session".to_owned(), root.display().to_string(), loose, true));
+    (found, 50_000 - budget)
+}
+
+/// The page's rounded cards, texts and control places, in 96-DPI pixels
+/// with the scroll applied, and the page's full height.
+#[derive(Default)]
+struct Placed {
+    cards: Vec<(RECT, Vec<i32>)>,
+    texts: Vec<(RECT, String, u8)>,
+    controls: Vec<(i32, RECT)>,
+    logo: Option<RECT>,
+    height: i32,
+}
+
+/// Text kinds: 0 label, 1 help, 2 group heading, 3 value at the right.
+unsafe fn measure(hwnd: HWND, font: HFONT, text: &str, width: i32) -> i32 {
+    if text.is_empty() {
+        return 0;
     }
-    for i in 0..LOOK_TITLES.len() as i32 {
-        layout.place(LOOK + i, start + 240, 80 + 58 * (3 + i), 260, 220);
+    let dc = GetDC(hwnd);
+    let old = SelectObject(dc, font);
+    let mut rect = RECT { left: 0, top: 0, right: scale(hwnd, width.max(1)), bottom: 0 };
+    DrawTextW(dc, wide(text).as_ptr(), -1, &mut rect, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, old);
+    ReleaseDC(hwnd, dc);
+    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+    (rect.bottom * 96 + dpi - 1) / dpi
+}
+
+unsafe fn place(hwnd: HWND, state: &Dialog) -> Placed {
+    let layout = Layout::new(hwnd);
+    let page = state.page.get();
+    let (intro, groups) = model(state, page);
+    let left = NAV_WIDTH + 28;
+    let width = (layout.width - left - 32).max(200);
+    let rect = |x: i32, y: i32, w: i32, h: i32| RECT { left: x, top: y, right: x + w, bottom: y + h };
+    let mut out = Placed::default();
+    let mut y = HEADER - state.scroll.get();
+    if !intro.is_empty() {
+        let h = measure(hwnd, state.fonts.1, &intro, width);
+        out.texts.push((rect(left, y, width, h), intro, 1));
+        y += h + 16;
     }
-    layout.place(TOUCHPAD, start + 240, 80 + 58 * 5, 110, 38);
-    layout.place(FONT_IMPORT, start, 482, 200, 38);
-    layout.place(FONT_DEFAULT, start + 212, 482, 200, 38);
-    for i in 0..SWITCHES.len() as i32 {
-        // Two columns so every switch fits above the dialog's buttons.
-        let half = (SWITCHES.len() as i32 + 1) / 2;
-        let column = (available - 16) / 2;
-        layout.place(
-            WRITING + i,
-            start + (i / half) * (column + 16),
-            76 + (i % half) * 44,
-            column,
-            38,
-        );
+    if page == P_ABOUT {
+        out.logo = Some(rect(left, y, 72, 72));
+        y += 88;
     }
-    let rows = (SWITCHES.len() as i32 + 1) / 2;
-    layout.place(NOTE_FOLDER, start, 76 + rows * 44 + 12, available.min(460), 38);
-    layout.place(MOTION, start, 76, available, 40);
-    layout.place(MOTION + 1, start, 125, available, 40);
-    layout.place(MOTION + 3, start, 174, available, 40);
-    layout.place(MOTION + 2, start + 240, 231, 200, 200);
-    layout.place(MOTION + 4, start + 240, 285, 260, 320);
-    layout.place(PY_LIST, start, 118, available, 128);
-    layout.place(PY_BROWSE, start, 254, 214, 38);
-    layout.place(PY_INSTALL, start + 222, 254, 170, 38);
-    layout.place(PY_REMOVE_OWN, start + 400, 254, 214, 38);
-    layout.place(PY_SPEC, start, 362, (available - 132).max(120), 36);
-    layout.place(PY_ADD, start + (available - 120).max(130), 361, 120, 38);
-    let chip = ((available - 5 * 8) / 6).clamp(60, 112);
-    for i in 0..python::POPULAR.len() as i32 {
-        layout.place(PY_CHIP + i, start + i * (chip + 8), 410, chip, 36);
+    for group in groups {
+        if !group.heading.is_empty() {
+            y += 8;
+            let heading = crate::i18n::tr(group.heading).to_owned();
+            let h = measure(hwnd, state.fonts.2, &heading, width);
+            out.texts.push((rect(left, y, width, h), heading, 2));
+            y += h + 10;
+        }
+        let top = y;
+        let mut joins = Vec::new();
+        let count = group.rows.len();
+        for (index, row) in group.rows.into_iter().enumerate() {
+            let inner = left + 18;
+            let inner_width = width - 36;
+            let reserve = match (&row.right, row.value.is_empty()) {
+                (Some((_, w)), _) => w + 20,
+                (None, false) => 220,
+                _ => 0,
+            };
+            let text_width = (inner_width - reserve).max(120);
+            let row_top = y;
+            let mut cursor = y + 14;
+            if !row.label.is_empty() {
+                let h = measure(hwnd, state.style.get().font, &row.label, text_width);
+                out.texts.push((rect(inner, cursor, text_width, h), row.label.clone(), 0));
+                cursor += h + 2;
+            }
+            if !row.help.is_empty() && !row.grid {
+                let h = measure(hwnd, state.fonts.1, &row.help, text_width);
+                out.texts.push((rect(inner, cursor, text_width, h), row.help.clone(), 1));
+                cursor += h;
+            }
+            let mut bottom = cursor;
+            if row.grid || !row.lines.is_empty() {
+                let mut line_y = if row.label.is_empty() && row.help.is_empty() { y + 14 } else { cursor + 10 };
+                if row.grid {
+                    let (per_row, rows) = swatch_grid(inner_width + 10);
+                    for index in 0..SWATCHES.len() as i32 {
+                        out.controls.push((
+                            SWATCH + index,
+                            rect(inner + (index % per_row) * SWATCH_STEP, line_y + (index / per_row) * SWATCH_STEP, SWATCH_SIDE, SWATCH_SIDE),
+                        ));
+                    }
+                    line_y += rows * SWATCH_STEP + 2;
+                    let h = measure(hwnd, state.fonts.1, &row.help, inner_width);
+                    out.texts.push((rect(inner, line_y, inner_width, h), row.help.clone(), 1));
+                    line_y += h + 8;
+                }
+                let hidden = state.hidden.borrow();
+                for line in &row.lines {
+                    let line: Vec<_> = line.iter().filter(|(id, _, _)| !hidden.contains(id)).collect();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let gap = if line.iter().all(|(id, w, _)| *w == 0 && (WORKSPACE..SEED).contains(id)) { 4 } else { 8 };
+                    let fixed: i32 = line.iter().map(|(_, w, _)| *w).sum();
+                    let shares = line.iter().filter(|(_, w, _)| *w == 0).count() as i32;
+                    let share = if shares > 0 {
+                        ((inner_width - fixed - gap * (line.len() as i32 - 1)) / shares).max(60)
+                    } else {
+                        0
+                    };
+                    let mut x = inner;
+                    let mut tallest = 0;
+                    for &&(id, w, h) in &line {
+                        let w = if w == 0 { share } else { w };
+                        if x + w > inner + inner_width && x > inner {
+                            x = inner;
+                            line_y += tallest + 8;
+                            tallest = 0;
+                        }
+                        out.controls.push((id, rect(x, line_y, w, h)));
+                        x += w + gap;
+                        tallest = tallest.max(h);
+                    }
+                    line_y += tallest + 8;
+                }
+                bottom = line_y - 8;
+            }
+            let control_height = row.right.map_or(0, |(id, _)| if is_switch(id) { 32 } else { 36 });
+            bottom = bottom.max(y + 14 + control_height) + 14;
+            if let Some((id, w)) = row.right {
+                let middle = (row_top + bottom) / 2;
+                out.controls.push((id, rect(left + width - 18 - w, middle - control_height / 2, w, control_height)));
+            } else if !row.value.is_empty() {
+                out.texts.push((rect(left + width - 18 - 200, row_top, 200, bottom - row_top), row.value.clone(), 3));
+            }
+            y = bottom;
+            if index + 1 < count {
+                joins.push(y);
+                y += 2;
+            }
+        }
+        out.cards.push((rect(left, top, width, y - top), joins));
+        y += 16;
     }
-    layout.place(
-        PY_PACKAGES,
-        start,
-        456,
-        available,
-        (layout.height - 456 - 120).max(60),
-    );
-    layout.place(PY_UPDATE, start, layout.height - 108, 100, 36);
-    layout.place(PY_REMOVE, start + 108, layout.height - 108, 100, 36);
-    layout.place(PY_FIX, start + 216, layout.height - 108, 240, 36);
-    layout.place(IDCANCEL, layout.width - 224, layout.height - 58, 90, 36);
-    layout.place(IDOK, layout.width - 124, layout.height - 58, 96, 36);
+    out.height = y + state.scroll.get() + 16;
+    out
+}
+
+unsafe fn position(hwnd: HWND) {
+    let Some(state) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Dialog).as_ref() else {
+        return;
+    };
+    let layout = Layout::new(hwnd);
+    for i in 0..PAGES.len() as i32 {
+        layout.place(NAV + i, 14, 78 + i * 44, NAV_WIDTH - 28, 40);
+    }
+    layout.place(CLOSE, layout.width - 54, 14, 40, 40);
+    let placed = place(hwnd, state);
+    // Keep the page inside its scroll range after a resize or a shorter page.
+    let room = layout.height - HEADER;
+    let limit = (placed.height - HEADER - room).max(0);
+    if state.scroll.get() > limit {
+        state.scroll.set(limit);
+        return position(hwnd);
+    }
+    state.extent.set(placed.height);
+    let mut child = GetWindow(hwnd, GW_CHILD);
+    while !child.is_null() {
+        let id = GetDlgCtrlID(child);
+        if !(NAV..NAV + PAGES.len() as i32).contains(&id) && id != CLOSE {
+            match placed.controls.iter().find(|(control, _)| *control == id) {
+                Some((_, r)) if r.top >= HEADER - 2 && r.bottom <= layout.height => {
+                    // Edits sit inside a painted field; combos drop their list below.
+                    let (x, y, w, h) = if is_edit(id) {
+                        (r.left + 12, r.top + (r.bottom - r.top - 20) / 2, r.right - r.left - 24, 20)
+                    } else if is_combo(id) {
+                        (r.left, r.top + 2, r.right - r.left, 320)
+                    } else {
+                        (r.left, r.top, r.right - r.left, r.bottom - r.top)
+                    };
+                    layout.place(id, x, y, w, h);
+                    ShowWindow(child, SW_SHOWNA);
+                }
+                _ => {
+                    ShowWindow(child, SW_HIDE);
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    InvalidateRect(hwnd, null(), 0);
 }
 
 unsafe fn change_page(hwnd: HWND, state: &Dialog, page: usize) {
     state.page.set(page);
-    for (page_index, first, count) in [
-        (0, WORKSPACE, 9),
-        (0, SWATCH, SWATCHES.len() as i32),
-        (1, READING, 6),
-        (2, WRITING, SWITCHES.len() as i32),
-        (3, MOTION, 5),
-        (2, NOTE_FOLDER, 1),
-        (0, THEME_EXPORT, 2),
-        (0, THEME_IMPORT, 1),
-        (1, FONT_IMPORT, 2),
-        (6, UPDATES, 1),
-        (7, AGENTS_OPEN, 1),
-        (PY_PAGE, PY_LIST, PY_COUNT),
-    ] {
-        let show = if page_index == page {
-            SW_SHOWNA
-        } else {
-            SW_HIDE
-        };
-        for id in first..first + count {
-            ShowWindow(GetDlgItem(hwnd, id), show);
-        }
-    }
-    for i in 0..PAGES.len() as i32 {
-        InvalidateRect(GetDlgItem(hwnd, NAV + i), null(), 0);
-    }
+    state.scroll.set(0);
     if page == PY_PAGE {
         py_buttons(hwnd, state);
         if state.python.borrow().found.is_empty() && state.python.borrow().busy.is_none() {
             py_refresh(hwnd, state);
         }
     }
-    InvalidateRect(hwnd, null(), 0);
+    position(hwnd);
+    for i in 0..PAGES.len() as i32 {
+        InvalidateRect(GetDlgItem(hwnd, NAV + i), null(), 0);
+    }
+}
+
+/// Live settings, as GTK: every change applies at once and restyles the
+/// sheet; an invalid number waits, marked, until it is fixed.
+unsafe fn commit(hwnd: HWND, state: &Dialog) {
+    match values(hwnd, state.values.get()) {
+        Ok(new_values) => {
+            let was = state.invalid.replace(None);
+            state.values.set(new_values);
+            let style = (state.apply)(new_values);
+            let old = state.style.get();
+            let recolored = (old.background, old.card, old.text, old.accent, old.dark)
+                != (style.background, style.card, style.text, style.accent, style.dark);
+            state.style.set(style);
+            if recolored {
+                restyle(hwnd, state);
+            } else if was.is_some() {
+                InvalidateRect(hwnd, null(), 0);
+            }
+        }
+        Err((page, _)) => {
+            state.invalid.set(Some(page));
+            InvalidateRect(hwnd, null(), 0);
+        }
+    }
+}
+
+fn mix(a: u32, b: u32, percent: u32) -> u32 {
+    let channel = |shift: u32| {
+        let (x, y) = ((a >> shift) & 255, (b >> shift) & 255);
+        ((x * (100 - percent) + y * percent) / 100) << shift
+    };
+    channel(0) | channel(8) | channel(16)
+}
+
+/// New brushes and the DWM edge for the current style, then a full repaint.
+unsafe fn restyle(hwnd: HWND, state: &Dialog) {
+    let style = state.style.get();
+    DeleteObject(state.background.replace(CreateSolidBrush(style.background)));
+    DeleteObject(state.entry.replace(CreateSolidBrush(field_color(&style))));
+    let edge = mix(style.background, style.text, 16);
+    windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+        hwnd,
+        windows_sys::Win32::Graphics::Dwm::DWMWA_BORDER_COLOR as u32,
+        (&edge as *const u32).cast(),
+        4,
+    );
+    RedrawWindow(hwnd, null(), std::ptr::null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+fn field_color(style: &Style) -> u32 {
+    mix(style.card, style.text, 8)
+}
+
+unsafe fn sheet_paint(hwnd: HWND, state: &Dialog) {
+    let style = state.style.get();
+    let mut paint = PAINTSTRUCT::default();
+    let dc = BeginPaint(hwnd, &mut paint);
+    let mut area = RECT::default();
+    GetClientRect(hwnd, &mut area);
+    let placed = place(hwnd, state);
+    let s = |value: i32| scale(hwnd, value);
+    let scaled = |r: &RECT| RECT { left: s(r.left), top: s(r.top), right: s(r.right), bottom: s(r.bottom) };
+    let header = s(HEADER);
+    let muted = mix(style.text, style.card, 30);
+    let _ = state.chrome.paint(dc, area, style.background, |canvas| {
+        for (card, joins) in &placed.cards {
+            canvas.rounded(scaled(card), s(14) as f32, style.card, None);
+            for &join in joins {
+                canvas.rounded(scaled(&RECT { left: card.left, top: join, right: card.right, bottom: join + 2 }), 0.0, style.background, None);
+            }
+        }
+        for (id, r) in &placed.controls {
+            if is_edit(*id) {
+                let invalid = state.invalid.get() == Some(state.page.get()) && GetFocus() != GetDlgItem(hwnd, *id);
+                canvas.rounded(
+                    scaled(r),
+                    s(10) as f32,
+                    field_color(&style),
+                    Some(if invalid { style.accent } else { mix(style.card, style.text, 22) }),
+                );
+            }
+        }
+        // The fixed header covers what scrolled under it; then the divider.
+        canvas.rounded(RECT { left: s(NAV_WIDTH), top: 0, right: area.right, bottom: header }, 0.0, style.background, None);
+        canvas.rounded(
+            RECT { left: s(NAV_WIDTH), top: 0, right: s(NAV_WIDTH) + s(1).max(1), bottom: area.bottom },
+            0.0,
+            mix(style.background, style.text, 12),
+            None,
+        );
+        if let Some(logo) = placed.logo.filter(|logo| logo.top >= HEADER) {
+            let mark = if style.dark { include_str!("../reze-mark-dark.svg") } else { include_str!("../reze-mark.svg") };
+            canvas.svg(scaled(&logo), mark);
+        }
+    });
+    SetBkMode(dc, TRANSPARENT as i32);
+    let old = SelectObject(dc, state.fonts.0);
+    SetTextColor(dc, style.text);
+    let mut title = RECT { left: s(26), top: s(18), right: s(NAV_WIDTH - 10), bottom: s(62) };
+    DrawTextW(dc, wide(crate::i18n::tr("Settings")).as_ptr(), -1, &mut title, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(dc, state.fonts.2);
+    SetTextColor(dc, style.accent);
+    let page = state.page.get();
+    let mut heading = RECT { left: s(NAV_WIDTH + 28), top: s(18), right: area.right - s(70), bottom: s(54) };
+    DrawTextW(dc, wide(crate::i18n::tr(PAGES[page].0)).as_ptr(), -1, &mut heading, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    IntersectClipRect(dc, s(NAV_WIDTH + 1), header, area.right, area.bottom);
+    for (r, text, kind) in &placed.texts {
+        let (font, color, format) = match kind {
+            0 => (style.font, style.text, DT_WORDBREAK),
+            1 => (state.fonts.1, muted, DT_WORDBREAK),
+            2 => (state.fonts.2, style.accent, DT_WORDBREAK),
+            _ => (state.fonts.1, muted, DT_RIGHT | DT_SINGLELINE | DT_VCENTER),
+        };
+        SelectObject(dc, font);
+        SetTextColor(dc, color);
+        let mut target = scaled(r);
+        DrawTextW(dc, wide(text).as_ptr(), -1, &mut target, format | DT_NOPREFIX);
+    }
+    if state.invalid.get() == Some(page) {
+        let error = if page == P_APPEARANCE {
+            "Enter a six-digit hex color."
+        } else {
+            "Use 50–200% text, 50–150% width, 1.15–2.20 spacing and 25–400% scroll speed."
+        };
+        SelectObject(dc, state.fonts.2);
+        SetTextColor(dc, style.accent);
+        let mut bar = RECT { left: s(NAV_WIDTH + 28), top: area.bottom - s(40), right: area.right - s(24), bottom: area.bottom - s(10) };
+        DrawTextW(dc, wide(crate::i18n::tr(error)).as_ptr(), -1, &mut bar, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+    }
+    SelectObject(dc, old);
+    EndPaint(hwnd, &paint);
+}
+
+/// Dim the main window behind the sheet, as GTK's modal backdrop.
+unsafe fn backdrop(owner: HWND) -> HWND {
+    use windows_sys::Win32::Graphics::Dwm::*;
+    static CLASS: std::sync::Once = std::sync::Once::new();
+    let instance = GetModuleHandleW(null());
+    CLASS.call_once(|| {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(DefWindowProcW),
+            hInstance: instance,
+            lpszClassName: windows_sys::w!("RezeSheetBackdrop"),
+            hbrBackground: GetStockObject(BLACK_BRUSH) as HBRUSH,
+            ..std::mem::zeroed()
+        };
+        RegisterClassW(&class);
+    });
+    let mut frame = RECT::default();
+    if DwmGetWindowAttribute(owner, DWMWA_EXTENDED_FRAME_BOUNDS as u32, (&mut frame as *mut RECT).cast(), std::mem::size_of::<RECT>() as u32) != 0 {
+        GetWindowRect(owner, &mut frame);
+    }
+    let dim = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        windows_sys::w!("RezeSheetBackdrop"),
+        null(),
+        WS_POPUP,
+        frame.left,
+        frame.top,
+        frame.right - frame.left,
+        frame.bottom - frame.top,
+        owner,
+        std::ptr::null_mut(),
+        instance,
+        null(),
+    );
+    if dim.is_null() {
+        return dim;
+    }
+    SetLayeredWindowAttributes(dim, 0, 118, LWA_ALPHA);
+    let corners = DWMWCP_ROUND;
+    DwmSetWindowAttribute(dim, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&corners as *const i32).cast(), 4);
+    ShowWindow(dim, SW_SHOWNOACTIVATE);
+    dim
+}
+
+/// A captionless modal sheet: the dialog manager's keyboard handling with
+/// GTK's look (rounded, no title bar).
+unsafe fn sheet(owner: HWND, state: &Dialog) -> isize {
+    let mut storage = [0u32; 8];
+    let words = std::slice::from_raw_parts_mut(storage.as_mut_ptr().cast::<u16>(), 16);
+    let style = WS_POPUP | WS_CLIPCHILDREN;
+    words[0] = style as u16;
+    words[1] = (style >> 16) as u16;
+    words[7] = 380;
+    words[8] = 232;
+    DialogBoxIndirectParamW(
+        GetModuleHandleW(null()),
+        storage.as_ptr().cast::<DLGTEMPLATE>(),
+        owner,
+        Some(proc),
+        (state as *const Dialog) as isize,
+    )
+}
+
+unsafe fn derive_font(base: HFONT, percent: i32, weight: i32) -> HFONT {
+    let mut log: LOGFONTW = std::mem::zeroed();
+    GetObjectW(base, std::mem::size_of::<LOGFONTW>() as i32, (&mut log as *mut LOGFONTW).cast());
+    log.lfHeight = log.lfHeight * percent / 100;
+    log.lfWeight = weight;
+    CreateFontIndirectW(&log)
+}
+
+/// Draw a GTK switch: an accent track with the knob right when on, an
+/// outlined track with a small knob left when off.
+unsafe fn draw_switch(state: &Dialog, item: &DRAWITEMSTRUCT, on: bool) {
+    let style = state.style.get();
+    let r = item.rcItem;
+    let height = (r.bottom - r.top).min((r.right - r.left) * 6 / 10);
+    let track = RECT { left: r.right - height * 18 / 10, top: r.top + (r.bottom - r.top - height) / 2, right: r.right, bottom: 0 };
+    let track = RECT { bottom: track.top + height, ..track };
+    let focus = item.itemState & ODS_FOCUS != 0;
+    let outline = mix(style.card, style.text, 45);
+    let _ = state.chrome.paint(item.hDC, r, style.card, |canvas| {
+        if on {
+            canvas.pill(track, style.accent, focus.then_some(style.text));
+            let knob = height * 7 / 10;
+            let gap = (height - knob) / 2;
+            canvas.pill(
+                RECT { left: track.right - gap - knob, top: track.top + gap, right: track.right - gap, bottom: track.top + gap + knob },
+                style.on_accent,
+                None,
+            );
+        } else {
+            canvas.pill(track, field_color(&style), Some(if focus { style.text } else { outline }));
+            let knob = height / 2;
+            let gap = (height - knob) / 2;
+            canvas.pill(
+                RECT { left: track.left + gap, top: track.top + gap, right: track.left + gap + knob, bottom: track.top + gap + knob },
+                outline,
+                None,
+            );
+        }
+    });
 }
 
 unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)> {
@@ -651,7 +1297,7 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
             .filter(|value| (1.15..=2.2).contains(value))
             .ok_or((1, READING + 2))?,
     };
-    let checked = |id| SendMessageW(GetDlgItem(hwnd, id), BM_GETCHECK, 0, 0) != 0;
+    let checked = |id| GetWindowLongPtrW(GetDlgItem(hwnd, id), GWLP_USERDATA) != 0;
     values.preferences.restore_tabs = checked(WRITING);
     values.preferences.auto_pair = checked(WRITING + 1);
     values.preferences.youtube_cards = checked(WRITING + 2);
@@ -692,19 +1338,26 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     };
     GetMonitorInfoW(monitor, &mut info);
     let work = info.rcWork;
+    let mut frame = RECT::default();
+    GetWindowRect(owner, &mut frame);
+    // GTK's sheet: 1040 x 720 at most, inside the window when it can be.
     let width = scale(hwnd, 1040)
-        .min(work.right - work.left - 20)
-        .max(scale(hwnd, 600));
-    let height = scale(hwnd, 720).min((work.bottom - work.top - 20).max(1));
-    SetWindowPos(
-        hwnd,
-        std::ptr::null_mut(),
-        work.left + (work.right - work.left - width) / 2,
-        work.top + (work.bottom - work.top - height) / 2,
-        width,
-        height,
-        SWP_NOZORDER,
-    );
+        .min(frame.right - frame.left - scale(hwnd, 48))
+        .max(scale(hwnd, 720))
+        .min(work.right - work.left - 16);
+    let height = scale(hwnd, 720)
+        .min(frame.bottom - frame.top - scale(hwnd, 48))
+        .max(scale(hwnd, 560))
+        .min(work.bottom - work.top - 16);
+    let x = ((frame.left + frame.right - width) / 2).clamp(work.left, work.right - width);
+    let y = ((frame.top + frame.bottom - height) / 2).clamp(work.top, work.bottom - height);
+    SetWindowPos(hwnd, std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER);
+    {
+        use windows_sys::Win32::Graphics::Dwm::*;
+        let corners = DWMWCP_ROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&corners as *const i32).cast(), 4);
+    }
+    restyle(hwnd, state);
 
     let instance = GetModuleHandleW(null());
     let add = |id, class, title: &str, style| {
@@ -722,11 +1375,12 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
             instance,
             null(),
         );
-        SendMessageW(control, WM_SETFONT, state.style.font as usize, 1);
+        SendMessageW(control, WM_SETFONT, state.style.get().font as usize, 1);
         control
     };
     let button = |id, name| add(id, windows_sys::w!("BUTTON"), name, BS_OWNERDRAW as u32);
-    for (index, label) in PAGES.iter().enumerate() {
+    button(CLOSE, "Close settings");
+    for (index, (label, _)) in PAGES.iter().enumerate() {
         button(NAV + index as i32, label);
     }
     for (index, (_, label)) in OPTIONS.iter().enumerate() {
@@ -760,9 +1414,10 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
         );
         SendMessageW(field, EM_LIMITTEXT, 6, 0);
     }
-    let toggle = |id, title, active| {
-        let control = add(id, windows_sys::w!("BUTTON"), title, BS_AUTOCHECKBOX as u32);
-        SendMessageW(control, BM_SETCHECK, usize::from(active), 0);
+    // Switches are owner drawn, as GTK's; the state lives in the control.
+    let toggle = |id, title, active: bool| {
+        let control = add(id, windows_sys::w!("BUTTON"), title, BS_OWNERDRAW as u32);
+        SetWindowLongPtrW(control, GWLP_USERDATA, isize::from(active));
     };
     let prefs = current.preferences;
     for (i, (title, active)) in SWITCHES
@@ -840,191 +1495,11 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     button(PY_UPDATE, "Update");
     button(PY_REMOVE, "Remove");
     button(PY_FIX, "Make a private environment");
-    button(IDOK, "Apply");
-    button(IDCANCEL, "Cancel");
+    button(RELEASES, "Open latest release on GitHub");
+    button(STORAGE_SCAN, "Inspect app storage");
     position(hwnd);
     change_page(hwnd, state, 0);
     SetFocus(GetDlgItem(hwnd, NAV));
-}
-
-unsafe fn paint(hwnd: HWND, state: &Dialog) {
-    let mut paint = PAINTSTRUCT::default();
-    let dc = BeginPaint(hwnd, &mut paint);
-    let mut area = RECT::default();
-    GetClientRect(hwnd, &mut area);
-    FillRect(dc, &area, state.background);
-    let old = SelectObject(dc, state.style.font);
-    SetBkMode(dc, TRANSPARENT as i32);
-    SetTextColor(dc, state.style.accent);
-    let view = Layout::new(hwnd);
-    let x = 250;
-    let width = view.width - x - 30;
-    let page = state.page.get();
-    view.text(dc, "Settings", 26, 24, 190);
-    view.text(dc, PAGES[page], x, 25, width);
-    SetTextColor(dc, state.style.text);
-    match page {
-        0 => {
-            view.text(dc, "System follows your desktop colors.", x, 54, width);
-            view.text(dc, "Workspace theme", x, 78, width);
-            view.text(dc, "Fullscreen theme", x, 155, width);
-            view.text(dc, "Theme color", x, 236, width);
-            let (_, rows) = swatch_grid(width + 2);
-            let caption_y = 272 + rows * SWATCH_STEP - 6;
-            let (_, name, kind) = SWATCHES[state.values.get().accent];
-            let imported = state
-                .values
-                .get()
-                .preferences
-                .imported_theme
-                .then(accents::imported_name)
-                .flatten();
-            view.text(
-                dc,
-                &imported.map_or_else(
-                    || format!("{name} · {}", accents::kind_label(kind)),
-                    |theme| format!("{theme} · Imported theme"),
-                ),
-                x,
-                caption_y,
-                width,
-            );
-            view.text(
-                dc,
-                "Custom color: #RRGGBB",
-                x + 196,
-                caption_y + 36,
-                width - 196,
-            );
-            view.wrapped(
-                dc,
-                "System uses your desktop accent when available; otherwise Reze red. Multicolor palettes also tint the paper and add a quiet background pattern.",
-                x,
-                caption_y + 82,
-                width,
-            );
-        }
-        1 => {
-            for (index, title) in METRICS.iter().chain(LOOK_TITLES.iter()).chain(["Touchpad scroll speed (%)"].iter()).enumerate() {
-                view.text(dc, title, x, 83 + index as i32 * 58, 234);
-            }
-            view.text(
-                dc,
-                "Text follows the screen and Windows scaling; width adapts to this window. Auto recolours pictures and diagrams to the theme.",
-                x,
-                432,
-                width,
-            );
-        }
-        3 => {
-            view.text(dc, "Interface text size", x, 234, 234);
-            view.text(dc, "Interface language", x, 288, 234);
-            view.text(
-                dc,
-                "Reduce motion also follows Windows animations. Interface text size applies on restart.",
-                x,
-                340,
-                width,
-            );
-        }
-        PY_PAGE => {
-            view.text(
-                dc,
-                "Run Python code blocks in your notes. Reze uses a Python you already have, or installs one only if you ask.",
-                x,
-                52,
-                width,
-            );
-            SetTextColor(dc, state.style.accent);
-            view.text(dc, "Python to use", x, 86, width);
-            let packages = state.python.borrow().packages.len();
-            view.text(dc, "Packages", x, 330, width);
-            view.text(
-                dc,
-                &format!("Installed ({packages})"),
-                x + width / 2,
-                330,
-                width / 2,
-            );
-            SetTextColor(dc, state.style.text);
-            view.text(dc, &state.python.borrow().status, x, 296, width);
-        }
-        5 => {
-            for (i, (label, keys)) in SHORTCUTS.iter().enumerate() {
-                let y = 62 + i as i32 * 36;
-                view.text(dc, label, x, y, 208);
-                view.text(dc, keys, x + 212, y, 106);
-            }
-        }
-        7 => {
-            view.text(
-                dc,
-                "Agents such as Claude connect to Reze over MCP, locally or through a cloud link.",
-                x,
-                80,
-                width,
-            );
-            view.text(
-                dc,
-                "Live Agent Access lets a connected agent list, read and edit your open tabs while Reze runs.",
-                x,
-                128,
-                width,
-            );
-        }
-        6 => {
-            let mark = if state.style.dark {
-                include_str!("../reze-mark-dark.svg")
-            } else {
-                include_str!("../reze-mark.svg")
-            };
-            let side = scale(hwnd, 72);
-            let rect = RECT {
-                left: scale(hwnd, x) - side / 8,
-                top: scale(hwnd, 60),
-                right: scale(hwnd, x) - side / 8 + side,
-                bottom: scale(hwnd, 60) + side,
-            };
-            let _ = state
-                .chrome
-                .paint(dc, rect, state.style.background, |canvas| {
-                    canvas.svg(rect, mark)
-                });
-            view.text(
-                dc,
-                concat!("Reze ", env!("CARGO_PKG_VERSION")),
-                x,
-                140,
-                width,
-            );
-            view.text(
-                dc,
-                "Formerly Super MD. Your notes and settings carry over.",
-                x,
-                170,
-                width,
-            );
-            view.text(
-                dc,
-                "Check for updates asks GitHub for the newest release; nothing is downloaded until you choose to.",
-                x,
-                212,
-                width,
-            );
-        }
-        _ => {}
-    }
-    if state.invalid.get() == Some(page) {
-        let error = if page == 0 {
-            "Enter a six-digit hex color."
-        } else {
-            "Use 50–200% text, 50–150% width and 1.15–2.20 spacing."
-        };
-        SetTextColor(dc, state.style.accent);
-        view.text(dc, error, x, view.height - 96, width);
-    }
-    SelectObject(dc, old);
-    EndPaint(hwnd, &paint);
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> isize {
@@ -1036,21 +1511,21 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
     let Some(state) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Dialog).as_ref() else {
         return 0;
     };
-    let style = &state.style;
+    let style = &state.style.get();
     match message {
         WM_SIZE => position(hwnd),
         WM_ERASEBKGND => return 1,
         WM_CTLCOLORSTATIC | WM_CTLCOLORDLG | WM_CTLCOLORBTN => {
             SetTextColor(w as HDC, style.text);
             SetBkColor(w as HDC, style.background);
-            return state.background as isize;
+            return state.background.get() as isize;
         }
         WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             SetTextColor(w as HDC, style.text);
-            SetBkColor(w as HDC, style.card);
-            return state.entry as isize;
+            SetBkColor(w as HDC, field_color(style));
+            return state.entry.get() as isize;
         }
-        WM_PAINT => paint(hwnd, state),
+        WM_PAINT => sheet_paint(hwnd, state),
         WM_DRAWITEM if l != 0 => {
             let item = &*(l as *const DRAWITEMSTRUCT);
             let id = item.CtlID as i32;
@@ -1083,36 +1558,51 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     });
                 return 1;
             }
+            if is_switch(id) {
+                draw_switch(state, item, GetWindowLongPtrW(item.hwndItem, GWLP_USERDATA) != 0);
+                return 1;
+            }
+            if id == CLOSE {
+                let hover = item.itemState & ODS_FOCUS != 0;
+                let _ = state.chrome.paint(item.hDC, item.rcItem, style.background, |canvas| {
+                    if hover {
+                        canvas.pill(item.rcItem, field_color(style), Some(style.text));
+                    }
+                });
+                let size = scale(hwnd, 20);
+                let r = item.rcItem;
+                state.icons.borrow_mut().draw(
+                    Icon::Close,
+                    item.hDC,
+                    (r.left + r.right - size) / 2,
+                    (r.top + r.bottom - size) / 2,
+                    size,
+                    style.text,
+                    if hover { field_color(style) } else { style.background },
+                );
+                return 1;
+            }
             let navigation = (NAV..NAV + PAGES.len() as i32).contains(&id);
             let selected = match id {
                 WORKSPACE..=1603 => OPTIONS[(id - WORKSPACE) as usize].0 == values.theme,
                 STUDY..=1607 => OPTIONS[(id - STUDY) as usize].0 == values.fullscreen,
-                IDOK => true,
                 _ => navigation && (id - NAV) as usize == state.page.get(),
             };
-            let fill = if id == IDOK {
-                style.accent
-            } else if selected {
-                style.secondary
-            } else if navigation {
-                style.background
-            } else {
-                style.card
+            // GTK: the chosen page on a tonal pill, the chosen theme on the accent.
+            let (fill, text) = match (navigation, selected) {
+                (true, true) => (style.secondary, style.on_secondary),
+                (true, false) => (style.background, style.text),
+                (false, true) => (style.accent, style.on_accent),
+                (false, false) => (field_color(style), style.text),
             };
-            let text = if id == IDOK {
-                style.on_accent
-            } else if selected {
-                style.on_secondary
-            } else {
-                style.text
-            };
+            let backdrop = if navigation { style.background } else { style.card };
             let _ = state
                 .chrome
-                .paint(item.hDC, item.rcItem, style.background, |canvas| {
+                .paint(item.hDC, item.rcItem, backdrop, |canvas| {
                     canvas.pill(
                         item.rcItem,
                         fill,
-                        (item.itemState & ODS_FOCUS != 0).then_some(text),
+                        (item.itemState & ODS_FOCUS != 0 && item.itemState & 0x200 == 0).then_some(text),
                     );
                 });
             let previous = SelectObject(item.hDC, style.font);
@@ -1122,7 +1612,17 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             let count = GetWindowTextW(item.hwndItem, caption.as_mut_ptr(), caption.len() as i32);
             let mut rect = item.rcItem;
             let align = if navigation {
-                rect.left += scale(hwnd, 16);
+                let size = scale(hwnd, 20);
+                state.icons.borrow_mut().draw(
+                    PAGES[(id - NAV) as usize].1,
+                    item.hDC,
+                    rect.left + scale(hwnd, 14),
+                    (rect.top + rect.bottom - size) / 2,
+                    size,
+                    text,
+                    fill,
+                );
+                rect.left += scale(hwnd, 48);
                 DT_LEFT
             } else {
                 DT_CENTER
@@ -1135,6 +1635,65 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
             );
             SelectObject(item.hDC, previous);
+            return 1;
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((w >> 16) as u16 as i16) as i32;
+            let layout = Layout::new(hwnd);
+            let limit = (state.extent.get() - layout.height).max(0);
+            let next = (state.scroll.get() - delta * 60 / 120).clamp(0, limit);
+            if next != state.scroll.get() {
+                state.scroll.set(next);
+                position(hwnd);
+            }
+            return 1;
+        }
+        UPDATE_EVENT if l != 0 => {
+            let answer = *Box::from_raw(l as *mut Result<Option<(String, String)>, String>);
+            let tr = crate::i18n::tr;
+            let text = match answer {
+                Ok(Some((latest, page))) => {
+                    *state.release.borrow_mut() = page;
+                    SetDlgItemTextW(hwnd, RELEASES, wide(&format!("{} {latest}", tr("Download Reze"))).as_ptr());
+                    format!("{} {}", tr("Reze"), tr("{latest} is available.").replace("{latest}", &latest))
+                }
+                Ok(None) => tr("You have the latest version ({version}).").replace("{version}", env!("CARGO_PKG_VERSION")),
+                Err(reason) => reason,
+            };
+            *state.update.borrow_mut() = text;
+            SetDlgItemTextW(hwnd, UPDATES, wide(tr("Check for updates")).as_ptr());
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(GetDlgItem(hwnd, UPDATES), 1);
+            position(hwnd);
+            return 1;
+        }
+        WM_COMMAND if (w & 0xffff) as i32 == RELEASES && (w >> 16) == 0 => {
+            let page = state.release.borrow().clone();
+            let page = if page.starts_with("https://github.com/") { page } else { "https://github.com/YashMahawa/reze/releases".to_owned() };
+            windows_sys::Win32::UI::Shell::ShellExecuteW(hwnd, windows_sys::w!("open"), wide(&page).as_ptr(), null(), null(), SW_SHOWNORMAL);
+            return 1;
+        }
+        WM_COMMAND if (w & 0xffff) as i32 == STORAGE_SCAN && (w >> 16) == 0 => {
+            let (found, scanned) = inventory();
+            *state.storage.borrow_mut() = found;
+            *state.storage_status.borrow_mut() =
+                crate::i18n::tr("Inventory complete · {scanned} entries checked").replace("{scanned}", &scanned.to_string());
+            position(hwnd);
+            return 1;
+        }
+        WM_COMMAND if is_switch((w & 0xffff) as i32) && matches!((w >> 16) as u32, BN_CLICKED | BN_DOUBLECLICKED) => {
+            let control = GetDlgItem(hwnd, (w & 0xffff) as i32);
+            let on = GetWindowLongPtrW(control, GWLP_USERDATA) == 0;
+            SetWindowLongPtrW(control, GWLP_USERDATA, isize::from(on));
+            InvalidateRect(control, null(), 0);
+            commit(hwnd, state);
+            return 1;
+        }
+        WM_COMMAND if is_combo((w & 0xffff) as i32) && (w >> 16) as u32 == CBN_SELCHANGE => {
+            commit(hwnd, state);
+            return 1;
+        }
+        WM_COMMAND if is_edit((w & 0xffff) as i32) && (w & 0xffff) as i32 != PY_SPEC && (w >> 16) as u32 == EN_KILLFOCUS => {
+            commit(hwnd, state);
             return 1;
         }
         PY_EVENT if l != 0 => {
@@ -1212,7 +1771,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 for index in 0..SWATCHES.len() as i32 {
                     InvalidateRect(GetDlgItem(hwnd, SWATCH + index), null(), 0);
                 }
-                InvalidateRect(hwnd, null(), 0);
+                commit(hwnd, state);
             }
         }
         WM_COMMAND if w >> 16 == 0 => {
@@ -1238,6 +1797,8 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                         Kind::Cat if previous != index => meow(),
                         _ => {}
                     }
+                    commit(hwnd, state);
+                    position(hwnd);
                     return 1;
                 }
                 _ if (NAV..NAV + PAGES.len() as i32).contains(&id) => {
@@ -1245,21 +1806,17 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     return 1;
                 }
                 IDOK => {
-                    match values(hwnd, current) {
-                        Ok(new_values) => {
-                            state.values.set(new_values);
-                            EndDialog(hwnd, IDOK as isize);
-                        }
-                        Err((page, field)) => {
-                            state.invalid.set(Some(page));
-                            change_page(hwnd, state, page);
-                            SetFocus(GetDlgItem(hwnd, field));
-                        }
+                    // Enter in a field applies it, as GTK's entries do.
+                    if GetFocus() == GetDlgItem(hwnd, PY_SPEC) {
+                        py_command(hwnd, state, PY_ADD);
+                    } else {
+                        commit(hwnd, state);
                     }
                     return 1;
                 }
                 IDCANCEL => {
-                    EndDialog(hwnd, 0);
+                    commit(hwnd, state);
+                    EndDialog(hwnd, IDOK as isize);
                     return 1;
                 }
                 _ => return 0,
@@ -1268,9 +1825,11 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             for control in WORKSPACE..SEED {
                 InvalidateRect(GetDlgItem(hwnd, control), null(), 0);
             }
+            commit(hwnd, state);
         }
         WM_CLOSE => {
-            EndDialog(hwnd, 0);
+            commit(hwnd, state);
+            EndDialog(hwnd, IDOK as isize);
             return 1;
         }
         _ => return 0,
@@ -1323,12 +1882,11 @@ fn py_current(state: &Dialog) -> Option<python::Interpreter> {
 
 /// Show the buttons that apply now, with their current labels.
 unsafe fn py_buttons(hwnd: HWND, state: &Dialog) {
-    let page = state.page.get() == PY_PAGE;
-    let show = |id, visible: bool| {
-        ShowWindow(
-            GetDlgItem(hwnd, id),
-            if page && visible { SW_SHOWNA } else { SW_HIDE },
-        );
+    let mut hidden = Vec::new();
+    let mut show = |id, visible: bool| {
+        if !visible {
+            hidden.push(id);
+        }
     };
     let own = python::own_root().join("env").is_dir();
     let python = state.python.borrow();
@@ -1361,6 +1919,10 @@ unsafe fn py_buttons(hwnd: HWND, state: &Dialog) {
     }
     for i in 0..python::POPULAR.len() as i32 {
         show(PY_CHIP + i, usable);
+    }
+    *state.hidden.borrow_mut() = hidden;
+    if state.page.get() == PY_PAGE {
+        position(hwnd);
     }
 }
 
@@ -1433,7 +1995,7 @@ unsafe fn py_event(hwnd: HWND, state: &Dialog, event: PyEvent) {
         }
     }
     py_buttons(hwnd, state);
-    InvalidateRect(hwnd, null(), 0);
+    position(hwnd);
 }
 
 /// Run `job` on a worker; its progress and result come back as events.

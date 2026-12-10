@@ -17,7 +17,25 @@ const PREVIOUS: i32 = 2011;
 const NEXT: i32 = 2012;
 const ZOOM_OUT: i32 = 2013;
 const ZOOM_IN: i32 = 2014;
+const FIT: i32 = 2016;
+const COPY: i32 = 2017;
+const SAVE: i32 = 2018;
 const NAVIGATION: [i32; 5] = [PREVIOUS, NEXT, ZOOM_OUT, ZOOM_IN, IDCANCEL];
+/// The media viewer's bar, as GTK's diagram viewer: zoom out, fit, zoom in,
+/// copy, save a copy, then the deck's previous/next and close.
+const VIEWER: [i32; 8] = [PREVIOUS, NEXT, ZOOM_OUT, FIT, ZOOM_IN, COPY, SAVE, IDCANCEL];
+
+fn buttons(state: &Presentation) -> &'static [i32] {
+    if state.media_only { &VIEWER } else { &NAVIGATION }
+}
+
+/// Button width in 96-DPI pixels: symbols are square, words are wider.
+fn button_width(id: i32) -> i32 {
+    match id {
+        FIT | COPY | SAVE => 62,
+        _ => 42,
+    }
+}
 const UPDATE_BAR: usize = 1;
 
 struct Presentation {
@@ -147,6 +165,18 @@ impl Presentation {
     }
 }
 
+/// The picture the viewer shows: the one at the centre of its page.
+unsafe fn picture(hwnd: HWND) -> Option<(Vec<u8>, Option<String>)> {
+    let content = GetDlgItem(hwnd, CONTENT);
+    let mut rect = RECT::default();
+    GetWindowRect(content, &mut rect);
+    let centre = POINT { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
+    read_surface::copyables(content, centre).into_iter().find_map(|copyable| match copyable {
+        read_surface::Copyable::Image { png, svg } => Some((png, svg)),
+        _ => None,
+    })
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
@@ -172,14 +202,16 @@ unsafe fn layout(hwnd: HWND, state: &Presentation) {
         (rect.bottom - content_top).max(0),
         1,
     );
+    let row: i32 = buttons(state).iter().map(|&id| button_width(id) + 4).sum::<i32>() + 12;
     if state.media_only {
+        // The title stops short of the buttons, so it never paints over them.
         let title = GetDlgItem(hwnd, VIEWER_TITLE);
         SetWindowPos(
             title,
             HWND_TOP,
+            scale(hwnd, 24),
             0,
-            0,
-            rect.right,
+            (rect.right - scale(hwnd, row + 24)).max(0),
             bar_height,
             SWP_NOACTIVATE,
         );
@@ -192,16 +224,18 @@ unsafe fn layout(hwnd: HWND, state: &Presentation) {
             },
         );
     }
-    for (index, id) in NAVIGATION.into_iter().enumerate() {
+    let mut left = rect.right - scale(hwnd, row);
+    for &id in buttons(state) {
         let button = GetDlgItem(hwnd, id);
         MoveWindow(
             button,
-            rect.right - scale(hwnd, (NAVIGATION.len() - index) as i32 * 46 + 12),
+            left,
             scale(hwnd, 8),
-            scale(hwnd, 42),
+            scale(hwnd, button_width(id)),
             scale(hwnd, 38),
             1,
         );
+        left += scale(hwnd, button_width(id) + 4);
         SetWindowPos(
             button,
             HWND_TOP,
@@ -234,8 +268,19 @@ unsafe extern "system" fn content_proc(
     if message == WM_NCDESTROY {
         RemoveWindowSubclass(hwnd, Some(content_proc), id);
     }
+    if message == WM_MOUSEWHEEL && (w & 0x0008) != 0 {
+        // Ctrl+wheel zooms, as in GTK's viewer and the main reader.
+        let delta = (w >> 16) as i16;
+        let command = if delta > 0 { ZOOM_IN } else { ZOOM_OUT };
+        PostMessageW(GetParent(hwnd), WM_COMMAND, command as usize, 0);
+        return 0;
+    }
     if message == WM_KEYDOWN {
+        let control = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0;
         let command = match w {
+            0x43 if control => COPY,
+            0x53 if control => SAVE,
+            0x30 | 0x60 => FIT,
             0x1b => IDCANCEL,
             0x25 | 0x21 => PREVIOUS,
             0x27 | 0x22 => NEXT,
@@ -306,10 +351,16 @@ unsafe extern "system" fn window_proc(
         for (id, label) in [
             (PREVIOUS, "Previous"),
             (NEXT, "Next"),
-            (ZOOM_OUT, "Zoom out"),
-            (ZOOM_IN, "Zoom in"),
-            (IDCANCEL, "Close"),
+            (ZOOM_OUT, "Zoom out (−)"),
+            (FIT, "Fit to window (0)"),
+            (ZOOM_IN, "Zoom in (+)"),
+            (COPY, "Copy picture (Ctrl+C)"),
+            (SAVE, "Save a copy (Ctrl+S)"),
+            (IDCANCEL, "Close (Esc)"),
         ] {
+            if !buttons(state).contains(&id) {
+                continue;
+            }
             let control = CreateWindowExW(
                 0,
                 windows_sys::w!("BUTTON"),
@@ -424,6 +475,9 @@ unsafe extern "system" fn window_proc(
                 NEXT => "›",
                 ZOOM_OUT => "−",
                 ZOOM_IN => "+",
+                FIT => "Fit",
+                COPY => "Copy",
+                SAVE => "Save",
                 IDCANCEL => "×",
                 _ => return 0,
             };
@@ -471,6 +525,30 @@ unsafe extern "system" fn window_proc(
             if next != current {
                 state.current.set(next);
                 state.display(hwnd);
+            }
+        }
+        (WM_COMMAND, FIT) => {
+            state.zoom.set(100);
+            read_surface::zoom(GetDlgItem(hwnd, CONTENT), 100, true);
+        }
+        (WM_COMMAND, COPY | SAVE) => {
+            let Some((png, svg)) = picture(hwnd) else {
+                return 1;
+            };
+            if action == COPY {
+                crate::clipboard::write_image(hwnd, &png, svg.as_deref());
+            } else {
+                let (filter, suffix) = if svg.is_some() {
+                    ("SVG image\0*.svg\0\0", "svg")
+                } else {
+                    ("PNG image\0*.png\0\0", "png")
+                };
+                if let Some(path) = crate::platform::file_dialog(hwnd, true, filter, suffix) {
+                    let bytes = svg.map_or(png, String::into_bytes);
+                    if std::fs::write(&path, bytes).is_err() {
+                        crate::notice::tell(hwnd, crate::i18n::tr("Could not save the picture."));
+                    }
+                }
             }
         }
         (WM_COMMAND, ZOOM_IN | ZOOM_OUT) => {

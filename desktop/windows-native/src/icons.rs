@@ -39,6 +39,15 @@ pub enum Icon {
     Table,
     Words,
     SelectAll,
+    Palette,
+    Book,
+    Language,
+    Accessibility,
+    Download,
+    Storage,
+    Robot,
+    Keyboard,
+    Info,
     Add,
 }
 
@@ -78,6 +87,15 @@ impl Icon {
             Self::Table => include_str!("../../icons/Contents.svg"),
             Self::Words => include_str!("../../icons/EditNote.svg"),
             Self::SelectAll => include_str!("../../icons/Check.svg"),
+            Self::Palette => include_str!("../../icons/Palette.svg"),
+            Self::Book => include_str!("../../icons/MenuBook.svg"),
+            Self::Language => include_str!("../../icons/Translate.svg"),
+            Self::Accessibility => include_str!("../../icons/Accessibility.svg"),
+            Self::Download => include_str!("../../icons/DownloadSimple.svg"),
+            Self::Storage => include_str!("../../icons/HardDrive.svg"),
+            Self::Robot => include_str!("../../icons/SmartToy.svg"),
+            Self::Keyboard => include_str!("../../icons/Keyboard.svg"),
+            Self::Info => include_str!("../../icons/Info.svg"),
             Self::Add => include_str!("../../icons/Plus.svg"),
         }
     }

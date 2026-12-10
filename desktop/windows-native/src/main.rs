@@ -38,6 +38,8 @@ mod menu;
 #[cfg(windows)]
 mod picker;
 #[cfg(windows)]
+mod notice;
+#[cfg(windows)]
 mod platform;
 #[cfg(windows)]
 mod presenter;

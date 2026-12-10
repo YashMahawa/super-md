@@ -1285,23 +1285,7 @@ impl Window {
             preferences: session.preferences,
         };
         drop(session);
-        let colors = self.colors();
-        if let Some(appearance) = settings::open(
-            hwnd,
-            appearance,
-            settings::Style {
-                background: colors.surface_low,
-                card: colors.surface,
-                text: colors.text,
-                accent: colors.accent,
-                on_accent: colors.on_accent,
-                secondary: colors.secondary,
-                on_secondary: colors.on_secondary,
-                dark: self.dark_scheme(),
-                system: system_accent(),
-                font: self.font.get(),
-            },
-        ) {
+        let apply = |appearance: settings::Values| -> settings::Style {
             let mut session = self.session.borrow_mut();
             session.theme = Some(appearance.theme);
             session.fullscreen_theme = appearance.fullscreen;
@@ -1333,6 +1317,25 @@ impl Window {
             if matches!(self.mode.get(), Mode::Read | Mode::Split) {
                 self.render();
             }
+            self.settings_style()
+        };
+        settings::open(hwnd, appearance, self.settings_style(), &apply);
+    }
+
+    /// The Settings sheet's colors, from the current palette.
+    unsafe fn settings_style(&self) -> settings::Style {
+        let colors = self.colors();
+        settings::Style {
+            background: colors.surface_low,
+            card: colors.surface,
+            text: colors.text,
+            accent: colors.accent,
+            on_accent: colors.on_accent,
+            secondary: colors.secondary,
+            on_secondary: colors.on_secondary,
+            dark: self.dark_scheme(),
+            system: system_accent(),
+            font: self.font.get(),
         }
     }
 
@@ -1402,6 +1405,17 @@ impl Window {
             scheme
         });
         drop(session);
+        let palette = self.colors();
+        if let Ok(mut colors) = crate::notice::COLORS.lock() {
+            *colors = Some(crate::notice::Colors {
+                background: palette.surface_low,
+                text: palette.text,
+                accent: palette.accent,
+                on_accent: palette.on_accent,
+                button: palette.surface,
+                font: self.font.get() as isize,
+            });
+        }
         let mica = if high_contrast || fullscreen {
             DWMSBT_NONE
         } else {
@@ -5463,8 +5477,9 @@ pub fn run() {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1150,
-            800,
+            // Four fifths of the screen, so 1080p at 125% opens roomy.
+            (GetSystemMetrics(SM_CXSCREEN) * 4 / 5).max(1150),
+            (GetSystemMetrics(SM_CYSCREEN) * 17 / 20).max(800),
             null_mut(),
             null_mut(),
             instance,
