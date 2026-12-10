@@ -311,6 +311,16 @@ impl Projection {
                 if let Some(editor) = weak.upgrade().filter(|editor| editor.can_mirror()) {
                     editor.sync_selection();
                     editor.schedule();
+                    // Typewriter scrolling: the caret's line stays mid-view,
+                    // after the block it entered has shown its source.
+                    if *mark == buffer.get_insert() && crate::source_chrome::typewriter_on() {
+                        if let Some(view) = editor.view.upgrade() {
+                            let mark = buffer.get_insert();
+                            glib::timeout_add_local_once(Duration::from_millis(60), move || {
+                                view.scroll_to_mark(&mark, 0.0, true, 0.0, 0.5);
+                            });
+                        }
+                    }
                 }
             }
         });

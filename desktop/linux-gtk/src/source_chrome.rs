@@ -140,9 +140,26 @@ pub(super) fn typewriter() -> bool {
     settings_flag("Typewriter", false)
 }
 
+thread_local! {
+    static TYPEWRITER_ON: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// The preference without reading the settings file: Live asks on every
+/// caret move.
+pub(super) fn typewriter_on() -> bool {
+    TYPEWRITER_ON.with(|on| {
+        on.get().unwrap_or_else(|| {
+            let saved = typewriter();
+            on.set(Some(saved));
+            saved
+        })
+    })
+}
+
 /// Turn typewriter scrolling on or off in every open editor and remember it.
 pub(super) fn set_typewriter(on: bool) {
     crate::fonts::update_settings(|file| file.set_boolean("Source", "Typewriter", on));
+    TYPEWRITER_ON.with(|cached| cached.set(Some(on)));
     CHROMES.with(|chromes| {
         chromes.borrow_mut().retain(|chrome| {
             let Some(chrome) = chrome.upgrade() else { return false };
@@ -220,6 +237,7 @@ impl SourceChrome {
             if let Some(chrome) = weak.upgrade() {
                 chrome.typewriter.set(button.is_active());
                 crate::fonts::update_settings(|file| file.set_boolean("Source", "Typewriter", button.is_active()));
+                TYPEWRITER_ON.with(|cached| cached.set(Some(button.is_active())));
                 chrome.follow_cursor();
             }
         });
