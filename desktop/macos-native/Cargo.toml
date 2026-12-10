@@ -23,6 +23,9 @@ roxmltree = "0.21"
 svgtypes = "0.16"
 simplecss = "0.2"
 
+[dev-dependencies]
+tempfile = "3"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"

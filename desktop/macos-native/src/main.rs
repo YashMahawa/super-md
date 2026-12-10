@@ -28,6 +28,12 @@ mod stepnav;
 #[cfg(target_os = "macos")]
 mod steps;
 #[cfg(target_os = "macos")]
+mod sidebar;
+// The Windows app's folder walker, shared.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[path = "../../windows-native/src/workspace.rs"]
+mod workspace;
+#[cfg(target_os = "macos")]
 mod style;
 // The GTK app's SVG theming, shared by path as the Windows app does.
 #[path = "../../linux-gtk/src/svg_theme.rs"]

@@ -54,6 +54,8 @@ pub struct State {
     tab_bar: OnceCell<Retained<NSSegmentedControl>>,
     recent_menu: OnceCell<Retained<NSMenu>>,
     recent: RefCell<Vec<PathBuf>>,
+    sidebar: OnceCell<crate::sidebar::Sidebar>,
+    sidebar_hidden: Cell<bool>,
     /// Notes Finder asked to open before the window existed.
     pending: RefCell<Vec<PathBuf>>,
     /// Step decks in Read: their places and the presenter.
@@ -292,6 +294,39 @@ define_class!(
             self.switch_to((current + count - 1) % count);
         }
 
+        #[unsafe(method(openSidebarNote:))]
+        fn open_sidebar_note(&self, path: &NSString) {
+            self.open_path(PathBuf::from(path.to_string()));
+        }
+
+        #[unsafe(method(toggleSidebar:))]
+        fn toggle_sidebar(&self, sender: Option<&NSMenuItem>) {
+            let hidden = !self.ivars().sidebar_hidden.get();
+            self.ivars().sidebar_hidden.set(hidden);
+            self.layout_sidebar();
+            if let Some(item) = sender {
+                item.setTitle(if hidden { ns_string!("Show Sidebar") } else { ns_string!("Hide Sidebar") });
+            }
+        }
+
+        #[unsafe(method(openFolder:))]
+        fn open_folder(&self, _sender: Option<&AnyObject>) {
+            let panel = NSOpenPanel::openPanel(self.mtm());
+            panel.setCanChooseDirectories(true);
+            panel.setCanChooseFiles(false);
+            if panel.runModal() == NSModalResponseOK {
+                if let Some(path) = panel.URL().and_then(|url| url.path()) {
+                    if self.ivars().sidebar_hidden.get() {
+                        self.ivars().sidebar_hidden.set(false);
+                        self.layout_sidebar();
+                    }
+                    if let Some(sidebar) = self.ivars().sidebar.get() {
+                        sidebar.show_folder(PathBuf::from(path.to_string()), self.ivars().path.borrow().clone());
+                    }
+                }
+            }
+        }
+
         #[unsafe(method(openRecent:))]
         fn open_recent(&self, sender: &NSMenuItem) {
             let path = self.ivars().recent.borrow().get(sender.tag().max(0) as usize).cloned();
@@ -402,8 +437,12 @@ impl Delegate {
         let _ = self.ivars().tab_bar.set(tab_bar);
         self.ivars().tabs.borrow_mut().slots.push(crate::tabs::Parked::default());
 
+        let side = crate::sidebar::WIDTH;
+        let sidebar = crate::sidebar::Sidebar::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, bounds.size.height - bar)));
+        content.addSubview(&sidebar.scroll);
+        let _ = self.ivars().sidebar.set(sidebar);
         let scroll: Retained<NSScrollView> = NSTextView::scrollableTextView(mtm);
-        scroll.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(bounds.size.width, bounds.size.height - bar)));
+        scroll.setFrame(NSRect::new(NSPoint::new(side, 0.0), NSSize::new(bounds.size.width - side, bounds.size.height - bar)));
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         let text: Retained<NSTextView> = scroll
             .documentView()
@@ -464,6 +503,10 @@ impl Delegate {
             holder.setSubmenu(Some(&menu));
             bar.addItem(&holder);
         };
+        let sidebar_item = item("Hide Sidebar", Some(sel!(toggleSidebar:)), "s");
+        sidebar_item.setKeyEquivalentModifierMask(
+            objc2_app_kit::NSEventModifierFlags::Command | objc2_app_kit::NSEventModifierFlags::Control,
+        );
         let recent = item("Open Recent", None, "");
         let recent_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Open Recent"));
         recent.setSubmenu(Some(&recent_menu));
@@ -474,6 +517,7 @@ impl Delegate {
             vec![
                 item("New Note", Some(sel!(newDocument:)), "n"),
                 item("Open…", Some(sel!(openDocument:)), "o"),
+                item("Open Folder…", Some(sel!(openFolder:)), "O"),
                 recent,
                 NSMenuItem::separatorItem(mtm),
                 item("Close Tab", Some(sel!(performClose:)), "w"),
@@ -504,6 +548,7 @@ impl Delegate {
                 item("Source", Some(sel!(showSource:)), "2"),
                 item("Read", Some(sel!(showRead:)), "3"),
                 NSMenuItem::separatorItem(mtm),
+                sidebar_item,
                 item("Show Next Tab", Some(sel!(nextTab:)), "}"),
                 item("Show Previous Tab", Some(sel!(previousTab:)), "{"),
             ],
@@ -539,6 +584,7 @@ impl Delegate {
             *self.ivars().path.borrow_mut() = Some(path);
             self.update_title();
             self.show();
+            self.sync_sidebar();
         } else {
             self.new_tab(Some(path), text, Some(container));
         }
@@ -905,6 +951,7 @@ impl Delegate {
         }
         self.update_title();
         self.show();
+        self.sync_sidebar();
         if let Some(scroll) = ivars.scroll.get() {
             let clip = scroll.contentView();
             clip.scrollToPoint(NSPoint::new(0.0, tab.scroll));
@@ -1039,6 +1086,32 @@ impl Delegate {
             self.rebuild_recent();
         }
         saved
+    }
+
+    /// Show the open note's folder in the sidebar (unless the note is
+    /// already under the listed folder) and highlight the note.
+    fn sync_sidebar(&self) {
+        let Some(sidebar) = self.ivars().sidebar.get() else { return };
+        let Some(path) = self.ivars().path.borrow().clone() else { return };
+        match sidebar.root() {
+            Some(root) if path.starts_with(&root) => sidebar.select(&path),
+            _ => {
+                if let Some(folder) = path.parent() {
+                    sidebar.show_folder(folder.to_path_buf(), Some(path.clone()));
+                }
+            }
+        }
+    }
+
+    fn layout_sidebar(&self) {
+        let (Some(sidebar), Some(scroll), Some(window)) = (self.ivars().sidebar.get(), self.ivars().scroll.get(), self.ivars().window.get()) else { return };
+        let Some(content) = window.contentView() else { return };
+        let bounds = content.bounds();
+        let height = scroll.frame().size.height;
+        let side = if self.ivars().sidebar_hidden.get() { 0.0 } else { crate::sidebar::WIDTH };
+        sidebar.scroll.setHidden(side == 0.0);
+        scroll.setFrame(NSRect::new(NSPoint::new(side, 0.0), NSSize::new(bounds.size.width - side, height)));
+        self.refit();
     }
 
     /// The tab strip: hidden for a single note, else one segment per note.
