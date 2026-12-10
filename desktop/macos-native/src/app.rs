@@ -29,6 +29,8 @@ enum Mode {
     Live = 0,
     Source = 1,
     Read = 2,
+    /// The source beside the reader (`split`).
+    Split = 3,
 }
 
 #[derive(Default)]
@@ -43,6 +45,11 @@ pub struct State {
     laid_width: Cell<f64>,
     /// The header, tab pills and mode bar (`crate::chrome`).
     chrome: OnceCell<Retained<crate::chrome::ChromeView>>,
+    /// Split's reader pane, and the count of edits it is behind.
+    split: OnceCell<crate::split::Pane>,
+    split_pending: Cell<u64>,
+    /// Set while Split moves a pane, so the move is not echoed back.
+    split_busy: Cell<bool>,
     /// "Search across notes", made when first asked for.
     search_panel: OnceCell<Retained<crate::search_panel::Panel>>,
     /// The reading zoom in percent (0 until first set: 100).
@@ -130,6 +137,7 @@ define_class!(
                     let mode = match args.next().and_then(|m| m.into_string().ok()).as_deref() {
                         Some("live") => Mode::Live,
                         Some("source") => Mode::Source,
+                        Some("split") => Mode::Split,
                         _ => Mode::Read,
                     };
                     self.set_mode(mode as u8);
@@ -227,6 +235,16 @@ define_class!(
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) {
             let live = self.ivars().window.get().is_some_and(|window| window.inLiveResize());
+            self.sync_chrome();
+            if self.mode() == Mode::Split {
+                // Split needs the room GTK asks for; narrower, Read.
+                let wide = self.ivars().window.get().and_then(|window| window.contentView()).is_some_and(|view| view.bounds().size.width >= crate::split::MIN_WIDTH);
+                if wide {
+                    self.layout_sidebar();
+                } else {
+                    self.set_mode(Mode::Read as u8);
+                }
+            }
             self.apply_zoom();
             if !live {
                 self.refit();
@@ -236,6 +254,19 @@ define_class!(
         #[unsafe(method(windowDidEndLiveResize:))]
         fn window_did_end_live_resize(&self, _notification: &NSNotification) {
             self.refit();
+            if self.mode() == Mode::Split {
+                self.render_split();
+            }
+        }
+
+        #[unsafe(method(splitScrolled:))]
+        fn split_scrolled(&self, notification: &NSNotification) {
+            self.follow_split(notification);
+        }
+
+        #[unsafe(method(splitRender:))]
+        fn split_render(&self, _sender: Option<&AnyObject>) {
+            self.render_split();
         }
 
         #[unsafe(method(windowDidEnterFullScreen:))]
@@ -264,6 +295,9 @@ define_class!(
             self.update_title();
             if self.mode() == Mode::Live {
                 self.restyle_live();
+            }
+            if self.mode() == Mode::Split {
+                self.schedule_split();
             }
         }
     }
@@ -450,6 +484,7 @@ impl Delegate {
         match self.ivars().mode.get() {
             0 => Mode::Live,
             1 => Mode::Source,
+            3 => Mode::Split,
             _ => Mode::Read,
         }
     }
@@ -527,6 +562,17 @@ impl Delegate {
         let _ = unsafe { text.layoutManager() };
         content.addSubview(&scroll as &NSView);
 
+        let reader = crate::split::Pane::new(mtm, scroll.frame());
+        content.addSubview(&reader.scroll as &NSView);
+        unsafe {
+            let center = objc2_foundation::NSNotificationCenter::defaultCenter();
+            for clip in [scroll.contentView(), reader.scroll.contentView()] {
+                clip.setPostsBoundsChangedNotifications(true);
+                let observer: &AnyObject = self;
+                center.addObserver_selector_name_object(observer, sel!(splitScrolled:), Some(objc2_app_kit::NSViewBoundsDidChangeNotification), Some(&clip));
+            }
+        }
+        let _ = self.ivars().split.set(reader);
         let _ = self.ivars().window.set(window.clone());
         let _ = self.ivars().scroll.set(scroll);
         let _ = self.ivars().text.set(text);
@@ -690,7 +736,7 @@ impl Delegate {
             return;
         }
         self.ivars().mode.set(mode);
-        self.sync_chrome();
+        self.layout_sidebar();
         self.show();
     }
 
@@ -754,6 +800,11 @@ impl Delegate {
             text.setDrawsBackground(true);
             text.setInsertionPointColor(Some(&ink.text));
         }
+        if let Some(pane) = self.ivars().split.get() {
+            pane.scroll.setBackgroundColor(&ink.paper);
+            pane.text.setBackgroundColor(&ink.paper);
+            pane.text.setDrawsBackground(true);
+        }
         if let Some(chrome) = self.ivars().chrome.get() {
             chrome.set_ink(self.ink().1);
         }
@@ -812,7 +863,7 @@ impl Delegate {
                 let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width, steps: Some(&self.ivars().steps) };
                 style::read(&source, &page)
             }
-            Mode::Source => style::source(&source, &ink),
+            Mode::Source | Mode::Split => style::source(&source, &ink),
             Mode::Live => style::live(&source, &ink),
         };
         let scroll = self.ivars().scroll.get();
@@ -823,6 +874,9 @@ impl Delegate {
             storage.setAttributedString(&content);
         }
         self.ivars().applying.set(false);
+        if mode == Mode::Split {
+            self.render_split();
+        }
         text.setEditable(mode != Mode::Read);
         text.setContinuousSpellCheckingEnabled(mode != Mode::Read);
         match (keep, scroll, origin) {
@@ -1187,7 +1241,20 @@ impl Delegate {
         let height = scroll.frame().size.height;
         let side = if self.ivars().sidebar_hidden.get() { 0.0 } else { crate::sidebar::WIDTH };
         sidebar.pane.setHidden(side == 0.0);
-        scroll.setFrame(NSRect::new(NSPoint::new(side, 0.0), NSSize::new(bounds.size.width - side, height)));
+        // Split shares the width evenly between the source and the reader.
+        let room = bounds.size.width - side;
+        let split = self.mode() == Mode::Split;
+        let left = if split { (room / 2.0).floor() } else { room };
+        scroll.setFrame(NSRect::new(NSPoint::new(side, 0.0), NSSize::new(left, height)));
+        if let Some(pane) = self.ivars().split.get() {
+            pane.scroll.setHidden(!split);
+            if split {
+                pane.scroll.setFrame(NSRect::new(NSPoint::new(side + left + 1.0, 0.0), NSSize::new(room - left - 1.0, height)));
+                let margin = crate::chrome_layout::reading_margin(room - left - 1.0, 90.0);
+                let padding = unsafe { pane.text.textContainer() }.map_or(5.0, |container| container.lineFragmentPadding());
+                pane.text.setTextContainerInset(NSSize::new((margin - padding).max(0.0), 28.0));
+            }
+        }
         self.apply_zoom();
         self.refit();
         self.sync_chrome();
@@ -1297,7 +1364,7 @@ impl Delegate {
             tabs: titles,
             current: tabs.current,
             mode: ivars.mode.get(),
-            split: false,
+            split: self.ivars().window.get().and_then(|window| window.contentView()).is_some_and(|view| view.bounds().size.width >= crate::split::MIN_WIDTH),
             zoom: self.zoom(),
             locked: !ivars.unlocked.get(),
             sidebar: !ivars.sidebar_hidden.get(),
@@ -1307,6 +1374,72 @@ impl Delegate {
     fn zoom(&self) -> f64 {
         let zoom = self.ivars().zoom.get();
         if zoom <= 0.0 { 100.0 } else { zoom }
+    }
+
+    /// Lay the reader out in Split's right pane, in step with the source.
+    fn render_split(&self) {
+        let Some(pane) = self.ivars().split.get() else { return };
+        let source = self.ivars().source.borrow().clone();
+        let (_, ink) = self.ink();
+        let scale = self.ivars().window.get().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
+        let path = self.ivars().path.borrow().clone();
+        let width = match unsafe { pane.text.textContainer() } {
+            Some(container) => container.size().width - 2.0 * container.lineFragmentPadding(),
+            None => 400.0,
+        };
+        let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width, steps: None };
+        let content = style::read(&source, &page);
+        self.ivars().split_busy.set(true);
+        pane.fill(&content);
+        self.ivars().split_busy.set(false);
+        self.sync_split(false);
+    }
+
+    /// Re-render the reader a moment after typing stops.
+    fn schedule_split(&self) {
+        let generation = self.ivars().split_pending.get() + 1;
+        self.ivars().split_pending.set(generation);
+        let this = self.retain();
+        let block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+            if this.ivars().split_pending.get() == generation && this.mode() == Mode::Split {
+                this.render_split();
+            }
+        });
+        unsafe {
+            objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.3, false, &block);
+        }
+    }
+
+    /// One pane scrolled: the other follows (the reader leads only while
+    /// the pointer is over it).
+    fn follow_split(&self, notification: &NSNotification) {
+        if self.mode() != Mode::Split || self.ivars().split_busy.get() {
+            return;
+        }
+        let Some(pane) = self.ivars().split.get() else { return };
+        let from_reader = notification.object().is_some_and(|object| std::ptr::eq(Retained::as_ptr(&pane.scroll.contentView()) as *const AnyObject, &*object as *const AnyObject));
+        let pointer_on_reader = self.ivars().window.get().is_some_and(|window| {
+            let point = window.mouseLocationOutsideOfEventStream();
+            let local = pane.scroll.convertPoint_fromView(point, None);
+            let bounds = pane.scroll.bounds();
+            !pane.scroll.isHidden() && local.x >= 0.0 && local.y >= 0.0 && local.x < bounds.size.width && local.y < bounds.size.height
+        });
+        if from_reader != pointer_on_reader {
+            return;
+        }
+        self.sync_split(from_reader);
+    }
+
+    fn sync_split(&self, from_reader: bool) {
+        let (Some(pane), Some(scroll), Some(text)) = (self.ivars().split.get(), self.ivars().scroll.get(), self.ivars().text.get()) else { return };
+        let anchors = crate::split::anchors(&pane.text);
+        self.ivars().split_busy.set(true);
+        if from_reader {
+            crate::split::follow((&pane.scroll, &pane.text), (scroll, text), &anchors, true);
+        } else {
+            crate::split::follow((scroll, text), (&pane.scroll, &pane.text), &anchors, false);
+        }
+        self.ivars().split_busy.set(false);
     }
 
     /// Scroll the `index`th heading (as Contents lists them) to the top.
@@ -1406,7 +1539,7 @@ impl Delegate {
         let (Some(scroll), Some(text)) = (self.ivars().scroll.get(), self.ivars().text.get()) else { return };
         // Source runs the pane's width, as GTK's code editor.
         let margin = match self.mode() {
-            Mode::Source => 24.0,
+            Mode::Source | Mode::Split => 24.0,
             _ => crate::chrome_layout::reading_margin(scroll.contentSize().width, 90.0),
         };
         let padding = unsafe { text.textContainer() }.map_or(5.0, |container| container.lineFragmentPadding());

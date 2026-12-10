@@ -724,13 +724,27 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
         append_attachment(&writer.out, &card, &para);
         append(&writer.out, "\n", &Look { font: font(body(), false, false, false), color: page.ink.text.clone(), paragraph: para, strike: false, shade: None });
     }
+    // Each block's start carries its source offset, for Split's scroll sync.
+    let (mut byte, mut unit) = (0usize, 0usize);
+    let mut mark = |out: &NSMutableAttributedString, begin: usize, origin: Option<usize>| {
+        let (Some(origin), true) = (origin, out.length() > begin) else { return };
+        if origin < byte || origin > source.len() || !source.is_char_boundary(origin) {
+            return;
+        }
+        unit += source[byte..origin].encode_utf16().count();
+        byte = origin;
+        let number = NSNumber::new_usize(unit);
+        unsafe { out.addAttribute_value_range(&NSString::from_str(crate::split::SOURCE), &number, objc2_foundation::NSRange::new(begin, 1)) };
+    };
     while index < blocks.len() {
         let block = &blocks[index];
+        let begin = writer.out.length();
         match block.kind {
             BlockKind::TableRow => {
                 let rows: Vec<&Block> = blocks[index..].iter().take_while(|row| row.kind == BlockKind::TableRow).collect();
                 index += rows.len();
                 writer.table(&rows);
+                mark(&writer.out, begin, block.source_start);
                 continue;
             }
             BlockKind::Code => match crate::visual::kind(&block.language) {
@@ -749,6 +763,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
             }
             _ => writer.paragraph_block(block),
         }
+        mark(&writer.out, begin, block.source_start);
         index += 1;
     }
     writer.out
