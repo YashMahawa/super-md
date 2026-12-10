@@ -13,6 +13,20 @@ internal data class TextEdit(val start: Int, val end: Int, val text: String, val
  * round trip through JNI; any failure falls back to the plain behaviour.
  */
 internal object MarkdownEditing {
+    private val HANGING = Regex("""^[ \t]*(?:(?:>[ \t]?)|(?:[-*+][ \t]+(?:\[[ xX]\][ \t]+)?)|(?:\d{1,9}[.)][ \t]+))*""")
+
+    /**
+     * How many characters at the start of the line [start]..[end] wrapped
+     * lines should hang under: its indent, quote marks, list marker and task
+     * box. 0 when the line has none, or is only that prefix.
+     */
+    fun hangingPrefix(text: CharSequence, start: Int, end: Int): Int {
+        if (end <= start) return 0
+        val line = text.subSequence(start, minOf(end, start + 200)).toString()
+        val match = HANGING.find(line)?.value?.length ?: 0
+        return if (match in 1 until line.length) match else 0
+    }
+
     private fun call(request: JSONObject): Any? = runCatching {
         val reply = NativeRender.edit(request.toString())
         if (reply == "null" || reply.isEmpty()) null else JSONArray("[$reply]").get(0).takeIf { it != JSONObject.NULL }

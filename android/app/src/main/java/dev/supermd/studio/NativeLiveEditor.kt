@@ -326,6 +326,7 @@ internal class NativeLiveEditor(
     }
 
     override val maxLeading: Float get() = Float.MAX_VALUE
+    override val hangingIndents: Boolean get() = false
 
     override fun tappedAt(x: Float, y: Float): Boolean {
         val content = text ?: return false

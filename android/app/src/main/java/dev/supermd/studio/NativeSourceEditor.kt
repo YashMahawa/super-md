@@ -178,6 +178,45 @@ internal open class NativeSourceEditor(
 
     init { addTextChangedListener(smartTyping) }
 
+    /** Source wraps list items, quotes and indented lines under their text, not their marker (as Obsidian). */
+    protected open val hangingIndents: Boolean get() = true
+    private class HangingIndent(rest: Int) : android.text.style.LeadingMarginSpan.Standard(0, rest)
+    private var dirtyFrom = -1
+    private var dirtyTo = -1
+    private val indentWatcher = object : android.text.TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+            dirtyFrom = if (dirtyFrom < 0) start else minOf(dirtyFrom, start)
+            dirtyTo = maxOf(dirtyTo, start + count)
+        }
+        override fun afterTextChanged(s: android.text.Editable?) {
+            if (s == null || dirtyFrom < 0 || !hangingIndents) { dirtyFrom = -1; dirtyTo = -1; return }
+            val from = dirtyFrom; val to = dirtyTo
+            dirtyFrom = -1; dirtyTo = -1
+            applyHangingIndents(s, from, to)
+        }
+    }
+    init { addTextChangedListener(indentWatcher) }
+
+    /** Re-marks the lines touching [from]..[to] with their hanging indent. */
+    private fun applyHangingIndents(text: android.text.Editable, from: Int, to: Int) {
+        val length = text.length
+        var start = text.lastIndexOf('\n', (from - 1).coerceIn(-1, length - 1)).let { if (from <= 0) 0 else it + 1 }
+        val end = text.indexOf('\n', to.coerceIn(0, length)).let { if (it < 0) length else it }
+        while (start <= end && start <= length) {
+            val lineEnd = text.indexOf('\n', start).let { if (it < 0) length else it }
+            val spanEnd = if (lineEnd < length) lineEnd + 1 else lineEnd
+            for (old in text.getSpans(start, lineEnd, HangingIndent::class.java)) text.removeSpan(old)
+            val prefix = MarkdownEditing.hangingPrefix(text, start, lineEnd)
+            if (prefix > 0 && spanEnd > start) {
+                val width = paint.measureText(text, start, start + prefix).toInt()
+                text.setSpan(HangingIndent(width), start, spanEnd, android.text.Spanned.SPAN_PARAGRAPH)
+            }
+            if (lineEnd >= length) break
+            start = lineEnd + 1
+        }
+    }
+
     private fun backspaceMarker(editable: android.text.Editable, lineStart: Int, line: String, deletedAt: Int) {
         val caret = deletedAt + 1 - lineStart
         val units = MarkdownEditing.backspace(line, caret) ?: return
