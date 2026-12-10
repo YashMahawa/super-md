@@ -679,8 +679,15 @@ impl Window {
             1,
         );
         ShowWindow(self.tabs.get(), chrome_visibility);
+        let folded = folded_tools(parent);
         for (&(id, _), &button) in TOOLBAR.iter().zip(self.buttons.borrow().iter()) {
+            if folded.contains(&id) {
+                ShowWindow(button, SW_HIDE);
+                continue;
+            }
             let (left, y, w, from_right) = match id {
+                // With Agents and Share folded into ⋮, Find takes Share's place.
+                FIND if !folded.is_empty() => (422, 12, 44, true),
                 SIDEBAR => (12, 12, 44, false),
                 WORKSPACE => (64, 12, 44, false),
                 OPEN => (116, 12, 134, false),
@@ -1325,8 +1332,9 @@ impl Window {
     /// The Settings sheet's colors, from the current palette.
     unsafe fn settings_style(&self) -> settings::Style {
         let colors = self.colors();
+        // GTK's sheet sits on the paper color; rows are derived from it.
         settings::Style {
-            background: colors.surface_low,
+            background: colors.canvas,
             card: colors.surface,
             text: colors.text,
             accent: colors.accent,
@@ -2509,7 +2517,14 @@ impl Window {
             .map(|(id, title)| Item::new(id, title))
             .collect::<Vec<_>>()
         } else if anchor == MORE {
-            [
+            let folded = folded_tools(parent);
+            let mut items: Vec<Item> = [(FIND, "Find in note"), (SHARE, "Share…"), (AGENTS, "AI agents…")]
+                .into_iter()
+                .filter(|(id, _)| folded.contains(id))
+                .map(|(id, title)| Item::new(id, title))
+                .collect();
+            let first = items.len();
+            items.extend([
                 (RECENT, "Recent notes"),
                 (SAVE_AS, "Save as…"),
                 (WORDS, "Word count"),
@@ -2518,8 +2533,12 @@ impl Window {
                 (REPAIR, "Repair LaTeX…"),
             ]
             .into_iter()
-            .map(|(id, title)| Item::new(id, title))
-            .collect::<Vec<_>>()
+            .enumerate()
+            .map(|(index, (id, title))| {
+                let item = Item::new(id, title);
+                if index == 0 && first > 0 { item.group() } else { item }
+            }));
+            items
         } else {
             let dark = self.session.borrow().theme == Some(Theme::Dark);
             let mut items = [
@@ -2541,7 +2560,7 @@ impl Window {
         };
         let mut rect = RECT::default();
         GetWindowRect(
-            GetDlgItem(parent, if anchor == RECENT { MORE } else { anchor } as i32),
+            GetDlgItem(parent, if anchor == RECENT || folded_tools(parent).contains(&anchor) { MORE } else { anchor } as i32),
             &mut rect,
         );
         if self.fullscreen.get().is_some() && anchor == EXPORT_MENU {
@@ -5609,5 +5628,21 @@ pub fn run() {
             DispatchMessageW(&event);
         }
         UnregisterClassW(class.as_ptr(), instance);
+    }
+}
+
+/// Toolbar buttons folded into the ⋮ menu when the window is too narrow
+/// for both ends of the toolbar, as GTK's adaptive header: Agents and
+/// Share first, then Find.
+unsafe fn folded_tools(hwnd: HWND) -> &'static [usize] {
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    let logical = client.right * 96 / GetDpiForWindow(hwnd).max(96) as i32;
+    if logical >= 940 {
+        &[]
+    } else if logical >= 860 {
+        &[AGENTS, SHARE]
+    } else {
+        &[AGENTS, SHARE, FIND]
     }
 }

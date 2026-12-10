@@ -48,6 +48,7 @@ pub enum Icon {
     Robot,
     Keyboard,
     Info,
+    Caret,
     Add,
 }
 
@@ -96,6 +97,7 @@ impl Icon {
             Self::Robot => include_str!("../../icons/SmartToy.svg"),
             Self::Keyboard => include_str!("../../icons/Keyboard.svg"),
             Self::Info => include_str!("../../icons/Info.svg"),
+            Self::Caret => include_str!("../../icons/CaretDown.svg"),
             Self::Add => include_str!("../../icons/Plus.svg"),
         }
     }

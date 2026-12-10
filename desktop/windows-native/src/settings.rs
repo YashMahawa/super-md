@@ -19,7 +19,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::{DRAWITEMSTRUCT, EM_LIMITTEXT, ODS_FOCUS},
         HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{GetFocus, SetFocus},
+        Input::KeyboardAndMouse::{GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::*,
     },
 };
@@ -27,7 +27,9 @@ use windows_sys::Win32::{
 const WORKSPACE: i32 = 1600;
 const STUDY: i32 = 1604;
 const SEED: i32 = 1608;
-const NAV: i32 = 1630;
+const NAV: i32 = 1800;
+/// Accessibility › Interface text size, a segmented group as GTK.
+const TEXT_SIZE: i32 = 1750;
 const READING: i32 = 1640;
 const WRITING: i32 = 1650;
 const MOTION: i32 = 1665;
@@ -346,8 +348,8 @@ struct Dialog {
     chrome: Canvas,
     background: Cell<HBRUSH>,
     entry: Cell<HBRUSH>,
-    /// Title, help and heading fonts, derived from the app's font.
-    fonts: (HFONT, HFONT, HFONT),
+    /// Title, help, heading and row-title fonts, from the app's font.
+    fonts: (HFONT, HFONT, HFONT, HFONT),
     icons: RefCell<Icons>,
     page: Cell<usize>,
     scroll: Cell<i32>,
@@ -371,6 +373,7 @@ impl Drop for Dialog {
             DeleteObject(self.fonts.0);
             DeleteObject(self.fonts.1);
             DeleteObject(self.fonts.2);
+            DeleteObject(self.fonts.3);
         }
     }
 }
@@ -379,6 +382,7 @@ impl Drop for Dialog {
 /// applying every change at once through `apply`, which returns the
 /// restyled colors.
 pub unsafe fn open(owner: HWND, values: Values, style: Style, apply: &dyn Fn(Values) -> Style) -> Values {
+    let style = sheet_style(style);
     // The sheet is modal and gone before `open` returns, so the borrow
     // outlives every use.
     let apply: &'static dyn Fn(Values) -> Style = std::mem::transmute(apply);
@@ -390,6 +394,7 @@ pub unsafe fn open(owner: HWND, values: Values, style: Style, apply: &dyn Fn(Val
             derive_font(style.font, 150, FW_BOLD as i32),
             derive_font(style.font, 92, FW_NORMAL as i32),
             derive_font(style.font, 100, FW_BOLD as i32),
+            derive_font(style.font, 100, FW_MEDIUM as i32),
         ),
         icons: RefCell::new(Icons::default()),
         style: Cell::new(style),
@@ -518,7 +523,22 @@ struct Group {
 }
 
 fn segments(first: i32) -> [(i32, i32, i32); 4] {
-    [(first, 0, 36), (first + 1, 0, 36), (first + 2, 0, 36), (first + 3, 0, 36)]
+    [(first, 0, 44), (first + 1, 0, 44), (first + 2, 0, 44), (first + 3, 0, 44)]
+}
+
+/// The first id of a segmented group the id belongs to.
+fn segment_group(id: i32) -> Option<i32> {
+    [WORKSPACE, STUDY, TEXT_SIZE].into_iter().find(|first| (*first..*first + 4).contains(&id))
+}
+
+fn is_choice(id: i32) -> bool {
+    matches!(id, LOOK | 1644 | 1669)
+}
+
+/// GTK's sheet colors: rows a step darker than the sheet.
+fn sheet_style(mut style: Style) -> Style {
+    style.card = mix(style.background, style.text, 6);
+    style
 }
 
 fn is_switch(id: i32) -> bool {
@@ -526,11 +546,7 @@ fn is_switch(id: i32) -> bool {
 }
 
 fn is_edit(id: i32) -> bool {
-    matches!(id, SEED | READING | 1641 | 1642 | TOUCHPAD | PY_SPEC)
-}
-
-fn is_combo(id: i32) -> bool {
-    matches!(id, LOOK | 1644 | 1667 | 1669)
+    matches!(id, SEED | PY_SPEC)
 }
 
 /// The page as GTK lays it out: its introduction and its cards.
@@ -586,11 +602,13 @@ fn model(state: &Dialog, page: usize) -> (String, Vec<Group>) {
                     rows: vec![
                         Row::new("Reading font", "Read and Live use it from the next start.")
                             .line(&[(FONT_IMPORT, 170, 36), (FONT_DEFAULT, 190, 36)]),
-                        Row::new("Text size", "Percent, 50–200. Text also follows the screen and Windows scaling.").right(READING, 110),
-                        Row::new("Reading width", "Percent, 50–150. Adapts to this window and fullscreen, without a fixed pixel limit.")
-                            .right(READING + 1, 110),
-                        Row::new("Vertical spacing", "Line height, 1.15–2.20.").right(READING + 2, 110),
-                        Row::new("Touchpad scroll speed", "Percent, 25–400.").right(TOUCHPAD, 110),
+                        Row::new(&format!("{}: {}%", tr("Text size"), values.reading.text), "Text also follows the screen and Windows scaling.")
+                            .line(&[(READING, 0, 36)]),
+                        Row::new(&format!("{}: {}%", tr("Reading width"), values.reading.width), "Adapts to this window and fullscreen, without a fixed pixel limit.")
+                            .line(&[(READING + 1, 0, 36)]),
+                        Row::new(&format!("{}: {:.2}", tr("Vertical spacing"), values.reading.leading), "").line(&[(READING + 2, 0, 36)]),
+                        Row::new(&format!("{}: {}%", tr("Touchpad scroll speed"), values.preferences.touchpad_speed), "")
+                            .line(&[(TOUCHPAD, 0, 36)]),
                     ],
                 },
                 Group {
@@ -658,7 +676,7 @@ fn model(state: &Dialog, page: usize) -> (String, Vec<Group>) {
                         "Interface text size",
                         "Menus, buttons and settings grow with this and with Windows text scaling. Note text follows Reading › Text size. Applies on restart.",
                     )
-                    .right(MOTION + 2, 200),
+                    .line(&segments(TEXT_SIZE)),
                     Row::new("Strong focus rings", "A thicker, fully opaque outline around whatever the keyboard focus is on.")
                         .right(MOTION + 1, SWITCH_WIDTH),
                     Row::new("Reduce motion", "Turns off springs, slides and fades. Also follows the Windows animation setting.")
@@ -789,7 +807,11 @@ fn inventory() -> (Vec<(String, String, u64, bool)>, usize) {
             Err(_) => 0,
         }
     }
-    let Some(root) = std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Reze")) else {
+    let Some(root) = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|base| if base.join("Reze").is_dir() { base.join("Reze") } else { base.join("Super MD Native") })
+        .filter(|root| root.is_dir())
+    else {
         return (Vec::new(), 0);
     };
     let mut budget = 50_000;
@@ -821,7 +843,7 @@ fn inventory() -> (Vec<(String, String, u64, bool)>, usize) {
 /// with the scroll applied, and the page's full height.
 #[derive(Default)]
 struct Placed {
-    cards: Vec<(RECT, Vec<i32>)>,
+    cards: Vec<(RECT, [i32; 4])>,
     texts: Vec<(RECT, String, u8)>,
     controls: Vec<(i32, RECT)>,
     logo: Option<RECT>,
@@ -861,7 +883,15 @@ unsafe fn place(hwnd: HWND, state: &Dialog) -> Placed {
         out.logo = Some(rect(left, y, 72, 72));
         y += 88;
     }
-    for group in groups {
+    let hidden: Vec<i32> = state.hidden.borrow().clone();
+    for mut group in groups {
+        // Rows whose controls are all unavailable go, and so does an empty group.
+        group.rows.retain(|row| {
+            row.grid || row.lines.is_empty() || row.lines.iter().flatten().any(|(id, _, _)| !hidden.contains(id))
+        });
+        if group.rows.is_empty() {
+            continue;
+        }
         if !group.heading.is_empty() {
             y += 8;
             let heading = crate::i18n::tr(group.heading).to_owned();
@@ -869,8 +899,6 @@ unsafe fn place(hwnd: HWND, state: &Dialog) -> Placed {
             out.texts.push((rect(left, y, width, h), heading, 2));
             y += h + 10;
         }
-        let top = y;
-        let mut joins = Vec::new();
         let count = group.rows.len();
         for (index, row) in group.rows.into_iter().enumerate() {
             let inner = left + 18;
@@ -882,6 +910,7 @@ unsafe fn place(hwnd: HWND, state: &Dialog) -> Placed {
             };
             let text_width = (inner_width - reserve).max(120);
             let row_top = y;
+            let first_text = out.texts.len();
             let mut cursor = y + 14;
             if !row.label.is_empty() {
                 let h = measure(hwnd, state.style.get().font, &row.label, text_width);
@@ -915,7 +944,7 @@ unsafe fn place(hwnd: HWND, state: &Dialog) -> Placed {
                     if line.is_empty() {
                         continue;
                     }
-                    let gap = if line.iter().all(|(id, w, _)| *w == 0 && (WORKSPACE..SEED).contains(id)) { 4 } else { 8 };
+                    let gap = if line.iter().all(|(id, w, _)| *w == 0 && segment_group(*id).is_some()) { 2 } else { 8 };
                     let fixed: i32 = line.iter().map(|(_, w, _)| *w).sum();
                     let shares = line.iter().filter(|(_, w, _)| *w == 0).count() as i32;
                     let share = if shares > 0 {
@@ -940,21 +969,34 @@ unsafe fn place(hwnd: HWND, state: &Dialog) -> Placed {
                 }
                 bottom = line_y - 8;
             }
-            let control_height = row.right.map_or(0, |(id, _)| if is_switch(id) { 32 } else { 36 });
+            let control_height = row.right.map_or(0, |(id, _)| if is_switch(id) { 32 } else { 40 });
+            let text_height = cursor - (y + 14);
             bottom = bottom.max(y + 14 + control_height) + 14;
+            // A one-line row centres its text against its control, as GTK's.
+            if row.lines.is_empty() && !row.grid {
+                let shift = (bottom - row_top - 28 - text_height) / 2;
+                if shift > 0 {
+                    for text in &mut out.texts[first_text..] {
+                        text.0.top += shift;
+                        text.0.bottom += shift;
+                    }
+                }
+            }
             if let Some((id, w)) = row.right {
                 let middle = (row_top + bottom) / 2;
                 out.controls.push((id, rect(left + width - 18 - w, middle - control_height / 2, w, control_height)));
             } else if !row.value.is_empty() {
                 out.texts.push((rect(left + width - 18 - 200, row_top, 200, bottom - row_top), row.value.clone(), 3));
             }
+            // Separate tiles: round outer corners, tight inner ones, 2 px apart.
+            let upper = if index == 0 { 24 } else { 6 };
+            let lower = if index + 1 == count { 24 } else { 6 };
+            out.cards.push((rect(left, row_top, width, bottom - row_top), [upper, upper, lower, lower]));
             y = bottom;
             if index + 1 < count {
-                joins.push(y);
                 y += 2;
             }
         }
-        out.cards.push((rect(left, top, width, y - top), joins));
         y += 16;
     }
     out.height = y + state.scroll.get() + 16;
@@ -966,8 +1008,9 @@ unsafe fn position(hwnd: HWND) {
         return;
     };
     let layout = Layout::new(hwnd);
+    let step = ((layout.height - 88) / PAGES.len() as i32).min(52);
     for i in 0..PAGES.len() as i32 {
-        layout.place(NAV + i, 14, 78 + i * 44, NAV_WIDTH - 28, 40);
+        layout.place(NAV + i, 14, 76 + i * step, NAV_WIDTH - 28, step - 4);
     }
     layout.place(CLOSE, layout.width - 54, 14, 40, 40);
     let placed = place(hwnd, state);
@@ -988,8 +1031,6 @@ unsafe fn position(hwnd: HWND) {
                     // Edits sit inside a painted field; combos drop their list below.
                     let (x, y, w, h) = if is_edit(id) {
                         (r.left + 12, r.top + (r.bottom - r.top - 20) / 2, r.right - r.left - 24, 20)
-                    } else if is_combo(id) {
-                        (r.left, r.top + 2, r.right - r.left, 320)
                     } else {
                         (r.left, r.top, r.right - r.left, r.bottom - r.top)
                     };
@@ -1028,7 +1069,7 @@ unsafe fn commit(hwnd: HWND, state: &Dialog) {
         Ok(new_values) => {
             let was = state.invalid.replace(None);
             state.values.set(new_values);
-            let style = (state.apply)(new_values);
+            let style = sheet_style((state.apply)(new_values));
             let old = state.style.get();
             let recolored = (old.background, old.card, old.text, old.accent, old.dark)
                 != (style.background, style.card, style.text, style.accent, style.dark);
@@ -1085,10 +1126,27 @@ unsafe fn sheet_paint(hwnd: HWND, state: &Dialog) {
     let header = s(HEADER);
     let muted = mix(style.text, style.card, 30);
     let _ = state.chrome.paint(dc, area, style.background, |canvas| {
-        for (card, joins) in &placed.cards {
-            canvas.rounded(scaled(card), s(14) as f32, style.card, None);
-            for &join in joins {
-                canvas.rounded(scaled(&RECT { left: card.left, top: join, right: card.right, bottom: join + 2 }), 0.0, style.background, None);
+        for (card, radii) in &placed.cards {
+            canvas.corners(scaled(card), radii.map(|r| s(r) as f32), style.card);
+        }
+        // Shortcut keys sit in tonal chips.
+        if state.page.get() == P_SHORTCUTS {
+            for (r, text, kind) in &placed.texts {
+                if *kind == 3 {
+                    let old = SelectObject(dc, state.fonts.1);
+                    let mut size = windows_sys::Win32::Foundation::SIZE::default();
+                    let units: Vec<u16> = text.encode_utf16().collect();
+                    GetTextExtentPoint32W(dc, units.as_ptr(), units.len() as i32, &mut size);
+                    SelectObject(dc, old);
+                    let r = scaled(r);
+                    let middle = (r.top + r.bottom) / 2;
+                    canvas.rounded(
+                        RECT { left: r.right - size.cx - s(28), top: middle - s(15), right: r.right + s(4), bottom: middle + s(15) },
+                        s(10) as f32,
+                        field_color(&style),
+                        None,
+                    );
+                }
             }
         }
         for (id, r) in &placed.controls {
@@ -1128,14 +1186,18 @@ unsafe fn sheet_paint(hwnd: HWND, state: &Dialog) {
     IntersectClipRect(dc, s(NAV_WIDTH + 1), header, area.right, area.bottom);
     for (r, text, kind) in &placed.texts {
         let (font, color, format) = match kind {
-            0 => (style.font, style.text, DT_WORDBREAK),
+            0 => (state.fonts.3, style.text, DT_WORDBREAK),
             1 => (state.fonts.1, muted, DT_WORDBREAK),
             2 => (state.fonts.2, style.accent, DT_WORDBREAK),
+            _ if page == P_SHORTCUTS => (state.fonts.1, style.text, DT_RIGHT | DT_SINGLELINE | DT_VCENTER),
             _ => (state.fonts.1, muted, DT_RIGHT | DT_SINGLELINE | DT_VCENTER),
         };
         SelectObject(dc, font);
         SetTextColor(dc, color);
         let mut target = scaled(r);
+        if *kind == 3 && page == P_SHORTCUTS {
+            target.right -= s(12);
+        }
         DrawTextW(dc, wide(text).as_ptr(), -1, &mut target, format | DT_NOPREFIX);
     }
     if state.invalid.get() == Some(page) {
@@ -1275,27 +1337,12 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
                 .ok_or((0, SEED))?,
         )
     };
+    let slid = |id| GetWindowLongPtrW(GetDlgItem(hwnd, id), GWLP_USERDATA) as u32;
     values.reading = Reading {
         size: values.reading.size,
-        text: text(READING)
-            .trim()
-            .trim_end_matches('%')
-            .parse::<u32>()
-            .ok()
-            .filter(|percent| (50..=200).contains(percent))
-            .ok_or((1, READING))?,
-        width: text(READING + 1)
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|width| (50..=150).contains(width))
-            .ok_or((1, READING + 1))?,
-        leading: text(READING + 2)
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .filter(|value| (1.15..=2.2).contains(value))
-            .ok_or((1, READING + 2))?,
+        text: slid(READING),
+        width: slid(READING + 1),
+        leading: slid(READING + 2) as f32 / 100.0,
     };
     let checked = |id| GetWindowLongPtrW(GetDlgItem(hwnd, id), GWLP_USERDATA) != 0;
     values.preferences.restore_tabs = checked(WRITING);
@@ -1310,22 +1357,15 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.restore_positions = checked(WRITING + 9);
     values.preferences.grammar_check = checked(WRITING + 10);
     values.preferences.refit_zoom_out = checked(WRITING + 11);
-    let choice = |id| SendMessageW(GetDlgItem(hwnd, id), CB_GETCURSEL, 0, 0).clamp(0, LOOKS.len() as isize - 1) as u8;
+    let choice = |id| GetWindowLongPtrW(GetDlgItem(hwnd, id), GWLP_USERDATA).clamp(0, LOOKS.len() as isize - 1) as u8;
     values.preferences.image_appearance = choice(LOOK);
-    values.preferences.touchpad_speed = text(TOUCHPAD)
-        .trim()
-        .trim_end_matches('%')
-        .parse::<u32>()
-        .ok()
-        .filter(|speed| (25..=400).contains(speed))
-        .ok_or((1, TOUCHPAD))?;
+    values.preferences.touchpad_speed = slid(TOUCHPAD);
     values.preferences.svg_appearance = choice(LOOK + 1);
     values.preferences.reduce_motion = checked(MOTION);
     values.preferences.strong_focus = checked(MOTION + 1);
     values.preferences.expressive_motion = checked(MOTION + 3);
-    values.preferences.language = SendMessageW(GetDlgItem(hwnd, MOTION + 4), CB_GETCURSEL, 0, 0)
+    values.preferences.language = GetWindowLongPtrW(GetDlgItem(hwnd, MOTION + 4), GWLP_USERDATA)
         .clamp(0, crate::i18n::LANGUAGES.len() as isize) as u8;
-    values.preferences.interface_size = SendMessageW(GetDlgItem(hwnd, MOTION + 2), CB_GETCURSEL, 0, 0).clamp(0, 3) as u8;
     Ok(values)
 }
 
@@ -1398,22 +1438,9 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     let field = add(SEED, windows_sys::w!("EDIT"), &seed, ES_AUTOHSCROLL as u32);
     SendMessageW(field, EM_LIMITTEXT, 7, 0);
     SendMessageW(field, 0x1501, 0, windows_sys::w!("#RRGGBB") as isize);
-    for (i, text) in [
-        current.reading.text.to_string(),
-        current.reading.width.to_string(),
-        format!("{:.2}", current.reading.leading),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let field = add(
-            READING + i as i32,
-            windows_sys::w!("EDIT"),
-            text,
-            ES_AUTOHSCROLL as u32,
-        );
-        SendMessageW(field, EM_LIMITTEXT, 6, 0);
-    }
+    slider(hwnd, READING, current.reading.text as i32);
+    slider(hwnd, READING + 1, current.reading.width as i32);
+    slider(hwnd, READING + 2, (current.reading.leading * 100.0).round() as i32);
     // Switches are owner drawn, as GTK's; the state lives in the control.
     let toggle = |id, title, active: bool| {
         let control = add(id, windows_sys::w!("BUTTON"), title, BS_OWNERDRAW as u32);
@@ -1443,29 +1470,21 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     toggle(MOTION, "Reduce motion", prefs.reduce_motion);
     toggle(MOTION + 1, "Strong focus rings", prefs.strong_focus);
     toggle(MOTION + 3, "Expressive motion", prefs.expressive_motion);
-    let languages = add(MOTION + 4, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
-    for title in std::iter::once("Default").chain(crate::i18n::LANGUAGES.iter().map(|(_, native, _)| *native)) {
-        let wide: Vec<u16> = crate::i18n::tr(title).encode_utf16().chain([0]).collect();
-        SendMessageW(languages, CB_ADDSTRING, 0, wide.as_ptr() as isize);
+    // Pill dropdowns: the choice lives in the control.
+    for (id, value) in [
+        (MOTION + 4, prefs.language),
+        (LOOK, prefs.image_appearance.min(4)),
+        (LOOK + 1, prefs.svg_appearance.min(4)),
+    ] {
+        let control = button(id, "");
+        SetWindowLongPtrW(control, GWLP_USERDATA, value as isize);
     }
-    SendMessageW(languages, CB_SETCURSEL, usize::from(prefs.language), 0);
-    let sizes = add(MOTION + 2, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
-    for title in ["Default", "Large", "Larger", "Largest"] {
-        let wide: Vec<u16> = crate::i18n::tr(title).encode_utf16().chain([0]).collect();
-        SendMessageW(sizes, CB_ADDSTRING, 0, wide.as_ptr() as isize);
+    for (index, title) in ["Default", "Large", "Larger", "Largest"].iter().enumerate() {
+        button(TEXT_SIZE + index as i32, title);
     }
-    SendMessageW(sizes, CB_SETCURSEL, usize::from(prefs.interface_size.min(3)), 0);
-    let speed = add(TOUCHPAD, windows_sys::w!("EDIT"), &prefs.touchpad_speed.to_string(), ES_AUTOHSCROLL as u32);
-    SendMessageW(speed, EM_LIMITTEXT, 4, 0);
-    for (i, value) in [prefs.image_appearance, prefs.svg_appearance].into_iter().enumerate() {
-        let combo = add(LOOK + i as i32, windows_sys::w!("COMBOBOX"), "", (CBS_DROPDOWNLIST | WS_VSCROLL as i32) as u32);
-        for title in LOOKS {
-            let wide: Vec<u16> = crate::i18n::tr(title).encode_utf16().chain([0]).collect();
-            SendMessageW(combo, CB_ADDSTRING, 0, wide.as_ptr() as isize);
-        }
-        SendMessageW(combo, CB_SETCURSEL, usize::from(value.min(4)), 0);
-    }
-    let list_style = (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32 | WS_VSCROLL | WS_BORDER;
+    slider(hwnd, TOUCHPAD, prefs.touchpad_speed as i32);
+    // Lists draw their own rows: choice rows with a check, as GTK's.
+    let list_style = (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32 | WS_VSCROLL;
     add(PY_LIST, windows_sys::w!("LISTBOX"), "", list_style);
     let folder_label = note_folder_label();
     button(PY_BROWSE, "Choose another Python…");
@@ -1530,6 +1549,10 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             let item = &*(l as *const DRAWITEMSTRUCT);
             let id = item.CtlID as i32;
             let values = state.values.get();
+            if item.CtlType == windows_sys::Win32::UI::Controls::ODT_LISTBOX {
+                draw_list_row(state, item);
+                return 1;
+            }
             if (SWATCH..SWATCH + SWATCHES.len() as i32).contains(&id) {
                 let index = (id - SWATCH) as usize;
                 let mut svg = accents::swatch_svg(
@@ -1541,7 +1564,8 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     rgb_of(style.card),
                     rgb_of(style.text),
                 );
-                if item.itemState & ODS_FOCUS != 0 {
+                let chosen = index == values.accent && !values.preferences.imported_theme;
+                if item.itemState & ODS_FOCUS != 0 || chosen {
                     let radius = if index == values.accent { 15 } else { 22 };
                     svg = svg.replace(
                         "</svg>",
@@ -1553,7 +1577,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 }
                 let _ = state
                     .chrome
-                    .paint(item.hDC, item.rcItem, style.background, |canvas| {
+                    .paint(item.hDC, item.rcItem, style.card, |canvas| {
                         canvas.svg(item.rcItem, &svg);
                     });
                 return 1;
@@ -1563,11 +1587,9 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 return 1;
             }
             if id == CLOSE {
-                let hover = item.itemState & ODS_FOCUS != 0;
+                let focus = item.itemState & ODS_FOCUS != 0 && item.itemState & 0x200 == 0;
                 let _ = state.chrome.paint(item.hDC, item.rcItem, style.background, |canvas| {
-                    if hover {
-                        canvas.pill(item.rcItem, field_color(style), Some(style.text));
-                    }
+                    canvas.pill(item.rcItem, mix(style.background, style.text, 8), focus.then_some(style.text));
                 });
                 let size = scale(hwnd, 20);
                 let r = item.rcItem;
@@ -1578,7 +1600,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     (r.top + r.bottom - size) / 2,
                     size,
                     style.text,
-                    if hover { field_color(style) } else { style.background },
+                    mix(style.background, style.text, 8),
                 );
                 return 1;
             }
@@ -1586,32 +1608,70 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             let selected = match id {
                 WORKSPACE..=1603 => OPTIONS[(id - WORKSPACE) as usize].0 == values.theme,
                 STUDY..=1607 => OPTIONS[(id - STUDY) as usize].0 == values.fullscreen,
+                TEXT_SIZE..=1753 => (id - TEXT_SIZE) as u8 == values.preferences.interface_size.min(3),
                 _ => navigation && (id - NAV) as usize == state.page.get(),
             };
-            // GTK: the chosen page on a tonal pill, the chosen theme on the accent.
+            let segment = segment_group(id);
+            let choice = is_choice(id);
+            // GTK: the chosen page on a tonal pill, the chosen segment on the
+            // accent, buttons on the secondary container, one filled action.
             let (fill, text) = match (navigation, selected) {
                 (true, true) => (style.secondary, style.on_secondary),
                 (true, false) => (style.background, style.text),
                 (false, true) => (style.accent, style.on_accent),
-                (false, false) => (field_color(style), style.text),
+                _ if segment.is_some() || choice => (field_color(style), style.text),
+                _ if id == PY_FIX => (style.accent, style.on_accent),
+                _ => (style.secondary, style.on_secondary),
             };
             let backdrop = if navigation { style.background } else { style.card };
+            // The chosen page shows by its fill; a ring would only repeat it.
+            let focus = item.itemState & ODS_FOCUS != 0 && item.itemState & 0x200 == 0 && !(navigation && selected);
             let _ = state
                 .chrome
-                .paint(item.hDC, item.rcItem, backdrop, |canvas| {
-                    canvas.pill(
-                        item.rcItem,
-                        fill,
-                        (item.itemState & ODS_FOCUS != 0 && item.itemState & 0x200 == 0).then_some(text),
-                    );
+                .paint(item.hDC, item.rcItem, backdrop, |canvas| match segment {
+                    // One connected group: round outside, tight inside; the
+                    // chosen segment a full pill.
+                    Some(first) if !selected => {
+                        let (outer, inner) = (scale(hwnd, 22) as f32, scale(hwnd, 10) as f32);
+                        let radii = match id - first {
+                            0 => [outer, inner, inner, outer],
+                            3 => [inner, outer, outer, inner],
+                            _ => [inner; 4],
+                        };
+                        canvas.corners(item.rcItem, radii, fill);
+                        if focus {
+                            canvas.rounded(item.rcItem, inner, fill, Some(text));
+                        }
+                    }
+                    _ => canvas.pill(item.rcItem, fill, focus.then_some(text)),
                 });
             let previous = SelectObject(item.hDC, style.font);
             SetBkMode(item.hDC, TRANSPARENT as i32);
             SetTextColor(item.hDC, text);
             let mut caption = [0u16; 64];
-            let count = GetWindowTextW(item.hwndItem, caption.as_mut_ptr(), caption.len() as i32);
+            let mut count = GetWindowTextW(item.hwndItem, caption.as_mut_ptr(), caption.len() as i32);
             let mut rect = item.rcItem;
-            let align = if navigation {
+            if choice {
+                let index = GetWindowLongPtrW(item.hwndItem, GWLP_USERDATA) as usize;
+                let label: Vec<u16> = choices(id).get(index).cloned().unwrap_or_default().encode_utf16().take(63).collect();
+                caption[..label.len()].copy_from_slice(&label);
+                count = label.len() as i32;
+                let size = scale(hwnd, 18);
+                state.icons.borrow_mut().draw(
+                    Icon::Caret,
+                    item.hDC,
+                    rect.right - scale(hwnd, 16) - size,
+                    (rect.top + rect.bottom - size) / 2,
+                    size,
+                    text,
+                    fill,
+                );
+                rect.left += scale(hwnd, 18);
+                rect.right -= scale(hwnd, 40);
+            }
+            let align = if choice {
+                DT_LEFT
+            } else if navigation {
                 let size = scale(hwnd, 20);
                 state.icons.borrow_mut().draw(
                     PAGES[(id - NAV) as usize].1,
@@ -1619,7 +1679,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     rect.left + scale(hwnd, 14),
                     (rect.top + rect.bottom - size) / 2,
                     size,
-                    text,
+                    if selected { style.accent } else { text },
                     fill,
                 );
                 rect.left += scale(hwnd, 48);
@@ -1674,9 +1734,12 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
         }
         WM_COMMAND if (w & 0xffff) as i32 == STORAGE_SCAN && (w >> 16) == 0 => {
             let (found, scanned) = inventory();
+            *state.storage_status.borrow_mut() = if found.is_empty() {
+                crate::i18n::tr("Reze has not stored anything on this computer yet.").to_owned()
+            } else {
+                crate::i18n::tr("Inventory complete · {scanned} entries checked").replace("{scanned}", &scanned.to_string())
+            };
             *state.storage.borrow_mut() = found;
-            *state.storage_status.borrow_mut() =
-                crate::i18n::tr("Inventory complete · {scanned} entries checked").replace("{scanned}", &scanned.to_string());
             position(hwnd);
             return 1;
         }
@@ -1688,8 +1751,26 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             commit(hwnd, state);
             return 1;
         }
-        WM_COMMAND if is_combo((w & 0xffff) as i32) && (w >> 16) as u32 == CBN_SELCHANGE => {
+        WM_MEASUREITEM if l != 0 => {
+            let item = &mut *(l as *mut windows_sys::Win32::UI::Controls::MEASUREITEMSTRUCT);
+            item.itemHeight = scale(hwnd, 40) as u32;
+            return 1;
+        }
+        WM_COMMAND if (w >> 16) == SLIDER_MOVED => {
+            // Live labels while dragging; the change applies on release.
+            if let Ok(preview) = values(hwnd, state.values.get()) {
+                state.values.set(preview);
+            }
+            position(hwnd);
+            return 1;
+        }
+        WM_COMMAND if (w >> 16) == SLIDER_DONE => {
             commit(hwnd, state);
+            position(hwnd);
+            return 1;
+        }
+        WM_COMMAND if is_choice((w & 0xffff) as i32) && (w >> 16) == 0 => {
+            choose(hwnd, state, (w & 0xffff) as i32);
             return 1;
         }
         WM_COMMAND if is_edit((w & 0xffff) as i32) && (w & 0xffff) as i32 != PY_SPEC && (w >> 16) as u32 == EN_KILLFOCUS => {
@@ -1780,6 +1861,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             match id {
                 WORKSPACE..=1603 => current.theme = OPTIONS[(id - WORKSPACE) as usize].0,
                 STUDY..=1607 => current.fullscreen = OPTIONS[(id - STUDY) as usize].0,
+                TEXT_SIZE..=1753 => current.preferences.interface_size = (id - TEXT_SIZE) as u8,
                 _ if (SWATCH..SWATCH + SWATCHES.len() as i32).contains(&id) => {
                     let index = (id - SWATCH) as usize;
                     let previous = current.accent;
@@ -1822,7 +1904,7 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 _ => return 0,
             }
             state.values.set(current);
-            for control in WORKSPACE..SEED {
+            for control in (WORKSPACE..SEED).chain(TEXT_SIZE..TEXT_SIZE + 4) {
                 InvalidateRect(GetDlgItem(hwnd, control), null(), 0);
             }
             commit(hwnd, state);
@@ -1890,6 +1972,7 @@ unsafe fn py_buttons(hwnd: HWND, state: &Dialog) {
     };
     let own = python::own_root().join("env").is_dir();
     let python = state.python.borrow();
+    show(PY_LIST, !python.found.is_empty());
     SetDlgItemTextW(
         hwnd,
         PY_INSTALL,
@@ -2185,4 +2268,230 @@ unsafe fn py_command(hwnd: HWND, state: &Dialog, id: i32) {
         _ => {}
     }
     InvalidateRect(hwnd, null(), 0);
+}
+
+/// Settings › Reading's sliders, as GTK's: a thick accent track, a bar
+/// handle, arrows and Home/End; the value lives in the control.
+const SLIDER_MOVED: usize = 0x7001;
+const SLIDER_DONE: usize = 0x7002;
+
+fn slider_range(id: i32) -> (i32, i32, i32) {
+    match id {
+        READING => (50, 200, 5),
+        1641 => (50, 150, 1),
+        1642 => (115, 220, 5),
+        _ => (25, 400, 5),
+    }
+}
+
+unsafe fn slider(parent: HWND, id: i32, value: i32) -> HWND {
+    static CLASS: std::sync::Once = std::sync::Once::new();
+    let instance = GetModuleHandleW(null());
+    CLASS.call_once(|| {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(slider_proc),
+            hInstance: instance,
+            lpszClassName: windows_sys::w!("RezeSettingsSlider"),
+            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_HAND),
+            ..std::mem::zeroed()
+        };
+        RegisterClassW(&class);
+    });
+    let control = CreateWindowExW(
+        0,
+        windows_sys::w!("RezeSettingsSlider"),
+        null(),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+        0,
+        0,
+        0,
+        0,
+        parent,
+        id as HMENU,
+        instance,
+        null(),
+    );
+    SetWindowLongPtrW(control, GWLP_USERDATA, value as isize);
+    control
+}
+
+unsafe fn slider_set(hwnd: HWND, value: i32, done: bool) {
+    let id = GetDlgCtrlID(hwnd);
+    let (low, high, step) = slider_range(id);
+    let value = (low + ((value - low) as f32 / step as f32).round() as i32 * step).clamp(low, high);
+    let changed = GetWindowLongPtrW(hwnd, GWLP_USERDATA) != value as isize;
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, value as isize);
+    InvalidateRect(hwnd, null(), 0);
+    let parent = GetParent(hwnd);
+    if changed {
+        SendMessageW(parent, WM_COMMAND, (SLIDER_MOVED << 16) | id as usize, hwnd as isize);
+    }
+    if done {
+        SendMessageW(parent, WM_COMMAND, (SLIDER_DONE << 16) | id as usize, hwnd as isize);
+    }
+}
+
+unsafe fn slider_at(hwnd: HWND, x: i32) -> i32 {
+    let mut area = RECT::default();
+    GetClientRect(hwnd, &mut area);
+    let pad = scale(hwnd, 6);
+    let (low, high, _) = slider_range(GetDlgCtrlID(hwnd));
+    let fraction = (x - pad) as f32 / (area.right - 2 * pad).max(1) as f32;
+    low + (fraction.clamp(0.0, 1.0) * (high - low) as f32).round() as i32
+}
+
+unsafe extern "system" fn slider_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> isize {
+    let x = (l & 0xffff) as i16 as i32;
+    match message {
+        WM_GETDLGCODE => return DLGC_WANTARROWS as isize,
+        WM_LBUTTONDOWN => {
+            SetFocus(hwnd);
+            SetCapture(hwnd);
+            slider_set(hwnd, slider_at(hwnd, x), false);
+            return 0;
+        }
+        WM_MOUSEMOVE if GetCapture() == hwnd => {
+            slider_set(hwnd, slider_at(hwnd, x), false);
+            return 0;
+        }
+        WM_LBUTTONUP if GetCapture() == hwnd => {
+            ReleaseCapture();
+            slider_set(hwnd, slider_at(hwnd, x), true);
+            return 0;
+        }
+        WM_KEYDOWN => {
+            let (low, high, step) = slider_range(GetDlgCtrlID(hwnd));
+            let value = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as i32;
+            let next = match w as u16 {
+                0x25 | 0x28 => value - step,
+                0x27 | 0x26 => value + step,
+                0x24 => low,
+                0x23 => high,
+                _ => return DefWindowProcW(hwnd, message, w, l),
+            };
+            slider_set(hwnd, next, true);
+            return 0;
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            InvalidateRect(hwnd, null(), 0);
+        }
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut paint);
+            if let Some(state) = (GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA) as *const Dialog).as_ref() {
+                let style = state.style.get();
+                let mut area = RECT::default();
+                GetClientRect(hwnd, &mut area);
+                let (low, high, _) = slider_range(GetDlgCtrlID(hwnd));
+                let value = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as i32;
+                let pad = scale(hwnd, 6);
+                let span = (area.right - 2 * pad).max(1);
+                let at = pad + span * (value - low) / (high - low).max(1);
+                let middle = area.bottom / 2;
+                let track = scale(hwnd, 14) / 2;
+                let gap = scale(hwnd, 6);
+                let focus = GetFocus() == hwnd;
+                let _ = state.chrome.paint(dc, area, style.card, |canvas| {
+                    if at - gap > pad {
+                        canvas.pill(RECT { left: pad, top: middle - track, right: at - gap, bottom: middle + track }, style.accent, None);
+                    }
+                    if at + gap < area.right - pad {
+                        canvas.pill(
+                            RECT { left: at + gap, top: middle - track, right: area.right - pad, bottom: middle + track },
+                            mix(style.card, style.text, 12),
+                            None,
+                        );
+                    }
+                    let half = scale(hwnd, 2);
+                    canvas.pill(
+                        RECT { left: at - half, top: middle - scale(hwnd, 15), right: at + half, bottom: middle + scale(hwnd, 15) },
+                        if focus { style.text } else { style.accent },
+                        None,
+                    );
+                });
+            }
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, message, w, l)
+}
+
+/// The choices of a pill dropdown (Images, Diagrams, Interface language).
+fn choices(id: i32) -> Vec<String> {
+    if id == MOTION + 4 {
+        std::iter::once(crate::i18n::tr("Default").to_owned())
+            .chain(crate::i18n::LANGUAGES.iter().map(|(_, native, _)| (*native).to_owned()))
+            .collect()
+    } else {
+        LOOKS.iter().map(|title| crate::i18n::tr(title).to_owned()).collect()
+    }
+}
+
+/// Open a dropdown's menu under it and keep the choice in the control.
+unsafe fn choose(hwnd: HWND, state: &Dialog, id: i32) {
+    let control = GetDlgItem(hwnd, id);
+    let current = GetWindowLongPtrW(control, GWLP_USERDATA) as usize;
+    let items: Vec<crate::menu::Item> = choices(id)
+        .into_iter()
+        .enumerate()
+        .map(|(index, label)| {
+            let mut item = crate::menu::Item::new(index + 1, label);
+            item.checked = index == current;
+            item
+        })
+        .collect();
+    let mut anchor = RECT::default();
+    GetWindowRect(control, &mut anchor);
+    let style = state.style.get();
+    let chosen = crate::menu::show(
+        hwnd,
+        anchor,
+        &items,
+        crate::menu::Style { background: style.card, selected: field_color(&style), ink: style.text, font: style.font },
+    );
+    if chosen > 0 {
+        SetWindowLongPtrW(control, GWLP_USERDATA, (chosen - 1) as isize);
+        InvalidateRect(control, null(), 0);
+        commit(hwnd, state);
+    }
+}
+
+/// A list row as GTK's choice rows: a tonal pill when chosen, with a check
+/// on the Python list.
+unsafe fn draw_list_row(state: &Dialog, item: &DRAWITEMSTRUCT) {
+    let style = state.style.get();
+    if item.itemID == u32::MAX {
+        return;
+    }
+    let chosen = item.itemState & windows_sys::Win32::UI::Controls::ODS_SELECTED != 0;
+    let (fill, ink) = if chosen { (style.secondary, style.on_secondary) } else { (field_color(&style), style.text) };
+    let r = item.rcItem;
+    let inset = RECT { left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom: r.bottom - 2 };
+    let _ = state.chrome.paint(item.hDC, r, field_color(&style), |canvas| {
+        canvas.rounded(inset, scale(item.hwndItem, 10) as f32, fill, None);
+    });
+    let length = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID as usize, 0).max(0) as usize;
+    let mut text = vec![0u16; length + 1];
+    SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID as usize, text.as_mut_ptr() as isize);
+    let old = SelectObject(item.hDC, style.font);
+    SetBkMode(item.hDC, TRANSPARENT as i32);
+    SetTextColor(item.hDC, ink);
+    let mut rect = RECT { left: r.left + scale(item.hwndItem, 16), right: r.right - scale(item.hwndItem, 44), ..r };
+    DrawTextW(item.hDC, text.as_ptr(), length as i32, &mut rect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SelectObject(item.hDC, old);
+    if chosen && item.CtlID as i32 == PY_LIST {
+        let size = scale(item.hwndItem, 20);
+        state.icons.borrow_mut().draw(
+            Icon::SelectAll,
+            item.hDC,
+            r.right - scale(item.hwndItem, 16) - size,
+            (r.top + r.bottom - size) / 2,
+            size,
+            ink,
+            fill,
+        );
+    }
 }
