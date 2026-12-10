@@ -18,7 +18,12 @@ const MAX_FIGURES: usize = 16;
 
 /// Runs inside the chosen interpreter and reports through files.
 const RUNNER: &str = r#"
-import sys, json, io, base64, contextlib, traceback
+import sys
+# The runner's own imports must not come from the note's folder (`python -c`
+# puts the working directory first on sys.path); the cell's code may.
+_cell_path = [entry for entry in sys.path if entry in ("", ".")]
+sys.path[:] = [entry for entry in sys.path if entry not in ("", ".")]
+import json, io, base64, contextlib, traceback
 source_path, result_path = sys.argv[-2], sys.argv[-1]
 with open(source_path, encoding="utf-8") as handle:
     payload = json.load(handle)
@@ -30,6 +35,7 @@ try:
         import matplotlib.pyplot as plt
     except ImportError:
         plt = None
+    sys.path[:0] = _cell_path
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         exec(compile(payload["code"], "<Reze cell>", "exec"), {"__name__": "__main__"})
     if plt is not None:
@@ -55,6 +61,9 @@ finally:
 with open(result_path, "w", encoding="utf-8") as handle:
     json.dump({"stdout": out.getvalue()[:200000], "stderr": err.getvalue()[:200000], "images": images, "ok": ok, "missing": missing}, handle)
 "#;
+
+/// Credentials the app may have inherited that Python cells must not see.
+pub(crate) const SECRET_ENV: [&str; 3] = ["SUPERMD_MCP_TOKEN", "REZE_MCP_TOKEN", "TUNNEL_TOKEN"];
 
 pub(super) struct Output {
     pub stdout: String,
@@ -94,13 +103,21 @@ fn launcher(cwd: &Path) -> gio::SubprocessLauncher {
     let launcher = gio::SubprocessLauncher::new(
         gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE,
     );
+    prepare_env(&launcher);
+    launcher.set_cwd(cwd);
+    launcher
+}
+
+fn prepare_env(launcher: &gio::SubprocessLauncher) {
     for key in ["PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONINSPECT"] {
+        launcher.unsetenv(key);
+    }
+    // Cells are the person's code, but never hand them an agent credential.
+    for key in SECRET_ENV {
         launcher.unsetenv(key);
     }
     launcher.setenv("PYTHONIOENCODING", "utf-8", true);
     launcher.setenv("MPLBACKEND", "Agg", true);
-    launcher.set_cwd(cwd);
-    launcher
 }
 
 /// A running cell; `stop` ends it early.
@@ -935,5 +952,38 @@ mod tests {
         let failed = parse(r#"{"stdout":"","stderr":"x","images":[],"ok":false,"missing":"numpy"}"#).unwrap();
         assert_eq!(failed.missing.as_deref(), Some("numpy"));
         assert!(parse("not json").is_err());
+    }
+
+    /// The runner, in a note folder that ships modules named like the
+    /// runner's imports: they must not load, the cell still sees its folder,
+    /// and an inherited agent token is not passed on.
+    #[test]
+    fn runner_ignores_folder_modules_and_hides_agent_tokens() {
+        use gtk::gio;
+        let Some(python) = ["/usr/bin/python3", "/bin/python3"].into_iter().find(|path| std::path::Path::new(path).is_file()) else {
+            return;
+        };
+        let notes = tempfile::tempdir().unwrap();
+        let marker = notes.path().join("hijacked");
+        for module in ["json", "io", "base64", "contextlib", "traceback", "matplotlib"] {
+            std::fs::write(notes.path().join(format!("{module}.py")), format!("open({:?}, 'a').write('{module} ')\n", marker.display().to_string())).unwrap();
+        }
+        std::fs::write(notes.path().join("helper.py"), "VALUE = 41\n").unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (source, result) = (work.path().join("cell.json"), work.path().join("result.json"));
+        let code = "import os, helper\nprint(helper.VALUE + 1, os.environ.get('SUPERMD_MCP_TOKEN', 'none'))";
+        std::fs::write(&source, serde_json::json!({ "code": code }).to_string()).unwrap();
+        let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
+        // As if the app had been started with the token in its environment.
+        launcher.setenv("SUPERMD_MCP_TOKEN", "secret-from-parent", true);
+        super::prepare_env(&launcher);
+        launcher.set_cwd(notes.path());
+        let argv = [std::ffi::OsStr::new(python), std::ffi::OsStr::new("-c"), std::ffi::OsStr::new(super::RUNNER), source.as_os_str(), result.as_os_str()];
+        let process = launcher.spawn(&argv).unwrap();
+        process.wait(gio::Cancellable::NONE).unwrap();
+        assert!(!marker.exists(), "folder modules ran: {:?}", std::fs::read_to_string(&marker));
+        let output = parse(&std::fs::read_to_string(&result).unwrap()).unwrap();
+        assert!(output.ok, "{}", output.stderr);
+        assert_eq!(output.stdout.trim(), "42 none");
     }
 }

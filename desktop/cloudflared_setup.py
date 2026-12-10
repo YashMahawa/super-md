@@ -173,7 +173,10 @@ def install(progress: Callable[[int, int], None] | None = None, machine: str | N
     asset = asset_name(machine)
     tag, expected = release_info(asset, fetch)
     target_dir = data_bin_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
+    target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        # Only this user may replace the binary the tunnel runs.
+        os.chmod(target_dir, 0o700)
     target = target_dir / binary_name()
     suffix = ".exe" if sys.platform == "win32" else ""
     partial = target_dir / f".cloudflared.{os.getpid()}.partial{suffix}"

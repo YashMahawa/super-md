@@ -15,7 +15,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from core.paths import DESKTOP_DIR, SOURCE_ROOT, resource_root
+from core.paths import DESKTOP_DIR, SOURCE_ROOT, child_environment, resource_root
 
 try:
     from . import documents
@@ -391,7 +391,7 @@ def export_smd(store: DocumentStore, source_value: str, output_value: str, *, en
     try:
         completed = subprocess.run([str(executable), "pack", str(source), str(stage)],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   timeout=120, check=False, shell=False)
+                                   timeout=120, check=False, shell=False, env=child_environment())
         if completed.returncode:
             message = completed.stderr.decode("utf-8", errors="replace")[:1000].strip()
             raise AgentDocumentError(message or "Native SMD packing failed")
@@ -419,7 +419,7 @@ def export_obsidian(store: DocumentStore, source_value: str, output_value: str, 
     try:
         completed = subprocess.run([str(executable), "obsidian", str(stage), str(source)],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   timeout=120, check=False, shell=False)
+                                   timeout=120, check=False, shell=False, env=child_environment())
         if completed.returncode:
             message = completed.stderr.decode("utf-8", errors="replace")[:1000].strip()
             raise AgentDocumentError(message or "Obsidian export failed")
@@ -465,7 +465,7 @@ def export_pdf(store: DocumentStore, source_value: str, output_value: str, *, op
     try:
         completed = subprocess.run([str(executable), "export-json", stage_name], input=encoded,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
-                                   check=False, shell=False)
+                                   check=False, shell=False, env=child_environment())
         if completed.returncode:
             message = completed.stderr.decode("utf-8", errors="replace")[:1000].strip()
             raise AgentDocumentError(message or "Native PDF export failed")

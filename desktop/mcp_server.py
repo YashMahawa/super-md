@@ -90,8 +90,44 @@ class BearerAuth:
         await self.app(scope, receive, send)
 
 
-def build_mcp_server(roots: list[str], live_client=None):
-    """Create the SDK server and its single shared, root-restricted operation layer."""
+_HOST_PATH_KEYS = frozenset(("path", "filePath", "file_path", "outputPath", "output_path", "savedPath", "saved_path"))
+
+
+def _looks_like_host_path(value: str) -> bool:
+    return (os.path.isabs(value) or value.startswith(("~", "\\\\"))
+            or re.match(r"[A-Za-z]:[\\/]", value) is not None)
+
+
+def redact_host_paths(value: Any, depth: int = 0) -> Any:
+    """Replace absolute host paths in tool results with their file names.
+
+    A server reachable through a tunnel answers remote clients, which have no
+    business learning this computer's folder layout (user name, home folder).
+    Paths relative to a configured root are kept as they are.
+    """
+    if depth > 8:
+        return value
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key in _HOST_PATH_KEYS and isinstance(item, str) and item and _looks_like_host_path(item):
+                result[key] = re.split(r"[\\/]", item.rstrip("\\/"))[-1]
+            else:
+                result[key] = redact_host_paths(item, depth + 1)
+        return result
+    if isinstance(value, list):
+        return [redact_host_paths(item, depth + 1) for item in value]
+    return value
+
+
+def build_mcp_server(roots: list[str], live_client=None, *, remote: bool = False):
+    """Create the SDK server and its single shared, root-restricted operation layer.
+
+    ``remote`` is for HTTP servers that answer clients on other machines
+    (tunnels, public hosts): results never carry absolute host paths, and
+    host files outside the configured roots are never read for them.
+    """
+    import functools
     from mcp.server import MCPServer
     from mcp.types import ImageContent, TextContent
 
@@ -101,6 +137,19 @@ def build_mcp_server(roots: list[str], live_client=None):
                                   "Every edit requires the current SHA-256 revision; "
                                   "inspect again after a revision conflict."),
     )
+    if remote:
+        register_tool = server.tool
+
+        def remote_tool(*args, **kwargs):
+            register = register_tool(*args, **kwargs)
+
+            def decorate(function):
+                @functools.wraps(function)
+                def redacted(*call_args, **call_kwargs):
+                    return redact_host_paths(function(*call_args, **call_kwargs))
+                return register(redacted)
+            return decorate
+        server.tool = remote_tool
 
     def live_id(target: str) -> str | None:
         if not target.startswith("tab:"):
@@ -253,6 +302,8 @@ def build_mcp_server(roots: list[str], live_client=None):
             raise AgentDocumentError("asset_path must be a non-empty file path")
         if store.roots:
             return str(store.resolve(raw_path))
+        if remote:
+            raise AgentDocumentError("This server has no workspace roots; remote clients cannot attach files from this computer")
         return str(Path(raw_path).expanduser())
 
     @server.tool()
@@ -482,6 +533,11 @@ def build_mcp_server(roots: list[str], live_client=None):
                 filename = path
             if not isinstance(filename, str) or not filename or len(filename) > 4096 or "\0" in filename:
                 raise AgentDocumentError("open_document requires a bounded path, basename, or open tab target")
+            if store.roots:
+                # Opening a file is still reading it: keep to the configured roots.
+                filename = str(store.resolve(filename))
+            elif Path(filename).name != filename or filename in (".", "..") or filename.startswith("."):
+                raise AgentDocumentError("Without workspace roots open_document accepts only a file name, not a path")
             if not isinstance(background, bool):
                 raise AgentDocumentError("background must be a boolean")
             result = live_call("document_action", None, "open_document", filename=filename,
@@ -1285,9 +1341,10 @@ def start_quick_tunnel(port: int, token: str, *, host="127.0.0.1", out=None, pro
         process_options = {"start_new_session": True, "preexec_fn": _die_with_parent}
     elif os.name == "nt":
         process_options = {"creationflags": subprocess.CREATE_NO_WINDOW}
+    from core.paths import child_environment
     child = subprocess.Popen(quick_tunnel_command(str(path), port, host), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                             **process_options)
+                             env=child_environment(), **process_options)
 
     def read():
         shown, last_error, url = False, "", None
@@ -1332,7 +1389,9 @@ def quick_tunnel_listener(host: str, port: int):
 
 
 def _token(args) -> str:
-    token = os.environ.get("SUPERMD_MCP_TOKEN", "")
+    # Taken out of the environment, so no program this server starts (the
+    # export engine, cloudflared) inherits the bearer token.
+    token = os.environ.pop("SUPERMD_MCP_TOKEN", "")
     if args.token_file:
         token_path = Path(args.token_file).expanduser()
         if token_path.is_symlink():
@@ -1392,7 +1451,9 @@ def main(argv: list[str] | None = None) -> int:
             live_client = MultiSessionLiveClient(args.live_sessions_dir)
         if not args.root and live_client is None:
             raise ValueError("Provide at least one --root or --live-sessions-dir")
-        server, _ = build_mcp_server(args.root, live_client=live_client)
+        remote = args.transport != "stdio" and (
+            args.tunnel or bool(args.public_host) or args.host not in ("127.0.0.1", "localhost", "::1"))
+        server, _ = build_mcp_server(args.root, live_client=live_client, remote=remote)
         if args.transport == "stdio":
             server.run(transport="stdio")
             return 0

@@ -54,6 +54,9 @@ struct State {
     /// The quick-tunnel address, until its first connection registers.
     pending_url: Option<String>,
     listeners: Vec<Box<dyn Fn(&Status) -> bool>>,
+    /// The link started Live Agent Access itself (the person had it off), so
+    /// the link must stop it again when it ends.
+    owns_bridge: bool,
 }
 
 thread_local! {
@@ -413,6 +416,7 @@ pub(crate) fn stop_by_user() {
 /// Stop both processes (also on quit, when the link is remembered as gone).
 pub(crate) fn stop() {
     stop_processes();
+    release_bridge();
     if status() != Status::Off {
         set_status(Status::Off);
     }
@@ -420,7 +424,30 @@ pub(crate) fn stop() {
 
 fn fail(message: String) {
     stop_processes();
+    release_bridge();
     set_status(Status::Failed(message));
+}
+
+/// Start the local bridge for the link without turning the person's Live
+/// Agent Access setting on. Returns whether the link now owns the bridge.
+fn claim_bridge_with(running: bool, enable: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+    if running {
+        return Ok(false);
+    }
+    enable().map(|()| true)
+}
+
+/// A bridge the link started stops with the link, unless the person has since
+/// turned Live Agent Access on themselves. Its discovery token goes with it.
+fn release_bridge_with(owned: bool, user_enabled: bool, stop: impl FnOnce()) {
+    if owned && !user_enabled {
+        stop();
+    }
+}
+
+fn release_bridge() {
+    let owned = STATE.with(|state| std::mem::take(&mut state.borrow_mut().owns_bridge));
+    release_bridge_with(owned, crate::agent_bridge::enabled_setting(), crate::agent_bridge::stop);
 }
 
 fn free_port() -> std::io::Result<u16> {
@@ -513,12 +540,12 @@ fn install_cloudflared(generation: u64, launcher: PathBuf, mode: Mode) {
 
 fn start_server(generation: u64, launcher: PathBuf, cloudflared: PathBuf, mode: Mode) {
     set_status(Status::Starting(tr("Starting the MCP server…").to_owned(), Some(0.3)));
-    // Agents reach the open tabs through Live Agent Access.
-    if !crate::agent_bridge::is_running() {
-        crate::fonts::update_settings(|file| file.set_boolean("Agent", "LiveAccess", true));
-        if let Err(error) = crate::agent_bridge::set_enabled(true) {
-            return fail(trf!("Live Agent Access could not start: {error}", error = error));
-        }
+    // Agents reach the open tabs through Live Agent Access. The link runs
+    // the bridge only while it is up; the saved setting stays the person's.
+    match claim_bridge_with(crate::agent_bridge::is_running(), || crate::agent_bridge::set_enabled(true)) {
+        Ok(true) => STATE.with(|state| state.borrow_mut().owns_bridge = true),
+        Ok(false) => {}
+        Err(error) => return fail(trf!("Live Agent Access could not start: {error}", error = error)),
     }
     let prepared = (|| -> std::io::Result<(PathBuf, u16)> {
         let _ = token()?;
@@ -614,6 +641,28 @@ mod tests {
         assert_eq!(quick_tunnel_url("INF Requesting new quick Tunnel on https://api.trycloudflare.com..."), None);
         assert_eq!(quick_tunnel_url("see https://developers.cloudflare.com/cloudflare-one"), None);
         assert_eq!(quick_tunnel_url("https://evil.trycloudflare.com.example.org"), None);
+    }
+
+    #[test]
+    fn the_link_stops_only_the_bridge_it_started() {
+        use std::cell::Cell;
+        // Off before the link: the link starts it, owns it, and stops it.
+        let started = Cell::new(false);
+        let owned = claim_bridge_with(false, || {
+            started.set(true);
+            Ok(())
+        });
+        assert_eq!(owned, Ok(true));
+        assert!(started.get());
+        let stopped = Cell::new(false);
+        release_bridge_with(true, false, || stopped.set(true));
+        assert!(stopped.get(), "ending the link revokes the bridge token it created");
+        // Already on (the person's choice): the link neither owns nor stops it.
+        assert_eq!(claim_bridge_with(true, || panic!("must not restart a running bridge")), Ok(false));
+        release_bridge_with(false, true, || panic!("must not stop the person's bridge"));
+        // The person turned it on while the link ran: it stays on.
+        release_bridge_with(true, true, || panic!("must not stop a bridge the person enabled"));
+        assert_eq!(claim_bridge_with(false, || Err("no".into())), Err("no".to_owned()));
     }
 
     #[test]

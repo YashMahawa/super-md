@@ -111,6 +111,9 @@ fn command(program: &Path) -> Command {
         .stdin(Stdio::null())
         .env_remove("PYTHONPATH")
         .env_remove("PYTHONHOME")
+        .env_remove(crate::python_cell::SECRET_ENV[0])
+        .env_remove(crate::python_cell::SECRET_ENV[1])
+        .env_remove(crate::python_cell::SECRET_ENV[2])
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1")
         .env("MPLBACKEND", "Agg");
@@ -154,7 +157,12 @@ fn candidates(folder: Option<&Path>) -> Vec<PathBuf> {
     let mut dir = folder.map(Path::to_path_buf);
     while let Some(current) = dir {
         for name in [".venv", "venv"] {
-            found.push(current.join(name).join("bin/python3"));
+            let python = current.join(name).join("bin/python3");
+            // A downloaded notes folder can carry anything named python3;
+            // listing it must not run it. Only a real venv qualifies.
+            if folder_venv_python(&python) {
+                found.push(python);
+            }
         }
         if current == home {
             break;
@@ -198,6 +206,21 @@ fn candidates(folder: Option<&Path>) -> Vec<PathBuf> {
         found.push(env.join("bin/python3"));
     }
     found
+}
+
+/// A note folder's `.venv/bin/python3` is listed (and so probed) only when it
+/// is a genuine virtual environment: `pyvenv.cfg` beside `bin/`, and the
+/// interpreter a link to a Python outside that environment. A program
+/// shipped inside the folder never runs just because Settings opened.
+fn folder_venv_python(python: &Path) -> bool {
+    let Some(env) = python.parent().and_then(Path::parent) else { return false };
+    if !env.join("pyvenv.cfg").is_file() || !python.is_symlink() {
+        return false;
+    }
+    let (Ok(target), Ok(env)) = (std::fs::canonicalize(python), std::fs::canonicalize(env)) else {
+        return false;
+    };
+    target.is_file() && !target.starts_with(&env)
 }
 
 /// Ask one interpreter what it is (5 s at most).
@@ -547,6 +570,39 @@ pub(crate) fn spawn<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_environments_must_link_to_an_outside_python() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let notes = tempfile::tempdir().unwrap();
+        let fake = notes.path().join("fake/.venv");
+        std::fs::create_dir_all(fake.join("bin")).unwrap();
+        std::fs::write(fake.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        // A script shipped in the folder, even inside a venv-shaped tree.
+        std::fs::write(fake.join("bin/python3"), "#!/bin/sh\ntouch pwned\n").unwrap();
+        std::fs::set_permissions(fake.join("bin/python3"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!folder_venv_python(&fake.join("bin/python3")));
+        // A link to a program inside the folder is refused too.
+        let inner = notes.path().join("inner/.venv");
+        std::fs::create_dir_all(inner.join("bin")).unwrap();
+        std::fs::write(inner.join("pyvenv.cfg"), "").unwrap();
+        std::fs::write(inner.join("bin/real"), "#!/bin/sh\n").unwrap();
+        symlink(inner.join("bin/real"), inner.join("bin/python3")).unwrap();
+        assert!(!folder_venv_python(&inner.join("bin/python3")));
+        // No pyvenv.cfg: not an environment.
+        let bare = notes.path().join("bare/.venv/bin");
+        std::fs::create_dir_all(&bare).unwrap();
+        symlink("/bin/sh", bare.join("python3")).unwrap();
+        assert!(!folder_venv_python(&bare.join("python3")));
+        // A genuine venv links its interpreter to a Python outside it.
+        let real = notes.path().join("real/.venv");
+        std::fs::create_dir_all(real.join("bin")).unwrap();
+        std::fs::write(real.join("pyvenv.cfg"), "").unwrap();
+        symlink("/bin/sh", real.join("bin/python3")).unwrap();
+        assert!(folder_venv_python(&real.join("bin/python3")));
+        assert!(!candidates(Some(&notes.path().join("fake"))).contains(&fake.join("bin/python3")));
+        assert!(candidates(Some(&notes.path().join("real"))).contains(&real.join("bin/python3")));
+    }
 
     #[test]
     fn specs_only_name_packages() {

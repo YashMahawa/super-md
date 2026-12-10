@@ -15,3 +15,14 @@ def resource_root() -> Path:
 
 
 RESOURCE_ROOT = resource_root()
+
+
+# Agent credentials a Reze process may hold in its environment. Programs it
+# starts (the export engine, cloudflared, Python) never need them.
+SECRET_ENVIRONMENT = ("SUPERMD_MCP_TOKEN", "REZE_MCP_TOKEN", "TUNNEL_TOKEN")
+
+
+def child_environment() -> dict[str, str]:
+    """This process's environment without agent credentials, for child processes."""
+    import os
+    return {key: value for key, value in os.environ.items() if key not in SECRET_ENVIRONMENT}

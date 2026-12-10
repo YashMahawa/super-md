@@ -104,6 +104,45 @@ class QuickTunnelTest(unittest.TestCase):
             main(["--quick-tunnel", "--host", "0.0.0.0", "--root", "."])
 
 
+class AgentSecretIsolationTest(unittest.TestCase):
+    def test_the_bearer_token_leaves_the_environment_once_read(self):
+        import argparse
+        from mcp_server import _token
+        secret = "s" * 40
+        with patch.dict(os.environ, {"SUPERMD_MCP_TOKEN": secret}):
+            self.assertEqual(_token(argparse.Namespace(token_file=None, quick_tunnel=False)), secret)
+            self.assertNotIn("SUPERMD_MCP_TOKEN", os.environ)
+
+    def test_child_processes_never_inherit_agent_credentials(self):
+        import subprocess
+        from core.paths import child_environment
+        with patch.dict(os.environ, {"SUPERMD_MCP_TOKEN": "a" * 40, "TUNNEL_TOKEN": "b" * 40, "KEEP_ME": "1"}):
+            environment = child_environment()
+            self.assertNotIn("SUPERMD_MCP_TOKEN", environment)
+            self.assertNotIn("TUNNEL_TOKEN", environment)
+            self.assertEqual(environment["KEEP_ME"], "1")
+            # The export engine is started with that environment.
+            with patch("agent_exports.subprocess.run", side_effect=OSError("stop")) as run, \
+                    tempfile.TemporaryDirectory() as folder:
+                import agent_exports
+                from agent_documents import DocumentStore
+                Path(folder, "note.md").write_text("# Note\n", encoding="utf-8")
+                with patch.object(agent_exports, "find_engine", return_value=Path(sys.executable)):
+                    with self.assertRaises(Exception):
+                        agent_exports.export_pdf(DocumentStore([folder]), "note.md", "note.pdf")
+                self.assertTrue(run.called)
+                self.assertNotIn("SUPERMD_MCP_TOKEN", run.call_args.kwargs["env"])
+            del subprocess
+
+    def test_remote_results_never_carry_absolute_host_paths(self):
+        from mcp_server import redact_host_paths
+        value = {"path": "/home/someone/notes/Plan.md", "nested": [{"outputPath": "C:\\Users\\someone\\Plan.pdf"}],
+                 "relative": {"path": "folder/Plan.md"}, "title": "/not/a/path/key"}
+        self.assertEqual(redact_host_paths(value), {
+            "path": "Plan.md", "nested": [{"outputPath": "Plan.pdf"}],
+            "relative": {"path": "folder/Plan.md"}, "title": "/not/a/path/key"})
+
+
 class CloudflaredSetupTest(unittest.TestCase):
     def setUp(self):
         import cloudflared_setup
@@ -159,6 +198,8 @@ class CloudflaredSetupTest(unittest.TestCase):
         self.assertEqual(progress[-1], (len(self.binary), len(self.binary)))
         self.assertEqual(self.setup.find(), path)
         self.assertEqual(list(path.parent.glob(".*partial")), [])
+        if os.name == "posix":
+            self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
 
     def test_install_refuses_a_mismatch_or_missing_checksum(self):
         cases = [(self.release("0" * 64), "checksum"),
@@ -355,6 +396,45 @@ class OfficialMCPClientTest(unittest.IsolatedAsyncioTestCase):
                                                                      "limit": 12_000})
             self.assertEqual(following.structured_content["markdown"], "After the drawing.\n")
             self.assertNotIn("[SVG omitted:", following.structured_content["markdown"])
+
+    async def test_tunnel_servers_hide_host_paths_and_host_files(self):
+        from mcp import Client
+        from mcp_server import build_mcp_server
+
+        class Live:
+            def __init__(self): self.calls = []
+            def list_tabs(self):
+                return {"tabs": [{"id": "s:w:t", "title": "Plan", "path": "/home/someone/private/Plan.md",
+                                  "revision": "a" * 64}]}
+            def document_action(self, tab_id, action, **params):
+                self.calls.append((tab_id, action, params))
+                return {"opened": True}
+            def attach_tab(self, *args, **kwargs):
+                self.calls.append(("attach", args, kwargs))
+                return {}
+
+        live = Live()
+        server, _ = build_mcp_server([], live_client=live, remote=True)
+        async with Client(server) as client:
+            listed = await client.call_tool("list_sessions", {})
+            self.assertEqual(listed.structured_content["sessions"][0]["path"], "Plan.md")
+            self.assertNotIn("/home/someone", json.dumps(listed.structured_content))
+            refused = await client.call_tool("document_action", {"action": "open_document",
+                                                                 "filename": "/etc/hostname"})
+            self.assertTrue(refused.is_error)
+            self.assertEqual(live.calls, [])
+        local, _ = build_mcp_server([], live_client=Live())
+        async with Client(local) as client:
+            listed = await client.call_tool("list_sessions", {})
+            self.assertEqual(listed.structured_content["sessions"][0]["path"], "/home/someone/private/Plan.md")
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as outside:
+            Path(outside, "secret.md").write_text("x", encoding="utf-8")
+            scoped, _ = build_mcp_server([root], live_client=live, remote=True)
+            async with Client(scoped) as client:
+                refused = await client.call_tool("document_action", {"action": "open_document",
+                                                                     "filename": str(Path(outside, "secret.md"))})
+                self.assertTrue(refused.is_error)
+                self.assertEqual(live.calls, [])
 
     async def test_live_tab_tools_use_bridge_revisions_and_return_mcp_image_blocks(self):
         import base64
@@ -559,8 +639,15 @@ class OfficialMCPClientTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(live.actions[-1][2]["format"])
             activated = await client.call_tool("document_action", {"action": "open_document", "path": target})
             self.assertTrue(activated.structured_content["opened"])
+            # Opening a file by path stays inside the configured roots.
+            outside = await client.call_tool("document_action", {"action": "open_document",
+                                                                    "filename": "/notes/open.md", "background": True})
+            self.assertTrue(outside.is_error)
+            inside = replacement_path.parent / "open.md"
+            inside.write_text("# Open\n", encoding="utf-8")
             opened = await client.call_tool("document_action", {"action": "open_document",
-                                                                   "filename": "/notes/open.md", "background": True})
+                                                                   "filename": str(inside), "background": True})
+            self.assertEqual(live.actions[-1][2]["filename"], str(inside))
             self.assertEqual(opened.structured_content["status"], "opening")
             self.assertTrue(opened.structured_content["active"] is False)
             done = await client.call_tool("document_action", {"action": "job_status", "job_id": "open-job"})
