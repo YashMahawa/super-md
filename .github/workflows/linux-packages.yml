@@ -510,7 +510,8 @@ jobs:
                    dejavu-sans-fonts mesa-dri-drivers mesa-libEGL mesa-libGL libglvnd-gles libwayland-client \
                    libwayland-cursor libwayland-egl libX11 libX11-xcb libxcb fontconfig freetype openssl findutils \
                    procps-ng xdg-utils binutils ;;
-            zypper) zypper -n install --no-recommends tar gzip xorg-x11-server-Xvfb dbus-1 xwd python3 dejavu-fonts \
+            # Leap's python3 is 3.6; package.py (which signs the test release) needs 3.7+.
+            zypper) zypper -n install --no-recommends tar gzip xorg-x11-server-Xvfb dbus-1 xwd python311 dejavu-fonts \
                    Mesa-dri Mesa-libEGL1 Mesa-libGL1 Mesa-libGLESv2-2 libwayland-client0 libwayland-cursor0 \
                    libwayland-egl1 libX11-6 libX11-xcb1 libxcb-render0 libxcb-shm0 fontconfig libfreetype6 openssl \
                    xdg-utils binutils ;;
@@ -553,7 +554,8 @@ jobs:
           openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/test.pem"
           export SUPERMD_TEST_RELEASE_KEY="$(openssl pkey -in "$RUNNER_TEMP/test.pem" -pubout -outform DER | base64 -w0)"
           mkdir release && cp dist/Reze-*-x86_64.AppImage release/
-          python3 packaging/linux/package.py sums --dir release --key "$RUNNER_TEMP/test.pem" --public "$SUPERMD_TEST_RELEASE_KEY"
+          python=$(command -v python3.11 || command -v python3)
+          "$python" packaging/linux/package.py sums --dir release --key "$RUNNER_TEMP/test.pem" --public "$SUPERMD_TEST_RELEASE_KEY"
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
           case "${{ matrix.fits }}" in
             appimage) sh packaging/linux/install.sh --from release --yes --no-agents 2>&1 | tee "$RUNNER_TEMP/install.log"

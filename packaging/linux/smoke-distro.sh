@@ -65,8 +65,8 @@ if ! kill -0 "$pid" 2>/dev/null; then
     wait "$pid" || true
     echo "smoke: $name: Reze exited during startup" >&2
     status=1
-elif command -v xwd >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-    xwd -root -silent > "$work/screen.xwd" && python3 "$here/xwd_png.py" "$work/screen.xwd" "$out/$name.png" &&
+elif command -v xwd >/dev/null 2>&1 && python=$(command -v python3 || command -v python3.11); then
+    xwd -root -silent > "$work/screen.xwd" && "$python" "$here/xwd_png.py" "$work/screen.xwd" "$out/$name.png" &&
         echo "smoke: screenshot $out/$name.png"
 fi
 kill -TERM "$pid" 2>/dev/null || true
