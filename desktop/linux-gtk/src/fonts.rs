@@ -26,12 +26,63 @@ pub(super) fn register_bundled() {
     let font = bundled_manrope();
     if font.is_file() {
         if let Some(map) = gtk::Label::new(None).pango_context().font_map() {
-            if let Err(error) = map.add_font_file(&font) {
+            if let Err(error) = add_font_file(&map, &font) {
                 eprintln!("Could not register the bundled Manrope font: {error}");
             }
         }
     }
     register_library();
+}
+
+/// Make a font file available to `map`. Pango 1.56 has
+/// pango_font_map_add_font_file; older Pango (Ubuntu 24.04 has 1.52) gets
+/// the same result from fontconfig, as Pango 1.56 does internally: add the
+/// file to the font map's FcConfig and tell the map its config changed.
+/// Both are looked up at run time, so one binary uses whichever exists.
+fn add_font_file(map: &pango::FontMap, path: &std::path::Path) -> Result<(), String> {
+    use glib::translate::ToGlibPtr;
+    use std::os::raw::{c_char, c_int, c_void};
+    use std::os::unix::ffi::OsStrExt;
+    let file = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|error| error.to_string())?;
+    let map_ptr: *mut pango::ffi::PangoFontMap = map.to_glib_none().0;
+    let symbol = |name: &std::ffi::CStr| unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    let native = symbol(c"pango_font_map_add_font_file");
+    if !native.is_null() {
+        let add: unsafe extern "C" fn(*mut pango::ffi::PangoFontMap, *const c_char, *mut *mut glib::ffi::GError) -> c_int =
+            unsafe { std::mem::transmute(native) };
+        let mut error = std::ptr::null_mut();
+        if unsafe { add(map_ptr, file.as_ptr(), &mut error) } != 0 {
+            return Ok(());
+        }
+        let message = if error.is_null() {
+            "the font could not be added".to_owned()
+        } else {
+            let error: glib::Error = unsafe { glib::translate::from_glib_full(error) };
+            error.message().to_owned()
+        };
+        return Err(message);
+    }
+    let is_fc = glib::Type::from_name("PangoFcFontMap").is_some_and(|fc| map.type_().is_a(fc));
+    let (get_config, add_app_font, changed) = (
+        symbol(c"pango_fc_font_map_get_config"),
+        symbol(c"FcConfigAppFontAddFile"),
+        symbol(c"pango_fc_font_map_config_changed"),
+    );
+    if !is_fc || get_config.is_null() || add_app_font.is_null() || changed.is_null() {
+        return Err("this Pango cannot add font files".to_owned());
+    }
+    unsafe {
+        let get_config: unsafe extern "C" fn(*mut c_void) -> *mut c_void = std::mem::transmute(get_config);
+        let add_app_font: unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int = std::mem::transmute(add_app_font);
+        let changed: unsafe extern "C" fn(*mut c_void) = std::mem::transmute(changed);
+        // A null FcConfig is fontconfig's current one, which the map then uses.
+        let config = get_config(map_ptr.cast());
+        if add_app_font(config, file.as_ptr()) == 0 {
+            return Err("fontconfig could not read the font".to_owned());
+        }
+        changed(map_ptr.cast());
+    }
+    Ok(())
 }
 
 /// The private font library Qt's "Import font…" fills; the GTK edition
@@ -69,7 +120,7 @@ fn library_files() -> Vec<PathBuf> {
 fn register_library() {
     let Some(map) = gtk::Label::new(None).pango_context().font_map() else { return };
     for path in library_files() {
-        let _ = map.add_font_file(&path);
+        let _ = add_font_file(&map, &path);
     }
 }
 
@@ -113,7 +164,7 @@ fn import_font(source: &std::path::Path) -> Result<String, String> {
         .map_err(|error| error.to_string())?;
     let before = families();
     let map = gtk::Label::new(None).pango_context().font_map().ok_or(tr("Fonts are unavailable."))?;
-    if map.add_font_file(&target).is_err() {
+    if add_font_file(&map, &target).is_err() {
         let _ = std::fs::remove_file(&target);
         return Err(tr("This file could not be read as a font.").into());
     }

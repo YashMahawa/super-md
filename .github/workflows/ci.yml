@@ -125,7 +125,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.gtk == 'true'
     runs-on: ubuntu-24.04
-    # GTK 4.14+ and Pango 1.56+, as the Linux packages are built.
+    # GTK 4.14+ (the packages are built on Ubuntu 24.04; this tests a newer GTK).
     container: debian:trixie
     timeout-minutes: 60
     steps:

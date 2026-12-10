@@ -464,14 +464,50 @@ class InstallerHome(unittest.TestCase):
         self.env = {"HOME": str(self.home), "PATH": f"{tools}:/usr/bin:/bin", "SUPERMD_TEST_RELEASE_KEY": public,
                     "SUPERMD_TEST_SYSTEM_ROOT": str(self.system), "LC_ALL": "C"}
 
-    def install(self, *args):
+    def install(self, *args, **env):
         result = subprocess.run(["sh", str(HERE / "install.sh"), "--from", str(self.root / "release"), "--no-agents", *args],
-                                env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                env={**self.env, **env}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stderr
 
     def backups(self) -> list[Path]:
         return sorted(self.data.glob("reze/old-user-install-*"))
+
+    def check(self, **env) -> str:
+        result = subprocess.run(["sh", str(HERE / "install.sh"), "--check"], env={**self.env, **env},
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_check_picks_the_package_only_where_gtk_and_glibc_are_new_enough(self):
+        # No pkg-config answer: the installed library's file name decides.
+        tools = Path(self.env["PATH"].split(":")[0])
+        (tools / "pkg-config").write_text("#!/bin/sh\nexit 1\n")
+        (tools / "pkg-config").chmod(0o755)
+        glibc = {"SUPERMD_TEST_GLIBC_VERSION": "2.39"}
+        self.assertTrue(self.check(**glibc).startswith("unknown:"))
+        lib = self.system / "usr/lib/x86_64-linux-gnu"
+        lib.mkdir(parents=True)
+        (lib / "libgtk-4.so.1.600.9").write_text("")  # Ubuntu 22.04's GTK 4.6.9
+        self.assertIn("appimage: the AppImage with its own GTK fits (GTK 4.6.9 is older than 4.14.0)", self.check(**glibc))
+        (lib / "libgtk-4.so.1.1400.2").write_text("")  # and 4.14.2, the newer one counts
+        self.assertIn("package: the system packages fit (GTK 4.14.2, glibc 2.39)", self.check(**glibc))
+        # Ubuntu 24.04, Fedora 40: the packages; RHEL 9 (GTK 4.12), Debian 12 (4.8) and
+        # glibc older than the packages were built with: the AppImage.
+        for gtk, libc, fits in (("4.14.5", "2.39", "package"), ("4.20.1", "2.41", "package"),
+                                ("4.12.3", "2.34", "appimage"), ("4.8.3", "2.36", "appimage"),
+                                ("4.16.0", "2.35", "appimage")):
+            self.assertTrue(self.check(SUPERMD_TEST_GTK_VERSION=gtk, SUPERMD_TEST_GLIBC_VERSION=libc).startswith(fits + ":"),
+                            (gtk, libc))
+
+    def test_an_old_system_gets_the_appimage_and_loses_an_unusable_package(self):
+        (self.system / "usr/lib/reze").mkdir(parents=True)
+        (self.system / "usr/lib/reze/install-kind").write_text("deb\n")
+        log = self.install("--yes", SUPERMD_TEST_GTK_VERSION="4.6.9", SUPERMD_TEST_GLIBC_VERSION="2.35")
+        self.assertIn("too old for the Reze packages (GTK 4.6.9 is older than 4.14.0)", log)
+        self.assertIn("Removing the system package of Reze, which cannot run here", log)
+        self.assertEqual((self.data / "reze/installer/method").read_text(), "appimage\n")
+        self.assertTrue((self.home / ".local/lib/reze/Reze.AppImage").exists())
 
     def test_a_foreign_launcher_link_is_moved_aside_not_written_through(self):
         other = self.root / "qt/super-md"

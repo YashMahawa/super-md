@@ -50,16 +50,22 @@ REPO = "YashMahawa/reze"
 HOMEPAGE = f"https://github.com/{REPO}"
 PAGES = "https://yashmahawa.github.io/reze"
 MAINTAINER = "Yash Mahawar <yashmahawar4338@gmail.com>"
-SUMMARY = "Reze — fast native Markdown notes (formerly Super MD)"
+SUMMARY = "Reze — beautiful, fast native Markdown notes (formerly Super MD)"
 DESCRIPTION = (
     "Reze writes, reads and typesets Markdown and portable .smd study notes "
     "with maths, diagrams and slides. It includes an MCP server and skill so AI "
     "agents (Claude, Codex, Gemini, Cursor…) can work with the notes you have open."
 )
-# Older GTK or Pango cannot run the app (gtk4-rs v4_14, pango v1_56).
+# The packages use the system's GTK: 4.14 or newer (gtk4-rs v4_14; Pango
+# 1.50, which GTK 4.14 needs anyway, is enough: newer Pango's font loading
+# is looked up at run time). They are built on Ubuntu 24.04, so glibc 2.39.
+# Older systems get the AppImage, which carries its own GTK (see
+# bundled/build-runtime.sh); install.sh chooses.
+MIN_GTK = "4.14"
+MIN_GLIBC = "2.39"
 DEB_DEPENDS = (
-    "libgtk-4-1 (>= 4.14), libpango-1.0-0 (>= 1.56), libglib2.0-0t64 | libglib2.0-0, "
-    "libcairo2, libgdk-pixbuf-2.0-0, libgraphene-1.0-0, libenchant-2-2, libgcc-s1, libc6 (>= 2.39)"
+    f"libgtk-4-1 (>= {MIN_GTK}), libpango-1.0-0 (>= 1.50), libglib2.0-0t64 | libglib2.0-0, "
+    f"libcairo2, libgdk-pixbuf-2.0-0, libgraphene-1.0-0, libenchant-2-2, libgcc-s1, libc6 (>= {MIN_GLIBC})"
 )
 SUMS = "SHA256SUMS-linux"
 
@@ -172,8 +178,103 @@ APPRUN = """#!/bin/sh
 # so `Reze.AppImage agent mcp` runs the agent tools.
 here=$(dirname -- "$(readlink -f -- "$0")")
 export APPDIR="${APPDIR:-$here}"
-exec "$here/usr/lib/reze/reze" "$@"
+@RUNTIME@exec "$here/usr/lib/reze/reze" "$@"
 """
+
+# With the bundled GTK: its settings schemas (the file chooser's). Only
+# this variable is set: the libraries are found through RUNPATH and the
+# image loaders next to the binary (a relocatable gdk-pixbuf), so programs
+# Reze starts see the system as it is.
+APPRUN_RUNTIME = """\
+export GSETTINGS_SCHEMA_DIR="$here/usr/lib/reze/share/glib-2.0/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
+# Spell checking uses the system's Enchant, which finds the system's
+# dictionaries; only a system without it gets the bundled copy.
+if ! { /sbin/ldconfig -p 2>/dev/null || ldconfig -p 2>/dev/null; } | grep -q 'libenchant-2\\.so\\.2 '; then
+    export LD_LIBRARY_PATH="$here/usr/lib/reze/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+"""
+
+# Bundled only as a fallback (see APPRUN_RUNTIME): the system's copy knows
+# where the system keeps its plug-ins and data.
+FALLBACK_LIBRARIES = re.compile(r"libenchant-2\.so[.0-9]*")
+
+# Libraries every desktop system has, which must come from the system: the
+# C runtime, the GPU and display stack (Mesa's drivers load the system's
+# copies, and two of one would clash), and fonts (the system's fontconfig
+# reads its own configuration). Everything else the app links is bundled.
+HOST_LIBRARIES = re.compile(
+    r"(linux-vdso|ld-linux.*|libc|libm|libdl|libpthread|librt|libutil|libresolv|libanl|libgcc_s|libstdc\+\+"
+    r"|libX11|libX11-xcb|libxcb.*|libXau|libXdmcp|libGL|libGLX|libEGL|libGLdispatch|libOpenGL|libGLESv2|libgbm|libdrm"
+    r"|libwayland-.*|libfontconfig|libfreetype|libexpat|libz|libbz2|libbrotli.*|libuuid)\.so[.0-9]*")
+
+
+def linked_libraries(paths: list[Path], runtime: Path) -> dict[str, Path]:
+    """soname → file for everything `paths` load (ldd: the whole closure)."""
+    env = dict(os.environ, LD_LIBRARY_PATH=str(runtime / "lib"))
+    found: dict[str, Path] = {}
+    for path in paths:
+        out = subprocess.run(["ldd", str(path)], check=True, capture_output=True, text=True, env=env).stdout
+        for line in out.splitlines():
+            match = re.match(r"\s*(\S+) => (/\S+) \(", line)
+            if match:
+                found.setdefault(match.group(1), Path(match.group(2)))
+            elif "not found" in line:
+                sys.exit(f"{path}: {line.strip()}")
+    return found
+
+
+def bundle_runtime(appdir: Path, runtime: Path) -> list[str]:
+    """Copy the GTK runtime the binary links (bundled/build-runtime.sh) into
+    usr/lib/reze/lib and point the binary and every library there with
+    RUNPATH. Returns the bundled sonames."""
+    reze = appdir / "usr/lib/reze"
+    libdir = reze / "lib"
+    loaders = libdir / "gdk-pixbuf-2.0/2.10.0/loaders"
+    loaders.mkdir(parents=True)
+    # SVG icons: librsvg's loader, from the build system (AlmaLinux 9).
+    svg = next((p for d in ("/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib")
+                for p in Path(d).glob("gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so")), None)
+    if svg is None:
+        sys.exit("librsvg's gdk-pixbuf loader is missing (install librsvg2)")
+    shutil.copy2(svg, loaders / svg.name)
+    binary = reze / "bin/reze"
+    libraries = linked_libraries([binary, loaders / svg.name], runtime)
+    bundled = []
+    (libdir / "fallback").mkdir()
+    for soname, source in sorted(libraries.items()):
+        if HOST_LIBRARIES.fullmatch(soname):
+            continue
+        name = f"fallback/{soname}" if FALLBACK_LIBRARIES.fullmatch(soname) else soname
+        shutil.copyfile(source.resolve(), libdir / name)
+        (libdir / name).chmod(0o755)
+        bundled.append(name)
+    patchelf = shutil.which("patchelf") or sys.exit("patchelf is required")
+    for path, origin in ([(binary, "$ORIGIN/../lib"), (loaders / svg.name, "$ORIGIN/../../..")] +
+                         [(libdir / name, "$ORIGIN/.." if name.startswith("fallback/") else "$ORIGIN")
+                          for name in bundled]):
+        subprocess.run([patchelf, "--set-rpath", origin, str(path)], check=True)
+    # The loader cache, relative to usr/lib/reze (gdk-pixbuf finds it from
+    # /proc/self/exe: bin/../lib/gdk-pixbuf-2.0/2.10.0/loaders.cache).
+    query = subprocess.run([str(runtime / "bin/gdk-pixbuf-query-loaders"), str(loaders / svg.name)], check=True,
+                           capture_output=True, text=True, env=dict(os.environ, LD_LIBRARY_PATH=str(runtime / "lib"))).stdout
+    cache = query.replace(f'"{loaders / svg.name}"', f'"lib/gdk-pixbuf-2.0/2.10.0/loaders/{svg.name}"')
+    if "lib/gdk-pixbuf-2.0/2.10.0/loaders/" not in cache or str(appdir) in cache:
+        sys.exit("could not write the relative gdk-pixbuf loader cache")
+    (libdir / "gdk-pixbuf-2.0/2.10.0/loaders.cache").write_text(cache)
+    schemas = reze / "share/glib-2.0/schemas"
+    schemas.mkdir(parents=True)
+    for schema in sorted((runtime / "share/glib-2.0/schemas").glob("org.gtk.gtk4.*.xml")):
+        shutil.copy2(schema, schemas / schema.name)
+    subprocess.run([str(runtime / "bin/glib-compile-schemas"), str(schemas)], check=True,
+                   env=dict(os.environ, LD_LIBRARY_PATH=str(runtime / "lib")))
+    # Licences: the libraries are LGPL; their versions and sources.
+    versions = (runtime / "VERSIONS").read_text() if (runtime / "VERSIONS").is_file() else ""
+    (appdir / "usr/share/licenses/reze/BUNDLED-LIBRARIES.txt").write_text(
+        "This AppImage carries GTK 4 and the libraries below (LGPL-2.1-or-later and\n"
+        "compatible licences), built from unmodified upstream sources by\n"
+        "packaging/linux/bundled/build-runtime.sh in Reze's repository.\n\n"
+        + versions + "\nBundled files:\n" + "".join(f"  {name}\n" for name in bundled))
+    return bundled
 
 
 def build_appimage(args) -> Path:
@@ -185,7 +286,9 @@ def build_appimage(args) -> Path:
     out = args.out / f"Reze-{ver}-x86_64.AppImage"
     with tempfile.TemporaryDirectory(dir=args.out) as work:
         appdir = staging.stage(Path(work) / "Reze.AppDir", "appimage", gtk, engine)
-        (appdir / "AppRun").write_text(APPRUN)
+        if args.runtime_prefix:
+            bundle_runtime(appdir, args.runtime_prefix)
+        (appdir / "AppRun").write_text(APPRUN.replace("@RUNTIME@", APPRUN_RUNTIME if args.runtime_prefix else ""))
         (appdir / "AppRun").chmod(0o755)
         shutil.copyfile(appdir / f"usr/share/applications/{APP_ID}.desktop", appdir / f"{APP_ID}.desktop")
         shutil.copyfile(appdir / f"usr/share/icons/hicolor/256x256/apps/{APP_ID}.png", appdir / f"{APP_ID}.png")
@@ -574,6 +677,8 @@ def main(argv: list[str]) -> int:
     appimage = command("appimage", needs_binaries=True)
     appimage.add_argument("--tool", type=Path, help="appimagetool")
     appimage.add_argument("--runtime", type=Path, help="AppImage type2 runtime (otherwise appimagetool fetches it)")
+    appimage.add_argument("--gtk-runtime", dest="runtime_prefix", type=Path,
+                          help="bundle this GTK runtime (bundled/build-runtime.sh's PREFIX) for older systems")
     command("tarball", needs_binaries=True)
     command("rpm-spec")
     for name in ("pkgbuild", "flatpak"):

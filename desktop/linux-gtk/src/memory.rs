@@ -78,6 +78,9 @@ pub(super) fn single_gpu_stack() {
     if CHOSEN.iter().any(|name| std::env::var_os(name).is_some())
         || std::env::var("REZE_GPU").is_ok_and(|value| value.eq_ignore_ascii_case("gl"))
         || no_vulkan_marker().exists()
+        // GTK draws with Vulkan by default from 4.16; older GTK (Ubuntu
+        // 24.04's 4.14, the AppImage's) draws with GL and needs EGL open.
+        || gtk::check_version(4, 16, 0).is_some()
     {
         return;
     }

@@ -109,8 +109,24 @@ the launcher without starting it.
 Uninstall what the installer set up, including the repository configuration
 and its key: `curl -fsSL https://yashmahawa.github.io/reze/install.sh | sh -s -- --uninstall`.
 
-The GTK app needs GTK ≥ 4.14 and Pango ≥ 1.56 (Debian 13, Ubuntu 25.04,
-Fedora 41, Arch or newer). The AppImage uses the system's GTK.
+The packages (deb, rpm, pacman, tarball) use the system's GTK and need
+GTK ≥ 4.14 and glibc ≥ 2.39: Ubuntu 24.04 (and Mint 22, Pop!_OS 24.04),
+Debian 13, Fedora 40, Arch or newer. Pango 1.50 is enough; on Pango older
+than 1.56 the bundled and imported fonts are added through fontconfig.
+
+The AppImage carries its own GTK 4.14, Pango, GLib and gdk-pixbuf, built
+on AlmaLinux 9 by `bundled/build-runtime.sh` (`package.py appimage
+--gtk-runtime PREFIX` copies what the binary links and sets RUNPATH), so
+it needs only glibc ≥ 2.34: Ubuntu 22.04 (Mint 21, Pop!_OS 22.04), Debian
+12, openSUSE Leap 15.6, RHEL/Alma/Rocky 9, Fedora 39 and everything newer.
+The GPU drivers (Mesa, libglvnd), X11/Wayland client libraries, fontconfig
+and FreeType come from the system. `install.sh` checks the system's GTK
+and glibc (`install.sh --check` says which build fits) and installs the
+package where it can run, otherwise the AppImage; a package that cannot
+run is removed. What the AppImage lacks against the packages: the GL
+renderer only (no Vulkan), no GStreamer (the Lazy Sunday meow is silent),
+GTK's own dialogs in English, and on X11 no IBus/Fcitx input method
+(Wayland's text-input works).
 
 ## Versions and pre-releases
 

@@ -9,7 +9,7 @@ pkgdesc='@SUMMARY@'
 arch=('x86_64')
 url='@URL@'
 license=('MIT' 'OFL-1.1' 'Apache-2.0')
-depends=('gtk4>=4.14' 'pango>=1.56' 'glib2' 'cairo' 'gdk-pixbuf2' 'graphene' 'enchant'
+depends=('gtk4>=4.14' 'pango>=1.50' 'glib2' 'cairo' 'gdk-pixbuf2' 'graphene' 'enchant'
          'gcc-libs' 'glibc' 'hicolor-icon-theme' 'shared-mime-info')
 optdepends=('python: AI agent tools and MCP server (Python 3.10+)'
             'curl: in-app update checks'

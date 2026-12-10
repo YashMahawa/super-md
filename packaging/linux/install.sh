@@ -7,7 +7,10 @@
 # Installs the app with your system's package manager from Reze's
 # signed repositories on GitHub Pages (apt on Debian/Ubuntu, pacman on Arch
 # and derivatives, dnf on Fedora), or else as an AppImage in ~/.local (no
-# root needed). Either way Reze appears in the app launcher with its
+# root needed). The packages use the system's GTK 4, so they need GTK 4.14
+# (Ubuntu 24.04, Debian 13, Fedora 40 or newer); on older systems (Ubuntu
+# 22.04, Debian 12, openSUSE Leap 15.6, RHEL 9…) the AppImage, which
+# carries its own GTK, is installed instead. Either way Reze appears in the app launcher with its
 # icon and opens .smd files. Also installs the `reze` command and the
 # MCP runtime, and can set up the Reze skill and MCP server in the AI
 # agents it finds (Claude Code, Claude Desktop, Codex, Antigravity, Gemini
@@ -15,6 +18,7 @@
 #
 # Options:
 #   --appimage        always install the AppImage, even if a package exists
+#   --check           say which build fits this system (package or AppImage)
 #   --agents          set up every detected agent without asking
 #   --no-agents       do not touch any agent
 #   --yes             answer yes to every question (agents included)
@@ -117,7 +121,8 @@ while [ $# -gt 0 ]; do
         --uninstall) action="uninstall" ;;
         --purge) purge=1 ;;
         --remove-user-install) action="remove-user-install" ;;
-        --help|-h) sed -n '2,32p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --check) action="check" ;;
+        --help|-h) sed -n '2,35p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1 (see --help)" ;;
     esac
     shift
@@ -174,6 +179,77 @@ exists() { # URL
         file://*) [ -f "${1#file://}" ] ;;
         *) have curl && curl -fsSL --proto '=https' --tlsv1.2 -o /dev/null "$1" 2>/dev/null ;;
     esac
+}
+
+# ── Which build fits this system ─────────────────────────────────────────
+
+# The deb, rpm and pacman packages use the system's GTK and are built on
+# Ubuntu 24.04: they need GTK 4.14 and glibc 2.39 (Ubuntu 24.04, Mint 22,
+# Pop!_OS 24.04, Debian 13, Fedora 40, Arch and newer). Older systems
+# (Ubuntu 22.04, Debian 12, openSUSE Leap 15.6, RHEL/Alma/Rocky 9, Fedora
+# 39) get the AppImage, which carries its own GTK and needs glibc 2.34.
+NEED_GTK=4.14.0
+NEED_GLIBC=2.39
+
+version_ge() { # A B: is dotted version A at least B?
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        n = split(a, x, "."); m = split(b, y, "."); if (m > n) n = m
+        for (i = 1; i <= n; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+        exit 0 }'
+}
+
+# GTK 4's version: pkg-config, else the installed library's file name
+# (libgtk-4.so.1.1400.2 is 4.14.2), else what the package manager would
+# install. Empty when nothing says.
+system_gtk_version() {
+    if [ -n "${SUPERMD_TEST_GTK_VERSION+set}" ]; then printf '%s\n' "$SUPERMD_TEST_GTK_VERSION"; return 0; fi
+    if have pkg-config; then
+        found=$(pkg-config --modversion gtk4 2>/dev/null || true)
+        if [ -n "$found" ]; then printf '%s\n' "$found"; return 0; fi
+    fi
+    found=""
+    for file in "$SYSTEM_ROOT"/usr/lib/x86_64-linux-gnu/libgtk-4.so.1.* "$SYSTEM_ROOT"/usr/lib64/libgtk-4.so.1.* \
+        "$SYSTEM_ROOT"/usr/lib/libgtk-4.so.1.*; do
+        [ -f "$file" ] || continue
+        rest=${file##*.so.1.}
+        case "$rest" in [0-9]*.[0-9]*) ;; *) continue ;; esac
+        minor=${rest%%.*} micro=${rest#*.}
+        candidate="4.$((minor / 100)).${micro%%[!0-9]*}"
+        if [ -z "$found" ] || ! version_ge "$found" "$candidate"; then found=$candidate; fi
+    done
+    if [ -n "$found" ]; then printf '%s\n' "$found"; return 0; fi
+    [ -z "$SYSTEM_ROOT" ] || return 0
+    if have apt-cache; then
+        apt-cache policy libgtk-4-1 2>/dev/null | sed -n 's/^ *Candidate: *\([0-9]*:\)\{0,1\}\([0-9][0-9.]*\).*/\2/p' | head -n1
+    elif have dnf; then
+        dnf -q repoquery --latest-limit 1 --qf '%{version}\n' gtk4 2>/dev/null | grep -E '^[0-9]' | head -n1
+    elif have zypper; then
+        zypper -q --non-interactive info libgtk-4-1 2>/dev/null | sed -n 's/^Version *: *\([0-9][0-9.]*\).*/\1/p' | head -n1
+    elif have pacman; then
+        pacman -Si gtk4 2>/dev/null | sed -n 's/^Version *: *\([0-9]*:\)\{0,1\}\([0-9][0-9.]*\).*/\2/p' | head -n1
+    fi
+}
+
+system_glibc_version() {
+    if [ -n "${SUPERMD_TEST_GLIBC_VERSION+set}" ]; then printf '%s\n' "$SUPERMD_TEST_GLIBC_VERSION"; return 0; fi
+    getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \([0-9][0-9.]*\).*/\1/p'
+}
+
+# Sets $fit to "package" when the system packages can run here,
+# "appimage" when they cannot, or "unknown" when GTK's version could not be
+# found (the package manager then decides: a failed install falls back to
+# the AppImage), and $fit_reason to why.
+check_system() {
+    gtk=$(system_gtk_version) glibc=$(system_glibc_version)
+    if [ -n "$gtk" ] && ! version_ge "$gtk" "$NEED_GTK"; then
+        fit=appimage fit_reason="GTK $gtk is older than $NEED_GTK"
+    elif [ -n "$glibc" ] && ! version_ge "$glibc" "$NEED_GLIBC"; then
+        fit=appimage fit_reason="glibc $glibc is older than $NEED_GLIBC"
+    elif [ -z "$gtk" ]; then
+        fit=unknown fit_reason="GTK 4's version is unknown"
+    else
+        fit=package fit_reason="GTK $gtk${glibc:+, glibc $glibc}"
+    fi
 }
 
 # ── Package-manager installs ─────────────────────────────────────────────
@@ -546,6 +622,15 @@ setup_agents() {
 do_install() {
     mkdir -p "$STATE"
     pin_markdown_default
+    fit=unknown fit_reason=""
+    if [ -z "$method" ]; then
+        check_system
+        if [ "$fit" = appimage ]; then
+            say "This system's libraries are too old for the Reze packages ($fit_reason)."
+            note "Installing the AppImage, which carries its own GTK."
+            method=appimage
+        fi
+    fi
     if [ -z "$method" ] && [ -z "$from" ] && can_root; then
         if have apt-get && install_apt; then method=apt
         elif have pacman && install_pacman; then method=pacman
@@ -558,6 +643,17 @@ do_install() {
         migrate_user_install
     else
         method=appimage
+        # A system package that cannot run here goes: one copy of Reze only.
+        if [ "$fit" = appimage ] && system_installed; then
+            if [ -n "$SYSTEM_ROOT" ]; then
+                say "Removing the system package of Reze, which cannot run here (test: skipped)"
+            elif can_root; then
+                say "Removing the system package of Reze, which cannot run here"
+                remove_packages ""
+            else
+                note "A system package of Reze is installed but cannot run here; the AppImage in ~/.local runs instead."
+            fi
+        fi
         if system_installed; then
             say "Reze is also installed system-wide by your package manager."
             if [ "$assume_yes" = 0 ] && ask "Keep only the system package (skip the AppImage, move any user copy aside)?"; then
@@ -582,40 +678,47 @@ do_install() {
     note "Uninstall: curl -fsSL $PAGES/install.sh | sh -s -- --uninstall"
 }
 
-do_uninstall() {
-    method=$(cat "$STATE/method" 2>/dev/null || echo "")
-    if [ -f "$CONFIG/reze/agent-integrations.json" ] || [ -f "$CONFIG/super-md/agent-integrations.json" ]; then
-        say "Removing Reze from your AI agents"
-        reze_command agent integrations uninstall >/dev/null 2>&1 || note "Could not reach the reze command; agent configs were left as they are."
-    fi
+# Remove the package (deb, rpm, pacman, AUR) and Reze's repository.
+remove_packages() { # METHOD (the installer's record; may be empty)
     # Repositories are removed even when this HOME has no record of them.
-    if [ "$method" = apt ] || [ -f /etc/apt/sources.list.d/reze.sources ] || [ -f "$OLD_APT_SOURCES" ]; then
+    if [ "$1" = apt ] || [ -f /etc/apt/sources.list.d/reze.sources ] || [ -f "$OLD_APT_SOURCES" ] ||
+        { have dpkg && dpkg -s reze >/dev/null 2>&1; }; then
         say "Removing the package and the Reze apt repository"
         for package in reze super-md; do
             if dpkg -s "$package" >/dev/null 2>&1; then as_root env DEBIAN_FRONTEND=noninteractive apt-get remove -y "$package" </dev/null || true; fi
         done
         remove_apt_repo || true
     fi
-    if [ "$method" = pacman ] || grep -qx -e '\[reze\]' -e '\[super-md\]' "$PACMAN_CONF" 2>/dev/null; then
+    if [ "$1" = pacman ] || grep -qx -e '\[reze\]' -e '\[super-md\]' "$PACMAN_CONF" 2>/dev/null; then
         say "Removing the package and the Reze pacman repository"
         for package in reze super-md; do
             if pacman -Q "$package" >/dev/null 2>&1; then as_root pacman -Rns --noconfirm "$package" </dev/null || true; fi
         done
         remove_pacman_repo || true
     fi
-    if [ "$method" = dnf ] || [ -f "$YUM_REPO" ] || [ -f "$OLD_YUM_REPO" ]; then
+    if [ "$1" = dnf ] || [ -f "$YUM_REPO" ] || [ -f "$OLD_YUM_REPO" ] ||
+        { have dnf && have rpm && rpm -q reze >/dev/null 2>&1; }; then
         say "Removing the package and the Reze dnf repository"
         for package in reze super-md; do
             if rpm -q "$package" >/dev/null 2>&1; then as_root dnf -y remove "$package" </dev/null || true; fi
         done
         remove_dnf_repo || true
     fi
-    if [ "$method" = aur ]; then
+    if [ "$1" = aur ]; then
         say "Removing the package"
         for package in reze-bin super-md-bin; do
             if pacman -Q "$package" >/dev/null 2>&1; then as_root pacman -R --noconfirm "$package" </dev/null || true; fi
         done
     fi
+}
+
+do_uninstall() {
+    method=$(cat "$STATE/method" 2>/dev/null || echo "")
+    if [ -f "$CONFIG/reze/agent-integrations.json" ] || [ -f "$CONFIG/super-md/agent-integrations.json" ]; then
+        say "Removing Reze from your AI agents"
+        reze_command agent integrations uninstall >/dev/null 2>&1 || note "Could not reach the reze command; agent configs were left as they are."
+    fi
+    remove_packages "$method"
     say "Removing the app files"
     for command in "$BIN/reze" "$BIN/super-md"; do
         if ours "$command"; then rm -f "$command"
@@ -651,6 +754,13 @@ do_uninstall() {
 
 case "$action" in
     uninstall) do_uninstall ;;
+    check)
+        check_system
+        case "$fit" in
+            package) echo "package: the system packages fit ($fit_reason)" ;;
+            appimage) echo "appimage: the AppImage with its own GTK fits ($fit_reason)" ;;
+            *) echo "unknown: $fit_reason; the installer tries the package, then the AppImage" ;;
+        esac ;;
     remove-user-install)
         if [ -z "$(user_install_files)" ]; then say "There is no user install of Reze in ~/.local."
         else

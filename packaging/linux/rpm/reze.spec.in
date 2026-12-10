@@ -18,7 +18,7 @@ Provides:       super-md = %{version}-%{release}
 Obsoletes:      super-md < %{version}-%{release}
 
 Requires:       gtk4 >= 4.14
-Requires:       pango >= 1.56
+Requires:       pango >= 1.50
 Requires:       enchant2
 Requires:       hicolor-icon-theme
 Requires:       shared-mime-info
