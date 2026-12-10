@@ -754,7 +754,8 @@ impl Delegate {
             let target: &AnyObject = self;
             Settings::new(self.mtm(), target, sel!(schemeChosen:), sel!(accentChosen:))
         });
-        settings.show(&self.ivars().appearance.borrow());
+        let (scheme, _) = self.ink();
+        settings.show(&self.ivars().appearance.borrow(), scheme);
     }
 
     /// Save one appearance choice and repaint with it.
@@ -767,6 +768,10 @@ impl Delegate {
             }
         }
         self.apply_appearance();
+        if let Some(settings) = self.ivars().settings.get() {
+            let (scheme, _) = self.ink();
+            settings.refresh(&self.ivars().appearance.borrow(), scheme);
+        }
     }
 
     /// Whether macOS itself is dark.

@@ -12,7 +12,9 @@ use serde_json::Value;
 pub struct Settings {
     pub window: Retained<NSWindow>,
     pub scheme: Retained<NSPopUpButton>,
+    /// The chosen theme colour; hidden, the swatches choose through it.
     pub accent: Retained<NSPopUpButton>,
+    pub swatches: Retained<crate::swatches::Swatches>,
 }
 
 fn popup(
@@ -35,7 +37,7 @@ fn popup(
 
 impl Settings {
     pub fn new(mtm: MainThreadMarker, target: &AnyObject, scheme_action: Sel, accent_action: Sel) -> Self {
-        let (width, height) = (440.0, 170.0);
+        let (width, height) = (crate::swatches::Swatches::width() + 48.0, 236.0);
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
@@ -54,7 +56,7 @@ impl Settings {
         heading.setFrame(NSRect::new(NSPoint::new(24.0, height - 44.0), NSSize::new(300.0, 22.0)));
         content.addSubview(&heading as &NSView);
 
-        let rows: [(&str, f64); 2] = [("Theme", height - 86.0), ("Theme colour", height - 126.0)];
+        let rows: [(&str, f64); 2] = [("Theme", height - 86.0), ("Theme colour", height - 128.0)];
         for (title, y) in rows {
             let label = NSTextField::labelWithString(&NSString::from_str(title), mtm);
             label.setFrame(NSRect::new(NSPoint::new(24.0, y + 3.0), NSSize::new(140.0, 20.0)));
@@ -75,22 +77,35 @@ impl Settings {
             target,
             accent_action,
         );
+        accent.setHidden(true);
         content.addSubview(&scheme as &NSView);
         content.addSubview(&accent as &NSView);
-        Self { window, scheme, accent }
+        // GTK's row of swatches, with its caption under it.
+        let caption = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        caption.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
+        caption.setFrame(NSRect::new(NSPoint::new(24.0, height - 214.0), NSSize::new(width - 48.0, 20.0)));
+        let swatches = crate::swatches::Swatches::new(mtm, NSPoint::new(23.0, height - 186.0), &accent, target, &caption);
+        content.addSubview(&swatches as &NSView);
+        content.addSubview(&caption as &NSView);
+        Self { window, scheme, accent, swatches }
     }
 
     /// Show the saved choices.
-    pub fn show(&self, value: &Value) {
+    pub fn show(&self, value: &Value, scheme_shown: &str) {
         let chosen = crate::theme::chosen_scheme(value);
         let scheme = crate::theme::SCHEMES.iter().position(|(id, _)| *id == chosen).unwrap_or(0);
         self.scheme.selectItemAtIndex(scheme as isize);
-        let accent = crate::theme::accent(value);
-        match crate::theme::ACCENTS.iter().position(|(id, _)| *id == accent) {
-            Some(index) => self.accent.selectItemAtIndex(index as isize),
-            // A custom seed or theme from another Reze: nothing listed is chosen.
-            None => self.accent.selectItemAtIndex(-1),
-        }
+        self.refresh(value, scheme_shown);
         self.window.makeKeyAndOrderFront(None);
+    }
+
+    /// Mark the saved theme colour and draw the swatches for `scheme`.
+    pub fn refresh(&self, value: &Value, scheme: &str) {
+        let accent = crate::theme::accent(value);
+        let index = crate::theme::ACCENTS.iter().position(|(id, _)| *id == accent);
+        // A custom seed or theme from another Reze: nothing listed is chosen.
+        self.accent.selectItemAtIndex(index.map_or(-1, |index| index as isize));
+        self.swatches.set_scheme(scheme);
+        self.swatches.set_chosen(index);
     }
 }
