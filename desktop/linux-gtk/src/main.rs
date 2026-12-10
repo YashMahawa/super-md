@@ -1907,6 +1907,19 @@ glib::ControlFlow::Break
         if heading.trim().is_empty() {
             return;
         }
+        // `\ref{x}` / `\eqref{x}`: the equation carrying `\label{x}`.
+        if let Some(label) = heading.trim().strip_prefix("eq-") {
+            let text = self.text();
+            let found = regex::Regex::new(&format!(r"\\label\s*\{{\s*{}\s*\}}", regex::escape(label)))
+                .ok()
+                .and_then(|pattern| pattern.find(&text))
+                .map(|found| text[..found.start()].rfind("$$").unwrap_or(found.start()));
+            match found {
+                Some(offset) => self.open_offset(offset),
+                None => self.notify(tr("Linked block not found.")),
+            }
+            return;
+        }
         if let Some(id) = heading.trim().strip_prefix('^') {
             if !self.open_block(id) {
                 self.notify(tr("Linked block not found."));
@@ -1935,6 +1948,12 @@ glib::ControlFlow::Break
     fn open_block(&self, id: &str) -> bool {
         let text = self.text();
         let Some(offset) = smd_document::editing::block_offset(&text, id) else { return false };
+        self.open_offset(offset);
+        true
+    }
+
+    /// Scroll the reader (or the editor) to a source offset.
+    fn open_offset(&self, offset: usize) {
         if self.preview.is_mapped() {
             if self.rendered_revision.get() != Some(self.revision.get()) {
                 self.render();
@@ -1953,7 +1972,6 @@ glib::ControlFlow::Break
                 reader.jump(&iter, 0.06);
             }
         }
-        true
     }
 
     fn reveal_linked_heading(self: &Rc<Self>, heading: String) {
@@ -2825,6 +2843,12 @@ fn preview_buffer_with(
                         ),
                     });
                 }
+                // `\tag{…}`: the equation's number beside it, as MathJax.
+                if let Some(number) = run.tag.as_deref().filter(|_| run.kind == RunKind::DisplayMath) {
+                    text.push_str("\u{2003}\u{2003}");
+                    text.push_str(number);
+                    offset += 2 + number.chars().count() as i32;
+                }
                 if run.kind == RunKind::Image {
                     if let Some(target) = run.target.as_ref() {
                         let size = block.image_size(position).map(|size| (size.width, size.height));
@@ -3476,6 +3500,16 @@ mod html_read_tests {
         note.check_disk();
         assert_eq!(note.text().as_str(), "My unsaved edit\n");
         assert!(note.disk_notice.get());
+    }
+
+    #[gtk::test]
+    fn tagged_equations_show_their_number_and_refs_link() {
+        let note = "See \\eqref{euler}.\n\n$$\ne^{i\\pi}+1=0 \\tag{1} \\label{euler}\n$$\n";
+        let blocks = smd_document::rich_presentation_html(note);
+        let (buffer, ..) = preview_buffer_with(&blocks, 18.0, false, false, &Default::default());
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).to_string();
+        assert!(text.starts_with("See (1).") && text.contains("\u{2003}\u{2003}(1)") && !text.contains("\\label"), "{text}");
+        assert_eq!(links::href_at(&buffer.iter_at_offset(5)).as_deref(), Some("#eq-euler"));
     }
 
     #[gtk::test]

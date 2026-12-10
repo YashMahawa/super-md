@@ -75,7 +75,7 @@ mod tests {
     use super::*;
 
     fn text(text: &str) -> Run {
-        Run { text: text.to_owned(), kind: RunKind::Text, marks: 0, target: None, source_syntax: None, link: None }
+        Run { text: text.to_owned(), kind: RunKind::Text, marks: 0, target: None, source_syntax: None, link: None, tag: None, anchors: Vec::new() }
     }
 
     #[test]

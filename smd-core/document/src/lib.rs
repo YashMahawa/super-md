@@ -77,6 +77,13 @@ pub struct Run {
     /// For a picture inside a link (a YouTube card), where the link goes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// A display equation's number from `\tag{…}` ("(3)"; `\tag*` as
+    /// written), drawn at the right margin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// The `\label{…}`s of a display equation, as `eq-<label>` anchors.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<String>,
 }
 
 #[derive(Default, PartialEq, Eq, Hash, Serialize)]
@@ -296,6 +303,8 @@ impl Reader {
             link: if kind == RunKind::Image { self.link.clone() } else { None },
             target,
             source_syntax: None,
+            tag: None,
+            anchors: Vec::new(),
         });
     }
 
@@ -671,6 +680,8 @@ impl Reader {
                         target: None,
                         source_syntax: None,
                         link: None,
+                        tag: None,
+                        anchors: Vec::new(),
                     }],
                     details: Some(Details { open: open.open, body: end - open.start }),
                     source_start: Some(open.source),
@@ -1086,7 +1097,72 @@ fn parse_presentation(source: &str, callouts: bool, html: bool) -> Vec<Block> {
     }
     reader.flush();
     reader.finish_html();
+    if callouts {
+        number_equations(&mut reader.output);
+    }
     reader.output
+}
+
+/// `\tag`, `\label`, `\ref` and `\eqref` as MathJax and Obsidian read them:
+/// a tagged display equation shows its number at the margin, and a
+/// reference in prose becomes a link (`#eq-<label>`) to it.
+fn number_equations(blocks: &mut [Block]) {
+    let command = regex::Regex::new(r"\\(tag\*?|label)\s*\{([^{}]*)\}").unwrap();
+    let mut labels = std::collections::HashMap::new();
+    for block in blocks.iter_mut() {
+        for run in block.runs.iter_mut().filter(|run| run.kind == RunKind::DisplayMath) {
+            if !run.text.contains("\\tag") && !run.text.contains("\\label") {
+                continue;
+            }
+            let mut tag = None;
+            for found in command.captures_iter(&run.text) {
+                let value = found[2].trim().to_string();
+                if found[1].starts_with("tag") {
+                    tag = Some(if &found[1] == "tag*" { value } else { format!("({value})") });
+                } else {
+                    run.anchors.push(format!("eq-{value}"));
+                }
+            }
+            for anchor in &run.anchors {
+                labels.entry(anchor.clone()).or_insert_with(|| tag.clone());
+            }
+            run.text = command.replace_all(&run.text, "").trim().to_string();
+            run.tag = tag;
+        }
+    }
+    if labels.is_empty() {
+        return;
+    }
+    let reference = regex::Regex::new(r"\\(eqref|ref)\s*\{([^{}]*)\}").unwrap();
+    for block in blocks.iter_mut() {
+        if !block.runs.iter().any(|run| run.kind == RunKind::Text && run.target.is_none() && run.text.contains("ref")) {
+            continue;
+        }
+        let mut runs = Vec::with_capacity(block.runs.len());
+        for run in std::mem::take(&mut block.runs) {
+            if run.kind != RunKind::Text || run.target.is_some() || !reference.is_match(&run.text) {
+                runs.push(run);
+                continue;
+            }
+            let mut last = 0;
+            for found in reference.captures_iter(&run.text) {
+                let whole = found.get(0).unwrap();
+                let anchor = format!("eq-{}", found[2].trim());
+                let Some(tag) = labels.get(&anchor) else { continue };
+                let number = tag.clone().unwrap_or_else(|| "?".into());
+                let shown = if &found[1] == "ref" { number.trim_start_matches('(').trim_end_matches(')').to_string() } else { number };
+                if whole.start() > last {
+                    runs.push(Run { text: run.text[last..whole.start()].to_string(), ..run.clone() });
+                }
+                runs.push(Run { text: shown, target: Some(format!("#{anchor}")), ..run.clone() });
+                last = whole.end();
+            }
+            if last < run.text.len() {
+                runs.push(Run { text: run.text[last..].to_string(), ..run });
+            }
+        }
+        block.runs = runs;
+    }
 }
 
 fn callout_kind(source: &str) -> Option<String> {
@@ -1458,5 +1534,18 @@ mod table_source_tests {
         assert_eq!(fold("> [!answer]- Show the answer\n> 42\n"), Some((Some(false), "Show the answer".into())));
         assert_eq!(fold("> [!tip]+ Open\n> body\n"), Some((Some(true), "Open".into())));
         assert_eq!(fold("> [!note] Plain\n> body\n"), Some((None, "Plain".into())));
+    }
+
+    #[test]
+    fn tagged_equations_number_and_references_link() {
+        let note = "See \\eqref{euler} and \\ref{euler}.\n\n$$\ne^{i\\pi}+1=0 \\tag{1} \\label{euler}\n$$\n";
+        let blocks = rich_presentation(note);
+        let math = blocks.iter().flat_map(|b| &b.runs).find(|r| r.kind == RunKind::DisplayMath).unwrap();
+        assert_eq!(math.tag.as_deref(), Some("(1)"));
+        assert_eq!(math.anchors, vec!["eq-euler".to_string()]);
+        assert!(!math.text.contains("\\tag") && !math.text.contains("\\label"), "{}", math.text);
+        let links: Vec<_> = blocks[0].runs.iter().filter(|r| r.target.is_some()).map(|r| (r.text.as_str(), r.target.as_deref().unwrap())).collect();
+        assert_eq!(links, vec![("(1)", "#eq-euler"), ("1", "#eq-euler")]);
+        assert_eq!(blocks[0].runs.iter().map(|r| r.text.as_str()).collect::<String>(), "See (1) and 1.");
     }
 }

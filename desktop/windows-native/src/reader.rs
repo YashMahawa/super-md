@@ -71,6 +71,8 @@ fn with_cells(
             target,
             source_syntax: None,
             link: None,
+            tag: None,
+            anchors: Vec::new(),
         };
         if !view.text.is_empty() {
             out.push(Block {

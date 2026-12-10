@@ -263,6 +263,8 @@ fn label(text: String, level: u8) -> Block {
             target: None,
             source_syntax: None,
             link: None,
+            tag: None,
+            anchors: Vec::new(),
         }],
         ..Block::default()
     }
