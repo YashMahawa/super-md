@@ -43,6 +43,26 @@ pub static NOTE_DIR: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::M
 pub static CLICKED_LINK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 pub const READER_LINK: u32 = WM_APP + 26;
 
+/// The block an in-note link points at: the equation labelled `eq-x`, or
+/// the heading whose slug (or text) matches.
+pub(crate) fn anchor_block(blocks: &[Block], fragment: &str) -> Option<usize> {
+    let fragment = percent_decode(fragment);
+    if fragment.starts_with("eq-") {
+        return blocks.iter().position(|block| block.runs.iter().any(|run| run.anchors.iter().any(|anchor| *anchor == fragment)));
+    }
+    let slug = |text: &str| {
+        text.trim()
+            .to_lowercase()
+            .chars()
+            .filter_map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { Some(c) } else if c.is_whitespace() { Some('-') } else { None })
+            .collect::<String>()
+    };
+    let wanted = slug(&fragment);
+    blocks.iter().position(|block| {
+        block.kind == BlockKind::Heading && slug(&block.runs.iter().map(|run| run.text.as_str()).collect::<String>()) == wanted
+    })
+}
+
 /// Where a note link points: (file, heading), relative to the note.
 pub fn local_note(target: &str) -> Option<std::path::PathBuf> {
     if target.contains("://") || target.starts_with("mailto:") || target.starts_with('#') {
@@ -3042,6 +3062,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 if collapsed { surface.link_at(x, y) } else { None }
             };
             ReleaseCapture();
+            // A link inside the note (`#heading`, `\ref`'s `#eq-x`) scrolls here.
+            if let Some(fragment) = clicked.as_deref().and_then(|target| target.strip_prefix('#')) {
+                let mut surface = state.borrow_mut();
+                if let Some(top) = anchor_block(&surface.blocks, fragment).and_then(|index| surface.offsets.get(index).copied()) {
+                    surface.scroll = (top - surface.view_height() * 0.20).clamp(0.0, surface.max_scroll());
+                    surface.reveal_scrollbar(hwnd);
+                    drop(surface);
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                return 0;
+            }
             if let Some(target) = clicked {
                 if let Ok(mut slot) = CLICKED_LINK.lock() {
                     *slot = Some(target);

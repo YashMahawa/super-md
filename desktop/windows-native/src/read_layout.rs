@@ -631,6 +631,16 @@ impl Typography {
                     self.line(std::slice::from_ref(fragment), style, width, zoom, true)?;
                 line.x = indent + padding + (width - line.width).max(0.0) / 2.0;
                 line.y = y + gap;
+                // `\tag{…}`: the number at the right margin, as MathJax.
+                let number = fragment.run.and_then(|run| run.tag.as_deref()).map(|tag| {
+                    self.line(&[Fragment::code(tag, fragment.start, None)], style, width, zoom, false)
+                });
+                if let Some(Ok(mut number)) = number {
+                    number.x = indent + padding + width - number.width;
+                    number.y = line.y + (line.height - number.height).max(0.0) / 2.0;
+                    line.x = line.x.min(number.x - line.width - 12.0 * zoom).max(indent + padding);
+                    lines.push(number);
+                }
                 y += line.height + 2.0 * gap;
                 scroll_width = scroll_width.max(line.width + padding * 2.0);
                 lines.push(line);
