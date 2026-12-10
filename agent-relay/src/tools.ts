@@ -9,6 +9,8 @@ export type Pending = { resolve: (value: { result?: unknown; error?: string }) =
 export type Device = {
   deviceId: string; displayName: string; platform: "android" | "desktop"; deviceKeyHash: string;
   socket: WebSocket | null; pending: Map<string, Pending>; lastSeen: number; jpegPreview: boolean;
+  /** Set once the device has opened its socket; until then it is a pending enrollment. */
+  connectedOnce?: boolean;
 };
 export type Group = { groupId: string; connectorHash: string; pairingHash: string; devices: Map<string, Device> };
 export type JpegCaptureRequest = Omit<RpcRequest, "requestId" | "action" | "tabId" | "width"> & { action: "render_tab" | "get_diagram_image"; tabId: string; width: number };
@@ -58,12 +60,12 @@ export function imageResult(response: { result?: unknown; error?: string }) {
   return { content: [{ type: "image" as const, data: bytes.toString("base64"), mimeType: "image/png" }, { type: "text" as const, text: JSON.stringify({ mimeType: "image/png", byteLength: bytes.length, width: image.width, height: image.height, revision: image.revision, serverMs: image.serverMs, metadata }) }] };
 }
 
-export async function jpegImageResult(response: { result?: unknown; error?: string }, width: number) {
+export async function jpegImageResult(response: { result?: unknown; error?: string }, width: number, tenant?: string) {
   if (response.error) return textResult({ error: response.error }, true);
   const image = response.result as Record<string, unknown> | undefined;
   if (!image || typeof image.revision !== "string" || (image.mime_type !== "image/png" && image.mime_type !== "image/jpeg")) return textResult({ error: "The app returned an invalid viewport image response." }, true);
   try {
-    const preview = await makeJpegPreview(decodeViewportBase64(image.data), width, image.mime_type, { width: image.width, height: image.height });
+    const preview = await makeJpegPreview(decodeViewportBase64(image.data), width, image.mime_type, { width: image.width, height: image.height }, tenant);
     return { content: [{ type: "image" as const, data: preview.data.toString("base64"), mimeType: "image/jpeg" }, { type: "text" as const, text: JSON.stringify({ mimeType: "image/jpeg", byteLength: preview.data.length, width: preview.width, height: preview.height, revision: image.revision, serverMs: image.serverMs, previewOnly: true }) }] };
   } catch (error) {
     return textResult({ error: error instanceof Error ? error.message : "Could not create the bounded JPEG viewport preview." }, true);
@@ -165,7 +167,7 @@ export function registerTools(server: McpServer, group: Group, deps: RelayTransp
     const selectedQuality = quality ?? "standard";
     const edge = width ?? (selectedQuality === "high" ? 1600 : 1000);
     const request = { action: "render_tab" as const, deviceId: selected, tabId: tab, width: edge };
-    return selectedQuality === "high" ? imageResult(await rpc(group, request)) : jpegImageResult(await jpegCaptureRpc(group, request), edge);
+    return selectedQuality === "high" ? imageResult(await rpc(group, request)) : jpegImageResult(await jpegCaptureRpc(group, request), edge, group.groupId);
   });
   server.registerTool("view_current", {
     description: "Use FIRST for the current Super MD page or selected/highlighted text. Returns the exact selection, surrounding Markdown, reading position and visible diagram references in one call, with an optional matching image. Set includeImage:false for selection/text-only questions.",
@@ -208,7 +210,7 @@ export function registerTools(server: McpServer, group: Group, deps: RelayTransp
       if (rendered.error) return toolResponse(rendered);
       const image = rendered.result as Record<string, unknown> | undefined;
       if (!image || image.revision !== context.revision) return textResult({ error: "The reading tab changed while its viewport was being captured; request the current view again." }, true);
-      const checked = selectedQuality === "high" ? imageResult(rendered) : await jpegImageResult(rendered, edge);
+      const checked = selectedQuality === "high" ? imageResult(rendered) : await jpegImageResult(rendered, edge, group.groupId);
       if ("isError" in checked && checked.isError) return checked;
       previewContent = checked.content.find((item) => item.type === "image") as { type: "image"; data: string; mimeType: string } | undefined;
       if (!previewContent) return textResult({ error: "The app returned an invalid viewport image response." }, true);
@@ -248,7 +250,7 @@ export function registerTools(server: McpServer, group: Group, deps: RelayTransp
       const selectedQuality = quality ?? "standard";
       const edge = width ?? (selectedQuality === "high" ? 1600 : 1000);
       const request = { action: "get_diagram_image" as const, deviceId: selected, tabId: tab, diagramId, expectedRevision, width: edge };
-      return selectedQuality === "high" ? imageResult(await rpc(group, request)) : jpegImageResult(await jpegCaptureRpc(group, request), edge);
+      return selectedQuality === "high" ? imageResult(await rpc(group, request)) : jpegImageResult(await jpegCaptureRpc(group, request), edge, group.groupId);
     }
     if (quality !== undefined) return textResult({ error: "quality is only supported for diagramAction image." }, true);
     return toolResponse(await rpc(group, { action, deviceId: selected, tabId: tab, diagramId, expectedRevision, offset, limit, width }));
@@ -265,7 +267,7 @@ export function registerTools(server: McpServer, group: Group, deps: RelayTransp
       const quality = options?.quality ?? "standard";
       const width = options?.width ?? (quality === "high" ? 1600 : 1000);
       const request = { action: "render_tab" as const, deviceId: selected, tabId: tab, expectedRevision, width };
-      return quality === "high" ? imageResult(await rpc(group, request)) : jpegImageResult(await jpegCaptureRpc(group, request), width);
+      return quality === "high" ? imageResult(await rpc(group, request)) : jpegImageResult(await jpegCaptureRpc(group, request), width, group.groupId);
     }
     if (options?.quality !== undefined || options?.width !== undefined) return textResult({ error: "Snapshot width and quality options are only supported for documentAction snapshot." }, true);
     let target = { deviceId: selected, tabId: tab };

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { boundedProperties, makeJpegPreview, MAX_PREVIEW_OUTPUT_BYTES, MAX_ACTIVE_PREVIEWS, MAX_QUEUED_PREVIEWS, normalizeReadingContext, previewQueueState, viewportContexts } from "./preview.js";
+import { boundedProperties, makeJpegPreview, MAX_PREVIEW_OUTPUT_BYTES, MAX_ACTIVE_PREVIEWS, MAX_QUEUED_PREVIEWS, MAX_PREVIEWS_PER_TENANT, normalizeReadingContext, previewQueueState, viewportContexts } from "./preview.js";
 
 test("reading context restores full-source pagination from the authoritative code-point length", () => {
   const legacy = {
@@ -56,16 +56,16 @@ test("JPEG preview rejects invalid headers and unsupported output bounds", async
 test("preview conversion bounds active work and queue, then recovers after saturation", async () => {
   const png = await sharp({ create: { width: 1600, height: 900, channels: 3, background: { r: 20, g: 90, b: 170 } } }).png().toBuffer();
   const tasks = Array.from({ length: MAX_ACTIVE_PREVIEWS + MAX_QUEUED_PREVIEWS + 1 }, () => makeJpegPreview(png, 800));
-  assert.deepEqual(previewQueueState(), { active: MAX_ACTIVE_PREVIEWS, queued: MAX_QUEUED_PREVIEWS });
+  assert.deepEqual(previewQueueState(), { active: MAX_ACTIVE_PREVIEWS, queued: MAX_QUEUED_PREVIEWS, tenants: 0 });
   const settled = await Promise.allSettled(tasks);
   assert.equal(settled.filter((result) => result.status === "fulfilled").length, MAX_ACTIVE_PREVIEWS + MAX_QUEUED_PREVIEWS);
   const rejected = settled.find((result) => result.status === "rejected");
   assert.ok(rejected && rejected.status === "rejected");
   assert.match(String(rejected.reason), /service is busy/);
-  assert.deepEqual(previewQueueState(), { active: 0, queued: 0 });
+  assert.deepEqual(previewQueueState(), { active: 0, queued: 0, tenants: 0 });
   const recovered = await makeJpegPreview(png, 800);
   assert.equal(recovered.width, 800);
-  assert.deepEqual(previewQueueState(), { active: 0, queued: 0 });
+  assert.deepEqual(previewQueueState(), { active: 0, queued: 0, tenants: 0 });
 });
 
 test("capture context is bounded and only replaces reading source at the matching revision", () => {
@@ -217,4 +217,15 @@ test("boundedProperties, normalizeReadingContext, and viewportContexts preserve 
   };
   assert.deepEqual(captured.captureContext.properties, expected);
   assert.deepEqual(captured.capturedReadingContext?.properties, expected);
+});
+
+test("one workspace cannot take every preview slot from the others", async () => {
+  const png = await sharp({ create: { width: 1200, height: 700, channels: 3, background: { r: 200, g: 40, b: 40 } } }).png().toBuffer();
+  const noisy = Array.from({ length: MAX_ACTIVE_PREVIEWS + MAX_QUEUED_PREVIEWS }, () => makeJpegPreview(png, 600, "image/png", undefined, "noisy"));
+  const quiet = makeJpegPreview(png, 600, "image/png", undefined, "quiet");
+  const settled = await Promise.allSettled(noisy);
+  assert.equal(settled.filter((result) => result.status === "fulfilled").length, MAX_PREVIEWS_PER_TENANT);
+  for (const result of settled) if (result.status === "rejected") assert.match(String(result.reason), /this workspace already has/i);
+  assert.equal((await quiet).width, 600);
+  assert.deepEqual(previewQueueState(), { active: 0, queued: 0, tenants: 0 });
 });

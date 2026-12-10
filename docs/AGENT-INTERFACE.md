@@ -330,10 +330,10 @@ with `read_tab`.
 
 For an export no larger than 3 MiB, `resources/read` returns Markdown as text
 and PDF/SMD as a binary resource blob. Larger exports must use the returned
-HTTPS `download.url`; it streams in 512 KiB chunks, supports at most four active
-downloads across the relay, and is capped at 128 MiB. The private URL expires
-after ten minutes and works only while the paired Reze device remains
-connected. The relay stores no export contents; it reads bounded chunks from
+HTTPS `download.url`; it streams in 512 KiB chunks, supports at most two active
+downloads per workspace (eight across the relay), and is capped at 128 MiB. The
+private URL expires after ten minutes and works only while the paired Reze
+device remains connected and registered; revoking the device ends it. The relay stores no export contents; it reads bounded chunks from
 the device as needed. Do not place base64 export bytes in model text. The
 native CLI can instead create and SHA-256-verify a new local file with
 `reze agent live --sessions-dir "$SESSIONS" download JOB_ID OUTPUT`; it

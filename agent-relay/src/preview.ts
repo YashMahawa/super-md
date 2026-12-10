@@ -5,6 +5,8 @@ export const MAX_PREVIEW_OUTPUT_BYTES = 3 * 1024 * 1024;
 export const MAX_PREVIEW_PIXELS = 16_000_000;
 export const MAX_ACTIVE_PREVIEWS = 2;
 export const MAX_QUEUED_PREVIEWS = 4;
+/** Active plus queued conversions one workspace may hold, so it cannot starve the others. */
+export const MAX_PREVIEWS_PER_TENANT = 2;
 
 export type JpegPreview = { data: Buffer; width: number; height: number; sourceMimeType: "image/png" | "image/jpeg" };
 export type ViewportContexts = {
@@ -15,14 +17,28 @@ export type ViewportContexts = {
 
 let activePreviews = 0;
 const previewQueue: Array<() => void> = [];
+const tenantPreviews = new Map<string, number>();
 
-function acquirePreviewSlot(): Promise<() => void> {
+function acquirePreviewSlot(tenant?: string): Promise<() => void> {
+  const held = tenant === undefined ? 0 : tenantPreviews.get(tenant) ?? 0;
+  if (tenant !== undefined && held >= MAX_PREVIEWS_PER_TENANT) throw new Error("This workspace already has the maximum number of viewport previews in progress; retry shortly.");
+  if (activePreviews >= MAX_ACTIVE_PREVIEWS && previewQueue.length >= MAX_QUEUED_PREVIEWS) throw new Error("Viewport preview service is busy; retry shortly.");
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (tenant !== undefined) {
+      const left = (tenantPreviews.get(tenant) ?? 1) - 1;
+      if (left > 0) tenantPreviews.set(tenant, left); else tenantPreviews.delete(tenant);
+    }
+    releasePreviewSlot();
+  };
+  if (tenant !== undefined) tenantPreviews.set(tenant, held + 1);
   if (activePreviews < MAX_ACTIVE_PREVIEWS) {
     activePreviews++;
-    return Promise.resolve(releasePreviewSlot);
+    return Promise.resolve(release);
   }
-  if (previewQueue.length >= MAX_QUEUED_PREVIEWS) throw new Error("Viewport preview service is busy; retry shortly.");
-  return new Promise((resolve) => previewQueue.push(() => resolve(releasePreviewSlot)));
+  return new Promise((resolve) => previewQueue.push(() => resolve(release)));
 }
 
 function releasePreviewSlot(): void {
@@ -32,8 +48,8 @@ function releasePreviewSlot(): void {
 }
 
 /** Read-only queue state, also useful for confirming bounded work under load. */
-export function previewQueueState(): { active: number; queued: number } {
-  return { active: activePreviews, queued: previewQueue.length };
+export function previewQueueState(): { active: number; queued: number; tenants: number } {
+  return { active: activePreviews, queued: previewQueue.length, tenants: tenantPreviews.size };
 }
 
 export function decodeViewportBase64(value: unknown): Buffer {
@@ -276,6 +292,7 @@ export async function makeJpegPreview(
   maxEdge: number,
   sourceMimeType: "image/png" | "image/jpeg" = "image/png",
   reportedDimensions?: { width: unknown; height: unknown },
+  tenant?: string,
 ): Promise<JpegPreview> {
   if (!Number.isInteger(maxEdge) || maxEdge < 64 || maxEdge > 1600) throw new Error("Preview width must be between 64 and 1600 pixels.");
   if (input.length < 8 || input.length > MAX_PREVIEW_INPUT_BYTES) throw new Error("The viewport preview input exceeds its size limit.");
@@ -284,7 +301,7 @@ export async function makeJpegPreview(
   if ((sourceMimeType === "image/png" && !pngSignature) || (sourceMimeType === "image/jpeg" && !jpegSignature)) {
     throw new Error("The viewport preview MIME type does not match its image bytes.");
   }
-  const release = await acquirePreviewSlot();
+  const release = await acquirePreviewSlot(tenant);
   try {
     const image = sharp(input, { failOn: "error", limitInputPixels: MAX_PREVIEW_PIXELS });
     const metadata = await image.metadata();

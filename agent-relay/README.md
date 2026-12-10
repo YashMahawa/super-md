@@ -67,8 +67,10 @@ and must only be given to the intended AI client. Never paste pairing JSON,
 device credentials or the connector URL in logs, issue reports or screenshots.
 
 Explicit device revocation calls `POST /device/revoke` with pairing authority. It
-removes that device registration, closes its socket and rejects pending calls;
-the previous device key cannot reconnect. A trusted holder of the pairing file
+removes that device registration, closes its socket, rejects pending calls and
+cancels the device's export links; the previous device key cannot reconnect.
+Revoking the last device removes the workspace: its connector URL stops
+authenticating and open SSE streams close. A trusted holder of the pairing file
 can enroll devices again. Turning access off only disconnects it. If the app
 cannot confirm revocation while offline, it still erases its local credentials
 and reports that server confirmation is outstanding.
@@ -76,7 +78,10 @@ and reports that server confirmation is outstanding.
 Device enrollment and reconnect after a relay restart are ephemeral. A paired
 app re-enrolls from its Keystore-protected credentials. The relay holds the
 current group/device directory and in-flight requests only in RAM; disconnected
-device entries expire after 24 hours. Restarting or idling a free service may
+device entries expire after 24 hours. An enrollment whose device never opens
+its socket expires after ten minutes (`PENDING_DEVICE_TTL_MS`), and when the
+relay is full the oldest such enrollment gives way to a new workspace, so
+unused enrollments cannot lock others out. Restarting or idling a free service may
 close active MCP and device connections; reconnecting clients and apps restore
 the live bridge without a backup restore. Keep note storage in the Super MD app
 or its separately configured sync/storage service.
@@ -94,6 +99,16 @@ The service needs no application secrets, API tokens or persistent disk.
 Render's free service may sleep when idle; its first request and app rejoin can
 wait for the cold start. No live document requests are queued while an app is
 offline; the MCP tool returns an explicit offline error.
+
+Set `TRUST_PROXY_HOPS=1` behind Render (one trusted proxy) so the relay sees
+real client addresses. With it set, each address may create at most
+`NEW_GROUPS_PER_CLIENT_PER_HOUR` (default 30) new workspaces per hour and hold
+`SOCKETS_PER_CLIENT` (default 64) device sockets. Without it these per-client
+limits are off, because every request would appear to come from the proxy.
+Each workspace may hold at most `MAX_SSE_PER_GROUP` (default 8) legacy SSE
+streams, two viewport conversions and two export downloads at a time, so one
+workspace cannot starve the others. Connector-URL responses carry
+`Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 
 Health probe: `GET /health`. It reports only aggregate active-group and
 connected-device counts. Request paths, connector keys, pairing keys, device

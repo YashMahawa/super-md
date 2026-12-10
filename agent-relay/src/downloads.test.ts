@@ -49,3 +49,20 @@ test('stalled, drained and disconnected clients release their backpressure liste
  const closed=new EventEmitter(),cancelled=waitForDownloadDrain(closed);closed.emit('close');await assert.rejects(cancelled,/cancelled/);assert.equal(closed.eventNames().length,0);
  assert.equal(attachmentHeader("Cat's (notes)*.md"),"attachment; filename*=UTF-8''Cat%27s%20%28notes%29%2A.md");
 });
+
+test('one workspace cannot exhaust shared leases or streams, and revocation drops leases',async()=>{
+ const downloads=new ExportDownloads(Date.now,60_000,128,3,8,1),data=Buffer.from('%PDF-1.7\n');
+ const mine=[0,1,2].map(i=>downloads.issue('noisy','d','j'+i,meta(data))!);
+ assert.ok(mine.every(Boolean));assert.equal(downloads.issue('noisy','d','j9',meta(data)),null,'per-workspace lease cap');
+ const theirs=downloads.issue('quiet','d','j',meta(data))!;assert.ok(theirs,'other workspaces still receive leases');
+ let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
+ const fetch=async(_:unknown,offset:number,limit:number)=>{await gate;return {result:{...meta(data),offset,nextOffset:null,body:data.subarray(offset,offset+limit).toString('base64')}};};
+ const first=(async()=>{for await(const _ of downloads.stream(mine[0]!.token,fetch)){}})();
+ await new Promise(resolve=>setImmediate(resolve));
+ await assert.rejects(async()=>{for await(const _ of downloads.stream(mine[1]!.token,fetch)){}},/capacity/,'per-workspace stream cap');
+ const other=(async()=>{for await(const _ of downloads.stream(theirs.token,fetch)){}})();
+ release();await first;await other;
+ assert.equal(downloads.revoke('noisy','other-device'),0);assert.equal(downloads.revoke('noisy','d'),3);
+ for(const lease of mine)assert.equal(downloads.get(lease.token),undefined);
+ assert.ok(downloads.get(theirs.token));assert.equal(downloads.revoke('quiet'),1);assert.equal(downloads.get(theirs.token),undefined);
+});

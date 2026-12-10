@@ -21,9 +21,25 @@ const MAX_GROUPS = boundedEnv("MAX_GROUPS", 1000, 1, 10_000);
 const MAX_DEVICES_PER_GROUP = boundedEnv("MAX_DEVICES_PER_GROUP", 32, 1, 128);
 const port = boundedEnv("PORT", 8787, 1, 65535);
 const requestTimeout = boundedEnv("DEVICE_REQUEST_TIMEOUT_MS", REQUEST_TIMEOUT_MS, 1000, 120_000);
+// A device that enrolled but never opened its socket holds a workspace slot
+// only briefly; a real app connects within seconds of enrolling.
+const PENDING_DEVICE_TTL_MS = boundedEnv("PENDING_DEVICE_TTL_MS", 10 * 60_000, 1000, 24 * 60 * 60_000);
+const OFFLINE_DEVICE_TTL_MS = 24 * 60 * 60_000;
+const SWEEP_INTERVAL_MS = boundedEnv("SWEEP_INTERVAL_MS", 60_000, 100, 60 * 60_000);
+const MAX_SSE_SESSIONS = boundedEnv("MAX_SSE_SESSIONS", 2000, 1, 100_000);
+const MAX_SSE_PER_GROUP = boundedEnv("MAX_SSE_PER_GROUP", 8, 1, 256);
+// Per-client limits need the real client address. Behind a proxy (Render),
+// set TRUST_PROXY_HOPS=1; when unset the limits are off because every request
+// would appear to come from the proxy.
+const trustProxyHops = process.env.TRUST_PROXY_HOPS ? boundedEnv("TRUST_PROXY_HOPS", 0, 0, 5) : null;
+const NEW_GROUPS_PER_CLIENT_PER_HOUR = boundedEnv("NEW_GROUPS_PER_CLIENT_PER_HOUR", 30, 1, 100_000);
+const SOCKETS_PER_CLIENT = boundedEnv("SOCKETS_PER_CLIENT", 64, 1, 100_000);
 const publicHost = process.env.PUBLIC_HOST?.trim().toLowerCase();
 const expectedHost = publicHost ?? `127.0.0.1:${port}`;
 const app = express();
+if (trustProxyHops !== null) app.set("trust proxy", trustProxyHops);
+const groupCreations = new Map<string, number[]>();
+const clientSockets = new Map<string, number>();
 const server = createServer(app);
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 const groups = new Map<string, Group>();
@@ -48,6 +64,71 @@ function equalSecret(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 function param(value: string | string[] | undefined): string { return typeof value === "string" ? value : ""; }
+function upgradeClient(req: IncomingMessage): string {
+  const direct = req.socket.remoteAddress ?? "";
+  if (!trustProxyHops) return direct;
+  const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",").map((part) => part.trim()).filter(Boolean);
+  return forwarded[forwarded.length - trustProxyHops] ?? direct;
+}
+function allowGroupCreation(client: string): boolean {
+  if (trustProxyHops === null) return true;
+  const cutoff = Date.now() - 60 * 60_000;
+  const recent = (groupCreations.get(client) ?? []).filter((time) => time > cutoff);
+  if (recent.length >= NEW_GROUPS_PER_CLIENT_PER_HOUR) { groupCreations.set(client, recent); return false; }
+  recent.push(Date.now()); groupCreations.set(client, recent);
+  return true;
+}
+function isPendingGroup(group: Group): boolean {
+  for (const device of group.devices.values()) if (device.socket || device.connectedOnce) return false;
+  return true;
+}
+/** Forget a workspace: its connector URL, SSE sessions and export links stop working. */
+function dropGroup(group: Group): void {
+  if (groups.get(group.groupId) === group) groups.delete(group.groupId);
+  for (const device of group.devices.values()) { rejectPending(device, "This workspace was removed from the relay."); device.socket?.close(4003, "Workspace removed"); }
+  for (const [id, route] of sseTransports) if (route.group === group) { sseTransports.delete(id); void route.transport.close().catch(() => undefined); }
+  exportsAvailable.revoke(group.groupId);
+}
+/** Make room for a new workspace by evicting the oldest one whose devices never connected. */
+function evictOldestPendingGroup(): boolean {
+  let oldest: Group | undefined, oldestSeen = Infinity;
+  for (const group of groups.values()) {
+    if (!isPendingGroup(group)) continue;
+    const seen = Math.max(0, ...[...group.devices.values()].map((device) => device.lastSeen));
+    if (seen < oldestSeen) { oldest = group; oldestSeen = seen; }
+  }
+  if (!oldest) return false;
+  dropGroup(oldest);
+  return true;
+}
+function sweep(now = Date.now()): void {
+  for (const group of [...groups.values()]) {
+    for (const [deviceId, device] of group.devices) {
+      const ttl = device.connectedOnce ? OFFLINE_DEVICE_TTL_MS : PENDING_DEVICE_TTL_MS;
+      if (!device.socket && device.lastSeen < now - ttl) { group.devices.delete(deviceId); exportsAvailable.revoke(group.groupId, deviceId); }
+    }
+    if (group.devices.size === 0) dropGroup(group);
+  }
+  const cutoff = now - 60 * 60_000;
+  for (const [client, times] of groupCreations) { const recent = times.filter((time) => time > cutoff); if (recent.length) groupCreations.set(client, recent); else groupCreations.delete(client); }
+}
+/** Connector URLs are bearer capabilities: never cache them or leak them in a Referer. */
+function privateResponse(_req: Request, res: Response, next: NextFunction): void {
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  const writeHead = res.writeHead;
+  res.writeHead = function (this: Response, ...args: unknown[]) {
+    for (const value of args.slice(1)) {
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        for (const key of Object.keys(value)) if (key.toLowerCase() === "cache-control") delete (value as Record<string, unknown>)[key];
+      }
+    }
+    this.setHeader("Cache-Control", "no-store, no-transform");
+    return (writeHead as (...values: unknown[]) => Response).apply(this, args);
+  } as typeof res.writeHead;
+  next();
+}
 function validToken(value: unknown): value is string { return typeof value === "string" && TOKEN_RE.test(value); }
 function hostAllowed(req: Request): boolean {
   if ((req.headers.host ?? "").toLowerCase() !== expectedHost) return false;
@@ -158,7 +239,8 @@ app.post("/device/enroll", hostGuard, express.json({ limit: "8kb", strict: true 
   if (!equalSecret(groupId, groupIdFor(pairingKey, connectorHash))) { res.status(401).json({ error: "Pairing file authentication failed" }); return; }
   let group = groups.get(groupId);
   if (!group) {
-    if (groups.size >= MAX_GROUPS) { res.status(503).json({ error: "Relay group capacity reached" }); return; }
+    if (!allowGroupCreation(req.ip ?? "")) { res.status(429).json({ error: "Too many new workspaces from this address; retry later" }); return; }
+    if (groups.size >= MAX_GROUPS && !evictOldestPendingGroup()) { res.status(503).json({ error: "Relay group capacity reached" }); return; }
     group = { groupId, connectorHash, pairingHash, devices: new Map() };
     groups.set(groupId, group);
   } else if (!equalSecret(group.connectorHash, connectorHash) || !equalSecret(group.pairingHash, pairingHash)) {
@@ -170,6 +252,7 @@ app.post("/device/enroll", hostGuard, express.json({ limit: "8kb", strict: true 
   if (previous && !equalSecret(previous.deviceKeyHash, deviceKeyHash)) {
     rejectPending(previous, "The device credentials were replaced by the pairing owner.");
     previous.socket?.close(4003, "Device credentials replaced");
+    exportsAvailable.revoke(groupId, deviceId);
     group.devices.set(deviceId, { deviceId, displayName, platform, deviceKeyHash, socket: null, pending: new Map(), lastSeen: Date.now(), jpegPreview: false });
   } else if (previous) {
     previous.displayName = displayName;
@@ -181,10 +264,16 @@ app.post("/device/enroll", hostGuard, express.json({ limit: "8kb", strict: true 
   res.status(200).json({ groupId });
 });
 
-app.get("/mcp/:groupId/:connectorKey", hostGuard, (req, res) => {
+app.use("/mcp", privateResponse);
+app.get("/mcp/:groupId/:connectorKey", hostGuard, (req, res, next) => {
+  // Express routes HEAD to GET handlers; a probe must not open an SSE session.
+  if (req.method === "HEAD") { next(); return; }
   if (!isCapability(req)) { res.status(401).send("Invalid MCP capability"); return; }
   const group = authenticatedGroup(param(req.params.groupId), param(req.params.connectorKey));
   if (!group) { res.status(401).send("Invalid MCP capability"); return; }
+  let groupSessions = 0;
+  for (const route of sseTransports.values()) if (route.group === group) groupSessions++;
+  if (groupSessions >= MAX_SSE_PER_GROUP || sseTransports.size >= MAX_SSE_SESSIONS) { res.status(429).send("Too many open MCP streams; close one and retry"); return; }
   const path = req.originalUrl.split("?")[0]!;
   const transport = new SSEServerTransport(`${path}/messages`, res);
   sseTransports.set(transport.sessionId, { transport, group });
@@ -218,13 +307,22 @@ app.post("/device/revoke", hostGuard, express.json({ limit: "8kb", strict: true 
     rejectPending(device, "This device's access was revoked.");
     device.socket?.close(4003, "Device access revoked");
     group!.devices.delete(deviceId);
+    exportsAvailable.revoke(groupId, deviceId);
+    // With no device left the workspace's connector URL must stop working too.
+    if (group!.devices.size === 0) dropGroup(group!);
   }
   res.status(200).json({ revoked: true, groupId });
 });
 app.use((_req, res) => res.status(404).send("Not found"));
 
+server.on("clientError", (_error, socket) => { if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"); else socket.destroy(); });
 server.on("upgrade", (req, socket, head) => {
-  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "invalid"}`);
+  // Registered first: a reset during the handshake must never crash the relay.
+  socket.on("error", () => socket.destroy());
+  const deny = (status: string) => { if (socket.writable) socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`); else socket.destroy(); };
+  let url: URL;
+  // Host is checked separately; never let a malformed one reach the URL parser.
+  try { url = new URL(req.url ?? "/", "http://relay.invalid"); } catch { deny("400 Bad Request"); return; }
   const groupId = url.searchParams.get("groupId") ?? "";
   const deviceId = url.searchParams.get("deviceId") ?? "";
   const authorization = req.headers.authorization ?? "";
@@ -238,15 +336,23 @@ server.on("upgrade", (req, socket, head) => {
   const device = group?.devices.get(deviceId);
   const keyHash = digest(deviceKey);
   if (url.pathname !== "/device" || host !== expectedHost || !originOk || !GROUP_ID_RE.test(groupId) || !UUID_RE.test(deviceId) || !validToken(deviceKey) || typeof connectorHash !== "string" || !REVISION_RE.test(connectorHash) || !group || !equalSecret(connectorHash, group.connectorHash) || !device || !equalSecret(device.deviceKeyHash, keyHash)) {
-    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+    deny("401 Unauthorized"); return;
   }
+  const client = upgradeClient(req);
+  if (trustProxyHops !== null && (clientSockets.get(client) ?? 0) >= SOCKETS_PER_CLIENT) { deny("429 Too Many Requests"); return; }
   const displayName = safeHeader(req.headers["x-supermd-display-name"], 80) || "Super MD device";
   const platformHeader = req.headers["x-supermd-platform"];
   const platform = platformHeader === "android" ? "android" : "desktop";
   device.displayName = displayName;
   device.platform = platform;
   group.devices.set(deviceId, device);
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req, groupId, deviceId));
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    if (trustProxyHops !== null) {
+      clientSockets.set(client, (clientSockets.get(client) ?? 0) + 1);
+      ws.once("close", () => { const left = (clientSockets.get(client) ?? 1) - 1; if (left > 0) clientSockets.set(client, left); else clientSockets.delete(client); });
+    }
+    wss.emit("connection", ws, req, groupId, deviceId);
+  });
 });
 function safeHeader(value: string | string[] | undefined, max: number): string {
   const text = Array.isArray(value) ? value[0] ?? "" : value ?? "";
@@ -257,6 +363,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage, groupId: string, devi
   if (!group || !device) { ws.close(1008, "Device registration expired"); return; }
   if (device.socket && device.socket !== ws) device.socket.close(4001, "Reconnected elsewhere");
   device.socket = ws;
+  device.connectedOnce = true;
   const previewFormats = safeHeader(req.headers["x-supermd-preview-formats"], 64).split(",").map((value) => value.trim().toLowerCase());
   device.jpegPreview = previewFormats.includes("jpeg");
   device.lastSeen = Date.now();
@@ -289,16 +396,7 @@ function isMainModule(): boolean {
   catch { return resolvePath(entry) === self; }
 }
 if (isMainModule()) {
-  setInterval(() => {
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    for (const [groupId, group] of groups) {
-      for (const [deviceId, device] of group.devices) if (!device.socket && device.lastSeen < cutoff) group.devices.delete(deviceId);
-      if (group.devices.size === 0) {
-        groups.delete(groupId);
-        for (const [id, route] of sseTransports) if (route.group === group) { void route.transport.close(); sseTransports.delete(id); }
-      }
-    }
-  }, 60 * 60 * 1000).unref();
+  setInterval(() => sweep(), SWEEP_INTERVAL_MS).unref();
   server.listen(port, process.env.HOST ?? (publicHost ? "0.0.0.0" : "127.0.0.1"), () => {
     console.info(`Super MD relay listening on ${process.env.HOST ?? (publicHost ? "0.0.0.0" : "127.0.0.1")}:${port}`);
   });
