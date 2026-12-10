@@ -47,6 +47,8 @@ pub struct State {
     chrome: OnceCell<Retained<crate::chrome::ChromeView>>,
     /// Split's reader pane, and the count of edits it is behind.
     split: OnceCell<crate::split::Pane>,
+    /// Live's block widgets (formulas, tables, figures).
+    widgets: OnceCell<Retained<crate::live_widgets::Widgets>>,
     split_pending: Cell<u64>,
     /// Set while Split moves a pane, so the move is not echoed back.
     split_busy: Cell<bool>,
@@ -249,6 +251,7 @@ define_class!(
             if !live {
                 self.refit();
             }
+            self.update_widgets();
         }
 
         #[unsafe(method(windowDidEndLiveResize:))]
@@ -310,7 +313,16 @@ define_class!(
             }
         }
     }
-    unsafe impl NSTextViewDelegate for Delegate {}
+    unsafe impl NSTextViewDelegate for Delegate {
+        /// Live: the block the caret enters shows its Markdown, the one it
+        /// leaves its widget.
+        #[unsafe(method(textViewDidChangeSelection:))]
+        fn text_view_did_change_selection(&self, _notification: &NSNotification) {
+            if !self.ivars().applying.get() && self.mode() == Mode::Live {
+                self.update_widgets();
+            }
+        }
+    }
 
     impl Delegate {
         #[unsafe(method(showLive:))]
@@ -569,6 +581,9 @@ impl Delegate {
         // Tables and code blocks are TextKit 1 text blocks: asking for the
         // layout manager settles the view on TextKit 1 before any arrive.
         let _ = unsafe { text.layoutManager() };
+        let widgets = crate::live_widgets::Widgets::new(mtm);
+        widgets.attach(&text);
+        let _ = self.ivars().widgets.set(widgets);
         content.addSubview(&scroll as &NSView);
 
         let reader = crate::split::Pane::new(mtm, scroll.frame());
@@ -891,6 +906,7 @@ impl Delegate {
         if mode == Mode::Split {
             self.render_split();
         }
+        self.update_widgets();
         text.setEditable(mode != Mode::Read);
         text.setContinuousSpellCheckingEnabled(mode != Mode::Read);
         match (keep, scroll, origin) {
@@ -927,6 +943,25 @@ impl Delegate {
         }
         text.setSelectedRange(selection);
         self.ivars().applying.set(false);
+        self.update_widgets();
+    }
+
+    /// Live shows its block widgets for the caret where it is; other modes
+    /// none.
+    fn update_widgets(&self) {
+        let (Some(text), Some(widgets)) = (self.ivars().text.get(), self.ivars().widgets.get()) else { return };
+        if self.mode() != Mode::Live {
+            widgets.clear(text);
+            return;
+        }
+        let (scheme, ink) = self.ink();
+        let scale = self.ivars().window.get().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
+        let path = self.ivars().path.borrow().clone();
+        let width = self.text_width();
+        let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width, steps: None };
+        let look = format!("{width}:{scheme}:{}:{}", self.ivars().appearance.borrow(), style::body());
+        let source = self.ivars().source.borrow().clone();
+        widgets.update(text, &source, &page, &look);
     }
 }
 

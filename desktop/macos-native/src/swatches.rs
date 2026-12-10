@@ -126,7 +126,7 @@ fn cat(cx: f64, cy: f64, scale: f64, fur: &NSColor, face: &NSColor) {
     let transform = NSAffineTransform::transform();
     transform.translateXBy_yBy(cx - 12.0 * scale, cy - 12.0 * scale);
     transform.scaleBy(scale);
-    transform.concat();
+    let _: () = unsafe { msg_send![&transform, concat] };
     face.setFill();
     face.setStroke();
     for (base, tip, inner) in [((4.4, 11.0), (5.0, 3.4), (10.4, 7.4)), ((19.6, 11.0), (19.0, 3.4), (13.6, 7.4))] {
