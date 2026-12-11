@@ -98,6 +98,12 @@ pub struct Projection {
     heading_rules: Vec<Range<i32>>,
     /// Inline formulas and pictures whose pictures are ready.
     inline: Vec<Placed>,
+    /// Source and Split: the text styled and its styled ranges (a span's
+    /// style, or None for a grammar wave), so typing restyles only the
+    /// stretch it changed.
+    text: String,
+    styles: Vec<(Range<i32>, Option<LiveStyle>)>,
+    faint: Option<u32>,
     /// Pictures inline items near the viewport still wait for.
     missing: Vec<Art>,
 }
@@ -120,6 +126,7 @@ impl Projection {
         source: Option<u32>,
         heights: &dyn Fn(&str) -> Option<i32>,
         art: &dyn Fn(&Art) -> Option<Option<[f32; 3]>>,
+        previous: Option<&Projection>,
     ) -> Option<Self> {
         let accent = ink.accent;
         let canvas = ink.canvas;
@@ -251,29 +258,92 @@ impl Projection {
             .filter(|span| matches!(span.style, LiveStyle::Code | LiveStyle::Math | LiveStyle::MathCommand | LiveStyle::Link | LiveStyle::Properties | LiveStyle::Marker))
             .map(|span| span.bytes.clone())
             .collect();
+        let grammar = if GRAMMAR.load(std::sync::atomic::Ordering::Relaxed) {
+            grammar_ranges(text, &skip)
+                .into_iter()
+                .map(|bytes| offsets[bytes.start]..offsets[bytes.end])
+                .filter(|range| overlaps(range, &styled))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let styles: Vec<(Range<i32>, Option<LiveStyle>)> = if source {
+            spans
+                .iter()
+                .map(|span| (offsets[span.bytes.start]..offsets[span.bytes.end], Some(span.style)))
+                .filter(|(range, _)| range.start < styled.end && styled.start < range.end)
+                .chain(grammar.iter().map(|range| (range.clone(), None)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Typing in Source or Split restyles only what it changed, when the
+        // styling around it is the same as before (shifted by the edit).
+        let paint = previous
+            .filter(|previous| {
+                source
+                    && previous.em == em
+                    && previous.faint == faint
+                    && (previous.ink.text, previous.ink.accent, previous.ink.canvas) == (ink_text, accent, canvas)
+            })
+            .and_then(|previous| {
+                let (prefix, old_end, new_end) = crate::split_sync::edit_window(&previous.text, text);
+                let start = offsets[prefix];
+                let new_end = offsets[new_end];
+                let delta = new_end - (start + previous.text[prefix..old_end].encode_utf16().count() as i32);
+                // Whole lines: grammar and marks are per line.
+                let first = caret_line(&line_starts, end, start).start;
+                let last = caret_line(&line_starts, end, new_end).end.min(end);
+                let shifted = |at: i32| if at >= last - delta { at + delta } else { at };
+                if shifted(previous.styled.start) != styled.start || shifted(previous.styled.end) != styled.end {
+                    return None;
+                }
+                let todo = crate::split_sync::restyle(&previous.styles, &styles, first..last - delta, first..last)?;
+                Some(todo.start.max(styled.start)..todo.end.min(styled.end))
+            })
+            .unwrap_or_else(|| styled.clone());
+        // What the last pass styled outside this one goes back to plain.
+        let leftovers: Vec<Range<i32>> = previous
+            .map(|previous| {
+                let old = previous.styled.start.min(end)..previous.styled.end.min(end);
+                [old.start..old.end.min(styled.start), old.start.max(styled.end)..old.end]
+                    .into_iter()
+                    .filter(|range| range.start < range.end)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut dashes = Vec::new();
         let mut boxes = Vec::new();
         let mut quotes = Vec::new();
         batch(edit, || {
-            apply(edit, &styled, if source { plain(ink_text) } else { normal(ink_text, em) });
-            paragraph(edit, &styled, reset_paragraph());
-            if GRAMMAR.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Some(previous) = previous {
+                let style = if previous.source { plain(ink_text) } else { normal(ink_text, previous.em) };
+                for range in &leftovers {
+                    apply(edit, range, style);
+                    paragraph(edit, range, reset_paragraph());
+                }
+            }
+            if paint.is_empty() {
+                return;
+            }
+            apply(edit, &paint, if source { plain(ink_text) } else { normal(ink_text, em) });
+            paragraph(edit, &paint, reset_paragraph());
+            if !grammar.is_empty() {
                 let mut wave = CHARFORMAT2W::default();
                 wave.Base.dwMask = CFM_UNDERLINE | CFM_UNDERLINETYPE;
                 wave.Base.dwEffects = CFE_UNDERLINE;
                 wave.bUnderlineType = 8;
                 wave.bUnderlineColor = 2;
-                for bytes in grammar_ranges(text, &skip) {
-                    let range = offsets[bytes.start]..offsets[bytes.end];
-                    if overlaps(&range, &styled) {
-                        apply(edit, &(range.start.max(styled.start)..range.end.min(styled.end)), wave);
+                for range in &grammar {
+                    if overlaps(range, &paint) {
+                        apply(edit, &(range.start.max(paint.start)..range.end.min(paint.end)), wave);
                     }
                 }
             }
             for span in &spans {
                 let start = offsets[span.bytes.start];
                 let end = offsets[span.bytes.end];
-                if start >= styled.end || end <= styled.start {
+                if start >= paint.end || end <= paint.start {
                     continue;
                 }
                 if span.style == LiveStyle::Marker {
@@ -281,7 +351,7 @@ impl Projection {
                         let mut style = CHARFORMAT2W::default();
                         style.Base.dwMask = CFM_COLOR;
                         style.Base.crTextColor = COLORREF(faint);
-                        apply(edit, &(start.max(styled.start)..end.min(styled.end)), style);
+                        apply(edit, &(start.max(paint.start)..end.min(paint.end)), style);
                         continue;
                     }
                     if let Some(depth) = bullets.get(&span.bytes.end) {
@@ -321,7 +391,7 @@ impl Projection {
                 if let Some(format) = format {
                     apply(
                         edit,
-                        &(start.max(styled.start)..end.min(styled.end)),
+                        &(start.max(paint.start)..end.min(paint.end)),
                         format,
                     );
                 }
@@ -414,6 +484,9 @@ impl Projection {
             heading_rules,
             inline,
             missing,
+            text: if source { text.to_owned() } else { String::new() },
+            styles,
+            faint,
         })
     }
 

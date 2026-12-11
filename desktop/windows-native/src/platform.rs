@@ -371,6 +371,12 @@ struct Window {
     bar_hover: Cell<bool>,
     bar_drag: Cell<Option<i32>>,
     bar_line: Cell<isize>,
+    /// Split: the reader leads scrolling (it had the last input), and a
+    /// pane is being moved to follow the other.
+    split_reader_leads: Cell<bool>,
+    split_busy: Cell<bool>,
+    /// Split: the source's last synced scroll position.
+    split_source_y: Cell<i32>,
     source_loaded: Cell<bool>,
     /// The note changed on disk while it had unsaved edits, and that was said.
     disk_notice: Cell<bool>,
@@ -3620,9 +3626,9 @@ impl Window {
         }
         if reinstall {
             let text = self.source_text();
-            if let Some(previous) = self.live.take() {
-                previous.clear(source, self.colors().text);
-            }
+            // The new pass restyles what changed and returns what the last
+            // one styled outside its band to plain, in one batch.
+            let previous = self.live.take();
             let colors = self.colors();
             let palette = self.media_palette();
             let origin = self.media_origin();
@@ -3660,7 +3666,13 @@ impl Window {
                 }),
                 &|markdown| embeds.height(markdown),
                 &|wanted| art.picture(wanted),
+                previous.as_ref(),
             );
+            if projection.is_none() {
+                if let Some(previous) = previous.as_ref() {
+                    previous.clear(source, colors.text);
+                }
+            }
             drop(embeds);
             drop(art);
             if let Some(projection) = projection.as_ref() {
@@ -4057,6 +4069,86 @@ impl Window {
             None
         };
         read_surface::highlight(self.reader.get(), position);
+    }
+
+    fn split_syncs(&self) -> bool {
+        self.mode.get() == Mode::Split && !self.populating.get() && self.session.borrow().preferences.split_sync
+    }
+
+    /// Split: line the other pane up with the leading one, as GTK's.
+    unsafe fn split_follow(&self, from_reader: bool) {
+        if !self.split_syncs() || self.split_busy.get() {
+            return;
+        }
+        let (source, reader) = (self.source.get(), self.reader.get());
+        let Some((scroll, reader_max, top_block, anchors)) = read_surface::split_view(reader) else {
+            return;
+        };
+        if anchors.is_empty() {
+            return;
+        }
+        let mut client = RECT::default();
+        GetClientRect(source, &mut client);
+        // The source's scroll position in pixels, and whether its last line shows.
+        let mut at = POINT::default();
+        SendMessageW(source, EM_GETSCROLLPOS_SYNC, 0, (&mut at as *mut POINT) as isize);
+        let bottom_char = live::character_at(source, client.left + 1, client.bottom - 1);
+        let last_shown = SendMessageW(source, EM_EXLINEFROMCHAR, 0, bottom_char as isize)
+            >= SendMessageW(source, EM_GETLINECOUNT, 0, 0) - 1;
+        let source_y = |offset: usize| f64::from(live::position(source, offset as i32).y);
+        let reader_y = |block: usize| read_surface::block_top(reader, block).map_or(0.0, f64::from);
+        self.split_busy.set(true);
+        if from_reader {
+            let (before, after) = crate::split_sync::around(&anchors, top_block, true);
+            // (reader y, the source's y from its client top)
+            let points: Vec<(f64, f64)> =
+                [before, after].into_iter().flatten().map(|index| (reader_y(anchors[index].1), source_y(anchors[index].0))).collect();
+            let top = f64::from(scroll);
+            if top <= 0.5 {
+                SendMessageW(source, WM_VSCROLL, SB_TOP as usize, 0);
+            } else if top >= f64::from(reader_max) - 0.5 {
+                SendMessageW(source, WM_VSCROLL, SB_BOTTOM as usize, 0);
+            } else if !points.is_empty() {
+                let shift = smd_document::editing::interpolate(&points, top).round() as i32;
+                if shift != 0 {
+                    let mut to = POINT { x: at.x, y: (at.y + shift).max(0) };
+                    SendMessageW(source, EM_SETSCROLLPOS_BAR, 0, (&mut to as *mut POINT) as isize);
+                }
+            }
+            let mut now = POINT::default();
+            SendMessageW(source, EM_GETSCROLLPOS_SYNC, 0, (&mut now as *mut POINT) as isize);
+            self.split_source_y.set(now.y);
+            InvalidateRect(source, null(), 0);
+        } else {
+            let top_char = live::character_at(source, client.left + 1, client.top).max(0) as usize;
+            let (before, after) = crate::split_sync::around(&anchors, top_char, false);
+            // (the source's y from its client top, reader y)
+            let points: Vec<(f64, f64)> =
+                [before, after].into_iter().flatten().map(|index| (source_y(anchors[index].0), reader_y(anchors[index].1))).collect();
+            let at_start = at.y <= 0;
+            let at_end = !at_start && last_shown;
+            let y = crate::split_sync::target(&points, 0.0, at_start, at_end, f64::from(reader_max));
+            read_surface::scroll_to(reader, y as f32);
+            self.split_source_y.set(at.y);
+        }
+        self.split_busy.set(false);
+    }
+
+    /// Split: a click in the reader puts the source caret at that block.
+    unsafe fn split_click(&self, block: usize) {
+        if self.mode.get() != Mode::Split {
+            return;
+        }
+        let source = self.source.get();
+        let Some((.., anchors)) = read_surface::split_view(self.reader.get()) else { return };
+        let Some(offset) = crate::split_sync::source_of(&anchors, block) else { return };
+        // Keep the panes where they are: the caret lands on screen already
+        // when they are in step, else the source scrolls to it.
+        self.split_reader_leads.set(true);
+        SendMessageW(source, EM_SETSEL, offset, offset as isize);
+        SendMessageW(source, EM_SCROLLCARET, 0, 0);
+        SetFocus(source);
+        self.highlight_reader();
     }
 
     unsafe fn toggle_fullscreen(&self, hwnd: HWND) {
@@ -5278,6 +5370,7 @@ unsafe fn typewriter(hwnd: HWND) {
 const EM_GETLINECOUNT: u32 = 0x00BA;
 const EM_EXSETSEL_BAR: u32 = WM_USER + 55;
 const EM_SETSCROLLPOS_BAR: u32 = WM_USER + 222;
+const EM_GETSCROLLPOS_SYNC: u32 = WM_USER + 221;
 const BAR_HOLD_MS: u32 = 1200;
 
 /// Track and thumb of the editor's overlay scrollbar, in client pixels:
@@ -5531,6 +5624,25 @@ unsafe extern "system" fn edit_proc(
         }
     }
     editor_bar_after(window, hwnd, msg);
+    if window.mode.get() == Mode::Split && hwnd == window.source.get() {
+        // Input in the source makes it lead Split's scrolling; the reader
+        // follows whenever the source's view moves.
+        if matches!(msg, WM_MOUSEWHEEL | WM_KEYDOWN | WM_CHAR | WM_LBUTTONDOWN | WM_VSCROLL) {
+            window.split_reader_leads.set(false);
+        }
+        let moves = matches!(
+            msg,
+            WM_MOUSEWHEEL | WM_VSCROLL | WM_KEYDOWN | WM_CHAR | WM_SIZE | WM_TIMER | WM_MOUSEMOVE | WM_LBUTTONUP
+                | EM_LINESCROLL | EM_SCROLLCARET | EM_REPLACESEL | WM_PASTE | WM_UNDO | EM_UNDO | EM_REDO
+        );
+        if moves && !window.split_reader_leads.get() && !window.split_busy.get() && !window.populating.get() {
+            let mut at = POINT::default();
+            SendMessageW(hwnd, EM_GETSCROLLPOS_SYNC, 0, (&mut at as *mut POINT) as isize);
+            if at.y != window.split_source_y.get() {
+                window.split_follow(false);
+            }
+        }
+    }
     if msg == WM_MOUSEWHEEL {
         let window = &*(state as *const Window);
         if matches!(window.mode.get(), Mode::Live | Mode::Source | Mode::Split) {
@@ -5775,7 +5887,14 @@ unsafe extern "system" fn window_proc(
             window.draw_button(&*(lparam as *const DRAWITEMSTRUCT));
             return 1;
         }
-        FIND_DOCUMENT_READY => window.update_find(hwnd, 0),
+        FIND_DOCUMENT_READY => {
+            window.update_find(hwnd, 0);
+            // A new render lays the reader out again: line it up with the source.
+            if !window.split_reader_leads.get() {
+                window.split_source_y.set(i32::MIN);
+                window.split_follow(false);
+            }
+        }
         READER_MENU => window.reader_menu(hwnd, lparam),
         read_surface::READER_LINK => {
             // A note link opens in Reze; a web or mail link in its app.
@@ -5798,6 +5917,13 @@ unsafe extern "system" fn window_proc(
                 }
             }
         }
+        read_surface::READER_INPUT => window.split_reader_leads.set(true),
+        read_surface::READER_SCROLLED => {
+            if window.split_reader_leads.get() {
+                window.split_follow(true);
+            }
+        }
+        read_surface::READER_SOURCE => window.split_click(wparam),
         READER_MEDIA => window.view_media(hwnd, wparam),
         READER_STEP => window.step_action(hwnd, wparam, lparam),
         READER_RUN => window.run_cell(hwnd, wparam),
@@ -6316,6 +6442,9 @@ pub fn run() {
         bar_hover: Cell::new(false),
         bar_drag: Cell::new(None),
         bar_line: Cell::new(-1),
+        split_reader_leads: Cell::new(false),
+        split_busy: Cell::new(false),
+        split_source_y: Cell::new(i32::MIN),
         tabs: Cell::new(null_mut()),
         tab_names: RefCell::new(Vec::new()),
         chrome: OnceCell::new(),

@@ -47,6 +47,12 @@ pub const READER_LINK: u32 = WM_APP + 26;
 /// should bring the block's Markdown back, a step deck's button (l: the
 /// deck's own offset × 4 + the action + 1) and a picture to open (l). The
 /// surface's window is w.
+/// The page scrolled (Split follows it while the reader leads).
+pub const READER_SCROLLED: u32 = WM_APP + 70;
+/// Wheel, key or click input in the reader: it leads Split's scrolling.
+pub const READER_INPUT: u32 = WM_APP + 71;
+/// A plain click on block `wparam`: Split puts the source caret there.
+pub const READER_SOURCE: u32 = WM_APP + 72;
 pub const EMBED_HEIGHT: u32 = WM_APP + 60;
 pub const EMBED_CLICK: u32 = WM_APP + 61;
 pub const EMBED_STEP: u32 = WM_APP + 62;
@@ -292,6 +298,8 @@ struct Surface {
     /// Every match of the current find, sorted by block, for a quieter wash.
     search_all: Vec<(usize, Range<u32>)>,
     dragging: bool,
+    /// The button went down on the page's text (not a control).
+    pressed_text: bool,
     hovered_link: Option<String>,
     link_tip: HWND,
     source_blocks: Vec<(usize, usize)>,
@@ -370,6 +378,7 @@ impl Surface {
             search: None,
             search_all: Vec::new(),
             dragging: false,
+            pressed_text: false,
             hovered_link: None,
             link_tip: null_mut(),
             source_blocks: Vec::new(),
@@ -588,6 +597,8 @@ impl Surface {
         controls: BTreeMap<usize, crate::projection::StepControl>,
     ) {
         self.step_controls = controls;
+        // Shaped blocks the edit left alone keep their layouts (new index, old index).
+        let mut carried: Vec<(usize, usize)> = Vec::new();
         if self.installed_colors == self.colors {
             // Shared block offsets can shift when source text is inserted above
             // the viewport. Preserve paint and the scroll anchor around the edit.
@@ -622,6 +633,7 @@ impl Surface {
                 }
             };
             self.restore.block = shift(self.restore.block).unwrap_or(self.restore.block);
+            carried = crate::split_sync::carried(self.blocks.len(), blocks.len(), prefix, suffix);
             self.pictures = std::mem::take(&mut self.pictures)
                 .into_iter()
                 .filter_map(|(index, pictures)| Some((shift(index)?, pictures)))
@@ -637,6 +649,13 @@ impl Surface {
             self.horizontal.clear();
         }
         self.installed_colors = self.colors;
+        let old_spacing = std::mem::take(&mut self.spacing);
+        let old_decorations = std::mem::take(&mut self.decorations);
+        let old_hidden = std::mem::take(&mut self.folding.hidden);
+        let old_collapsed = self.collapsed.clone();
+        let old_tables = std::mem::take(&mut self.table_at);
+        let mut old_tiles = std::mem::take(&mut self.tiles);
+        let old_heights = std::mem::take(&mut self.heights);
         self.blocks = blocks;
         let mut media = 0;
         self.media_offsets = self
@@ -719,6 +738,32 @@ impl Surface {
         self.search_all.clear();
         self.active_wide = None;
         self.reset_layout(self.restore);
+        // A typing pause re-renders the note: keep the shaped tiles of
+        // blocks laid out exactly as before, so only the edited ones shape
+        // again and the page does not reflow from estimates.
+        let mut kept = false;
+        for (new, old) in carried {
+            let same = old_spacing.get(old) == self.spacing.get(new)
+                && old_decorations.get(old).is_some_and(|slot| slot.is_none())
+                && self.decorations.get(new).is_some_and(|slot| slot.is_none())
+                && old_tables.get(old).is_some_and(|table| table.is_none())
+                && self.table_at.get(new).is_some_and(|table| table.is_none())
+                && !old_hidden.get(old).copied().unwrap_or(false)
+                && !self.folding.hidden.get(new).copied().unwrap_or(false)
+                && old_collapsed.contains(&old) == self.collapsed.contains(&new);
+            if !same {
+                continue;
+            }
+            if let (Some(tile), Some(height)) = (old_tiles.remove(&old), old_heights.get(old)) {
+                self.heights[new] = *height;
+                self.tiles.insert(new, tile);
+                kept = true;
+            }
+        }
+        if kept {
+            self.rebuild_offsets();
+            self.restore(self.restore);
+        }
         self.follow_source();
     }
 
@@ -1125,6 +1170,9 @@ impl Surface {
         if (self.scroll - self.last_scroll).abs() > 0.5 {
             self.heading = (self.scroll - self.last_scroll).signum();
             self.last_scroll = self.scroll;
+            if !self.embedded {
+                PostMessageW(GetParent(hwnd), READER_SCROLLED, 0, 0);
+            }
         }
         self.track_wrap_width();
         self.prepare();
@@ -3039,6 +3087,35 @@ pub unsafe fn zoom(hwnd: HWND, percent: usize, center_lock: bool) {
     InvalidateRect(hwnd, null(), 0);
 }
 
+/// Split's view of the page: its scroll, the most it scrolls, the block at
+/// the top and the source anchors (UTF-16 offset, block).
+pub unsafe fn split_view(hwnd: HWND) -> Option<(f32, f32, usize, Vec<(usize, usize)>)> {
+    let surface = state(hwnd)?.try_borrow().ok()?;
+    if surface.blocks.is_empty() || surface.loading {
+        return None;
+    }
+    Some((surface.scroll, surface.max_scroll(), surface.block_at(surface.scroll), surface.source_blocks.clone()))
+}
+
+/// Where block `index` starts on the page.
+pub unsafe fn block_top(hwnd: HWND, index: usize) -> Option<f32> {
+    state(hwnd)?.try_borrow().ok()?.offsets.get(index).copied()
+}
+
+/// Scroll the page to `y` at once (Split following the source).
+pub unsafe fn scroll_to(hwnd: HWND, y: f32) {
+    let Some(state) = state(hwnd) else { return };
+    let Ok(mut surface) = state.try_borrow_mut() else { return };
+    let y = y.clamp(0.0, surface.max_scroll());
+    if (surface.scroll - y).abs() < 0.5 && surface.glide.is_none() {
+        return;
+    }
+    surface.glide = None;
+    surface.scroll = y;
+    drop(surface);
+    InvalidateRect(hwnd, null(), 0);
+}
+
 pub unsafe fn highlight(hwnd: HWND, source_position: Option<usize>) {
     if let Some(state) = state(hwnd) {
         let mut surface = state.borrow_mut();
@@ -3301,14 +3378,23 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         }
         WM_LBUTTONUP => {
             let clicked = {
-                let surface = state.borrow();
+                let mut surface = state.borrow_mut();
+                let pressed = std::mem::take(&mut surface.pressed_text) && !surface.embedded;
                 let scale = 96.0 / surface.dpi;
                 let (x, y) = surface.page_point(l as i16 as f32 * scale, (l >> 16) as i16 as f32 * scale);
                 let collapsed = surface.selection.is_none_or(|(a, b)| a == b);
                 // In Live, as in its editor, a link opens with Ctrl+click;
                 // a plain click edits the block.
                 let follow = !surface.embedded || GetKeyState(VK_CONTROL as i32) < 0;
-                if collapsed && follow { surface.link_at(x, y) } else { None }
+                let link = if collapsed && follow { surface.link_at(x, y) } else { None };
+                // A plain click (no selection, no link) in the text: Split
+                // puts the source caret at its block.
+                if let (None, Some(((index, _), _)), true) = (&link, surface.selection, pressed) {
+                    if collapsed {
+                        PostMessageW(GetParent(hwnd), READER_SOURCE, index, 0);
+                    }
+                }
+                link
             };
             ReleaseCapture();
             // A link inside the note (`#heading`, `\ref`'s `#eq-x`) scrolls here.
@@ -3442,6 +3528,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             }
         }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_KEYDOWN | WM_LBUTTONDOWN => {
+            PostMessageW(GetParent(hwnd), READER_INPUT, 0, 0);
             let mut surface = state.borrow_mut();
             let scroll = surface.scroll;
             let page = surface.view_height();
@@ -3485,6 +3572,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     }
                 }
                 WM_LBUTTONDOWN => {
+                    surface.pressed_text = false;
                     let dpi = surface.dpi;
                     let y = (l >> 16) as i16 as f32 * 96.0 / dpi;
                     let x = l as i16 as f32 * 96.0 / dpi;
@@ -3579,6 +3667,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     } else {
                         surface.selection = surface.text_at(x, y).map(|point| (point, point));
                         surface.dragging = surface.selection.is_some();
+                        surface.pressed_text = surface.dragging;
                         if surface.dragging {
                             SetCapture(hwnd);
                         }

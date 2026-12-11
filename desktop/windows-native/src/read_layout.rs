@@ -947,7 +947,7 @@ const HEADINGS: [Heading; 6] = [
     Heading::new(0.67, 2.33, 2.33),
 ];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Spacing {
     pub above: f32,
     pub below: f32,
