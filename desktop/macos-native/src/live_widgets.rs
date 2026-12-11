@@ -87,6 +87,9 @@ pub struct Ivars {
     reparse_due: Cell<bool>,
     generation: Cell<u64>,
     hidden: RefCell<Vec<Hidden>>,
+    /// Syntax hidden off the caret's line (bullets drawn), and that line.
+    marks: RefCell<Vec<crate::live_plan::Mark>>,
+    caret_line: Cell<(usize, usize)>,
     /// Drawn widgets by their Markdown for the look in use (`None`: it
     /// does not draw), and those of the look before, shown while redrawn.
     cache: RefCell<HashMap<Rc<str>, Option<Drawn>>>,
@@ -125,26 +128,48 @@ define_class!(
             range: NSRange,
         ) -> NSUInteger {
             let hidden = self.ivars().hidden.borrow();
-            if hidden.is_empty() || range.length == 0 {
+            let marks = self.ivars().marks.borrow();
+            if (hidden.is_empty() && marks.is_empty()) || range.length == 0 {
                 return 0;
             }
+            let (line_start, line_end) = self.ivars().caret_line.get();
             let count = range.length;
             let indexes = unsafe { std::slice::from_raw_parts(chars, count) };
             let original = unsafe { std::slice::from_raw_parts(props, count) };
             let mut changed: Option<Vec<NSGlyphProperty>> = None;
+            let mut swapped: Option<Vec<u16>> = None;
             for (at, &index) in indexes.iter().enumerate() {
-                let Some(block) = holding(&hidden, index) else { continue };
-                let property = if index == block.start {
-                    NSGlyphProperty::ControlCharacter
-                } else if original[at].contains(NSGlyphProperty::ControlCharacter) {
-                    // A newline inside: kept a control, it stops advancing.
-                    original[at]
-                } else {
-                    NSGlyphProperty::Null
-                };
-                changed.get_or_insert_with(|| original.to_vec())[at] = property;
+                if let Some(block) = holding(&hidden, index) {
+                    let property = if index == block.start {
+                        NSGlyphProperty::ControlCharacter
+                    } else if original[at].contains(NSGlyphProperty::ControlCharacter) {
+                        // A newline inside: kept a control, it stops advancing.
+                        original[at]
+                    } else {
+                        NSGlyphProperty::Null
+                    };
+                    changed.get_or_insert_with(|| original.to_vec())[at] = property;
+                    continue;
+                }
+                // The caret's line shows its syntax.
+                if index >= line_start && index < line_end {
+                    continue;
+                }
+                let Some(mark) = crate::live_plan::mark_at(&marks, index) else { continue };
+                if mark.bullet {
+                    let bullet = font.glyphWithName(&NSString::from_str("bullet"));
+                    if let Ok(bullet) = u16::try_from(bullet) {
+                        if bullet != 0 {
+                            swapped.get_or_insert_with(|| unsafe { std::slice::from_raw_parts(glyphs, count) }.to_vec())[at] = bullet;
+                            changed.get_or_insert_with(|| original.to_vec());
+                        }
+                    }
+                } else if !original[at].contains(NSGlyphProperty::ControlCharacter) {
+                    changed.get_or_insert_with(|| original.to_vec())[at] = NSGlyphProperty::Null;
+                }
             }
             let Some(changed) = changed else { return 0 };
+            let glyphs = swapped.as_ref().map_or(glyphs, |swapped| swapped.as_ptr());
             let _: () = unsafe {
                 msg_send![
                     layout,
@@ -457,6 +482,8 @@ impl Widgets {
             reparse_due: Cell::new(false),
             generation: Cell::new(0),
             hidden: RefCell::new(Vec::new()),
+            marks: RefCell::new(Vec::new()),
+            caret_line: Cell::new((0, 0)),
             cache: RefCell::new(HashMap::new()),
             previous: RefCell::new(HashMap::new()),
             cache_key: RefCell::new(String::new()),
@@ -496,7 +523,7 @@ impl Widgets {
     /// typing paused, else moved by the edit. Returns the old widgets in
     /// the new text and the ranges of those the edit took away.
     fn follow(&self, source: &str) -> (Vec<crate::live_plan::Placed>, Vec<Range<usize>>) {
-        use crate::live_plan::{edit_between, shift, shift_placed, to_utf16};
+        use crate::live_plan::{edit_between, marks, marks_changed, shift, shift_marks, shift_placed, to_utf16};
         let ivars = self.ivars();
         let mut old = placed(&ivars.hidden.borrow());
         let mut dropped = Vec::new();
@@ -514,6 +541,8 @@ impl Widgets {
             } else if !parse {
                 let moved = shift(&ivars.blocks.borrow(), &edit);
                 *ivars.blocks.borrow_mut() = moved;
+                let moved = shift_marks(&ivars.marks.borrow(), &edit);
+                *ivars.marks.borrow_mut() = moved;
                 ivars.stale.set(true);
                 self.reparse_later();
             }
@@ -522,6 +551,15 @@ impl Widgets {
         if parse {
             let _span = crate::perf::span("widgets-parse");
             *ivars.blocks.borrow_mut() = to_utf16(source, blocks(source));
+            // Marks the edit moved compare in the new text; the edit's own
+            // span is laid out again by the text system.
+            let old_marks = match edit {
+                Some(edit) => shift_marks(&ivars.marks.borrow(), &edit),
+                None => ivars.marks.borrow().clone(),
+            };
+            let new_marks = marks(source);
+            dropped.extend(marks_changed(&old_marks, &new_marks));
+            *ivars.marks.borrow_mut() = new_marks;
             *ivars.parsed.borrow_mut() = source.to_owned();
             ivars.ever_parsed.set(true);
             ivars.stale.set(false);
@@ -566,6 +604,20 @@ impl Widgets {
         let (old, dropped) = self.follow(source);
         let selection = text.selectedRange();
         let (from, to) = (selection.location, selection.location + selection.length);
+        // The caret's line shows its marks: the lines it left and entered
+        // are laid out again when either has any.
+        let line = text.string().lineRangeForRange(selection);
+        let line = (line.location, line.location + line.length);
+        let before = ivars.caret_line.replace(line);
+        let mut lines = Vec::new();
+        if before != line && !source_changed {
+            let marks = ivars.marks.borrow();
+            for (start, end) in [before, line] {
+                if crate::live_plan::marks_in(&marks, &(start..end)) {
+                    lines.push(start..end);
+                }
+            }
+        }
         let blocks = ivars.blocks.borrow();
         // What the window shows, for drawing it first (no new layout).
         let length = text.string().length();
@@ -641,6 +693,7 @@ impl Widgets {
         hidden.sort_by_key(|block| block.start);
         let mut ranges = crate::live_plan::changed(&old, &placed(&hidden));
         ranges.extend(dropped);
+        ranges.extend(lines);
         let ranges = crate::live_plan::merge(ranges);
         if ranges.is_empty() {
             *ivars.hidden.borrow_mut() = hidden;
@@ -661,13 +714,16 @@ impl Widgets {
     /// Back to plain text (leaving Live).
     pub fn clear(&self, text: &NSTextView) {
         let old = std::mem::take(&mut *self.ivars().hidden.borrow_mut());
+        let marks = std::mem::take(&mut *self.ivars().marks.borrow_mut());
+        // Back in Live, the note is parsed (and its marks found) again.
+        self.ivars().ever_parsed.set(false);
         self.ivars().pending.set(0);
         for view in self.ivars().views.borrow().iter() {
             view.setHidden(true);
         }
-        if !old.is_empty() {
-            let ranges = crate::live_plan::merge(old.iter().map(|block| block.start..block.end).collect());
-            self.invalidate(text, &ranges);
+        if !old.is_empty() || !marks.is_empty() {
+            let ranges = old.iter().map(|block| block.start..block.end).chain(marks.iter().map(|mark| mark.start..mark.end));
+            self.invalidate(text, &crate::live_plan::merge(ranges.collect()));
         }
     }
 

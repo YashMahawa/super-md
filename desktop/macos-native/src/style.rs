@@ -1326,7 +1326,8 @@ pub fn live_from(text: &str, fenced: bool, ink: &Ink) -> Retained<NSMutableAttri
             let size = heading_size(hashes as u8);
             let para = paragraph(14.0, 4.0, 0.0, 1.1);
             let split = line.len() - trimmed.len() + hashes + 1;
-            para.setHeadIndent(crate::chrome::width(&line[..split], &font(size, true, false, false)));
+            // The `#`s are hidden off the caret's line (`live_widgets`), so
+            // wrapped lines start where the first does.
             append(&out, &line[..split], &Look { font: font(size, true, false, false), color: faint.clone(), paragraph: para.clone(), strike: false, shade: None });
             inline(&out, &line[split..], size, true, &para, &ink_text, &faint);
             continue;

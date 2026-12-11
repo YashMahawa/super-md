@@ -201,6 +201,101 @@ pub fn by_distance(blocks: &[Block], visible: &Range<usize>) -> Vec<usize> {
     order
 }
 
+/// A piece of Markdown syntax Live hides off the caret's line (GTK's
+/// `LiveStyle::Marker`): a heading's `#`, emphasis and code marks, link
+/// syntax; a bullet's `-` is drawn as a bullet instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub start: usize,
+    pub end: usize,
+    pub bullet: bool,
+}
+
+/// The marks of `source` (UTF-16), in order.
+pub fn marks(source: &str) -> Vec<Mark> {
+    use smd_document::{LiveDecoration, LiveStyle};
+    let (spans, decorations) = smd_document::live_layout(source, true);
+    let links: Vec<Range<usize>> = spans.iter().filter(|span| span.style == LiveStyle::Link).map(|span| span.bytes.clone()).collect();
+    let bullets: std::collections::HashSet<usize> = decorations
+        .iter()
+        .filter_map(|decoration| match decoration {
+            LiveDecoration::Bullet(range, _) => Some(range.start),
+            _ => None,
+        })
+        .collect();
+    let mut found: Vec<(Range<usize>, bool)> = Vec::new();
+    for span in spans.iter().filter(|span| span.style == LiveStyle::Marker) {
+        let Some(text) = source.get(span.bytes.clone()) else { continue };
+        let trimmed = text.trim();
+        let heading = trimmed.starts_with('#') && trimmed.chars().all(|ch| ch == '#');
+        let emphasis = !trimmed.is_empty() && trimmed.len() <= 3 && trimmed == text && trimmed.chars().all(|ch| matches!(ch, '*' | '_' | '~' | '`'));
+        let link = links.iter().any(|link| link.start <= span.bytes.start && span.bytes.end <= link.end);
+        if matches!(trimmed, "-" | "*" | "+") && bullets.contains(&span.bytes.end) {
+            let at = span.bytes.start + (text.len() - text.trim_start().len());
+            found.push((at..at + 1, true));
+        } else if heading || emphasis || link {
+            found.push((span.bytes.clone(), false));
+        }
+    }
+    found.sort_by_key(|(range, _)| range.start);
+    found.dedup_by(|b, a| b.0.start < a.0.end);
+    // Byte offsets to UTF-16 units, in one pass.
+    let mut wanted: Vec<usize> = found.iter().flat_map(|(range, _)| [range.start, range.end]).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let mut units = std::collections::HashMap::with_capacity(wanted.len());
+    let mut next = wanted.into_iter().peekable();
+    let mut unit = 0;
+    for (byte, ch) in source.char_indices().chain(std::iter::once((source.len(), '\0'))) {
+        while next.peek().is_some_and(|&at| at <= byte) {
+            units.insert(next.next().unwrap_or_default(), unit);
+        }
+        if next.peek().is_none() {
+            break;
+        }
+        unit += ch.len_utf16();
+    }
+    found
+        .into_iter()
+        .filter_map(|(range, bullet)| Some(Mark { start: *units.get(&range.start)?, end: *units.get(&range.end)?, bullet }))
+        .filter(|mark| mark.end > mark.start)
+        .collect()
+}
+
+/// `marks` after `edit`, as `shift` moves blocks.
+pub fn shift_marks(marks: &[Mark], edit: &Edit) -> Vec<Mark> {
+    marks
+        .iter()
+        .filter_map(|mark| {
+            if mark.end < edit.start {
+                Some(*mark)
+            } else if mark.start > edit.old_end {
+                Some(Mark { start: edit.moved(mark.start), end: edit.moved(mark.end), ..*mark })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// The mark holding unit `index` (marks are in order).
+pub fn mark_at(marks: &[Mark], index: usize) -> Option<&Mark> {
+    let after = marks.partition_point(|mark| mark.start <= index);
+    after.checked_sub(1).map(|at| &marks[at]).filter(|mark| index < mark.end)
+}
+
+/// Whether any mark meets `range`.
+pub fn marks_in(marks: &[Mark], range: &Range<usize>) -> bool {
+    let from = marks.partition_point(|mark| mark.end <= range.start);
+    marks.get(from).is_some_and(|mark| mark.start < range.end)
+}
+
+/// The ranges whose marks differ between `old` and `new`.
+pub fn marks_changed(old: &[Mark], new: &[Mark]) -> Vec<Range<usize>> {
+    let as_placed = |marks: &[Mark]| -> Vec<Placed> { marks.iter().map(|mark| Placed { start: mark.start, end: mark.end, height: f64::from(u8::from(mark.bullet)) }).collect() };
+    changed(&as_placed(old), &as_placed(new))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +366,33 @@ mod tests {
     fn blocks_on_screen_are_drawn_first() {
         let blocks = vec![block(0, 3, "a"), block(100, 110, "b"), block(200, 210, "c"), block(500, 510, "d")];
         assert_eq!(by_distance(&blocks, &(190..300)), vec![2, 1, 0, 3]);
+    }
+
+    #[test]
+    fn marks_hide_headings_emphasis_links_and_mark_bullets() {
+        let note = "## Title\n\nSome **bold** and *it* with [a link](https://x.example) and `code`.\n\n- item\n- é $x$\n\n> quote\n";
+        let marks = marks(note);
+        let units: Vec<u16> = note.encode_utf16().collect();
+        let text = |mark: &Mark| String::from_utf16(&units[mark.start..mark.end]).unwrap();
+        let hidden: Vec<String> = marks.iter().filter(|mark| !mark.bullet).map(text).collect();
+        for syntax in ["## ", "**", "*", "[", "](https://x.example)", "`"] {
+            assert!(hidden.iter().any(|text| text == syntax), "{syntax} in {hidden:?}");
+        }
+        // A quote's marker stays (Live draws no quote bar yet).
+        assert!(!hidden.iter().any(|text| text.contains('>')), "{hidden:?}");
+        let bullets: Vec<String> = marks.iter().filter(|mark| mark.bullet).map(text).collect();
+        assert_eq!(bullets, vec!["-", "-"]);
+        assert!(mark_at(&marks, 0).is_some());
+        assert!(marks_in(&marks, &(0..1)));
+        assert!(!marks_in(&marks, &(3..8)));
+    }
+
+    #[test]
+    fn marks_move_with_an_edit() {
+        let marks = vec![Mark { start: 0, end: 3, bullet: false }, Mark { start: 10, end: 11, bullet: true }];
+        let moved = shift_marks(&marks, &Edit { start: 5, old_end: 5, new_end: 7 });
+        assert_eq!(moved[1], Mark { start: 12, end: 13, bullet: true });
+        assert_eq!(shift_marks(&marks, &Edit { start: 1, old_end: 2, new_end: 2 }).len(), 1);
+        assert_eq!(marks_changed(&marks, &moved), vec![10..11, 12..13]);
     }
 }
