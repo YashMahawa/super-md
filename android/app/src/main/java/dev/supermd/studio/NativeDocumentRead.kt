@@ -138,6 +138,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 
 internal data class NativeReadRun(val text: String, val kind: String, val marks: Int, val target: String?, val link: String? = null,
@@ -169,8 +171,54 @@ internal data class NativeReadBlock(
     val calloutFold: String? = null,
     /** The last block of a callout. */
     val calloutEnd: Boolean = false,
+    /** Raw HTML `align`: "start", "center" or "end". */
+    val align: String = "start",
+    /** On a `<details>` summary: whether it starts open and how many blocks it folds. */
+    val details: NativeDetails? = null,
+    /** `<img width height>` sizes in CSS px, by run index. */
+    val imageSizes: Map<Int, NativeImageSize> = emptyMap(),
+    /** Set by [foldDetails] on a shown summary: its section number (by order), else -1. */
+    val summary: Int = -1,
+    val summaryOpen: Boolean = false,
 ) {
     val plainText get() = runs.joinToString(separator = "") { it.text }
+}
+
+internal data class NativeDetails(val open: Boolean, val body: Int)
+internal data class NativeImageSize(val width: Int?, val height: Int?) {
+    /** The width asked for, in CSS px, given the picture's aspect (as GTK's `html_width`). */
+    fun widthFor(aspect: Float): Float? = width?.toFloat() ?: height?.takeIf { aspect.isFinite() && aspect > 0f }?.let { it * aspect }
+}
+
+/** Compose's text alignment for a block's raw HTML `align`. */
+internal fun textAlignFor(align: String): TextAlign = when (align) {
+    "center" -> TextAlign.Center
+    "end" -> TextAlign.End
+    else -> TextAlign.Unspecified
+}
+
+/**
+ * The blocks Read shows with `<details>` sections folded: a closed section's
+ * body is left out (nested sections with it), and each shown summary carries
+ * its section number and state. [toggled] holds the sections flipped from
+ * their default (`<details open>` starts open, others closed), numbered by
+ * order in the note as GTK numbers them.
+ */
+internal fun foldDetails(blocks: List<NativeReadBlock>, toggled: Set<Int>): List<NativeReadBlock> {
+    if (blocks.none { it.details != null }) return blocks
+    val out = ArrayList<NativeReadBlock>(blocks.size)
+    var seen = 0
+    var hiddenUntil = 0
+    blocks.forEachIndexed { index, block ->
+        val details = block.details
+        val number = if (details != null) seen++ else -1
+        if (index < hiddenUntil) return@forEachIndexed
+        if (details == null) { out += block; return@forEachIndexed }
+        val open = details.open != (number in toggled)
+        if (!open) hiddenUntil = index + 1 + details.body
+        out += block.copy(summary = number, summaryOpen = open)
+    }
+    return out
 }
 
 internal fun decodeNativeDocument(payload: String): List<NativeReadBlock> {
@@ -185,7 +233,16 @@ internal fun decodeNativeDocument(payload: String): List<NativeReadBlock> {
                     run.optString("tag").ifEmpty { null }, run.optJSONArray("anchors")?.let { list -> List(list.length()) { list.getString(it) } }.orEmpty())
             },
             block.optString("language"), block.optString("callout").takeIf { block.has("callout") && !block.isNull("callout") },
-            block.optBoolean("tableHeader"), block.optInt("source", -1), block.optString("calloutFold").ifEmpty { null }, block.optBoolean("calloutEnd"))
+            block.optBoolean("tableHeader"), block.optInt("source", -1), block.optString("calloutFold").ifEmpty { null }, block.optBoolean("calloutEnd"),
+            block.optString("align").ifEmpty { "start" },
+            block.optJSONObject("details")?.let { NativeDetails(it.optBoolean("open"), it.optInt("body")) },
+            block.optJSONArray("imageSizes")?.let { sizes ->
+                (0 until sizes.length()).associate { at ->
+                    val size = sizes.getJSONObject(at)
+                    fun dimension(name: String) = if (size.has(name) && !size.isNull(name)) size.getInt(name) else null
+                    size.getInt("run") to NativeImageSize(dimension("width"), dimension("height"))
+                }
+            }.orEmpty())
     }
 }
 
@@ -271,6 +328,8 @@ internal data class ReadContext(
     val paper: Color = Color.White,
     /** Settings › Break wide equations: off by default, wide equations scroll sideways. */
     val breakEquations: Boolean = false,
+    /** Opens or closes `<details>` section N. */
+    val toggleDetails: (Int) -> Unit = {},
 )
 
 @Composable
@@ -307,10 +366,10 @@ internal fun NativeDocumentRead(
     svgAppearance: String = "auto",
     onZoom: (Float) -> Unit = {},
 ) {
-    val result by produceState<Result<List<ReadItem>>?>(null, note.id, note.content) {
+    val result by produceState<Result<List<NativeReadBlock>>?>(null, note.id, note.content) {
         value = withContext(Dispatchers.Default) {
             try {
-                Result.success(readItems(decodeNativeDocument(NativeRender.document(note.content))))
+                Result.success(decodeNativeDocument(NativeRender.document(note.content)))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -320,7 +379,10 @@ internal fun NativeDocumentRead(
             }
         }
     }
-    val items = result?.getOrNull()
+    // `<details>` sections opened or closed by the reader, by order in the note.
+    var toggledDetails by remember(note.id) { mutableStateOf(emptySet<Int>()) }
+    val blocks = result?.getOrNull()
+    val items = remember(blocks, toggledDetails) { blocks?.let { readItems(foldDetails(it, toggledDetails)) } }
     if (items == null) {
         Box(Modifier.fillMaxSize().padding(top = chromeHeight), contentAlignment = Alignment.Center) {
             if (result != null) Text(stringResource(R.string.reader_failed))
@@ -394,7 +456,8 @@ internal fun NativeDocumentRead(
     val openLink by rememberUpdatedState(onLink)
     val context = remember(size, lineHeight, dark, palette.onSurface, palette.primary, runPython, openAsset, openViewer, peekLink, presentSteps, motion, query, imageAppearance, svgAppearance) {
         ReadContext(size, lineHeight, dark, palette.onSurface, palette.primary, { openLink(it) }, openAsset, runPython, openViewer, peekLink, presentSteps, motion,
-            query.trim(), Color(0xFFF6C945).copy(alpha = if (dark) .45f else .6f), imageAppearance, svgAppearance, palette.surface)
+            query.trim(), Color(0xFFF6C945).copy(alpha = if (dark) .45f else .6f), imageAppearance, svgAppearance, palette.surface,
+            toggleDetails = { number -> toggledDetails = if (number in toggledDetails) toggledDetails - number else toggledDetails + number })
     }
     val selection = androidx.compose.foundation.text.selection.TextSelectionColors(palette.primary, palette.primary.copy(alpha = if (dark) .34f else .26f))
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.text.selection.LocalTextSelectionColors provides selection) { SelectionContainer { ZoomablePage(zoom, onZoom, list, chromeHeight, centerLock) { androidx.compose.runtime.CompositionLocalProvider(LocalFormulaSharpness provides formulaSharpness(zoom)) {
@@ -430,7 +493,7 @@ internal fun NativeDocumentRead(
 internal fun ReadExcerpt(markdown: String, modifier: Modifier = Modifier) {
     val items by produceState<List<ReadItem>?>(null, markdown) {
         value = withContext(Dispatchers.Default) {
-            runCatching { readItems(decodeNativeDocument(NativeRender.document(markdown))) }.getOrNull()
+            runCatching { readItems(foldDetails(decodeNativeDocument(NativeRender.document(markdown)), emptySet())) }.getOrNull()
         }
     }
     val palette = MaterialTheme.colorScheme
@@ -469,6 +532,7 @@ private fun itemText(item: ReadItem): String = when (item) {
 @Composable
 private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
     val palette = MaterialTheme.colorScheme
+    if (block.summary >= 0) return DetailsSummary(block, context)
     when (block.kind) {
         "rule" -> HorizontalDivider(Modifier.padding(vertical = 16.dp), color = palette.outlineVariant)
         "code" -> ReadCode(block, context)
@@ -476,7 +540,7 @@ private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
             val scale = headingScale[(block.level - 1).coerceIn(0, 5)]
             // Headings get room above them, as on the desktop apps, so sections read apart.
             Paragraph(block.runs, context, context.size * scale, Modifier.padding(top = (context.size * scale * 1.05f).dp, bottom = (context.size * 0.5f).dp).semantics { heading() },
-                weight = if (block.level == 1) FontWeight.ExtraBold else FontWeight.Bold, leading = 1.23f)
+                weight = if (block.level == 1) FontWeight.ExtraBold else FontWeight.Bold, leading = 1.23f, align = textAlignFor(block.align))
         }
         // Paragraphs breathe (about 0.9 em apart); list items sit closer but
         // still clear of each other. As on GTK, a list marker hangs in its own
@@ -502,6 +566,25 @@ private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
                 }
             } else Segments(block, context, Modifier.padding(start = (depth * step).dp, bottom = bottom))
         }
+    }
+}
+
+/** A `<details>` summary: a ▸/▾ in the accent and its text; a tap shows or hides the section. */
+@Composable
+private fun DetailsSummary(block: NativeReadBlock, context: ReadContext) {
+    val heading = block.kind == "heading"
+    val size = if (heading) context.size * headingScale[(block.level - 1).coerceIn(0, 5)] else context.size
+    val state = stringResource(if (block.summaryOpen) R.string.callout_expanded else R.string.callout_collapsed)
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = (context.size * 0.6f).dp)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = block.plainText) { context.toggleDetails(block.summary) }
+            .semantics { stateDescription = state },
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(if (block.summaryOpen) "▾" else "▸", Modifier.widthIn(min = (context.size * 1.3f).dp), color = context.accent,
+            fontSize = size.sp, lineHeight = (size * context.lineHeight).sp)
+        Paragraph(block.runs, context, size, Modifier.weight(1f), weight = if (heading) FontWeight.Bold else FontWeight.SemiBold,
+            align = textAlignFor(block.align))
     }
 }
 
@@ -550,8 +633,9 @@ private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Mod
             val only = piece.singleOrNull()
             when (only?.kind) {
                 "displayMath" -> DisplayMath(only.text, context, only.tag)
-                "image" -> ReadPicture(only.target.orEmpty(), only.text, context, link = only.link)
-                else -> Paragraph(piece, context, context.size, Modifier)
+                "image" -> ReadPicture(only.target.orEmpty(), only.text, context, link = only.link,
+                    htmlSize = block.imageSizes[block.runs.indexOfFirst { it === only }], align = block.align)
+                else -> Paragraph(piece, context, context.size, Modifier, align = textAlignFor(block.align))
             }
         }
     }
@@ -562,6 +646,7 @@ private fun Segments(block: NativeReadBlock, context: ReadContext, modifier: Mod
 private fun Paragraph(
     sourceRuns: List<NativeReadRun>, context: ReadContext, size: Float, modifier: Modifier,
     weight: FontWeight = FontWeight.Normal, leading: Float = context.lineHeight, keepFormulasWhole: Boolean = false,
+    align: TextAlign = TextAlign.Unspecified,
 ) {
     // A long formula may break after a relation (=, ≈, ⟹ …) like text, as a
     // browser cannot, so it wraps instead of shrinking or running off the edge.
@@ -586,6 +671,13 @@ private fun Paragraph(
                 textDecoration = TextDecoration.LineThrough.takeIf { run.marks and 4 != 0 },
                 fontFamily = FontFamily.Monospace.takeIf { run.kind == "code" },
                 background = if (run.kind == "code") context.ink.copy(alpha = 0.08f) else Color.Unspecified,
+                // `<sub>`/`<sup>` from raw HTML, at GTK's 0.75 scale.
+                baselineShift = when {
+                    run.marks and 8 != 0 -> BaselineShift.Subscript
+                    run.marks and 16 != 0 -> BaselineShift.Superscript
+                    else -> null
+                },
+                fontSize = if (run.marks and 24 != 0) 0.75.em else androidx.compose.ui.unit.TextUnit.Unspecified,
             )
             val mathIndex = if (run.kind == "math") math++ else -1
             val picture = drawn?.getOrNull(mathIndex)
@@ -655,7 +747,7 @@ private fun Paragraph(
     // measured narrower than the formula, clipping it.
     val formulaWidth = if (keepFormulasWhole) with(density) { (drawn?.maxOfOrNull { it?.width ?: 0f } ?: 0f).toDp() } else 0.dp
     Text(text, modifier.widthIn(min = formulaWidth).fillMaxWidth().then(peek), onTextLayout = { laidOut = it }, inlineContent = inline, fontSize = size.sp,
-        lineHeight = maxOf((size * leading).sp.value, with(density) { (tallestSlot + 0.12f * size.sp.toPx()).toSp().value }).sp, fontWeight = weight,
+        lineHeight = maxOf((size * leading).sp.value, with(density) { (tallestSlot + 0.12f * size.sp.toPx()).toSp().value }).sp, fontWeight = weight, textAlign = align,
         style = LocalTextStyle.current.copy(lineHeightStyle = GROWING_LINES, textDirection = TextDirection.Content, lineBreak = NOTE_LINE_BREAK, hyphens = Hyphens.None))
 }
 
@@ -771,7 +863,8 @@ internal fun formulaSharpness(zoom: Float): Float = if (zoom <= 1.05f) 1f else (
 
 /** A note picture (local, portable or SVG) or a Mermaid diagram, fitted to the column. */
 @Composable
-private fun ReadPicture(source: String, alt: String, context: ReadContext, mermaid: String? = null, link: String? = null, svg: String? = null) {
+private fun ReadPicture(source: String, alt: String, context: ReadContext, mermaid: String? = null, link: String? = null, svg: String? = null,
+    htmlSize: NativeImageSize? = null, align: String = "start") {
     // A YouTube thumbnail inside a link is a video card (when the setting is on).
     val vector = mermaid ?: svg
     val video = remember(source, link) { link?.let { MarkdownEditing.youtubeThumbnailId(source) } }
@@ -818,7 +911,11 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
         val title = alt.ifBlank { source.substringAfterLast('/') }
         val viewerTitle = if (vector != null) stringResource(R.string.viewer_diagram) else title
         drawn?.let { picture ->
+            // `<img width height>`: that size (CSS px at the reading size), never wider than the column.
+            val asked = htmlSize?.widthFor(picture.bitmap.width.toFloat() / picture.bitmap.height.coerceAtLeast(1))
+                ?.let { (it * context.size / 18f).coerceAtLeast(8f) * density.density }
             val scale = minOf(width.toFloat() / picture.bitmap.width, if (raster) density.density else 1f)
+                .let { fitted -> if (asked != null) minOf(width.toFloat(), asked) / picture.bitmap.width else fitted }
             // A tap opens the picture or diagram in the immersive viewer, drawn
             // again at screen resolution so zooming stays sharp.
             val open = if (link != null) ({ context.openLink(link) }) else context.openViewer?.let { show -> {
@@ -837,7 +934,9 @@ private fun ReadPicture(source: String, alt: String, context: ReadContext, merma
                 })
             } }
             with(density) {
-                val frame = Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp))
+                // Pictures centre in the column unless their block is aligned to its end.
+                val frame = Modifier.align(if (align == "end") Alignment.CenterEnd else Alignment.Center)
+                    .clip(RoundedCornerShape(if (asked != null && asked < 200f * density.density) 0.dp else 12.dp))
                     .then(if (open != null) Modifier.clickable(onClickLabel = stringResource(R.string.viewer_open), onClick = open) else Modifier)
                     .width((picture.bitmap.width * scale).toDp()).height((picture.bitmap.height * scale).toDp())
                 val animation = moving
@@ -967,7 +1066,7 @@ internal fun highlightCode(code: String, language: String, colours: CodeColours)
 internal fun ReadStepMarkdown(markdown: String, context: ReadContext) {
     val items by produceState<List<ReadItem>>(emptyList(), markdown) {
         value = withContext(Dispatchers.Default) {
-            readItems(decodeNativeDocument(NativeRender.document(markdown)))
+            readItems(foldDetails(decodeNativeDocument(NativeRender.document(markdown)), emptySet()))
         }
     }
     items.forEach { item ->

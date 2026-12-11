@@ -3,7 +3,7 @@
 //! app needs no web engine. Platform-free so it is tested on the host; the
 //! JNI wrappers live in `lib.rs`.
 use resvg::{tiny_skia, usvg};
-use smd_document::{rich_presentation, MathSnippet};
+use smd_document::{rich_presentation_html, MathSnippet};
 use std::sync::OnceLock;
 
 /// One bitmap never exceeds this, whatever the zoom (16 MiB).
@@ -33,7 +33,9 @@ pub fn document_json(source: &str) -> String {
         byte = end;
         unit
     };
-    let blocks: Vec<_> = rich_presentation(source)
+    // Raw HTML in notes (a README's centred logo, links, `<details>`) reads
+    // as on GTK: `align`, `details` and `imageSizes` ride along when set.
+    let blocks: Vec<_> = rich_presentation_html(source)
         .iter()
         .map(|block| {
             let mut value = serde_json::to_value(block).unwrap_or_default();
@@ -442,6 +444,22 @@ mod tests {
         let video: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"youtube","url":"https://youtu.be/dQw4w9WgXcQ?t=42","title":""}"#)).unwrap();
         assert_eq!(video["id"], "dQw4w9WgXcQ");
         assert_eq!(video["start"], 42);
+    }
+
+    #[test]
+    fn blocks_carry_raw_html_alignment_details_and_sizes() {
+        let note = "<p align=\"center\"><a href=\"https://x.org\"><img src=\"logo.png\" width=\"120\"></a></p>\n\n<details><summary>More</summary>\n\nBody x<sup>2</sup>\n\n</details>\n";
+        let json: serde_json::Value = serde_json::from_str(&document_json(note)).unwrap();
+        assert_eq!(json[0]["align"], "center");
+        assert_eq!(json[0]["imageSizes"][0]["width"], 120);
+        assert_eq!(json[0]["runs"][0]["link"], "https://x.org");
+        assert_eq!(json[1]["details"]["open"], false);
+        assert_eq!(json[1]["details"]["body"], 1);
+        let sup = json[2]["runs"].as_array().unwrap().iter().find(|run| run["text"] == "2").unwrap();
+        assert_eq!(sup["marks"], smd_document::SUP);
+        // Plain Markdown is unchanged: none of the new fields appear.
+        let plain = document_json("# Head\n\nText\n");
+        assert!(!plain.contains("align") && !plain.contains("details") && !plain.contains("imageSizes"), "{plain}");
     }
 
     #[test]
