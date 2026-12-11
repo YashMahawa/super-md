@@ -8,20 +8,32 @@
 //! characters (null glyphs, newlines that do not advance) and makes its
 //! first character one control glyph as big as the widget, and a view that
 //! lets clicks through draws the widget over that space.
+//!
+//! A long note stays quick (`live_plan` keeps the bookkeeping): the note
+//! is parsed only when it changed, and while typing its blocks just move
+//! with the edit until a pause; widgets are drawn through `pictures` (the
+//! drawing thread) within a small budget per update, those on screen
+//! first; only the widgets that came, went or changed size are laid out
+//! again; and views exist only for widgets near the screen.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::NSAttributedStringNSExtendedStringDrawing;
+use objc2_foundation::NSString;
 use objc2_app_kit::{
     NSControlCharacterAction, NSFont, NSGlyphProperty, NSImage, NSLayoutManager, NSLayoutManagerDelegate,
     NSStringDrawingOptions, NSTextContainer, NSTextView, NSView,
 };
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSUInteger};
+use objc2::Message;
 
 /// One block shown as its widget: UTF-16 bounds in the storage.
 #[derive(Clone)]
@@ -34,17 +46,62 @@ struct Hidden {
     rise: Option<f64>,
 }
 
-type Rendered = (Retained<NSImage>, NSSize, Option<f64>);
+/// A widget drawn for one look: its picture, size, an inline formula's
+/// descent, the width it was drawn for, and whether it is final (no
+/// picture inside it still drawing; else `landed` says when it was made).
+#[derive(Clone)]
+struct Drawn {
+    image: Retained<NSImage>,
+    size: NSSize,
+    rise: Option<f64>,
+    width: f64,
+    done: bool,
+    landed: u64,
+}
+
+impl Drawn {
+    /// As shown at `width`: a block drawn at another width stretched to it
+    /// (an old drawing shown while the new one draws).
+    fn at(&self, width: f64) -> NSSize {
+        if self.rise.is_some() || (self.width - width).abs() < 0.5 || self.width <= 0.0 {
+            return self.size;
+        }
+        NSSize::new(width, (self.size.height * width / self.width).ceil().max(1.0))
+    }
+}
+
+/// Main-thread time one update may spend drawing widgets.
+const BUDGET: Duration = Duration::from_millis(12);
+/// How long typing pauses before the note is parsed again.
+const PAUSE: f64 = 0.4;
+/// An edit bigger than this (UTF-16 units) parses the note at once.
+const BIG_EDIT: usize = 256;
 
 pub struct Ivars {
+    /// The note's blocks, in the text as last seen (`parsed`).
+    blocks: RefCell<Vec<crate::live_plan::Block>>,
+    parsed: RefCell<String>,
+    ever_parsed: Cell<bool>,
+    /// Blocks were moved by edits, not parsed; a reparse is queued.
+    stale: Cell<bool>,
+    reparse_due: Cell<bool>,
+    generation: Cell<u64>,
     hidden: RefCell<Vec<Hidden>>,
-    views: RefCell<Vec<Retained<Widget>>>,
-    /// Rendered widgets by their Markdown, for the width and look in use.
-    cache: RefCell<HashMap<String, Rendered>>,
+    /// Drawn widgets by their Markdown for the look in use (`None`: it
+    /// does not draw), and those of the look before, shown while redrawn.
+    cache: RefCell<HashMap<Rc<str>, Option<Drawn>>>,
+    previous: RefCell<HashMap<Rc<str>, Option<Drawn>>>,
     cache_key: RefCell<String>,
+    /// Widgets still to draw (over the budget, or waiting for pictures).
+    pending: Cell<usize>,
+    /// Views reused for the widgets near the screen, and the hidden
+    /// block each one in use shows.
+    views: RefCell<Vec<Retained<Widget>>>,
     /// The view the widgets sit in, and whether a move is already queued.
     text: RefCell<Option<Retained<NSTextView>>>,
-    queued: std::cell::Cell<bool>,
+    queued: Cell<bool>,
+    /// Runs the owner's update again (a pause in typing).
+    refresh: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 define_class!(
@@ -136,7 +193,8 @@ define_class!(
             }
             let first = layout.characterIndexForGlyphAtIndex(glyphs.location);
             let last = layout.characterIndexForGlyphAtIndex(glyphs.location + glyphs.length - 1);
-            let Some(height) = hidden.iter().filter(|block| block.start >= first && block.start <= last).map(|block| block.size.height).reduce(f64::max) else {
+            let from = hidden.partition_point(|block| block.start < first);
+            let Some(height) = hidden[from..].iter().take_while(|block| block.start <= last).map(|block| block.size.height).reduce(f64::max) else {
                 // A block's later lines fold away under its widget, as
                 // GTK's hidden text does, leaving no gap below it.
                 if holding(&hidden, first).is_some_and(|block| first > block.start) {
@@ -214,21 +272,17 @@ impl Widget {
         let this = Self::alloc(mtm).set_ivars(RefCell::new(Some(image.retain())));
         unsafe { msg_send![super(this), initWithFrame: frame] }
     }
-}
 
-use objc2::Message;
-
-/// UTF-16 offset of every character boundary of `source`.
-fn utf16_offsets(source: &str) -> Vec<usize> {
-    let mut offsets = Vec::with_capacity(source.len() + 1);
-    let mut at = 0;
-    for ch in source.chars() {
-        offsets.push(at);
-        at += ch.len_utf16();
+    /// Show `image` (redrawn only when it is another picture).
+    fn show(&self, image: &Retained<NSImage>) {
+        let same = self.ivars().borrow().as_ref().is_some_and(|had| std::ptr::eq(Retained::as_ptr(had), Retained::as_ptr(image)));
+        if !same {
+            *self.ivars().borrow_mut() = Some(image.clone());
+            self.setNeedsDisplay(true);
+        }
     }
-    offsets.push(at);
-    offsets
 }
+
 
 /// The blocks Live shows as widgets: display formulas, tables, pictures on
 /// their own line and figures, as (character range, Markdown). Inline
@@ -294,19 +348,37 @@ fn holding(hidden: &[Hidden], index: usize) -> Option<&Hidden> {
     after.checked_sub(1).map(|at| &hidden[at]).filter(|block| index < block.end)
 }
 
-/// An inline formula as Read draws it: its picture, size and descent.
-fn inline_formula(image: &smd_document::FormulaImage, page: &crate::style::Page) -> Option<Rendered> {
-    let drawn = crate::math::attachment(image, crate::style::body(), page.scale, page.ink.text_rgb)?;
-    let value = unsafe { drawn.attribute_atIndex_effectiveRange(objc2_app_kit::NSAttachmentAttributeName, 0, std::ptr::null_mut()) }?;
-    let attachment = value.downcast::<objc2_app_kit::NSTextAttachment>().ok()?;
-    let picture = attachment.image()?;
-    let bounds = attachment.bounds();
-    Some((picture, bounds.size, Some(-bounds.origin.y)))
+/// Whether `piece` is a placeholder still waiting for its picture.
+fn waiting(piece: &objc2_foundation::NSAttributedString) -> bool {
+    let key = NSString::from_str(crate::pictures::SLOT);
+    let length = piece.length();
+    let mut at = 0;
+    while at < length {
+        let mut span = NSRange::new(0, 0);
+        if unsafe { piece.attribute_atIndex_effectiveRange(&key, at, &mut span) }.is_some() {
+            return true;
+        }
+        at = (span.location + span.length).max(at + 1);
+    }
+    false
 }
 
-/// A block drawn as Read draws it, `width` wide.
-fn render(markdown: &str, page: &crate::style::Page) -> Option<(Retained<NSImage>, NSSize)> {
+/// An inline formula as Read draws it, through `pictures` (a placeholder,
+/// not done, while the drawing thread typesets it).
+fn inline_formula(tex: &str, page: &crate::style::Page, landed: u64) -> Option<Drawn> {
+    let piece = crate::pictures::formula(tex, false, crate::style::body(), page.scale, page.ink.text_rgb)?;
+    let value = unsafe { piece.attribute_atIndex_effectiveRange(objc2_app_kit::NSAttachmentAttributeName, 0, std::ptr::null_mut()) }?;
+    let attachment = value.downcast::<objc2_app_kit::NSTextAttachment>().ok()?;
+    let image = attachment.image()?;
+    let bounds = attachment.bounds();
+    Some(Drawn { image, size: bounds.size, rise: Some(-bounds.origin.y), width: page.width, done: !waiting(&piece), landed })
+}
+
+/// A block drawn as Read draws it, `width` wide; formulas and pictures not
+/// drawn yet are placeholders of their size (not done).
+fn render(markdown: &str, page: &crate::style::Page, landed: u64) -> Option<Drawn> {
     let content = crate::style::read(markdown, page);
+    let done = crate::pictures::take_slots().slots.is_empty();
     if content.length() == 0 {
         return None;
     }
@@ -317,18 +389,82 @@ fn render(markdown: &str, page: &crate::style::Page) -> Option<(Retained<NSImage
         Bool::YES
     });
     let image = NSImage::imageWithSize_flipped_drawingHandler(size, true, &handler);
-    Some((image, size))
+    Some(Drawn { image, size, rise: None, width: page.width, done, landed })
+}
+
+/// The characters `text` shows, a `margin` of screens above and below
+/// included; `force` lays the text out that far if it is not yet.
+fn visible_chars(text: &NSTextView, margin: f64, force: bool) -> Option<Range<usize>> {
+    let (layout, container) = (unsafe { text.layoutManager() }?, unsafe { text.textContainer() }?);
+    let mut rect = text.visibleRect();
+    let height = rect.size.height;
+    let origin = text.textContainerOrigin();
+    rect.origin.y -= height * margin + origin.y;
+    rect.origin.x -= origin.x;
+    rect.size.height += 2.0 * height * margin;
+    let glyphs = if force {
+        layout.glyphRangeForBoundingRect_inTextContainer(rect, &container)
+    } else {
+        layout.glyphRangeForBoundingRectWithoutAdditionalLayout_inTextContainer(rect, &container)
+    };
+    if glyphs.length == 0 {
+        return None;
+    }
+    let chars = unsafe { layout.characterRangeForGlyphRange_actualGlyphRange(glyphs, std::ptr::null_mut()) };
+    Some(chars.location..chars.location + chars.length)
+}
+
+/// What should stay put while widgets come and go: the caret's line when
+/// it is on screen, else the character at the top (none at the very top).
+fn anchor(text: &NSTextView, caret: usize) -> Option<(usize, f64)> {
+    let scroll = text.enclosingScrollView()?;
+    let bounds = scroll.contentView().bounds();
+    let top = bounds.origin.y;
+    if let Some(y) = crate::split::y_of(text, caret) {
+        if y >= top && y <= top + bounds.size.height {
+            return Some((caret, y - top));
+        }
+    }
+    if top <= 0.5 {
+        return None;
+    }
+    let character = crate::split::top_character(text, top)?;
+    Some((character, crate::split::y_of(text, character)? - top))
+}
+
+fn restore(text: &NSTextView, (character, below): (usize, f64)) {
+    let (Some(scroll), Some(y)) = (text.enclosingScrollView(), crate::split::y_of(text, character)) else { return };
+    let clip = scroll.contentView();
+    let origin = clip.bounds().origin;
+    let top = (y - below).max(0.0);
+    if (top - origin.y).abs() >= 0.5 {
+        clip.scrollToPoint(NSPoint::new(origin.x, top));
+        scroll.reflectScrolledClipView(&clip);
+    }
+}
+
+fn placed(hidden: &[Hidden]) -> Vec<crate::live_plan::Placed> {
+    hidden.iter().map(|block| crate::live_plan::Placed { start: block.start, end: block.end, height: block.size.height }).collect()
 }
 
 impl Widgets {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
+            blocks: RefCell::new(Vec::new()),
+            parsed: RefCell::new(String::new()),
+            ever_parsed: Cell::new(false),
+            stale: Cell::new(false),
+            reparse_due: Cell::new(false),
+            generation: Cell::new(0),
             hidden: RefCell::new(Vec::new()),
-            views: RefCell::new(Vec::new()),
             cache: RefCell::new(HashMap::new()),
+            previous: RefCell::new(HashMap::new()),
             cache_key: RefCell::new(String::new()),
+            pending: Cell::new(0),
+            views: RefCell::new(Vec::new()),
             text: RefCell::new(None),
-            queued: std::cell::Cell::new(false),
+            queued: Cell::new(false),
+            refresh: RefCell::new(None),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -341,153 +477,286 @@ impl Widgets {
         *self.ivars().text.borrow_mut() = Some(text.retain());
     }
 
-    /// Show every block the caret is not in as its widget. `look` names the
-    /// width and colours, so a change draws the widgets again.
-    pub fn update(&self, text: &NSTextView, source: &str, page: &crate::style::Page, look: &str) {
-        if *self.ivars().cache_key.borrow() != look {
-            self.ivars().cache.borrow_mut().clear();
-            *self.ivars().cache_key.borrow_mut() = look.to_owned();
+    /// What runs the owner's update again (after a pause in typing).
+    pub fn set_refresh(&self, refresh: Box<dyn Fn()>) {
+        *self.ivars().refresh.borrow_mut() = Some(refresh);
+    }
+
+    /// Widgets still to draw: the owner keeps updating while there are.
+    pub fn pending(&self) -> usize {
+        self.ivars().pending.get()
+    }
+
+    /// The view scrolled: views follow to what is near the screen now.
+    pub fn scrolled(&self) {
+        self.queue();
+    }
+
+    /// The note's blocks for `source`: parsed when it changed a lot or
+    /// typing paused, else moved by the edit. Returns the old widgets in
+    /// the new text and the ranges of those the edit took away.
+    fn follow(&self, source: &str) -> (Vec<crate::live_plan::Placed>, Vec<Range<usize>>) {
+        use crate::live_plan::{edit_between, shift, shift_placed, to_utf16};
+        let ivars = self.ivars();
+        let mut old = placed(&ivars.hidden.borrow());
+        let mut dropped = Vec::new();
+        let mut parse = !ivars.ever_parsed.get() || (ivars.stale.get() && ivars.reparse_due.get());
+        let edit = {
+            let parsed = ivars.parsed.borrow();
+            if parsed.as_str() == source { None } else { edit_between(&parsed, source) }
+        };
+        if let Some(edit) = edit {
+            let (kept, gone) = shift_placed(&old, &edit);
+            old = kept;
+            dropped = gone;
+            if edit.size() > BIG_EDIT || ivars.reparse_due.get() {
+                parse = true;
+            } else if !parse {
+                let moved = shift(&ivars.blocks.borrow(), &edit);
+                *ivars.blocks.borrow_mut() = moved;
+                ivars.stale.set(true);
+                self.reparse_later();
+            }
+            *ivars.parsed.borrow_mut() = source.to_owned();
         }
-        let offsets = utf16_offsets(source);
+        if parse {
+            let _span = crate::perf::span("widgets-parse");
+            *ivars.blocks.borrow_mut() = to_utf16(source, blocks(source));
+            *ivars.parsed.borrow_mut() = source.to_owned();
+            ivars.ever_parsed.set(true);
+            ivars.stale.set(false);
+            ivars.reparse_due.set(false);
+        }
+        (old, dropped)
+    }
+
+    /// Parse again once typing has paused.
+    fn reparse_later(&self) {
+        let generation = self.ivars().generation.get() + 1;
+        self.ivars().generation.set(generation);
+        let this = self.retain();
+        let block = RcBlock::new(move |_timer: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+            if this.ivars().generation.get() != generation {
+                return;
+            }
+            this.ivars().reparse_due.set(true);
+            if let Some(refresh) = this.ivars().refresh.borrow().as_ref() {
+                refresh();
+            }
+        });
+        unsafe { objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(PAUSE, false, &block) };
+    }
+
+    /// Show every block the caret is not in as its widget. `look` names the
+    /// width and colours: a new one draws the widgets again, the old ones
+    /// shown (stretched) meanwhile; `interim` (a live resize) draws nothing
+    /// new. Returns the widgets still to draw.
+    pub fn update(&self, text: &NSTextView, source: &str, page: &crate::style::Page, look: &str, interim: bool) -> usize {
+        let ivars = self.ivars();
+        if !interim && *ivars.cache_key.borrow() != look {
+            let old = std::mem::take(&mut *ivars.cache.borrow_mut());
+            let mut previous = ivars.previous.borrow_mut();
+            if previous.len() > 6000 {
+                previous.clear();
+            }
+            previous.extend(old.into_iter().filter(|(_, drawn)| drawn.as_ref().is_some_and(|drawn| drawn.done)));
+            *ivars.cache_key.borrow_mut() = look.to_owned();
+        }
+        let source_changed = *ivars.parsed.borrow() != source;
+        let (old, dropped) = self.follow(source);
         let selection = text.selectedRange();
         let (from, to) = (selection.location, selection.location + selection.length);
+        let blocks = ivars.blocks.borrow();
+        // What the window shows, for drawing it first (no new layout).
+        let length = text.string().length();
+        let visible = visible_chars(text, 0.0, false).unwrap_or_else(|| {
+            let at = text.enclosingScrollView().map_or(0.0, |scroll| {
+                let height = scroll.documentView().map_or(0.0, |view| view.frame().size.height);
+                if height <= 0.0 { 0.0 } else { scroll.contentView().bounds().origin.y / height }
+            });
+            let at = (length as f64 * at) as usize;
+            at.saturating_sub(2000)..at + 4000
+        });
+        let landed = crate::render_cache::landed();
+        let busy = crate::pictures::busy();
+        let started = Instant::now();
+        let mut pending = 0;
         let mut hidden = Vec::new();
-        let mut used = HashMap::new();
-        let shown: Vec<_> = blocks(source)
-            .into_iter()
-            .map(|(range, markdown, inline)| (offsets[range.start], offsets[range.end], markdown, inline))
-            // The caret on the block, at either end included, shows its text.
-            .filter(|(start, end, ..)| !(from <= *end && to >= *start))
-            .collect();
-        // Inline formulas not drawn yet, typeset in one engine pass.
-        let fresh: Vec<String> = {
-            let cache = self.ivars().cache.borrow();
-            let mut fresh: Vec<String> = shown.iter().filter(|(_, _, markdown, inline)| inline.is_some() && !cache.contains_key(markdown)).filter_map(|(.., inline)| inline.clone()).collect();
-            fresh.dedup();
-            fresh
-        };
-        let mut typeset: HashMap<String, Rendered> = HashMap::new();
-        if !fresh.is_empty() {
-            let snippets: Vec<smd_document::MathSnippet> = fresh.iter().map(|tex| smd_document::MathSnippet { tex: tex.as_str().into(), display: false }).collect();
-            for (tex, image) in fresh.iter().zip(crate::math::typeset(&snippets)) {
-                if let Some(drawn) = image.and_then(|image| inline_formula(&image, page)) {
-                    typeset.insert(tex.clone(), drawn);
+        crate::pictures::begin();
+        crate::pictures::deferring(true, || {
+            let mut cache = ivars.cache.borrow_mut();
+            if cache.len() > 6000 {
+                cache.clear();
+            }
+            let previous = ivars.previous.borrow();
+            for index in crate::live_plan::by_distance(&blocks, &visible) {
+                let block = &blocks[index];
+                // The caret on the block, at either end included, shows its text.
+                if from <= block.end && to >= block.start {
+                    continue;
                 }
+                let cached = cache.get(&block.markdown).cloned();
+                let stale = match &cached {
+                    None => true,
+                    Some(Some(drawn)) => !drawn.done && drawn.landed != landed,
+                    Some(None) => false,
+                };
+                // Inline formulas are lookups; blocks are drawn here, on budget.
+                let afford = block.inline.is_some() || started.elapsed() < BUDGET;
+                let drawn = if stale && afford && !interim {
+                    let drawn = match &block.inline {
+                        Some(tex) => inline_formula(tex, page, landed),
+                        None => render(&block.markdown, page, landed),
+                    };
+                    cache.insert(block.markdown.clone(), drawn.clone());
+                    drawn
+                } else {
+                    if stale {
+                        pending += 1;
+                    }
+                    cached.flatten()
+                };
+                if drawn.as_ref().is_some_and(|drawn| !drawn.done) && busy {
+                    pending += 1;
+                }
+                // Not drawn yet: the last look's drawing, else an inline
+                // formula stays text until it is typeset (a block shows its
+                // placeholders, sized).
+                let shown = match drawn {
+                    Some(drawn) if drawn.done || drawn.rise.is_none() => Some(drawn),
+                    other => previous.get(&block.markdown).cloned().flatten().or(other.filter(|drawn| drawn.rise.is_none())),
+                };
+                let Some(drawn) = shown else { continue };
+                hidden.push(Hidden { start: block.start, end: block.end, size: drawn.at(page.width), image: drawn.image.clone(), rise: drawn.rise });
+            }
+        });
+        drop(blocks);
+        let _ = crate::pictures::take_slots();
+        let jobs = crate::pictures::take_jobs();
+        if !jobs.is_empty() {
+            crate::pictures::submit(jobs);
+            pending = pending.max(1);
+        }
+        ivars.pending.set(pending);
+        hidden.sort_by_key(|block| block.start);
+        let mut ranges = crate::live_plan::changed(&old, &placed(&hidden));
+        ranges.extend(dropped);
+        let ranges = crate::live_plan::merge(ranges);
+        if ranges.is_empty() {
+            *ivars.hidden.borrow_mut() = hidden;
+        } else {
+            // A block opening or closing keeps the caret's line (or the top)
+            // where it is; an edit has moved the text already.
+            let keep = if source_changed { None } else { anchor(text, from) };
+            *ivars.hidden.borrow_mut() = hidden;
+            self.invalidate(text, &ranges);
+            if let Some(keep) = keep {
+                restore(text, keep);
             }
         }
-        for (start, end, markdown, inline) in shown {
-            let cached = self.ivars().cache.borrow().get(&markdown).cloned();
-            let drawn = match &inline {
-                Some(tex) => cached.or_else(|| typeset.get(tex).cloned()),
-                None => cached.or_else(|| render(&markdown, page).map(|(image, size)| (image, size, None))),
-            };
-            let Some((image, size, rise)) = drawn else { continue };
-            used.insert(markdown, (image.clone(), size, rise));
-            hidden.push(Hidden { start, end, size, image, rise });
-        }
-        hidden.sort_by_key(|block| block.start);
-        *self.ivars().cache.borrow_mut() = used;
-        let same = {
-            let old = self.ivars().hidden.borrow();
-            old.len() == hidden.len() && old.iter().zip(&hidden).all(|(a, b)| a.start == b.start && a.end == b.end && a.size.height == b.size.height)
-        };
-        *self.ivars().hidden.borrow_mut() = hidden;
-        if !same {
-            self.invalidate(text);
-        }
-        self.place(text);
+        self.place(text, true);
+        pending
     }
 
     /// Back to plain text (leaving Live).
     pub fn clear(&self, text: &NSTextView) {
-        let had = !self.ivars().hidden.borrow().is_empty();
-        self.ivars().hidden.borrow_mut().clear();
-        for view in self.ivars().views.borrow_mut().drain(..) {
-            view.removeFromSuperview();
+        let old = std::mem::take(&mut *self.ivars().hidden.borrow_mut());
+        self.ivars().pending.set(0);
+        for view in self.ivars().views.borrow().iter() {
+            view.setHidden(true);
         }
-        if had {
-            self.invalidate(text);
+        if !old.is_empty() {
+            let ranges = crate::live_plan::merge(old.iter().map(|block| block.start..block.end).collect());
+            self.invalidate(text, &ranges);
         }
     }
 
-    fn invalidate(&self, text: &NSTextView) {
+    fn invalidate(&self, text: &NSTextView, ranges: &[Range<usize>]) {
         let Some(layout) = (unsafe { text.layoutManager() }) else { return };
         let length = text.string().length();
-        let all = NSRange::new(0, length);
-        unsafe {
-            layout.invalidateGlyphsForCharacterRange_changeInLength_actualCharacterRange(all, 0, std::ptr::null_mut());
-            layout.invalidateLayoutForCharacterRange_actualCharacterRange(all, std::ptr::null_mut());
+        for range in ranges {
+            let start = range.start.min(length);
+            let range = NSRange::new(start, range.end.min(length) - start);
+            if range.length == 0 {
+                continue;
+            }
+            unsafe {
+                layout.invalidateGlyphsForCharacterRange_changeInLength_actualCharacterRange(range, 0, std::ptr::null_mut());
+                layout.invalidateLayoutForCharacterRange_actualCharacterRange(range, std::ptr::null_mut());
+            }
         }
     }
 
     /// Reposition once the current event is done.
     fn queue(&self) {
-        if self.ivars().views.borrow().is_empty() || self.ivars().queued.replace(true) {
+        if self.ivars().hidden.borrow().is_empty() || self.ivars().queued.replace(true) {
             return;
         }
         let this = self.retain();
         let block = RcBlock::new(move |_timer: std::ptr::NonNull<objc2_foundation::NSTimer>| {
             this.ivars().queued.set(false);
-            this.reposition();
+            if let Some(text) = this.ivars().text.borrow().clone() {
+                this.place(&text, false);
+            }
         });
         unsafe { objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.0, false, &block) };
     }
 
-    /// Move the views to where their lines are now (no new layout).
-    fn reposition(&self) {
-        let Some(text) = self.ivars().text.borrow().clone() else { return };
-        let (Some(layout), Some(container)) = (unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else { return };
+    /// Put a view over the space each widget near the screen keeps (views
+    /// reused; the others hidden). `force` lays that stretch out first.
+    fn place(&self, text: &NSTextView, force: bool) {
+        let _span = crate::perf::span("widgets-place");
         let hidden = self.ivars().hidden.borrow();
-        let views = self.ivars().views.borrow();
-        if hidden.len() != views.len() {
+        let mut views = self.ivars().views.borrow_mut();
+        let near = if hidden.is_empty() { None } else { visible_chars(text, 1.0, force) };
+        let (Some(near), Some(layout), Some(container)) = (near, unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else {
+            if hidden.is_empty() {
+                for view in views.iter() {
+                    view.setHidden(true);
+                }
+            }
             return;
-        }
+        };
         let origin = text.textContainerOrigin();
         let length = text.string().length();
-        for (block, view) in hidden.iter().zip(views.iter()) {
-            if block.start >= length {
-                continue;
-            }
-            let glyph = layout.glyphIndexForCharacterAtIndex(block.start);
-            let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) };
-            let frame = frame(rect, origin, &container, block, &layout, glyph);
-            if frame != view.frame() {
-                view.setFrame(frame);
-            }
-        }
-    }
-
-    /// Put each widget's view over the space its block keeps.
-    pub fn place(&self, text: &NSTextView) {
-        for view in self.ivars().views.borrow_mut().drain(..) {
-            view.removeFromSuperview();
-        }
-        let (Some(layout), Some(container)) = (unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else { return };
-        let hidden = self.ivars().hidden.borrow();
-        if hidden.is_empty() {
-            return;
-        }
-        layout.ensureLayoutForTextContainer(&container);
-        let origin = text.textContainerOrigin();
         let mtm = MainThreadMarker::from(self);
-        let mut views = self.ivars().views.borrow_mut();
-        for block in hidden.iter() {
+        let log = std::env::var_os("REZE_WIDGET_LOG").is_some();
+        let first = hidden.partition_point(|block| block.end < near.start);
+        let mut used = 0;
+        for block in hidden[first..].iter().take_while(|block| block.start <= near.end) {
+            if block.start >= length {
+                break;
+            }
             let glyph = layout.glyphIndexForCharacterAtIndex(block.start);
             // The top of the widget's line (grown to the widget's height).
             let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) };
             let frame = frame(rect, origin, &container, block, &layout, glyph);
-            if std::env::var_os("REZE_WIDGET_LOG").is_some() {
-                let before = if glyph > 0 { unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph - 1, std::ptr::null_mut()) } } else { rect };
-                eprintln!("widget start={} end={} size={:?} line={:?} before={:?} frame={:?}", block.start, block.end, (block.size.width, block.size.height), rect, before, frame);
+            if log && force {
+                eprintln!("widget start={} end={} size={:?} line={:?} frame={:?}", block.start, block.end, (block.size.width, block.size.height), rect, frame);
             }
-            let view = Widget::new(mtm, frame, &block.image);
-            text.addSubview(&view);
-            views.push(view);
+            match views.get(used) {
+                Some(view) => {
+                    view.show(&block.image);
+                    if view.frame() != frame {
+                        view.setFrame(frame);
+                    }
+                    if view.isHidden() {
+                        view.setHidden(false);
+                    }
+                }
+                None => {
+                    let view = Widget::new(mtm, frame, &block.image);
+                    text.addSubview(&view);
+                    views.push(view);
+                }
+            }
+            used += 1;
         }
-        drop(views);
-        drop(hidden);
-        // Margins set later in this event move the text; follow them.
-        self.queue();
+        for view in views[used..].iter() {
+            if !view.isHidden() {
+                view.setHidden(true);
+            }
+        }
     }
 }
 

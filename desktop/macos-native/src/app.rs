@@ -363,6 +363,8 @@ define_class!(
         #[unsafe(method(windowDidEndLiveResize:))]
         fn window_did_end_live_resize(&self, _notification: &NSNotification) {
             self.refit();
+            // Live's widgets were shown stretched while resizing: drawn anew.
+            self.update_widgets();
             if self.mode() == Mode::Split {
                 self.render_split();
             }
@@ -379,6 +381,11 @@ define_class!(
 
         #[unsafe(method(splitScrolled:))]
         fn split_scrolled(&self, notification: &NSNotification) {
+            if self.mode() == Mode::Live {
+                if let Some(widgets) = self.ivars().widgets.get() {
+                    widgets.scrolled();
+                }
+            }
             self.follow_split(notification);
         }
 
@@ -835,6 +842,12 @@ impl Delegate {
         let _ = unsafe { text.layoutManager() };
         let widgets = crate::live_widgets::Widgets::new(mtm);
         widgets.attach(&text);
+        let weak = objc2::rc::Weak::from_retained(&self.retain());
+        widgets.set_refresh(Box::new(move || {
+            if let Some(this) = weak.load() {
+                this.update_widgets();
+            }
+        }));
         let _ = self.ivars().widgets.set(widgets);
         let _ = self.ivars().spell.set(crate::spell::Marks::attach(mtm, &text));
         content.addSubview(&scroll as &NSView);
@@ -1297,13 +1310,14 @@ impl Delegate {
     }
 
     /// Live shows its block widgets for the caret where it is; other modes
-    /// none.
-    fn update_widgets(&self) {
+    /// none. Returns the widgets still being drawn (pictures are watched
+    /// while there are).
+    fn update_widgets(&self) -> usize {
         let _span = crate::perf::span("widgets");
-        let (Some(text), Some(widgets)) = (self.ivars().text.get(), self.ivars().widgets.get()) else { return };
+        let (Some(text), Some(widgets)) = (self.ivars().text.get(), self.ivars().widgets.get()) else { return 0 };
         if self.mode() != Mode::Live {
             widgets.clear(text);
-            return;
+            return 0;
         }
         let (scheme, ink) = self.ink();
         let scale = self.ivars().window.get().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
@@ -1312,7 +1326,12 @@ impl Delegate {
         let page = style::Page { scale, ink: &ink, folder: folder.as_deref(), width, steps: None };
         let look = format!("{width}:{scheme}:{}:{}", self.ivars().appearance.borrow(), style::body());
         let source = self.ivars().source.borrow().clone();
-        widgets.update(text, &source, &page, &look);
+        let interim = self.ivars().window.get().is_some_and(|window| window.inLiveResize());
+        let pending = widgets.update(text, &source, &page, &look, interim);
+        if pending > 0 {
+            self.watch_pictures();
+        }
+        pending
     }
 }
 

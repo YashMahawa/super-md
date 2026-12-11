@@ -35,8 +35,6 @@ mod render_cache;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod perf;
 #[cfg(target_os = "macos")]
-mod math;
-#[cfg(target_os = "macos")]
 mod pictures;
 // Python cells: the interpreter, the runner and packages (platform-free).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

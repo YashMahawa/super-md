@@ -127,12 +127,14 @@ impl Delegate {
     fn pictures_landed(&self) -> bool {
         let landed = crate::render_cache::landed();
         let busy = crate::pictures::busy();
-        if landed == self.ivars().landed_seen.get() {
+        let mode = self.mode();
+        // Live may have widgets left over its drawing budget.
+        let live_left = mode == Mode::Live && self.ivars().widgets.get().is_some_and(|widgets| widgets.pending() > 0);
+        if landed == self.ivars().landed_seen.get() && !live_left {
             return busy;
         }
         let _span = crate::perf::span("fill");
         self.ivars().landed_seen.set(landed);
-        let mode = self.mode();
         let mut left = 0;
         if mode == Mode::Read {
             if let (Some(scroll), Some(text)) = (self.ivars().scroll.get(), self.ivars().text.get()) {
@@ -149,7 +151,7 @@ impl Delegate {
             }
         }
         if mode == Mode::Live {
-            self.update_widgets();
+            left += self.update_widgets();
         }
         // A figure's SVG landed: its raster is the next job.
         let next = crate::pictures::take_jobs();

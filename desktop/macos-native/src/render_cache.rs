@@ -75,7 +75,7 @@ pub struct Metrics {
     pub descent: f64,
 }
 
-/// Where the engine's formula sits at text `size` (as `math::attachment`).
+/// Where the engine's formula sits at text `size` (as Live and Read place it).
 pub fn metrics(image: &FormulaImage, size: f64) -> Metrics {
     let zoom = FORMULA_FIT * size / 18.0;
     let descent = (image.height - image.baseline.unwrap_or(image.height)) * zoom - 0.75 * zoom;
