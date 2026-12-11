@@ -105,7 +105,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check -q --require-hashes -r packaging/linux/agent-requirements.lock
-          python -m pip install --disable-pip-version-check -q pyinstaller
+          python -m pip install --disable-pip-version-check -q --require-hashes -r packaging/linux/agent-build-requirements.lock
           pyinstaller --noconfirm --distpath agent-dist --workpath agent-build desktop/agent-cli.spec
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
           $cli = '.\agent-dist\super-md-cli\super-md-cli.exe'

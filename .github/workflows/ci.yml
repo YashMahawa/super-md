@@ -92,6 +92,8 @@ jobs:
         run: node scripts/release-guards.mjs versions "v$(node -p 'require("./package.json").version')"
       - name: Script tests (release guards, asset staging)
         run: node scripts/run-node-tests.mjs
+      - name: Pinned build tools (PyInstaller lock)
+        run: python3 -m unittest discover -s packaging/linux -p 'test_packaging.py' -k AgentBuildTools
 
   core:
     name: smd-core and smd-document

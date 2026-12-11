@@ -2,7 +2,8 @@
 # Cloud MCP quick tunnel). Windows ships super-md-cli.exe beside Reze.exe and
 # smd-engine.exe; macOS ships it as `reze` inside Reze.app (REZE_AGENT_NAME=reze,
 # see packaging/macos/make-dmg.sh). One directory, no self-extraction on start.
-#   pip install pyinstaller -r packaging/linux/agent-requirements.lock
+#   pip install --require-hashes -r packaging/linux/agent-requirements.lock
+#   pip install --require-hashes -r packaging/linux/agent-build-requirements.lock
 #   pyinstaller --noconfirm desktop/agent-cli.spec
 import os
 from pathlib import Path

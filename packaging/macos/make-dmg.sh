@@ -90,7 +90,7 @@ MERGE
     requirements="$agent_work/requirements-$arch.txt"
   fi
   "$venv" -m pip install --disable-pip-version-check -q --require-hashes -r "$requirements"
-  "$venv" -m pip install --disable-pip-version-check -q pyinstaller
+  "$venv" -m pip install --disable-pip-version-check -q --require-hashes -r "$root/packaging/linux/agent-build-requirements.lock"
   # Every native extension must run as this architecture.
   find "$agent_work/venv-$arch/lib" -name '*.so' | while IFS= read -r so; do
     lipo -archs "$so" | tr ' ' '\n' | grep -qx "$arch" || { echo "agent $arch: $so is $(lipo -archs "$so")" >&2; exit 1; }
