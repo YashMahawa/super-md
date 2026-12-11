@@ -167,7 +167,12 @@ fn append(
     depth: usize,
     mut interactive: Option<DeckView<'_>>,
 ) {
-    for block in smd_document::rich_presentation(markdown) {
+    let base = output.len();
+    // Each output block's source block here, and whether it is that block
+    // itself (a deck expands to many), to recount `<details>` bodies.
+    let mut origins = Vec::new();
+    for (source, block) in smd_document::rich_presentation_html(markdown).into_iter().enumerate() {
+        let before = output.len();
         if depth < 5 {
             if let Some(deck) = parse_deck(&block) {
                 let start = output.len();
@@ -214,10 +219,69 @@ fn append(
                 if let Some(first) = output.get_mut(start) {
                     first.source_start = block.source_start;
                 }
+                origins.extend((before..output.len()).map(|_| (source, false)));
                 continue;
             }
         }
         output.push(block);
+        origins.push((source, true));
+    }
+    refold(&mut output[base..], &origins);
+}
+
+/// Recount each `<details>` summary's body after blocks were expanded or
+/// inserted: `origins[i]` is the source block output block `i` came from,
+/// and whether it is that block itself (whose `details` counts source blocks).
+pub fn refold(blocks: &mut [Block], origins: &[(usize, bool)]) {
+    for index in 0..blocks.len().min(origins.len()) {
+        let (source, direct) = origins[index];
+        let Some(details) = blocks[index].details.as_mut().filter(|_| direct) else {
+            continue;
+        };
+        let last = source + details.body;
+        details.body = origins[index + 1..]
+            .iter()
+            .take_while(|(origin, _)| *origin <= last)
+            .count();
+    }
+}
+
+/// Which blocks a closed `<details>` section hides, and each summary's
+/// section number (by order in the note, as GTK counts them) and whether it
+/// shows open. `toggled` holds the sections flipped from their default
+/// (`<details open>` starts open, others closed).
+pub struct Folding {
+    pub hidden: Vec<bool>,
+    pub summaries: Vec<Option<(usize, bool)>>,
+}
+
+pub fn details_folding(blocks: &[Block], toggled: &std::collections::HashSet<usize>) -> Folding {
+    let mut hidden = vec![false; blocks.len()];
+    let mut summaries = vec![None; blocks.len()];
+    let mut seen = 0;
+    let mut hidden_until = 0;
+    for (index, block) in blocks.iter().enumerate() {
+        if index < hidden_until {
+            hidden[index] = true;
+        }
+        let Some(details) = block.details else { continue };
+        let open = details.open != toggled.contains(&seen);
+        summaries[index] = Some((seen, open));
+        seen += 1;
+        if !open && index >= hidden_until {
+            hidden_until = index + 1 + details.body;
+        }
+    }
+    Folding { hidden, summaries }
+}
+
+/// Where a block's lines sit in their column for `align`, as a fraction of
+/// the free width (0 = start, 1 = end).
+pub fn align_fraction(align: smd_document::Align) -> f32 {
+    match align {
+        smd_document::Align::Start => 0.0,
+        smd_document::Align::Center => 0.5,
+        smd_document::Align::End => 1.0,
     }
 }
 
@@ -326,5 +390,83 @@ mod tests {
         assert_eq!(blocks[1].runs[0].text, "Calculate · 1 / 2");
         assert!(blocks[2].runs.iter().any(|run| run.kind == RunKind::Math));
         assert_eq!(blocks[3].runs[0].text, "Verify · 2 / 2");
+    }
+
+    fn texts(blocks: &[Block]) -> Vec<String> {
+        blocks.iter().map(|block| block.runs.iter().map(|run| run.text.as_str()).collect()).collect()
+    }
+
+    #[test]
+    fn details_start_closed_and_open_on_toggle() {
+        let note = "<details>\n<summary>More</summary>\n\nHidden body\n\n</details>\n\n<details open><summary>Shown</summary>\n\nVisible body\n\n</details>\n\nAfter\n";
+        let blocks = blocks(note);
+        assert_eq!(texts(&blocks), ["More", "Hidden body", "Shown", "Visible body", "After"]);
+        let folding = details_folding(&blocks, &Default::default());
+        assert_eq!(folding.hidden, [false, true, false, false, false]);
+        assert_eq!(folding.summaries[0], Some((0, false)));
+        assert_eq!(folding.summaries[2], Some((1, true)));
+        // Toggling flips each section against its default.
+        let folding = details_folding(&blocks, &[0, 1].into_iter().collect());
+        assert_eq!(folding.hidden, [false, false, false, true, false]);
+        assert_eq!(folding.summaries[0], Some((0, true)));
+    }
+
+    #[test]
+    fn nested_details_hide_with_their_parent() {
+        let note = "<details><summary>Outer</summary>\n\nA\n\n<details open><summary>Inner</summary>\n\nB\n\n</details>\n\nC\n\n</details>\n\nD\n";
+        let blocks = blocks(note);
+        assert_eq!(texts(&blocks), ["Outer", "A", "Inner", "B", "C", "D"]);
+        let closed = details_folding(&blocks, &Default::default());
+        assert_eq!(closed.hidden, [false, true, true, true, true, false]);
+        // Outer open: the inner section is open by default.
+        let open = details_folding(&blocks, &[0].into_iter().collect());
+        assert_eq!(open.hidden, [false; 6]);
+        // Inner closed too: only its body hides.
+        let inner = details_folding(&blocks, &[0, 1].into_iter().collect());
+        assert_eq!(inner.hidden, [false, false, false, true, false, false]);
+    }
+
+    #[test]
+    fn details_bodies_count_expanded_decks() {
+        let note = "<details><summary>Steps</summary>\n\n```smd-steps\n# A deck\n## Calculate\nOne\n## Verify\nTwo\n```\n\n</details>\n\nAfter\n";
+        let blocks = blocks(note);
+        let summary = blocks[0].details.expect("summary");
+        // The deck became title, two step labels and their bodies.
+        assert_eq!(texts(&blocks)[1 + summary.body], "After");
+        let folding = details_folding(&blocks, &Default::default());
+        assert!(folding.hidden[1..=summary.body].iter().all(|&hidden| hidden));
+        assert!(!folding.hidden[1 + summary.body]);
+    }
+
+    #[test]
+    fn refold_counts_inserted_blocks_in_their_section() {
+        let mut blocks: Vec<Block> = (0..4).map(|_| Block::default()).collect();
+        blocks[0].details = Some(smd_document::Details { open: false, body: 2 });
+        // Source blocks 0, 1, 2 (with an output inserted after it), 3.
+        refold(&mut blocks, &[(0, true), (1, true), (2, true), (2, false), (3, true)][..4]);
+        assert_eq!(blocks[0].details.unwrap().body, 3);
+    }
+
+    #[test]
+    fn html_alignment_reaches_read_blocks() {
+        let blocks = blocks("<p align=\"center\">Middle</p>\n\n<h2 align=\"right\">End</h2>\n\nPlain\n");
+        let aligns: Vec<_> = blocks.iter().map(|block| block.align).collect();
+        use smd_document::Align;
+        assert_eq!(aligns, [Align::Center, Align::End, Align::Start]);
+        assert!(blocks[1].kind == BlockKind::Heading);
+        assert_eq!(aligns.into_iter().map(align_fraction).collect::<Vec<_>>(), [0.5, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn html_runs_carry_marks_links_and_picture_sizes() {
+        let blocks = blocks("H<sub>2</sub>O, x<sup>2</sup>, <kbd>Ctrl</kbd> <a href=\"https://example.com\">site</a>\n\n<a href=\"https://x.org\"><img src=\"logo.png\" alt=\"Logo\" width=\"120\"></a>\n");
+        let runs = &blocks[0].runs;
+        assert!(runs.iter().any(|run| run.text == "2" && run.marks & smd_document::SUB != 0));
+        assert!(runs.iter().any(|run| run.text == "2" && run.marks & smd_document::SUP != 0));
+        assert!(runs.iter().any(|run| run.text == "Ctrl" && run.kind == RunKind::Code && run.marks & smd_document::KBD != 0));
+        assert!(runs.iter().any(|run| run.text == "site" && run.target.as_deref() == Some("https://example.com")));
+        let picture = blocks[1].runs.iter().position(|run| run.kind == RunKind::Image).unwrap();
+        assert_eq!(blocks[1].runs[picture].link.as_deref(), Some("https://x.org"));
+        assert_eq!(blocks[1].image_size(picture).and_then(|size| size.width), Some(120));
     }
 }

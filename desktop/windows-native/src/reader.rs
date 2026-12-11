@@ -48,7 +48,9 @@ fn with_cells(
     }
     let mut out = Vec::with_capacity(blocks.len());
     let mut shifts: Vec<usize> = Vec::new();
-    for block in blocks {
+    // Each output block's input block, to recount `<details>` bodies.
+    let mut origins = Vec::with_capacity(blocks.len());
+    for (input, block) in blocks.into_iter().enumerate() {
         let view = (block.kind == BlockKind::Code
             && matches!(
                 block.language.to_ascii_lowercase().as_str(),
@@ -62,6 +64,7 @@ fn with_cells(
         .cloned();
         let source_start = block.source_start;
         out.push(block);
+        origins.push((input, true));
         let Some(view) = view else { continue };
         let original = out.len() - shifts.len();
         let run = |text: String, kind: RunKind, target: Option<String>| smd_document::Run {
@@ -82,6 +85,7 @@ fn with_cells(
                 source_start,
                 ..Default::default()
             });
+            origins.push((input, false));
             shifts.push(original);
         }
         for figure in &view.figures {
@@ -91,9 +95,11 @@ fn with_cells(
                 source_start,
                 ..Default::default()
             });
+            origins.push((input, false));
             shifts.push(original);
         }
     }
+    projection::refold(&mut out, &origins);
     let shift = |index: usize| index + shifts.iter().filter(|&&at| at <= index).count();
     let controls = controls
         .into_iter()

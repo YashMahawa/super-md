@@ -1,6 +1,6 @@
 use crate::session::Reading;
 use crate::{fonts, formulas::Picture, reader};
-use smd_document::{Block, BlockKind, Run, RunKind, BOLD, ITALIC, STRIKE};
+use smd_document::{Align, Block, BlockKind, Run, RunKind, BOLD, ITALIC, STRIKE, SUB, SUP};
 use std::{ops::Range, sync::Arc};
 
 /// Space kept outside an inline-code pill on each side, in ems.
@@ -112,6 +112,7 @@ impl Typography {
         let mut pill_gap = 0.0;
         let mut links = Vec::new();
         let mut selection = Vec::new();
+        let mut raised: Vec<RaisedPending> = Vec::new();
         let available = width;
         for fragment in fragments {
             let start = text.len() as u32;
@@ -128,7 +129,11 @@ impl Typography {
                 } else {
                     1.0
                 };
-                let scale = if is_media {
+                let scale = if let Some(wanted) = fragment.html_width.filter(|_| is_media && width > 0.0) {
+                    // `<img width height>`: that size at the reading scale,
+                    // never wider than the column.
+                    scale.min((wanted * self.reading.size as f32 / 18.0).max(8.0) / width)
+                } else if is_media {
                     scale
                 } else {
                     self.reading.size as f32 / 18.0
@@ -154,6 +159,33 @@ impl Typography {
                         .filter(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
                         .map(|run| run.text.clone()),
                 ));
+            } else if let Some(run) = fragment
+                .run
+                .filter(|run| run.marks & (SUB | SUP) != 0 && !fragment.text.is_empty() && fragment.text.len() <= 120)
+            {
+                // `<sub>`/`<sup>`: a smaller layout of its own, set as an
+                // inline object raised or lowered from the baseline (GTK's
+                // 0.75 scale and rise), which the surface paints.
+                text.push(0xfffc);
+                let em = style.size * zoom;
+                let layout = self.raised(fragment.text, run, style, zoom)?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut metrics)?;
+                let baseline = first_baseline(&layout);
+                let rise = if run.marks & SUP != 0 { 0.36 * em } else { -0.2 * em };
+                // The nested text sits at the object's top: its baseline is
+                // `rise` above the line's (below it for a subscript).
+                raised.push((
+                    start,
+                    layout,
+                    DWRITE_INLINE_OBJECT_METRICS {
+                        width: metrics.widthIncludingTrailingWhitespace,
+                        height: metrics.height + rise.max(0.0),
+                        baseline: baseline + rise,
+                        supportsSideways: false.into(),
+                    },
+                    run.target.is_some(),
+                ));
             } else if fragment.rejected {
                 text.extend("Could not typeset formula".encode_utf16());
                 rejected.push(DWRITE_TEXT_RANGE {
@@ -170,7 +202,10 @@ impl Typography {
                         ..fragment.start + fragment.text.encode_utf16().count() as u32,
                 });
             }
-            if let Some(run) = fragment.run.filter(|_| !fragment.rejected) {
+            if let Some(run) = fragment
+                .run
+                .filter(|_| !fragment.rejected && !raised.last().is_some_and(|r: &RaisedPending| r.0 == start))
+            {
                 spans.push((
                     run,
                     DWRITE_TEXT_RANGE {
@@ -283,10 +318,14 @@ impl Typography {
                 },
             )?;
         }
+        for (position, _, metrics, _) in &raised {
+            let object: IDWriteInlineObject = Inline(*metrics).into();
+            layout.SetInlineObject(&object, DWRITE_TEXT_RANGE { startPosition: *position, length: 1 })?;
+        }
         let mut metrics = DWRITE_TEXT_METRICS::default();
         layout.GetMetrics(&mut metrics)?;
         let mut lines = vec![DWRITE_LINE_METRICS::default(); metrics.lineCount as usize];
-        if inline.iter().any(|(_, picture, _, _, _)| picture.is_some()) {
+        if !raised.is_empty() || inline.iter().any(|(_, picture, _, _, _)| picture.is_some()) {
             let mut count = 0;
             layout.GetLineMetrics(Some(&mut lines), &mut count)?;
         }
@@ -321,6 +360,15 @@ impl Typography {
                 })
             })
             .collect();
+        let raised = raised
+            .into_iter()
+            .filter_map(|(position, nested, size, link)| {
+                let (mut x, mut y) = (0.0, 0.0);
+                let mut hit = DWRITE_HIT_TEST_METRICS::default();
+                layout.HitTestTextPosition(position, false, &mut x, &mut y, &mut hit).ok()?;
+                Some(Raised { x: hit.left, y: row_top(&lines, position, size.baseline), layout: nested, link })
+            })
+            .collect();
         Ok(Line {
             x: 0.0,
             y: 0.0,
@@ -334,7 +382,31 @@ impl Typography {
             links,
             syntax: Vec::new(),
             selection,
+            raised,
         })
+    }
+
+    /// A `<sub>`/`<sup>` run's own layout, at 0.75 of the line's size.
+    unsafe fn raised(&self, text: &str, run: &Run, style: Style, zoom: f32) -> windows::core::Result<IDWriteTextLayout> {
+        let code = run.kind == RunKind::Code;
+        let weight = if run.marks & BOLD != 0 { style.weight.max(DWRITE_FONT_WEIGHT_BOLD.0) } else { style.weight };
+        let size = style.size * zoom * 0.75 * if code && !style.mono { 0.9 } else { 1.0 };
+        let format = self.factory.CreateTextFormat(
+            self.family(style.mono || code, weight),
+            self.fonts.as_ref(),
+            DWRITE_FONT_WEIGHT(weight),
+            if run.marks & ITALIC != 0 { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL },
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!("en-us"),
+        )?;
+        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let layout = self.factory.CreateTextLayout(&units, &format, 100_000.0, size * 4.0)?;
+        if run.marks & STRIKE != 0 {
+            layout.SetStrikethrough(true, DWRITE_TEXT_RANGE { startPosition: 0, length: units.len() as u32 })?;
+        }
+        Ok(layout)
     }
 
     /// A one-line label for the code header.
@@ -370,8 +442,13 @@ impl Typography {
         callout: bool,
         columns: Option<&[f32]>,
         collapsed: bool,
+        summary: Option<bool>,
     ) -> windows::core::Result<Tile> {
-        let style = Style::for_block(block, self.reading);
+        let mut style = Style::for_block(block, self.reading);
+        if summary.is_some() {
+            // A `<details>` summary reads semi-bold, as GTK's.
+            style.weight = style.weight.max(650);
+        }
         let em = self.reading.size as f32;
         let quoted = callout || block.quote_depth > 0;
         // As on GTK: a list item's marker hangs in its own column (1.5 em),
@@ -395,6 +472,7 @@ impl Typography {
         let mut scroll_width = 0.0_f32;
         let mut header = None;
         let mut fold = None;
+        let mut disclosure = None;
         let headed =
             code && !matches!(
                 block.language.as_str(),
@@ -561,6 +639,31 @@ impl Typography {
             scroll_width = lines[0].width + padding * 2.0;
         } else {
             let mut fragments = fragments(block, pictures);
+            // A `<details>` summary: its ▸/▾ sits in a gutter before the text.
+            let gutter = if summary.is_some() { (1.3 * em).round() * zoom } else { 0.0 };
+            let indent = indent + gutter;
+            let width = (width - gutter).max(1.0);
+            let aligned = |line: &mut Line| {
+                if block.align != Align::Start {
+                    let alignment = if block.align == Align::Center {
+                        DWRITE_TEXT_ALIGNMENT_CENTER
+                    } else {
+                        DWRITE_TEXT_ALIGNMENT_TRAILING
+                    };
+                    if line.layout.SetTextAlignment(alignment).is_ok() {
+                        // The row spans the column, so hits reach its text.
+                        line.width = width;
+                    }
+                }
+            };
+            // Pictures and display maths centre in the column unless the
+            // block is aligned to its end.
+            let picture_fraction = if block.align == Align::Start {
+                0.5
+            } else {
+                crate::projection::align_fraction(block.align)
+            };
+            let first_line = lines.len();
             let mut marker_line = None;
             if let Some((marker, cut)) = list_marker(block) {
                 if let Some(first) = fragments.first_mut() {
@@ -575,6 +678,7 @@ impl Typography {
                         run: first.run,
                         picture: None,
                         reserve: None,
+            html_width: None,
                         media_slot: None,
                         rejected: false,
                     };
@@ -615,6 +719,7 @@ impl Typography {
                 if index > start {
                     let mut line =
                         self.line(&fragments[start..index], style, width, zoom, false)?;
+                    aligned(&mut line);
                     line.x = indent + padding;
                     line.y = y;
                     y += line.height;
@@ -630,7 +735,7 @@ impl Typography {
                 };
                 let mut line =
                     self.line(std::slice::from_ref(fragment), style, width, zoom, true)?;
-                line.x = indent + padding + (width - line.width).max(0.0) / 2.0;
+                line.x = indent + padding + (width - line.width).max(0.0) * picture_fraction;
                 line.y = y + gap;
                 // `\tag{…}`: the number at the right margin, as MathJax.
                 let number = fragment.run.and_then(|run| run.tag.as_deref()).map(|tag| {
@@ -649,6 +754,7 @@ impl Typography {
             }
             if start < fragments.len() || lines.is_empty() && block.kind != BlockKind::Rule {
                 let mut line = self.line(&fragments[start..], style, width, zoom, false)?;
+                aligned(&mut line);
                 line.x = indent + padding;
                 line.y = y;
                 y += line.height;
@@ -660,6 +766,10 @@ impl Typography {
                     marker.y = first.y + first_baseline(&first.layout) - first_baseline(&marker.layout);
                     lines.insert(text_from, marker);
                 }
+            }
+            if let (Some(open), Some(first)) = (summary, lines.get(first_line)) {
+                let row = first_row_height(&first.layout).min(first.height);
+                disclosure = Some((indent - gutter, first.y, gutter, row, open));
             }
         }
         let body_bottom = y;
@@ -685,6 +795,7 @@ impl Typography {
                 .is_some_and(|pictures| pictures.images.contains_key(&reader::DIAGRAM)),
             code: header,
             fold,
+            summary: disclosure,
             overflow: (scroll_width + indent - width - padding * 2.0 - indent).max(0.0),
         })
     }
@@ -927,6 +1038,41 @@ pub struct Graphic {
     pub tex: Option<String>,
 }
 
+/// A `<sub>`/`<sup>` run, drawn by the surface at (x, y) in its line.
+pub struct Raised {
+    pub x: f32,
+    pub y: f32,
+    pub layout: IDWriteTextLayout,
+    pub link: bool,
+}
+
+type RaisedPending = (u32, IDWriteTextLayout, DWRITE_INLINE_OBJECT_METRICS, bool);
+
+/// The top of an inline object at text `position` whose baseline is
+/// `baseline` below its top, from the row metrics of its layout.
+fn row_top(rows: &[DWRITE_LINE_METRICS], position: u32, baseline: f32) -> f32 {
+    let mut remaining = position;
+    let mut top = 0.0;
+    for row in rows {
+        if remaining < row.length {
+            return top + row.baseline - baseline;
+        }
+        top += row.height;
+        remaining -= row.length;
+    }
+    top
+}
+
+/// The width an `<img width height>` asks for, given the picture's aspect
+/// (as GTK's `html_width`).
+fn html_width(width: Option<u32>, height: Option<u32>, aspect: f32) -> Option<f32> {
+    match (width, height) {
+        (Some(width), _) => Some(width as f32),
+        (None, Some(height)) if aspect.is_finite() && aspect > 0.0 => Some(height as f32 * aspect),
+        _ => None,
+    }
+}
+
 pub struct Line {
     pub x: f32,
     pub y: f32,
@@ -944,6 +1090,8 @@ pub struct Line {
     /// Code colouring as layout ranges, painted with the reader's palette.
     pub syntax: Vec<(DWRITE_TEXT_RANGE, crate::syntax::Kind)>,
     selection: Vec<SelectionSpan>,
+    /// `<sub>`/`<sup>` runs, painted over their inline objects.
+    pub raised: Vec<Raised>,
 }
 
 struct SelectionSpan {
@@ -1137,12 +1285,15 @@ pub struct Tile {
     pub code: Option<CodeHeader>,
     /// A foldable callout's title row (top, height, folded), from the tile's top.
     pub fold: Option<(f32, f32, bool)>,
+    /// A `<details>` summary's disclosure triangle: (left, top, width,
+    /// height, open), from the tile's origin.
+    pub summary: Option<(f32, f32, f32, f32, bool)>,
 }
 
 impl Tile {
     /// A block folded away inside a callout: no lines, no height.
     pub fn hidden() -> Self {
-        Self { lines: Vec::new(), height: 0.0, body_bottom: 0.0, rule: None, diagram: false, overflow: 0.0, code: None, fold: None }
+        Self { lines: Vec::new(), height: 0.0, body_bottom: 0.0, rule: None, diagram: false, overflow: 0.0, code: None, fold: None, summary: None }
     }
 }
 
@@ -1167,6 +1318,8 @@ struct Fragment<'a> {
     run: Option<&'a Run>,
     picture: Option<Arc<Picture>>,
     reserve: Option<[f32; 3]>,
+    /// `<img width height>`: the width asked for, in CSS px.
+    html_width: Option<f32>,
     media_slot: Option<usize>,
     rejected: bool,
 }
@@ -1179,6 +1332,7 @@ impl<'a> Fragment<'a> {
             run,
             picture: None,
             reserve: None,
+            html_width: None,
             media_slot: None,
             rejected: false,
         }
@@ -1191,6 +1345,7 @@ impl<'a> Fragment<'a> {
             run: None,
             picture: Some(picture.clone()),
             reserve: None,
+            html_width: None,
             media_slot: Some(usize::MAX),
             rejected: false,
         }
@@ -1233,6 +1388,17 @@ fn list_marker(block: &Block) -> Option<(&'static str, usize)> {
     None
 }
 
+/// The first row's height in a text layout.
+unsafe fn first_row_height(layout: &IDWriteTextLayout) -> f32 {
+    let mut count = 0;
+    let _ = layout.GetLineMetrics(None, &mut count);
+    let mut rows = vec![DWRITE_LINE_METRICS::default(); count.max(1) as usize];
+    if layout.GetLineMetrics(Some(&mut rows), &mut count).is_err() {
+        return 0.0;
+    }
+    rows[0].height
+}
+
 /// The first line's baseline in a text layout, from its top.
 unsafe fn first_baseline(layout: &IDWriteTextLayout) -> f32 {
     let mut count = 0;
@@ -1256,6 +1422,13 @@ fn fragments<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<F
                 text: &run.text,
                 run: Some(run),
                 media_slot: (run.kind == RunKind::Image).then_some(index),
+                html_width: (run.kind == RunKind::Image)
+                    .then(|| block.image_size(index))
+                    .flatten()
+                    .and_then(|size| {
+                        let natural = pictures?.images.get(&index)?.dimensions();
+                        html_width(size.width, size.height, natural[0] / natural[1].max(1.0))
+                    }),
                 picture: pictures
                     .and_then(|pictures| pictures.images.get(&index))
                     .cloned(),
@@ -1322,6 +1495,7 @@ fn cells<'a>(block: &'a Block, pictures: Option<&reader::Pictures>) -> Vec<Vec<F
                     run: fragment.run,
                     picture: None,
                     reserve: None,
+            html_width: None,
                     media_slot: None,
                     rejected: fragment.rejected,
                 });

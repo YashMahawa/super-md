@@ -262,6 +262,10 @@ struct Surface {
     step_controls: BTreeMap<usize, crate::projection::StepControl>,
     /// Code blocks folded to their header row.
     collapsed: HashSet<usize>,
+    /// `<details>` sections (by order in the note) flipped from their
+    /// default, and the blocks closed sections hide.
+    details_toggled: HashSet<usize>,
+    folding: crate::projection::Folding,
     /// The code block whose copy button shows "Copied".
     copied: Option<usize>,
     /// A brief note at the foot of the reader, such as "Copied".
@@ -331,6 +335,8 @@ impl Surface {
             media_offsets: Vec::new(),
             step_controls: BTreeMap::new(),
             collapsed: HashSet::new(),
+            details_toggled: HashSet::new(),
+            folding: crate::projection::Folding { hidden: Vec::new(), summaries: Vec::new() },
             copied: None,
             toast: None,
             zoom: 1.0,
@@ -480,32 +486,42 @@ impl Surface {
         self.tiles.clear();
         let width = self.column().1;
         let zoom = 1.0;
+        let hidden = &self.folding.hidden;
         self.heights = self
             .blocks
             .iter()
-            .map(|block| {
-                let units: usize = block.runs.iter().map(|run| run.text.len()).sum();
-                let lines = if block.kind == BlockKind::Code {
-                    block
-                        .runs
-                        .iter()
-                        .map(|run| run.text.bytes().filter(|&ch| ch == b'\n').count())
-                        .sum::<usize>() as f32
-                        + 1.0
-                } else {
-                    (units as f32 * 8.0 * zoom / width).ceil().max(1.0)
-                };
-                let extra = match block.kind {
-                    BlockKind::Heading => 42.0,
-                    BlockKind::TableRow => 10.0,
-                    _ => 17.0,
-                };
-                (lines * 26.0 + extra) * zoom
+            .enumerate()
+            .map(|(index, block)| {
+                if hidden.get(index).copied().unwrap_or(false) {
+                    return 0.0;
+                }
+                estimate(block, width, zoom)
             })
             .collect();
         for table in &mut self.tables {
             table.columns = None;
         }
+        self.rebuild_offsets();
+        self.restore(anchor);
+    }
+
+    /// Open or close `<details>` section `number`: the blocks it shows or
+    /// hides are laid out again around the reading position.
+    fn toggle_details(&mut self, number: usize) {
+        let anchor = self.anchor();
+        if !self.details_toggled.remove(&number) {
+            self.details_toggled.insert(number);
+        }
+        let folding = crate::projection::details_folding(&self.blocks, &self.details_toggled);
+        let width = self.column().1;
+        for index in 0..self.blocks.len() {
+            let was = self.folding.hidden.get(index).copied().unwrap_or(false);
+            if was != folding.hidden[index] || folding.summaries[index] != self.folding.summaries.get(index).copied().flatten() {
+                self.tiles.remove(&index);
+                self.heights[index] = if folding.hidden[index] { 0.0 } else { estimate(&self.blocks[index], width, 1.0) };
+            }
+        }
+        self.folding = folding;
         self.rebuild_offsets();
         self.restore(anchor);
     }
@@ -641,6 +657,7 @@ impl Surface {
         }
         self.spacing =
             read_layout::spacing(&self.blocks, &self.decorations, self.typography.reading);
+        self.folding = crate::projection::details_folding(&self.blocks, &self.details_toggled);
         self.update_highlight();
         self.selection = None;
         self.search = None;
@@ -723,7 +740,8 @@ impl Surface {
                         self.blocks[group.start].callout_fold.is_some()
                             && self.collapsed.contains(&group.start)
                     });
-                if fold.as_ref().is_some_and(|group| group.start != index) {
+                let closed = self.folding.hidden.get(index).copied().unwrap_or(false);
+                if closed || fold.as_ref().is_some_and(|group| group.start != index) {
                     changed |= self.heights[index].abs() > 0.01;
                     self.heights[index] = 0.0;
                     self.tiles.insert(index, read_layout::Tile::hidden());
@@ -742,6 +760,7 @@ impl Surface {
                     self.decorations[index].is_some(),
                     columns,
                     self.collapsed.contains(&index),
+                    self.folding.summaries.get(index).copied().flatten().map(|(_, open)| open),
                 ) {
                     changed |= (self.heights[index] - tile.height).abs() > 0.01;
                     self.heights[index] = tile.height;
@@ -1280,6 +1299,22 @@ impl Surface {
                 target.DrawLine(point(b), point(c), &accent, height * 0.07, None);
                 accent.SetColor(&ink(self.colors.accent));
             }
+            if let Some((dx, top, wide, height, open)) = tile.summary {
+                // A `<details>` summary's chevron in the accent: right when
+                // closed, down when open (GTK's ▸/▾).
+                let arm = height * 0.17;
+                let cx = left + dx - horizontal + wide * 0.4;
+                let cy = y + top + height * 0.5;
+                let (a, b, c) = if open {
+                    ((cx - arm, cy - arm * 0.5), (cx, cy + arm * 0.5), (cx + arm, cy - arm * 0.5))
+                } else {
+                    ((cx - arm * 0.5, cy - arm), (cx + arm * 0.5, cy), (cx - arm * 0.5, cy + arm))
+                };
+                let point = |(x, y): (f32, f32)| Vector2 { X: x, Y: y };
+                accent.SetColor(&ink(self.colors.accent));
+                target.DrawLine(point(a), point(b), &accent, height * 0.08, None);
+                target.DrawLine(point(b), point(c), &accent, height * 0.08, None);
+            }
             if let Some(header) = &tile.code {
                 let em = header.em;
                 let card = D2D1_ROUNDED_RECT {
@@ -1685,6 +1720,18 @@ impl Surface {
                     if title.is_some() { &accent } else { &text },
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
+                // `<sub>`/`<sup>` runs, over their inline objects.
+                if line.raised.iter().any(|raised| raised.link) {
+                    accent.SetColor(&ink(self.colors.accent));
+                }
+                for raised in &line.raised {
+                    target.DrawTextLayout(
+                        Vector2 { X: x + raised.x, Y: y + raised.y },
+                        &raised.layout,
+                        if raised.link || title.is_some() { &accent } else { &text },
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
                 for range in &line.links {
                     let _ = line
                         .layout
@@ -2127,6 +2174,18 @@ impl Surface {
         (top..top + height).contains(&y) && (left..left + width).contains(&x)
     }
 
+    /// The `<details>` section whose summary row is at (x, y): the whole
+    /// row toggles it, as GTK's summary link.
+    fn summary_at(&self, index: usize, x: f32, y: f32) -> Option<usize> {
+        let (number, _) = self.folding.summaries.get(index).copied().flatten()?;
+        let tile = self.tiles.get(&index)?;
+        let (left, width) = self.column();
+        let y = y + self.scroll - self.offsets[index];
+        let top = tile.lines.first().map_or(0.0, |line| line.y);
+        let bottom = tile.lines.iter().map(|line| line.y + line.height).fold(top, f32::max);
+        ((top..bottom).contains(&y) && (left..left + width).contains(&x)).then_some(number)
+    }
+
     fn code_at(&self, index: usize, x: f32, y: f32) -> Option<bool> {
         let tile = self.tiles.get(&index)?;
         let header = tile.code.as_ref()?;
@@ -2197,8 +2256,16 @@ impl Surface {
         let mut at = 0u32;
         for run in &self.blocks.get(index)?.runs {
             let length = run.text.encode_utf16().count() as u32;
-            if offset < at + length {
-                return (run.kind == smd_document::RunKind::Text).then(|| run.target.clone()).flatten();
+            // A picture with no alt text has no length of its own.
+            let picture = length == 0 && offset == at && run.kind == smd_document::RunKind::Image;
+            if offset < at + length || picture && run.link.is_some() {
+                return match run.kind {
+                    smd_document::RunKind::Text => run.target.clone(),
+                    // A picture inside `<a href>` (a README badge) or a
+                    // YouTube card goes where its link does.
+                    smd_document::RunKind::Image => run.link.clone(),
+                    _ => None,
+                };
             }
             at += length;
         }
@@ -3278,6 +3345,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         surface.horizontal(delta);
                     } else if surface.run_at(index, x, y) {
                         PostMessageW(GetParent(hwnd), crate::platform::READER_RUN, index, 0);
+                    } else if let Some(number) = surface.summary_at(index, x, y) {
+                        surface.toggle_details(number);
+                        InvalidateRect(hwnd, null(), 0);
+                        return 0;
                     } else if surface.fold_at(index, x, y) {
                         if !surface.collapsed.remove(&index) {
                             surface.collapsed.insert(index);
@@ -3316,7 +3387,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                             action,
                         );
                         return 0;
-                    } else if let Some(media) = surface.media_at(index, x, y) {
+                    } else if let Some(media) = surface
+                        .media_at(index, x, y)
+                        .filter(|_| surface.link_at(x, y).is_none())
+                    {
                         PostMessageW(GetParent(hwnd), crate::platform::READER_MEDIA, media, 0);
                         return 0;
                     } else {
@@ -3366,6 +3440,27 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
     InvalidateRect(hwnd, null(), 0);
     0
+}
+
+/// A block's height before it is shaped, from its length.
+fn estimate(block: &Block, width: f32, zoom: f32) -> f32 {
+    let units: usize = block.runs.iter().map(|run| run.text.len()).sum();
+    let lines = if block.kind == BlockKind::Code {
+        block
+            .runs
+            .iter()
+            .map(|run| run.text.bytes().filter(|&ch| ch == b'\n').count())
+            .sum::<usize>() as f32
+            + 1.0
+    } else {
+        (units as f32 * 8.0 * zoom / width).ceil().max(1.0)
+    };
+    let extra = match block.kind {
+        BlockKind::Heading => 42.0,
+        BlockKind::TableRow => 10.0,
+        _ => 17.0,
+    };
+    (lines * 26.0 + extra) * zoom
 }
 
 /// A Run pill's size for a label `text_width` wide.
