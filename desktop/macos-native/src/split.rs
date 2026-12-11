@@ -34,6 +34,7 @@ impl Pane {
         text.setTextContainerInset(NSSize::new(24.0, 28.0));
         // TextKit 1, for tables and code blocks.
         let _ = unsafe { text.layoutManager() };
+        plain_links(&text);
         scroll.contentView().setPostsBoundsChangedNotifications(true);
         Self { scroll, text }
     }
@@ -51,6 +52,15 @@ impl Pane {
 }
 
 /// The reader's anchors: (reader character, source character).
+/// Links drawn in the colours Read wrote them in (the accent, or a
+/// callout's own colour on its fold title), with the pointing hand.
+pub fn plain_links(text: &NSTextView) {
+    let cursor = objc2_app_kit::NSCursor::pointingHandCursor();
+    let keys: [&objc2_foundation::NSString; 1] = unsafe { [objc2_app_kit::NSCursorAttributeName] };
+    let values: [&objc2::runtime::AnyObject; 1] = [&cursor];
+    unsafe { text.setLinkTextAttributes(Some(&objc2_foundation::NSDictionary::from_slices(&keys, &values))) };
+}
+
 pub fn anchors(reader: &NSTextView) -> Vec<(usize, usize)> {
     let Some(storage) = (unsafe { reader.textStorage() }) else { return Vec::new() };
     let key = NSString::from_str(SOURCE);

@@ -20,7 +20,7 @@ use objc2::AnyThread;
 use objc2_app_kit::{
     NSAttributedStringAttachmentConveniences, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
     NSMutableParagraphStyle, NSParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment, NSTextAttachment, NSTextBlock,
-    NSTextBlockLayer, NSTextBlockValueType, NSTextTab,
+    NSTextBlockDimension, NSTextBlockLayer, NSTextBlockValueType, NSTextTab, NSTextTable, NSTextTableBlock, NSTextTableLayoutAlgorithm,
 };
 use objc2_foundation::{NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSPoint, NSRange, NSRect, NSRectEdge, NSSize, NSString};
 
@@ -305,6 +305,15 @@ fn probe_run(cell: u64) {
     }
 }
 
+/// The right tab stop the play button sits at: set on the language line's
+/// paragraph before its text, as a paragraph takes its style from its first
+/// character.
+pub fn tabs(label: &NSMutableParagraphStyle, width: f64) {
+    let at = (width - 12.0).max(40.0);
+    let tabs = [unsafe { NSTextTab::initWithTextAlignment_location_options(NSTextTab::alloc(), NSTextAlignment::Right, at, &NSDictionary::new()) }];
+    label.setTabStops(Some(&NSArray::from_retained_slice(&tabs)));
+}
+
 /// The play (or stop) button at the right end of a cell's language line:
 /// `label` is that line's paragraph, `width` the code box's text width.
 pub fn button(out: &NSMutableAttributedString, label: &NSMutableParagraphStyle, code: &str, folder: Option<&Path>, ink: &Ink, scale: f64, width: f64) {
@@ -330,8 +339,8 @@ pub fn button(out: &NSMutableAttributedString, label: &NSMutableParagraphStyle, 
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {size} {size}"><circle cx="{half}" cy="{half}" r="{half}" fill="{accent}" fill-opacity="0.14"/>{glyph}</svg>"#,
         half = size / 2.0
     );
-    let tabs = [unsafe { NSTextTab::initWithTextAlignment_location_options(NSTextTab::alloc(), NSTextAlignment::Right, width.max(size), &NSDictionary::new()) }];
-    label.setTabStops(Some(&NSArray::from_retained_slice(&tabs)));
+    // `tabs` set the stop before the label was written.
+    let _ = width;
     let font = NSFont::systemFontOfSize(crate::style::body() * 0.72);
     append(out, "\t", &font, &ink.muted, label);
     let Some(drawn) = picture(&svg, scale, (size, size), -0.3 * size) else { return };
@@ -362,7 +371,14 @@ pub fn output(out: &NSMutableAttributedString, code_para: &NSParagraphStyle, cod
     let red = error_color(ink);
     // GTK's `.cell-output`: a quieter box with a hairline (red when the
     // cell failed), padded, a little below the code.
-    let boxed = NSTextBlock::new();
+    // A one-cell table as wide as the code: a lone text block would shrink
+    // to its narrowest line (one character per line).
+    let holder = NSTextTable::new();
+    holder.setNumberOfColumns(1);
+    holder.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::AutomaticLayoutAlgorithm);
+    holder.setValue_type_forDimension(100.0, NSTextBlockValueType::PercentageValueType, NSTextBlockDimension::Width);
+    let cell_box = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(NSTextTableBlock::alloc(), &holder, 0, 1, 0, 1);
+    let boxed: Retained<NSTextBlock> = Retained::into_super(cell_box);
     let fill = if failed { red.colorWithAlphaComponent(0.06) } else { ink.text.colorWithAlphaComponent(0.045) };
     boxed.setBackgroundColor(Some(&fill));
     let absolute = NSTextBlockValueType::AbsoluteValueType;

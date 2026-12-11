@@ -147,6 +147,25 @@ pub fn fit(natural: (f64, f64), width: f64, max_height: f64) -> (f64, f64) {
     size
 }
 
+/// `fit` for a block's figure: an SVG or Mermaid drawing never grows past
+/// 1.25 times its own width at the reading size (a portrait one past its
+/// own width), as GTK caps vector diagrams, so its labels never dwarf the
+/// note's text; charts, trees and diagrams fill the width.
+pub fn fit_block(language: &str, natural: (f64, f64), width: f64, max_height: f64) -> (f64, f64) {
+    let room = match kind(language) {
+        Some(Kind::Svg | Kind::Mermaid) if natural.0 > 0.0 => {
+            let scale = crate::style::body() / 18.0;
+            let mut cap = (natural.0 * 1.25 * scale).max(100.0);
+            if natural.0 < natural.1 {
+                cap = cap.min(natural.0.max(100.0));
+            }
+            width.min(cap)
+        }
+        _ => width,
+    };
+    fit(natural, room, max_height)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

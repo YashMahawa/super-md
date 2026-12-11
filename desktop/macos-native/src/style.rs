@@ -521,6 +521,9 @@ impl Writer<'_> {
         if !language.is_empty() {
             let label = paragraph(0.0, 6.0, 0.0, 1.0);
             in_block(&label, frame.clone());
+            if crate::cells::is_cell(language) {
+                crate::cells::tabs(&label, self.code_width(indent));
+            }
             let look = Look {
                 font: NSFont::systemFontOfSize_weight(body() * 0.72, unsafe { NSFontWeightSemibold }),
                 color: ink.muted.clone(),
@@ -566,7 +569,7 @@ impl Writer<'_> {
         let room = (self.page.width - indent - if self.callout.is_some() { 2.0 * CALLOUT_PAD.0 } else { 0.0 }).max(80.0);
         let max_height = self.max_height;
         let Some((image, (width, height))) =
-            crate::figures::svg_image(&svg, self.page.scale, |natural| crate::visual::fit(natural, room, max_height))
+            crate::figures::svg_image(&svg, self.page.scale, |natural| crate::visual::fit_block(&block.language, natural, room, max_height))
         else {
             return false;
         };

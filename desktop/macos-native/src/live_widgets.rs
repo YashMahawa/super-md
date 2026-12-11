@@ -241,9 +241,35 @@ pub fn blocks(source: &str) -> Vec<(std::ops::Range<usize>, String, Option<Strin
             while start < end && chars[start].is_whitespace() {
                 start += 1;
             }
-            (end > start).then(|| (start..end, chars[start..end].iter().collect(), inline))
+            // In a quote or callout the block's later lines carry the
+            // quote's `>` markers; drawn without them, as Read sees it.
+            let line_start = chars[..start].iter().rposition(|ch| *ch == '\n').map_or(0, |at| at + 1);
+            let lead = &chars[line_start..start];
+            let depth = if lead.iter().all(|ch| *ch == '>' || ch.is_whitespace()) { lead.iter().filter(|ch| **ch == '>').count() } else { 0 };
+            let markdown: String = chars[start..end].iter().collect();
+            (end > start).then(|| (start..end, unquote(&markdown, depth), inline))
         })
         .collect()
+}
+
+/// `markdown`'s lines after the first without `depth` quote markers.
+fn unquote(markdown: &str, depth: usize) -> String {
+    if depth == 0 {
+        return markdown.to_owned();
+    }
+    let mut lines = markdown.split('\n');
+    let mut out = lines.next().unwrap_or_default().to_owned();
+    for line in lines {
+        let mut rest = line;
+        for _ in 0..depth {
+            let trimmed = rest.trim_start_matches([' ', '\t']);
+            let Some(after) = trimmed.strip_prefix('>') else { break };
+            rest = after.strip_prefix(' ').unwrap_or(after);
+        }
+        out.push('\n');
+        out.push_str(rest);
+    }
+    out
 }
 
 fn options() -> NSStringDrawingOptions {
@@ -479,5 +505,12 @@ mod tests {
         assert!(blocks.iter().any(|(_, markdown, inline)| markdown == "$x$" && inline.as_deref() == Some("x")));
         assert!(blocks.iter().any(|(_, markdown, inline)| markdown.starts_with("$$") && inline.is_none()));
         assert!(blocks.iter().any(|(_, markdown, _)| markdown.starts_with("| a")));
+    }
+
+    #[test]
+    fn blocks_in_callouts_lose_their_quote_markers() {
+        let note = "> [!note] Title\n> $$\n> \\omega = 1\n> $$\n";
+        let blocks = super::blocks(note);
+        assert!(blocks.iter().any(|(_, markdown, _)| markdown == "$$\n\\omega = 1\n$$"), "{blocks:?}");
     }
 }

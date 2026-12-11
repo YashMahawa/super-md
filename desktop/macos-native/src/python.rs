@@ -358,7 +358,10 @@ pub fn discover(folder: Option<&Path>) -> Vec<Interpreter> {
     }
     let mut seen = std::collections::HashSet::new();
     let mut list = Vec::new();
-    for path in candidates(folder) {
+    // The saved choice too (a venv picked with Choose another Python…),
+    // so it is listed and ticked after a restart rather than its base.
+    let chosen = chosen().and_then(|path| resolve(&path));
+    for path in candidates(folder).into_iter().chain(chosen) {
         if !path.is_file() {
             continue;
         }

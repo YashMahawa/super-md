@@ -993,11 +993,9 @@ impl Delegate {
             self.render_split();
         }
         self.update_widgets();
-        // Links in the accent, with the pointing hand (not AppKit's blue).
-        let cursor = objc2_app_kit::NSCursor::pointingHandCursor();
-        let keys: [&NSString; 2] = unsafe { [objc2_app_kit::NSForegroundColorAttributeName, objc2_app_kit::NSCursorAttributeName] };
-        let values: [&AnyObject; 2] = [&ink.accent, &cursor];
-        unsafe { text.setLinkTextAttributes(Some(&objc2_foundation::NSDictionary::from_slices(&keys, &values))) };
+        // Links keep the colour Read gave them (the accent, a callout's own
+        // colour on its fold title), with the pointing hand, not AppKit's blue.
+        crate::split::plain_links(&text);
         text.setEditable(mode != Mode::Read);
         text.setContinuousSpellCheckingEnabled(mode != Mode::Read);
         match (keep, scroll, origin) {
