@@ -1587,6 +1587,9 @@ impl Window {
         if changed {
             self.cloud.replace(None);
         }
+        if let Ok(mut folder) = read_surface::WORKSPACE_DIR.lock() {
+            *folder = Some(path.clone());
+        }
         self.session.borrow_mut().workspace = Some(path);
     }
 
@@ -4538,6 +4541,9 @@ impl Window {
         if let Ok(mut folder) = read_surface::NOTE_DIR.lock() {
             *folder = self.document.borrow().path().and_then(Path::parent).map(Path::to_owned);
         }
+        if let Ok(mut folder) = read_surface::WORKSPACE_DIR.lock() {
+            *folder = self.session.borrow().workspace.clone();
+        }
         let title = format!("{} · Reze", label(&self.document.borrow()));
         SetWindowTextW(parent, wide(&title).as_ptr());
     }
@@ -5777,7 +5783,10 @@ unsafe extern "system" fn window_proc(
             if let Some(target) = target {
                 if let Some(note) = read_surface::local_note(&target) {
                     window.open(hwnd, note);
-                } else if ["http://", "https://", "mailto:"].iter().any(|scheme| target.starts_with(scheme)) {
+                } else if matches!(
+                    smd_document::links::classify(&target),
+                    smd_document::links::Link::Web(_) | smd_document::links::Link::Mail(_)
+                ) {
                     windows_sys::Win32::UI::Shell::ShellExecuteW(
                         hwnd,
                         windows_sys::w!("open"),

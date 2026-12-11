@@ -2068,32 +2068,48 @@ impl Delegate {
             return;
         }
         let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
-        if target.contains("://") || target.starts_with("mailto:") {
-            if let Some(url) = objc2_foundation::NSURL::URLWithString(&NSString::from_str(target)) {
-                workspace.openURL(&url);
+        // The shared allowlist: web and mail links go to their apps; local
+        // files open only as notes or pictures inside the note's folder or
+        // workspace; every other scheme and network path is ignored.
+        use smd_document::links::{classify, resolve_local, Link, LocalKind};
+        let (decoded, fragment) = match classify(target) {
+            Link::Web(url) | Link::Mail(url) => {
+                if let Some(url) = objc2_foundation::NSURL::URLWithString(&NSString::from_str(&url)) {
+                    workspace.openURL(&url);
+                }
+                return;
             }
-            return;
-        }
-        // A file beside the note: a note opens in Reze, anything else in its app.
-        let (file, fragment) = target.split_once('#').map_or((target, None), |(file, fragment)| (file, Some(fragment)));
-        let folder = self.ivars().path.borrow().as_ref().and_then(|path| path.parent().map(PathBuf::from));
-        let decoded = percent_decode(file);
-        let mut path = if decoded.starts_with('/') { PathBuf::from(&decoded) } else if let Some(folder) = folder { folder.join(&decoded) } else { return };
-        if path.extension().is_none() && !path.exists() {
-            path.set_extension("md");
-        }
-        if !path.exists() {
-            alert(self.mtm(), &format!("“{decoded}” was not found"), "The link points at a file that is not beside this note.");
-            return;
-        }
-        let note = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "smd" | "fmd" | "txt"));
-        if note {
-            self.open_path(path);
-            if let Some(fragment) = fragment {
-                self.show_anchor(&percent_decode(fragment));
+            Link::Anchor(fragment) => {
+                self.show_anchor(&fragment);
+                return;
             }
-        } else {
-            workspace.openURL(&objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())));
+            Link::Local { path, fragment } => (path, fragment),
+            Link::Blocked => return,
+        };
+        let Some(folder) = self.ivars().path.borrow().as_ref().and_then(|path| path.parent().map(PathBuf::from)) else { return };
+        let root = self.ivars().sidebar.get().and_then(|sidebar| sidebar.root());
+        let mut roots = vec![folder.as_path()];
+        roots.extend(root.as_deref());
+        let mut found = resolve_local(&folder, &decoded, &roots);
+        if found.is_none() && std::path::Path::new(&decoded).extension().is_none() {
+            found = resolve_local(&folder, &format!("{decoded}.md"), &roots);
+        }
+        match found {
+            Some((path, LocalKind::Note)) => {
+                self.open_path(path);
+                if !fragment.is_empty() {
+                    self.show_anchor(&fragment);
+                }
+            }
+            // A picture opens in its viewer (chosen by its type, never run).
+            Some((path, LocalKind::Picture)) => {
+                workspace.openURL(&objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())));
+            }
+            None => alert(
+                self.mtm(),
+                &format!("“{decoded}” was not opened"),
+                "Links open notes and pictures in this note's folder or workspace only.",
+            ),
         }
     }
 

@@ -167,6 +167,11 @@ fn asset(source: Option<&Source>, target: &str) -> Option<(String, Vec<u8>)> {
     let path = percent_encoding::percent_decode_str(target)
         .decode_utf8()
         .ok()?;
+    // Decoding can reveal `\\host\share` or a drive: never touch either
+    // (Windows would send the person's credentials to the host).
+    if smd_document::links::is_network_path(&path) || path.contains(':') || Path::new(path.as_ref()).has_root() {
+        return None;
+    }
     let parent = source.path.parent()?;
     let local = parent.join(Path::new(path.as_ref())).canonicalize().ok()?;
     if !local.starts_with(parent) {

@@ -16,6 +16,10 @@ impl Destination {
         if href.is_empty() || href.len() > 4096 || href.chars().any(char::is_control) {
             return None;
         }
+        // The shared allowlist first: web, mail, anchors and local paths only.
+        if smd_document::links::classify(href) == smd_document::links::Link::Blocked {
+            return None;
+        }
         if let Some(scheme) = glib::Uri::peek_scheme(href) {
             let uri = glib::Uri::parse(href, glib::UriFlags::NONE).ok()?;
             return match scheme.to_ascii_lowercase().as_str() {
@@ -73,14 +77,18 @@ pub(super) fn is_picture_path(path: &Path) -> bool {
     })
 }
 
-/// A link to an existing file that is not a note (a picture, a PDF),
-/// beside the linking note or below it.
-pub(super) fn resolve_file(source: &Path, relative: &str) -> Option<PathBuf> {
+/// A link to an existing picture, inside the linking note's folder or the
+/// workspace (after following symbolic links). Other files (programs,
+/// scripts, `.desktop` launchers, documents) are never opened from a note.
+pub(super) fn resolve_file(source: &Path, workspace: &Path, relative: &str) -> Option<PathBuf> {
     if crate::workspace::is_note_path(Path::new(relative)) {
         return None;
     }
-    let path = source.parent()?.join(relative).canonicalize().ok()?;
-    path.is_file().then_some(path)
+    let folder = source.parent()?;
+    match smd_document::links::resolve_local(folder, relative, &[folder, workspace])? {
+        (path, smd_document::links::LocalKind::Picture) => Some(path),
+        _ => None,
+    }
 }
 
 /// Whether a link names a kind of file other than a note, so a missing
@@ -463,6 +471,10 @@ mod tests {
         assert_eq!(heading, "Té-1");
         for href in [
             "javascript:alert(1)",
+            "smb://host/share/a.md",
+            "calculator:",
+            "\\\\host\\share\\a.md",
+            "%5C%5Chost%5Cshare%5Ca.md",
             "https:/",
             "file:///tmp/a",
             "//server/share",
@@ -524,12 +536,23 @@ mod tests {
         create_note(&created).unwrap();
         assert_eq!(std::fs::read_to_string(&created).unwrap(), "# Missing\n\n");
         assert!(create_note(&created).is_err(), "never replaces a note");
-        // Existing non-note files resolve beside the note.
+        // Existing pictures resolve beside the note.
         let gif = root.join("course").join("anim.gif");
         std::fs::write(&gif, "GIF89a").unwrap();
-        assert_eq!(resolve_file(&source, "anim.gif"), Some(gif.clone()));
-        assert_eq!(resolve_file(&source, "Missing.md"), None);
-        assert_eq!(resolve_file(&source, "nothing.png"), None);
+        assert_eq!(resolve_file(&source, &root, "anim.gif"), Some(gif.clone()));
+        assert_eq!(resolve_file(&source, &root, "../course/anim.gif"), Some(gif.clone()));
+        assert_eq!(resolve_file(&source, &root, "Missing.md"), None);
+        assert_eq!(resolve_file(&source, &root, "nothing.png"), None);
+        // Programs, launchers and files outside the workspace never open.
+        let outside = root.parent().unwrap().join(format!("outside-{}.png", std::process::id()));
+        std::fs::write(&outside, "PNG").unwrap();
+        for name in ["run.sh", "app.desktop", "tool.exe", "paper.pdf"] {
+            std::fs::write(root.join("course").join(name), "x").unwrap();
+            assert_eq!(resolve_file(&source, &root, name), None, "{name}");
+        }
+        assert_eq!(resolve_file(&source, &root, &format!("../../{}", outside.file_name().unwrap().to_string_lossy())), None);
+        assert_eq!(resolve_file(&source, &root, &outside.to_string_lossy()), None);
+        std::fs::remove_file(&outside).unwrap();
         assert!(is_picture_path(&gif) && !is_picture_path(&created));
     }
 

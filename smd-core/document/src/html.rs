@@ -223,7 +223,10 @@ impl HtmlTag {
     }
 }
 
-/// No script URLs anywhere; `data:` only as a picture's own pixels.
+/// No script URLs anywhere; `data:` only as a picture's own pixels. URL
+/// attributes follow the shared link allowlist (`links::classify`): web,
+/// mail, in-note anchors and local paths, never other schemes or network
+/// paths such as `\\host\share`.
 fn safe_url(key: &str, value: &str, element: Element) -> bool {
     let squeezed: String = value
         .chars()
@@ -234,10 +237,19 @@ fn safe_url(key: &str, value: &str, element: Element) -> bool {
     if squeezed.starts_with("javascript:") || squeezed.starts_with("vbscript:") {
         return false;
     }
-    if squeezed.starts_with("data:") {
-        return element == Element::Image && key == "src" && squeezed.starts_with("data:image/");
+    let picture = matches!(element, Element::Image | Element::Source) && matches!(key, "src" | "srcset");
+    match key {
+        "href" | "src" | "xlink:href" | "poster" | "cite" | "background" | "action" | "data" | "lowsrc" | "longdesc" => {
+            crate::links::safe_attribute_url(value, picture)
+        }
+        // `a.png 1x, b.png 2x`: every candidate URL must pass.
+        "srcset" => value
+            .split(',')
+            .filter_map(|candidate| candidate.split_whitespace().next())
+            .all(|url| crate::links::safe_attribute_url(url, picture)),
+        _ if squeezed.starts_with("data:") => false,
+        _ => true,
     }
-    true
 }
 
 /// A piece of an HTML fragment.

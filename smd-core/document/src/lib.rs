@@ -14,6 +14,7 @@ pub mod mermaid;
 pub mod repair;
 pub mod editing;
 pub mod html;
+pub mod links;
 pub use html::{Align, Details, ImageSize};
 pub mod table_layout;
 pub mod steps;

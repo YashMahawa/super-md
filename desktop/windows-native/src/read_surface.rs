@@ -75,19 +75,40 @@ pub(crate) fn anchor_block(blocks: &[Block], fragment: &str) -> Option<usize> {
     })
 }
 
-/// Where a note link points: (file, heading), relative to the note.
+/// The open workspace, as a second place note links may lead.
+pub static WORKSPACE_DIR: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// The note a link points to, when it is a note inside the linking note's
+/// folder or the workspace. Web, mail and anchor links, other schemes,
+/// network paths (`\\host\share`, which Windows would answer with the
+/// person's credentials) and files that are not notes give `None`, before
+/// anything on disk or the network is touched.
 pub fn local_note(target: &str) -> Option<std::path::PathBuf> {
-    if target.contains("://") || target.starts_with("mailto:") || target.starts_with('#') {
+    let smd_document::links::Link::Local { path, .. } = smd_document::links::classify(target) else {
+        return None;
+    };
+    let base = NOTE_DIR.lock().ok()?.clone()?;
+    let workspace = WORKSPACE_DIR.lock().ok().and_then(|folder| folder.clone());
+    note_in(&base, workspace.as_deref(), &path)
+}
+
+/// `path` (decoded, `/`-separated) as a note under `base` or `workspace`.
+pub(crate) fn note_in(base: &std::path::Path, workspace: Option<&std::path::Path>, path: &str) -> Option<std::path::PathBuf> {
+    use smd_document::links::{is_network_path, resolve_local, LocalKind};
+    let local = |folder: &std::path::Path| !is_network_path(&folder.to_string_lossy());
+    if !local(base) || is_network_path(path) {
         return None;
     }
-    let path = target.split('#').next().unwrap_or(target);
-    let path = percent_decode(path);
-    let base = NOTE_DIR.lock().ok()?.clone()?;
-    let mut file = base.join(path.replace('/', "\\"));
-    if file.extension().is_none() {
-        file.set_extension("md");
+    let mut path = path.to_owned();
+    if std::path::Path::new(&path).extension().is_none() {
+        path.push_str(".md");
     }
-    file.is_file().then_some(file)
+    let mut roots = vec![base];
+    roots.extend(workspace.filter(|folder| local(folder)));
+    match resolve_local(base, &path, &roots)? {
+        (file, LocalKind::Note) => Some(file),
+        _ => None,
+    }
 }
 
 fn percent_decode(text: &str) -> String {
