@@ -30,7 +30,7 @@ block references and the reading-time count.
 |---|---|---|---|---|
 | Live, Source, Read | ✓ | ✓ | ✓ | ✓ |
 | Split view | ✓ | ✓ | ✓ (tablet width) | ✓ |
-| Tabs, multiple windows | ✓ | ✓ | ✓ (Android tasks) | ◐ |
+| Tabs, multiple windows | ✓ | ✓ | ✓ (Android tasks) | ✓ |
 | Unsaved drafts survive restarts and crashes (every window) | ✓ | ✓ | ✓ | ✓ |
 | Reload a note another program changed | ✓ (asks first) | ✓ | ✓ (asks first) | ✓ (asks first) |
 | Raw HTML in notes (align, image sizes, sub/sup, kbd, `<details>`) | ✓ | ✓ | ✓ | ✓ |
@@ -45,7 +45,7 @@ block references and the reading-time count.
 | Lazy Sunday cat sound | ✓ | ✓ | ✓ | ✓ |
 | PDF export | ✓ | ✓ | ✓ | ✓ |
 | Python cells (NumPy, Matplotlib) | ✓ system Python | ✓ system Python | ✓ bundled | ◐ |
-| Spelling and basic grammar | ✓ | ✓ | ✓ | ◐ |
+| Spelling and basic grammar | ✓ | ✓ | ✓ | ✓ |
 | Typewriter scrolling (Source and Live) | ✓ | ✓ | ✓ | ✓ |
 | Screen reader support | ✓ (GTK) | ✓ (UI Automation) | ✓ (TalkBack) | ◐ (VoiceOver reads the chrome; Settings next) |
 | AI agents (MCP) | ✓ | ✓ | ✓ | ◐ |
