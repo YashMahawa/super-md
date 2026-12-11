@@ -34,7 +34,10 @@ pub fn list_marker(first: &str) -> Option<&str> {
 /// text starts at `column`, its marker `marker` wide (0 for none, as a
 /// list item's later paragraphs): the marker hangs left of the column.
 pub fn hanging(column: f64, marker: f64) -> (f64, f64) {
-    ((column - marker).max(0.0), column)
+    // A marker wider than the column ("10. ", a task box) moves the text
+    // out, so wrapped lines still meet the first line's text.
+    let column = column.max(marker);
+    (column - marker, column)
 }
 
 /// The bytes a wrapped Live or Source line hangs under (GTK's
@@ -123,6 +126,6 @@ mod tests {
         assert_eq!(list_marker("2nd place"), None);
         assert_eq!(indent(2, 1), 103.0);
         assert_eq!(hanging(40.0, 14.0), (26.0, 40.0));
-        assert_eq!(hanging(40.0, 52.0), (0.0, 40.0), "a wide number starts at the margin");
+        assert_eq!(hanging(40.0, 52.0), (0.0, 52.0), "a wide number starts at the margin and its text column follows");
     }
 }

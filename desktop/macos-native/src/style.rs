@@ -428,7 +428,13 @@ impl Writer<'_> {
         };
         // In a callout the panel is the quote: no extra indent, ink not muted.
         let quote_depth = block.quote_depth.saturating_sub(u8::from(self.callout.is_some()));
-        let indent = crate::hang::indent(block.list_depth, quote_depth);
+        let mut indent = crate::hang::indent(block.list_depth, quote_depth);
+        if block.list_depth > 0 {
+            // Room for a task's box in every item, so tasks and bullets
+            // share one text column.
+            let task = crate::task_box::TaskBox::new(size, 0.0, 0.0).size + crate::chrome::width("\u{2002}", &font(size, false, false, false));
+            indent += (task - crate::hang::LIST_STEP).max(0.0).ceil();
+        }
         let para = paragraph(before, after, indent, line_multiple(size, leading));
         // A list item's marker hangs left of its text, so wrapped lines
         // keep the text's column (GTK's `ul`/`ol`).
@@ -945,8 +951,8 @@ impl Writer<'_> {
         unsafe { marker.addAttribute_value_range(objc2_app_kit::NSKernAttributeName, &kern, objc2_foundation::NSRange::new(gap, 1)) };
         // The box hangs left of the item's text column, as a bullet does
         // (`crate::hang`), so task and bullet items share one column.
-        let column = para.headIndent();
-        hung.setFirstLineHeadIndent((column - marker.size().width).max(0.0));
+        let (first, column) = crate::hang::hanging(para.headIndent(), marker.size().width);
+        hung.setFirstLineHeadIndent(first);
         hung.setHeadIndent(column);
         self.out.appendAttributedString(&marker);
         hung
