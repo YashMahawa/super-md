@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "編集内容のコピーを保存できなかったため、ノートは再読み込みされませんでした。{error}",
  "Could not reload the note from disk.": "ノートをディスクから再読み込みできませんでした。",
  "Choose Reload from disk or Keep mine before saving.": "保存する前に「ディスクから再読み込み」か「自分の版を残す」を選んでください。",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "編集中にディスク上で変更されました。タブを開いて再読み込みするか、自分の版を残してください。"
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "編集中にディスク上で変更されました。タブを開いて再読み込みするか、自分の版を残してください。",
+ "Load web previews (YouTube thumbnails)": "Web プレビューを読み込む（YouTube のサムネイル）",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube カードは表示時に YouTube からサムネイルをダウンロードします。オフにするとプレースホルダーを表示し、何もダウンロードしません。",
+ "Web previews off": "Web プレビューはオフ"
 }

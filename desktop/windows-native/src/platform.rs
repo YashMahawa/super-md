@@ -614,6 +614,7 @@ impl Window {
             );
             crate::media::IMAGE_MODE.store(session.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::media::SVG_MODE.store(session.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
+            crate::media::WEB_PREVIEWS.store(session.preferences.web_previews, std::sync::atomic::Ordering::Relaxed);
             crate::chrome::STRONG_FOCUS.store(session.preferences.strong_focus, std::sync::atomic::Ordering::Relaxed);
             crate::live::GRAMMAR.store(session.preferences.grammar_check, std::sync::atomic::Ordering::Relaxed);
             read_surface::REFIT.store(session.preferences.refit_zoom_out, std::sync::atomic::Ordering::Relaxed);
@@ -1415,6 +1416,7 @@ impl Window {
             );
             crate::media::IMAGE_MODE.store(appearance.preferences.image_appearance, std::sync::atomic::Ordering::Relaxed);
             crate::media::SVG_MODE.store(appearance.preferences.svg_appearance, std::sync::atomic::Ordering::Relaxed);
+            crate::media::WEB_PREVIEWS.store(appearance.preferences.web_previews, std::sync::atomic::Ordering::Relaxed);
             crate::chrome::STRONG_FOCUS.store(appearance.preferences.strong_focus, std::sync::atomic::Ordering::Relaxed);
             crate::accents::USE_IMPORTED.store(appearance.preferences.imported_theme, std::sync::atomic::Ordering::Relaxed);
             crate::live::GRAMMAR.store(appearance.preferences.grammar_check, std::sync::atomic::Ordering::Relaxed);

@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Nie udało się zachować kopii Twoich zmian, więc notatka nie została wczytana ponownie. {error}",
  "Could not reload the note from disk.": "Nie udało się wczytać notatki z dysku.",
  "Choose Reload from disk or Keep mine before saving.": "Przed zapisaniem wybierz Wczytaj z dysku lub Zachowaj moją.",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Zmieniono na dysku podczas edycji. Otwórz kartę, aby wczytać ponownie lub zachować swoją wersję."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Zmieniono na dysku podczas edycji. Otwórz kartę, aby wczytać ponownie lub zachować swoją wersję.",
+ "Load web previews (YouTube thumbnails)": "Wczytuj podglądy z sieci (miniatury YouTube)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Karty YouTube pobierają miniatury z YouTube podczas wyświetlania. Po wyłączeniu pokazują obraz zastępczy i nic nie jest pobierane.",
+ "Web previews off": "Podglądy z sieci wyłączone"
 }

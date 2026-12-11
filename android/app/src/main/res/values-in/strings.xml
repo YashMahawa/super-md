@@ -472,6 +472,9 @@
     <string name="youtube_cards">Tautan YouTube sebagai kartu</string>
     <string name="youtube_cards_desc">Tautan YouTube yang ditempel menjadi kartu gambar mini yang membuka video.</string>
     <string name="youtube_open">Buka video</string>
+    <string name="web_previews">Muat pratinjau web (gambar mini YouTube)</string>
+    <string name="web_previews_desc">Kartu YouTube mengunduh gambar mininya dari YouTube saat ditampilkan. Jika mati, kartu menampilkan placeholder dan tidak ada yang diunduh.</string>
+    <string name="web_previews_off">Pratinjau web mati</string>
     <string name="fmt_strike">Coret</string>
     <string name="fmt_highlight">Sorot</string>
     <string name="fmt_task">Tugas</string>

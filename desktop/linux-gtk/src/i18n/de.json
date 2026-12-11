@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Deine Änderungen konnten nicht als Kopie gesichert werden, daher wurde die Notiz nicht neu geladen. {error}",
  "Could not reload the note from disk.": "Die Notiz konnte nicht vom Datenträger neu geladen werden.",
  "Choose Reload from disk or Keep mine before saving.": "Wähle vor dem Speichern „Vom Datenträger neu laden“ oder „Meine behalten“.",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Während der Bearbeitung auf dem Datenträger geändert. Öffne den Tab, um neu zu laden oder deine Fassung zu behalten."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Während der Bearbeitung auf dem Datenträger geändert. Öffne den Tab, um neu zu laden oder deine Fassung zu behalten.",
+ "Load web previews (YouTube thumbnails)": "Webvorschauen laden (YouTube-Vorschaubilder)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube-Karten laden ihre Vorschaubilder beim Anzeigen von YouTube. Aus zeigen sie einen Platzhalter, und nichts wird heruntergeladen.",
+ "Web previews off": "Webvorschauen aus"
 }

@@ -256,7 +256,7 @@ const OPTIONS: [(Theme, &str); 4] = [
 const LOOKS: [&str; 5] = ["Original", "Invert in dark themes", "Auto adapt to theme", "Theme monochrome", "Separate from theme"];
 const LOOK: i32 = READING + 3;
 const TOUCHPAD: i32 = READING + 5;
-const SWITCHES: [&str; 12] = [
+const SWITCHES: [&str; 13] = [
     "Restore previous tabs",
     "Auto-pair brackets and quotes",
     "YouTube links as cards",
@@ -269,6 +269,7 @@ const SWITCHES: [&str; 12] = [
     "Continue from the last reading position",
     "Grammar check (repeated words, a/an)",
     "Re-fit the page when zoomed out",
+    "Load web previews (YouTube thumbnails)",
 ];
 const SHORTCUTS: [(&str, &str); 13] = [
     ("Open note", "Ctrl+O"),
@@ -622,6 +623,7 @@ fn model(state: &Dialog, page: usize) -> (String, Vec<Group>) {
                     rows: vec![
                         Row::new("Images", "").right(LOOK, 250),
                         Row::new("Diagrams", "Auto recolours pictures and diagrams to the theme.").right(LOOK + 1, 250),
+                        switch(12, "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched."),
                     ],
                 },
             ],
@@ -1363,6 +1365,7 @@ unsafe fn values(hwnd: HWND, mut values: Values) -> Result<Values, (usize, i32)>
     values.preferences.restore_positions = checked(WRITING + 9);
     values.preferences.grammar_check = checked(WRITING + 10);
     values.preferences.refit_zoom_out = checked(WRITING + 11);
+    values.preferences.web_previews = checked(WRITING + 12);
     let choice = |id| GetWindowLongPtrW(GetDlgItem(hwnd, id), GWLP_USERDATA).clamp(0, LOOKS.len() as isize - 1) as u8;
     values.preferences.image_appearance = choice(LOOK);
     values.preferences.touchpad_speed = slid(TOUCHPAD);
@@ -1468,6 +1471,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
             prefs.restore_positions,
             prefs.grammar_check,
             prefs.refit_zoom_out,
+            prefs.web_previews,
         ])
         .enumerate()
     {

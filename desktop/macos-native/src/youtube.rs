@@ -2,7 +2,9 @@
 //! rounded corners, its title over a dark fade along the top and the red
 //! play button in the middle. Thumbnails come from img.youtube.com once,
 //! fetched with the system's curl off the main thread, and are kept in
-//! ~/Library/Caches/Reze/youtube; offline, the card says so.
+//! ~/Library/Caches/Reze/youtube; offline, the card says so. With
+//! Settings › Load web previews off, nothing is fetched and the card is a
+//! placeholder that says previews are off.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,6 +20,32 @@ use crate::chrome::{draw_text, manrope};
 
 /// GTK's card: 640 by 360, an 18-point radius.
 const SIZE: (f64, f64) = (640.0, 360.0);
+
+/// Settings › Load web previews (saved as `web_previews`, on by default):
+/// 2 until read from the settings file.
+static PREVIEWS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+pub fn web_previews() -> bool {
+    use std::sync::atomic::Ordering;
+    match PREVIEWS.load(Ordering::Relaxed) {
+        2 => {
+            let on = previews_in(&crate::theme::load());
+            PREVIEWS.store(u8::from(on), Ordering::Relaxed);
+            on
+        }
+        on => on == 1,
+    }
+}
+
+/// The saved choice: on unless the settings say `"web_previews": false`.
+fn previews_in(settings: &serde_json::Value) -> bool {
+    settings["web_previews"].as_bool().unwrap_or(true)
+}
+
+pub fn set_web_previews(on: bool) -> std::io::Result<serde_json::Value> {
+    PREVIEWS.store(u8::from(on), std::sync::atomic::Ordering::Relaxed);
+    crate::theme::save("web_previews", serde_json::Value::Bool(on))
+}
 
 /// Ids being fetched or that failed lately (when).
 static FAILED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
@@ -111,7 +139,9 @@ pub fn card(id: &str, title: &str, room: f64) -> Option<Retained<NSAttributedStr
     let (width, height) = ((SIZE.0 * scale).floor(), (SIZE.1 * scale).floor());
     let title: String = if title.chars().count() > 44 { title.chars().take(43).collect::<String>().trim_end().to_owned() + "…" } else { title.to_owned() };
     let title = if title.trim().is_empty() || title == "YouTube video" { "YouTube".to_owned() } else { title.trim().to_owned() };
-    let picture = thumbnail(id).and_then(|bytes| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes)));
+    let previews = web_previews();
+    let picture = if previews { thumbnail(id) } else { None }
+        .and_then(|bytes| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes)));
     let id = id.to_owned();
     Some(crate::steps::picture(NSSize::new(width, height), 0.0, move || {
         let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
@@ -132,7 +162,8 @@ pub fn card(id: &str, title: &str, room: f64) -> Option<Retained<NSAttributedStr
                 NSColor::colorWithSRGBRed_green_blue_alpha(0x1f as f64 / 255.0, 0x22 as f64 / 255.0, 0x29 as f64 / 255.0, 1.0).setFill();
                 NSBezierPath::fillRect(bounds);
                 let grey = NSColor::colorWithSRGBRed_green_blue_alpha(0xaa as f64 / 255.0, 0xb0 as f64 / 255.0, 0xbd as f64 / 255.0, 1.0);
-                draw_text(&format!("Offline · youtu.be/{id}"), &manrope(17.0 * scale, 400.0), &grey, 24.0 * scale, height - 28.0 * scale, width - 48.0 * scale);
+                let note = if previews { "Offline" } else { "Web previews off" };
+                draw_text(&format!("{note} · youtu.be/{id}"), &manrope(17.0 * scale, 400.0), &grey, 24.0 * scale, height - 28.0 * scale, width - 48.0 * scale);
             }
         }
         let fade_top = NSColor::blackColor().colorWithAlphaComponent(0.62);
@@ -155,4 +186,14 @@ pub fn card(id: &str, title: &str, room: f64) -> Option<Retained<NSAttributedStr
         NSColor::whiteColor().setFill();
         play.fill();
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn web_previews_default_on_and_follow_the_saved_choice() {
+        assert!(super::previews_in(&serde_json::json!({})));
+        assert!(!super::previews_in(&serde_json::json!({ "web_previews": false })));
+        assert!(super::previews_in(&serde_json::json!({ "web_previews": true })));
+    }
 }

@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Не вдалося зберегти копію ваших правок, тому нотатку не перезавантажено. {error}",
  "Could not reload the note from disk.": "Не вдалося завантажити нотатку з диска.",
  "Choose Reload from disk or Keep mine before saving.": "Перед збереженням виберіть «Завантажити з диска» або «Залишити мою».",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Змінено на диску під час редагування. Відкрийте вкладку, щоб завантажити знову або залишити свою версію."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Змінено на диску під час редагування. Відкрийте вкладку, щоб завантажити знову або залишити свою версію.",
+ "Load web previews (YouTube thumbnails)": "Завантажувати вебпрев’ю (мініатюри YouTube)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Картки YouTube завантажують мініатюри з YouTube під час показу. Якщо вимкнено, показується заглушка й нічого не завантажується.",
+ "Web previews off": "Вебпрев’ю вимкнено"
 }

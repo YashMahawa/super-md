@@ -472,6 +472,9 @@
     <string name="youtube_cards">YouTube 链接显示为卡片</string>
     <string name="youtube_cards_desc">粘贴的 YouTube 链接会变成可打开视频的缩略图卡片。</string>
     <string name="youtube_open">打开视频</string>
+    <string name="web_previews">加载网页预览（YouTube 缩略图）</string>
+    <string name="web_previews_desc">YouTube 卡片在显示时会从 YouTube 下载缩略图。关闭后显示占位图，不下载任何内容。</string>
+    <string name="web_previews_off">网页预览已关闭</string>
     <string name="fmt_strike">删除线</string>
     <string name="fmt_highlight">高亮</string>
     <string name="fmt_task">任务</string>

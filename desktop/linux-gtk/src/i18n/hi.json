@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "आपके संपादनों की प्रति नहीं रखी जा सकी, इसलिए नोट फिर से लोड नहीं किया गया। {error}",
  "Could not reload the note from disk.": "नोट को डिस्क से फिर लोड नहीं किया जा सका।",
  "Choose Reload from disk or Keep mine before saving.": "सहेजने से पहले \"डिस्क से फिर लोड करें\" या \"मेरा रखें\" चुनें।",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "संपादन के दौरान डिस्क पर बदला गया। फिर लोड करने या अपना संस्करण रखने के लिए टैब खोलें।"
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "संपादन के दौरान डिस्क पर बदला गया। फिर लोड करने या अपना संस्करण रखने के लिए टैब खोलें।",
+ "Load web previews (YouTube thumbnails)": "वेब प्रीव्यू लोड करें (YouTube थंबनेल)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube कार्ड दिखाए जाने पर अपने थंबनेल YouTube से डाउनलोड करते हैं। बंद होने पर वे एक प्लेसहोल्डर दिखाते हैं और कुछ भी डाउनलोड नहीं होता।",
+ "Web previews off": "वेब प्रीव्यू बंद"
 }

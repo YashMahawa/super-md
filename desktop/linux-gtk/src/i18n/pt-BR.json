@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Não foi possível guardar uma cópia das suas edições, então a nota não foi recarregada. {error}",
  "Could not reload the note from disk.": "Não foi possível recarregar a nota do disco.",
  "Choose Reload from disk or Keep mine before saving.": "Escolha Recarregar do disco ou Manter a minha antes de salvar.",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Alterada no disco enquanto você editava. Abra a aba para recarregar ou manter sua versão."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Alterada no disco enquanto você editava. Abra a aba para recarregar ou manter sua versão.",
+ "Load web previews (YouTube thumbnails)": "Carregar prévias da web (miniaturas do YouTube)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Os cartões do YouTube baixam as miniaturas do YouTube quando exibidos. Desligado, mostram um espaço reservado e nada é baixado.",
+ "Web previews off": "Prévias da web desligadas"
 }

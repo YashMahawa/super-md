@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "تعذّر الاحتفاظ بنسخة من تعديلاتك، لذا لم يُعد تحميل الملاحظة. {error}",
  "Could not reload the note from disk.": "تعذّرت إعادة تحميل الملاحظة من القرص.",
  "Choose Reload from disk or Keep mine before saving.": "اختر «إعادة التحميل من القرص» أو «احتفظ بنسختي» قبل الحفظ.",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "تغيّرت على القرص أثناء التحرير. افتح التبويب لإعادة التحميل أو الاحتفاظ بنسختك."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "تغيّرت على القرص أثناء التحرير. افتح التبويب لإعادة التحميل أو الاحتفاظ بنسختك.",
+ "Load web previews (YouTube thumbnails)": "تحميل معاينات الويب (صور YouTube المصغّرة)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "تنزّل بطاقات YouTube صورها المصغّرة من YouTube عند عرضها. عند الإيقاف تعرض عنصرًا نائبًا ولا يُنزَّل شيء.",
+ "Web previews off": "معاينات الويب متوقفة"
 }

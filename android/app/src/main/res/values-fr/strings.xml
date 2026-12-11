@@ -478,6 +478,9 @@
     <string name="youtube_cards">Liens YouTube en cartes</string>
     <string name="youtube_cards_desc">Un lien YouTube collé devient une carte avec miniature qui ouvre la vidéo.</string>
     <string name="youtube_open">Ouvrir la vidéo</string>
+    <string name="web_previews">Charger les aperçus web (miniatures YouTube)</string>
+    <string name="web_previews_desc">Les cartes YouTube téléchargent leurs miniatures depuis YouTube à l’affichage. Désactivé, elles affichent un espace réservé et rien n’est téléchargé.</string>
+    <string name="web_previews_off">Aperçus web désactivés</string>
     <string name="fmt_strike">Barré</string>
     <string name="fmt_highlight">Surligner</string>
     <string name="fmt_task">Tâche</string>

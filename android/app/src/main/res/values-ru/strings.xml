@@ -481,6 +481,9 @@
     <string name="youtube_cards">Ссылки YouTube карточками</string>
     <string name="youtube_cards_desc">Вставленная ссылка YouTube становится карточкой с превью, открывающей видео.</string>
     <string name="youtube_open">Открыть видео</string>
+    <string name="web_previews">Загружать веб-превью (миниатюры YouTube)</string>
+    <string name="web_previews_desc">Карточки YouTube загружают миниатюры с YouTube при показе. Если выключено, показывается заглушка и ничего не загружается.</string>
+    <string name="web_previews_off">Веб-превью выключены</string>
     <string name="fmt_strike">Зачёркнутый</string>
     <string name="fmt_highlight">Выделение</string>
     <string name="fmt_task">Задача</string>

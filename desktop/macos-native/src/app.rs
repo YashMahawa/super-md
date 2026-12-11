@@ -501,6 +501,20 @@ define_class!(
             }
         }
 
+        /// Settings › Load web previews: Read draws its YouTube cards again.
+        #[unsafe(method(webPreviewsChosen:))]
+        fn web_previews_chosen(&self, sender: &objc2_app_kit::NSButton) {
+            match crate::youtube::set_web_previews(sender.state() == objc2_app_kit::NSControlStateValueOn) {
+                Ok(saved) => *self.ivars().appearance.borrow_mut() = saved,
+                Err(error) => eprintln!("Could not save web previews: {error}"),
+            }
+            match self.mode() {
+                Mode::Read => self.render(true),
+                Mode::Split => self.render_split(),
+                _ => {}
+            }
+        }
+
         /// macOS switched between light and dark.
         #[unsafe(method(systemAppearanceChanged:))]
         fn system_appearance_changed(&self, _notification: &NSNotification) {

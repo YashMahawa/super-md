@@ -475,6 +475,9 @@
     <string name="youtube_cards">YouTube লিঙ্ক কার্ড হিসেবে</string>
     <string name="youtube_cards_desc">পেস্ট করা YouTube লিঙ্ক একটি থাম্বনেইল কার্ড হয় যা ভিডিও খোলে।</string>
     <string name="youtube_open">ভিডিও খুলুন</string>
+    <string name="web_previews">ওয়েব প্রিভিউ লোড করুন (YouTube থাম্বনেইল)</string>
+    <string name="web_previews_desc">YouTube কার্ড দেখানোর সময় YouTube থেকে থাম্বনেইল ডাউনলোড করে। বন্ধ থাকলে একটি প্লেসহোল্ডার দেখায় এবং কিছুই ডাউনলোড হয় না।</string>
+    <string name="web_previews_off">ওয়েব প্রিভিউ বন্ধ</string>
     <string name="fmt_strike">স্ট্রাইকথ্রু</string>
     <string name="fmt_highlight">হাইলাইট</string>
     <string name="fmt_task">কাজ</string>

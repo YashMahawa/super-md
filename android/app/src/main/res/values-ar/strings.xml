@@ -487,6 +487,9 @@
     <string name="youtube_cards">روابط YouTube كبطاقات</string>
     <string name="youtube_cards_desc">يصبح رابط YouTube الملصق بطاقة بصورة مصغّرة تفتح الفيديو.</string>
     <string name="youtube_open">فتح الفيديو</string>
+    <string name="web_previews">تحميل معاينات الويب (صور YouTube المصغّرة)</string>
+    <string name="web_previews_desc">تنزّل بطاقات YouTube صورها المصغّرة من YouTube عند عرضها. عند الإيقاف تعرض عنصرًا نائبًا ولا يُنزَّل شيء.</string>
+    <string name="web_previews_off">معاينات الويب متوقفة</string>
     <string name="fmt_strike">يتوسطه خط</string>
     <string name="fmt_highlight">تمييز</string>
     <string name="fmt_task">مهمة</string>

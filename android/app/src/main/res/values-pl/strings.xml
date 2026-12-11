@@ -481,6 +481,9 @@
     <string name="youtube_cards">Linki YouTube jako karty</string>
     <string name="youtube_cards_desc">Wklejony link YouTube staje się kartą z miniaturą, która otwiera film.</string>
     <string name="youtube_open">Otwórz film</string>
+    <string name="web_previews">Wczytuj podglądy z sieci (miniatury YouTube)</string>
+    <string name="web_previews_desc">Karty YouTube pobierają miniatury z YouTube podczas wyświetlania. Po wyłączeniu pokazują obraz zastępczy i nic nie jest pobierane.</string>
+    <string name="web_previews_off">Podglądy z sieci wyłączone</string>
     <string name="fmt_strike">Przekreślenie</string>
     <string name="fmt_highlight">Wyróżnienie</string>
     <string name="fmt_task">Zadanie</string>

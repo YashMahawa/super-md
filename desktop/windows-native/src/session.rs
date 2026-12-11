@@ -132,6 +132,10 @@ pub struct Preferences {
     /// Accessibility › Language: 0 follows Windows, else i18n::LANGUAGES[n-1].
     #[serde(default)]
     pub language: u8,
+    /// Reading › Load web previews: YouTube cards fetch their thumbnails
+    /// (the only request a note makes); off, they show a placeholder.
+    #[serde(default = "on")]
+    pub web_previews: bool,
 }
 
 fn hundred() -> u32 {
@@ -187,6 +191,7 @@ impl Default for Preferences {
             expressive_motion: true,
             imported_theme: false,
             language: 0,
+            web_previews: true,
         }
     }
 }

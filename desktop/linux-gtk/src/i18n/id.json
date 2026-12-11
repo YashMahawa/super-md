@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Tidak dapat menyimpan salinan suntingan Anda, jadi catatan tidak dimuat ulang. {error}",
  "Could not reload the note from disk.": "Tidak dapat memuat ulang catatan dari disk.",
  "Choose Reload from disk or Keep mine before saving.": "Pilih Muat ulang dari disk atau Pertahankan milik saya sebelum menyimpan.",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Berubah di disk saat Anda menyunting. Buka tab untuk memuat ulang atau mempertahankan versi Anda."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Berubah di disk saat Anda menyunting. Buka tab untuk memuat ulang atau mempertahankan versi Anda.",
+ "Load web previews (YouTube thumbnails)": "Muat pratinjau web (gambar mini YouTube)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Kartu YouTube mengunduh gambar mininya dari YouTube saat ditampilkan. Jika mati, kartu menampilkan placeholder dan tidak ada yang diunduh.",
+ "Web previews off": "Pratinjau web mati"
 }

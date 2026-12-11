@@ -9,15 +9,26 @@ import java.net.URL
 
 /**
  * YouTube card thumbnails: fetched once from i.ytimg.com (the only remote
- * request a note makes, and only with YouTube cards on), kept in the cache
- * directory and drawn through the shared picture cache.
+ * request a note makes, and only with Settings › Load web previews on),
+ * kept in the cache directory and drawn through the shared picture cache.
  */
 internal object YouTubeThumbnails {
     private const val MAX_BYTES = 2L shl 20
+    private const val PREFERENCE = "webPreviews"
     private val ID = Regex("^[A-Za-z0-9_-]{6,20}$")
+    private val previews = androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+
+    /** Settings › Load web previews (on by default); cards read it, so a change shows at once. */
+    fun enabled(context: Context): Boolean =
+        previews.value ?: context.getSharedPreferences("studio", 0).getBoolean(PREFERENCE, true).also { previews.value = it }
+
+    fun setEnabled(context: Context, on: Boolean) {
+        previews.value = on
+        context.getSharedPreferences("studio", 0).edit().putBoolean(PREFERENCE, on).apply()
+    }
 
     suspend fun load(context: Context, id: String, width: Int): Drawn? {
-        if (!ID.matches(id)) return null
+        if (!ID.matches(id) || !enabled(context)) return null
         val file = withContext(Dispatchers.IO) { fetch(context, id) } ?: return null
         return runCatching { Pictures.image("yt-$id-${file.length()}", width, false) { file.inputStream() } }.getOrNull()
     }

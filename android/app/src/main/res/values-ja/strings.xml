@@ -472,6 +472,9 @@
     <string name="youtube_cards">YouTube リンクをカード表示</string>
     <string name="youtube_cards_desc">貼り付けた YouTube リンクは、動画を開くサムネイル付きカードになります。</string>
     <string name="youtube_open">動画を開く</string>
+    <string name="web_previews">Web プレビューを読み込む（YouTube のサムネイル）</string>
+    <string name="web_previews_desc">YouTube カードは表示時に YouTube からサムネイルをダウンロードします。オフにするとプレースホルダーを表示し、何もダウンロードしません。</string>
+    <string name="web_previews_off">Web プレビューはオフ</string>
     <string name="fmt_strike">取り消し線</string>
     <string name="fmt_highlight">ハイライト</string>
     <string name="fmt_task">タスク</string>

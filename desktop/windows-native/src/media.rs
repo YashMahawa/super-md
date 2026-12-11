@@ -1,7 +1,7 @@
 use crate::formulas::Picture;
 use resvg::{tiny_skia, usvg};
 use smd_document::{mermaid, Block, BlockKind, RunKind};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use smd_portable::{Note, MAX_IMAGE};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -158,6 +158,9 @@ fn asset(source: Option<&Source>, target: &str) -> Option<(String, Vec<u8>)> {
         }
     }
     if let Some(id) = smd_document::editing::youtube_thumbnail_id(target) {
+        if !WEB_PREVIEWS.load(Ordering::Relaxed) {
+            return Some(("image/svg+xml".to_owned(), youtube_placeholder(id).into_bytes()));
+        }
         return youtube_thumbnail(id).map(|bytes| ("image/jpeg".to_owned(), bytes));
     }
     if target.contains(':') || target.starts_with(['/', '\\']) {
@@ -188,6 +191,19 @@ fn asset(source: Option<&Source>, target: &str) -> Option<(String, Vec<u8>)> {
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() <= MAX_IMAGE).then_some((mime, bytes))
+}
+
+/// Settings › Reading › Load web previews (YouTube thumbnails).
+pub static WEB_PREVIEWS: AtomicBool = AtomicBool::new(true);
+
+/// A YouTube card with web previews off, drawn here without any request:
+/// GTK's dark card with the play badge and a note that previews are off.
+fn youtube_placeholder(id: &str) -> String {
+    let id: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    let note = crate::i18n::tr("Web previews off").replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" rx="18" fill="#1f2229"/><text x="24" y="44" font-family="Manrope, sans-serif" font-size="24" font-weight="700" fill="#ffffff">YouTube</text><text x="24" y="338" font-family="Manrope, sans-serif" font-size="17" fill="#aab0bd">{note} · youtu.be/{id}</text><g transform="translate(320 180)"><rect x="-34" y="-24" width="68" height="48" rx="13" fill="#ff0033"/><path d="M-9 -12 L13 0 L-9 12 Z" fill="#ffffff"/></g></svg>"##
+    )
 }
 
 /// A YouTube card's thumbnail, as GTK fetches it: from the disk cache
@@ -448,4 +464,24 @@ fn picture(png: Vec<u8>, dip_width: f32, dip_height: f32, max_width: f32) -> Opt
         size: [dip_width * scale, dip_height * scale, 0.0],
         gif: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn youtube_cards_without_web_previews_are_drawn_locally() {
+        let svg = youtube_placeholder("dQw4w9WgXcQ\"><script>");
+        assert!(svg.contains("youtu.be/dQw4w9WgXcQscript"));
+        assert!(!svg.contains("<image") && !svg.contains("youtube.com"));
+        assert!(usvg::Tree::from_str(&svg, &usvg::Options::default()).is_ok());
+        WEB_PREVIEWS.store(false, Ordering::Relaxed);
+        let note = Arc::new(Note::Markdown { text: String::new(), utf8_bom: false });
+        let source = Source { path: PathBuf::from("note.md"), note };
+        let (mime, bytes) = asset(Some(&source), "https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg").unwrap();
+        WEB_PREVIEWS.store(true, Ordering::Relaxed);
+        assert_eq!(mime, "image/svg+xml");
+        assert!(String::from_utf8(bytes).unwrap().contains("youtu.be/dQw4w9WgXcQ"));
+    }
 }

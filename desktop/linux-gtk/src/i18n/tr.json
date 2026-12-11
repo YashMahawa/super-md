@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Düzenlemelerinizin kopyası saklanamadı, bu yüzden not yeniden yüklenmedi. {error}",
  "Could not reload the note from disk.": "Not diskten yeniden yüklenemedi.",
  "Choose Reload from disk or Keep mine before saving.": "Kaydetmeden önce Diskten yeniden yükle ya da Benimkini koru seçeneğini seçin.",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Siz düzenlerken diskte değişti. Yeniden yüklemek ya da kendi sürümünüzü korumak için sekmeyi açın."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Siz düzenlerken diskte değişti. Yeniden yüklemek ya da kendi sürümünüzü korumak için sekmeyi açın.",
+ "Load web previews (YouTube thumbnails)": "Web önizlemelerini yükle (YouTube küçük resimleri)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube kartları gösterildiğinde küçük resimlerini YouTube’dan indirir. Kapalıyken yer tutucu gösterilir ve hiçbir şey indirilmez.",
+ "Web previews off": "Web önizlemeleri kapalı"
 }

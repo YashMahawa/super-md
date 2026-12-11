@@ -475,6 +475,9 @@
     <string name="youtube_cards">YouTube-Links als Karten</string>
     <string name="youtube_cards_desc">Ein eingefügter YouTube-Link wird zu einer Vorschaukarte, die das Video öffnet.</string>
     <string name="youtube_open">Video öffnen</string>
+    <string name="web_previews">Webvorschauen laden (YouTube-Vorschaubilder)</string>
+    <string name="web_previews_desc">YouTube-Karten laden ihre Vorschaubilder beim Anzeigen von YouTube. Aus zeigen sie einen Platzhalter, und nichts wird heruntergeladen.</string>
+    <string name="web_previews_off">Webvorschauen aus</string>
     <string name="fmt_strike">Durchgestrichen</string>
     <string name="fmt_highlight">Hervorheben</string>
     <string name="fmt_task">Aufgabe</string>

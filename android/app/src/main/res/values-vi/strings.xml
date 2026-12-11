@@ -472,6 +472,9 @@
     <string name="youtube_cards">Liên kết YouTube dạng thẻ</string>
     <string name="youtube_cards_desc">Liên kết YouTube được dán trở thành thẻ hình thu nhỏ mở video.</string>
     <string name="youtube_open">Mở video</string>
+    <string name="web_previews">Tải bản xem trước từ web (hình thu nhỏ YouTube)</string>
+    <string name="web_previews_desc">Thẻ YouTube tải hình thu nhỏ từ YouTube khi hiển thị. Khi tắt, thẻ hiện ảnh giữ chỗ và không tải gì cả.</string>
+    <string name="web_previews_off">Đã tắt xem trước từ web</string>
     <string name="fmt_strike">Gạch ngang</string>
     <string name="fmt_highlight">Tô sáng</string>
     <string name="fmt_task">Việc cần làm</string>

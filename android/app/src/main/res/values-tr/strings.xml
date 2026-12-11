@@ -475,6 +475,9 @@
     <string name="youtube_cards">YouTube bağlantıları kart olarak</string>
     <string name="youtube_cards_desc">Yapıştırılan YouTube bağlantısı, videoyu açan küçük resimli bir karta dönüşür.</string>
     <string name="youtube_open">Videoyu aç</string>
+    <string name="web_previews">Web önizlemelerini yükle (YouTube küçük resimleri)</string>
+    <string name="web_previews_desc">YouTube kartları gösterildiğinde küçük resimlerini YouTube’dan indirir. Kapalıyken yer tutucu gösterilir ve hiçbir şey indirilmez.</string>
+    <string name="web_previews_off">Web önizlemeleri kapalı</string>
     <string name="fmt_strike">Üstü çizili</string>
     <string name="fmt_highlight">Vurgula</string>
     <string name="fmt_task">Görev</string>

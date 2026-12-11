@@ -478,6 +478,9 @@
     <string name="youtube_cards">Link YouTube come schede</string>
     <string name="youtube_cards_desc">Un link YouTube incollato diventa una scheda con anteprima che apre il video.</string>
     <string name="youtube_open">Apri video</string>
+    <string name="web_previews">Carica anteprime web (miniature di YouTube)</string>
+    <string name="web_previews_desc">Le schede YouTube scaricano le miniature da YouTube quando vengono mostrate. Se disattivato, mostrano un segnaposto e non viene scaricato nulla.</string>
+    <string name="web_previews_off">Anteprime web disattivate</string>
     <string name="fmt_strike">Barrato</string>
     <string name="fmt_highlight">Evidenzia</string>
     <string name="fmt_task">Attività</string>

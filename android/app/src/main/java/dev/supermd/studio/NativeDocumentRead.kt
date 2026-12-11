@@ -1415,7 +1415,8 @@ private fun YouTubeCard(id: String, title: String, link: String, context: ReadCo
     val palette = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         val width = constraints.maxWidth
-        val thumbnail by produceState<Drawn?>(null, id, width) { value = YouTubeThumbnails.load(app, id, width) }
+        val previews = YouTubeThumbnails.enabled(app)
+        val thumbnail by produceState<Drawn?>(null, id, width, previews) { value = if (previews) YouTubeThumbnails.load(app, id, width) else null }
         val density = LocalDensity.current
         val label = title.ifBlank { "YouTube" }
         val height = with(density) { (width * 9f / 16f).toDp() }
@@ -1426,6 +1427,9 @@ private fun YouTubeCard(id: String, title: String, link: String, context: ReadCo
             Box(Modifier.align(Alignment.Center).size(64.dp, 44.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xE6FF0033)), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
             }
+            // Web previews off: a placeholder, and no request was made.
+            if (!previews) Text(stringResource(R.string.web_previews_off) + " · youtu.be/$id", Modifier.align(Alignment.TopStart).padding(12.dp),
+                color = palette.onSurfaceVariant, fontSize = (context.size * 0.8f).sp, maxLines = 1)
             if (title.isNotBlank() && title != "YouTube video") Text(title, Modifier.align(Alignment.BottomStart).fillMaxWidth()
                 .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 8.dp), color = Color.White, maxLines = 2,
                 fontSize = (context.size * 0.85f).sp)

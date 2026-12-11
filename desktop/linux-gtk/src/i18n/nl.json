@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Kon geen kopie van je wijzigingen bewaren, dus de notitie is niet opnieuw geladen. {error}",
  "Could not reload the note from disk.": "Kon de notitie niet opnieuw laden van schijf.",
  "Choose Reload from disk or Keep mine before saving.": "Kies Opnieuw laden van schijf of Mijn versie houden voordat je opslaat.",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Gewijzigd op schijf terwijl je aan het bewerken was. Open het tabblad om opnieuw te laden of je versie te houden."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Gewijzigd op schijf terwijl je aan het bewerken was. Open het tabblad om opnieuw te laden of je versie te houden.",
+ "Load web previews (YouTube thumbnails)": "Webvoorbeelden laden (YouTube-miniaturen)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube-kaarten downloaden hun miniatuur van YouTube wanneer ze worden getoond. Uit tonen ze een tijdelijke afbeelding en wordt er niets gedownload.",
+ "Web previews off": "Webvoorbeelden uit"
 }

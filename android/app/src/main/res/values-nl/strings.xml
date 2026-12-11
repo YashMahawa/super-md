@@ -475,6 +475,9 @@
     <string name="youtube_cards">YouTube-links als kaarten</string>
     <string name="youtube_cards_desc">Een geplakte YouTube-link wordt een kaart met miniatuur die de video opent.</string>
     <string name="youtube_open">Video openen</string>
+    <string name="web_previews">Webvoorbeelden laden (YouTube-miniaturen)</string>
+    <string name="web_previews_desc">YouTube-kaarten downloaden hun miniatuur van YouTube wanneer ze worden getoond. Uit tonen ze een tijdelijke afbeelding en wordt er niets gedownload.</string>
+    <string name="web_previews_off">Webvoorbeelden uit</string>
     <string name="fmt_strike">Doorhalen</string>
     <string name="fmt_highlight">Markeren</string>
     <string name="fmt_task">Taak</string>

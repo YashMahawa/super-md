@@ -254,7 +254,10 @@ impl Image {
             Self::Embedded(data) => image_bytes(data).ok()?,
             Self::Local(path) => (asset_mime(path.extension()?.to_str()?)?, read_image(path)?),
             Self::YouTube { id, title } => {
-                let card = youtube_card(id, title, thumbnail(id).as_deref());
+                // No request at all with web previews off: the card says so.
+                let previews = crate::editing::web_previews();
+                let jpeg = if previews { thumbnail(id) } else { None };
+                let card = youtube_card(id, title, jpeg.as_deref(), previews);
                 return crate::graphics::raster_texture(&card, width.min(1280.0), height, true, budget);
             }
         };
@@ -489,8 +492,8 @@ fn escape_xml(text: &str) -> String {
 
 /// The card as SVG: the thumbnail cropped to 16:9 with rounded corners, a
 /// shade under the title and YouTube's play badge; without a thumbnail,
-/// a dark placeholder that says it is offline.
-fn youtube_card(id: &str, title: &str, jpeg: Option<&[u8]>) -> String {
+/// a dark placeholder that says it is offline (or that web previews are off).
+fn youtube_card(id: &str, title: &str, jpeg: Option<&[u8]>, previews: bool) -> String {
     use base64::Engine;
     let (width, height) = (640.0, 360.0);
     // One line across the card: about 44 characters at this size.
@@ -508,7 +511,7 @@ fn youtube_card(id: &str, title: &str, jpeg: Option<&[u8]>) -> String {
         None => format!(
             r##"<rect width="{width}" height="{height}" fill="#1f2229"/><text x="24" y="{}" font-family="Manrope, sans-serif" font-size="17" fill="#aab0bd">{}</text>"##,
             height - 22.0,
-            escape_xml(&format!("{} · youtu.be/{id}", crate::i18n::tr("Offline")))
+            escape_xml(&format!("{} · youtu.be/{id}", if previews { crate::i18n::tr("Offline") } else { crate::i18n::tr("Web previews off") }))
         ),
     };
     format!(
@@ -540,7 +543,16 @@ pub(super) fn read_image(path: &Path) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::diagram_like;
+    use super::{diagram_like, youtube_card};
+
+    #[test]
+    fn youtube_card_without_web_previews_is_a_local_placeholder() {
+        let card = youtube_card("dQw4w9WgXcQ", "Song", None, false);
+        assert!(card.contains("Web previews off · youtu.be/dQw4w9WgXcQ"));
+        assert!(!card.contains("<image"));
+        assert!(youtube_card("dQw4w9WgXcQ", "Song", None, true).contains("Offline"));
+        assert!(youtube_card("dQw4w9WgXcQ", "Song", Some(&[0xff, 0xd8]), true).contains("<image"));
+    }
 
     fn picture(width: usize, height: usize, paint: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
         let paint = &paint;

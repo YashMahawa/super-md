@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "無法保存你編輯內容的副本，因此未重新載入筆記。{error}",
  "Could not reload the note from disk.": "無法從磁碟重新載入筆記。",
  "Choose Reload from disk or Keep mine before saving.": "儲存前請選擇「從磁碟重新載入」或「保留我的版本」。",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "編輯期間已在磁碟上變更。開啟該分頁以重新載入或保留你的版本。"
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "編輯期間已在磁碟上變更。開啟該分頁以重新載入或保留你的版本。",
+ "Load web previews (YouTube thumbnails)": "載入網頁預覽（YouTube 縮圖）",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube 卡片在顯示時會從 YouTube 下載縮圖。關閉後顯示預留位置，不下載任何內容。",
+ "Web previews off": "網頁預覽已關閉"
 }

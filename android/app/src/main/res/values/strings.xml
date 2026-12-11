@@ -522,6 +522,9 @@
     <string name="youtube_cards">YouTube links as cards</string>
     <string name="youtube_cards_desc">A pasted YouTube link becomes a thumbnail card that opens the video.</string>
     <string name="youtube_open">Open video</string>
+    <string name="web_previews">Load web previews (YouTube thumbnails)</string>
+    <string name="web_previews_desc">YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.</string>
+    <string name="web_previews_off">Web previews off</string>
     <string name="fmt_strike">Strikethrough</string>
     <string name="fmt_highlight">Highlight</string>
     <string name="fmt_task">Task</string>

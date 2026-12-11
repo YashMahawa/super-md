@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "আপনার সম্পাদনার কপি রাখা যায়নি, তাই নোটটি আবার লোড করা হয়নি। {error}",
  "Could not reload the note from disk.": "ডিস্ক থেকে নোটটি আবার লোড করা যায়নি।",
  "Choose Reload from disk or Keep mine before saving.": "সংরক্ষণের আগে \"ডিস্ক থেকে আবার লোড করুন\" বা \"আমারটি রাখুন\" বেছে নিন।",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "সম্পাদনার সময় ডিস্কে পরিবর্তিত হয়েছে। আবার লোড করতে বা আপনার সংস্করণ রাখতে ট্যাবটি খুলুন।"
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "সম্পাদনার সময় ডিস্কে পরিবর্তিত হয়েছে। আবার লোড করতে বা আপনার সংস্করণ রাখতে ট্যাবটি খুলুন।",
+ "Load web previews (YouTube thumbnails)": "ওয়েব প্রিভিউ লোড করুন (YouTube থাম্বনেইল)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube কার্ড দেখানোর সময় YouTube থেকে থাম্বনেইল ডাউনলোড করে। বন্ধ থাকলে একটি প্লেসহোল্ডার দেখায় এবং কিছুই ডাউনলোড হয় না।",
+ "Web previews off": "ওয়েব প্রিভিউ বন্ধ"
 }

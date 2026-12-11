@@ -6,7 +6,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSBackingStoreType, NSPopUpButton, NSSlider, NSTextField, NSView, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{NSBackingStoreType, NSButton, NSControlStateValueOff, NSControlStateValueOn, NSPopUpButton, NSSlider, NSTextField, NSView, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use serde_json::Value;
 
@@ -21,6 +21,8 @@ pub struct Settings {
     pub width: Retained<NSSlider>,
     pub width_label: Retained<NSTextField>,
     reading: Retained<Reading>,
+    /// Reading › Load web previews (YouTube thumbnails).
+    pub web_previews: Retained<NSButton>,
 }
 
 pub struct ReadingState {
@@ -91,7 +93,7 @@ fn popup(
 
 impl Settings {
     pub fn new(mtm: MainThreadMarker, target: &AnyObject, scheme_action: Sel, accent_action: Sel, reading_changed: impl Fn() + 'static) -> Self {
-        let (width, height) = (crate::swatches::Swatches::width() + 48.0, 236.0 + 168.0);
+        let (width, height) = (crate::swatches::Swatches::width() + 48.0, 236.0 + 168.0 + 70.0);
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
@@ -149,9 +151,9 @@ impl Settings {
         };
         let heading = NSTextField::labelWithString(&NSString::from_str("Reading"), mtm);
         heading.setFont(Some(&objc2_app_kit::NSFont::boldSystemFontOfSize(15.0)));
-        heading.setFrame(NSRect::new(NSPoint::new(24.0, 136.0), NSSize::new(300.0, 22.0)));
+        heading.setFrame(NSRect::new(NSPoint::new(24.0, 206.0), NSSize::new(300.0, 22.0)));
         content.addSubview(&heading as &NSView);
-        for (title, y) in [("Reading font", 98.0), ("Reading width", 58.0)] {
+        for (title, y) in [("Reading font", 168.0), ("Reading width", 128.0)] {
             let label = NSTextField::labelWithString(&NSString::from_str(title), mtm);
             label.setFrame(NSRect::new(NSPoint::new(24.0, y + 3.0), NSSize::new(140.0, 20.0)));
             content.addSubview(&label as &NSView);
@@ -160,25 +162,39 @@ impl Settings {
         titles.extend(families().into_iter().filter(|name| name != "Manrope"));
         let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
         let reading_target: &AnyObject = &reading;
-        let font = popup(mtm, NSRect::new(NSPoint::new(176.0, 96.0), NSSize::new(240.0, 26.0)), &titles, reading_target, sel!(fontChosen:));
+        let font = popup(mtm, NSRect::new(NSPoint::new(176.0, 166.0), NSSize::new(240.0, 26.0)), &titles, reading_target, sel!(fontChosen:));
         content.addSubview(&font as &NSView);
         let range = crate::reading::WIDTH_RANGE;
         let slider = unsafe { NSSlider::sliderWithValue_minValue_maxValue_target_action(crate::reading::DEFAULT_WIDTH, range.0, range.1, Some(reading_target), Some(sel!(widthChanged:)), mtm) };
-        slider.setFrame(NSRect::new(NSPoint::new(176.0, 58.0), NSSize::new(180.0, 24.0)));
+        slider.setFrame(NSRect::new(NSPoint::new(176.0, 128.0), NSSize::new(180.0, 24.0)));
         slider.setContinuous(true);
         content.addSubview(&slider as &NSView);
         let width_label = NSTextField::labelWithString(&NSString::from_str("90%"), mtm);
-        width_label.setFrame(NSRect::new(NSPoint::new(366.0, 61.0), NSSize::new(60.0, 20.0)));
+        width_label.setFrame(NSRect::new(NSPoint::new(366.0, 131.0), NSSize::new(60.0, 20.0)));
         content.addSubview(&width_label as &NSView);
         let note = NSTextField::labelWithString(&NSString::from_str("Adapts to this window and fullscreen, without a fixed pixel limit."), mtm);
         note.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
-        note.setFrame(NSRect::new(NSPoint::new(24.0, 24.0), NSSize::new(width - 48.0, 20.0)));
+        note.setFrame(NSRect::new(NSPoint::new(24.0, 94.0), NSSize::new(width - 48.0, 20.0)));
         content.addSubview(&note as &NSView);
+        // The one remote request a note can make; the delegate saves it.
+        let web_previews = unsafe {
+            NSButton::checkboxWithTitle_target_action(&NSString::from_str("Load web previews (YouTube thumbnails)"), Some(target), Some(sel!(webPreviewsChosen:)), mtm)
+        };
+        web_previews.setFrame(NSRect::new(NSPoint::new(22.0, 56.0), NSSize::new(width - 44.0, 22.0)));
+        content.addSubview(&web_previews as &NSView);
+        let previews_note = NSTextField::wrappingLabelWithString(
+            &NSString::from_str("YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched."),
+            mtm,
+        );
+        previews_note.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
+        previews_note.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(11.0)));
+        previews_note.setFrame(NSRect::new(NSPoint::new(42.0, 18.0), NSSize::new(width - 66.0, 34.0)));
+        content.addSubview(&previews_note as &NSView);
         let _ = reading.ivars().font.set(font.clone());
         let _ = reading.ivars().width.set(slider.clone());
         let _ = reading.ivars().label.set(width_label.clone());
         crate::settings_writing::append(&window, mtm, target);
-        Self { window, scheme, accent, swatches, font, width: slider, width_label, reading }
+        Self { window, scheme, accent, swatches, font, width: slider, width_label, reading, web_previews }
     }
 
     /// Show the saved choices.
@@ -194,6 +210,8 @@ impl Settings {
         self.width.setDoubleValue(percent);
         self.width_label.setStringValue(&NSString::from_str(&format!("{percent:.0}%")));
         let _ = &self.reading;
+        let previews = if crate::youtube::web_previews() { NSControlStateValueOn } else { NSControlStateValueOff };
+        self.web_previews.setState(previews);
         self.window.makeKeyAndOrderFront(None);
     }
 

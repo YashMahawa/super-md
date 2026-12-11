@@ -478,6 +478,9 @@
     <string name="youtube_cards">Links do YouTube como cartões</string>
     <string name="youtube_cards_desc">Um link do YouTube colado vira um cartão com miniatura que abre o vídeo.</string>
     <string name="youtube_open">Abrir vídeo</string>
+    <string name="web_previews">Carregar prévias da web (miniaturas do YouTube)</string>
+    <string name="web_previews_desc">Os cartões do YouTube baixam as miniaturas do YouTube quando exibidos. Desligado, mostram um espaço reservado e nada é baixado.</string>
+    <string name="web_previews_off">Prévias da web desligadas</string>
     <string name="fmt_strike">Tachado</string>
     <string name="fmt_highlight">Destacar</string>
     <string name="fmt_task">Tarefa</string>

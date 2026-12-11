@@ -472,6 +472,9 @@
     <string name="youtube_cards">YouTube 링크를 카드로</string>
     <string name="youtube_cards_desc">붙여넣은 YouTube 링크가 동영상을 여는 썸네일 카드가 됩니다.</string>
     <string name="youtube_open">동영상 열기</string>
+    <string name="web_previews">웹 미리보기 불러오기(YouTube 썸네일)</string>
+    <string name="web_previews_desc">YouTube 카드는 표시될 때 YouTube에서 썸네일을 내려받습니다. 끄면 자리 표시자를 보여 주고 아무것도 내려받지 않습니다.</string>
+    <string name="web_previews_off">웹 미리보기 꺼짐</string>
     <string name="fmt_strike">취소선</string>
     <string name="fmt_highlight">강조 표시</string>
     <string name="fmt_task">할 일</string>

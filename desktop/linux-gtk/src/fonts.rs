@@ -613,6 +613,7 @@ impl ReadingFont {
         for (title, description, key, active) in [
             (n_("Auto-pair brackets and quotes"), n_("Typing an opening bracket, quote, backtick or $ adds its partner; typing it over a selection wraps the selection."), "AutoPair", crate::editing::auto_pair()),
             (n_("YouTube links as cards"), n_("A pasted YouTube link becomes a thumbnail card that opens the video. Thumbnails are fetched from YouTube when shown and cached on this computer."), "YouTubeCards", crate::editing::youtube_cards()),
+            (n_("Load web previews (YouTube thumbnails)"), n_("YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched."), "LoadWebPreviews", crate::editing::web_previews()),
             (n_("Sync scrolling in Split"), n_("The rendered side follows the source as you scroll either one."), "SplitScrollSync", crate::editing::split_scroll_sync()),
         ] {
             assistance.append(&crate::settings::switch_row(tr(title), Some(tr(description)), active, move |on| {

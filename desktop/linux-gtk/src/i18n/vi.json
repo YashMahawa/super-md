@@ -762,5 +762,8 @@
  "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Không thể giữ bản sao các chỉnh sửa của bạn nên ghi chú chưa được tải lại. {error}",
  "Could not reload the note from disk.": "Không thể tải lại ghi chú từ đĩa.",
  "Choose Reload from disk or Keep mine before saving.": "Hãy chọn Tải lại từ đĩa hoặc Giữ bản của tôi trước khi lưu.",
- "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Đã thay đổi trên đĩa khi bạn đang sửa. Mở thẻ để tải lại hoặc giữ phiên bản của bạn."
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Đã thay đổi trên đĩa khi bạn đang sửa. Mở thẻ để tải lại hoặc giữ phiên bản của bạn.",
+ "Load web previews (YouTube thumbnails)": "Tải bản xem trước từ web (hình thu nhỏ YouTube)",
+ "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Thẻ YouTube tải hình thu nhỏ từ YouTube khi hiển thị. Khi tắt, thẻ hiện ảnh giữ chỗ và không tải gì cả.",
+ "Web previews off": "Đã tắt xem trước từ web"
 }

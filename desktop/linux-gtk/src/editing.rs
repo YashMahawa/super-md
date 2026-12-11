@@ -13,20 +13,20 @@ use std::{
 };
 
 /// `[Writing]` switches read once and kept: (auto-pairing, YouTube cards,
-/// Split scroll sync).
-static FLAGS: std::sync::Mutex<Option<(bool, bool, bool)>> = std::sync::Mutex::new(None);
+/// Split scroll sync, web previews).
+static FLAGS: std::sync::Mutex<Option<(bool, bool, bool, bool)>> = std::sync::Mutex::new(None);
 
-fn flags() -> (bool, bool, bool) {
+fn flags() -> (bool, bool, bool, bool) {
     *FLAGS.lock().unwrap().get_or_insert_with(|| {
         let file = glib::KeyFile::new();
         let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
         let read = |key, default| file.boolean("Writing", key).unwrap_or(default);
-        (read("AutoPair", true), read("YouTubeCards", true), read("SplitScrollSync", true))
+        (read("AutoPair", true), read("YouTubeCards", true), read("SplitScrollSync", true), read("LoadWebPreviews", true))
     })
 }
 
 /// Turn a `[Writing]` switch on or off (`AutoPair`, `YouTubeCards`,
-/// `SplitScrollSync`).
+/// `SplitScrollSync`, `LoadWebPreviews`).
 pub(super) fn set_flag(key: &'static str, on: bool) {
     crate::fonts::update_settings(|file| file.set_boolean("Writing", key, on));
     FLAGS.lock().unwrap().take();
@@ -40,6 +40,12 @@ pub(super) fn auto_pair() -> bool {
 /// thumbnails (a request to YouTube); off, they stay plain links.
 pub(super) fn youtube_cards() -> bool {
     flags().1
+}
+
+/// YouTube cards fetch their thumbnails from YouTube (the only request a
+/// note makes); off, they show a placeholder and nothing is fetched.
+pub(super) fn web_previews() -> bool {
+    flags().3
 }
 
 /// Split view scrolls the source and the reader together.

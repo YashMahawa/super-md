@@ -475,6 +475,9 @@
     <string name="youtube_cards">YouTube लिंक कार्ड के रूप में</string>
     <string name="youtube_cards_desc">चिपकाया गया YouTube लिंक थंबनेल कार्ड बनता है जो वीडियो खोलता है।</string>
     <string name="youtube_open">वीडियो खोलें</string>
+    <string name="web_previews">वेब प्रीव्यू लोड करें (YouTube थंबनेल)</string>
+    <string name="web_previews_desc">YouTube कार्ड दिखाए जाने पर अपने थंबनेल YouTube से डाउनलोड करते हैं। बंद होने पर वे एक प्लेसहोल्डर दिखाते हैं और कुछ भी डाउनलोड नहीं होता।</string>
+    <string name="web_previews_off">वेब प्रीव्यू बंद</string>
     <string name="fmt_strike">काटा गया</string>
     <string name="fmt_highlight">हाइलाइट</string>
     <string name="fmt_task">कार्य</string>
