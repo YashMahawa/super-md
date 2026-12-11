@@ -30,13 +30,17 @@ struct Hidden {
     end: usize,
     size: NSSize,
     image: Retained<NSImage>,
+    /// An inline formula: how far it reaches below the baseline.
+    rise: Option<f64>,
 }
+
+type Rendered = (Retained<NSImage>, NSSize, Option<f64>);
 
 pub struct Ivars {
     hidden: RefCell<Vec<Hidden>>,
     views: RefCell<Vec<Retained<Widget>>>,
     /// Rendered widgets by their Markdown, for the width and look in use.
-    cache: RefCell<HashMap<String, (Retained<NSImage>, NSSize)>>,
+    cache: RefCell<HashMap<String, Rendered>>,
     cache_key: RefCell<String>,
     /// The view the widgets sit in, and whether a move is already queued.
     text: RefCell<Option<Retained<NSTextView>>>,
@@ -72,7 +76,7 @@ define_class!(
             let original = unsafe { std::slice::from_raw_parts(props, count) };
             let mut changed: Option<Vec<NSGlyphProperty>> = None;
             for (at, &index) in indexes.iter().enumerate() {
-                let Some(block) = hidden.iter().find(|block| index >= block.start && index < block.end) else { continue };
+                let Some(block) = holding(&hidden, index) else { continue };
                 let property = if index == block.start {
                     NSGlyphProperty::ControlCharacter
                 } else if original[at].contains(NSGlyphProperty::ControlCharacter) {
@@ -100,7 +104,7 @@ define_class!(
         #[unsafe(method(layoutManager:shouldUseAction:forControlCharacterAtIndex:))]
         fn action(&self, _layout: &NSLayoutManager, action: NSControlCharacterAction, index: NSUInteger) -> NSControlCharacterAction {
             let hidden = self.ivars().hidden.borrow();
-            match hidden.iter().find(|block| index >= block.start && index < block.end) {
+            match holding(&hidden, index) {
                 Some(block) if index == block.start => NSControlCharacterAction::Whitespace,
                 Some(_) => NSControlCharacterAction::ZeroAdvancement,
                 None => action,
@@ -132,8 +136,7 @@ define_class!(
             }
             let first = layout.characterIndexForGlyphAtIndex(glyphs.location);
             let last = layout.characterIndexForGlyphAtIndex(glyphs.location + glyphs.length - 1);
-            let Some(block) = hidden.iter().find(|block| block.start >= first && block.start <= last) else { return Bool::NO };
-            let height = block.size.height;
+            let Some(height) = hidden.iter().filter(|block| block.start >= first && block.start <= last).map(|block| block.size.height).reduce(f64::max) else { return Bool::NO };
             unsafe {
                 let (rect, used, baseline) = (&mut *rect, &mut *used, &mut *baseline);
                 if rect.size.height >= height {
@@ -158,7 +161,7 @@ define_class!(
             index: NSUInteger,
         ) -> NSRect {
             let hidden = self.ivars().hidden.borrow();
-            match hidden.iter().find(|block| block.start == index) {
+            match holding(&hidden, index).filter(|block| block.start == index) {
                 // As wide as the widget; its line grows to its height.
                 Some(block) => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(block.size.width.min(proposed.size.width), 1.0)),
                 None => NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
@@ -218,12 +221,19 @@ fn utf16_offsets(source: &str) -> Vec<usize> {
 /// The blocks Live shows as widgets: display formulas, tables, pictures on
 /// their own line and figures, as (character range, Markdown). Inline
 /// formulas and step decks stay text.
-pub fn blocks(source: &str) -> Vec<(std::ops::Range<usize>, String)> {
+pub fn blocks(source: &str) -> Vec<(std::ops::Range<usize>, String, Option<String>)> {
     let chars: Vec<char> = source.chars().collect();
-    smd_document::live_elements(source)
+    // `<img>` tags too, as GTK's Live shows them.
+    smd_document::live_elements_html(source)
         .into_iter()
-        .filter(|(_, element)| element.display() && !matches!(element, smd_document::LiveElement::Steps(_)))
-        .filter_map(|(range, _)| {
+        .filter(|(_, element)| !matches!(element, smd_document::LiveElement::Steps(_)))
+        .filter(|(_, element)| element.display() || matches!(element, smd_document::LiveElement::Formula(_)))
+        .filter_map(|(range, element)| {
+            // An inline formula: its TeX, drawn on the line as Read draws it.
+            let inline = match &element {
+                smd_document::LiveElement::Formula(formula) if !formula.display => Some(formula.tex.to_string()),
+                _ => None,
+            };
             let (mut start, mut end) = (usize::try_from(range.start).ok()?, usize::try_from(range.end).ok()?.min(chars.len()));
             while end > start && matches!(chars[end - 1], '\n' | '\r') {
                 end -= 1;
@@ -231,13 +241,29 @@ pub fn blocks(source: &str) -> Vec<(std::ops::Range<usize>, String)> {
             while start < end && chars[start].is_whitespace() {
                 start += 1;
             }
-            (end > start).then(|| (start..end, chars[start..end].iter().collect()))
+            (end > start).then(|| (start..end, chars[start..end].iter().collect(), inline))
         })
         .collect()
 }
 
 fn options() -> NSStringDrawingOptions {
     NSStringDrawingOptions::UsesLineFragmentOrigin | NSStringDrawingOptions::UsesFontLeading
+}
+
+/// The hidden block holding character `index` (blocks are in order).
+fn holding(hidden: &[Hidden], index: usize) -> Option<&Hidden> {
+    let after = hidden.partition_point(|block| block.start <= index);
+    after.checked_sub(1).map(|at| &hidden[at]).filter(|block| index < block.end)
+}
+
+/// An inline formula as Read draws it: its picture, size and descent.
+fn inline_formula(image: &smd_document::FormulaImage, page: &crate::style::Page) -> Option<Rendered> {
+    let drawn = crate::math::attachment(image, crate::style::body(), page.scale, page.ink.text_rgb)?;
+    let value = unsafe { drawn.attribute_atIndex_effectiveRange(objc2_app_kit::NSAttachmentAttributeName, 0, std::ptr::null_mut()) }?;
+    let attachment = value.downcast::<objc2_app_kit::NSTextAttachment>().ok()?;
+    let picture = attachment.image()?;
+    let bounds = attachment.bounds();
+    Some((picture, bounds.size, Some(-bounds.origin.y)))
 }
 
 /// A block drawn as Read draws it, `width` wide.
@@ -289,17 +315,39 @@ impl Widgets {
         let (from, to) = (selection.location, selection.location + selection.length);
         let mut hidden = Vec::new();
         let mut used = HashMap::new();
-        for (range, markdown) in blocks(source) {
-            let (start, end) = (offsets[range.start], offsets[range.end]);
+        let shown: Vec<_> = blocks(source)
+            .into_iter()
+            .map(|(range, markdown, inline)| (offsets[range.start], offsets[range.end], markdown, inline))
             // The caret on the block, at either end included, shows its text.
-            if from <= end && to >= start {
-                continue;
+            .filter(|(start, end, ..)| !(from <= *end && to >= *start))
+            .collect();
+        // Inline formulas not drawn yet, typeset in one engine pass.
+        let fresh: Vec<String> = {
+            let cache = self.ivars().cache.borrow();
+            let mut fresh: Vec<String> = shown.iter().filter(|(_, _, markdown, inline)| inline.is_some() && !cache.contains_key(markdown)).filter_map(|(.., inline)| inline.clone()).collect();
+            fresh.dedup();
+            fresh
+        };
+        let mut typeset: HashMap<String, Rendered> = HashMap::new();
+        if !fresh.is_empty() {
+            let snippets: Vec<smd_document::MathSnippet> = fresh.iter().map(|tex| smd_document::MathSnippet { tex: tex.as_str().into(), display: false }).collect();
+            for (tex, image) in fresh.iter().zip(crate::math::typeset(&snippets)) {
+                if let Some(drawn) = image.and_then(|image| inline_formula(&image, page)) {
+                    typeset.insert(tex.clone(), drawn);
+                }
             }
-            let cached = self.ivars().cache.borrow().get(&markdown).cloned();
-            let Some((image, size)) = cached.or_else(|| render(&markdown, page)) else { continue };
-            used.insert(markdown, (image.clone(), size));
-            hidden.push(Hidden { start, end, size, image });
         }
+        for (start, end, markdown, inline) in shown {
+            let cached = self.ivars().cache.borrow().get(&markdown).cloned();
+            let drawn = match &inline {
+                Some(tex) => cached.or_else(|| typeset.get(tex).cloned()),
+                None => cached.or_else(|| render(&markdown, page).map(|(image, size)| (image, size, None))),
+            };
+            let Some((image, size, rise)) = drawn else { continue };
+            used.insert(markdown, (image.clone(), size, rise));
+            hidden.push(Hidden { start, end, size, image, rise });
+        }
+        hidden.sort_by_key(|block| block.start);
         *self.ivars().cache.borrow_mut() = used;
         let same = {
             let old = self.ivars().hidden.borrow();
@@ -364,7 +412,7 @@ impl Widgets {
             }
             let glyph = layout.glyphIndexForCharacterAtIndex(block.start);
             let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) };
-            let frame = frame(rect, origin, &container, block);
+            let frame = frame(rect, origin, &container, block, &layout, glyph);
             if frame != view.frame() {
                 view.setFrame(frame);
             }
@@ -389,7 +437,7 @@ impl Widgets {
             let glyph = layout.glyphIndexForCharacterAtIndex(block.start);
             // The top of the widget's line (grown to the widget's height).
             let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) };
-            let frame = frame(rect, origin, &container, block);
+            let frame = frame(rect, origin, &container, block, &layout, glyph);
             if std::env::var_os("REZE_WIDGET_LOG").is_some() {
                 let before = if glyph > 0 { unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph - 1, std::ptr::null_mut()) } } else { rect };
                 eprintln!("widget start={} end={} size={:?} line={:?} before={:?} frame={:?}", block.start, block.end, (block.size.width, block.size.height), rect, before, frame);
@@ -405,8 +453,16 @@ impl Widgets {
     }
 }
 
-/// A widget's frame in the text view: at the foot of its line.
-fn frame(line: NSRect, origin: NSPoint, container: &NSTextContainer, block: &Hidden) -> NSRect {
+/// A widget's frame in the text view: at the foot of its line; an inline
+/// formula where its glyph is, on the baseline.
+fn frame(line: NSRect, origin: NSPoint, container: &NSTextContainer, block: &Hidden, layout: &NSLayoutManager, glyph: NSUInteger) -> NSRect {
+    if let Some(rise) = block.rise {
+        let at = layout.locationForGlyphAtIndex(glyph);
+        return NSRect::new(
+            NSPoint::new(line.origin.x + at.x + origin.x, line.origin.y + at.y - (block.size.height - rise) + origin.y),
+            block.size,
+        );
+    }
     NSRect::new(
         NSPoint::new(line.origin.x + container.lineFragmentPadding() + origin.x, line.origin.y + line.size.height - block.size.height + origin.y),
         NSSize::new(block.size.width.min(container.size().width), block.size.height),
@@ -416,11 +472,12 @@ fn frame(line: NSRect, origin: NSPoint, container: &NSTextContainer, block: &Hid
 #[cfg(test)]
 mod tests {
     #[test]
-    fn blocks_skip_inline_maths_and_trim_lines() {
+    fn blocks_take_inline_maths_and_trim_lines() {
         let note = "Text $x$ here.\n\n$$\na^2\n$$\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
         let blocks = super::blocks(note);
-        assert!(blocks.iter().all(|(_, markdown)| !markdown.ends_with('\n') && !markdown.contains("$x$")));
-        assert!(blocks.iter().any(|(_, markdown)| markdown.starts_with("$$")));
-        assert!(blocks.iter().any(|(_, markdown)| markdown.starts_with("| a")));
+        assert!(blocks.iter().all(|(_, markdown, _)| !markdown.ends_with('\n')));
+        assert!(blocks.iter().any(|(_, markdown, inline)| markdown == "$x$" && inline.as_deref() == Some("x")));
+        assert!(blocks.iter().any(|(_, markdown, inline)| markdown.starts_with("$$") && inline.is_none()));
+        assert!(blocks.iter().any(|(_, markdown, _)| markdown.starts_with("| a")));
     }
 }

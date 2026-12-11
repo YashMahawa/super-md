@@ -12,7 +12,7 @@ aliases:
 
 # Coupled oscillators
 
-The card above comes from the note's front matter.
+The card above comes from the note's front matter. Inline maths sits on the line: $E = mc^2$ and $\frac{a}{b}$.
 
 <p align="center">
   <img src="images/pendulum.svg" width="160" alt="Two pendulums">

@@ -39,6 +39,11 @@ pub fn part_key() -> &'static NSString {
     ns_string!("RezeStep")
 }
 
+/// A `<details>` summary's section number.
+pub fn details_key() -> &'static NSString {
+    ns_string!("RezeDetails")
+}
+
 /// The deck a character belongs to (`deck:card`).
 pub fn deck_key() -> &'static NSString {
     ns_string!("RezeDeck")
@@ -54,6 +59,8 @@ pub struct Steps {
     focused: Cell<Option<u64>>,
     presenter: RefCell<Option<Presenter>>,
     monitor: OnceCell<Retained<AnyObject>>,
+    /// `<details>` sections flipped from how they start, by their number.
+    pub details: RefCell<std::collections::HashSet<usize>>,
 }
 
 struct Presenter {
@@ -189,6 +196,18 @@ fn click<H: Host>(host: &H, view: &NSTextView, point: NSPoint) -> bool {
     if let Some((tag, _)) = tag_at(view, point, deck_key()) {
         if let Some((deck, _)) = stepnav::untag(&tag) {
             steps.focused.set(Some(deck));
+        }
+    }
+    // A `<details>` summary opens or closes its section, as GTK's.
+    if let Some((tag, _)) = tag_at(view, point, details_key()) {
+        if let Ok(section) = tag.parse::<usize>() {
+            let mut flipped = steps.details.borrow_mut();
+            if !flipped.remove(&section) {
+                flipped.insert(section);
+            }
+            drop(flipped);
+            host.repaint();
+            return true;
         }
     }
     let Some((tag, rect)) = tag_at(view, point, part_key()) else { return false };

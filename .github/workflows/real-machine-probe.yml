@@ -206,7 +206,11 @@ jobs:
           shot youtube read '{"scheme":"dark"}' "$PWD/desktop/macos-native/probe/properties.md" --heading 1
           shot diagrams read '{"scheme":"dark"}' "$PWD/desktop/macos-native/probe/diagrams.md" --scroll 0.22
           shot table-narrow read '{"scheme":"light"}' --resize 700
-          shot props-html read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --scroll-end
+          shot readme read '{"scheme":"light"}' "$PWD/README.md"
+          shot readme-dark read '{"scheme":"dark"}' "$PWD/README.md"
+          shot details-open read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --scroll 0.5 --details 0
+          shot live-inline live '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --caret Coupled
+          shot props-html read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --scroll 0.5
           # A narrower window: pictures, figures and decks fit the new width.
           shot read-narrow read '{"scheme":"light"}' --resize 620
           shot read-narrow-dark-50 read '{"scheme":"dark"}' --resize 620 --scroll 0.5

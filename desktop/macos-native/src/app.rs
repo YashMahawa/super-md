@@ -115,6 +115,7 @@ define_class!(
             let mut filter: Option<String> = None;
             let mut heading: Option<usize> = None;
             let mut caret: Option<String> = None;
+            let mut details: Option<usize> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -138,6 +139,9 @@ define_class!(
                     contents = true;
                 } else if arg == "--filter" {
                     filter = args.next().and_then(|words| words.into_string().ok());
+                } else if arg == "--details" {
+                    // For the probe: flip the N-th <details> section.
+                    details = args.next().and_then(|n| n.into_string().ok()).and_then(|n| n.parse().ok());
                 } else if arg == "--caret" {
                     // For the probe: the caret at the first match of a text.
                     caret = args.next().and_then(|text| text.into_string().ok());
@@ -198,6 +202,10 @@ define_class!(
             }
             if let Some(heading) = heading {
                 self.show_heading(heading);
+            }
+            if let Some(section) = details {
+                self.ivars().steps.details.borrow_mut().insert(section);
+                self.render(true);
             }
             if let (Some(found), Some(text)) = (caret.as_deref(), self.ivars().text.get()) {
                 let source = self.ivars().source.borrow().clone();

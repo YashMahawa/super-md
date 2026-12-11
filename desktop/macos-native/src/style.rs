@@ -17,7 +17,7 @@ use objc2_foundation::{
     NSRectEdge, NSSize, NSString,
 };
 use serde_json::Value;
-use smd_document::{Block, BlockKind, FormulaImage, Run, RunKind, BOLD, ITALIC, STRIKE};
+use smd_document::{Block, BlockKind, FormulaImage, Run, RunKind, BOLD, ITALIC, KBD, STRIKE, SUB, SUP};
 
 thread_local! {
     static READING: std::cell::Cell<f64> = const { std::cell::Cell::new(80.0 / 3.0) };
@@ -257,6 +257,8 @@ struct Writer<'a> {
     callout: Option<(Retained<NSTextBlock>, Retained<NSColor>)>,
     /// The open callout's fold: its number and whether it is open.
     fold: Option<(usize, bool)>,
+    /// `<img width height>` of the paragraph being written.
+    sizes: Vec<smd_document::html::ImageSize>,
 }
 
 /// GTK's tallest picture in the page and in a step card.
@@ -270,8 +272,13 @@ impl Writer<'_> {
     /// headers); `room` is the width a picture may take.
     fn runs(&mut self, runs: &[Run], size: f64, para: &Retained<NSMutableParagraphStyle>, bold: bool, quiet: bool, room: f64) {
         let ink = self.page.ink;
-        for run in runs {
+        let sizes = std::mem::take(&mut self.sizes);
+        for (number, run) in runs.iter().enumerate() {
             let code = run.kind == RunKind::Code;
+            // <sub>/<sup>: three quarters the size, lowered or raised.
+            let script = run.marks & (SUB | SUP) != 0;
+            let size_here = if script { size * 0.75 } else { size };
+            let size = size_here;
             let math = matches!(run.kind, RunKind::Math | RunKind::DisplayMath);
             let look = Look {
                 font: font(size, bold || run.marks & BOLD != 0, run.marks & ITALIC != 0, code || math),
@@ -326,6 +333,9 @@ impl Writer<'_> {
                     .as_deref()
                     .and_then(smd_document::editing::youtube_thumbnail_id)
                     .and_then(|id| crate::youtube::card(id, &run.text, room));
+                // <img width>: at most that wide, times the reading scale.
+                let html = sizes.iter().find(|found| found.run == number).and_then(|found| found.width);
+                let room = html.map_or(room, |width| room.min(f64::from(width) * body() / (80.0 / 3.0)));
                 if let Some(picture) = card.or_else(|| run.target.as_deref().and_then(|target| self.picture(target, room))) {
                     append_attachment(&self.out, &picture, para);
                     continue;
@@ -339,6 +349,12 @@ impl Writer<'_> {
             if let Some(target) = run.target.as_deref().filter(|_| run.kind != RunKind::Image) {
                 link(&self.out, start, target);
             }
+            if script {
+                let rise = if run.marks & SUP != 0 { 0.4 * size } else { -0.2 * size };
+                let range = objc2_foundation::NSRange::new(start, self.out.length() - start);
+                unsafe { self.out.addAttribute_value_range(objc2_app_kit::NSBaselineOffsetAttributeName, &NSNumber::new_f64(rise), range) };
+            }
+            let _ = KBD;
         }
     }
 
@@ -407,6 +423,13 @@ impl Writer<'_> {
         if !block.runs.is_empty() && block.runs.iter().all(|run| run.kind == RunKind::Image || run.text.trim().is_empty()) {
             para.setAlignment(NSTextAlignment::Center);
         }
+        // HTML's align="center|right".
+        match block.align {
+            smd_document::html::Align::Center => para.setAlignment(NSTextAlignment::Center),
+            smd_document::html::Align::End => para.setAlignment(NSTextAlignment::Right),
+            smd_document::html::Align::Start => {}
+        }
+        self.sizes = block.image_sizes.clone();
         let room = (self.page.width - indent - if self.callout.is_some() { 2.0 * CALLOUT_PAD.0 } else { 0.0 }).max(80.0);
         let mut body: &[Run] = &block.runs;
         let rest;
@@ -791,7 +814,7 @@ fn tagged(target: &NSMutableAttributedString, picture: &NSAttributedString, para
 
 /// The presenter's page: one deck alone, its pictures up to `pictures` tall.
 pub fn presenter(source: &str, page: &Page, pictures: f64) -> Retained<NSMutableAttributedString> {
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true, sizes: Vec::new() };
     writer.card(source, 0.0);
     writer.out
 }
@@ -925,7 +948,8 @@ fn callout_hex(color: &NSColor) -> String {
 }
 
 fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAttributedString> {
-    let blocks = smd_document::rich_presentation(source);
+    // Raw HTML's common tags render, as GTK's Read (`rich_presentation_html`).
+    let blocks = smd_document::rich_presentation_html(source);
     // Every formula of the note in one engine pass.
     let snippets: Vec<smd_document::MathSnippet> = blocks
         .iter()
@@ -935,7 +959,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
         .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
         .collect();
     let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false, callout: None, fold: None };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false, callout: None, fold: None, sizes: Vec::new() };
     let mut index = 0;
     let mut headings = 0;
     let mut callouts = 0;
@@ -996,6 +1020,35 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
                 let place = NSNumber::new_usize(headings);
                 unsafe { writer.out.addAttribute_value_range(&NSString::from_str(HEADING), &place, range) };
                 headings += 1;
+            }
+            _ if block.details.is_some() => {
+                // A <details> summary: a chevron, and a click flips it.
+                let details = block.details.unwrap_or_default();
+                let section = blocks[..index].iter().filter(|block| block.details.is_some()).count();
+                let open = details.open != page.steps.is_some_and(|steps| steps.details.borrow().contains(&section));
+                let mut summary = block.clone();
+                summary.details = None;
+                let chevron = Run {
+                    text: if open { "▾\u{2002}".into() } else { "▸\u{2002}".into() },
+                    kind: RunKind::Text,
+                    marks: 0,
+                    target: None,
+                    source_syntax: None,
+                    link: None,
+                    tag: None,
+                    anchors: Vec::new(),
+                };
+                summary.runs.insert(0, chevron);
+                let start = writer.out.length();
+                writer.paragraph_block(&summary);
+                let range = objc2_foundation::NSRange::new(start, writer.out.length() - start);
+                unsafe {
+                    writer.out.addAttribute_value_range(crate::steps::details_key(), &NSString::from_str(&section.to_string()), range);
+                    writer.out.addAttribute_value_range(objc2_app_kit::NSCursorAttributeName, &objc2_app_kit::NSCursor::pointingHandCursor(), range);
+                }
+                mark(&writer.out, begin, block.source_start);
+                index += 1 + if open { 0 } else { details.body };
+                continue;
             }
             _ => writer.paragraph_block(block),
         }
