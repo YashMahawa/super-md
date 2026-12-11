@@ -310,12 +310,12 @@ figcaption { margin-top: 12px; font-size: var(--step-small); color: var(--muted)
 .row { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: 16px; padding: 22px 24px; border-radius: 12px; background: var(--surface); }
 .row:nth-child(even) { background: var(--surface-2); }
 .android-shots { display: flex; gap: 12px; margin-top: 16px; }
-.android-shots img { width: 180px; border-radius: 16px; }
+.android-shots img { width: min(180px, calc((100% - 36px) / 4)); border-radius: 16px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); }
 @media (max-width: 800px) {
   .tabs { grid-template-columns: 1fr; gap: 16px; }
   .tab-list { grid-template-columns: 1fr 1fr; }
   .row { grid-template-columns: 1fr; gap: 4px; }
-  .android-shots img { width: 30%; }
+  .android-shots img { width: calc((100% - 36px) / 4); border-radius: 10px; }
 }
 
 /* Install: the sentence has a blank, and the blank is the choice. */
@@ -612,12 +612,12 @@ details p { padding: 0 24px 24px; max-width: 52ch; }
 .row { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: 16px; padding: 22px 24px; border-radius: 12px; background: var(--surface); }
 .row:nth-child(even) { background: var(--surface-2); }
 .android-shots { display: flex; gap: 12px; margin-top: 16px; }
-.android-shots img { width: 180px; border-radius: 16px; }
+.android-shots img { width: min(180px, calc((100% - 36px) / 4)); border-radius: 16px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); }
 @media (max-width: 800px) {
   .tabs { grid-template-columns: 1fr; gap: 16px; }
   .tab-list { grid-template-columns: 1fr 1fr; }
   .row { grid-template-columns: 1fr; gap: 4px; }
-  .android-shots img { width: 30%; }
+  .android-shots img { width: calc((100% - 36px) / 4); border-radius: 10px; }
 }
 
 /* Install: the sentence has a blank, and the blank is the choice. */

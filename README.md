@@ -211,7 +211,7 @@ Download
 [`Reze-0.8.0-beta.1-arm64-release.apk`](https://github.com/YashMahawa/reze/releases/tag/v0.8.0-beta.1).
 Android 8 or newer, ARM64.
 
-<img src="docs/assets/readme/android-reading.webp" width="240" alt="Reze on Android: reading view with a callout, equations and a table">
+<img src="docs/assets/readme/android-reading.webp" width="240" alt="Reze on Android: Read mode in the Reze red palette, with a callout, a display equation and a chart"> <img src="docs/assets/readme/android-reading-dark.webp" width="240" alt="Reze on Android: Read mode in dark Marigold, with a callout, a display equation and a table">
 
 ### Windows
 
