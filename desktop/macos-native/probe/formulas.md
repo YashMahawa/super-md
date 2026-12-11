@@ -54,6 +54,28 @@ After the details: $e^{i\pi} + 1 = 0$ must read as Euler.
 >   A[Force] --> B[Acceleration]
 > ```
 
+A Mermaid flowchart and an SVG drawing in the page:
+
+```mermaid
+flowchart LR
+  M[Mass] --> F{F = ma}
+  F --> A[Acceleration]
+```
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="110" viewBox="0 0 360 110">
+  <rect width="360" height="110" rx="10" fill="#fff4e6"/>
+  <path d="M20 85 C 90 10, 160 10, 230 85 S 330 150, 340 35" fill="none" stroke="#1f2d3d" stroke-width="3"/>
+  <circle cx="230" cy="85" r="7" fill="#c42424"/>
+  <text x="20" y="26" font-size="16" fill="#1f2d3d">An SVG drawing</text>
+</svg>
+```
+
+> [!info] An SVG in a callout with $\Delta t$
+> ```svg
+> <svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60"><rect width="200" height="60" rx="8" fill="#e6f0ff"/><circle cx="30" cy="30" r="14" fill="#2a6fdb"/><text x="56" y="36" font-size="15" fill="#1f2d3d">inside the callout</text></svg>
+> ```
+
 - A list item with a chart:
 
   ```smd-chart

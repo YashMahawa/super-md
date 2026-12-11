@@ -247,14 +247,17 @@ jobs:
           # callout titles and bodies, after folded parts, tables, footnotes.
           fm="$PWD/desktop/macos-native/probe/formulas.md"
           shot formulas-read read '{"scheme":"light"}' "$fm"
-          for at in 30 55 80 100; do
+          for at in 25 40 55 70 85 100; do
             shot "formulas-read-$at" read '{"scheme":"light"}' "$fm" --scroll "$(awk "BEGIN{print $at/100}")"
           done
           shot formulas-read-dark read '{"scheme":"dark","accent":"fuchsia"}' "$fm" --scroll 0.45
           shot formulas-live live '{"scheme":"light"}' "$fm"
           shot formulas-live-40 live '{"scheme":"light"}' "$fm" --scroll 0.4
           shot formulas-live-75 live '{"scheme":"dark"}' "$fm" --scroll 0.75
+          shot formulas-live-dark live '{"scheme":"dark"}' "$fm" --scroll 0.55
+          shot formulas-live-90 live '{"scheme":"light"}' "$fm" --scroll 0.9
           shot formulas-split read '{"scheme":"light"}' "$fm" --mode split --scroll 0.35
+          shot formulas-split-dark read '{"scheme":"dark"}' "$fm" --mode split --scroll 0.7
           # Python cells: a notes folder with a helper module, a json.py that
           # must never load and a fake .venv that must never run.
           cells="$RUNNER_TEMP/cells"; mkdir -p "$cells/.venv/bin"
