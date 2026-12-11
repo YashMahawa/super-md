@@ -1,12 +1,13 @@
 //! The Settings window: the theme (System, Light, Dark, Pure black) and the
 //! theme colour (the accents, palettes and Lazy Sunday), as the GTK app's
-//! Appearance section offers them. Choices are saved with `crate::theme`.
+//! Appearance section offers them, and GTK's Reading choices: the reading
+//! font and the reading width. Choices are saved with `crate::theme`.
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSBackingStoreType, NSPopUpButton, NSTextField, NSView, NSWindow, NSWindowStyleMask};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{NSBackingStoreType, NSPopUpButton, NSSlider, NSTextField, NSView, NSWindow, NSWindowStyleMask};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use serde_json::Value;
 
 pub struct Settings {
@@ -15,6 +16,59 @@ pub struct Settings {
     /// The chosen theme colour; hidden, the swatches choose through it.
     pub accent: Retained<NSPopUpButton>,
     pub swatches: Retained<crate::swatches::Swatches>,
+    /// Reading: the font, the width and its percentage.
+    pub font: Retained<NSPopUpButton>,
+    pub width: Retained<NSSlider>,
+    pub width_label: Retained<NSTextField>,
+    reading: Retained<Reading>,
+}
+
+pub struct ReadingState {
+    changed: Box<dyn Fn()>,
+    font: std::cell::OnceCell<Retained<NSPopUpButton>>,
+    width: std::cell::OnceCell<Retained<NSSlider>>,
+    label: std::cell::OnceCell<Retained<NSTextField>>,
+}
+
+define_class!(
+    /// Saves the Reading choices as they are made.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RezeReadingSettings"]
+    #[ivars = ReadingState]
+    pub struct Reading;
+
+    unsafe impl NSObjectProtocol for Reading {}
+
+    impl Reading {
+        #[unsafe(method(fontChosen:))]
+        fn font_chosen(&self, sender: &NSPopUpButton) {
+            // The first item is the default (Manrope).
+            let name = if sender.indexOfSelectedItem() <= 0 { String::new() } else { sender.titleOfSelectedItem().map(|t| t.to_string()).unwrap_or_default() };
+            let _ = crate::theme::save("readingFont", Value::String(name));
+            (self.ivars().changed)();
+        }
+
+        #[unsafe(method(widthChanged:))]
+        fn width_changed(&self, sender: &NSSlider) {
+            let percent = sender.doubleValue().round();
+            if let Some(label) = self.ivars().label.get() {
+                label.setStringValue(&NSString::from_str(&format!("{percent:.0}%")));
+            }
+            let _ = crate::theme::save("readingWidth", serde_json::json!(percent));
+            (self.ivars().changed)();
+        }
+    }
+);
+
+/// The families offered: the default first, then the Mac's own, sorted.
+fn families() -> Vec<String> {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let mut names: Vec<String> =
+        objc2_app_kit::NSFontManager::sharedFontManager(mtm).availableFontFamilies().iter().map(|name| name.to_string()).filter(|name| !name.starts_with('.')).collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
 }
 
 fn popup(
@@ -36,8 +90,8 @@ fn popup(
 }
 
 impl Settings {
-    pub fn new(mtm: MainThreadMarker, target: &AnyObject, scheme_action: Sel, accent_action: Sel) -> Self {
-        let (width, height) = (crate::swatches::Swatches::width() + 48.0, 236.0);
+    pub fn new(mtm: MainThreadMarker, target: &AnyObject, scheme_action: Sel, accent_action: Sel, reading_changed: impl Fn() + 'static) -> Self {
+        let (width, height) = (crate::swatches::Swatches::width() + 48.0, 236.0 + 168.0);
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
@@ -87,8 +141,44 @@ impl Settings {
         let swatches = crate::swatches::Swatches::new(mtm, NSPoint::new(23.0, height - 186.0), &accent, target, &caption);
         content.addSubview(&swatches as &NSView);
         content.addSubview(&caption as &NSView);
+
+        // Reading, as GTK's: the font and the width (its note under it).
+        let reading: Retained<Reading> = {
+            let made = Reading::alloc(mtm).set_ivars(ReadingState { changed: Box::new(reading_changed), font: Default::default(), width: Default::default(), label: Default::default() });
+            unsafe { msg_send![super(made), init] }
+        };
+        let heading = NSTextField::labelWithString(&NSString::from_str("Reading"), mtm);
+        heading.setFont(Some(&objc2_app_kit::NSFont::boldSystemFontOfSize(15.0)));
+        heading.setFrame(NSRect::new(NSPoint::new(24.0, 136.0), NSSize::new(300.0, 22.0)));
+        content.addSubview(&heading as &NSView);
+        for (title, y) in [("Reading font", 98.0), ("Reading width", 58.0)] {
+            let label = NSTextField::labelWithString(&NSString::from_str(title), mtm);
+            label.setFrame(NSRect::new(NSPoint::new(24.0, y + 3.0), NSSize::new(140.0, 20.0)));
+            content.addSubview(&label as &NSView);
+        }
+        let mut titles = vec!["Manrope (default)".to_owned()];
+        titles.extend(families().into_iter().filter(|name| name != "Manrope"));
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+        let reading_target: &AnyObject = &reading;
+        let font = popup(mtm, NSRect::new(NSPoint::new(176.0, 96.0), NSSize::new(240.0, 26.0)), &titles, reading_target, sel!(fontChosen:));
+        content.addSubview(&font as &NSView);
+        let range = crate::reading::WIDTH_RANGE;
+        let slider = unsafe { NSSlider::sliderWithValue_minValue_maxValue_target_action(crate::reading::DEFAULT_WIDTH, range.0, range.1, Some(reading_target), Some(sel!(widthChanged:)), mtm) };
+        slider.setFrame(NSRect::new(NSPoint::new(176.0, 58.0), NSSize::new(180.0, 24.0)));
+        slider.setContinuous(true);
+        content.addSubview(&slider as &NSView);
+        let width_label = NSTextField::labelWithString(&NSString::from_str("90%"), mtm);
+        width_label.setFrame(NSRect::new(NSPoint::new(366.0, 61.0), NSSize::new(60.0, 20.0)));
+        content.addSubview(&width_label as &NSView);
+        let note = NSTextField::labelWithString(&NSString::from_str("Adapts to this window and fullscreen, without a fixed pixel limit."), mtm);
+        note.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
+        note.setFrame(NSRect::new(NSPoint::new(24.0, 24.0), NSSize::new(width - 48.0, 20.0)));
+        content.addSubview(&note as &NSView);
+        let _ = reading.ivars().font.set(font.clone());
+        let _ = reading.ivars().width.set(slider.clone());
+        let _ = reading.ivars().label.set(width_label.clone());
         crate::settings_writing::append(&window, mtm, target);
-        Self { window, scheme, accent, swatches }
+        Self { window, scheme, accent, swatches, font, width: slider, width_label, reading }
     }
 
     /// Show the saved choices.
@@ -97,6 +187,13 @@ impl Settings {
         let scheme = crate::theme::SCHEMES.iter().position(|(id, _)| *id == chosen).unwrap_or(0);
         self.scheme.selectItemAtIndex(scheme as isize);
         self.refresh(value, scheme_shown);
+        let family = crate::reading::family(value);
+        let index = family.and_then(|name| self.font.indexOfItemWithTitle(&NSString::from_str(&name)).try_into().ok().filter(|i: &isize| *i > 0)).unwrap_or(0);
+        self.font.selectItemAtIndex(index);
+        let percent = crate::reading::width(value);
+        self.width.setDoubleValue(percent);
+        self.width_label.setStringValue(&NSString::from_str(&format!("{percent:.0}%")));
+        let _ = &self.reading;
         self.window.makeKeyAndOrderFront(None);
     }
 

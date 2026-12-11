@@ -169,7 +169,7 @@ macro_rules! icons {
 const ICONS: &[(&str, &str)] = icons![
     "SidebarSimple", "FolderOpen", "File", "FloppyDisk", "Undo", "Redo", "MagnifyingGlass", "ShareNetwork", "More",
     "Export", "GearSix", "Fullscreen", "Lock", "LockOpen", "X", "Plus", "FolderSearch", "CaretDown", "MatchCase",
-    "Code",
+    "Code", "FindNext", "FindPrevious", "FindReplace", "WholeWord", "Regex",
 ];
 
 /// A colour as sRGB bytes, as it resolves now (dynamic system colours

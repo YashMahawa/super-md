@@ -143,7 +143,7 @@ struct Look {
 /// The line height multiple that makes a line of text at `size` take
 /// `ems` of it (CSS's line-height), from Manrope's natural line.
 fn line_multiple(size: f64, ems: f64) -> f64 {
-    let face = crate::chrome::manrope(size, 400.0);
+    let face = crate::reading::face(size, 400.0);
     let natural = face.ascender() - face.descender() + face.leading();
     if natural <= 0.0 { ems } else { ems * size / natural }
 }
@@ -166,7 +166,7 @@ fn font(size: f64, bold: bool, italic: bool, mono: bool) -> Retained<NSFont> {
         true => 700.0,
         false => 400.0,
     };
-    let base = if mono { crate::chrome::mono(size * 0.9, weight) } else { crate::chrome::manrope(size, weight) };
+    let base = if mono { crate::chrome::mono(size * 0.9, weight) } else { crate::reading::face(size, weight) };
     if italic && !mono {
         let manager = objc2_app_kit::NSFontManager::sharedFontManager(objc2::MainThreadMarker::new().expect("main thread"));
         manager.convertFont_toHaveTrait(&base, objc2_app_kit::NSFontTraitMask::ItalicFontMask)
@@ -428,8 +428,15 @@ impl Writer<'_> {
         };
         // In a callout the panel is the quote: no extra indent, ink not muted.
         let quote_depth = block.quote_depth.saturating_sub(u8::from(self.callout.is_some()));
-        let indent = 22.0 * f64::from(block.list_depth.max(quote_depth));
+        let indent = crate::hang::indent(block.list_depth, quote_depth);
         let para = paragraph(before, after, indent, line_multiple(size, leading));
+        // A list item's marker hangs left of its text, so wrapped lines
+        // keep the text's column (GTK's `ul`/`ol`).
+        if let Some(marker) = block.runs.first().filter(|_| block.list_depth > 0).and_then(|run| crate::hang::list_marker(&run.text)) {
+            let (first, rest) = crate::hang::hanging(indent, crate::chrome::width(marker, &font(size, false, false, false)));
+            para.setFirstLineHeadIndent(first);
+            para.setHeadIndent(rest);
+        }
         if let Some((panel, _)) = &self.callout {
             in_block(&para, panel.clone());
         }
@@ -499,7 +506,7 @@ impl Writer<'_> {
         holder.setNumberOfColumns(1);
         holder.setLayoutAlgorithm(NSTextTableLayoutAlgorithm::AutomaticLayoutAlgorithm);
         holder.setValue_type_forDimension(100.0, NSTextBlockValueType::PercentageValueType, NSTextBlockDimension::Width);
-        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
+        let indent = crate::hang::indent(block.list_depth, block.quote_depth);
         let cell = NSTextTableBlock::initWithTable_startingRow_rowSpan_startingColumn_columnSpan(
             NSTextTableBlock::alloc(),
             &holder,
@@ -565,7 +572,7 @@ impl Writer<'_> {
         let Some(svg) = crate::visual::svg(&block.language, &source, &self.page.ink.media) else { return false };
         // In a callout the panel is the quote: no extra indent, its padding off the room.
         let quote_depth = block.quote_depth.saturating_sub(u8::from(self.callout.is_some()));
-        let indent = 22.0 * f64::from(block.list_depth.max(quote_depth));
+        let indent = crate::hang::indent(block.list_depth, quote_depth);
         let room = (self.page.width - indent - if self.callout.is_some() { 2.0 * CALLOUT_PAD.0 } else { 0.0 }).max(80.0);
         let max_height = self.max_height;
         let Some((image, (width, height))) =
@@ -597,7 +604,7 @@ impl Writer<'_> {
     /// step (`Page::steps`), every step shows in order.
     fn deck(&mut self, block: &Block) -> bool {
         let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
+        let indent = crate::hang::indent(block.list_depth, block.quote_depth);
         self.card(&source, indent)
     }
 
@@ -716,7 +723,7 @@ impl Writer<'_> {
         let ink = self.page.ink;
         let grid: Vec<Vec<Vec<Run>>> = rows.iter().map(|row| crate::layout::cells(&row.runs)).collect();
         let columns = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
-        let indent = 22.0 * f64::from(rows[0].list_depth.max(rows[0].quote_depth));
+        let indent = crate::hang::indent(rows[0].list_depth, rows[0].quote_depth);
         let room = (self.page.width - indent).max(80.0);
         // Each cell laid out once, then
         // measured for the shared column rule, as GTK and Windows do.
@@ -1344,11 +1351,17 @@ pub fn live_from(text: &str, fenced: bool, ink: &Ink) -> Retained<NSMutableAttri
             let size = heading_size(hashes as u8);
             let para = paragraph(14.0, 4.0, 0.0, 1.1);
             let split = line.len() - trimmed.len() + hashes + 1;
+            para.setHeadIndent(crate::chrome::width(&line[..split], &font(size, true, false, false)));
             append(&out, &line[..split], &Look { font: font(size, true, false, false), color: faint.clone(), paragraph: para.clone(), strike: false, shade: None });
             inline(&out, &line[split..], size, true, &para, &ink_text, &faint);
             continue;
         }
-        inline(&out, line, body(), false, &paragraph(0.0, 6.0, 0.0, line_multiple(body(), LEADING)), &ink_text, &faint);
+        // Wrapped lines of a list item or quote continue under its text.
+        let para = paragraph(0.0, 6.0, 0.0, line_multiple(body(), LEADING));
+        if let Some(marker) = crate::hang::hang_text(line) {
+            para.setHeadIndent(crate::chrome::width(marker, &font(body(), false, false, false)));
+        }
+        inline(&out, line, body(), false, &para, &ink_text, &faint);
     }
     out
 }

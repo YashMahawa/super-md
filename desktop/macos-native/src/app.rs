@@ -126,6 +126,7 @@ define_class!(
             let mut detach: Option<usize> = None;
             let mut move_tab: Option<usize> = None;
             let mut spell_menu = false;
+            let mut find: Option<String> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -165,6 +166,9 @@ define_class!(
                 } else if arg == "--caret" {
                     // For the probe: the caret at the first match of a text.
                     caret = args.next().and_then(|text| text.into_string().ok());
+                } else if arg == "--find" {
+                    // For the probe: the find bar (`find_bar::probe`).
+                    find = args.next().and_then(|text| text.into_string().ok());
                 } else if arg == "--heading" {
                     heading = args.next().and_then(|n| n.into_string().ok()).and_then(|n| n.parse().ok());
                 } else if arg == "--zoom" {
@@ -234,6 +238,9 @@ define_class!(
                     text.setSelectedRange(objc2_foundation::NSRange::new(at, 0));
                     text.scrollRangeToVisible(objc2_foundation::NSRange::new(at, 0));
                 }
+            }
+            if let (Some(script), Some(scroll), Some(text)) = (find.as_deref(), self.ivars().scroll.get(), self.ivars().text.get()) {
+                crate::find_bar::probe(scroll, text, || self.ink().1, script);
             }
             if let Some(words) = &search {
                 self.open_search_for(Some(words));
@@ -579,6 +586,11 @@ define_class!(
             self.show_heading(index.as_usize());
         }
 
+        #[unsafe(method(findAction:))]
+        fn find_action(&self, sender: &NSMenuItem) {
+            self.find(crate::find_bar::Action::from_tag(sender.tag()));
+        }
+
         #[unsafe(method(searchNotes:))]
         fn search_notes(&self, _sender: Option<&AnyObject>) {
             self.open_search();
@@ -781,6 +793,7 @@ impl Delegate {
         let _ = self.ivars().text.set(text);
         self.ivars().mode.set(Mode::Read as u8);
         *self.ivars().appearance.borrow_mut() = crate::theme::load();
+        self.reading_loaded();
         self.apply_colors();
         if first {
             self.build_menu(mtm);
@@ -866,7 +879,12 @@ impl Delegate {
                 item("Copy", Some(sel!(copy:)), "c"),
                 item("Paste", Some(sel!(paste:)), "v"),
                 item("Select All", Some(sel!(selectAll:)), "a"),
-                item("Find…", Some(sel!(performTextFinderAction:)), "f"),
+                item("Find…", Some(sel!(findAction:)), "f"),
+                item("Find and Replace…", Some(sel!(findAction:)), "f"),
+                item("Find Next", Some(sel!(findAction:)), "g"),
+                item("Find Previous", Some(sel!(findAction:)), "G"),
+                item("Match Whole Word", Some(sel!(findAction:)), "w"),
+                item("Regular Expression", Some(sel!(findAction:)), "r"),
                 item("Search Across Notes…", Some(sel!(searchNotes:)), "F"),
             ],
         );
@@ -907,8 +925,8 @@ impl Delegate {
         bar.addItem(&holder);
         // macOS lists the open windows here.
         NSApplication::sharedApplication(mtm).setWindowsMenu(Some(&window_menu));
-        if let Some(find) = bar.itemWithTitle(ns_string!("Edit")).and_then(|edit| edit.submenu()).and_then(|menu| menu.itemWithTitle(ns_string!("Find…"))) {
-            find.setTag(1); // NSTextFinderActionShowFindInterface
+        if let Some(menu) = bar.itemWithTitle(ns_string!("Edit")).and_then(|edit| edit.submenu()) {
+            crate::find_bar::tag_menu(&menu);
         }
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&bar));
         self.rebuild_recent();
@@ -988,7 +1006,8 @@ impl Delegate {
         }
         let settings = self.ivars().settings.get_or_init(|| {
             let target: &AnyObject = self;
-            Settings::new(self.mtm(), target, sel!(schemeChosen:), sel!(accentChosen:))
+            let this = self.retain();
+            Settings::new(self.mtm(), target, sel!(schemeChosen:), sel!(accentChosen:), move || this.reading_changed())
         });
         crate::python_settings::attach(&settings.window);
         let (scheme, _) = self.ink();
@@ -1142,6 +1161,7 @@ impl Delegate {
         if let Some(spell) = self.ivars().spell.get() {
             spell.refresh(mode != Mode::Read);
         }
+        crate::find_bar::refresh(&text);
         match (keep, scroll, origin) {
             (true, Some(scroll), Some(origin)) => {
                 if selection.end() <= content.length() {
@@ -1572,7 +1592,7 @@ impl Delegate {
             pane.scroll.setHidden(!split);
             if split {
                 pane.scroll.setFrame(NSRect::new(NSPoint::new(side + left + 1.0, 0.0), NSSize::new(room - left - 1.0, height)));
-                let margin = crate::chrome_layout::reading_margin(room - left - 1.0, 90.0);
+                let margin = crate::chrome_layout::reading_margin(room - left - 1.0, crate::reading::width(&self.ivars().appearance.borrow()));
                 let padding = unsafe { pane.text.textContainer() }.map_or(5.0, |container| container.lineFragmentPadding());
                 pane.text.setTextContainerInset(NSSize::new((margin - padding).max(0.0), 28.0));
             }
@@ -2202,7 +2222,7 @@ impl Delegate {
         // Source runs the pane's width, as GTK's code editor.
         let margin = match self.mode() {
             Mode::Source | Mode::Split => 24.0,
-            _ => crate::chrome_layout::reading_margin(scroll.contentSize().width, 90.0),
+            _ => crate::chrome_layout::reading_margin(scroll.contentSize().width, crate::reading::width(&self.ivars().appearance.borrow())),
         };
         let padding = unsafe { text.textContainer() }.map_or(5.0, |container| container.lineFragmentPadding());
         let inset = text.textContainerInset();
@@ -2258,13 +2278,7 @@ impl Delegate {
                     }
                 }
             }
-            Command::Find => {
-                let (Some(window), Some(text)) = (self.ivars().window.get(), self.ivars().text.get()) else { return };
-                window.makeFirstResponder(Some(&**text as &objc2_app_kit::NSResponder));
-                let sender = NSMenuItem::new(self.mtm());
-                sender.setTag(objc2_app_kit::NSTextFinderAction::ShowFindInterface.0);
-                unsafe { text.performTextFinderAction(Some(&sender)) };
-            }
+            Command::Find => self.find(crate::find_bar::Action::Open),
             Command::Share => self.share(at),
             Command::More => self.more_menu(at),
             Command::Export => self.export_menu(at),
@@ -2294,6 +2308,7 @@ impl Delegate {
             }
             Command::Lock => {
                 self.ivars().unlocked.set(!self.ivars().unlocked.get());
+                let _ = crate::theme::save("centerLock", json!(!self.ivars().unlocked.get()));
                 self.apply_zoom();
                 self.sync_chrome();
             }
@@ -2526,5 +2541,36 @@ mod window_tests {
         assert!((laptop.size.width - 1267.2).abs() < 0.5);
         let tiny = first_frame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(600.0, 400.0)));
         assert!(tiny.size.width <= 600.0 && tiny.size.height <= 400.0);
+    }
+}
+
+impl Delegate {
+    /// The find bar over the note (`crate::find_bar`).
+    fn find(&self, action: crate::find_bar::Action) {
+        let (Some(scroll), Some(text)) = (self.ivars().scroll.get(), self.ivars().text.get()) else { return };
+        crate::find_bar::act(scroll, text, self.ink().1, action);
+    }
+
+    /// The reading font and centre lock as saved.
+    fn reading_loaded(&self) {
+        let value = self.ivars().appearance.borrow().clone();
+        crate::reading::apply(&value);
+        self.ivars().unlocked.set(!crate::reading::center_lock(&value));
+    }
+
+    /// Settings changed the reading font or width.
+    /// Settings (one window for all) changed the reading font or width:
+    /// every window lays its note out again.
+    fn reading_changed(&self) {
+        let saved = crate::theme::load();
+        crate::reading::apply(&saved);
+        for window in windows::all() {
+            *window.ivars().appearance.borrow_mut() = saved.clone();
+            window.apply_zoom();
+            window.render(true);
+            if window.mode() == Mode::Split {
+                window.layout_sidebar();
+            }
+        }
     }
 }

@@ -42,6 +42,10 @@ mod find;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod hang;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod reading;
+#[cfg(target_os = "macos")]
+mod find_bar;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod seed;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod session;
