@@ -1,12 +1,14 @@
 """Write a long note for the performance probe (`--perf`): about 250 KB of
 prose, inline and display formulas (unique, so none is a cache hit), tables,
-lists, callouts, a few diagrams and pictures. Usage: make_long.py OUT.md"""
+lists, callouts, a few diagrams and pictures. Usage: make_long.py OUT.md [BYTES]"""
 
 import sys
 
+size = int(sys.argv[2]) if len(sys.argv) > 2 else 250_000
+
 out = []
 section = 0
-while sum(len(part) for part in out) < 250_000:
+while sum(len(part) for part in out) < size:
     n = section
     section += 1
     out.append(f"## Section {n}: oscillators and $\\omega_{{{n}}}$\n\n")

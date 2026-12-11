@@ -130,7 +130,7 @@ jobs:
   macos:
     if: inputs.platforms != 'windows'
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -172,10 +172,17 @@ jobs:
             if [ -n "$SHOTS" ] && ! echo "$name" | grep -Eq "$SHOTS"; then return 0; fi
             config="$RUNNER_TEMP/reze-config-$name"
             mkdir -p "$config"; printf '%s' "$settings" > "$config/native-gtk-theme.json"
-            REZE_WIDGET_LOG=1 REZE_CONFIG_DIR="$config" "$app" "$note" --mode "$mode" "$@" 2> "probe/$name.log" & pid=$!
-            for i in $(seq 1 600); do grep -q 'reze-probe shown-ms' "probe/$name.log" && break; sleep 0.05; done
+            env $([ -z "${REZE_PERF:-}" ] && echo REZE_WIDGET_LOG=1) REZE_CONFIG_DIR="$config" "$app" "$note" --mode "$mode" "$@" 2> "probe/$name.log" & pid=$!
+            # A long note may take minutes to show (SHOWN_WAIT, seconds).
+            for i in $(seq 1 $(( ${SHOWN_WAIT:-30} * 20 ))); do grep -q 'reze-probe shown-ms' "probe/$name.log" && break; sleep 0.05; done
             shown=$(sed -n 's/.*shown-ms=\([0-9]*\).*/\1/p' "probe/$name.log" | head -1)
-            sleep "${SHOT_WAIT:-4}"
+            if [ -n "${SHOT_UNTIL:-}" ]; then
+              # Up to SHOT_WAIT seconds for the app to log SHOT_UNTIL.
+              for i in $(seq 1 $(( ${SHOT_WAIT:-4} * 20 ))); do grep -q "$SHOT_UNTIL" "probe/$name.log" && break; sleep 0.05; done
+              sleep 2
+            else
+              sleep "${SHOT_WAIT:-4}"
+            fi
             screencapture -x "probe/$name.png" || true
             rss=$(ps -o rss= -p $pid | tr -d ' ')
             echo "{\"mode\":\"$name\",\"windowShownMs\":${shown:-0},\"rssMB\":$((${rss:-0}/1024))}" | tee -a probe/report.jsonl
@@ -187,12 +194,17 @@ jobs:
           long="$RUNNER_TEMP/long"; mkdir -p "$long/images"
           cp desktop/macos-native/probe/images/* "$long/images/"
           python3 desktop/macos-native/probe/make_long.py "$long/long.md"
-          export REZE_PERF=1
-          SHOT_WAIT=75 shot perf read '{"scheme":"light"}' "$long/long.md" --perf
+          # The same at 60 KB (about 350 formulas), measurable even where
+          # the 250 KB note never finishes opening.
+          python3 desktop/macos-native/probe/make_long.py "$long/long60.md" 60000
+          export REZE_PERF=1 SHOWN_WAIT=240
+          SHOT_UNTIL='reze-perf done' SHOT_WAIT=240 shot perf60 read '{"scheme":"light"}' "$long/long60.md" --perf
+          SHOT_UNTIL='reze-perf done' SHOT_WAIT=300 shot perf read '{"scheme":"light"}' "$long/long.md" --perf
           unset REZE_PERF
           shot perf-read read '{"scheme":"light"}' "$long/long.md" --scroll 0.5
           shot perf-live live '{"scheme":"light"}' "$long/long.md" --scroll 0.5
           shot perf-split read '{"scheme":"light"}' "$long/long.md" --mode split --scroll 0.5
+          unset SHOWN_WAIT
           shot read read '{"scheme":"light"}'
           shot live live '{"scheme":"light"}'
           shot live-dark live '{"scheme":"dark"}' --scroll 0.3
