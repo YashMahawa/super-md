@@ -8,8 +8,8 @@
 # Live Agent Access) are frozen with PyInstaller from desktop/agent-cli.spec, as
 # on Windows, once per entry of REZE_AGENT_PYTHON (default: python3): PYTHON or
 # ARCH:PYTHON, e.g. "arm64:python3 x86_64:python3" with a universal2 Python for
-# a CLI on both kinds of Mac (every locked wheel must exist for both; today
-# cryptography ships no Intel macOS wheel, so releases build arm64 only):
+# a CLI on both kinds of Mac (agent-overrides-x86_64.txt pins what no longer
+# ships Intel wheels):
 #   Contents/Resources/bin/reze           launcher; picks the build for this Mac
 #   Contents/Resources/agent/<arch>/reze  frozen CLI (+ _internal/, smd-engine link)
 set -euo pipefail
@@ -63,7 +63,33 @@ for spec in ${REZE_AGENT_PYTHON:-python3}; do
   done
   real=$("$venv" -c 'import platform; print(platform.machine())')
   [ "$real" = "$arch" ] || { echo "agent Python for $arch runs as $real" >&2; exit 1; }
-  "$venv" -m pip install --disable-pip-version-check -q --require-hashes -r "$root/packaging/linux/agent-requirements.lock"
+  # The locked agent dependencies, with any per-architecture overrides
+  # (packaging/macos/agent-overrides-ARCH.txt replaces those packages).
+  requirements="$root/packaging/linux/agent-requirements.lock"
+  overrides="$root/packaging/macos/agent-overrides-$arch.txt"
+  if [ -f "$overrides" ]; then
+    "$venv" -I - "$requirements" "$overrides" "$agent_work/requirements-$arch.txt" <<'MERGE'
+import re, sys
+lock, overrides = (open(path, encoding="utf-8").read() for path in sys.argv[1:3])
+out = sys.argv[3]
+name = lambda line: re.match(r"[A-Za-z0-9_.-]+", line).group(0).lower().replace("_", "-")
+replaced = {name(line) for line in overrides.splitlines() if line[:1].isalnum()}
+kept, skipping = [], False
+for line in lock.splitlines():
+    if line[:1].isalnum():
+        skipping = name(line) in replaced
+    elif line[:1] == "#":
+        skipping = False
+    if not skipping:
+        kept.append(line)
+missing = replaced - {name(line) for line in lock.splitlines() if line[:1].isalnum()}
+if missing:
+    sys.exit(f"overrides name packages the lock does not have: {sorted(missing)}")
+open(out, "w", encoding="utf-8").write("\n".join(kept) + "\n" + overrides)
+MERGE
+    requirements="$agent_work/requirements-$arch.txt"
+  fi
+  "$venv" -m pip install --disable-pip-version-check -q --require-hashes -r "$requirements"
   "$venv" -m pip install --disable-pip-version-check -q pyinstaller
   # Every native extension must run as this architecture.
   find "$agent_work/venv-$arch/lib" -name '*.so' | while IFS= read -r so; do
