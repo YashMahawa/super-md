@@ -54,7 +54,6 @@ internal open class NativeSourceEditor(
         textAlignment = TEXT_ALIGNMENT_GRAVITY
         // Kinsoku: CJK closing punctuation and small kana never start a line.
         if (android.os.Build.VERSION.SDK_INT >= 33) lineBreakStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_STYLE_STRICT
-        doAfterTextChanged { if (!updating && it != null) { onEdit(it.toString()); onTextEdited() } }
         // While a long note is still arriving, typing waits (a few frames):
         // an edit then would save the note without its unloaded end.
         filters = filters + android.text.InputFilter { source, _, _, dest, dstart, dend ->
@@ -240,7 +239,7 @@ internal open class NativeSourceEditor(
             markerLine = null
             emptyPair = null
             // A single Backspace right after a list marker takes the whole marker.
-            if (!updating && !smartBusy && smartEditing && count == 1 && after == 0) {
+            if (!updating && !smartBusy && !replaying && smartEditing && count == 1 && after == 0) {
                 val lineStart = text.lastIndexOf('\n', start - 1) + 1
                 val lineEnd = text.indexOf('\n', start).let { if (it < 0) text.length else it }
                 if (start + 1 <= lineEnd) markerLine = lineStart to text.subSequence(lineStart, lineEnd).toString()
@@ -253,8 +252,9 @@ internal open class NativeSourceEditor(
             this.start = start; removed = before; added = count
         }
         override fun afterTextChanged(editable: android.text.Editable) {
-            if (updating || smartBusy || !smartEditing) return
+            if (updating || smartBusy || replaying || !smartEditing) return
             smartBusy = true
+            smartChanging = true
             try {
                 val deleted = markerLine
                 val pair = emptyPair
@@ -267,11 +267,20 @@ internal open class NativeSourceEditor(
                 } else if (removed == 0 && added == 1 && start in editable.indices) typed(editable, start, editable[start])
             } finally {
                 smartBusy = false
+                smartChanging = false
             }
         }
     }
 
     init { addTextChangedListener(smartTyping) }
+
+    /**
+     * Smart typing's own changes (a closer, a list marker) happen inside the
+     * keystroke's change; reporting only once it is done, after smart
+     * typing, makes keystroke and smart edit one undo step.
+     */
+    private var smartChanging = false
+    init { doAfterTextChanged { if (!updating && !smartChanging && it != null) { onEdit(it.toString()); onTextEdited() } } }
 
     /** Source wraps list items, quotes and indented lines under their text, not their marker (as Obsidian). */
     protected open val hangingIndents: Boolean get() = true
@@ -539,11 +548,23 @@ internal open class NativeSourceEditor(
     /** Replaces the text from the model, keeping the selection where it can. */
     protected open fun bindText(content: String) = setQuietly(content)
 
-    /** Applies an undo or redo step as an ordinary edit, caret after it. */
+    /** True while an undo or redo step is applied: smart typing must not rewrite it. */
+    private var replaying = false
+
+    /**
+     * Applies an undo or redo step as an edit, caret after it. It is still
+     * reported (the note changes) but never auto-paired, list-continued or
+     * menu-triggered, so redo survives and the text is exactly the step's.
+     */
     fun apply(change: TextChange) {
         val editable = text ?: return
         val start = change.at.coerceIn(0, editable.length)
-        editable.replace(start, (start + change.length).coerceAtMost(editable.length), change.text)
+        replaying = true
+        try {
+            editable.replace(start, (start + change.length).coerceAtMost(editable.length), change.text)
+        } finally {
+            replaying = false
+        }
         setSelection((start + change.text.length).coerceAtMost(editable.length))
         bringPointIntoView(selectionStart)
     }

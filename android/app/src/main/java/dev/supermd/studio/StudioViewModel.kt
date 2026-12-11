@@ -156,6 +156,8 @@ fun reorderedNotes(notes: List<Note>, id: String, index: Int): List<Note> {
 
 class StudioViewModel(app: Application, val workspaceKey: String = "main") : AndroidViewModel(app) {
     init { GuardedIo.bind(app) }
+    /** Undo history per open note, shared by Live and Source; here it outlives Activity recreation. */
+    internal val editHistories = HashMap<String, EditHistory>()
     private val prefs = app.getSharedPreferences("studio", 0)
     private val confirmedTreeDocumentKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private fun isConfirmedTreeChild(treeUri: Uri, documentId: String): Boolean {

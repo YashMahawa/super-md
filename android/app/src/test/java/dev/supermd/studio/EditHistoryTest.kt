@@ -1,6 +1,8 @@
 package dev.supermd.studio
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,5 +39,40 @@ class EditHistoryTest {
         history.undo("x\ny")
         history.record("xz")
         assertNull(history.redo("xz"))
+    }
+
+    @Test
+    fun aBackspaceBurstIsOneStep() {
+        val history = EditHistory("hello world")
+        listOf("hello worl", "hello wor", "hello wo", "hello w").forEach(history::record)
+        val undone = history.undo("hello w")!!.applyTo("hello w")
+        assertEquals("hello world", undone)
+        assertFalse(history.canUndo(undone))
+    }
+
+    @Test
+    fun aDeleteBurstIsOneStepButALineJoinIsItsOwn() {
+        val history = EditHistory("ab\ncdef")
+        listOf("ab\ndef", "ab\nef", "abef").forEach(history::record)
+        val joined = history.undo("abef")!!.applyTo("abef")
+        assertEquals("ab\nef", joined)
+        assertEquals("ab\ncdef", history.undo(joined)!!.applyTo(joined))
+    }
+
+    @Test
+    fun undoAndRedoAvailabilityFollowTheStacks() {
+        val history = EditHistory("x")
+        assertFalse(history.canUndo("x"))
+        assertFalse(history.canRedo("x"))
+        // Text not yet recorded can still be undone.
+        assertTrue(history.canUndo("xy"))
+        history.record("xy")
+        assertTrue(history.canUndo("xy"))
+        val undone = history.undo("xy")!!.applyTo("xy")
+        assertTrue(history.canRedo(undone))
+        assertFalse(history.canRedo("other"))
+        // Replaying the step reports the same text again: a no-op that keeps redo.
+        history.record(undone)
+        assertTrue(history.canRedo(undone))
     }
 }

@@ -579,11 +579,15 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         val openIds = state.tabs.mapTo(HashSet()) { it.id }
         readingOffsets.keySet().toList().filter { it !in openIds }.forEach(readingOffsets::remove)
     }
-    // Undo history per open note, shared by Live and Source.
-    val histories = remember { HashMap<String, EditHistory>() }
+    // Undo history per open note, shared by Live and Source (kept by the
+    // view model, so a density, font scale or locale change keeps it).
+    val histories = model.editHistories
+    // Bumped on every edit, undo and redo, so the toolbar's Undo and Redo re-check their stacks.
+    var historyVersion by remember { mutableIntStateOf(0) }
     LaunchedEffect(state.tabs) { histories.keys.retainAll(state.tabs.mapTo(HashSet()) { it.id }) }
     val edit = { id: String, text: String ->
         histories.getOrPut(id) { EditHistory(model.state.value.tabs.firstOrNull { it.id == id }?.content ?: text) }.record(text)
+        historyVersion++
         model.readerEdit(id, text)
     }
     val history: (Boolean) -> Boolean = { redo: Boolean ->
@@ -593,9 +597,13 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         if (editor != null && now == state.active.content) {
             val past = histories.getOrPut(state.active.id) { EditHistory(now) }
             (if (redo) past.redo(now) else past.undo(now))?.let(editor::apply)
+            historyVersion++
             true
         } else false
     }
+    val activeHistory = historyVersion.let { histories[state.active.id] }
+    val canUndo = activeHistory?.canUndo(state.active.content) == true
+    val canRedo = activeHistory?.canRedo(state.active.content) == true
     var nativeFindOpen by remember { mutableStateOf(false) }
     var nativeReplaceOpen by remember { mutableStateOf(false) }
     var nativeQuery by remember(state.active.id) { mutableStateOf("") }
@@ -1305,6 +1313,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             centerLock = state.centerLock,
                             readerReady = nativeSurface,
                             onSelectMode = model::mode,
+                            canUndo = canUndo,
+                            canRedo = canRedo,
                             onUndo = { history(false) },
                             onRedo = { history(true) },
                             onEnterFullscreen = { model.fullscreen(true) },
@@ -2417,6 +2427,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     centerLock: Boolean,
     readerReady: Boolean,
     onSelectMode: (String) -> Unit,
+    canUndo: Boolean = true,
+    canRedo: Boolean = true,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onEnterFullscreen: () -> Unit,
@@ -2450,8 +2462,8 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
         if (actualMode == "reader") {
             FullscreenAndCenterLockActions(fullscreen = false, centerLock = centerLock, onToggleFullscreen = onEnterFullscreen, onToggleCenterLock = onToggleCenterLock)
         } else {
-            IconButton(onClick = onUndo, enabled = readerReady, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.undo)) }
-            IconButton(onClick = onRedo, enabled = readerReady, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.redo)) }
+            IconButton(onClick = onUndo, enabled = readerReady && canUndo, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.undo)) }
+            IconButton(onClick = onRedo, enabled = readerReady && canRedo, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.redo)) }
         }
     }
 }
