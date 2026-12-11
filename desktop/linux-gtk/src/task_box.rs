@@ -14,6 +14,8 @@ pub const RADIUS: f64 = 0.22;
 pub const GAP: f64 = 0.5;
 /// The check mark's path, in box units from the top left corner (y down).
 pub const CHECK: [(f64, f64); 3] = [(0.26, 0.53), (0.43, 0.70), (0.76, 0.33)];
+/// The box's centre above the baseline, in em: the middle of the capitals.
+pub const MIDDLE: f64 = 0.36;
 /// The check mark's stroke, in box sides.
 pub const CHECK_STROKE: f64 = 0.13;
 
@@ -42,15 +44,11 @@ pub struct TaskBox {
 
 impl TaskBox {
     /// A box whose left edge is at `x`, on a line whose text is `em` large
-    /// with its baseline at `baseline` and an x-height of `x_height`.
-    ///
-    /// It is centred on the middle of the x-height but never drops below
-    /// the baseline: a box taller than twice the x-height (the usual case)
-    /// stands on the baseline like a capital letter.
-    pub fn new(em: f64, x: f64, baseline: f64, x_height: f64) -> Self {
+    /// with its baseline at `baseline`: centred on the middle of the capital
+    /// letters (`MIDDLE` em above the baseline), as on Android and Windows.
+    pub fn new(em: f64, x: f64, baseline: f64) -> Self {
         let size = SIZE * em;
-        let centred = baseline - x_height / 2.0 - size / 2.0;
-        let y = centred.min(baseline - size);
+        let y = baseline - MIDDLE * em - size / 2.0;
         Self {
             x,
             y,
@@ -96,33 +94,29 @@ mod tests {
 
     #[test]
     fn a_box_follows_the_font_size() {
-        let small = TaskBox::new(18.0, 0.0, 30.0, 9.0);
+        let small = TaskBox::new(18.0, 0.0, 30.0);
         assert!((small.size - 16.56).abs() < 1e-9);
         assert!((small.radius - 0.22 * 16.56).abs() < 1e-9);
         // The outline never goes under 1.5 px; at large sizes it is 9 %.
         assert_eq!(small.border, 1.5);
-        let large = TaskBox::new(40.0, 0.0, 60.0, 20.0);
+        let large = TaskBox::new(40.0, 0.0, 60.0);
         assert!((large.border - 0.09 * 36.8).abs() < 1e-9);
         assert!((large.check_stroke - 0.13 * 36.8).abs() < 1e-9);
         assert!((TaskBox::advance(18.0) - 1.42 * 18.0).abs() < 1e-9);
     }
 
     #[test]
-    fn a_box_stands_on_the_baseline_or_centres_on_the_x_height() {
-        // Manrope-like: x-height about half the em, so the box stands on
-        // the baseline.
+    fn a_box_centres_on_the_capitals_middle() {
         let em = 20.0;
-        let b = TaskBox::new(em, 5.0, 100.0, 10.0);
-        assert!((b.y + b.size - 100.0).abs() < 1e-9, "{b:?}");
-        // A tall x-height: centred on its middle, above the baseline.
-        let tall = TaskBox::new(em, 5.0, 100.0, 19.0);
-        assert!((tall.y + tall.size / 2.0 - 90.5).abs() < 1e-9, "{tall:?}");
-        assert!(tall.y + tall.size < 100.0);
+        let b = TaskBox::new(em, 5.0, 100.0);
+        assert!((b.y + b.size / 2.0 - (100.0 - 0.36 * em)).abs() < 1e-9, "{b:?}");
+        // It reaches only 0.1 em under the baseline.
+        assert!((b.y + b.size - 102.0).abs() < 1e-9, "{b:?}");
     }
 
     #[test]
     fn the_check_mark_stays_inside_the_box() {
-        let b = TaskBox::new(18.0, 10.0, 40.0, 9.0);
+        let b = TaskBox::new(18.0, 10.0, 40.0);
         let points = b.check();
         assert_eq!(points[0], (10.0 + 0.26 * b.size, b.y + 0.53 * b.size));
         for (x, y) in points {

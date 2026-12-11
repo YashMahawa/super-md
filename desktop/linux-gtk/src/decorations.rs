@@ -160,17 +160,13 @@ fn draw_task(view: &gtk::TextView, snapshot: &gtk::Snapshot, at: &gtk::TextIter,
         return;
     }
     let em = size / crate::task_box::SIZE;
-    // The baseline and x-height of the text after the box (the glyph's own
-    // run is scaled), measured as `draw_bullet` does.
+    // The baseline of the text after the box (the glyph's own run is
+    // scaled), measured as `draw_bullet` does.
     let mut text_at = at.clone();
     text_at.forward_char();
     let line = view.iter_location(&text_at);
-    let probe = view.create_pango_layout(Some("x"));
-    let (ink, _) = probe.extents();
-    let scale = f64::from(pango::SCALE);
-    let baseline = f64::from(probe.baseline()) / scale;
-    let x_height = baseline - f64::from(ink.y()) / scale;
-    let task = crate::task_box::TaskBox::new(em, f64::from(glyph.x()), f64::from(line.y()) + baseline, x_height);
+    let baseline = f64::from(view.create_pango_layout(Some("x")).baseline()) / f64::from(pango::SCALE);
+    let task = crate::task_box::TaskBox::new(em, f64::from(glyph.x()), f64::from(line.y()) + baseline);
     // Whole pixels at 100 %, so the outline's edges stay crisp.
     let (x, y, side) = (task.x.round() as f32, task.y.round() as f32, task.size.round() as f32);
     let rect = graphene::Rect::new(x, y, side, side);

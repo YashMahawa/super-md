@@ -828,12 +828,12 @@ fn task_at(first: &str) -> Option<(usize, bool)> {
 }
 
 /// A task's checkbox (`task_box`), drawn when shown so it stays sharp at
-/// any zoom, standing on the baseline: an outline in the muted ink, or the
+/// any zoom, centred on the capitals' middle: an outline in the muted ink, or the
 /// accent filled with an on-accent check mark.
 fn task_attachment(checked: bool, size: f64, ink: &Ink) -> Retained<NSAttributedString> {
     use objc2::runtime::Bool;
     use objc2_app_kit::{NSBezierPath, NSLineCapStyle, NSLineJoinStyle};
-    let geometry = crate::task_box::TaskBox::new(size, 0.0, 0.0, font(size, false, false, false).xHeight());
+    let geometry = crate::task_box::TaskBox::new(size, 0.0, 0.0);
     let side = geometry.size;
     let shape = crate::task_box::TaskBox { y: 0.0, ..geometry };
     let (fill, mark, edge) = (ink.accent.clone(), ink.on_accent.clone(), ink.muted.clone());
