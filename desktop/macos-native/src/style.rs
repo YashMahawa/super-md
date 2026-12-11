@@ -450,7 +450,23 @@ impl Writer<'_> {
         if let Some(prefix) = self.prefix.take() {
             append(&self.out, prefix, &Look { font: font(size, false, false, false), color: ink.muted.clone(), paragraph: para.clone(), strike: false, shade: None });
         }
-        self.runs(body, size, &para, block.kind == BlockKind::Heading, quote_depth > 0, room);
+        // A task item: its drawn box, wrapped lines hanging under the text,
+        // and a done item's text muted.
+        let task = body.first().filter(|_| block.list_depth > 0).and_then(|first| task_at(&first.text));
+        let (mut para, mut quiet, owned) = (para, quote_depth > 0, Vec::new());
+        let owned = if let Some((at, checked)) = task {
+            para = self.task_marker(&body[0].text[..at], checked, size, &para);
+            quiet |= checked;
+            let mut first = body[0].clone();
+            first.text.drain(..at + "☐ ".len());
+            std::iter::once(first).chain(body[1..].iter().cloned()).collect()
+        } else {
+            owned
+        };
+        if task.is_some() {
+            body = &owned;
+        }
+        self.runs(body, size, &para, block.kind == BlockKind::Heading, quiet, room);
         let end = Look { font: font(size, false, false, false), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
         append(&self.out, "\n", &end);
     }
@@ -801,6 +817,81 @@ fn measure_cell(piece: &NSMutableAttributedString) -> (f64, f64, f64) {
         at = (span.location + span.length).max(at + 1);
     }
     (word, object, one)
+}
+
+/// Where a list item's first run has its task box (`☐ `/`☑ `, maybe after
+/// an ordered item's "3. "): the glyph's byte offset and whether it is ticked.
+fn task_at(first: &str) -> Option<(usize, bool)> {
+    let digits = first.chars().take_while(char::is_ascii_digit).count();
+    let at = if digits > 0 && first[digits..].starts_with(". ") { digits + 2 } else { 0 };
+    crate::task_box::marker(&first[at..]).map(|checked| (at, checked))
+}
+
+/// A task's checkbox (`task_box`), drawn when shown so it stays sharp at
+/// any zoom, standing on the baseline: an outline in the muted ink, or the
+/// accent filled with an on-accent check mark.
+fn task_attachment(checked: bool, size: f64, ink: &Ink) -> Retained<NSAttributedString> {
+    use objc2::runtime::Bool;
+    use objc2_app_kit::{NSBezierPath, NSLineCapStyle, NSLineJoinStyle};
+    let geometry = crate::task_box::TaskBox::new(size, 0.0, 0.0, font(size, false, false, false).xHeight());
+    let side = geometry.size;
+    let shape = crate::task_box::TaskBox { y: 0.0, ..geometry };
+    let (fill, mark, edge) = (ink.accent.clone(), ink.on_accent.clone(), ink.muted.clone());
+    let handler = block2::RcBlock::new(move |_: NSRect| -> Bool {
+        if checked {
+            fill.setFill();
+            let square = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, side));
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(square, shape.radius, shape.radius).fill();
+            let [first, corner, last] = shape.check();
+            let path = NSBezierPath::bezierPath();
+            path.moveToPoint(NSPoint::new(first.0, first.1));
+            path.lineToPoint(NSPoint::new(corner.0, corner.1));
+            path.lineToPoint(NSPoint::new(last.0, last.1));
+            path.setLineWidth(shape.check_stroke);
+            path.setLineCapStyle(NSLineCapStyle::Round);
+            path.setLineJoinStyle(NSLineJoinStyle::Round);
+            mark.setStroke();
+            path.stroke();
+        } else {
+            // The outline drawn inside the box.
+            let inset = shape.border / 2.0;
+            let square = NSRect::new(NSPoint::new(inset, inset), NSSize::new(side - shape.border, side - shape.border));
+            let radius = (shape.radius - inset).max(0.0);
+            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(square, radius, radius);
+            path.setLineWidth(shape.border);
+            edge.setStroke();
+            path.stroke();
+        }
+        Bool::YES
+    });
+    let image = NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(side, side), true, &handler);
+    image.setAccessibilityDescription(Some(&NSString::from_str(if checked { "checked" } else { "not checked" })));
+    let attachment = NSTextAttachment::new();
+    attachment.setImage(Some(&image));
+    // Bounds are y-up from the baseline: the box's bottom edge.
+    attachment.setBounds(NSRect::new(NSPoint::new(0.0, -(geometry.y + side)), NSSize::new(side, side)));
+    NSAttributedString::attributedStringWithAttachment(&attachment)
+}
+
+impl Writer<'_> {
+    /// A task item's marker (an ordered item's number, the box, the glyph
+    /// kept invisibly for copying and search, an en space), returning the
+    /// item's paragraph style with wrapped lines hanging under its text.
+    fn task_marker(&mut self, number: &str, checked: bool, size: f64, para: &Retained<NSMutableParagraphStyle>) -> Retained<NSMutableParagraphStyle> {
+        use objc2_app_kit::NSAttributedStringNSStringDrawing;
+        let ink = self.page.ink;
+        let hung = objc2_foundation::NSMutableCopying::mutableCopy(&**para);
+        let look = Look { font: font(size, false, false, false), color: ink.text.clone(), paragraph: hung.clone(), strike: false, shade: None };
+        let marker = NSMutableAttributedString::new();
+        append(&marker, number, &look);
+        append_attachment(&marker, &task_attachment(checked, size, ink), &hung);
+        let hidden = Look { font: font(size * 0.01, false, false, false), color: NSColor::clearColor(), paragraph: hung.clone(), strike: false, shade: None };
+        append(&marker, if checked { "☑" } else { "☐" }, &hidden);
+        append(&marker, "\u{2002}", &look);
+        hung.setHeadIndent(para.firstLineHeadIndent() + marker.size().width);
+        self.out.appendAttributedString(&marker);
+        hung
+    }
 }
 
 /// A deck control (a picture) that answers clicks: tagged with its deck

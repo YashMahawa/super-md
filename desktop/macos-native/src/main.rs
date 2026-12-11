@@ -62,6 +62,9 @@ mod style;
 #[path = "../../linux-gtk/src/svg_theme.rs"]
 #[allow(dead_code)]
 mod svg_theme;
+// The GTK app's task checkbox geometry, so a box looks the same on both.
+#[path = "../../linux-gtk/src/task_box.rs"]
+mod task_box;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod theme;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
