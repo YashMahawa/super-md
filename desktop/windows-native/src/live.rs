@@ -86,7 +86,9 @@ pub struct Projection {
     source: bool,
     ink: Ink,
     shown: Vec<Shown>,
-    /// A bullet's `-` (drawn as a disc off the caret's line) and its depth.
+    /// A bullet's `-` (drawn as a disc off the caret's line) and its depth;
+    /// depth 0 for a task item's `-`, hidden with no disc: its box stands in
+    /// for the bullet, as in Read.
     bullets: Vec<(i32, u8)>,
     /// A task's `[ ]` or `[x]` (drawn as a box off the caret's line).
     boxes: Vec<(Range<i32>, bool)>,
@@ -362,6 +364,13 @@ impl Projection {
                 }
                 byte = next;
             }
+            // A task's box replaces its bullet: the `-` keeps its room, unpainted.
+            for (dash, depth) in dashes.iter_mut() {
+                let at = caret_line(&line_starts, end, *dash);
+                if boxes.iter().any(|(range, _)| at.start <= range.start && range.start <= at.end && *dash < range.start) {
+                    *depth = 0;
+                }
+            }
             for (dash, _) in &dashes {
                 hide_drawn(edit, &(*dash..*dash + 1), &line, canvas, ink_text);
             }
@@ -523,7 +532,7 @@ impl Projection {
             fill(dc, page.left, y, page.right, y + pixel, self.ink.outline);
         }
         let brush_pen = |color: u32| (CreateSolidBrush(color), CreatePen(PS_SOLID, (dpi * 3 / 192).max(1), color));
-        for (dash, depth) in self.bullets.iter().filter(|(dash, _)| visible(*dash) && !(self.line.start..self.line.end).contains(dash)) {
+        for (dash, depth) in self.bullets.iter().filter(|(dash, depth)| *depth > 0 && visible(*dash) && !(self.line.start..self.line.end).contains(dash)) {
             let at = position(edit, *dash);
             let after = position(edit, dash + 1);
             let width = if after.y == at.y && after.x > at.x { after.x - at.x } else { em / 2 };
