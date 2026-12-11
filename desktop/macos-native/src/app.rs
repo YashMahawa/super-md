@@ -576,10 +576,13 @@ impl Delegate {
 
     fn build(&self) {
         let mtm = self.mtm();
-        if let Some(screen) = objc2_app_kit::NSScreen::mainScreen(mtm) {
+        let screen = objc2_app_kit::NSScreen::mainScreen(mtm);
+        if let Some(screen) = &screen {
             style::fit_screen(screen.frame().size.height);
         }
-        let frame = NSRect::new(NSPoint::new(120.0, 120.0), NSSize::new(1100.0, 760.0));
+        // The first window uses most of the screen, centred, as a document
+        // app should; after that macOS restores the size the person chose.
+        let frame = screen.map_or(NSRect::new(NSPoint::new(120.0, 120.0), NSSize::new(1100.0, 760.0)), |screen| first_frame(screen.visibleFrame()));
         // The chrome draws the title bar's row itself, under the traffic
         // lights, as GTK's header does under its window controls.
         let style = NSWindowStyleMask::Titled
@@ -597,6 +600,11 @@ impl Delegate {
             )
         };
         unsafe { window.setReleasedWhenClosed(false) };
+        // Restores the last size and place when there is one. Not with a
+        // separate settings folder (probes, tests): those start fresh.
+        if std::env::var_os("REZE_CONFIG_DIR").is_none() {
+            window.setFrameAutosaveName(ns_string!("RezeMainWindow"));
+        }
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
         window.setMinSize(NSSize::new(640.0, 420.0));
         window.setTitlebarAppearsTransparent(true);
@@ -2306,4 +2314,37 @@ fn heading_line(source: &str, index: usize) -> Option<usize> {
         offset += line.len();
     }
     None
+}
+
+/// The first window's frame inside the screen's visible area (menu bar and
+/// Dock excluded): 88% wide up to 1680 points, 90% tall, centred.
+fn first_frame(visible: NSRect) -> NSRect {
+    let width = (visible.size.width * 0.88).min(1680.0).max(640.0_f64.min(visible.size.width));
+    let height = (visible.size.height * 0.90).max(420.0_f64.min(visible.size.height));
+    NSRect::new(
+        NSPoint::new(
+            visible.origin.x + (visible.size.width - width) / 2.0,
+            visible.origin.y + (visible.size.height - height) / 2.0,
+        ),
+        NSSize::new(width, height),
+    )
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_window_fills_most_of_the_screen_centred() {
+        let visible = NSRect::new(NSPoint::new(0.0, 70.0), NSSize::new(1920.0, 985.0));
+        let frame = first_frame(visible);
+        assert!((frame.size.width - 1680.0).abs() < 0.5);
+        assert!((frame.size.height - 886.5).abs() < 0.5);
+        assert!((frame.origin.x - 120.0).abs() < 0.5);
+        assert!((frame.origin.y - (70.0 + 49.25)).abs() < 0.5);
+        let laptop = first_frame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1440.0, 870.0)));
+        assert!((laptop.size.width - 1267.2).abs() < 0.5);
+        let tiny = first_frame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(600.0, 400.0)));
+        assert!(tiny.size.width <= 600.0 && tiny.size.height <= 400.0);
+    }
 }
