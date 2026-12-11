@@ -45,7 +45,7 @@
     modeIndex = i;
     const btn = modeButtons[i];
     const mode = btn.dataset.mode;
-    modeButtons.forEach((b, j) => b.setAttribute('aria-selected', String(j === i)));
+    modeButtons.forEach((b, j) => { b.setAttribute('aria-selected', String(j === i)); b.tabIndex = j === i ? 0 : -1; });
     const box = shotsBox.getBoundingClientRect(), r = btn.getBoundingClientRect();
     const ox = ((r.left + r.width / 2 - box.left) / box.width * 100).toFixed(1) + '%';
     shots.forEach(s => {
@@ -63,6 +63,7 @@
     says.forEach(x => x.classList.toggle('is-on', x.dataset.say === mode));
     placePill();
   };
+  modeButtons.forEach((b, j) => { b.tabIndex = j === modeIndex ? 0 : -1; });
   placePill();
   addEventListener('resize', placePill, { passive: true });
   let heroTimer = null, heroTouched = false, heroVisible = false;
@@ -73,11 +74,15 @@
   };
   modeButtons.forEach((b, i) => b.addEventListener('click', () => { heroTouched = true; clearTimeout(heroTimer); setMode(i); }));
   bar.addEventListener('keydown', e => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    heroTouched = true;
-    const next = (modeIndex + (e.key === 'ArrowRight' ? 1 : modeButtons.length - 1)) % modeButtons.length;
+    const n = modeButtons.length;
+    const next = { ArrowRight: (modeIndex + 1) % n, ArrowLeft: (modeIndex + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    heroTouched = true; clearTimeout(heroTimer);
     setMode(next); modeButtons[next].focus();
   });
+  // Keyboard and screen-reader users stop the hero's auto-cycle.
+  bar.addEventListener('focusin', () => { heroTouched = true; clearTimeout(heroTimer); });
   new IntersectionObserver(([e]) => { heroVisible = e.isIntersecting; heroCycle(); }).observe($('.hero-stage'));
   document.addEventListener('visibilitychange', heroCycle);
   // Warm the other captures (in the current theme) once the page is idle, so the first switch is instant.
@@ -115,10 +120,17 @@
   const dButtons = $$('[data-view]'), dViews = $$('[data-dview]');
   let dChosen = false;
   const showView = v => {
-    dButtons.forEach(b => b.setAttribute('aria-checked', String(b.dataset.view === v)));
+    dButtons.forEach(b => { const on = b.dataset.view === v; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; });
     dViews.forEach(d => d.classList.toggle('is-on', d.dataset.dview === v));
   };
   dButtons.forEach(b => b.addEventListener('click', () => { dChosen = true; showView(b.dataset.view); }));
+  dButtons.forEach((b, i) => b.addEventListener('keydown', e => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const n = dButtons[(i + d + dButtons.length) % dButtons.length];
+    dChosen = true; showView(n.dataset.view); n.focus();
+  }));
   const followTheme = () => { if (!dChosen) showView(isDark() ? 'dark' : 'light'); };
   followTheme();
   toggle.addEventListener('click', followTheme);
@@ -247,7 +259,7 @@
   let step = 0, deckTimer = null, deckVisible = false, deckHeld = false;
   const goTo = i => {
     step = (i + frames.length) % frames.length;
-    frames.forEach((f, j) => { f.classList.toggle('is-on', j === step); f.classList.toggle('is-past', j < step); });
+    frames.forEach((f, j) => { f.classList.toggle('is-on', j === step); f.classList.toggle('is-past', j < step); f.setAttribute('aria-hidden', String(j !== step)); });
     listButtons.forEach(b => b.removeAttribute('aria-current'));
     listButtons[step].setAttribute('aria-current', 'step');
     count.textContent = `${step + 1} / ${frames.length}`;
@@ -258,12 +270,13 @@
     if (deckHeld || reduce.matches || !deckVisible || document.hidden) return;
     deckTimer = setTimeout(() => { goTo(step + 1); deckCycle(); }, 3400);
   };
-  const hold = () => { deckHeld = true; clearTimeout(deckTimer); };
+  const hold = () => { deckHeld = true; clearTimeout(deckTimer); $('.deck-frames', deck).setAttribute('aria-live', 'polite'); };
   $('[data-deck-prev]').addEventListener('click', () => { hold(); goTo(step - 1); });
   $('[data-deck-next]').addEventListener('click', () => { hold(); goTo(step + 1); });
   listButtons.forEach((b, i) => b.addEventListener('click', () => { hold(); goTo(i); }));
   deck.addEventListener('pointerenter', () => { deckHeld = true; clearTimeout(deckTimer); });
   deck.addEventListener('pointerleave', () => { deckHeld = false; deckCycle(); });
+  deck.addEventListener('focusin', hold);
   deck.addEventListener('keydown', e => {
     if (e.key === 'ArrowRight') { hold(); goTo(step + 1); }
     if (e.key === 'ArrowLeft') { hold(); goTo(step - 1); }
@@ -273,6 +286,7 @@
     if (deckVisible) frames.forEach(f => { f.loading = 'eager'; });
     deckCycle();
   }, { threshold: 0.4 }).observe(deck);
+  goTo(0);
   document.addEventListener('visibilitychange', deckCycle);
 
   /* Feature bands. Videos play only while their band is on and on screen. */
