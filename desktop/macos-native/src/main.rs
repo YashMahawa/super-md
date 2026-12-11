@@ -28,11 +28,16 @@ mod drafts;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod images;
 mod note;
+// Read's formulas, figures and pictures, drawn off the main thread.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod render_cache;
 // Handler timings for the performance probe.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod perf;
 #[cfg(target_os = "macos")]
 mod math;
+#[cfg(target_os = "macos")]
+mod pictures;
 // Python cells: the interpreter, the runner and packages (platform-free).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod python;
@@ -72,6 +77,9 @@ mod search_panel;
 mod split;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod live_edit;
+// Live's widget bookkeeping (platform-free).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod live_plan;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod proofread;
 #[cfg(target_os = "macos")]

@@ -80,7 +80,7 @@ pub fn anchors(reader: &NSTextView) -> Vec<(usize, usize)> {
 }
 
 /// The character at the top of `view`'s visible part.
-fn top_character(view: &NSTextView, top: f64) -> Option<usize> {
+pub fn top_character(view: &NSTextView, top: f64) -> Option<usize> {
     let (layout, container) = (unsafe { view.layoutManager() }?, unsafe { view.textContainer() }?);
     let inset = view.textContainerInset();
     let point = NSPoint::new(inset.width + 4.0, (top - inset.height).max(0.0) + 1.0);
@@ -89,7 +89,7 @@ fn top_character(view: &NSTextView, top: f64) -> Option<usize> {
 }
 
 /// Where `character` sits down `view`, in its own coordinates.
-fn y_of(view: &NSTextView, character: usize) -> Option<f64> {
+pub fn y_of(view: &NSTextView, character: usize) -> Option<f64> {
     let (layout, container) = (unsafe { view.layoutManager() }?, unsafe { view.textContainer() }?);
     let length = unsafe { view.textStorage() }?.length();
     if length == 0 {

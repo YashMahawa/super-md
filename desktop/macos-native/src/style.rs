@@ -17,7 +17,7 @@ use objc2_foundation::{
     NSRectEdge, NSSize, NSString,
 };
 use serde_json::Value;
-use smd_document::{Block, BlockKind, FormulaImage, Run, RunKind, BOLD, ITALIC, KBD, STRIKE, SUB, SUP};
+use smd_document::{Block, BlockKind, Run, RunKind, BOLD, ITALIC, KBD, STRIKE, SUB, SUP};
 
 thread_local! {
     static READING: std::cell::Cell<f64> = const { std::cell::Cell::new(80.0 / 3.0) };
@@ -242,26 +242,9 @@ fn in_block(style: &NSMutableParagraphStyle, block: Retained<NSTextBlock>) {
     style.setTextBlocks(&NSArray::from_retained_slice(&[block]));
 }
 
-/// Formulas typeset ahead, found by their TeX and display style, so a
-/// block Read skips (a folded callout, a closed `<details>`, a callout's
-/// title) never shifts the formulas after it onto the wrong runs.
-struct Formulas(std::collections::HashMap<(String, bool), FormulaImage>);
-
-impl Formulas {
-    fn new(snippets: &[smd_document::MathSnippet], images: Vec<Option<FormulaImage>>) -> Self {
-        let pairs = snippets.iter().zip(images).filter_map(|(snippet, image)| Some(((snippet.tex.clone(), snippet.display), image?)));
-        Self(pairs.collect())
-    }
-
-    fn get(&self, run: &Run) -> Option<&FormulaImage> {
-        self.0.get(&(run.text.clone(), run.kind == RunKind::DisplayMath))
-    }
-}
-
 struct Writer<'a> {
     out: Retained<NSMutableAttributedString>,
     page: &'a Page<'a>,
-    formulas: Formulas,
     /// Tallest a figure may be (step cards keep theirs shorter, as GTK).
     max_height: f64,
     /// The presenter: one deck, full screen.
@@ -309,8 +292,8 @@ impl Writer<'_> {
                 shade: code.then(|| ink.code.clone()),
             };
             if math {
-                let image = self.formulas.get(run);
-                if let Some(picture) = image.and_then(|image| crate::math::attachment(image, size, self.page.scale, ink.text_rgb)) {
+                let picture = crate::pictures::formula(&run.text, run.kind == RunKind::DisplayMath, size, self.page.scale, ink.text_rgb);
+                if let Some(picture) = picture {
                     if let (RunKind::DisplayMath, Some(tag)) = (run.kind, run.tag.as_deref()) {
                         // GTK's numbered equation: the formula centred on the
                         // line, its number ("(3)") at the right margin.
@@ -376,42 +359,11 @@ impl Writer<'_> {
         }
     }
 
-    /// A local picture as an attachment, shrunk to fit `room`.
+    /// A local picture as an attachment, shrunk to fit `room` (an SVG
+    /// recoloured for the page, as GTK draws one).
     fn picture(&self, target: &str, room: f64) -> Option<Retained<NSAttributedString>> {
         let path = crate::layout::picture_path(target, self.page.folder)?;
-        if !path.is_file() {
-            return None;
-        }
-        let vector = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
-        let (image, size) = if vector {
-            // Recoloured for the page, as GTK draws an SVG picture.
-            let svg = std::fs::read_to_string(&path).ok()?;
-            let svg = crate::visual::themed(&svg, &self.page.ink.media);
-            crate::figures::svg_image(&svg, self.page.scale, |natural| crate::layout::fit(natural, room))?
-        } else {
-            let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(&path.to_string_lossy()))?;
-            // Pixels, as a browser and the GTK app size a picture: a photo's
-            // DPI (577 in some scans) would otherwise shrink it to a stamp.
-            let pixels = image
-                .representations()
-                .firstObject()
-                .map(|rep| (rep.pixelsWide() as f64, rep.pixelsHigh() as f64))
-                .filter(|(w, h)| *w > 0.0 && *h > 0.0);
-            let size = pixels.unwrap_or_else(|| {
-                let size = image.size();
-                (size.width, size.height)
-            });
-            (image, size)
-        };
-        let (width, height) = crate::layout::fit(size, room);
-        if width <= 0.0 || height <= 0.0 {
-            return None;
-        }
-        image.setSize(NSSize::new(width, height));
-        let attachment = NSTextAttachment::new();
-        attachment.setImage(Some(&image));
-        attachment.setBounds(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height)));
-        Some(NSAttributedString::attributedStringWithAttachment(&attachment))
+        crate::pictures::picture(&path, self.page.ink.media, room, self.page.scale)
     }
 
     fn paragraph_block(&mut self, block: &Block) {
@@ -577,22 +529,16 @@ impl Writer<'_> {
     /// `false` when it does not render (it then shows as code).
     fn figure(&mut self, block: &Block) -> bool {
         let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
-        let Some(svg) = crate::visual::svg(&block.language, &source, &self.page.ink.media) else { return false };
+        if crate::visual::kind(&block.language).is_none_or(|kind| kind == crate::visual::Kind::Steps) {
+            return false;
+        }
         // In a callout the panel is the quote: no extra indent, its padding off the room.
         let quote_depth = block.quote_depth.saturating_sub(u8::from(self.callout.is_some()));
         let indent = crate::hang::indent(block.list_depth, quote_depth);
         let room = (self.page.width - indent - if self.callout.is_some() { 2.0 * CALLOUT_PAD.0 } else { 0.0 }).max(80.0);
-        let max_height = self.max_height;
-        let Some((image, (width, height))) =
-            crate::figures::svg_image(&svg, self.page.scale, |natural| crate::visual::fit_block(&block.language, natural, room, max_height))
-        else {
-            return false;
-        };
-        image.setSize(NSSize::new(width, height));
-        let attachment = NSTextAttachment::new();
-        attachment.setImage(Some(&image));
-        attachment.setBounds(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height)));
-        let picture = NSAttributedString::attributedStringWithAttachment(&attachment);
+        let svg = crate::render_cache::SvgKey::Block { language: block.language.clone(), source, look: self.page.ink.media };
+        let fit = crate::pictures::Fit::Block { language: block.language.clone(), room, max_height: self.max_height };
+        let Some((picture, _)) = crate::pictures::figure(svg, fit, self.page.scale) else { return false };
         let para = paragraph(8.0, 18.0, indent, 1.0);
         para.setAlignment(NSTextAlignment::Center);
         if let Some((panel, _)) = &self.callout {
@@ -746,7 +692,9 @@ impl Writer<'_> {
                 let saved = std::mem::replace(&mut self.out, NSMutableAttributedString::new());
                 let para = paragraph(0.0, 0.0, 0.0, 1.25);
                 if let Some(runs) = cells.get(column) {
-                    self.runs(runs, body(), &para, row.table_header, false, room - edge);
+                    // A cell is measured once: a formula or picture that
+                    // lands later lays the table out again.
+                    crate::pictures::relayout(|| self.runs(runs, body(), &para, row.table_header, false, room - edge));
                 }
                 let piece = std::mem::replace(&mut self.out, saved);
                 let (word, object, one) = measure_cell(&piece);
@@ -977,13 +925,19 @@ fn tagged(target: &NSMutableAttributedString, picture: &NSAttributedString, para
 
 /// The presenter's page: one deck alone, its pictures up to `pictures` tall.
 pub fn presenter(source: &str, page: &Page, pictures: f64) -> Retained<NSMutableAttributedString> {
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, formulas: Formulas(Default::default()), max_height: pictures, presenting: true, sizes: Vec::new(), prefix: None };
+    crate::pictures::begin();
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, max_height: pictures, presenting: true, sizes: Vec::new(), prefix: None };
     writer.card(source, 0.0);
     writer.out
 }
 
 /// Read mode: the note as the reader sees it.
+///
+/// Formulas, figures and pictures not drawn yet are placeholders inside
+/// `pictures::deferring(true, ..)`, their jobs and slots then taken from
+/// `pictures`; otherwise they are drawn here.
 pub fn read(source: &str, page: &Page) -> Retained<NSMutableAttributedString> {
+    crate::pictures::begin();
     read_with(source, page, PAGE_FIGURE)
 }
 
@@ -1086,8 +1040,7 @@ impl Writer<'_> {
         let svg = regex::Regex::new(r##"fill="#[0-9a-fA-F]{3,6}""##)
             .map(|fill| fill.replace_all(callout_icon(kind), format!("fill=\"{ink}\"").as_str()).into_owned())
             .unwrap_or_else(|_| callout_icon(kind).to_string());
-        if let Some((image, _)) = crate::figures::svg_image(&svg, self.page.scale, |_| (size, size)) {
-            image.setSize(NSSize::new(size, size));
+        if let Some(image) = crate::pictures::icon(&svg, size, self.page.scale) {
             let attachment = NSTextAttachment::new();
             attachment.setImage(Some(&image));
             // Centred on the title's x-height, as GTK places it.
@@ -1107,9 +1060,8 @@ impl Writer<'_> {
         let tint = callout_rgb(accent);
         for run in title {
             let formula = matches!(run.kind, RunKind::Math | RunKind::DisplayMath)
-                .then(|| self.formulas.get(run))
-                .flatten()
-                .and_then(|image| crate::math::attachment(image, body(), self.page.scale, tint));
+                .then(|| crate::pictures::formula(&run.text, run.kind == RunKind::DisplayMath, body(), self.page.scale, tint))
+                .flatten();
             match formula {
                 Some(picture) => append_attachment(&self.out, &picture, &look.paragraph),
                 None => append(&self.out, &run.text, &look),
@@ -1142,7 +1094,7 @@ fn callout_hex(color: &NSColor) -> String {
 fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAttributedString> {
     // Raw HTML's common tags render, as GTK's Read (`rich_presentation_html`).
     let blocks = smd_document::rich_presentation_html(source);
-    // Every formula of the note in one engine pass.
+    // Every formula of the note in one engine pass (when drawn here).
     let snippets: Vec<smd_document::MathSnippet> = blocks
         .iter()
         .filter(|block| block.kind != BlockKind::Code)
@@ -1153,9 +1105,9 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
     let mut snippets = snippets;
     snippets.sort_by(|a, b| (&a.tex, a.display).cmp(&(&b.tex, b.display)));
     snippets.dedup_by(|a, b| a.tex == b.tex && a.display == b.display);
-    let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
-    let formulas = Formulas::new(&snippets, formulas);
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas, max_height, presenting: false, callout: None, fold: None, sizes: Vec::new(), prefix: None };
+    let ahead: Vec<(String, bool)> = snippets.into_iter().map(|snippet| (snippet.tex, snippet.display)).collect();
+    crate::pictures::typeset_ahead(&ahead);
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, max_height, presenting: false, callout: None, fold: None, sizes: Vec::new(), prefix: None };
     let mut index = 0;
     let mut headings = 0;
     let mut callouts = 0;

@@ -22,6 +22,7 @@ use crate::settings::Settings;
 use crate::style;
 
 mod pictures;
+mod fill;
 mod perf;
 mod windows;
 
@@ -95,6 +96,17 @@ pub struct State {
     /// Pictures pasted or dropped while Untitled, waiting in the new-note
     /// folder's `assets/`: the first save moves them beside the note.
     untitled_assets: RefCell<Vec<PathBuf>>,
+    /// Read's and Split's placeholders waiting for pictures (`fill.rs`),
+    /// and whether one needs the view rendered again when all have landed.
+    read_slots: RefCell<crate::pictures::Slots>,
+    split_slots: RefCell<crate::pictures::Slots>,
+    read_again: Cell<bool>,
+    split_again: Cell<bool>,
+    /// The fill timer runs; the drawing thread's count it last saw.
+    watching: Cell<bool>,
+    landed_seen: Cell<u64>,
+    /// For the probe: when pictures were first asked for.
+    pictures_asked: Cell<Option<std::time::Instant>>,
 }
 
 define_class!(
@@ -1188,13 +1200,24 @@ impl Delegate {
                 let width = self.text_width();
                 self.ivars().laid_width.set(width);
                 let page = style::Page { scale, ink: &ink, folder: folder.as_deref(), width, steps: Some(&self.ivars().steps) };
-                style::read(&source, &page)
+                // Text first: formulas, figures and pictures not drawn yet
+                // fill in as the drawing thread finishes them.
+                let content = crate::pictures::deferring(true, || style::read(&source, &page));
+                *self.ivars().read_slots.borrow_mut() = crate::pictures::take_slots();
+                self.ivars().read_again.set(false);
+                content
             }
             Mode::Source | Mode::Split => style::source(&source, &ink),
             Mode::Live => style::live(&source, &ink),
         };
         let scroll = self.ivars().scroll.get();
         let origin = scroll.map(|scroll| scroll.contentView().bounds().origin);
+        // Read keeps the block at the top in place (its pictures may have
+        // changed size), other modes the point.
+        let anchor = match (keep, mode == Mode::Read, scroll) {
+            (true, true, Some(scroll)) => fill::source_anchor(scroll, text),
+            _ => None,
+        };
         let selection = text.selectedRange();
         self.ivars().applying.set(true);
         if let Some(storage) = unsafe { text.textStorage() } {
@@ -1221,6 +1244,9 @@ impl Delegate {
                 let clip = scroll.contentView();
                 clip.scrollToPoint(origin);
                 scroll.reflectScrolledClipView(&clip);
+                if let Some(anchor) = anchor {
+                    fill::restore_source(scroll, text, anchor);
+                }
             }
             (false, Some(scroll), _) => {
                 // The very top, inset included (showing character 0 alone
@@ -1230,6 +1256,9 @@ impl Delegate {
                 scroll.reflectScrolledClipView(&clip);
             }
             _ => text.scrollRangeToVisible(objc2_foundation::NSRange::new(0, 0)),
+        }
+        if mode == Mode::Read {
+            self.draw_later(scroll.map_or(0.0, |scroll| fraction_down(scroll)));
         }
     }
 
@@ -1285,6 +1314,12 @@ impl Delegate {
         let source = self.ivars().source.borrow().clone();
         widgets.update(text, &source, &page, &look);
     }
+}
+
+/// How far down its document `scroll` shows, 0 to 1.
+fn fraction_down(scroll: &NSScrollView) -> f64 {
+    let height = scroll.documentView().map_or(0.0, |view| view.frame().size.height);
+    if height <= 0.0 { 0.0 } else { scroll.contentView().bounds().origin.y / height }
 }
 
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -2066,11 +2101,14 @@ impl Delegate {
             None => 400.0,
         };
         let page = style::Page { scale, ink: &ink, folder: folder.as_deref(), width, steps: None };
-        let content = style::read(&source, &page);
+        let content = crate::pictures::deferring(true, || style::read(&source, &page));
+        *self.ivars().split_slots.borrow_mut() = crate::pictures::take_slots();
+        self.ivars().split_again.set(false);
         self.ivars().split_busy.set(true);
         pane.fill(&content);
         self.ivars().split_busy.set(false);
         self.sync_split(false);
+        self.draw_later(fraction_down(&pane.scroll));
     }
 
     /// Re-render the reader a moment after typing stops.

@@ -5,47 +5,15 @@ use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSImage, NSMutableParagraphStyle, NSParagraphStyle, NSParagraphStyleAttributeName, NSTextBlock};
 use objc2_foundation::{NSArray, NSData, NSMutableAttributedString, NSMutableCopying, NSRange};
-use resvg::{tiny_skia, usvg};
-
-thread_local! {
-    /// System fonts, loaded once, so chart, tree and Mermaid labels draw.
-    /// External references in an SVG are never fetched (as in GTK).
-    static OPTIONS: usvg::Options<'static> = {
-        let mut options = usvg::Options::default();
-        options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-        options.font_family = "Helvetica Neue".to_owned();
-        let fonts = options.fontdb_mut();
-        fonts.load_system_fonts();
-        fonts.set_sans_serif_family("Helvetica Neue");
-        fonts.set_serif_family("Times New Roman");
-        fonts.set_monospace_family("Menlo");
-        options
-    };
-}
-
-/// Hard cap on a drawn figure's pixels per side.
-const MAX_PIXELS: f64 = 8192.0;
 
 /// An SVG drawn at the screen's `scale`, at `size` points (from the
-/// natural size: `size(natural)`).
+/// natural size: `size(natural)`), now (`render_cache` draws Read's own
+/// figures off the main thread).
 pub fn svg_image(svg: &str, scale: f64, size: impl FnOnce((f64, f64)) -> (f64, f64)) -> Option<(Retained<NSImage>, (f64, f64))> {
-    if svg.len() > 1_000_000 {
-        return None;
-    }
-    let tree = OPTIONS.with(|options| usvg::Tree::from_str(svg, options)).ok()?;
-    let natural = (f64::from(tree.size().width()), f64::from(tree.size().height()));
+    let natural = crate::render_cache::natural_size(svg)?;
     let (width, height) = size(natural);
-    if width < 1.0 || height < 1.0 {
-        return None;
-    }
-    let pixels = (width * scale).ceil().clamp(1.0, MAX_PIXELS) as u32;
-    let rows = (height * scale).ceil().clamp(1.0, MAX_PIXELS) as u32;
-    let mut bitmap = tiny_skia::Pixmap::new(pixels, rows)?;
-    let zoom_x = pixels as f32 / tree.size().width();
-    let zoom_y = rows as f32 / tree.size().height();
-    resvg::render(&tree, tiny_skia::Transform::from_scale(zoom_x, zoom_y), &mut bitmap.as_mut());
-    let png = bitmap.encode_png().ok()?;
-    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png))?;
+    let png = crate::render_cache::svg_png(svg, (width, height), scale)?;
+    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png.png))?;
     Some((image, (width, height)))
 }
 

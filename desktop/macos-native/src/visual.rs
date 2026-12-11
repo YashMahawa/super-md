@@ -31,7 +31,7 @@ pub fn kind(language: &str) -> Option<Kind> {
 
 /// The page a figure sits on: its paper and an ink with 4.5:1 contrast,
 /// as GTK's `Skin::media_look`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Look {
     pub paper: [u8; 3],
     pub ink: [u8; 3],
