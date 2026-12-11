@@ -136,7 +136,19 @@ define_class!(
             }
             let first = layout.characterIndexForGlyphAtIndex(glyphs.location);
             let last = layout.characterIndexForGlyphAtIndex(glyphs.location + glyphs.length - 1);
-            let Some(height) = hidden.iter().filter(|block| block.start >= first && block.start <= last).map(|block| block.size.height).reduce(f64::max) else { return Bool::NO };
+            let Some(height) = hidden.iter().filter(|block| block.start >= first && block.start <= last).map(|block| block.size.height).reduce(f64::max) else {
+                // A block's later lines fold away under its widget, as
+                // GTK's hidden text does, leaving no gap below it.
+                if holding(&hidden, first).is_some_and(|block| first > block.start) {
+                    unsafe {
+                        (*rect).size.height = 0.0;
+                        (*used).size.height = 0.0;
+                        *baseline = 0.0;
+                    }
+                    return Bool::YES;
+                }
+                return Bool::NO;
+            };
             unsafe {
                 let (rect, used, baseline) = (&mut *rect, &mut *used, &mut *baseline);
                 if rect.size.height >= height {
