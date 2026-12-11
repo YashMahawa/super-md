@@ -2192,6 +2192,9 @@ impl Delegate {
     /// person's click arrives.
     fn probe_click(&self, name: &str) {
         use crate::chrome_layout::Command;
+        if let Some(target) = name.strip_prefix("link:") {
+            return self.probe_click_link(target);
+        }
         let command = match name {
             "settings" => Command::Settings,
             "export" => Command::Export,
@@ -2227,6 +2230,52 @@ impl Delegate {
             }
         }
         eprintln!("reze-probe click {name} at {:.0},{:.0}", point.x, point.y);
+    }
+}
+
+impl Delegate {
+    /// For the probe: a real click on the first text in Read linking to
+    /// `target`, through the page's click monitor.
+    fn probe_click_link(&self, target: &str) {
+        let (Some(text), Some(window)) = (self.ivars().text.get(), self.ivars().window.get()) else { return };
+        let (Some(storage), Some(layout), Some(container)) = (unsafe { text.textStorage() }, unsafe { text.layoutManager() }, unsafe { text.textContainer() }) else { return };
+        let length = storage.length();
+        let mut at = 0;
+        let mut found = None;
+        while at < length {
+            let mut span = objc2_foundation::NSRange::new(0, 0);
+            let value = unsafe { storage.attribute_atIndex_effectiveRange(objc2_app_kit::NSLinkAttributeName, at, &mut span) };
+            if value.and_then(|value| value.downcast::<NSString>().ok()).is_some_and(|link| link.to_string() == target) {
+                found = Some(span);
+                break;
+            }
+            at = (span.location + span.length).max(at + 1);
+        }
+        let Some(span) = found else { return eprintln!("reze-probe click link:{target}: not found") };
+        layout.ensureLayoutForTextContainer(&container);
+        let glyphs = unsafe { layout.glyphRangeForCharacterRange_actualCharacterRange(objc2_foundation::NSRange::new(span.location, 1), std::ptr::null_mut()) };
+        let rect = layout.boundingRectForGlyphRange_inTextContainer(glyphs, &container);
+        let origin = text.textContainerOrigin();
+        let inside = NSPoint::new(rect.origin.x + origin.x + rect.size.width / 2.0, rect.origin.y + origin.y + rect.size.height / 2.0);
+        text.scrollRangeToVisible(span);
+        let point = text.convertPoint_toView(inside, None);
+        let app = NSApplication::sharedApplication(self.mtm());
+        for kind in [objc2_app_kit::NSEventType::LeftMouseDown, objc2_app_kit::NSEventType::LeftMouseUp] {
+            if let Some(event) = objc2_app_kit::NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind,
+                point,
+                objc2_app_kit::NSEventModifierFlags::empty(),
+                0.0,
+                window.windowNumber(),
+                None,
+                0,
+                1,
+                1.0,
+            ) {
+                app.postEvent_atStart(&event, false);
+            }
+        }
+        eprintln!("reze-probe click link:{target} at {:.0},{:.0}", point.x, point.y);
     }
 }
 
