@@ -1,4 +1,5 @@
-use smd_document::{live_layout, LiveDecoration, LiveStyle};
+use crate::live_inline::Art;
+use smd_document::{live_elements_html, live_layout, LiveDecoration, LiveStyle};
 use std::ffi::c_void;
 use std::ops::Range;
 use std::ptr::null_mut;
@@ -50,6 +51,20 @@ impl Shown {
     }
 }
 
+/// An inline formula or picture (see `live_inline`) in the editor.
+pub struct Placed {
+    /// Its Markdown, in UTF-16 offsets.
+    pub range: Range<i32>,
+    pub art: Art,
+    /// Its Markdown shows: the caret is on its line.
+    pub revealed: bool,
+    /// Width, height and depth below the baseline, in logical pixels.
+    pub size: [f32; 3],
+    /// The characters keeping its room (UTF-16 offsets), when it is drawn.
+    pub kept: Vec<i32>,
+    pub room: Option<crate::live_inline::Room>,
+}
+
 /// Live's look, beyond the text: rules, bullets, task boxes and blocks.
 #[derive(Clone, Copy)]
 pub struct Ink {
@@ -79,6 +94,10 @@ pub struct Projection {
     /// underlined as Read's.
     rules: Vec<Range<i32>>,
     heading_rules: Vec<Range<i32>>,
+    /// Inline formulas and pictures whose pictures are ready.
+    inline: Vec<Placed>,
+    /// Pictures inline items near the viewport still wait for.
+    missing: Vec<Art>,
 }
 
 /// Rule-height lines: one pixel's worth of twips at 96 dpi.
@@ -98,6 +117,7 @@ impl Projection {
         em: u32,
         source: Option<u32>,
         heights: &dyn Fn(&str) -> Option<i32>,
+        art: &dyn Fn(&Art) -> Option<Option<[f32; 3]>>,
     ) -> Option<Self> {
         let accent = ink.accent;
         let canvas = ink.canvas;
@@ -143,8 +163,15 @@ impl Projection {
         let dpi = GetDpiForWindow(edit).max(96) as i32;
         // The blocks Read draws in place of their lines, as GTK's Live.
         let mut shown = Vec::new();
+        let elements = if source { Vec::new() } else { live_elements_html(text) };
+        let projected = if source {
+            Vec::new()
+        } else {
+            crate::live_blocks::projected_with(text, &elements, &spans, &decorations)
+        };
+        let block_bytes: Vec<Range<usize>> = projected.iter().map(|block| block.bytes.clone()).collect();
         if !source {
-            for block in crate::live_blocks::projected(text, &spans, &decorations) {
+            for block in projected {
                 let range = offsets[block.bytes.start]..offsets[block.bytes.end];
                 if range.start >= styled.end || range.end < styled.start {
                     continue;
@@ -178,6 +205,39 @@ impl Projection {
             }
         }
         let rendered = |at: i32| shown.iter().any(|block| !block.revealed && block.lines[0] <= at && at <= block.end);
+        // Inline formulas and pictures, drawn where their pictures are ready.
+        let mut inline = Vec::new();
+        let mut missing = Vec::new();
+        for item in crate::live_inline::inline(text, &elements, &block_bytes, &spans) {
+            let range = offsets[item.bytes.start]..offsets[item.bytes.end];
+            if !overlaps(&range, &styled) {
+                continue;
+            }
+            let picture = match art(&item.art) {
+                None => {
+                    if !missing.contains(&item.art) {
+                        missing.push(item.art.clone());
+                    }
+                    continue;
+                }
+                Some(None) => continue,
+                Some(Some(picture)) => picture,
+            };
+            let size = crate::live_inline::size(&item.art, picture, em as f32, item.scale, item.sized);
+            let room = crate::live_inline::room(&text[item.bytes.clone()], size, em as f32 * item.scale);
+            let kept = room
+                .as_ref()
+                .map(|room| room.kept.iter().map(|at| range.start + *at as i32).collect())
+                .unwrap_or_default();
+            inline.push(Placed {
+                revealed: crate::live_blocks::revealed(&range, &line),
+                range,
+                art: item.art,
+                size,
+                kept,
+                room,
+            });
+        }
         let in_code: Vec<Range<usize>> = spans
             .iter()
             .filter(|span| span.style == LiveStyle::Code)
@@ -313,7 +373,12 @@ impl Projection {
             for block in shown.iter().filter(|block| !block.revealed) {
                 collapse(edit, block, dpi);
             }
+            for item in inline.iter().filter(|item| !item.revealed) {
+                keep_room(edit, item, canvas);
+            }
         })?;
+        // A drawn item's marks stay hidden until it is revealed as a whole.
+        markers.retain(|marker| !inline.iter().any(|item| !item.revealed && item.room.is_some() && overlaps(marker, &item.range)));
         let rules = rule_bytes
             .iter()
             .map(|range| offsets[range.start]..offsets[range.end])
@@ -338,7 +403,14 @@ impl Projection {
             boxes,
             rules,
             heading_rules,
+            inline,
+            missing,
         })
+    }
+
+    /// Pictures inline items wait for.
+    pub fn missing(&self) -> Vec<Art> {
+        self.missing.clone()
     }
 
     pub fn viewport_changed(&self, top: i32) -> bool {
@@ -359,6 +431,10 @@ impl Projection {
             .shown
             .iter()
             .any(|block| block.revealed != crate::live_blocks::revealed(&block.range(), &line))
+            || self
+                .inline
+                .iter()
+                .any(|item| item.room.is_some() && item.revealed != crate::live_blocks::revealed(&item.range, &line))
         {
             return true;
         }
@@ -410,7 +486,7 @@ impl Projection {
 
     /// Draw what Rich Edit cannot: rules, bullets and task boxes, over a
     /// fresh paint of the editor.
-    pub unsafe fn paint(&self, edit: HWND) {
+    pub unsafe fn paint(&self, edit: HWND, art: &mut crate::live_art::LiveArt) {
         if self.source {
             return;
         }
@@ -506,7 +582,74 @@ impl Projection {
             DeleteObject(inner as _);
             DeleteObject(pen as _);
         }
+        // Inline formulas and pictures over the room their Markdown keeps:
+        // left at the first kept character, on the line's baseline.
+        let drawn: Vec<&Placed> = self
+            .inline
+            .iter()
+            .filter(|item| !item.revealed && item.kept.len() >= 3 && visible(item.range.start))
+            .collect();
+        if !drawn.is_empty() {
+            if let Some(doc) = document(edit) {
+                let scale = dpi as f32 / 96.0;
+                for item in drawn {
+                    let (Some(left), Some(base)) = (point(&doc, item.kept[0]), point(&doc, item.kept[1])) else {
+                        continue;
+                    };
+                    let [width, height, descent] = item.size.map(|value| value * scale);
+                    let (width, height) = (width.round() as i32, height.round() as i32);
+                    let top = base.y - (height as f32 - descent).round() as i32;
+                    art.paint(dc, &item.art, left.x, top, width, height);
+                }
+            }
+        }
         ReleaseDC(edit, dc);
+    }
+}
+
+/// A character's left edge on its line's baseline, in client pixels.
+unsafe fn point(doc: &ITextDocument, at: i32) -> Option<POINT> {
+    // tomStart | TA_BASELINE | tomClientCoord | tomAllowOffClient
+    let range = doc.Range(at, at + 1).ok()?;
+    let mut point = POINT::default();
+    range
+        .GetPoint(tomConstants(32 | 24 | 256 | 512), &mut point.x, &mut point.y)
+        .ok()?;
+    Some(point)
+}
+
+/// Keep an inline item's room (see `live_inline::room`): its Markdown
+/// hidden but for a few characters in the page's colour, sized to the
+/// picture's width, the first raised and the last lowered to its height.
+unsafe fn keep_room(edit: HWND, item: &Placed, canvas: u32) {
+    let Some(room) = item.room.as_ref() else { return };
+    // Kept characters first, then the gaps between them: Rich Edit moves a
+    // selection out of hidden text, so nothing is selected inside it.
+    let last = item.kept.len() - 1;
+    for (index, at) in item.kept.iter().enumerate() {
+        let mut style = CHARFORMAT2W::default();
+        style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE | CFM_STRIKEOUT | CFM_COLOR | CFM_OFFSET;
+        style.Base.crTextColor = COLORREF(canvas);
+        face(&mut style, "JetBrains Mono");
+        size(&mut style, ((room.size * 15.0).round() as i32).max(1));
+        style.Base.yOffset = if index == 0 {
+            (room.rise * 15.0).round() as i32
+        } else if index == last {
+            -(room.drop * 15.0).round() as i32
+        } else {
+            0
+        };
+        apply(edit, &(*at..*at + 1), style);
+    }
+    let mut hide = CHARFORMAT2W::default();
+    hide.Base.dwMask = CFM_HIDDEN;
+    hide.Base.dwEffects = CFE_HIDDEN;
+    let mut from = item.range.start;
+    for at in item.kept.iter().copied().chain([item.range.end]) {
+        if at > from {
+            apply(edit, &(from..at), hide);
+        }
+        from = at + 1;
     }
 }
 
@@ -595,7 +738,7 @@ pub fn blend(a: u32, b: u32, percent: u32) -> u32 {
 fn normal(ink: u32, em: u32) -> CHARFORMAT2W {
     let mut style = CHARFORMAT2W::default();
     style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_UNDERLINETYPE;
-    style.Base.dwMask |= CFM_COLOR;
+    style.Base.dwMask |= CFM_COLOR | CFM_OFFSET;
     style.Base.crTextColor = COLORREF(ink);
     size(&mut style, (em * 15) as i32);
     face(&mut style, crate::fonts::body());
@@ -605,7 +748,7 @@ fn normal(ink: u32, em: u32) -> CHARFORMAT2W {
 /// Source's reset: effects and colour only, keeping Source's own font and size.
 fn plain(ink: u32) -> CHARFORMAT2W {
     let mut style = CHARFORMAT2W::default();
-    style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_UNDERLINETYPE | CFM_COLOR;
+    style.Base.dwMask = CFM_HIDDEN | CFM_BOLD | CFM_ITALIC | CFM_STRIKEOUT | CFM_UNDERLINE | CFM_UNDERLINETYPE | CFM_COLOR | CFM_OFFSET;
     style.Base.crTextColor = COLORREF(ink);
     style
 }

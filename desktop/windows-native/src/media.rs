@@ -81,6 +81,22 @@ pub fn render(
     rendered
 }
 
+/// One picture by its Markdown target, as Read draws it (Live's inline
+/// pictures).
+pub fn image(
+    source: Option<&Source>,
+    target: &str,
+    colors: &mermaid::Palette,
+    svg: &mut Option<usvg::Options<'static>>,
+) -> Option<Picture> {
+    let (mime, bytes) = asset(source, target)?;
+    if mime == "image/svg+xml" {
+        themed_svg(&bytes, colors, svg)
+    } else {
+        raster_picture(&bytes, colors)
+    }
+}
+
 pub fn render_engine_visuals(
     engine: &Path,
     blocks: &[Block],

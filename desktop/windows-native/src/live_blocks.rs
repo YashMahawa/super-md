@@ -5,7 +5,7 @@
 //! lines become which block, when they show their source, how the editor
 //! makes room for them, and the clickable task boxes.
 
-use smd_document::{live_elements_html, LiveDecoration, LiveElement, LiveSpan, LiveStyle};
+use smd_document::{LiveDecoration, LiveElement, LiveSpan, LiveStyle};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,12 +50,17 @@ const FENCED: [(&str, Kind); 4] = [
 
 /// The blocks of `text` Live renders, in order, none sharing a line.
 /// `spans` and `decorations` are `live_layout(text, true)`'s.
-pub fn projected(text: &str, spans: &[LiveSpan], decorations: &[LiveDecoration]) -> Vec<Projected> {
+/// `elements` are `live_elements_html(text)`'s.
+pub fn projected_with(
+    text: &str,
+    elements: &[(Range<i32>, LiveElement)],
+    spans: &[LiveSpan],
+    decorations: &[LiveDecoration],
+) -> Vec<Projected> {
     // (range, kind, must the lines hold nothing else, may text precede it)
     let mut found: Vec<(Range<usize>, Kind, bool)> = Vec::new();
-    let elements = live_elements_html(text);
     let mut walker = CharBytes::new(text);
-    for (range, element) in &elements {
+    for (range, element) in elements {
         let (Ok(start), Ok(end)) = (usize::try_from(range.start), usize::try_from(range.end)) else {
             continue;
         };
@@ -293,18 +298,18 @@ fn dedented(lines: &str) -> (String, usize) {
 }
 
 /// Character offsets to bytes, walking forward (elements come in order).
-struct CharBytes<'a> {
+pub struct CharBytes<'a> {
     text: &'a str,
     chars: usize,
     byte: usize,
 }
 
 impl<'a> CharBytes<'a> {
-    fn new(text: &'a str) -> Self {
+    pub fn new(text: &'a str) -> Self {
         Self { text, chars: 0, byte: 0 }
     }
 
-    fn byte(&mut self, chars: usize) -> usize {
+    pub fn byte(&mut self, chars: usize) -> usize {
         if chars < self.chars {
             self.chars = 0;
             self.byte = 0;
@@ -323,10 +328,11 @@ impl<'a> CharBytes<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smd_document::live_elements_html;
 
     fn blocks(text: &str) -> Vec<Projected> {
         let (spans, decorations) = smd_document::live_layout(text, true);
-        projected(text, &spans, &decorations)
+        projected_with(text, &live_elements_html(text), &spans, &decorations)
     }
 
     fn kinds(text: &str) -> Vec<(Kind, &str)> {

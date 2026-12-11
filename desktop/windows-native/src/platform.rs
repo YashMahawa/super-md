@@ -382,6 +382,8 @@ struct Window {
     live_needs_parse: Cell<bool>,
     /// Live's rendered blocks: Read surfaces inside the editor.
     live_embeds: RefCell<crate::live_embeds::Embeds>,
+    /// Pictures for Live's inline formulas and images.
+    live_art: RefCell<crate::live_art::LiveArt>,
     /// Set while the rendered blocks are being laid over the editor.
     placing: Cell<bool>,
     tabs: Cell<HWND>,
@@ -3619,6 +3621,12 @@ impl Window {
                 previous.clear(source, self.colors().text);
             }
             let colors = self.colors();
+            let palette = self.media_palette();
+            let origin = self.media_origin();
+            self.live_art
+                .borrow_mut()
+                .prepare(colors.text, &palette, origin.as_ref().map(|origin| origin.path.clone()));
+            let art = self.live_art.borrow();
             let embeds = self.live_embeds.borrow();
             let projection = live::Projection::install(
                 source,
@@ -3648,12 +3656,28 @@ impl Window {
                     mix(0) | mix(8) | mix(16)
                 }),
                 &|markdown| embeds.height(markdown),
+                &|wanted| art.picture(wanted),
             );
             drop(embeds);
+            drop(art);
+            if let Some(projection) = projection.as_ref() {
+                let missing = projection.missing();
+                if !missing.is_empty() {
+                    self.live_art
+                        .borrow_mut()
+                        .request(missing, GetParent(source), origin, palette);
+                }
+            }
             self.live.replace(projection);
             self.sync_embeds();
         }
         self.populating.set(false);
+        if reinstall {
+            // Placing the blocks can paint the editor at once, while Live's
+            // own marks (bullets, rules, inline pictures) are not drawn;
+            // paint it again now that they can be.
+            InvalidateRect(source, null(), 0);
+        }
     }
 
     /// Lay Live's rendered blocks (Read surfaces) over the room the editor
@@ -5493,9 +5517,9 @@ unsafe extern "system" fn edit_proc(
         // Rules, bullets and task boxes over a fresh paint, and again after
         // typing, which Rich Edit draws straight to the screen.
         if matches!(msg, WM_PAINT | WM_CHAR | WM_KEYDOWN | WM_MOUSEWHEEL | WM_VSCROLL | EM_REPLACESEL) {
-            if let Ok(live) = window.live.try_borrow() {
+            if let (Ok(live), Ok(mut art)) = (window.live.try_borrow(), window.live_art.try_borrow_mut()) {
                 if let Some(projection) = live.as_ref() {
-                    projection.paint(hwnd);
+                    projection.paint(hwnd, &mut art);
                 }
             }
         }
@@ -5768,6 +5792,12 @@ unsafe extern "system" fn window_proc(
         READER_MEDIA => window.view_media(hwnd, wparam),
         READER_STEP => window.step_action(hwnd, wparam, lparam),
         READER_RUN => window.run_cell(hwnd, wparam),
+        crate::live_art::READY => {
+            let news = window.live_art.borrow_mut().receive();
+            if news && matches!(window.mode.get(), Mode::Live) {
+                window.refresh_live(true);
+            }
+        }
         CELL_DONE if lparam != 0 => {
             let (key, view) = *Box::from_raw(lparam as *mut (u64, crate::python::CellView));
             window.cell_runs.borrow_mut().remove(&key);
@@ -6270,6 +6300,7 @@ pub fn run() {
         live_parked: Cell::new(None),
         live_needs_parse: Cell::new(false),
         live_embeds: RefCell::default(),
+        live_art: RefCell::default(),
         placing: Cell::new(false),
         bar_seen: Cell::new(None),
         bar_hover: Cell::new(false),

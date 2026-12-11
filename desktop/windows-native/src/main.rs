@@ -38,7 +38,11 @@ mod live;
 #[cfg(any(windows, test))]
 mod live_blocks;
 #[cfg(windows)]
+mod live_art;
+#[cfg(windows)]
 mod live_embeds;
+#[cfg(any(windows, test))]
+mod live_inline;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
