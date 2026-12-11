@@ -259,6 +259,8 @@ struct Writer<'a> {
     fold: Option<(usize, bool)>,
     /// `<img width height>` of the paragraph being written.
     sizes: Vec<smd_document::html::ImageSize>,
+    /// Text put before the next paragraph's runs (a summary's chevron).
+    prefix: Option<&'static str>,
 }
 
 /// GTK's tallest picture in the page and in a step card.
@@ -444,6 +446,9 @@ impl Writer<'_> {
             if body.iter().all(|run| run.text.trim().is_empty() && run.kind == RunKind::Text) {
                 return;
             }
+        }
+        if let Some(prefix) = self.prefix.take() {
+            append(&self.out, prefix, &Look { font: font(size, false, false, false), color: ink.muted.clone(), paragraph: para.clone(), strike: false, shade: None });
         }
         self.runs(body, size, &para, block.kind == BlockKind::Heading, quote_depth > 0, room);
         let end = Look { font: font(size, false, false, false), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
@@ -814,7 +819,7 @@ fn tagged(target: &NSMutableAttributedString, picture: &NSAttributedString, para
 
 /// The presenter's page: one deck alone, its pictures up to `pictures` tall.
 pub fn presenter(source: &str, page: &Page, pictures: f64) -> Retained<NSMutableAttributedString> {
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true, sizes: Vec::new() };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true, sizes: Vec::new(), prefix: None };
     writer.card(source, 0.0);
     writer.out
 }
@@ -959,7 +964,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
         .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
         .collect();
     let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false, callout: None, fold: None, sizes: Vec::new() };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false, callout: None, fold: None, sizes: Vec::new(), prefix: None };
     let mut index = 0;
     let mut headings = 0;
     let mut callouts = 0;
@@ -1026,21 +1031,9 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
                 let details = block.details.unwrap_or_default();
                 let section = blocks[..index].iter().filter(|block| block.details.is_some()).count();
                 let open = details.open != page.steps.is_some_and(|steps| steps.details.borrow().contains(&section));
-                let mut summary = block.clone();
-                summary.details = None;
-                let chevron = Run {
-                    text: if open { "▾\u{2002}".into() } else { "▸\u{2002}".into() },
-                    kind: RunKind::Text,
-                    marks: 0,
-                    target: None,
-                    source_syntax: None,
-                    link: None,
-                    tag: None,
-                    anchors: Vec::new(),
-                };
-                summary.runs.insert(0, chevron);
+                writer.prefix = Some(if open { "▾\u{2002}" } else { "▸\u{2002}" });
                 let start = writer.out.length();
-                writer.paragraph_block(&summary);
+                writer.paragraph_block(block);
                 let range = objc2_foundation::NSRange::new(start, writer.out.length() - start);
                 unsafe {
                     writer.out.addAttribute_value_range(crate::steps::details_key(), &NSString::from_str(&section.to_string()), range);
