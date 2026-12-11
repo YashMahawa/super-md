@@ -28,6 +28,9 @@ mod drafts;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod images;
 mod note;
+// Handler timings for the performance probe.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod perf;
 #[cfg(target_os = "macos")]
 mod math;
 // Python cells: the interpreter, the runner and packages (platform-free).

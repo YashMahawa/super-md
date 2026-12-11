@@ -181,6 +181,18 @@ jobs:
             echo "{\"mode\":\"$name\",\"windowShownMs\":${shown:-0},\"rssMB\":$((${rss:-0}/1024))}" | tee -a probe/report.jsonl
             kill $pid 2>/dev/null || echo "$name: the app had quit" | tee -a probe/crashes.txt; wait $pid 2>/dev/null || true
           }
+          # Performance: a 250 KB note with about 1,400 formulas, timed
+          # through a scripted session (`app/perf.rs`, `reze-perf` lines in
+          # perf.log), and shots of its first screen in each mode.
+          long="$RUNNER_TEMP/long"; mkdir -p "$long/images"
+          cp desktop/macos-native/probe/images/* "$long/images/"
+          python3 desktop/macos-native/probe/make_long.py "$long/long.md"
+          export REZE_PERF=1
+          SHOT_WAIT=75 shot perf read '{"scheme":"light"}' "$long/long.md" --perf
+          unset REZE_PERF
+          shot perf-read read '{"scheme":"light"}' "$long/long.md" --scroll 0.5
+          shot perf-live live '{"scheme":"light"}' "$long/long.md" --scroll 0.5
+          shot perf-split read '{"scheme":"light"}' "$long/long.md" --mode split --scroll 0.5
           shot read read '{"scheme":"light"}'
           shot live live '{"scheme":"light"}'
           shot live-dark live '{"scheme":"dark"}' --scroll 0.3

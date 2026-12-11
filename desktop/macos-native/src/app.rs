@@ -22,6 +22,7 @@ use crate::settings::Settings;
 use crate::style;
 
 mod pictures;
+mod perf;
 mod windows;
 
 /// Room for the traffic lights before the header's first button.
@@ -132,8 +133,12 @@ define_class!(
             let mut spell_menu = false;
             let mut find: Option<String> = None;
             let mut images: Option<String> = None;
+            let mut perf = false;
             while let Some(arg) = args.next() {
-                if arg == "--settings" {
+                if arg == "--perf" {
+                    // For the probe: time a scripted session (`app/perf.rs`).
+                    perf = true;
+                } else if arg == "--settings" {
                     settings = true;
                 } else if arg == "--new-window" {
                     second = args.next().and_then(|path| path.into_string().ok());
@@ -268,6 +273,9 @@ define_class!(
             if let Some(start) = START.get() {
                 eprintln!("reze-probe shown-ms={}", start.elapsed().as_millis());
             }
+            if perf {
+                self.probe_perf();
+            }
         }
 
         #[unsafe(method(application:openURLs:))]
@@ -321,6 +329,7 @@ define_class!(
 
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) {
+            let _span = crate::perf::span("window-resize");
             let live = self.ivars().window.get().is_some_and(|window| window.inLiveResize());
             self.sync_chrome();
             if self.mode() == Mode::Split {
@@ -383,6 +392,7 @@ define_class!(
     unsafe impl NSTextDelegate for Delegate {
         #[unsafe(method(textDidChange:))]
         fn text_did_change(&self, _notification: &NSNotification) {
+            let _span = crate::perf::span("text-change");
             if self.ivars().applying.get() {
                 return;
             }
@@ -408,6 +418,7 @@ define_class!(
         /// stays in the middle of the page.
         #[unsafe(method(textViewDidChangeSelection:))]
         fn text_view_did_change_selection(&self, _notification: &NSNotification) {
+            let _span = crate::perf::span("selection");
             if !self.ivars().applying.get() && self.mode() == Mode::Live {
                 self.update_widgets();
             }
@@ -1160,6 +1171,7 @@ impl Delegate {
     /// Fill the text view for the current mode; `keep` holds the scroll
     /// position (a repaint), else the note shows from the top.
     fn render(&self, keep: bool) {
+        let _span = crate::perf::span("render");
         let Some(text) = self.ivars().text.get() else { return };
         self.apply_margins();
         if let Some(sidebar) = self.ivars().sidebar.get() {
@@ -1225,6 +1237,7 @@ impl Delegate {
     /// when a code fence opened or closed), setting attributes in place:
     /// the text, caret and undo stay as they are.
     fn restyle_live(&self, previous: &str) {
+        let _span = crate::perf::span("restyle");
         let Some(text) = self.ivars().text.get() else { return };
         let Some(storage) = (unsafe { text.textStorage() }) else { return };
         let source = self.ivars().source.borrow().clone();
@@ -1257,6 +1270,7 @@ impl Delegate {
     /// Live shows its block widgets for the caret where it is; other modes
     /// none.
     fn update_widgets(&self) {
+        let _span = crate::perf::span("widgets");
         let (Some(text), Some(widgets)) = (self.ivars().text.get(), self.ivars().widgets.get()) else { return };
         if self.mode() != Mode::Live {
             widgets.clear(text);
@@ -2041,6 +2055,7 @@ impl Delegate {
 
     /// Lay the reader out in Split's right pane, in step with the source.
     fn render_split(&self) {
+        let _span = crate::perf::span("split-render");
         let Some(pane) = self.ivars().split.get() else { return };
         let source = self.ivars().source.borrow().clone();
         let (_, ink) = self.ink();
