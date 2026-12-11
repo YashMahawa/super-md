@@ -692,6 +692,8 @@ impl Delegate {
         }
         window.makeKeyAndOrderFront(None);
         crate::steps::watch(self.retain());
+        let this = self.retain();
+        crate::cells::connect(move |event| this.cell_event(event));
         let app = NSApplication::sharedApplication(mtm);
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
@@ -852,6 +854,7 @@ impl Delegate {
             let target: &AnyObject = self;
             Settings::new(self.mtm(), target, sel!(schemeChosen:), sel!(accentChosen:))
         });
+        crate::python_settings::attach(&settings.window);
         let (scheme, _) = self.ink();
         settings.show(&self.ivars().appearance.borrow(), scheme);
     }
@@ -1877,6 +1880,9 @@ impl Delegate {
     /// A link in Read: a callout's fold, a place in the note, another note,
     /// a file or a web page.
     fn follow_link(&self, target: &str) {
+        if crate::cells::follow(target) {
+            return;
+        }
         if let Some(number) = target.strip_prefix(style::CALLOUT_LINK).and_then(|n| n.parse().ok()) {
             style::toggle_callout(number);
             self.render(true);
@@ -2328,6 +2334,24 @@ fn first_frame(visible: NSRect) -> NSRect {
         ),
         NSSize::new(width, height),
     )
+}
+
+/// Python cells (`crate::cells`): Read paints again when one starts or
+/// ends; "Set up Python" opens Settings › Python.
+impl Delegate {
+    fn cell_event(&self, event: crate::cells::Event) {
+        match event {
+            crate::cells::Event::Repaint => match self.mode() {
+                Mode::Read => self.render(true),
+                Mode::Split => self.render_split(),
+                _ => {}
+            },
+            crate::cells::Event::Settings => {
+                self.open_settings();
+                crate::python_settings::show();
+            }
+        }
+    }
 }
 
 #[cfg(test)]

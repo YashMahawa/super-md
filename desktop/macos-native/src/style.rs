@@ -242,8 +242,21 @@ fn in_block(style: &NSMutableParagraphStyle, block: Retained<NSTextBlock>) {
     style.setTextBlocks(&NSArray::from_retained_slice(&[block]));
 }
 
-/// Formulas typeset ahead, handed out in reading order.
-struct Formulas(std::vec::IntoIter<Option<FormulaImage>>);
+/// Formulas typeset ahead, found by their TeX and display style, so a
+/// block Read skips (a folded callout, a closed `<details>`, a callout's
+/// title) never shifts the formulas after it onto the wrong runs.
+struct Formulas(std::collections::HashMap<(String, bool), FormulaImage>);
+
+impl Formulas {
+    fn new(snippets: &[smd_document::MathSnippet], images: Vec<Option<FormulaImage>>) -> Self {
+        let pairs = snippets.iter().zip(images).filter_map(|(snippet, image)| Some(((snippet.tex.clone(), snippet.display), image?)));
+        Self(pairs.collect())
+    }
+
+    fn get(&self, run: &Run) -> Option<&FormulaImage> {
+        self.0.get(&(run.text.clone(), run.kind == RunKind::DisplayMath))
+    }
+}
 
 struct Writer<'a> {
     out: Retained<NSMutableAttributedString>,
@@ -296,8 +309,8 @@ impl Writer<'_> {
                 shade: code.then(|| ink.code.clone()),
             };
             if math {
-                let image = self.formulas.0.next().flatten();
-                if let Some(picture) = image.and_then(|image| crate::math::attachment(&image, size, self.page.scale, ink.text_rgb)) {
+                let image = self.formulas.get(run);
+                if let Some(picture) = image.and_then(|image| crate::math::attachment(image, size, self.page.scale, ink.text_rgb)) {
                     if let (RunKind::DisplayMath, Some(tag)) = (run.kind, run.tag.as_deref()) {
                         // GTK's numbered equation: the formula centred on the
                         // line, its number ("(3)") at the right margin.
@@ -319,12 +332,15 @@ impl Writer<'_> {
                         continue;
                     }
                     if run.kind == RunKind::DisplayMath {
+                        // Centred on its own line, as GTK sets a display formula.
                         append(&self.out, "\n", &look);
+                        let centred = objc2_foundation::NSMutableCopying::mutableCopy(&**para);
+                        centred.setAlignment(NSTextAlignment::Center);
+                        append_attachment(&self.out, &picture, &centred);
+                        append(&self.out, "\n", &Look { paragraph: centred, ..look });
+                        continue;
                     }
                     append_attachment(&self.out, &picture, para);
-                    if run.kind == RunKind::DisplayMath {
-                        append(&self.out, "\n", &look);
-                    }
                     continue;
                 }
             }
@@ -515,12 +531,28 @@ impl Writer<'_> {
             // Reze's own fences by their Reze names (`smd-chart` → `reze-chart`), as GTK.
             let name = language.to_lowercase();
             let name = name.strip_prefix("smd-").map_or(name.clone(), |rest| format!("reze-{rest}"));
-            append(&self.out, &format!("{}\n", name.to_uppercase()), &look);
+            append(&self.out, &name.to_uppercase(), &look);
+            // A Python cell's play button at the line's end (`crate::cells`).
+            if crate::cells::is_cell(language) {
+                crate::cells::button(&self.out, &look.paragraph, code, self.page.folder, ink, self.page.scale, self.code_width(indent));
+            }
+            append(&self.out, "\n", &look);
         }
         let para = paragraph(0.0, 0.0, 0.0, 1.25);
         in_block(&para, frame);
         let look = Look { font: font(body(), false, false, true), color: ink.text.clone(), paragraph: para, strike: false, shade: None };
         append(&self.out, &format!("{}\n", if code.is_empty() { " " } else { code }), &look);
+        // Its output and plots, in the box under the code, once it has run.
+        if crate::cells::is_cell(language) {
+            crate::cells::output(&self.out, &look.paragraph, code, ink, self.page.scale, self.code_width(indent));
+        }
+    }
+
+    /// The text width inside a code block at `indent` (its padding and the
+    /// line-fragment padding off).
+    fn code_width(&self, indent: f64) -> f64 {
+        let callout = if self.callout.is_some() { 2.0 * CALLOUT_PAD.0 } else { 0.0 };
+        (self.page.width - indent - callout - 2.0 * CODE_PAD.0 - 10.0).max(80.0)
     }
 
     /// A chart, tree, diagram, Mermaid or SVG block as a centred picture;
@@ -528,8 +560,10 @@ impl Writer<'_> {
     fn figure(&mut self, block: &Block) -> bool {
         let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
         let Some(svg) = crate::visual::svg(&block.language, &source, &self.page.ink.media) else { return false };
-        let indent = 22.0 * f64::from(block.list_depth.max(block.quote_depth));
-        let room = (self.page.width - indent).max(80.0);
+        // In a callout the panel is the quote: no extra indent, its padding off the room.
+        let quote_depth = block.quote_depth.saturating_sub(u8::from(self.callout.is_some()));
+        let indent = 22.0 * f64::from(block.list_depth.max(quote_depth));
+        let room = (self.page.width - indent - if self.callout.is_some() { 2.0 * CALLOUT_PAD.0 } else { 0.0 }).max(80.0);
         let max_height = self.max_height;
         let Some((image, (width, height))) =
             crate::figures::svg_image(&svg, self.page.scale, |natural| crate::visual::fit(natural, room, max_height))
@@ -543,6 +577,9 @@ impl Writer<'_> {
         let picture = NSAttributedString::attributedStringWithAttachment(&attachment);
         let para = paragraph(8.0, 18.0, indent, 1.0);
         para.setAlignment(NSTextAlignment::Center);
+        if let Some((panel, _)) = &self.callout {
+            in_block(&para, panel.clone());
+        }
         append_attachment(&self.out, &picture, &para);
         let end = Look { font: font(body(), false, false, false), color: self.page.ink.text.clone(), paragraph: para, strike: false, shade: None };
         append(&self.out, "\n", &end);
@@ -678,7 +715,7 @@ impl Writer<'_> {
         let columns = grid.iter().map(Vec::len).max().unwrap_or(1).max(1);
         let indent = 22.0 * f64::from(rows[0].list_depth.max(rows[0].quote_depth));
         let room = (self.page.width - indent).max(80.0);
-        // Each cell laid out once (formulas are handed out in order), then
+        // Each cell laid out once, then
         // measured for the shared column rule, as GTK and Windows do.
         let mut pieces: Vec<Vec<Retained<NSMutableAttributedString>>> = Vec::new();
         let mut measures = vec![smd_document::table_layout::ColumnMeasure { longest_word: 0.0, widest_object: 0.0, one_line: 0.0 }; columns];
@@ -916,7 +953,7 @@ fn tagged(target: &NSMutableAttributedString, picture: &NSAttributedString, para
 
 /// The presenter's page: one deck alone, its pictures up to `pictures` tall.
 pub fn presenter(source: &str, page: &Page, pictures: f64) -> Retained<NSMutableAttributedString> {
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, formulas: Formulas(Vec::new().into_iter()), max_height: pictures, presenting: true, sizes: Vec::new(), prefix: None };
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, callout: None, fold: None, formulas: Formulas(Default::default()), max_height: pictures, presenting: true, sizes: Vec::new(), prefix: None };
     writer.card(source, 0.0);
     writer.out
 }
@@ -960,9 +997,10 @@ fn callout_icon(kind: &str) -> &'static str {
     }
 }
 
-/// A callout's first line (its title) and the runs after it.
-fn callout_title(runs: &[Run]) -> (String, Vec<Run>) {
-    let mut title = String::new();
+/// A callout's first line (its title, formulas kept as runs) and the runs
+/// after it.
+fn callout_title(runs: &[Run]) -> (Vec<Run>, Vec<Run>) {
+    let mut title: Vec<Run> = Vec::new();
     let mut rest = Vec::new();
     let mut split = false;
     for run in runs {
@@ -972,16 +1010,24 @@ fn callout_title(runs: &[Run]) -> (String, Vec<Run>) {
         }
         match run.text.split_once('\n') {
             Some((head, tail)) if run.kind == RunKind::Text => {
-                title.push_str(head);
+                title.push(Run { text: head.to_string(), ..run.clone() });
                 if !tail.is_empty() {
                     rest.push(Run { text: tail.to_string(), ..run.clone() });
                 }
                 split = true;
             }
-            _ => title.push_str(&run.text),
+            _ => title.push(run.clone()),
         }
     }
-    (title.trim().to_string(), rest)
+    // Trimmed at both ends, as the title text was.
+    if let Some(first) = title.first_mut().filter(|run| run.kind == RunKind::Text) {
+        first.text = first.text.trim_start().to_string();
+    }
+    if let Some(last) = title.last_mut().filter(|run| run.kind == RunKind::Text) {
+        last.text = last.text.trim_end().to_string();
+    }
+    title.retain(|run| !(run.kind == RunKind::Text && run.text.is_empty()));
+    (title, rest)
 }
 
 /// GTK's callout panel: tinted with its accent, a hairline edge, and the
@@ -1008,7 +1054,7 @@ fn callout_panel(accent: &NSColor, indent: f64) -> Retained<NSTextBlock> {
 
 impl Writer<'_> {
     /// A callout's title line: its icon in the accent, then the title in bold.
-    fn callout_heading(&mut self, kind: &str, title: &str, accent: &Retained<NSColor>, panel: &Retained<NSTextBlock>) {
+    fn callout_heading(&mut self, kind: &str, title: &[Run], accent: &Retained<NSColor>, panel: &Retained<NSTextBlock>) {
         let para = paragraph(0.0, 0.45 * body(), 0.0, line_multiple(body(), LEADING));
         in_block(&para, panel.clone());
         let size = (1.15 * 0.89 * body()).round();
@@ -1033,12 +1079,32 @@ impl Writer<'_> {
             Some((_, false)) => " \u{25B8}",
             None => "",
         };
-        append(&self.out, &format!("{title}{chevron}"), &look);
+        // The title's formulas in the accent, as GTK draws them.
+        let tint = callout_rgb(accent);
+        for run in title {
+            let formula = matches!(run.kind, RunKind::Math | RunKind::DisplayMath)
+                .then(|| self.formulas.get(run))
+                .flatten()
+                .and_then(|image| crate::math::attachment(image, body(), self.page.scale, tint));
+            match formula {
+                Some(picture) => append_attachment(&self.out, &picture, &look.paragraph),
+                None => append(&self.out, &run.text, &look),
+            }
+        }
+        append(&self.out, chevron, &look);
         if let Some((number, _)) = self.fold {
             link(&self.out, start, &format!("{CALLOUT_LINK}{number}"));
         }
         append(&self.out, "\n", &look);
     }
+}
+
+/// An sRGB colour as RGB bytes, for a formula drawn in it.
+fn callout_rgb(color: &NSColor) -> [u8; 3] {
+    let srgb = objc2_app_kit::NSColorSpace::sRGBColorSpace();
+    let color = color.colorUsingColorSpace(&srgb).unwrap_or_else(|| objc2::Message::retain(color));
+    let byte = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [byte(color.redComponent()), byte(color.greenComponent()), byte(color.blueComponent())]
 }
 
 /// An sRGB colour as `#rrggbb`, for tinting an SVG.
@@ -1060,8 +1126,12 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
         .filter(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath))
         .map(|run| smd_document::MathSnippet { tex: run.text.clone(), display: run.kind == RunKind::DisplayMath })
         .collect();
+    let mut snippets = snippets;
+    snippets.sort_by(|a, b| (&a.tex, a.display).cmp(&(&b.tex, b.display)));
+    snippets.dedup_by(|a, b| a.tex == b.tex && a.display == b.display);
     let formulas = if snippets.is_empty() { Vec::new() } else { crate::math::typeset(&snippets) };
-    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas: Formulas(formulas.into_iter()), max_height, presenting: false, callout: None, fold: None, sizes: Vec::new(), prefix: None };
+    let formulas = Formulas::new(&snippets, formulas);
+    let mut writer = Writer { out: NSMutableAttributedString::new(), page, formulas, max_height, presenting: false, callout: None, fold: None, sizes: Vec::new(), prefix: None };
     let mut index = 0;
     let mut headings = 0;
     let mut callouts = 0;

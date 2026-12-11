@@ -13,6 +13,10 @@ mod props_card;
 #[cfg(target_os = "macos")]
 mod chrome;
 #[cfg(target_os = "macos")]
+mod cells;
+#[cfg(target_os = "macos")]
+mod python_settings;
+#[cfg(target_os = "macos")]
 mod figures;
 // Platform-free parts, also built (and tested) on other systems.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -24,6 +28,9 @@ mod drafts;
 mod note;
 #[cfg(target_os = "macos")]
 mod math;
+// Python cells: the interpreter, the runner and packages (platform-free).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod python;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod recent;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

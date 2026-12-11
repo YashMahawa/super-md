@@ -15,6 +15,10 @@ on:
         description: windows, macos or both
         default: both
         type: string
+      shots:
+        description: macOS only, a regular expression of the shot names to take (default all)
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -146,7 +150,15 @@ jobs:
             displayplacer "id:$id res:$1 $2 origin:(0,0) degree:0" 2>/dev/null && { echo "screen $1 $2"; break; }
           done
           system_profiler SPDisplaysDataType | grep -i resolution || true
+      - name: Python for the cell shots (NumPy and Matplotlib in a virtual environment)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cells-env"
+          "$RUNNER_TEMP/cells-env/bin/python3" -m pip install --quiet --disable-pip-version-check numpy matplotlib
+          # Matplotlib builds its font cache once; not inside a shot.
+          "$RUNNER_TEMP/cells-env/bin/python3" -c "import numpy, matplotlib, matplotlib.pyplot; print('numpy', numpy.__version__, 'matplotlib', matplotlib.__version__)"
       - name: Run the app on the note in each mode and theme, screenshot, measure
+        env:
+          SHOTS: ${{ inputs.shots }}
         run: |
           mkdir -p probe
           app=desktop/macos-native/target/release/Reze
@@ -157,6 +169,7 @@ jobs:
           # settings folder (never the runner's), one screenshot.
           shot() {
             name=$1; mode=$2; settings=$3; shift 3
+            if [ -n "$SHOTS" ] && ! echo "$name" | grep -Eq "$SHOTS"; then return 0; fi
             config="$RUNNER_TEMP/reze-config-$name"
             mkdir -p "$config"; printf '%s' "$settings" > "$config/native-gtk-theme.json"
             REZE_WIDGET_LOG=1 REZE_CONFIG_DIR="$config" "$app" "$note" --mode "$mode" "$@" 2> "probe/$name.log" & pid=$!
@@ -230,6 +243,45 @@ jobs:
             # A deck keeps its step while another tab is on screen.
             shot steps-tabs read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/parity.md" --deck "tab:0;next;next;tab:1;tab:0"
           fi
+          # Formulas in every place GTK draws them: headings, lists, quotes,
+          # callout titles and bodies, after folded parts, tables, footnotes.
+          fm="$PWD/desktop/macos-native/probe/formulas.md"
+          shot formulas-read read '{"scheme":"light"}' "$fm"
+          for at in 30 55 80 100; do
+            shot "formulas-read-$at" read '{"scheme":"light"}' "$fm" --scroll "$(awk "BEGIN{print $at/100}")"
+          done
+          shot formulas-read-dark read '{"scheme":"dark","accent":"fuchsia"}' "$fm" --scroll 0.45
+          shot formulas-live live '{"scheme":"light"}' "$fm"
+          shot formulas-live-40 live '{"scheme":"light"}' "$fm" --scroll 0.4
+          shot formulas-live-75 live '{"scheme":"dark"}' "$fm" --scroll 0.75
+          shot formulas-split read '{"scheme":"light"}' "$fm" --mode split --scroll 0.35
+          # Python cells: a notes folder with a helper module, a json.py that
+          # must never load and a fake .venv that must never run.
+          cells="$RUNNER_TEMP/cells"; mkdir -p "$cells/.venv/bin"
+          cp desktop/macos-native/probe/cells.md "$cells/"
+          echo 'VALUE = 41' > "$cells/helper.py"
+          echo 'raise SystemExit("HIJACKED: the note folder json.py ran")' > "$cells/json.py"
+          echo 'home = /usr/bin' > "$cells/.venv/pyvenv.cfg"
+          printf '#!/bin/sh\ntouch "%s/PWNED"\n' "$cells" > "$cells/.venv/bin/python3"; chmod +x "$cells/.venv/bin/python3"
+          py="$RUNNER_TEMP/cells-env/bin/python3"
+          export REZE_MCP_TOKEN=secret-from-parent SUPERMD_MCP_TOKEN=secret-from-parent TUNNEL_TOKEN=secret-from-parent
+          export REZE_PROBE_RUN_CELLS=all
+          shot cells read "{\"scheme\":\"light\",\"pythonInterpreter\":\"$py\"}" "$cells/cells.md"
+          shot cells-40 read "{\"scheme\":\"light\",\"pythonInterpreter\":\"$py\"}" "$cells/cells.md" --scroll 0.4
+          shot cells-end read "{\"scheme\":\"light\",\"pythonInterpreter\":\"$py\"}" "$cells/cells.md" --scroll 1
+          shot cells-dark read "{\"scheme\":\"dark\",\"accent\":\"marigold\",\"pythonInterpreter\":\"$py\"}" "$cells/cells.md" --scroll 0.3
+          shot cells-no-numpy read '{"scheme":"light"}' "$cells/cells.md"
+          shot cells-no-python read '{"scheme":"light","pythonInterpreter":"/nonexistent/python3"}' "$cells/cells.md"
+          export REZE_PROBE_RUN_CELLS=click
+          shot cells-click read "{\"scheme\":\"light\",\"pythonInterpreter\":\"$py\"}" "$cells/cells.md"
+          unset REZE_PROBE_RUN_CELLS
+          export REZE_PROBE_SETTINGS=python
+          shot settings-python read "{\"scheme\":\"light\",\"pythonInterpreter\":\"$py\"}" "$cells/cells.md" --settings
+          shot settings-python-dark read '{"scheme":"dark","accent":"fuchsia"}' "$cells/cells.md" --settings
+          export REZE_PROBE_NO_PYTHON=1
+          shot settings-python-none read '{"scheme":"light"}' "$cells/cells.md" --settings
+          unset REZE_PROBE_NO_PYTHON REZE_PROBE_SETTINGS REZE_MCP_TOKEN SUPERMD_MCP_TOKEN TUNNEL_TOKEN
+          if [ -e "$cells/PWNED" ]; then echo "the notes folder's fake .venv ran" | tee -a probe/crashes.txt; else echo "fake .venv never ran" > probe/cells-security.txt; fi
           { echo "| Shot | Window shown (ms) | Memory (MB) |"; echo "|---|---|---|"
             python3 -c "import json;[print(f\"| {r['mode']} | {r['windowShownMs']} | {r['rssMB']} |\") for r in map(json.loads,open('probe/report.jsonl'))]"; } >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
