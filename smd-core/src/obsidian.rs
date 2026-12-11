@@ -29,7 +29,7 @@ impl Vault {
             path = format!("{stem} {copy}.md");
             copy += 1;
         }
-        let mut context = Context { vault: self, resolve, stem: stem.clone(), figures: 0 };
+        let mut context = Context { vault: self, resolve, stem: stem.clone(), figures: 0, deck_depth: 0 };
         let text = context.note(markdown)?;
         self.files.insert(path.clone(), text.into_bytes());
         Ok(path)
@@ -96,6 +96,8 @@ struct Context<'v, 'r> {
     resolve: &'r Resolver<'r>,
     stem: String,
     figures: usize,
+    /// Step decks entered so far, bounded by `MAX_STEP_NESTING_DEPTH`.
+    deck_depth: usize,
 }
 
 impl Context<'_, '_> {
@@ -205,8 +207,15 @@ impl Context<'_, '_> {
     /// A Super MD fence as Obsidian Markdown, or `None` to keep it.
     fn fence(&mut self, language: &str, code: &str) -> Result<Option<String>> {
         Ok(Some(match language {
+            // Decks nested past the limit stay as their source fence.
+            "smd-steps" | "smd-step-grid" if self.deck_depth >= smd_document::MAX_STEP_NESTING_DEPTH => return Ok(None),
             "smd-steps" | "smd-step-grid" => match smd_document::parse_steps(code) {
-                Some(deck) => self.steps(&deck)?,
+                Some(deck) => {
+                    self.deck_depth += 1;
+                    let out = self.steps(&deck);
+                    self.deck_depth -= 1;
+                    out?
+                }
                 None => format!("```json\n{}\n```\n", code.trim_end()),
             },
             "smd-tree" | "smd-diagram" | "svg" => match crate::diagram::render_vector_block(language, code) {
@@ -427,6 +436,22 @@ fn zip(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    /// A note whose step decks nest `depth` levels deep, each fence one
+    /// backtick longer than the deck inside it.
+    fn nested_decks(depth: usize) -> String {
+        let mut inner = String::from("## Leaf\n\nDone ![leaf](leaf.svg)\n");
+        for level in 0..depth {
+            let fence = "`".repeat(level + 3);
+            inner = format!("## Step {level}\n\nText\n\n{fence}smd-steps\n{inner}{fence}\n");
+        }
+        let fence = "`".repeat(depth + 3);
+        format!("Intro\n\n{fence}smd-steps\n{inner}{fence}\n")
+    }
+
+    fn small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new().stack_size(512 * 1024).spawn(run).unwrap().join().expect("must not overflow the stack")
+    }
+
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake";
 
     fn resolver(target: &str) -> Option<(String, Vec<u8>)> {
@@ -493,5 +518,16 @@ mod tests {
             assert_eq!(&read, bytes, "{name}");
             at += 46 + length;
         }
+    }
+
+    #[test]
+    fn deeply_nested_decks_export_without_overflowing() {
+        let deep = nested_decks(300);
+        let text = small_stack(move || export(&deep).0);
+        // Decks past the limit stay as their source fence.
+        assert!(text.contains("smd-steps"), "{}", &text[..text.len().min(400)]);
+        let shallow = nested_decks(2);
+        let text = small_stack(move || export(&shallow).0);
+        assert!(!text.contains("smd-steps") && text.contains("[!example]-"), "{text}");
     }
 }

@@ -104,7 +104,22 @@ fn has_outer_parens(value: &str) -> bool {
     depth == 0
 }
 
+/// Brace groups nested deeper than this inside a `\tag{…}` are kept as
+/// their literal text rather than normalized recursively, so crafted input
+/// cannot overflow the stack.
+const MAX_TAG_GROUP_DEPTH: usize = 32;
+
 pub(crate) fn normalize_tag_plain_text(raw: &str) -> String {
+    normalize_tag_group(raw, 0)
+}
+
+/// The plain text of a group nested too deep to normalize: its characters
+/// without the braces.
+fn flat_group(inner: &str) -> String {
+    inner.chars().filter(|c| !matches!(c, '{' | '}')).collect()
+}
+
+fn normalize_tag_group(raw: &str, depth: usize) -> String {
     let bytes = raw.as_bytes();
     let mut out = String::new();
     let mut i = 0usize;
@@ -160,7 +175,11 @@ pub(crate) fn normalize_tag_plain_text(raw: &str) -> String {
                 ) && bytes.get(ws) == Some(&b'{')
                 {
                     if let Some((inner, group_end)) = read_balanced_braces(raw, ws) {
-                        out.push_str(&normalize_tag_plain_text(inner));
+                        if depth >= MAX_TAG_GROUP_DEPTH {
+                            out.push_str(&flat_group(inner));
+                        } else {
+                            out.push_str(&normalize_tag_group(inner, depth + 1));
+                        }
                         i = group_end;
                         continue;
                     }
@@ -189,7 +208,11 @@ pub(crate) fn normalize_tag_plain_text(raw: &str) -> String {
         }
         if ch == '{' {
             if let Some((inner, group_end)) = read_balanced_braces(raw, i) {
-                out.push_str(&normalize_tag_plain_text(inner));
+                if depth >= MAX_TAG_GROUP_DEPTH {
+                    out.push_str(&flat_group(inner));
+                } else {
+                    out.push_str(&normalize_tag_group(inner, depth + 1));
+                }
                 i = group_end;
                 continue;
             }
@@ -483,4 +506,21 @@ pub(crate) fn apply_mitex_ref_replacements(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deeply_nested_tag_braces_do_not_overflow() {
+        let raw = format!("{}x{}", "{".repeat(15_000), "}".repeat(15_000));
+        let plain = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || normalize_tag_plain_text(&raw)).unwrap().join().unwrap();
+        assert_eq!(plain, "x");
+        let text = format!("{}y{}", "\\text{".repeat(5_000), "}".repeat(5_000));
+        let plain = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || normalize_tag_plain_text(&text)).unwrap().join().unwrap();
+        // Past the depth limit the group stays literal text, without braces.
+        assert!(plain.ends_with('y') && !plain.contains('{'), "{}", &plain[plain.len() - 40..]);
+        assert_eq!(normalize_tag_plain_text("\\text{a {b} c}~\\dagger"), "a b c †");
+    }
 }

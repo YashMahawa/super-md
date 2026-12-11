@@ -233,6 +233,10 @@ pub struct StepImage {
 /// decks and blocks inside quotes or lists (whose source carries prefixes)
 /// are skipped.
 pub fn step_images(markdown: &str) -> Vec<StepImage> {
+    step_images_at(markdown, 0)
+}
+
+fn step_images_at(markdown: &str, depth: usize) -> Vec<StepImage> {
     use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
     let mut found = Vec::new();
     if !markdown.contains("smd-step") {
@@ -263,7 +267,10 @@ pub fn step_images(markdown: &str) -> Vec<StepImage> {
                 if body.trim_start().starts_with('{') || markdown.get(start..start + body.len()) != Some(body.as_str()) {
                     continue;
                 }
-                for mut image in images_and_steps(&body) {
+                if depth >= crate::MAX_STEP_NESTING_DEPTH {
+                    continue;
+                }
+                for mut image in images_and_steps(&body, depth + 1) {
                     image.range = (image.range.start + start)..(image.range.end + start);
                     found.push(image);
                 }
@@ -275,7 +282,7 @@ pub fn step_images(markdown: &str) -> Vec<StepImage> {
 }
 
 /// Top-level images of a deck body, then those of decks nested in it.
-fn images_and_steps(body: &str) -> Vec<StepImage> {
+fn images_and_steps(body: &str, depth: usize) -> Vec<StepImage> {
     use pulldown_cmark::{Event, Tag, TagEnd};
     let mut found = Vec::new();
     let prepared = crate::Prepared::new(body);
@@ -295,7 +302,7 @@ fn images_and_steps(body: &str) -> Vec<StepImage> {
         }
     }
     drop(events);
-    found.extend(step_images(body));
+    found.extend(step_images_at(body, depth));
     found
 }
 

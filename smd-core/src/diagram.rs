@@ -115,15 +115,27 @@ pub fn validate_svg(source: &str) -> Result<String> {
             }
         }
     }
-    if root.default_namespace() == Some("http://www.w3.org/2000/svg") {
-        Ok(trimmed.to_string())
-    } else {
-        let insert_at = root.range().start + 4;
-        let mut with_ns = String::with_capacity(trimmed.len() + 36);
-        with_ns.push_str(&trimmed[..insert_at]);
-        with_ns.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
-        with_ns.push_str(&trimmed[insert_at..]);
-        Ok(with_ns)
+    const SVG_NS: &str = "http://www.w3.org/2000/svg";
+    match root.tag_name().namespace() {
+        // `<svg xmlns=…>` or a prefixed `<s:svg xmlns:s=…>`: already SVG.
+        Some(SVG_NS) => Ok(trimmed.to_string()),
+        // A bare `<svg>` without a namespace: add the SVG one right after the
+        // tag name. The root carries no prefix here (an unbound prefix is not
+        // valid XML), so its source starts with exactly `<svg`.
+        None => {
+            let start = root.range().start;
+            let insert_at = start + "<svg".len();
+            if trimmed.get(start..insert_at) != Some("<svg") {
+                bail!("This SVG is not valid XML.");
+            }
+            let mut with_ns = String::with_capacity(trimmed.len() + 36);
+            with_ns.push_str(&trimmed[..insert_at]);
+            with_ns.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
+            with_ns.push_str(&trimmed[insert_at..]);
+            Ok(with_ns)
+        }
+        // An `svg` element of some other vocabulary is not an SVG image.
+        Some(_) => bail!("This SVG is not valid XML."),
     }
 }
 
@@ -391,5 +403,38 @@ pub fn render_vector_block(lang: &str, code: &str) -> Result<String> {
             validate_svg(&diagram_svg(&spec))
         }
         _ => bail!("Unsupported vector block: {lang}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_svg;
+
+    #[test]
+    fn bare_svg_root_gains_the_svg_namespace() {
+        let out = validate_svg("<svg width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\"/></svg>").unwrap();
+        assert!(out.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\""));
+        roxmltree::Document::parse(&out).unwrap();
+    }
+
+    #[test]
+    fn prefixed_svg_roots_stay_valid_xml() {
+        // An ASCII prefix used to get `xmlns` spliced into its tag name.
+        let ascii = "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><s:rect width=\"4\" height=\"4\"/></s:svg>";
+        let out = validate_svg(ascii).unwrap();
+        assert_eq!(out, ascii);
+        roxmltree::Document::parse(&out).unwrap();
+        // A multi-byte prefix used to panic slicing inside a character.
+        let utf8 = "<é:svg xmlns:é=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>";
+        assert_eq!(validate_svg(utf8).unwrap(), utf8);
+        let wide = "<😀:svg xmlns:😀=\"http://www.w3.org/2000/svg\"/>";
+        let _ = validate_svg(wide);
+    }
+
+    #[test]
+    fn svg_root_in_another_namespace_is_refused() {
+        assert!(validate_svg("<x:svg xmlns:x=\"urn:not-svg\"/>").is_err());
+        assert!(validate_svg("<svg xmlns=\"urn:not-svg\"/>").is_err());
+        assert!(validate_svg("<é:svg xmlns:é=\"urn:not-svg\"/>").is_err());
     }
 }

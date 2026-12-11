@@ -47,6 +47,29 @@ class AgentExportsTest(unittest.TestCase):
         self.assertEqual(_image_destinations("````text\n" + markdown + "\n````"), [])
         self.assertEqual(_image_destinations("````smd-steps\n## One\n\n![a](a.gif)\n````\n"), ["a.gif"])
 
+    def test_deeply_nested_step_decks_stop_at_the_nesting_limit(self):
+        from agent_exports import MAX_STEP_NESTING_DEPTH, _image_destinations
+
+        def nested(depth):
+            inner = "## Leaf\n\n![leaf](leaf.svg)\n"
+            for level in range(depth):
+                fence = "`" * (level + 3)
+                inner = f"## Step {level}\n\n{fence}smd-steps\n{inner}{fence}\n"
+            fence = "`" * (depth + 3)
+            return f"{fence}smd-steps\n{inner}{fence}\n"
+
+        def nested_json(depth):
+            markdown = "![leaf](leaf.svg)"
+            for _ in range(depth):
+                markdown = "```smd-steps\n" + json.dumps({"title": "T", "steps": [{"label": "A", "markdown": markdown}, {"label": "B", "description": "b"}]}) + "\n```\n"
+            return markdown
+
+        self.assertEqual(_image_destinations(nested(2)), ["leaf.svg"])
+        self.assertEqual(_image_destinations(nested_json(2)), ["leaf.svg"])
+        # Far past Python's recursion limit: must neither raise nor recurse.
+        self.assertEqual(_image_destinations(nested(MAX_STEP_NESTING_DEPTH + 2)), [])
+        self.assertEqual(_image_destinations(nested(1200)), [])
+
     def test_pdf_options_cover_all_desktop_controls_and_reject_invalid_values(self):
         options = validate_pdf_options({"pageSize": "letter", "margin": 22, "fontSize": 12,
                                         "lineHeight": 1.6, "paragraphSpacing": 1.2,

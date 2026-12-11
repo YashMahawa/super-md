@@ -93,6 +93,22 @@ fn render_markdown(source: &str, assets: &HashMap<String, Vec<u8>>) -> Result<St
 mod tests {
     use super::*;
     use crate::{export, image_sources, source, PdfOptions};
+    /// A note whose step decks nest `depth` levels deep, each fence one
+    /// backtick longer than the deck inside it.
+    fn nested_decks(depth: usize) -> String {
+        let mut inner = String::from("## Leaf\n\nDone ![leaf](leaf.svg)\n");
+        for level in 0..depth {
+            let fence = "`".repeat(level + 3);
+            inner = format!("## Step {level}\n\nText\n\n{fence}smd-steps\n{inner}{fence}\n");
+        }
+        let fence = "`".repeat(depth + 3);
+        format!("Intro\n\n{fence}smd-steps\n{inner}{fence}\n")
+    }
+
+    fn small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new().stack_size(512 * 1024).spawn(run).unwrap().join().expect("must not overflow the stack")
+    }
+
     fn fixture(count: usize) -> (String, HashMap<String, Vec<u8>>) {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="210"><rect x="4" y="4" width="312" height="142" rx="8" fill="#e8f0ff"/><path d="M25 115L125 45L290 100" stroke="#2463b3" stroke-width="4" fill="none"/></svg>"##.to_vec();
         let steps: Vec<_> = (1..=count).map(|i| serde_json::json!({"label":format!("FRAME-{i:02}"),"image":"frame.svg","description":format!("CAPTION-{i:02}")})).collect();
@@ -168,5 +184,36 @@ mod tests {
         assert!(render(r#"{"title":"X","steps":[{"label":"A","chart":{}},{"label":"B","description":"Text"}]}"#,&HashMap::new()).is_err());
         let charted = render(r#"{"title":"X","steps":[{"label":"A","chart":{"series":[{"expression":"x^2"}]}},{"label":"B","description":"Text"}]}"#,&HashMap::new()).unwrap();
         assert!(charted.contains("format: \"svg\""));
+    }
+
+    #[test]
+    fn deeply_nested_decks_fail_cleanly_instead_of_overflowing() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#.to_vec();
+        let assets = HashMap::from([("leaf.svg".to_string(), svg)]);
+        let shallow = nested_decks(3);
+        let ok_assets = assets.clone();
+        small_stack(move || assert!(source(&shallow, &PdfOptions::default(), &ok_assets).is_ok()));
+        for depth in [crate::MAX_STEP_NESTING_DEPTH + 1, 200] {
+            let md = nested_decks(depth);
+            let assets = assets.clone();
+            let err = small_stack(move || source(&md, &PdfOptions::default(), &assets).unwrap_err().to_string());
+            assert!(err.contains("Step cards nest deeper"), "{err}");
+        }
+        // A failed export leaves the depth counter balanced for the next one.
+        let again = nested_decks(3);
+        small_stack(move || {
+            let _ = source(&nested_decks(40), &PdfOptions::default(), &assets);
+            assert!(source(&again, &PdfOptions::default(), &assets).is_ok());
+        });
+    }
+
+    #[test]
+    fn image_discovery_stops_at_the_nesting_limit() {
+        let shallow = nested_decks(2);
+        assert_eq!(small_stack(move || image_sources(&shallow)), vec!["leaf.svg"]);
+        let deep = nested_decks(300);
+        assert!(small_stack(move || image_sources(&deep)).is_empty());
+        let deep = nested_decks(300);
+        assert!(small_stack(move || smd_document::step_images(&deep)).is_empty());
     }
 }

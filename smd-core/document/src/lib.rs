@@ -20,6 +20,11 @@ pub mod steps;
 pub mod relink;
 pub use steps::{parse_steps, step_images, Step, StepDeck, StepImage};
 
+/// How deep `smd-steps` decks may nest inside one another. Every consumer
+/// that walks nested decks (PDF and Obsidian export, image discovery) stops
+/// here, so a crafted note cannot recurse until the stack overflows.
+pub const MAX_STEP_NESTING_DEPTH: usize = 8;
+
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
 pub const STRIKE: u8 = 4;

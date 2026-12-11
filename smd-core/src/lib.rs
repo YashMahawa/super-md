@@ -599,6 +599,10 @@ fn normalize_obsidian_embeds(input: &str) -> String {
 }
 
 pub fn image_sources(markdown: &str) -> Vec<String> {
+    image_sources_at(markdown, 0)
+}
+
+fn image_sources_at(markdown: &str, depth: usize) -> Vec<String> {
     let body = frontmatter::strip_frontmatter(markdown);
     let stripped = strip_percent_comments(body);
     let normalized = normalize_callouts_body(&stripped);
@@ -629,9 +633,11 @@ pub fn image_sources(markdown: &str) -> Vec<String> {
                     if event == Event::End(TagEnd::CodeBlock) { break; }
                     if let Event::Text(value) = event { code.push_str(&value); }
                 }
+                // Decks nested past the limit fail to render anyway.
+                if depth >= MAX_STEP_NESTING_DEPTH { continue; }
                 if let Some(deck) = smd_document::parse_steps(&code) {
-                    if !deck.intro.is_empty() { sources.extend(image_sources(&deck.intro)); }
-                    for step in &deck.steps { sources.extend(image_sources(&step.body)); }
+                    if !deck.intro.is_empty() { sources.extend(image_sources_at(&deck.intro, depth + 1)); }
+                    for step in &deck.steps { sources.extend(image_sources_at(&step.body, depth + 1)); }
                 }
             },
             _ => {},
@@ -1125,6 +1131,7 @@ impl<'a> Renderer<'a> {
         self.render_until(end.map(RenderStop::Tag))
     }
     fn render_until(&mut self, end: Option<RenderStop<'_>>) -> Result<String> {
+        let _depth = DepthGuard::enter(&RENDER_DEPTH, MAX_RENDER_NESTING_DEPTH, "Blocks and spans")?;
         let mut out = String::new();
         while let Some(event) = self.events.next() {
             match event {
@@ -1424,7 +1431,47 @@ fn number_environments(events: &mut [Event<'_>]) {
     }
 }
 
+/// How deep step decks (and their JSON `markdown`/`description` fields) may
+/// nest inside one another. Each level renders a fresh fragment, so without a
+/// bound a crafted note overflows the stack and aborts the process.
+pub(crate) const MAX_STEP_NESTING_DEPTH: usize = smd_document::MAX_STEP_NESTING_DEPTH;
+
+/// How deep blocks and inline spans (quotes, lists, emphasis, links…) may
+/// nest in one export, step-deck fragments included. The renderer recurses
+/// once per level, so without a bound `>>>>…` or `****…` thousands deep
+/// overflows the stack and aborts the process.
+const MAX_RENDER_NESTING_DEPTH: usize = 64;
+
+thread_local! {
+    static FRAGMENT_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RENDER_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One level of a bounded recursion; restores its counter even when
+/// rendering bails out early.
+struct DepthGuard(&'static std::thread::LocalKey<std::cell::Cell<usize>>);
+
+impl DepthGuard {
+    fn enter(counter: &'static std::thread::LocalKey<std::cell::Cell<usize>>, max: usize, what: &str) -> Result<Self> {
+        counter.with(|depth| {
+            if depth.get() >= max {
+                bail!("{what} nest deeper than {max} levels");
+            }
+            depth.set(depth.get() + 1);
+            Ok(())
+        })?;
+        Ok(DepthGuard(counter))
+    }
+}
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        self.0.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
 pub(crate) fn render_fragment(markdown: &str, assets: &HashMap<String, Vec<u8>>) -> Result<String> {
+    let _depth = DepthGuard::enter(&FRAGMENT_DEPTH, MAX_STEP_NESTING_DEPTH, "Step cards")?;
     let body = frontmatter::strip_frontmatter(markdown);
     let stripped = strip_percent_comments(body);
     let normalized = normalize_table_math(&normalize_callouts_body(&smd_document::repair::mask_dollar_runs(&stripped)));
@@ -1706,6 +1753,24 @@ pub extern "system" fn Java_dev_supermd_studio_PdfEngine_export(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn deep_block_and_span_nesting_fails_cleanly() {
+        let run = |md: String| std::thread::Builder::new().stack_size(2 * 1024 * 1024)
+            .spawn(move || source(&md, &PdfOptions::default(), &HashMap::new()).map_err(|e| e.to_string()))
+            .unwrap().join().expect("must not overflow the stack");
+        for md in [
+            format!("{} deep\n", ">".repeat(20_000)),
+            format!("{}x{}\n", "*".repeat(30_000), "*".repeat(30_000)),
+            (0..3_000).map(|i| format!("{}- a\n", "  ".repeat(i))).collect::<String>(),
+        ] {
+            let err = run(md).unwrap_err();
+            assert!(err.contains("nest deeper than"), "{err}");
+        }
+        // Ordinary nesting still renders, and the counter is balanced again.
+        assert!(run("> > > **_a_** [x](y)\n\n- a\n  - b\n    - c\n".into()).is_ok());
+        assert!(run(format!("{} ok\n", ">".repeat(40))).is_ok());
+    }
     use super::*;
     #[test]
     fn complete_table_math_preserves_absolute_values_and_cells() {

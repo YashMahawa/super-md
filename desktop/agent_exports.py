@@ -237,7 +237,13 @@ def _clean_markdown_images(markdown: str) -> str:
     return _HTML_COMMENT.sub("", "".join(kept))
 
 
-def _image_destinations(markdown: str) -> list[str]:
+# Matches smd_document::MAX_STEP_NESTING_DEPTH: decks nested deeper fail to
+# render natively, and recursing further would let a crafted note exhaust
+# Python's recursion limit.
+MAX_STEP_NESTING_DEPTH = 8
+
+
+def _image_destinations(markdown: str, depth: int = 0) -> list[str]:
     markdown = strip_frontmatter(markdown)
     visible = _clean_markdown_images(markdown)
     references = {}
@@ -267,9 +273,11 @@ def _image_destinations(markdown: str) -> list[str]:
         elif fence and fence.group(1)[0] == marker[0] and len(fence.group(1)) >= len(marker) and not line[fence.end():].strip():
             if language.lower().startswith("reze-"):
                 language = "smd-" + language[5:].lower()
-            if language in ("smd-steps", "smd-step-grid") and not "\n".join(body).lstrip().startswith("{"):
+            if language in ("smd-steps", "smd-step-grid") and depth >= MAX_STEP_NESTING_DEPTH:
+                pass
+            elif language in ("smd-steps", "smd-step-grid") and not "\n".join(body).lstrip().startswith("{"):
                 # A Markdown deck: its steps are ordinary Markdown.
-                sources.extend(_image_destinations("\n".join(body)))
+                sources.extend(_image_destinations("\n".join(body), depth + 1))
             elif language in ("smd-steps", "smd-step-grid"):
                 try:
                     deck = json.loads("\n".join(body))
@@ -281,7 +289,7 @@ def _image_destinations(markdown: str) -> list[str]:
                             if isinstance(step.get("image"), str):
                                 sources.append(step["image"])
                             if isinstance(step.get("markdown"), str):
-                                sources.extend(_image_destinations(step["markdown"]))
+                                sources.extend(_image_destinations(step["markdown"], depth + 1))
                 except (ValueError, TypeError):
                     pass  # The native renderer reports invalid step JSON.
             marker = None

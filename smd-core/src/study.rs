@@ -672,11 +672,33 @@ fn flatten<'a>(nodes: Vec<Node<'a>>, out: &mut Vec<Event<'a>>) {
     }
 }
 
+/// Deeper than `MAX_RENDER_NESTING_DEPTH`, so the renderer reports the error.
+const MAX_ENRICH_DEPTH: usize = 128;
+
 pub(crate) fn enrich_events<'a>(normalized: &'a str, options: Options) -> Vec<Event<'a>> {
     if !has_enrich_trigger(normalized.as_bytes()) {
         return Parser::new_ext(normalized, options).collect();
     }
-    let mut iter = Parser::new_ext(normalized, options).into_offset_iter();
+    let events: Vec<_> = Parser::new_ext(normalized, options).into_offset_iter().collect();
+    // Building the tree recurses once per nesting level; past the renderer's
+    // own limit the export fails anyway, so leave such input unenriched
+    // rather than overflow the stack on `>>>>…` thousands deep.
+    let mut depth = 0usize;
+    let mut deepest = 0usize;
+    for (event, _) in &events {
+        match event {
+            Event::Start(_) => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    if deepest > MAX_ENRICH_DEPTH {
+        return events.into_iter().map(|(event, _)| event).collect();
+    }
+    let mut iter = events.into_iter();
     let tree = build_nodes(&mut iter, normalized, None);
     let cap = tree.len().saturating_mul(4);
     let processed = process_nodes(tree, false);
