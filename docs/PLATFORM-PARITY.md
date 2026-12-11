@@ -32,7 +32,8 @@ block references and the reading-time count.
 | Split view | ✓ | ✓ | ✓ (tablet width) | ✓ |
 | Tabs, multiple windows | ✓ | ✓ | ✓ (Android tasks) | ◐ |
 | Unsaved drafts survive restarts and crashes (every window) | ✓ | ✓ | ✓ | ✓ |
-| Reload a note another program changed | ✓ | ✓ | ✓ (asks first) | ✓ (asks first) |
+| Reload a note another program changed | ✓ (asks first) | ✓ | ✓ (asks first) | ✓ (asks first) |
+| Raw HTML in notes (align, image sizes, sub/sup, kbd, `<details>`) | ✓ | ✓ | ✓ | ✓ |
 | Formulas, Mermaid, SVG, plots | ✓ | ✓ | ✓ | ◐ |
 | Callout boxes | ✓ | ✓ | ✓ | ✓ |
 | Foldable callouts (`[!kind]-` / `+`) | ✓ | ✓ | ✓ | ✓ |
@@ -58,10 +59,11 @@ to reach the same rows as Linux and Windows.
   Desktop prepares a copy to share; there is no system share sheet.
 - **Python.** Android bundles Python, NumPy and Matplotlib. Desktop uses the
   Python or virtual environment you choose.
-- **Changed files.** Desktop reloads a note another program changed when it
-  has no unsaved edits, and warns once (keeping your edits) when it does.
-  Android pauses autosave for that tab and says so, because Android document
-  providers cannot always replace files atomically.
+- **Changed files.** Every app reloads a note another program changed when
+  it has no unsaved edits. With unsaved edits, Linux, macOS and Android stop
+  autosaving that tab and ask: keep yours (the disk version is kept as a
+  copy) or reload from disk (your edits are kept as a recovered copy).
+  Windows warns once and keeps your edits.
 - **Windows and tabs.** Desktop tabs drag between windows and detach into new
   ones. Android opens a new window as its own task; Android decides where it
   goes, and tabs do not drag between Android windows.
