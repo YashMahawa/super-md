@@ -76,7 +76,9 @@ internal class NativeLiveEditor(
 
     init {
         if (!sourceMode) typeface = base
-        doOnLayout { schedule(0) }
+        // View.layout() calls layout listeners before it sets isLaidOut, so
+        // schedule() (which waits for the first layout) runs on the next frame.
+        doOnLayout { post { schedule(0) } }
         ready = true
     }
 
