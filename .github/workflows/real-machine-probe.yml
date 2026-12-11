@@ -209,7 +209,7 @@ jobs:
           shot readme read '{"scheme":"light"}' "$PWD/README.md"
           shot readme-dark read '{"scheme":"dark"}' "$PWD/README.md"
           shot details-open read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --scroll 0.5 --details 0
-          shot live-inline live '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --caret Coupled
+          shot live-inline live '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --caret 'The card above'
           shot props-html read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --scroll 0.5
           # A narrower window: pictures, figures and decks fit the new width.
           shot read-narrow read '{"scheme":"light"}' --resize 620
