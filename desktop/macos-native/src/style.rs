@@ -433,7 +433,8 @@ impl Writer<'_> {
             // Room for a task's box in every item, so tasks and bullets
             // share one text column.
             let task = crate::task_box::TaskBox::new(size, 0.0, 0.0).size + crate::chrome::width("\u{2002}", &font(size, false, false, false));
-            indent += (task - crate::hang::LIST_STEP).max(0.0).ceil();
+            // (The drawn box's attachment adds a few points of its own.)
+            indent += (task + 8.0 - crate::hang::LIST_STEP).max(0.0).ceil();
         }
         let para = paragraph(before, after, indent, line_multiple(size, leading));
         // A list item's marker hangs left of its text, so wrapped lines
