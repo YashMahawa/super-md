@@ -1727,6 +1727,10 @@ impl crate::steps::Host for Delegate {
         &self.ivars().steps
     }
 
+    fn follow(&self, target: &str) {
+        self.follow_link(target);
+    }
+
     fn reader(&self) -> Option<(Retained<NSWindow>, Retained<NSTextView>)> {
         if self.mode() != Mode::Read {
             return None;

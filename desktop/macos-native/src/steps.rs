@@ -117,6 +117,8 @@ pub trait Host {
     fn switch_tab(&self, index: usize);
     /// The note's folder, for pictures.
     fn folder(&self) -> Option<PathBuf>;
+    /// Follow a link clicked in Read.
+    fn follow(&self, target: &str);
 }
 
 /// Answer clicks and keys on decks for as long as the app runs.
@@ -184,6 +186,11 @@ fn handle<H: Host>(host: &H, event: &NSEvent) -> bool {
     }
 }
 
+/// No modifier held (Shift or Command extend a selection instead).
+fn event_is_plain_click() -> bool {
+    !NSEvent::modifierFlags_class().intersects(NSEventModifierFlags::Shift | NSEventModifierFlags::Command | NSEventModifierFlags::Option | NSEventModifierFlags::Control)
+}
+
 fn first_responder(window: &NSWindow, text: &NSTextView) -> bool {
     window
         .firstResponder()
@@ -207,6 +214,14 @@ fn click<H: Host>(host: &H, view: &NSTextView, point: NSPoint) -> bool {
             }
             drop(flipped);
             host.repaint();
+            return true;
+        }
+    }
+    // A link: followed here, as the page's own clicks are, rather than
+    // left to the text view (which does not follow them reliably).
+    if let Some((target, _)) = tag_at(view, point, unsafe { objc2_app_kit::NSLinkAttributeName }) {
+        if event_is_plain_click() {
+            host.follow(&target);
             return true;
         }
     }
