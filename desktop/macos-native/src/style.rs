@@ -1318,7 +1318,18 @@ pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
         strike: false,
         shade: None,
     };
-    append(&out, text, &look);
+    // Wrapped lines under `- `, `1. `, `> `, `# ` or a task box continue
+    // under the text, as GTK's Source.
+    for piece in text.split_inclusive('\n') {
+        match crate::hang::hang_text(piece) {
+            Some(marker) => {
+                let para = paragraph(0.0, 0.0, 0.0, line);
+                para.setHeadIndent(crate::chrome::width(marker, &look.font));
+                append(&out, piece, &Look { paragraph: para, font: look.font.clone(), color: look.color.clone(), strike: false, shade: None });
+            }
+            None => append(&out, piece, &look),
+        }
+    }
     out
 }
 

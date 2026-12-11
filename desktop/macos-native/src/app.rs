@@ -383,7 +383,7 @@ define_class!(
             }
             self.update_title();
             self.schedule_drafts();
-            if self.mode() == Mode::Live {
+            if matches!(self.mode(), Mode::Live | Mode::Source | Mode::Split) {
                 self.restyle_live(&previous);
             }
             if self.mode() == Mode::Split {
@@ -1195,7 +1195,7 @@ impl Delegate {
             let line = line.trim_start();
             line.starts_with("```") || line.starts_with("~~~")
         }).count() % 2 == 1;
-        let styled = style::live_from(&source[start..end], fenced, &ink);
+        let styled = if self.mode() == Mode::Live { style::live_from(&source[start..end], fenced, &ink) } else { style::source(&source[start..end], &ink) };
         let offset = source[..start].encode_utf16().count();
         let length = styled.length();
         if offset + length > storage.length() {

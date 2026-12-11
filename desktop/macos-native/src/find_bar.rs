@@ -236,7 +236,10 @@ pub fn act(scroll: &NSScrollView, text: &Retained<NSTextView>, ink: Ink, action:
     let shown = unsafe { bar.superview() }.is_some();
     if !shown {
         let bounds = scroll.bounds();
-        bar.setFrame(rect(0.0, bounds.size.height - 200.0, bounds.size.width, 200.0));
+        let top = if scroll.isFlipped() { 0.0 } else { bounds.size.height - 200.0 };
+        bar.setFrame(rect(0.0, top, bounds.size.width, 200.0));
+        // Pinned to the scroll view's top edge, whichever way it counts.
+        bar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | if scroll.isFlipped() { NSAutoresizingMaskOptions::ViewMaxYMargin } else { NSAutoresizingMaskOptions::ViewMinYMargin });
         scroll.addSubview(&bar);
         bar.ivars().anchor.set(text.selectedRange().location);
         bar.ivars().active.set(None);
@@ -407,8 +410,8 @@ impl Bar {
         let frame = self.frame();
         if (frame.size.height - height).abs() > 0.5 {
             if let Some(superview) = unsafe { self.superview() } {
-                let top = superview.bounds().size.height;
-                self.setFrame(rect(0.0, top - height, superview.bounds().size.width, height));
+                let y = if superview.isFlipped() { 0.0 } else { superview.bounds().size.height - height };
+                self.setFrame(rect(0.0, y, superview.bounds().size.width, height));
                 return;
             }
         }
@@ -586,6 +589,7 @@ impl Bar {
         self.search(Movement::Update, true);
         if all {
             *self.ivars().status.borrow_mut() = format!("Replaced {}", edits.len());
+            self.ivars().loose.set(false);
             self.place();
         }
     }
@@ -629,7 +633,7 @@ impl Bar {
             if self.ivars().loose.get() {
                 let blue = NSColor::colorWithSRGBRed_green_blue_alpha(169.0 / 255.0, 201.0 / 255.0, 239.0 / 255.0, 1.0);
                 round(rect(at.status.origin.x, middle - 14.0, at.status.size.width, 28.0), 14.0, &blue.colorWithAlphaComponent(0.18));
-                draw_text(&status, &font, &mix(&blue, &text, 0.45), at.status.origin.x + 10.0, middle, at.status.size.width - 12.0);
+                draw_text(&status, &font, &mix(&blue, &text, 0.75), at.status.origin.x + 10.0, middle, at.status.size.width - 12.0);
             } else {
                 draw_text(&status, &font, &muted, at.status.origin.x + 10.0, middle, at.status.size.width - 12.0);
             }
