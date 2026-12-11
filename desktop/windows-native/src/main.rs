@@ -59,6 +59,8 @@ mod read_surface;
 mod reader;
 #[cfg(windows)]
 mod repair;
+#[cfg(any(windows, test))]
+mod task_box;
 #[cfg(windows)]
 mod session;
 #[cfg(any(windows, test))]

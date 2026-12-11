@@ -259,6 +259,8 @@ struct Palette {
     accent: u32,
     on_accent: u32,
     outline: u32,
+    /// On-surface-variant: muted text and task box borders.
+    muted: u32,
     /// Material secondary-container and its ink: chosen rows, the active
     /// tab, tonal buttons, as GTK and Android paint them.
     secondary: u32,
@@ -279,6 +281,7 @@ fn palette_from(roles: accents::Roles) -> Palette {
         accent: from_rgb(s.primary),
         on_accent: from_rgb(s.on_primary),
         outline: from_rgb(s.outline_variant),
+        muted: from_rgb(s.on_surface_variant),
         secondary: from_rgb(s.secondary_container),
         on_secondary: from_rgb(s.on_secondary_container),
         tertiary: from_rgb(s.tertiary),
@@ -1470,6 +1473,7 @@ impl Window {
                 accent: from_rgb(0xd4d4d4),
                 on_accent: from_rgb(0x151515),
                 outline: from_rgb(0x454545),
+                muted: from_rgb(0xa8a8a8),
                 secondary: from_rgb(0x2b2b2b),
                 on_secondary: from_rgb(0xe5e5e5),
                 tertiary: from_rgb(0xbdbdbd),
@@ -1492,6 +1496,7 @@ impl Window {
                 accent: GetSysColor(COLOR_HIGHLIGHT),
                 on_accent: GetSysColor(COLOR_HIGHLIGHTTEXT),
                 outline: GetSysColor(COLOR_WINDOWTEXT),
+                muted: GetSysColor(COLOR_WINDOWTEXT),
                 secondary: GetSysColor(COLOR_HIGHLIGHT),
                 on_secondary: GetSysColor(COLOR_HIGHLIGHTTEXT),
                 tertiary: GetSysColor(COLOR_HOTLIGHT),
@@ -3724,6 +3729,8 @@ impl Window {
             surface: colors.surface,
             accent: colors.accent,
             outline: colors.outline,
+            muted: colors.muted,
+            on_accent: colors.on_accent,
             callout_surface: colors.canvas,
             backdrop: colors.backdrop,
         }

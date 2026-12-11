@@ -164,6 +164,10 @@ pub struct Colors {
     pub surface: u32,
     pub accent: u32,
     pub outline: u32,
+    /// On-surface-variant: muted text, task box borders.
+    pub muted: u32,
+    /// Ink on the accent: a done task's check.
+    pub on_accent: u32,
     pub callout_surface: u32,
     /// The palette's pattern or the Lazy Sunday cats behind the text.
     pub backdrop: crate::accents::Backdrop,
@@ -1081,6 +1085,8 @@ impl Surface {
         let text = target.CreateSolidColorBrush(&ink(self.colors.text), None)?;
         let surface = target.CreateSolidColorBrush(&ink(self.colors.surface), None)?;
         let accent = target.CreateSolidColorBrush(&ink(self.colors.accent), None)?;
+        // On-surface-variant: task boxes' borders and done tasks' text.
+        let muted = target.CreateSolidColorBrush(&ink(self.colors.muted), None)?;
         let border = target.CreateSolidColorBrush(
             &D2D1_COLOR_F {
                 a: 0.24,
@@ -1314,6 +1320,9 @@ impl Surface {
                 accent.SetColor(&ink(self.colors.accent));
                 target.DrawLine(point(a), point(b), &accent, height * 0.08, None);
                 target.DrawLine(point(b), point(c), &accent, height * 0.08, None);
+            }
+            if let Some(task) = &tile.task {
+                self.paint_task(&target, task, left - horizontal, y, &accent, &muted)?;
             }
             if let Some(header) = &tile.code {
                 let em = header.em;
@@ -1714,10 +1723,12 @@ impl Surface {
                 for range in &line.links {
                     let _ = line.layout.SetDrawingEffect(&accent, *range);
                 }
+                // A done task's text reads muted.
+                let body = if tile.task.as_ref().is_some_and(|task| task.checked) { &muted } else { &text };
                 target.DrawTextLayout(
                     Vector2 { X: x, Y: y },
                     &line.layout,
-                    if title.is_some() { &accent } else { &text },
+                    if title.is_some() { &accent } else { body },
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
                 // `<sub>`/`<sup>` runs, over their inline objects.
@@ -1728,7 +1739,7 @@ impl Surface {
                     target.DrawTextLayout(
                         Vector2 { X: x + raised.x, Y: y + raised.y },
                         &raised.layout,
-                        if raised.link || title.is_some() { &accent } else { &text },
+                        if raised.link || title.is_some() { &accent } else { body },
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
                 }
@@ -2476,6 +2487,60 @@ unsafe fn bitmap(
 }
 
 impl Surface {
+    /// A task list item's box (anti-aliased Direct2D geometry): hollow in
+    /// on-surface-variant, or the accent with an on-accent check.
+    unsafe fn paint_task(
+        &self,
+        target: &ID2D1RenderTarget,
+        task: &crate::read_layout::TaskMark,
+        dx: f32,
+        dy: f32,
+        accent: &ID2D1SolidColorBrush,
+        muted: &ID2D1SolidColorBrush,
+    ) -> windows::core::Result<()> {
+        let g = task.geometry;
+        let rect = bounds(g.left + dx, g.top + dy, g.size, g.size);
+        if task.checked {
+            accent.SetColor(&ink(self.colors.accent));
+            target.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: g.radius, radiusY: g.radius }, accent);
+            let check = self.factory.CreatePathGeometry()?;
+            let sink = check.Open()?;
+            let point = |(x, y): (f32, f32)| Vector2 { X: x + dx, Y: y + dy };
+            sink.BeginFigure(point(g.check[0]), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddLine(point(g.check[1]));
+            sink.AddLine(point(g.check[2]));
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            let round = self.factory.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.0,
+                    dashStyle: D2D1_DASH_STYLE_SOLID,
+                    dashOffset: 0.0,
+                },
+                None,
+            )?;
+            let on = target.CreateSolidColorBrush(&ink(self.colors.on_accent), None)?;
+            target.DrawGeometry(&check, &on, g.check_stroke, &round);
+        } else {
+            // At least 1.5 px, inset so the border stays inside the box.
+            let width = g.border.max(1.5);
+            let half = width / 2.0;
+            let inner = bounds(rect.left + half, rect.top + half, g.size - width, g.size - width);
+            let radius = (g.radius - half).max(0.0);
+            target.DrawRoundedRectangle(
+                &D2D1_ROUNDED_RECT { rect: inner, radiusX: radius, radiusY: radius },
+                muted,
+                width,
+                None::<&ID2D1StrokeStyle>,
+            );
+        }
+        Ok(())
+    }
+
     /// GTK's reader background: a quiet repeat pattern fixed to the view,
     /// or the cats picture cover-fitted at the theme's opacity.
     unsafe fn paint_backdrop(
@@ -2651,6 +2716,16 @@ unsafe fn system_motion_enabled() -> bool {
 }
 
 /// Text on a filled accent: near-white on dark accents, near-black on light.
+/// Black or white, whichever reads on `accent` (0xBBGGRR).
+pub fn readable_on(accent: u32) -> u32 {
+    let c = ink(accent);
+    if 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.55 {
+        0x1b1b1f
+    } else {
+        0xffffff
+    }
+}
+
 fn canvas_on(accent: u32) -> D2D1_COLOR_F {
     let c = ink(accent);
     if 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.55 {

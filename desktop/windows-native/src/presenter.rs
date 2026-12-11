@@ -315,6 +315,8 @@ unsafe extern "system" fn window_proc(
                 surface: state.colors[0],
                 accent: state.colors[2],
                 outline: state.colors[1],
+                muted: state.colors[1],
+                on_accent: read_surface::readable_on(state.colors[2]),
                 callout_surface: state.colors[0],
                 backdrop: crate::accents::Backdrop::Plain,
             },

@@ -468,6 +468,7 @@ impl Typography {
         let width =
             (width - indent - padding * 2.0 - if quoted { 20.0 * zoom } else { 0.0 }).max(1.0);
         let mut y = spacing.above * zoom;
+        let mut task = None;
         let mut lines = Vec::new();
         let mut scroll_width = 0.0_f32;
         let mut header = None;
@@ -665,8 +666,15 @@ impl Typography {
             };
             let first_line = lines.len();
             let mut marker_line = None;
+            let mut task_checked = None;
             if let Some((marker, cut)) = list_marker(block) {
-                if let Some(first) = fragments.first_mut() {
+                if let Some(first) = fragments.first_mut().filter(|_| is_task(marker)) {
+                    // A task's box is drawn, not printed: the glyph stays in the
+                    // block's text for copy, search and screen readers.
+                    task_checked = Some(marker == "☑");
+                    first.start += first.text[..cut].encode_utf16().count() as u32;
+                    first.text = &first.text[cut..];
+                } else if let Some(first) = fragments.first_mut() {
                     let bullet = marker.chars().count() == 1;
                     let marker_style = Style {
                         size: if bullet { style.size * 1.4 } else { style.size },
@@ -767,6 +775,10 @@ impl Typography {
                     lines.insert(text_from, marker);
                 }
             }
+            if let (Some(checked), Some(first)) = (task_checked, lines.get(text_from)) {
+                let baseline = first.y + first_baseline(&first.layout);
+                task = Some(TaskMark { geometry: TaskGeometry::new(style.size * zoom, indent, baseline), checked });
+            }
             if let (Some(open), Some(first)) = (summary, lines.get(first_line)) {
                 let row = first_row_height(&first.layout).min(first.height);
                 disclosure = Some((indent - gutter, first.y, gutter, row, open));
@@ -796,6 +808,7 @@ impl Typography {
             code: header,
             fold,
             summary: disclosure,
+            task,
             overflow: (scroll_width + indent - width - padding * 2.0 - indent).max(0.0),
         })
     }
@@ -1288,12 +1301,25 @@ pub struct Tile {
     /// A `<details>` summary's disclosure triangle: (left, top, width,
     /// height, open), from the tile's origin.
     pub summary: Option<(f32, f32, f32, f32, bool)>,
+    /// A task list item's drawn box, from the tile's origin.
+    pub task: Option<TaskMark>,
+}
+
+pub use crate::task_box::TaskGeometry;
+
+pub struct TaskMark {
+    pub geometry: TaskGeometry,
+    pub checked: bool,
+}
+
+fn is_task(marker: &str) -> bool {
+    marker == "☐" || marker == "☑"
 }
 
 impl Tile {
     /// A block folded away inside a callout: no lines, no height.
     pub fn hidden() -> Self {
-        Self { lines: Vec::new(), height: 0.0, body_bottom: 0.0, rule: None, diagram: false, overflow: 0.0, code: None, fold: None, summary: None }
+        Self { lines: Vec::new(), height: 0.0, body_bottom: 0.0, rule: None, diagram: false, overflow: 0.0, code: None, fold: None, summary: None, task: None }
     }
 }
 
