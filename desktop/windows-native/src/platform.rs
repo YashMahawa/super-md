@@ -377,6 +377,10 @@ struct Window {
     /// editor and is reused on the way back if this key (text and look) still matches.
     live_parked: Cell<Option<u64>>,
     live_needs_parse: Cell<bool>,
+    /// Live's rendered blocks: Read surfaces inside the editor.
+    live_embeds: RefCell<crate::live_embeds::Embeds>,
+    /// Set while the rendered blocks are being laid over the editor.
+    placing: Cell<bool>,
     tabs: Cell<HWND>,
     tab_names: RefCell<Vec<Vec<u16>>>,
     chrome: OnceCell<Option<chrome::Canvas>>,
@@ -625,7 +629,7 @@ impl Window {
             0,
             wide("RICHEDIT50W").as_ptr(),
             null(),
-            WS_CHILD | WS_TABSTOP | (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+            WS_CHILD | WS_TABSTOP | WS_CLIPCHILDREN | (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
             0,
             0,
             bounds.right.max(1),
@@ -3594,24 +3598,34 @@ impl Window {
         SendMessageW(source, EM_GETSEL, (&mut caret as *mut u32) as usize, 0);
         let top = visible_character(source).max(0) as i32;
         self.populating.set(true);
-        if reparse
-            || self
-                .live
-                .borrow()
-                .as_ref()
-                .is_none_or(|projection| projection.viewport_changed(top))
-        {
+        // A rendered block the caret enters (or leaves) needs a new pass.
+        let mut reinstall = reparse;
+        if !reinstall {
+            let scrolled = self.live.borrow().as_ref().is_none_or(|projection| projection.viewport_changed(top));
+            reinstall = scrolled;
+        }
+        if !reinstall {
+            let entered = self.live.borrow_mut().as_mut().is_some_and(|projection| projection.follow(source, caret as i32));
+            reinstall = entered;
+        }
+        if reinstall {
             let text = self.source_text();
             if let Some(previous) = self.live.take() {
                 previous.clear(source, self.colors().text);
             }
-            self.live.replace(live::Projection::install(
+            let colors = self.colors();
+            let embeds = self.live_embeds.borrow();
+            let projection = live::Projection::install(
                 source,
                 &text,
                 caret as i32,
                 top,
-                self.colors().accent,
-                self.colors().text,
+                live::Ink {
+                    text: colors.text,
+                    accent: colors.accent,
+                    canvas: colors.canvas,
+                    outline: colors.outline,
+                },
                 self.session
                     .borrow()
                     .reading
@@ -3620,7 +3634,7 @@ impl Window {
                     .size,
                 (self.mode.get() != Mode::Live).then(|| {
                     // Markdown marks in Source and Split (as GTK): the text's ink, part way to the page.
-                    let (ink, page) = (self.colors().text, self.colors().surface);
+                    let (ink, page) = (colors.text, colors.surface);
                     let mix = |shift: u32| {
                         let a = (ink >> shift) & 255;
                         let b = (page >> shift) & 255;
@@ -3628,11 +3642,201 @@ impl Window {
                     };
                     mix(0) | mix(8) | mix(16)
                 }),
-            ));
-        } else if let Some(projection) = self.live.borrow_mut().as_mut() {
-            projection.follow(source, caret as i32);
+                &|markdown| embeds.height(markdown),
+            );
+            drop(embeds);
+            self.live.replace(projection);
+            self.sync_embeds();
         }
         self.populating.set(false);
+    }
+
+    /// Lay Live's rendered blocks (Read surfaces) over the room the editor
+    /// keeps for them; none outside Live.
+    unsafe fn sync_embeds(&self) {
+        let source = self.source.get();
+        let live = self.live.borrow();
+        let blocks: Vec<&live::Shown> = match live.as_ref() {
+            Some(projection) if self.mode.get() == Mode::Live => projection.rendered().collect(),
+            _ => Vec::new(),
+        };
+        let session = self.session.borrow();
+        let (reading, reduce_motion) = (session.reading, session.preferences.reduce_motion);
+        drop(session);
+        let placing = self.placing.replace(true);
+        let mut embeds = self.live_embeds.borrow_mut();
+        embeds.sync(source, &blocks, self.reader_colors(), reading, reduce_motion, &|markdown, positions| {
+            self.embed_preview(markdown, positions)
+        });
+        embeds.place(source, &blocks);
+        self.placing.set(placing);
+    }
+
+    fn embed_preview(&self, markdown: &str, positions: &crate::projection::StepPositions) -> reader::Preview {
+        reader::Preview {
+            source: reader::Source::Edited(markdown.to_owned()),
+            text: self.colors().text,
+            origin: self.media_origin(),
+            palette: self.media_palette(),
+            step_positions: positions.clone(),
+            cells: Arc::new(HashMap::new()),
+        }
+    }
+
+    /// Follow the editor's scrolling and edits with the rendered blocks.
+    unsafe fn place_embeds(&self) {
+        if self.placing.get() || self.populating.get() || self.mode.get() != Mode::Live {
+            return;
+        }
+        let (Ok(live), Ok(mut embeds)) = (self.live.try_borrow(), self.live_embeds.try_borrow_mut()) else {
+            return;
+        };
+        let Some(projection) = live.as_ref() else { return };
+        if embeds.is_empty() {
+            return;
+        }
+        self.placing.set(true);
+        let blocks: Vec<&live::Shown> = projection.rendered().collect();
+        embeds.place(self.source.get(), &blocks);
+        self.placing.set(false);
+    }
+
+    unsafe fn clear_embeds(&self) {
+        self.live_embeds.borrow_mut().clear();
+    }
+
+    /// Read laid out a rendered block: give its line that height.
+    unsafe fn embed_height(&self, hwnd: HWND, height: i32) {
+        if height <= 0 {
+            return;
+        }
+        self.live_embeds.borrow_mut().reported(hwnd, height);
+        let Some((first, ..)) = self.live_embeds.borrow().get(hwnd).and_then(|embed| embed.block) else {
+            return;
+        };
+        let source = self.source.get();
+        let populating = self.populating.replace(true);
+        if let Some(block) = self.live.borrow_mut().as_mut().and_then(|projection| projection.shown_mut(first)) {
+            if block.height != height && !block.revealed {
+                block.height = height;
+                live::reserve(source, block);
+            }
+        }
+        self.populating.set(populating);
+        self.place_embeds();
+    }
+
+    /// A click on a rendered block brings its Markdown back, caret first.
+    unsafe fn embed_click(&self, hwnd: HWND) {
+        let Some((first, ..)) = self.live_embeds.borrow().get(hwnd).and_then(|embed| embed.block) else {
+            return;
+        };
+        let source = self.source.get();
+        SetFocus(source);
+        SendMessageW(source, EM_SETSEL, first as usize, first as isize);
+        self.refresh_live(false);
+        SendMessageW(source, EM_SCROLLCARET, 0, 0);
+    }
+
+    /// A step deck's buttons inside a rendered block.
+    unsafe fn embed_step(&self, parent: HWND, hwnd: HWND, packed: isize) {
+        let (local, action) = ((packed / 4) as usize, packed % 4 - 1);
+        let Some((markdown, note_byte, dedent)) = self
+            .live_embeds
+            .borrow()
+            .get(hwnd)
+            .and_then(|embed| embed.block.map(|(_, byte, dedent)| (embed.markdown.clone(), byte, dedent)))
+        else {
+            return;
+        };
+        if action == 0 {
+            if dedent == 0 {
+                self.step_action(parent, note_byte + local, 0);
+            }
+            return;
+        }
+        let Some(deck) = crate::projection::deck_at(&markdown, local) else {
+            return;
+        };
+        let mut embeds = self.live_embeds.borrow_mut();
+        let Some(embed) = embeds.get_mut(hwnd) else { return };
+        let current = embed.positions.get(&local).copied().unwrap_or(0);
+        let next = (current as isize + action).clamp(0, deck.steps.len() as isize - 1) as usize;
+        embed.positions.insert(local, next);
+        if dedent == 0 {
+            self.document.borrow_mut().step_positions.insert(note_byte + local, next);
+        }
+        embeds.refresh(hwnd, &|markdown, positions| self.embed_preview(markdown, positions));
+    }
+
+    /// A picture or diagram inside a rendered block, opened full screen.
+    unsafe fn embed_media(&self, parent: HWND, hwnd: HWND, index: usize) {
+        let deck = self
+            .live_embeds
+            .borrow()
+            .get(hwnd)
+            .and_then(|embed| crate::projection::media_deck(&embed.markdown, &embed.positions));
+        if let Some(deck) = deck {
+            let colors = self.colors();
+            presenter::open_at(
+                parent,
+                deck,
+                self.media_origin(),
+                self.media_palette(),
+                [colors.canvas, colors.text, colors.accent],
+                index,
+                true,
+            );
+        }
+    }
+
+    /// Live's clicks on the editor: a task box ticks, Ctrl+click follows a
+    /// link. True when the click was taken.
+    unsafe fn live_click(&self, edit: HWND, x: i32, y: i32, control: bool) -> bool {
+        if self.mode.get() != Mode::Live {
+            return false;
+        }
+        let character = live::character_at(edit, x, y);
+        if character < 0 {
+            return false;
+        }
+        if control {
+            let text = self.source_text();
+            let chars = crate::live_blocks::characters_before(&text, character as usize) as i32;
+            let Some(target) = smd_document::link_at(&text, chars) else {
+                return false;
+            };
+            if let Some(fragment) = target.strip_prefix('#') {
+                if let Some(byte) = crate::live_blocks::heading_for(&text, fragment) {
+                    let at = text[..byte].encode_utf16().count();
+                    SendMessageW(edit, EM_SETSEL, at, at as isize);
+                    SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+                }
+            } else {
+                if let Ok(mut slot) = read_surface::CLICKED_LINK.lock() {
+                    *slot = Some(target);
+                }
+                PostMessageW(GetParent(edit), read_surface::READER_LINK, 0, 0);
+            }
+            return true;
+        }
+        let found = self.live.borrow().as_ref().and_then(|projection| projection.box_at(character));
+        let Some((range, checked)) = found else {
+            return false;
+        };
+        // Only a click on the drawn box itself, not the text after it.
+        let start = live::position(edit, range.start);
+        let end = live::position(edit, range.end);
+        if end.y == start.y && (x < start.x || x > end.x) {
+            return false;
+        }
+        let (mut from, mut to) = (0u32, 0u32);
+        SendMessageW(edit, EM_GETSEL, (&mut from as *mut u32) as usize, (&mut to as *mut u32) as isize);
+        let mark = wide(crate::live_blocks::toggled(checked));
+        SendMessageW(edit, EM_SETSEL, (range.start + 1) as usize, (range.start + 2) as isize);
+        SendMessageW(edit, EM_REPLACESEL, 1, mark.as_ptr() as isize);
+        SendMessageW(edit, EM_SETSEL, from as usize, to as isize);
+        true
     }
 
     unsafe fn show_mode(&self, parent: HWND, mode: Mode) {
@@ -3660,6 +3864,7 @@ impl Window {
             if let Some(projection) = self.live.take() {
                 projection.clear(self.source.get(), self.colors().text);
             }
+            self.clear_embeds();
             self.populating.set(populating);
             self.style_editor(mode);
         }
@@ -3670,6 +3875,7 @@ impl Window {
             if let Some(projection) = self.live.take() {
                 projection.clear(self.source.get(), self.colors().text);
             }
+            self.clear_embeds();
             self.populating.set(populating);
             KillTimer(parent, LIVE_TIMER);
             KillTimer(parent, LIVE_SCROLL_TIMER);
@@ -5230,10 +5436,65 @@ unsafe extern "system" fn edit_proc(
         return 0;
     }
     let window = &*(state as *const Window);
+    match msg {
+        read_surface::EMBED_HEIGHT => {
+            window.embed_height(wparam as HWND, lparam as i32);
+            return 0;
+        }
+        read_surface::EMBED_CLICK => {
+            window.embed_click(wparam as HWND);
+            return 0;
+        }
+        read_surface::EMBED_STEP => {
+            window.embed_step(GetParent(hwnd), wparam as HWND, lparam);
+            return 0;
+        }
+        read_surface::EMBED_MEDIA => {
+            window.embed_media(GetParent(hwnd), wparam as HWND, lparam as usize);
+            return 0;
+        }
+        // An embedded surface's link (Ctrl+click), for the window to open.
+        read_surface::READER_LINK => {
+            PostMessageW(GetParent(hwnd), read_surface::READER_LINK, 0, 0);
+            return 0;
+        }
+        FIND_DOCUMENT_READY | READER_MENU | READER_MEDIA | READER_STEP | READER_RUN => return 0,
+        _ => {}
+    }
     if let Some(result) = editor_bar_message(window, hwnd, msg, wparam, lparam) {
         return result;
     }
+    if msg == WM_LBUTTONDOWN
+        && window.live_click(
+            hwnd,
+            (lparam & 0xffff) as i16 as i32,
+            ((lparam >> 16) & 0xffff) as i16 as i32,
+            wparam & 0x0008 != 0,
+        )
+    {
+        return 0;
+    }
     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+    if window.mode.get() == Mode::Live && !window.populating.get() {
+        if matches!(
+            msg,
+            WM_MOUSEWHEEL | WM_VSCROLL | WM_KEYDOWN | WM_CHAR | WM_SIZE | WM_TIMER | WM_SETTEXT | WM_PASTE | WM_UNDO
+                | EM_UNDO | EM_REDO | EM_SETRECTNP | EM_LINESCROLL | EM_SCROLLCARET | EM_SETSCROLLPOS_BAR | EM_REPLACESEL
+                | WM_LBUTTONUP
+        ) || (msg == WM_MOUSEMOVE && wparam & 1 != 0)
+        {
+            window.place_embeds();
+        }
+        // Rules, bullets and task boxes over a fresh paint, and again after
+        // typing, which Rich Edit draws straight to the screen.
+        if matches!(msg, WM_PAINT | WM_CHAR | WM_KEYDOWN | WM_MOUSEWHEEL | WM_VSCROLL | EM_REPLACESEL) {
+            if let Ok(live) = window.live.try_borrow() {
+                if let Some(projection) = live.as_ref() {
+                    projection.paint(hwnd);
+                }
+            }
+        }
+    }
     editor_bar_after(window, hwnd, msg);
     if msg == WM_MOUSEWHEEL {
         let window = &*(state as *const Window);
@@ -6003,6 +6264,8 @@ pub fn run() {
         live: RefCell::new(None),
         live_parked: Cell::new(None),
         live_needs_parse: Cell::new(false),
+        live_embeds: RefCell::default(),
+        placing: Cell::new(false),
         bar_seen: Cell::new(None),
         bar_hover: Cell::new(false),
         bar_drag: Cell::new(None),

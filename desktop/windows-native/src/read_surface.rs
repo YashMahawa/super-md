@@ -42,6 +42,18 @@ pub static NOTE_DIR: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::M
 /// The link a click followed, read by the window on READER_LINK.
 pub static CLICKED_LINK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 pub const READER_LINK: u32 = WM_APP + 26;
+/// An embedded surface (one of Live's rendered blocks, see `embed`) tells
+/// the editor it sits in: its content's height in pixels (l), a click that
+/// should bring the block's Markdown back, a step deck's button (l: the
+/// deck's own offset × 4 + the action + 1) and a picture to open (l). The
+/// surface's window is w.
+pub const EMBED_HEIGHT: u32 = WM_APP + 60;
+pub const EMBED_CLICK: u32 = WM_APP + 61;
+pub const EMBED_STEP: u32 = WM_APP + 62;
+pub const EMBED_MEDIA: u32 = WM_APP + 63;
+/// Room an embedded surface keeps at each side, for the step cards' and
+/// callouts' outlines that Read draws just outside the text column.
+pub const EMBED_MARGIN: f32 = 12.0;
 
 /// The block an in-note link points at: the equation labelled `eq-x`, or
 /// the heading whose slug (or text) matches.
@@ -291,6 +303,10 @@ struct Surface {
     scrollbar_hover: bool,
     restore: Anchor,
     wheel: f32,
+    /// Drawn inside Live's editor: no page margins, scrolling or backdrop,
+    /// as tall as its content (reported to the editor in pixels).
+    embedded: bool,
+    reported: i32,
 }
 
 impl Surface {
@@ -358,6 +374,8 @@ impl Surface {
             scrollbar_hover: false,
             restore: Anchor::default(),
             wheel: 0.0,
+            embedded: false,
+            reported: 0,
         })
     }
 
@@ -390,6 +408,9 @@ impl Surface {
     }
 
     fn max_scroll(&self) -> f32 {
+        if self.embedded {
+            return 0.0;
+        }
         (self.offsets.last().copied().unwrap_or(0.0) + 32.0 - self.view_height()).max(0.0)
     }
 
@@ -439,6 +460,9 @@ impl Surface {
     /// Blocks to prepare: `behind` screens back, more ahead the way the
     /// reader is going, so formulas are ready before they scroll in.
     fn ahead(&self, behind: f32) -> Range<usize> {
+        if self.embedded {
+            return 0..self.blocks.len();
+        }
         let view = self.view_height();
         let (up, down) = if self.heading < 0.0 {
             (view * AHEAD, view * behind)
@@ -451,6 +475,9 @@ impl Surface {
     }
 
     fn range(&self, extra: f32) -> Range<usize> {
+        if self.embedded {
+            return 0..self.blocks.len();
+        }
         let start = self.block_at(self.scroll - extra);
         let end =
             (self.block_at(self.scroll + self.view_height() + extra) + 1).min(self.blocks.len());
@@ -459,6 +486,9 @@ impl Surface {
 
     fn column(&self) -> (f32, f32) {
         let width = self.layout_width();
+        if self.embedded {
+            return (EMBED_MARGIN, (width - 2.0 * EMBED_MARGIN).max(1.0));
+        }
         let column = ((width - 48.0) * self.typography.reading.width as f32 / 100.0)
             .max(240.0)
             .min((width - 16.0).max(1.0));
@@ -478,7 +508,7 @@ impl Surface {
 
     fn rebuild_offsets(&mut self) {
         self.offsets.clear();
-        let mut y = 22.0;
+        let mut y = if self.embedded { 0.0 } else { 22.0 };
         self.offsets.push(y);
         for height in &self.heights {
             y += *height;
@@ -1078,6 +1108,13 @@ impl Surface {
         self.track_wrap_width();
         self.prepare();
         self.fit_slide();
+        if self.embedded && !self.loading {
+            let height = (self.offsets.last().copied().unwrap_or(0.0) * dpi / 96.0).ceil() as i32;
+            if height != self.reported {
+                self.reported = height;
+                PostMessageW(GetParent(hwnd), EMBED_HEIGHT, hwnd as usize, height as isize);
+            }
+        }
         let target = self.target(hwnd, hdc, rect, damage)?;
         // The GPU target is the whole window: draw all of it.
         let damage = if self.gpu.is_some() { rect } else { damage };
@@ -1122,7 +1159,9 @@ impl Surface {
             M32: -(damage.top as f32) * scale,
             ..Default::default()
         });
-        self.paint_backdrop(&target, viewport)?;
+        if !self.embedded {
+            self.paint_backdrop(&target, viewport)?;
+        }
         target.SetTransform(&Matrix3x2 {
             M11: zoom,
             M22: zoom,
@@ -2888,6 +2927,20 @@ pub unsafe fn request(hwnd: HWND, preview: Preview, anchor: Anchor) {
     }
 }
 
+/// Draw inside Live's editor (see `Surface::embedded`).
+pub unsafe fn embed(hwnd: HWND) {
+    if let Some(state) = state(hwnd) {
+        let mut surface = state.borrow_mut();
+        surface.embedded = true;
+        surface.zoom = 1.0;
+        surface.layout_zoom = 1.0;
+        surface.reported = 0;
+        let anchor = Anchor { block: 0, offset: 0.0 };
+        surface.restore = anchor;
+        surface.reset_layout(anchor);
+    }
+}
+
 /// The next document is a presenter slide: grow it to fill the screen.
 pub unsafe fn fit(hwnd: HWND) {
     if let Some(state) = state(hwnd) {
@@ -3150,7 +3203,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }) => {
                     surface.loading = false;
                     surface.install(blocks, anchors, controls);
-                    PostMessageW(GetParent(hwnd), crate::platform::FIND_DOCUMENT_READY, 0, 0);
+                    if !surface.embedded {
+                        PostMessageW(GetParent(hwnd), crate::platform::FIND_DOCUMENT_READY, 0, 0);
+                    }
                 }
                 Some(reader::Result::Visuals(visuals)) => surface.accept_visuals(visuals),
                 None => return 0,
@@ -3224,12 +3279,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 let scale = 96.0 / surface.dpi;
                 let (x, y) = surface.page_point(l as i16 as f32 * scale, (l >> 16) as i16 as f32 * scale);
                 let collapsed = surface.selection.is_none_or(|(a, b)| a == b);
-                if collapsed { surface.link_at(x, y) } else { None }
+                // In Live, as in its editor, a link opens with Ctrl+click;
+                // a plain click edits the block.
+                let follow = !surface.embedded || GetKeyState(VK_CONTROL as i32) < 0;
+                if collapsed && follow { surface.link_at(x, y) } else { None }
             };
             ReleaseCapture();
             // A link inside the note (`#heading`, `\ref`'s `#eq-x`) scrolls here.
             if let Some(fragment) = clicked.as_deref().and_then(|target| target.strip_prefix('#')) {
                 let mut surface = state.borrow_mut();
+                if surface.embedded {
+                    return 0;
+                }
                 // Anchor on the target itself: the blocks above may still be
                 // estimates, and reflow keeps the anchored block in place.
                 if let Some(block) = anchor_block(&surface.blocks, fragment) {
@@ -3328,6 +3389,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             }
             return 0;
         }
+        // Live's editor offers its own menu over its rendered blocks.
+        WM_CONTEXTMENU if state.borrow().embedded => return DefWindowProcW(hwnd, message, w, l),
+        // Wheel scrolling over a rendered block scrolls Live's editor.
+        WM_MOUSEWHEEL | WM_KEYDOWN | WM_KEYUP | WM_CHAR if state.borrow().embedded => {
+            return SendMessageW(GetParent(hwnd), message, w, l);
+        }
         WM_CONTEXTMENU => {
             let point = if l == -1 {
                 let mut cursor = POINT::default();
@@ -3418,7 +3485,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     surface.select_wide(index);
                     if let Some(delta) = arrow {
                         surface.horizontal(delta);
-                    } else if surface.run_at(index, x, y) {
+                    } else if !surface.embedded && surface.run_at(index, x, y) {
                         PostMessageW(GetParent(hwnd), crate::platform::READER_RUN, index, 0);
                     } else if let Some(number) = surface.summary_at(index, x, y) {
                         surface.toggle_details(number);
@@ -3455,18 +3522,33 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         InvalidateRect(hwnd, null(), 0);
                         return 0;
                     } else if let Some((source, action)) = surface.step_at(index, x, y) {
-                        PostMessageW(
-                            GetParent(hwnd),
-                            crate::platform::READER_STEP,
-                            source,
-                            action,
-                        );
+                        if surface.embedded {
+                            PostMessageW(GetParent(hwnd), EMBED_STEP, hwnd as usize, source as isize * 4 + action + 1);
+                        } else {
+                            PostMessageW(
+                                GetParent(hwnd),
+                                crate::platform::READER_STEP,
+                                source,
+                                action,
+                            );
+                        }
                         return 0;
                     } else if let Some(media) = surface
                         .media_at(index, x, y)
                         .filter(|_| surface.link_at(x, y).is_none())
                     {
-                        PostMessageW(GetParent(hwnd), crate::platform::READER_MEDIA, media, 0);
+                        if surface.embedded {
+                            PostMessageW(GetParent(hwnd), EMBED_MEDIA, hwnd as usize, media as isize);
+                        } else {
+                            PostMessageW(GetParent(hwnd), crate::platform::READER_MEDIA, media, 0);
+                        }
+                        return 0;
+                    } else if surface.embedded {
+                        // Anywhere else edits the block, unless Ctrl+click
+                        // is about to follow a link (on button up).
+                        if GetKeyState(VK_CONTROL as i32) >= 0 || surface.link_at(x, y).is_none() {
+                            PostMessageW(GetParent(hwnd), EMBED_CLICK, hwnd as usize, 0);
+                        }
                         return 0;
                     } else {
                         surface.selection = surface.text_at(x, y).map(|point| (point, point));
@@ -3475,7 +3557,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                             SetCapture(hwnd);
                         }
                     }
-                    SetFocus(hwnd);
+                    if !surface.embedded {
+                        SetFocus(hwnd);
+                    }
                     scroll
                 }
                 _ => match w {

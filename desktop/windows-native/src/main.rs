@@ -33,6 +33,10 @@ mod pdf_options;
 mod icons;
 #[cfg(windows)]
 mod live;
+#[cfg(any(windows, test))]
+mod live_blocks;
+#[cfg(windows)]
+mod live_embeds;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
