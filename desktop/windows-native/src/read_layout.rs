@@ -667,6 +667,7 @@ impl Typography {
             let first_line = lines.len();
             let mut marker_line = None;
             let mut task_checked = None;
+            let mut task_shift = 0.0_f32;
             if let Some((marker, cut)) = list_marker(block) {
                 if let Some(first) = fragments.first_mut().filter(|_| is_task(marker)) {
                     // A task's box is drawn, not printed: the glyph stays in the
@@ -692,11 +693,24 @@ impl Typography {
                     };
                     let mut line = self.line(&[part], marker_style, hang * zoom, zoom, true)?;
                     line.x = indent - hang * zoom;
-                    marker_line = Some(line);
                     first.start += first.text[..cut].encode_utf16().count() as u32;
                     first.text = &first.text[cut..];
+                    // An ordered task (`1. [ ] …`): the drawn box follows the
+                    // number, as GTK's "1. ☐ "; the text moves right when
+                    // number and box need more than the hanging column.
+                    if let Some(glyph) = ["☐ ", "☑ "].into_iter().find(|glyph| !bullet && first.text.starts_with(*glyph)) {
+                        task_checked = Some(glyph == "☑ ");
+                        first.start += glyph.encode_utf16().count() as u32;
+                        first.text = &first.text[glyph.len()..];
+                        let em = style.size * zoom;
+                        let text_left = line.x + line.width + 0.28 * em + crate::task_box::TaskGeometry::new(em, 0.0, 0.0).size + 0.5 * em;
+                        task_shift = (text_left - indent).max(0.0);
+                    }
+                    marker_line = Some(line);
                 }
             }
+            let indent = indent + task_shift;
+            let width = (width - task_shift).max(1.0);
             let text_from = lines.len();
             if block.callout_start.is_some() {
                 let (title, body) = callout_parts(fragments);

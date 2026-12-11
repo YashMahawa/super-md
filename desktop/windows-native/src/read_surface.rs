@@ -667,6 +667,24 @@ impl Surface {
         let old_decorations = std::mem::take(&mut self.decorations);
         let old_hidden = std::mem::take(&mut self.folding.hidden);
         let old_collapsed = self.collapsed.clone();
+        // Folds, open `<details>` and the focused control survive the
+        // re-render (a Python cell's output, an edit in Split).
+        let old_ids = crate::projection::identities(&self.blocks);
+        let new_ids = crate::projection::identities(&blocks);
+        let (collapsed, details_toggled) = crate::projection::carry_folds(
+            &self.blocks,
+            &old_ids,
+            &self.collapsed,
+            &self.details_toggled,
+            &blocks,
+            &new_ids,
+        );
+        self.collapsed = collapsed;
+        self.details_toggled = details_toggled;
+        let focus = self.focus.and_then(|(index, part)| {
+            let id = old_ids.get(index)?;
+            Some((new_ids.iter().position(|new| new == id)?, part))
+        });
         let old_tables = std::mem::take(&mut self.table_at);
         let mut old_tiles = std::mem::take(&mut self.tiles);
         let old_heights = std::mem::take(&mut self.heights);
@@ -730,9 +748,6 @@ impl Surface {
                 if block.callout_start.is_some() {
                     callout = Some(self.callouts.len());
                     self.callouts.push(position..position + 1);
-                    if block.callout_fold == Some(false) {
-                        self.collapsed.insert(position);
-                    }
                 }
                 self.decorations.push(callout);
                 if let Some(slot) = callout {
@@ -748,7 +763,7 @@ impl Surface {
         self.folding = crate::projection::details_folding(&self.blocks, &self.details_toggled);
         self.update_highlight();
         self.selection = None;
-        self.focus = None;
+        self.focus = focus;
         self.search = None;
         self.search_all.clear();
         self.active_wide = None;

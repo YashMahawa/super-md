@@ -462,6 +462,15 @@ impl Projection {
             }
             for (range, _) in &boxes {
                 hide_drawn(edit, range, &line, canvas, ink_text);
+                // `[x]` is wider than `[ ]` in the body font, which moved a
+                // ticked box (and its text) right: off the caret's line the
+                // hidden middle is a half-size mono cell, the same for both.
+                if !overlaps(range, &line) && range.end - range.start == 3 {
+                    let mut even = CHARFORMAT2W::default();
+                    face(&mut even, "JetBrains Mono");
+                    size(&mut even, (em * 15 / 2) as i32);
+                    apply(edit, &(range.start + 1..range.start + 2), even);
+                }
             }
             // Rendered blocks: their text hidden, their first line as tall
             // as Read's picture of them, the rest hairlines.
