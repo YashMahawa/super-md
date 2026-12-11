@@ -38,9 +38,9 @@ block references and the reading-time count.
 | Callout boxes | ✓ | ✓ | ✓ | ✓ |
 | Foldable callouts (`[!kind]-` / `+`) | ✓ | ✓ | ✓ | ✓ |
 | Equation numbers (`\tag`) and `\ref`/`\eqref` links | ✓ | ✓ | ✓ | ✓ |
-| Find (match case, whole word, regex) and replace | ✓ | ✓ | ✓ | ◐ |
-| Reading font and reading width | ✓ | ✓ | ✓ | ◐ |
-| Hanging indents for wrapped list/quote lines | ✓ | ✓ | ✓ | ◐ |
+| Find (match case, whole word, regex) and replace | ✓ | ✓ | ✓ | ✓ |
+| Reading font and reading width | ✓ | ✓ | ✓ | ✓ |
+| Hanging indents for wrapped list/quote lines | ✓ | ✓ | ✓ | ✓ |
 | Palettes, four-tone Reze red swatch | ✓ | ✓ | ✓ | ✓ |
 | Lazy Sunday cat sound | ✓ | ✓ | ✓ | ✓ |
 | PDF export | ✓ | ✓ | ✓ | ✓ |
