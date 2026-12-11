@@ -4,7 +4,6 @@
  "Replaced {count}": "Zamieniono: {count}",
  "Replace with": "Zamień na",
  "Replace all": "Zamień wszystko",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Ta notatka zmieniła się na dysku. Niezapisane zmiany zostały zachowane; użyj Zapisz jako, aby zachować obie wersje.",
  " (export)": " (eksport)",
  "1 LaTeX issue found": "Znaleziono 1 problem LaTeX",
  "1 file": "1 plik",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "pobrany plik był uszkodzony lub zmieniony; nic nie zainstalowano.",
  "{name} isn't installed for this Python.": "{name} nie jest zainstalowany dla tego Pythona.",
  "{name} removed.": "Usunięto {name}.",
- "{name} {version} installed.": "Zainstalowano {name} {version}."
+ "{name} {version} installed.": "Zainstalowano {name} {version}.",
+ "Changed on disk": "Zmieniono na dysku",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Inny program zmienił tę notatkę podczas edycji. Wczytaj jego wersję albo zachowaj swoją i zapisz ją w jej miejsce.",
+ "Keep mine": "Zachowaj moją",
+ "Reload from disk": "Wczytaj z dysku",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Wczytano z dysku. Twoje zmiany są zachowane w odzyskanej kopii.",
+ "Open copy": "Otwórz kopię",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Nie udało się zachować kopii Twoich zmian, więc notatka nie została wczytana ponownie. {error}",
+ "Could not reload the note from disk.": "Nie udało się wczytać notatki z dysku.",
+ "Choose Reload from disk or Keep mine before saving.": "Przed zapisaniem wybierz Wczytaj z dysku lub Zachowaj moją.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Zmieniono na dysku podczas edycji. Otwórz kartę, aby wczytać ponownie lub zachować swoją wersję."
 }

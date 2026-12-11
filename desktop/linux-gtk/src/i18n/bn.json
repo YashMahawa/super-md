@@ -4,7 +4,6 @@
  "Replaced {count}": "{count}টি প্রতিস্থাপিত",
  "Replace with": "এটি দিয়ে প্রতিস্থাপন",
  "Replace all": "সব প্রতিস্থাপন",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "এই নোটটি ডিস্কে বদলেছে। আপনার অসংরক্ষিত সম্পাদনা রাখা আছে; দুটি সংস্করণ রাখতে \"এভাবে সংরক্ষণ করুন\" ব্যবহার করুন।",
  " (export)": " (এক্সপোর্ট)",
  "1 LaTeX issue found": "১টি LaTeX সমস্যা পাওয়া গেছে",
  "1 file": "১টি ফাইল",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "ডাউনলোডটি ক্ষতিগ্রস্ত বা পরিবর্তিত; কিছুই ইনস্টল হয়নি।",
  "{name} isn't installed for this Python.": "এই Python-এ {name} ইনস্টল করা নেই।",
  "{name} removed.": "{name} সরানো হয়েছে।",
- "{name} {version} installed.": "{name} {version} ইনস্টল হয়েছে।"
+ "{name} {version} installed.": "{name} {version} ইনস্টল হয়েছে।",
+ "Changed on disk": "ডিস্কে পরিবর্তিত",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "আপনি সম্পাদনা করার সময় অন্য একটি প্রোগ্রাম এই নোটটি বদলেছে। তার সংস্করণ আবার লোড করুন, অথবা আপনারটি রেখে তার ওপর সংরক্ষণ করুন।",
+ "Keep mine": "আমারটি রাখুন",
+ "Reload from disk": "ডিস্ক থেকে আবার লোড করুন",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "ডিস্ক থেকে আবার লোড হয়েছে। আপনার সম্পাদনা একটি পুনরুদ্ধার করা কপিতে রাখা আছে।",
+ "Open copy": "কপি খুলুন",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "আপনার সম্পাদনার কপি রাখা যায়নি, তাই নোটটি আবার লোড করা হয়নি। {error}",
+ "Could not reload the note from disk.": "ডিস্ক থেকে নোটটি আবার লোড করা যায়নি।",
+ "Choose Reload from disk or Keep mine before saving.": "সংরক্ষণের আগে \"ডিস্ক থেকে আবার লোড করুন\" বা \"আমারটি রাখুন\" বেছে নিন।",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "সম্পাদনার সময় ডিস্কে পরিবর্তিত হয়েছে। আবার লোড করতে বা আপনার সংস্করণ রাখতে ট্যাবটি খুলুন।"
 }

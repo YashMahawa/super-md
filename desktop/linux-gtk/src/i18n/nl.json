@@ -4,7 +4,6 @@
  "Replaced {count}": "{count} vervangen",
  "Replace with": "Vervangen door",
  "Replace all": "Alles vervangen",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Deze notitie is op schijf gewijzigd. Je niet-opgeslagen wijzigingen blijven bewaard; gebruik Opslaan als om beide versies te houden.",
  " (export)": " (export)",
  "1 LaTeX issue found": "1 LaTeX-probleem gevonden",
  "1 file": "1 bestand",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "de download was beschadigd of gewijzigd; er is niets geïnstalleerd.",
  "{name} isn't installed for this Python.": "{name} is niet geïnstalleerd voor deze Python.",
  "{name} removed.": "{name} verwijderd.",
- "{name} {version} installed.": "{name} {version} geïnstalleerd."
+ "{name} {version} installed.": "{name} {version} geïnstalleerd.",
+ "Changed on disk": "Gewijzigd op schijf",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Een ander programma heeft deze notitie gewijzigd terwijl je aan het bewerken was. Laad die versie opnieuw, of houd de jouwe en sla eroverheen op.",
+ "Keep mine": "Mijn versie houden",
+ "Reload from disk": "Opnieuw laden van schijf",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Opnieuw geladen van schijf. Je wijzigingen staan in een herstelde kopie.",
+ "Open copy": "Kopie openen",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Kon geen kopie van je wijzigingen bewaren, dus de notitie is niet opnieuw geladen. {error}",
+ "Could not reload the note from disk.": "Kon de notitie niet opnieuw laden van schijf.",
+ "Choose Reload from disk or Keep mine before saving.": "Kies Opnieuw laden van schijf of Mijn versie houden voordat je opslaat.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Gewijzigd op schijf terwijl je aan het bewerken was. Open het tabblad om opnieuw te laden of je versie te houden."
 }

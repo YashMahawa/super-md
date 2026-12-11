@@ -377,10 +377,12 @@ fn place(widget: &gtk::Widget) -> gdk::Rectangle {
 /// A frosted tooltip for a note tab, placed where GTK's own cannot go:
 /// under the tab, below the mode row, so it never covers the Live, Source,
 /// Read and Split buttons. It never takes focus or the pointer.
-pub(super) fn hover_tip(widget: &impl IsA<gtk::Widget>, text: &str) {
+/// `text` is asked for each time the tip shows, so it can change (a tab
+/// whose note changed on disk says so).
+pub(super) fn hover_tip(widget: &impl IsA<gtk::Widget>, text: impl Fn() -> String + 'static) {
     let widget = widget.as_ref();
-    widget.update_property(&[gtk::accessible::Property::Description(text)]);
-    let text = shown_tip(text);
+    widget.update_property(&[gtk::accessible::Property::Description(&text())]);
+    let text = Rc::new(move || shown_tip(&text()));
     let popover: Rc<RefCell<Option<gtk::Popover>>> = Rc::default();
     let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     let hide = {
@@ -426,7 +428,7 @@ pub(super) fn hover_tip(widget: &impl IsA<gtk::Widget>, text: &str) {
                 .halign(gtk::Align::Start)
                 .css_classes(["hover-tip"])
                 .build();
-            tip.set_child(Some(&tip_widget(&text)));
+            tip.set_child(Some(&tip_widget(&text())));
             tip.add_css_class("glass");
             tip.set_parent(&widget);
             tip.set_pointing_to(Some(&gdk::Rectangle::new(0, bottom - 4, widget.width(), 4)));

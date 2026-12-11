@@ -4,7 +4,6 @@
  "Replaced {count}": "{count} बदले गए",
  "Replace with": "इससे बदलें",
  "Replace all": "सभी बदलें",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "यह नोट डिस्क पर बदल गया है। आपके बिना सहेजे बदलाव रखे गए हैं; दोनों संस्करण रखने के लिए \"इस रूप में सहेजें\" का उपयोग करें।",
  " (export)": " (एक्सपोर्ट)",
  "1 LaTeX issue found": "1 LaTeX समस्या मिली",
  "1 file": "1 फ़ाइल",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "डाउनलोड खराब या बदला हुआ था; कुछ भी इंस्टॉल नहीं हुआ।",
  "{name} isn't installed for this Python.": "इस Python के लिए {name} इंस्टॉल नहीं है।",
  "{name} removed.": "{name} हटाया गया।",
- "{name} {version} installed.": "{name} {version} इंस्टॉल हो गया।"
+ "{name} {version} installed.": "{name} {version} इंस्टॉल हो गया।",
+ "Changed on disk": "डिस्क पर बदला गया",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "आपके संपादन के दौरान किसी दूसरे प्रोग्राम ने यह नोट बदल दिया। उसका संस्करण फिर से लोड करें, या अपना रखें और उसके ऊपर सहेजें।",
+ "Keep mine": "मेरा रखें",
+ "Reload from disk": "डिस्क से फिर लोड करें",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "डिस्क से फिर लोड किया गया। आपके संपादन एक पुनर्प्राप्त प्रति में रखे गए हैं।",
+ "Open copy": "प्रति खोलें",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "आपके संपादनों की प्रति नहीं रखी जा सकी, इसलिए नोट फिर से लोड नहीं किया गया। {error}",
+ "Could not reload the note from disk.": "नोट को डिस्क से फिर लोड नहीं किया जा सका।",
+ "Choose Reload from disk or Keep mine before saving.": "सहेजने से पहले \"डिस्क से फिर लोड करें\" या \"मेरा रखें\" चुनें।",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "संपादन के दौरान डिस्क पर बदला गया। फिर लोड करने या अपना संस्करण रखने के लिए टैब खोलें।"
 }

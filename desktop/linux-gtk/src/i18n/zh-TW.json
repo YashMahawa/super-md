@@ -4,7 +4,6 @@
  "Replaced {count}": "已取代 {count} 處",
  "Replace with": "取代為",
  "Replace all": "全部取代",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "此筆記已在磁碟上變更。未儲存的編輯已保留；使用「另存新檔」可保留兩個版本。",
  " (export)": "（匯出）",
  "1 LaTeX issue found": "發現 1 個 LaTeX 問題",
  "1 file": "1 個檔案",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "下載內容已損毀或遭變更；未安裝任何內容。",
  "{name} isn't installed for this Python.": "此 Python 未安裝 {name}。",
  "{name} removed.": "已移除 {name}。",
- "{name} {version} installed.": "已安裝 {name} {version}。"
+ "{name} {version} installed.": "已安裝 {name} {version}。",
+ "Changed on disk": "已在磁碟上變更",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "你編輯期間，另一個程式變更了這則筆記。重新載入它的版本，或保留你的版本並覆寫儲存。",
+ "Keep mine": "保留我的版本",
+ "Reload from disk": "從磁碟重新載入",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "已從磁碟重新載入。你的編輯已保存在復原副本中。",
+ "Open copy": "開啟副本",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "無法保存你編輯內容的副本，因此未重新載入筆記。{error}",
+ "Could not reload the note from disk.": "無法從磁碟重新載入筆記。",
+ "Choose Reload from disk or Keep mine before saving.": "儲存前請選擇「從磁碟重新載入」或「保留我的版本」。",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "編輯期間已在磁碟上變更。開啟該分頁以重新載入或保留你的版本。"
 }

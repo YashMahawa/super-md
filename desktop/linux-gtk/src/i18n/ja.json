@@ -4,7 +4,6 @@
  "Replaced {count}": "{count} 件を置換",
  "Replace with": "置換後の文字列",
  "Replace all": "すべて置換",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "このノートはディスク上で変更されました。保存していない編集は残っています。両方の版を残すには「名前を付けて保存」を使ってください。",
  " (export)": "（エクスポート）",
  "1 LaTeX issue found": "LaTeX の問題が 1 件見つかりました",
  "1 file": "1 ファイル",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "ダウンロードが破損または改変されていたため、何もインストールされませんでした。",
  "{name} isn't installed for this Python.": "この Python には {name} がインストールされていません。",
  "{name} removed.": "{name} を削除しました。",
- "{name} {version} installed.": "{name} {version} をインストールしました。"
+ "{name} {version} installed.": "{name} {version} をインストールしました。",
+ "Changed on disk": "ディスク上で変更されました",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "編集中に別のプログラムがこのノートを変更しました。そちらの版を再読み込みするか、自分の版を残して上書き保存してください。",
+ "Keep mine": "自分の版を残す",
+ "Reload from disk": "ディスクから再読み込み",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "ディスクから再読み込みしました。編集内容は復元用のコピーに保存されています。",
+ "Open copy": "コピーを開く",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "編集内容のコピーを保存できなかったため、ノートは再読み込みされませんでした。{error}",
+ "Could not reload the note from disk.": "ノートをディスクから再読み込みできませんでした。",
+ "Choose Reload from disk or Keep mine before saving.": "保存する前に「ディスクから再読み込み」か「自分の版を残す」を選んでください。",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "編集中にディスク上で変更されました。タブを開いて再読み込みするか、自分の版を残してください。"
 }

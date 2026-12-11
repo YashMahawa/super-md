@@ -4,7 +4,6 @@
  "Replaced {count}": "{count} ersetzt",
  "Replace with": "Ersetzen durch",
  "Replace all": "Alle ersetzen",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Diese Notiz wurde auf dem Datenträger geändert. Deine ungespeicherten Änderungen bleiben erhalten; mit „Speichern unter“ behältst du beide Fassungen.",
  " (export)": " (Export)",
  "1 LaTeX issue found": "1 LaTeX-Problem gefunden",
  "1 file": "1 Datei",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "der Download war beschädigt oder verändert; nichts wurde installiert.",
  "{name} isn't installed for this Python.": "{name} ist für dieses Python nicht installiert.",
  "{name} removed.": "{name} entfernt.",
- "{name} {version} installed.": "{name} {version} installiert."
+ "{name} {version} installed.": "{name} {version} installiert.",
+ "Changed on disk": "Auf dem Datenträger geändert",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Ein anderes Programm hat diese Notiz geändert, während du sie bearbeitet hast. Lade dessen Fassung neu oder behalte deine und speichere darüber.",
+ "Keep mine": "Meine behalten",
+ "Reload from disk": "Vom Datenträger neu laden",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Vom Datenträger neu geladen. Deine Änderungen sind in einer wiederhergestellten Kopie erhalten.",
+ "Open copy": "Kopie öffnen",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Deine Änderungen konnten nicht als Kopie gesichert werden, daher wurde die Notiz nicht neu geladen. {error}",
+ "Could not reload the note from disk.": "Die Notiz konnte nicht vom Datenträger neu geladen werden.",
+ "Choose Reload from disk or Keep mine before saving.": "Wähle vor dem Speichern „Vom Datenträger neu laden“ oder „Meine behalten“.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Während der Bearbeitung auf dem Datenträger geändert. Öffne den Tab, um neu zu laden oder deine Fassung zu behalten."
 }

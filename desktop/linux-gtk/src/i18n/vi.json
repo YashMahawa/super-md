@@ -4,7 +4,6 @@
  "Replaced {count}": "Đã thay {count}",
  "Replace with": "Thay bằng",
  "Replace all": "Thay thế tất cả",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Ghi chú này đã thay đổi trên ổ đĩa. Các chỉnh sửa chưa lưu vẫn được giữ; dùng Lưu thành để giữ cả hai phiên bản.",
  " (export)": " (xuất)",
  "1 LaTeX issue found": "Tìm thấy 1 lỗi LaTeX",
  "1 file": "1 tệp",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "bản tải xuống bị hỏng hoặc bị thay đổi; không có gì được cài.",
  "{name} isn't installed for this Python.": "{name} chưa được cài cho Python này.",
  "{name} removed.": "Đã gỡ {name}.",
- "{name} {version} installed.": "Đã cài {name} {version}."
+ "{name} {version} installed.": "Đã cài {name} {version}.",
+ "Changed on disk": "Đã thay đổi trên đĩa",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Một chương trình khác đã thay đổi ghi chú này khi bạn đang sửa. Tải lại phiên bản đó, hoặc giữ bản của bạn và lưu đè lên.",
+ "Keep mine": "Giữ bản của tôi",
+ "Reload from disk": "Tải lại từ đĩa",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Đã tải lại từ đĩa. Các chỉnh sửa của bạn được giữ trong một bản sao khôi phục.",
+ "Open copy": "Mở bản sao",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Không thể giữ bản sao các chỉnh sửa của bạn nên ghi chú chưa được tải lại. {error}",
+ "Could not reload the note from disk.": "Không thể tải lại ghi chú từ đĩa.",
+ "Choose Reload from disk or Keep mine before saving.": "Hãy chọn Tải lại từ đĩa hoặc Giữ bản của tôi trước khi lưu.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Đã thay đổi trên đĩa khi bạn đang sửa. Mở thẻ để tải lại hoặc giữ phiên bản của bạn."
 }

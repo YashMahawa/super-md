@@ -4,7 +4,6 @@
  "Replaced {count}": "Заменено: {count}",
  "Replace with": "Заменить на",
  "Replace all": "Заменить все",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Эта заметка изменилась на диске. Несохранённые правки сохранены; используйте «Сохранить как», чтобы оставить обе версии.",
  " (export)": " (экспорт)",
  "1 LaTeX issue found": "Найдена 1 проблема LaTeX",
  "1 file": "1 файл",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "загрузка повреждена или изменена; ничего не установлено.",
  "{name} isn't installed for this Python.": "{name} не установлен для этого Python.",
  "{name} removed.": "{name} удалён.",
- "{name} {version} installed.": "{name} {version} установлен."
+ "{name} {version} installed.": "{name} {version} установлен.",
+ "Changed on disk": "Изменено на диске",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Другая программа изменила эту заметку, пока вы её редактировали. Загрузите её версию заново или оставьте свою и сохраните поверх.",
+ "Keep mine": "Оставить мою",
+ "Reload from disk": "Загрузить с диска",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Загружено с диска. Ваши правки сохранены в восстановленной копии.",
+ "Open copy": "Открыть копию",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Не удалось сохранить копию ваших правок, поэтому заметка не была перезагружена. {error}",
+ "Could not reload the note from disk.": "Не удалось загрузить заметку с диска.",
+ "Choose Reload from disk or Keep mine before saving.": "Перед сохранением выберите «Загрузить с диска» или «Оставить мою».",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Изменено на диске во время редактирования. Откройте вкладку, чтобы загрузить заново или оставить свою версию."
 }

@@ -4,7 +4,6 @@
  "Replaced {count}": "تم استبدال {count}",
  "Replace with": "استبدال بـ",
  "Replace all": "استبدال الكل",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "تغيّرت هذه الملاحظة على القرص. احتفظنا بتعديلاتك غير المحفوظة؛ استخدم «حفظ باسم» للاحتفاظ بالنسختين.",
  " (export)": " (تصدير)",
  "1 LaTeX issue found": "تم العثور على مشكلة LaTeX واحدة",
  "1 file": "ملف واحد",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "التنزيل تالف أو معدَّل؛ لم يُثبَّت شيء.",
  "{name} isn't installed for this Python.": "{name} غير مثبّت لـ Python هذا.",
  "{name} removed.": "أُزيل {name}.",
- "{name} {version} installed.": "ثُبّت {name} {version}."
+ "{name} {version} installed.": "ثُبّت {name} {version}.",
+ "Changed on disk": "تغيّرت على القرص",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "غيّر برنامج آخر هذه الملاحظة أثناء تحريرك لها. أعد تحميل نسخته، أو احتفظ بنسختك واحفظها فوقها.",
+ "Keep mine": "احتفظ بنسختي",
+ "Reload from disk": "إعادة التحميل من القرص",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "أُعيد التحميل من القرص. تعديلاتك محفوظة في نسخة مستعادة.",
+ "Open copy": "فتح النسخة",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "تعذّر الاحتفاظ بنسخة من تعديلاتك، لذا لم يُعد تحميل الملاحظة. {error}",
+ "Could not reload the note from disk.": "تعذّرت إعادة تحميل الملاحظة من القرص.",
+ "Choose Reload from disk or Keep mine before saving.": "اختر «إعادة التحميل من القرص» أو «احتفظ بنسختي» قبل الحفظ.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "تغيّرت على القرص أثناء التحرير. افتح التبويب لإعادة التحميل أو الاحتفاظ بنسختك."
 }

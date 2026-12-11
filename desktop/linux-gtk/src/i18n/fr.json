@@ -4,7 +4,6 @@
  "Replaced {count}": "{count} remplacés",
  "Replace with": "Remplacer par",
  "Replace all": "Tout remplacer",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Cette note a changé sur le disque. Vos modifications non enregistrées sont conservées ; utilisez Enregistrer sous pour garder les deux versions.",
  " (export)": " (export)",
  "1 LaTeX issue found": "1 problème LaTeX trouvé",
  "1 file": "1 fichier",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "le téléchargement était endommagé ou modifié ; rien n’a été installé.",
  "{name} isn't installed for this Python.": "{name} n’est pas installé pour ce Python.",
  "{name} removed.": "{name} supprimé.",
- "{name} {version} installed.": "{name} {version} installé."
+ "{name} {version} installed.": "{name} {version} installé.",
+ "Changed on disk": "Modifiée sur le disque",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Un autre programme a modifié cette note pendant que vous la modifiiez. Rechargez sa version, ou gardez la vôtre et enregistrez par-dessus.",
+ "Keep mine": "Garder la mienne",
+ "Reload from disk": "Recharger depuis le disque",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Rechargée depuis le disque. Vos modifications sont conservées dans une copie récupérée.",
+ "Open copy": "Ouvrir la copie",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Impossible de conserver une copie de vos modifications, la note n’a donc pas été rechargée. {error}",
+ "Could not reload the note from disk.": "Impossible de recharger la note depuis le disque.",
+ "Choose Reload from disk or Keep mine before saving.": "Choisissez Recharger depuis le disque ou Garder la mienne avant d’enregistrer.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Modifiée sur le disque pendant que vous la modifiiez. Ouvrez l’onglet pour recharger ou garder votre version."
 }

@@ -4,7 +4,6 @@
  "Replaced {count}": "Замінено: {count}",
  "Replace with": "Замінити на",
  "Replace all": "Замінити все",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Ця нотатка змінилася на диску. Незбережені зміни збережено; скористайтеся «Зберегти як», щоб залишити обидві версії.",
  " (export)": " (експорт)",
  "1 LaTeX issue found": "Знайдено 1 проблему LaTeX",
  "1 file": "1 файл",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "завантаження пошкоджене або змінене; нічого не встановлено.",
  "{name} isn't installed for this Python.": "{name} не встановлено для цього Python.",
  "{name} removed.": "{name} видалено.",
- "{name} {version} installed.": "{name} {version} встановлено."
+ "{name} {version} installed.": "{name} {version} встановлено.",
+ "Changed on disk": "Змінено на диску",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Інша програма змінила цю нотатку, поки ви її редагували. Завантажте її версію знову або залиште свою й збережіть поверх.",
+ "Keep mine": "Залишити мою",
+ "Reload from disk": "Завантажити з диска",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Завантажено з диска. Ваші правки збережено у відновленій копії.",
+ "Open copy": "Відкрити копію",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Не вдалося зберегти копію ваших правок, тому нотатку не перезавантажено. {error}",
+ "Could not reload the note from disk.": "Не вдалося завантажити нотатку з диска.",
+ "Choose Reload from disk or Keep mine before saving.": "Перед збереженням виберіть «Завантажити з диска» або «Залишити мою».",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Змінено на диску під час редагування. Відкрийте вкладку, щоб завантажити знову або залишити свою версію."
 }

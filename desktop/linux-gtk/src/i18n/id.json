@@ -4,7 +4,6 @@
  "Replaced {count}": "{count} diganti",
  "Replace with": "Ganti dengan",
  "Replace all": "Ganti semua",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Catatan ini berubah di disk. Suntingan yang belum disimpan tetap ada; gunakan Simpan Sebagai untuk menyimpan kedua versi.",
  " (export)": " (ekspor)",
  "1 LaTeX issue found": "1 masalah LaTeX ditemukan",
  "1 file": "1 berkas",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "unduhan rusak atau diubah; tidak ada yang dipasang.",
  "{name} isn't installed for this Python.": "{name} belum terpasang untuk Python ini.",
  "{name} removed.": "{name} dihapus.",
- "{name} {version} installed.": "{name} {version} terpasang."
+ "{name} {version} installed.": "{name} {version} terpasang.",
+ "Changed on disk": "Berubah di disk",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Program lain mengubah catatan ini saat Anda menyunting. Muat ulang versinya, atau pertahankan milik Anda dan simpan menimpanya.",
+ "Keep mine": "Pertahankan milik saya",
+ "Reload from disk": "Muat ulang dari disk",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Dimuat ulang dari disk. Suntingan Anda disimpan dalam salinan pemulihan.",
+ "Open copy": "Buka salinan",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Tidak dapat menyimpan salinan suntingan Anda, jadi catatan tidak dimuat ulang. {error}",
+ "Could not reload the note from disk.": "Tidak dapat memuat ulang catatan dari disk.",
+ "Choose Reload from disk or Keep mine before saving.": "Pilih Muat ulang dari disk atau Pertahankan milik saya sebelum menyimpan.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Berubah di disk saat Anda menyunting. Buka tab untuk memuat ulang atau mempertahankan versi Anda."
 }

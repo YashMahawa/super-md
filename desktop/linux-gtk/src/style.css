@@ -1470,3 +1470,29 @@ button.python-chip.installed image { color: @smd_accent; -gtk-icon-size: 16px; }
 .python-tile .choice-title { font-size: 16px; font-weight: 600; }
 .python-tile progressbar trough { min-height: 6px; border-radius: 3px; background: alpha(@smd_accent, .18); }
 .python-tile progressbar progress { min-height: 6px; border-radius: 3px; background: @smd_accent; }
+
+/* Changed on disk under unsaved edits: a Material 3 banner above the note
+   (error-container tint, softened toward the page so it reads in both
+   themes), and an error dot on the tab while it is in the background. */
+.conflict-banner {
+  margin: 8px 16px 4px;
+  padding: 12px 12px 12px 18px;
+  border-radius: 24px;
+  background: mix(@smd_surface_high, #d0473c, .16);
+  border: 1px solid mix(@smd_line, #d0473c, .35);
+  color: @smd_text;
+}
+.conflict-banner .conflict-icon { color: mix(#c4372d, @smd_text, .25); }
+.conflict-banner .conflict-title { font-weight: 700; font-size: 16px; }
+.conflict-banner .conflict-detail { color: @smd_secondary; font-size: 14px; }
+.supermd-window .conflict-banner button.pill { min-height: 40px; padding: 0 20px; font-weight: 600; }
+.supermd-window .conflict-banner button.pill.conflict-keep:not(.suggested-action) { background: alpha(@smd_text, .08); color: @smd_text; }
+.supermd-window .conflict-banner button.pill.conflict-keep:not(.suggested-action):hover { background: alpha(@smd_text, .13); }
+.supermd-window .conflict-banner button.pill.conflict-reload:not(.suggested-action) { background: mix(#c4372d, @smd_text, .2); color: @smd_background; }
+.supermd-window .conflict-banner button.pill.conflict-reload:not(.suggested-action):hover { background: mix(#c4372d, @smd_text, .32); }
+.tab-conflict-badge {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 100px;
+  background: mix(#d0473c, @smd_text, .15);
+}

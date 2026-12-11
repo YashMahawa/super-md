@@ -4,7 +4,6 @@
  "Replaced {count}": "{count} substituídos",
  "Replace with": "Substituir por",
  "Replace all": "Substituir tudo",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Esta nota mudou no disco. Suas edições não salvas foram mantidas; use Salvar como para manter as duas versões.",
  " (export)": " (exportação)",
  "1 LaTeX issue found": "1 problema de LaTeX encontrado",
  "1 file": "1 arquivo",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "o download estava danificado ou alterado; nada foi instalado.",
  "{name} isn't installed for this Python.": "{name} não está instalado para este Python.",
  "{name} removed.": "{name} removido.",
- "{name} {version} installed.": "{name} {version} instalado."
+ "{name} {version} installed.": "{name} {version} instalado.",
+ "Changed on disk": "Alterada no disco",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Outro programa alterou esta nota enquanto você editava. Recarregue a versão dele ou mantenha a sua e salve por cima.",
+ "Keep mine": "Manter a minha",
+ "Reload from disk": "Recarregar do disco",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Recarregada do disco. Suas edições estão guardadas em uma cópia recuperada.",
+ "Open copy": "Abrir cópia",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Não foi possível guardar uma cópia das suas edições, então a nota não foi recarregada. {error}",
+ "Could not reload the note from disk.": "Não foi possível recarregar a nota do disco.",
+ "Choose Reload from disk or Keep mine before saving.": "Escolha Recarregar do disco ou Manter a minha antes de salvar.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Alterada no disco enquanto você editava. Abra a aba para recarregar ou manter sua versão."
 }

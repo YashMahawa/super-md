@@ -4,7 +4,6 @@
  "Replaced {count}": "{count} değiştirildi",
  "Replace with": "Şununla değiştir",
  "Replace all": "Tümünü değiştir",
- "This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions.": "Bu not diskte değişti. Kaydedilmemiş düzenlemeleriniz korunuyor; iki sürümü de tutmak için Farklı Kaydet’i kullanın.",
  " (export)": " (dışa aktarım)",
  "1 LaTeX issue found": "1 LaTeX sorunu bulundu",
  "1 file": "1 dosya",
@@ -753,5 +752,15 @@
  "the download was damaged or changed; nothing was installed.": "indirilen dosya bozuk ya da değiştirilmiş; hiçbir şey kurulmadı.",
  "{name} isn't installed for this Python.": "{name} bu Python için kurulu değil.",
  "{name} removed.": "{name} kaldırıldı.",
- "{name} {version} installed.": "{name} {version} kuruldu."
+ "{name} {version} installed.": "{name} {version} kuruldu.",
+ "Changed on disk": "Diskte değişti",
+ "Another program changed this note while you were editing. Reload its version, or keep yours and save over it.": "Siz düzenlerken başka bir program bu notu değiştirdi. Onun sürümünü yeniden yükleyin ya da kendinizinkini koruyup üzerine kaydedin.",
+ "Keep mine": "Benimkini koru",
+ "Reload from disk": "Diskten yeniden yükle",
+ "Reloaded from disk. Your edits are kept in a recovered copy.": "Diskten yeniden yüklendi. Düzenlemeleriniz kurtarılan bir kopyada saklandı.",
+ "Open copy": "Kopyayı aç",
+ "Could not keep a copy of your edits, so the note was not reloaded. {error}": "Düzenlemelerinizin kopyası saklanamadı, bu yüzden not yeniden yüklenmedi. {error}",
+ "Could not reload the note from disk.": "Not diskten yeniden yüklenemedi.",
+ "Choose Reload from disk or Keep mine before saving.": "Kaydetmeden önce Diskten yeniden yükle ya da Benimkini koru seçeneğini seçin.",
+ "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Siz düzenlerken diskte değişti. Yeniden yüklemek ya da kendi sürümünüzü korumak için sekmeyi açın."
 }

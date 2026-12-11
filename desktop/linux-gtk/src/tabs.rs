@@ -32,6 +32,11 @@ struct Tab {
     page: gtk::Box,
     actions: gio::SimpleActionGroup,
     button: gtk::Box,
+    /// The error dot a background tab wears while its note has an
+    /// unresolved conflict with the file on disk.
+    badge: gtk::Box,
+    select: gtk::Button,
+    place: String,
 }
 
 struct DraggedTab {
@@ -261,6 +266,23 @@ impl Window {
             .map(|tab| tab.document.clone())
     }
 
+    /// Show the conflict dot on background tabs whose note changed on disk
+    /// under unsaved edits; the active tab shows the banner instead.
+    pub(super) fn refresh_conflict_badges(&self) {
+        let Ok(tabs) = self.tabs.try_borrow() else { return };
+        for tab in tabs.iter() {
+            let conflicted = tab.document.conflicted();
+            tab.badge.set_visible(conflicted && Some(tab.id) != self.active.get());
+            if conflicted {
+                tab.button.add_css_class("conflicted");
+            } else {
+                tab.button.remove_css_class("conflicted");
+            }
+            tab.select
+                .update_property(&[gtk::accessible::Property::Description(&tab_tip(&tab.place, conflicted))]);
+        }
+    }
+
     pub(super) fn is_active(&self, document: &DocumentWindow) -> bool {
         self.selected_document()
             .is_some_and(|active| std::ptr::eq(active.as_ref(), document))
@@ -310,6 +332,7 @@ impl Window {
             .vscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
             .build();
+        scroll_sideways(&strip);
         let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
         layout.append(&headers);
         layout.append(&strip);
@@ -618,9 +641,18 @@ impl Window {
             .xalign(0.5)
             .build();
         let place = file.path().map_or_else(|| title.clone(), |path| path.display().to_string());
-        let select = gtk::Button::builder().child(&label).build();
+        let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        badge.add_css_class("tab-conflict-badge");
+        badge.set_valign(gtk::Align::Center);
+        badge.set_visible(false);
+        let contents = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        contents.set_halign(gtk::Align::Center);
+        contents.append(&label);
+        contents.append(&badge);
+        let select = gtk::Button::builder().child(&contents).build();
         select.add_css_class("tab-select");
-        crate::glass::hover_tip(&select, &place);
+        let (tip_document, tip_place) = (Rc::downgrade(&document), place.clone());
+        crate::glass::hover_tip(&select, move || tab_tip(&tip_place, tip_document.upgrade().is_some_and(|document| document.conflicted())));
         let close = chrome::action_button("smd-close-symbolic", &trf!("Close {title}", title = title));
         close.add_css_class("tab-close");
         let button = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -651,6 +683,9 @@ impl Window {
                 page,
                 actions,
                 button,
+                badge,
+                select,
+                place,
             },
             before,
         );
@@ -718,6 +753,8 @@ impl Window {
                 candidate.button.remove_css_class("selected");
             }
         }
+        drop(tabs);
+        self.refresh_conflict_badges();
         if clicked && std::env::var_os("SUPERMD_TRACE_GRAPHICS").is_some() {
             self.root.add_tick_callback(move |_, _| {
                 eprintln!(
@@ -1118,6 +1155,46 @@ fn closed_probes(tab: &Tab) -> (String, Vec<(&'static str, Box<dyn Fn() -> bool>
     (tab.title.clone(), parts)
 }
 
+/// The tab strip's hover tip: where the note lives, and a conflict with
+/// the file on disk when there is one.
+fn tab_tip(place: &str, conflicted: bool) -> String {
+    if conflicted {
+        format!("{}\n{place}", tr("Changed on disk while you were editing. Open the tab to reload or keep your version."))
+    } else {
+        place.to_owned()
+    }
+}
+
+/// A mouse wheel turned over an overflowing tab strip scrolls it sideways
+/// (GTK only maps Shift+wheel there); touchpads keep their own sideways
+/// swipes.
+fn scroll_sideways(strip: &gtk::ScrolledWindow) {
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+    wheel.connect_scroll(|controller, dx, dy| {
+        let Some(strip) = controller.widget().and_downcast::<gtk::ScrolledWindow>() else {
+            return glib::Propagation::Proceed;
+        };
+        if dx.abs() >= dy.abs() || !crate::wide::overflows(&strip) {
+            return glib::Propagation::Proceed;
+        }
+        scroll_strip(&strip, dy, controller.unit());
+        glib::Propagation::Stop
+    });
+    strip.add_controller(wheel);
+}
+
+/// Move the strip by a vertical wheel delta (down and up go right and left).
+fn scroll_strip(strip: &gtk::ScrolledWindow, dy: f64, unit: gdk::ScrollUnit) {
+    let adjustment = strip.hadjustment();
+    let step = match unit {
+        gdk::ScrollUnit::Surface => dy,
+        _ => dy * (adjustment.page_size() / 3.0).clamp(60.0, 240.0),
+    };
+    let end = adjustment.upper() - adjustment.page_size();
+    adjustment.set_value((adjustment.value() + step).clamp(adjustment.lower(), end));
+}
+
 /// Scrolls the tab strip just enough to show the selected tab.
 fn reveal_tab(strip: &gtk::ScrolledWindow, tab: &gtk::Widget) {
     let Some(bounds) = tab.compute_bounds(strip) else { return };
@@ -1156,3 +1233,28 @@ pub(crate) fn active_note_changed() {
     });
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gtk::test]
+    fn a_vertical_wheel_scrolls_the_tab_strip_sideways() {
+        let strip = gtk::ScrolledWindow::new();
+        strip.hadjustment().configure(0.0, 0.0, 1000.0, 10.0, 100.0, 300.0);
+        // A wheel notch down moves right, up moves back; never past the ends.
+        scroll_strip(&strip, 1.0, gdk::ScrollUnit::Wheel);
+        assert_eq!(strip.hadjustment().value(), 100.0);
+        scroll_strip(&strip, -3.0, gdk::ScrollUnit::Wheel);
+        assert_eq!(strip.hadjustment().value(), 0.0);
+        scroll_strip(&strip, 5000.0, gdk::ScrollUnit::Surface);
+        assert_eq!(strip.hadjustment().value(), 700.0);
+    }
+
+    #[test]
+    fn a_conflicted_tab_says_so_in_its_tip() {
+        assert_eq!(tab_tip("/notes/a.md", false), "/notes/a.md");
+        let tip = tab_tip("/notes/a.md", true);
+        assert!(tip.starts_with("Changed on disk") && tip.ends_with("\n/notes/a.md"), "{tip}");
+    }
+}

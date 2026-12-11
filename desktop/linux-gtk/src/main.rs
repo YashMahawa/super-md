@@ -96,8 +96,15 @@ struct DocumentWindow {
     format: note::Format,
     saved: RefCell<String>,
     saving: Cell<bool>,
-    /// The note changed on disk while it had unsaved edits, and that was said.
-    disk_notice: Cell<bool>,
+    /// The file's version (etag) that changed on disk under unsaved edits,
+    /// until the writer reloads it or keeps theirs. Autosave waits
+    /// meanwhile and the conflict banner stays up.
+    conflict: RefCell<Option<glib::GString>>,
+    conflict_bar: gtk::Revealer,
+    /// Watches the file so a change by another program is seen at once,
+    /// not only when the window is next focused.
+    disk_monitor: RefCell<Option<gio::FileMonitor>>,
+    disk_check: RefCell<Option<glib::SourceId>>,
     exporting: Cell<bool>,
     export_dialog_open: Cell<bool>,
     mode: Cell<Mode>,
@@ -575,8 +582,10 @@ impl DocumentWindow {
         surface.set_vexpand(true);
         workspace.append(&sidebar);
         workspace.append(&surface);
+        let (conflict_bar, keep_mine, reload_disk) = conflict_banner();
         let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
         layout.append(&toolbar);
+        layout.append(&conflict_bar);
         layout.append(&workspace);
         layout.set_vexpand(true);
         let document = Rc::new(Self {
@@ -588,7 +597,10 @@ impl DocumentWindow {
             format,
             saved: RefCell::new(text),
             saving: Cell::new(false),
-            disk_notice: Cell::new(false),
+            conflict: RefCell::new(None),
+            conflict_bar,
+            disk_monitor: RefCell::new(None),
+            disk_check: RefCell::new(None),
             exporting: Cell::new(false),
             export_dialog_open: Cell::new(false),
             mode: Cell::new(Mode::Read),
@@ -907,11 +919,28 @@ impl DocumentWindow {
                 if document.is_dirty() {
                     document.placeholder.set(false);
                     document.autosave_later();
+                } else if document.conflicted() {
+                    // Edits undone back to the saved text: nothing is left
+                    // to lose, so the other version simply loads.
+                    document.check_disk_later();
                 }
                 // Unsaved text is kept for the next start, as Qt's drafts.
                 session::schedule();
             }
         });
+        let weak = Rc::downgrade(&document);
+        keep_mine.connect_clicked(move |_| {
+            if let Some(document) = weak.upgrade() {
+                document.keep_mine();
+            }
+        });
+        let weak = Rc::downgrade(&document);
+        reload_disk.connect_clicked(move |_| {
+            if let Some(document) = weak.upgrade() {
+                document.reload_from_disk();
+            }
+        });
+        document.watch_disk();
         let weak = Rc::downgrade(&document);
         save.connect_clicked(move |_| {
             if let Some(document) = weak.upgrade() {
@@ -1865,8 +1894,9 @@ glib::ControlFlow::Break
     }
 
     /// A note another program changed reloads when it has no unsaved edits
-    /// (as Android and Windows do); with edits it says so once and keeps
-    /// them, and saving still refuses to overwrite the other version.
+    /// (as Android and Windows do). With edits, the conflict banner offers
+    /// "Reload from disk" or "Keep mine" and stays until one is chosen;
+    /// autosave waits meanwhile, so neither version is lost.
     pub(crate) fn check_disk(&self) {
         if self.saving.get() || session::is_untitled(&self.file) {
             return;
@@ -1875,22 +1905,149 @@ glib::ControlFlow::Break
         let Ok(info) = self.file.query_info("etag::value", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE) else {
             return;
         };
-        if info.etag().is_none_or(|now| now == known) {
+        let Some(now) = info.etag().filter(|now| *now != known) else {
             return;
-        }
+        };
         if self.is_dirty() {
-            if !self.disk_notice.replace(true) {
-                self.notify(tr("This note changed on disk. Your unsaved edits are kept; use Save As to keep both versions."));
+            // Already raised for this version of the file.
+            if self.conflict.borrow().as_ref() != Some(&now) {
+                if let Some(pending) = self.autosave.take() {
+                    pending.remove();
+                }
+                self.set_conflict(Some(now));
             }
             return;
         }
-        let Ok((text, etag, _)) = note::Format::open(&self.file) else { return };
+        self.reload();
+    }
+
+    /// `check_disk` once a burst of file events (or the current edit) is over.
+    fn check_disk_later(self: &Rc<Self>) {
+        if let Some(pending) = self.disk_check.take() {
+            pending.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+            if let Some(document) = weak.upgrade() {
+                document.disk_check.replace(None);
+                document.check_disk();
+            }
+        });
+        self.disk_check.replace(Some(id));
+    }
+
+    fn watch_disk(self: &Rc<Self>) {
+        if session::is_untitled(&self.file) {
+            return;
+        }
+        let Ok(monitor) = self.file.monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        monitor.connect_changed(move |_, _, _, event| {
+            if matches!(
+                event,
+                gio::FileMonitorEvent::ChangesDoneHint
+                    | gio::FileMonitorEvent::Changed
+                    | gio::FileMonitorEvent::Created
+                    | gio::FileMonitorEvent::Renamed
+                    | gio::FileMonitorEvent::MovedIn
+            ) {
+                if let Some(document) = weak.upgrade() {
+                    document.check_disk_later();
+                }
+            }
+        });
+        self.disk_monitor.replace(Some(monitor));
+    }
+
+    pub(crate) fn conflicted(&self) -> bool {
+        self.conflict.borrow().is_some()
+    }
+
+    fn set_conflict(&self, version: Option<glib::GString>) {
+        let raised = version.is_some();
+        let was = self.conflict.replace(version).is_some();
+        self.conflict_bar.set_reveal_child(raised);
+        if raised && !was {
+            self.conflict_bar.announce(
+                tr("Another program changed this note while you were editing. Reload its version, or keep yours and save over it."),
+                gtk::AccessibleAnnouncementPriority::High,
+            );
+        }
+        if let Some(host) = self.host() {
+            host.refresh_conflict_badges();
+        }
+    }
+
+    /// Load the file's current text in place of the buffer's.
+    fn reload(&self) -> bool {
+        let Ok((text, etag, _)) = note::Format::open(&self.file) else { return false };
         self.etag.replace(etag);
         self.saved.replace(text.clone());
         self.source.set_enable_undo(false);
         self.source.set_text(&text);
         self.source.set_enable_undo(true);
-        self.disk_notice.set(false);
+        // Read shows the new text now, not at the next mode or tab change.
+        self.refresh_reader();
+        if self.conflicted() {
+            self.set_conflict(None);
+        }
+        true
+    }
+
+    /// "Reload from disk": the other program's version replaces the unsaved
+    /// edits, which are first kept as a recovered copy (one click opens it).
+    fn reload_from_disk(self: &Rc<Self>) {
+        let mine = self.text().to_string();
+        let copy = if mine == *self.saved.borrow() {
+            None
+        } else {
+            match recover_copy(&self.file, &mine) {
+                Ok(copy) => Some(copy),
+                Err(error) => {
+                    self.notify(&trf!("Could not keep a copy of your edits, so the note was not reloaded. {error}", error = error));
+                    return;
+                }
+            }
+        };
+        if !self.reload() {
+            self.notify(tr("Could not reload the note from disk."));
+            return;
+        }
+        let (Some(copy), Some(host)) = (copy, self.host()) else { return };
+        let target = Rc::downgrade(&host);
+        let close = Rc::new(RefCell::new(None::<chrome::Close>));
+        let hide = close.clone();
+        let dismiss = chrome::toast(
+            &host.root,
+            tr("Reloaded from disk. Your edits are kept in a recovered copy."),
+            Some((tr("Open copy"), move || {
+                if let Some(close) = hide.borrow_mut().take() {
+                    close();
+                }
+                if let Some(host) = target.upgrade() {
+                    host.add(&copy, None);
+                }
+            })),
+        );
+        close.replace(Some(dismiss));
+        glib::timeout_add_local_once(std::time::Duration::from_secs(12), move || {
+            if let Some(close) = close.borrow_mut().take() {
+                close();
+            }
+        });
+    }
+
+    /// "Keep mine": the next save writes over the other program's version
+    /// (seen when the conflict was raised; a newer change raises it again).
+    fn keep_mine(self: &Rc<Self>) {
+        let Some(version) = self.conflict.borrow().clone() else { return };
+        self.etag.replace(Some(version));
+        self.set_conflict(None);
+        if self.is_dirty() {
+            self.autosave_later();
+        }
     }
 
     /// Unsaved text from the previous session, over the file's own.
@@ -2109,7 +2266,7 @@ glib::ControlFlow::Break
     /// "Autosave existing notes" is on (the default). Untitled notes wait
     /// for a file to be chosen; their text is kept as a session draft.
     fn autosave_later(self: &Rc<Self>) {
-        if self.untitled.get() || !session::autosaves() {
+        if self.untitled.get() || self.conflicted() || !session::autosaves() {
             return;
         }
         if let Some(pending) = self.autosave.take() {
@@ -2137,6 +2294,12 @@ glib::ControlFlow::Break
     fn write(self: &Rc<Self>, announce: bool) {
         if self.untitled.get() {
             self.save_untitled();
+            return;
+        }
+        if self.conflicted() {
+            if announce {
+                self.notify(tr("Choose Reload from disk or Keep mine before saving."));
+            }
             return;
         }
         if self.saving.replace(true) {
@@ -2189,7 +2352,17 @@ glib::ControlFlow::Break
                             document.autosave_later();
                         }
                     }
-                    Err((_, error)) => document.notify(&trf!("Could not save note. {error}", error = error)),
+                    Err((_, error)) => {
+                        // Another program wrote first: raise the conflict
+                        // instead of a bare failure.
+                        if error.matches(gio::IOErrorEnum::WrongEtag) {
+                            document.check_disk();
+                            if document.conflicted() {
+                                return;
+                            }
+                        }
+                        document.notify(&trf!("Could not save note. {error}", error = error));
+                    }
                 }
             },
         );
@@ -2204,6 +2377,82 @@ glib::ControlFlow::Break
             Some((tr("Discard changes"), discard)),
         );
     }
+}
+
+/// The banner above a note whose file changed on disk under unsaved edits:
+/// what happened, and the two ways out. Hidden until a conflict.
+fn conflict_banner() -> (gtk::Revealer, gtk::Button, gtk::Button) {
+    let icon = gtk::Image::from_icon_name("smd-info-symbolic");
+    icon.set_pixel_size(22);
+    icon.set_valign(gtk::Align::Center);
+    icon.add_css_class("conflict-icon");
+    let title = gtk::Label::builder()
+        .label(tr("Changed on disk"))
+        .xalign(0.0)
+        .css_classes(["conflict-title"])
+        .build();
+    let detail = gtk::Label::builder()
+        .label(tr("Another program changed this note while you were editing. Reload its version, or keep yours and save over it."))
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .css_classes(["conflict-detail"])
+        .build();
+    let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    text.set_hexpand(true);
+    text.set_valign(gtk::Align::Center);
+    text.append(&title);
+    text.append(&detail);
+    let keep = gtk::Button::with_label(tr("Keep mine"));
+    keep.add_css_class("pill");
+    keep.add_css_class("conflict-keep");
+    let reload = gtk::Button::with_label(tr("Reload from disk"));
+    reload.add_css_class("pill");
+    reload.add_css_class("conflict-reload");
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.set_valign(gtk::Align::Center);
+    actions.append(&keep);
+    actions.append(&reload);
+    let banner = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    banner.add_css_class("conflict-banner");
+    banner.set_accessible_role(gtk::AccessibleRole::Alert);
+    banner.append(&icon);
+    banner.append(&text);
+    banner.append(&actions);
+    let bar = gtk::Revealer::builder()
+        .child(&banner)
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .transition_duration(220)
+        .reveal_child(false)
+        .build();
+    (bar, keep, reload)
+}
+
+fn recovered_folder() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("reze-test-recovered-{}", std::process::id()));
+    }
+    app_dirs::data().join("recovered")
+}
+
+/// Keep unsaved edits that "Reload from disk" replaces, in the data folder's
+/// `recovered` folder, named after the note and the time.
+fn recover_copy(file: &gio::File, text: &str) -> Result<gio::File, String> {
+    let folder = recovered_folder();
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let path = file.path().unwrap_or_default();
+    let stem = path.file_stem().map_or_else(|| "Note".into(), |stem| stem.to_string_lossy().into_owned());
+    let stamp = glib::DateTime::now_local()
+        .and_then(|now| now.format("%Y-%m-%d %H.%M.%S"))
+        .map_or_else(|_| "edits".into(), |stamp| stamp.to_string());
+    let mut target = folder.join(format!("{stem} (edits {stamp}).md"));
+    let mut n = 2;
+    while target.exists() {
+        target = folder.join(format!("{stem} (edits {stamp} {n}).md"));
+        n += 1;
+    }
+    std::fs::write(&target, text).map_err(|error| error.to_string())?;
+    Ok(gio::File::for_path(target))
 }
 
 /// The content-zoom slider in the mode bar, if there is one.
@@ -3521,6 +3770,8 @@ mod html_read_tests {
 
     #[gtk::test]
     fn a_note_changed_on_disk_reloads_unless_edited() {
+        // Clean: reloads silently. Dirty: the conflict banner, until
+        // "Keep mine" or "Reload from disk"; a newer change raises it again.
         let app = gtk::Application::builder()
             .application_id("dev.supermd.DiskTest")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -3541,7 +3792,34 @@ mod html_read_tests {
         std::fs::write(file.path(), "Third version\n").unwrap();
         note.check_disk();
         assert_eq!(note.text().as_str(), "My unsaved edit\n");
-        assert!(note.disk_notice.get());
+        assert!(note.conflicted() && note.conflict_bar.reveals_child());
+        // Autosave waits; an explicit save is refused rather than failing.
+        assert!(note.autosave.borrow().is_none());
+        // Keep mine: the next save may overwrite the version seen.
+        let seen = note.conflict.borrow().clone();
+        note.keep_mine();
+        assert!(!note.conflicted() && !note.conflict_bar.reveals_child());
+        assert_eq!(*note.etag.borrow(), seen);
+        assert_eq!(note.text().as_str(), "My unsaved edit\n");
+        if let Some(pending) = note.autosave.take() {
+            pending.remove();
+        }
+        // Changed again: the banner comes back.
+        wait();
+        std::fs::write(file.path(), "Fourth version\n").unwrap();
+        note.check_disk();
+        assert!(note.conflicted());
+        // Reload from disk: the file's text, the edits kept in a copy.
+        note.reload_from_disk();
+        assert_eq!(note.text().as_str(), "Fourth version\n");
+        assert!(!note.conflicted() && !note.is_dirty());
+        let folder = super::recovered_folder();
+        let copies: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(copies, ["My unsaved edit\n"]);
     }
 
     #[gtk::test]
