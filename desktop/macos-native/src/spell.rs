@@ -314,8 +314,23 @@ impl Marks {
             let spelling = item.submenu().is_some_and(|sub| {
                 sub.itemArray().iter().any(|inner| inner.action().is_some_and(|action| action == objc2::sel!(toggleContinuousSpellChecking:) || action == objc2::sel!(showGuessPanel:)))
             });
-            if spelling {
+            // AppKit's own guesses, Ignore and Learn for the word under
+            // the pointer: ours take their place.
+            let own = item.action().is_some_and(|action| action.name().to_str().is_ok_and(|name| name.contains("pelling") || name.contains("Guess")));
+            if spelling || own {
                 menu.removeItem(&item);
+            }
+        }
+        // No separator left first or twice in a row.
+        let mut previous_separator = true;
+        for item in menu.itemArray().iter() {
+            if item.isSeparatorItem() {
+                if previous_separator {
+                    menu.removeItem(&item);
+                }
+                previous_separator = true;
+            } else {
+                previous_separator = false;
             }
         }
         let Some(text) = self.text() else { return };
