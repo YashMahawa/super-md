@@ -781,6 +781,8 @@ impl Writer<'_> {
                 cell.setBorderColor(Some(&ink.line));
                 cell.setBackgroundColor(Some(if header { &ink.raised } else { &ink.paper }));
                 pad(&cell, CELL_PAD.0, CELL_PAD.1);
+                // Centred in its row, as GTK's grid centres each cell.
+                cell.setVerticalAlignment(objc2_app_kit::NSTextBlockVerticalAlignment::MiddleAlignment);
                 // The widths include the cell's padding and border; the
                 // block's width holds the line-fragment padding too.
                 let content = (f64::from(widths[column]) - edge + 10.0).max(8.0);

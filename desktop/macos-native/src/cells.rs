@@ -397,6 +397,11 @@ pub fn output(out: &NSMutableAttributedString, code_para: &NSParagraphStyle, cod
     para.setTextBlocks(&NSArray::from_retained_slice(&blocks));
     para.setLineHeightMultiple(1.15);
     para.setParagraphSpacing(4.0);
+    // A figure's line at its own height (a line-height multiple would add
+    // space above a tall plot).
+    let figure_para = NSMutableParagraphStyle::new();
+    figure_para.setTextBlocks(&NSArray::from_retained_slice(&blocks));
+    figure_para.setParagraphSpacing(4.0);
     let mono = crate::chrome::mono(crate::style::body() * 0.72, 400.0);
     let bold = NSFont::boldSystemFontOfSize(crate::style::body() * 0.66);
     let text = |content: &str, color: &NSColor| {
@@ -442,8 +447,8 @@ pub fn output(out: &NSMutableAttributedString, code_para: &NSParagraphStyle, cod
                 if let Some(drawn) = picture(&svg, scale, (wide, high), 0.0) {
                     let start = out.length();
                     out.appendAttributedString(&drawn);
-                    unsafe { out.addAttribute_value_range(NSParagraphStyleAttributeName, &para, NSRange::new(start, out.length() - start)) };
-                    append(out, "\n", &mono, &ink.text, &para);
+                    unsafe { out.addAttribute_value_range(NSParagraphStyleAttributeName, &figure_para, NSRange::new(start, out.length() - start)) };
+                    append(out, "\n", &mono, &ink.text, &figure_para);
                     shown = true;
                 }
             }
