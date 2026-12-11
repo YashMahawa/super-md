@@ -553,6 +553,22 @@ private fun ReadBlock(block: NativeReadBlock, context: ReadContext) {
             val split = remember(block) { listMarker(block) }
             if (depth > 0 && split != null) {
                 val (marker, rest) = split
+                if (marker == "☐" || marker == "☑") {
+                    // A task: a drawn box (the same on every platform), centred on the
+                    // first line's x-height; a done item's text reads muted.
+                    val checked = marker == "☑"
+                    val muted = palette.onSurfaceVariant
+                    val text = if (checked) context.copy(ink = muted) else context
+                    val boxBaseline = with(LocalDensity.current) { TaskBoxGeometry.baselineFromTop(context.size).dp.roundToPx() }
+                    Row(Modifier.padding(start = ((depth - 1) * step).dp, bottom = bottom)) {
+                        TaskBox(checked, marker, context.size, muted, context.accent, palette.onPrimary,
+                            Modifier.alignBy { boxBaseline })
+                        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides if (checked) muted else androidx.compose.material3.LocalContentColor.current) {
+                            Segments(rest, text, Modifier.weight(1f).alignBy(androidx.compose.ui.layout.FirstBaseline))
+                        }
+                    }
+                    return
+                }
                 Row(Modifier.padding(start = ((depth - 1) * step).dp, bottom = bottom)) {
                     val bullet = marker.length == 1
                     Text(
