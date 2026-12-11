@@ -46,7 +46,7 @@ block references and the reading-time count.
 | Python cells (NumPy, Matplotlib) | ✓ system Python | ✓ system Python | ✓ bundled | ◐ |
 | Spelling and basic grammar | ✓ | ✓ | ✓ | ◐ |
 | Typewriter scrolling (Source and Live) | ✓ | ✓ | ✓ | ✓ |
-| Screen reader support | ✓ (GTK) | ◐ (UI Automation in progress) | ✓ (TalkBack) | ◐ |
+| Screen reader support | ✓ (GTK) | ◐ (UI Automation in progress) | ✓ (TalkBack) | ◐ (VoiceOver reads the chrome; Settings next) |
 | AI agents (MCP) | ✓ | ✓ | ✓ | ◐ |
 
 macOS is the newest app and is catching up; the next release waits for it
