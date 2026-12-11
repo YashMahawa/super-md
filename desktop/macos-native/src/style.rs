@@ -943,7 +943,11 @@ impl Writer<'_> {
         let space = marker.attributedSubstringFromRange(objc2_foundation::NSRange::new(gap, 1)).size().width;
         let kern = NSNumber::new_f64(crate::task_box::GAP * size - space);
         unsafe { marker.addAttribute_value_range(objc2_app_kit::NSKernAttributeName, &kern, objc2_foundation::NSRange::new(gap, 1)) };
-        hung.setHeadIndent(para.firstLineHeadIndent() + marker.size().width);
+        // The box hangs left of the item's text column, as a bullet does
+        // (`crate::hang`), so task and bullet items share one column.
+        let column = para.headIndent();
+        hung.setFirstLineHeadIndent((column - marker.size().width).max(0.0));
+        hung.setHeadIndent(column);
         self.out.appendAttributedString(&marker);
         hung
     }
