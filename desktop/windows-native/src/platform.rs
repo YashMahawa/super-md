@@ -6681,9 +6681,17 @@ pub fn run() {
                 && event.hwnd != window.source.get()
             {
                 let previous = i32::from(GetKeyState(VK_SHIFT as i32) < 0);
+                // Read's page walks its own links and buttons first.
+                let reader = window.reader.get();
+                if event.hwnd == reader && read_surface::tab(reader, previous == 0) {
+                    continue;
+                }
                 let next = GetNextDlgTabItem(hwnd, GetFocus(), previous);
                 if !next.is_null() {
                     SetFocus(next);
+                    if next == reader {
+                        read_surface::tab(reader, previous == 0);
+                    }
                     continue;
                 }
             }

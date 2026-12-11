@@ -29,7 +29,7 @@ use windows_sys::Win32::{
         Controls::WM_MOUSELEAVE,
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{
-            GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
+            GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
             TRACKMOUSEEVENT, VK_CONTROL,
         },
         WindowsAndMessaging::*,
@@ -311,6 +311,8 @@ struct Surface {
     dragging: bool,
     /// The button went down on the page's text (not a control).
     pressed_text: bool,
+    /// The control (block, part) Tab put the focus ring on.
+    focus: Option<(usize, u32)>,
     hovered_link: Option<String>,
     link_tip: HWND,
     source_blocks: Vec<(usize, usize)>,
@@ -390,6 +392,7 @@ impl Surface {
             search_all: Vec::new(),
             dragging: false,
             pressed_text: false,
+            focus: None,
             hovered_link: None,
             link_tip: null_mut(),
             source_blocks: Vec::new(),
@@ -745,6 +748,7 @@ impl Surface {
         self.folding = crate::projection::details_folding(&self.blocks, &self.details_toggled);
         self.update_highlight();
         self.selection = None;
+        self.focus = None;
         self.search = None;
         self.search_all.clear();
         self.active_wide = None;
@@ -2034,6 +2038,20 @@ impl Surface {
             }
             target.PopAxisAlignedClip();
         }
+        // The keyboard focus ring around the focused control (Tab).
+        if self.focus.is_some() && GetFocus() == hwnd {
+            let strong = crate::chrome::STRONG_FOCUS.load(std::sync::atomic::Ordering::Relaxed);
+            let stroke = if strong { 3.0 } else { 2.0 };
+            accent.SetColor(&ink(self.colors.accent));
+            for [x, y, w, h] in self.focus_boxes() {
+                let ring = D2D1_ROUNDED_RECT {
+                    rect: bounds(x - 3.0, y - self.scroll - 2.0, w + 6.0, h + 4.0),
+                    radiusX: 6.0,
+                    radiusY: 6.0,
+                };
+                target.DrawRoundedRectangle(&ring, &accent, stroke / zoom.max(0.25), None);
+            }
+        }
         target.SetTransform(&Matrix3x2 {
             M11: 1.0,
             M22: 1.0,
@@ -3101,6 +3119,12 @@ pub unsafe fn zoom(hwnd: HWND, percent: usize, center_lock: bool) {
     InvalidateRect(hwnd, null(), 0);
 }
 
+/// Tab or Shift+Tab in the page: true when the focus moved to one of its
+/// controls, false past the last (the window moves focus on).
+pub unsafe fn tab(hwnd: HWND, forward: bool) -> bool {
+    access::tab(hwnd, forward)
+}
+
 /// Split's view of the page: its scroll, the most it scrolls, the block at
 /// the top and the source anchors (UTF-16 offset, block).
 pub unsafe fn split_view(hwnd: HWND) -> Option<(f32, f32, usize, Vec<(usize, usize)>)> {
@@ -3533,6 +3557,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             return 0;
         }
         WM_COPY => state.borrow().copy(hwnd),
+        // Enter or Space acts on the focused control; Escape drops the ring.
+        WM_KEYDOWN if matches!(w, 0x0D | 0x20) && state.borrow().focus.is_some() => {
+            access::activate_focus(hwnd);
+            return 0;
+        }
+        WM_KEYDOWN if w == 0x1B && state.borrow().focus.is_some() => {
+            state.borrow_mut().focus = None;
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {}
         WM_KEYDOWN if GetKeyState(VK_CONTROL as i32) < 0 && matches!(w, 0x41 | 0x43) => {
             let mut surface = state.borrow_mut();
             if w == 0x43 {
@@ -3587,6 +3620,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }
                 WM_LBUTTONDOWN => {
                     surface.pressed_text = false;
+                    surface.focus = None;
                     let dpi = surface.dpi;
                     let y = (l >> 16) as i16 as f32 * 96.0 / dpi;
                     let x = l as i16 as f32 * 96.0 / dpi;

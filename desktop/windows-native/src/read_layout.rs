@@ -1113,6 +1113,22 @@ struct SelectionSpan {
 }
 
 impl Line {
+    /// Each link's boxes on this line, from the line's origin.
+    pub unsafe fn link_boxes(&self) -> Vec<Vec<[f32; 4]>> {
+        self.links
+            .iter()
+            .map(|range| {
+                let mut needed = 0;
+                let _ = self.layout.HitTestTextRange(range.startPosition, range.length, 0.0, 0.0, None, &mut needed);
+                let mut hits = vec![DWRITE_HIT_TEST_METRICS::default(); needed as usize];
+                if needed == 0 || self.layout.HitTestTextRange(range.startPosition, range.length, 0.0, 0.0, Some(&mut hits), &mut needed).is_err() {
+                    return Vec::new();
+                }
+                hits.iter().take(needed as usize).map(|hit| [hit.left, hit.top, hit.width, hit.height]).collect()
+            })
+            .collect()
+    }
+
     /// A highlight no taller than the text: rows grown by a tall inline
     /// formula keep their highlight on the text's own box, as GTK's.
     pub unsafe fn hug(&self, rect: &DWRITE_HIT_TEST_METRICS) -> DWRITE_HIT_TEST_METRICS {

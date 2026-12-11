@@ -33,6 +33,10 @@ pub enum Role {
     Document,
     /// A labelled set of controls, as fullscreen's study bar.
     Group,
+    /// A link in a note.
+    Hyperlink,
+    /// A task list item: its box ticked or not.
+    CheckBox,
 }
 
 /// A slider's value and limits.
@@ -200,6 +204,8 @@ impl Element {
                 patterns.invoke = self.expanded.is_none();
             }
             Role::Slider => patterns.range_value = self.range.is_some(),
+            Role::Hyperlink => patterns.invoke = true,
+            Role::CheckBox => patterns.toggle = true,
             Role::Tab | Role::Tree | Role::Text | Role::Heading(_) | Role::Document | Role::Group => {}
         }
         patterns
@@ -497,6 +503,24 @@ pub fn block_text(block: &Block) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A task list item's state, from its first run's box glyph (after an
+/// ordered item's number): Some(ticked), or None for any other block.
+pub fn task_state(block: &Block) -> Option<bool> {
+    if block.list_depth == 0 {
+        return None;
+    }
+    let first = block.runs.first()?.text.as_str();
+    let rest = first.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = if rest.len() < first.len() { rest.strip_prefix(['.', ')'])?.trim_start() } else { rest };
+    if rest.starts_with('☐') {
+        Some(false)
+    } else if rest.starts_with('☑') {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// A reading block as an element: headings keep their level; rules and
 /// empty blocks are not read.
 pub fn block_element(key: u32, block: &Block) -> Option<Element> {
@@ -505,7 +529,11 @@ pub fn block_element(key: u32, block: &Block) -> Option<Element> {
         BlockKind::Heading => Role::Heading(block.level.clamp(1, 6)),
         _ => Role::Text,
     };
-    let name = block_text(block);
+    let mut name = block_text(block);
+    // A task's box is its checkbox state, not part of its name.
+    if task_state(block).is_some() {
+        name = name.replacen(['☐', '☑'], "", 1).split_whitespace().collect::<Vec<_>>().join(" ");
+    }
     if name.is_empty() {
         return None;
     }
@@ -516,6 +544,28 @@ pub fn block_element(key: u32, block: &Block) -> Option<Element> {
         _ => String::new(),
     };
     Some(Element::new(key, role, name).help(help))
+}
+
+/// Keyboard focus among a page's controls (Read's links, disclosures and
+/// buttons), in reading order. `parts` are one block's controls in order;
+/// `at` the focused one in that block, or None to enter it from its start
+/// (forward) or end. None when the block has no control that way.
+pub fn step_in_block(parts: &[u32], at: Option<u32>, forward: bool) -> Option<u32> {
+    match at.and_then(|at| parts.iter().position(|part| *part == at)) {
+        Some(index) if forward => parts.get(index + 1).copied(),
+        Some(index) => index.checked_sub(1).map(|index| parts[index]),
+        None if forward => parts.first().copied(),
+        None => parts.last().copied(),
+    }
+}
+
+/// The next block, after (or before) `from`, that may hold controls.
+pub fn next_block(blocks: &[usize], from: usize, forward: bool) -> Option<usize> {
+    if forward {
+        blocks.iter().copied().find(|block| *block > from)
+    } else {
+        blocks.iter().rev().copied().find(|block| *block < from)
+    }
 }
 
 #[cfg(test)]
@@ -547,6 +597,47 @@ mod tests {
         let choice = Element::new(1, Role::MenuButton, "Images").value("Auto").patterns();
         assert!(choice.invoke && choice.value);
         assert_eq!(Element::new(1, Role::Heading(2), "Intro").patterns(), Patterns::default());
+        let link = Element::new(1, Role::Hyperlink, "Docs").patterns();
+        assert!(link.invoke && !link.toggle);
+        let task = Element::new(1, Role::CheckBox, "Write tests").toggled(true).patterns();
+        assert!(task.toggle && !task.invoke);
+    }
+
+    #[test]
+    fn task_items_know_their_box() {
+        let blocks = smd_document::rich_presentation("- [ ] Write\n- [x] Done task\n  - [ ] Nested\n\n1. [x] Ordered\n\n- Plain\n\nNot [ ] a task\n");
+        let tasks: Vec<(String, Option<bool>)> =
+            blocks.iter().filter_map(|block| Some((block_element(0, block)?.name, task_state(block)))).collect();
+        assert_eq!(
+            tasks,
+            [
+                ("Write".into(), Some(false)),
+                ("Done task".into(), Some(true)),
+                ("Nested".into(), Some(false)),
+                ("1. Ordered".into(), Some(true)),
+                ("• Plain".into(), None),
+                ("Not [ ] a task".into(), None),
+            ],
+            "{:?}",
+            blocks.iter().map(|block| (block.list_depth, block.runs.first().map(|run| run.text.clone()))).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn tab_walks_controls_in_reading_order() {
+        let parts = [6, 32, 33];
+        assert_eq!(step_in_block(&parts, None, true), Some(6));
+        assert_eq!(step_in_block(&parts, None, false), Some(33));
+        assert_eq!(step_in_block(&parts, Some(32), true), Some(33));
+        assert_eq!(step_in_block(&parts, Some(33), true), None);
+        assert_eq!(step_in_block(&parts, Some(6), false), None);
+        assert_eq!(step_in_block(&[], None, true), None);
+        let blocks = [2, 5, 9];
+        assert_eq!(next_block(&blocks, 5, true), Some(9));
+        assert_eq!(next_block(&blocks, 5, false), Some(2));
+        assert_eq!(next_block(&blocks, 0, true), Some(2));
+        assert_eq!(next_block(&blocks, 9, true), None);
+        assert_eq!(next_block(&blocks, 2, false), None);
     }
 
     #[test]

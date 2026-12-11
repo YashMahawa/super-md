@@ -317,6 +317,8 @@ fn control_type(role: Role) -> ua::UIA_CONTROLTYPE_ID {
         Role::Text | Role::Heading(_) => ua::UIA_TextControlTypeId,
         Role::Document => ua::UIA_DocumentControlTypeId,
         Role::Group => ua::UIA_GroupControlTypeId,
+        Role::Hyperlink => ua::UIA_HyperlinkControlTypeId,
+        Role::CheckBox => ua::UIA_CheckBoxControlTypeId,
     }
 }
 
