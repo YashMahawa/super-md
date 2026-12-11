@@ -64,6 +64,11 @@ for spec in ${REZE_AGENT_PYTHON:-python3}; do
   [ "$real" = "$arch" ] || { echo "agent Python for $arch runs as $real" >&2; exit 1; }
   "$venv" -m pip install --disable-pip-version-check -q --require-hashes -r "$root/packaging/linux/agent-requirements.lock"
   "$venv" -m pip install --disable-pip-version-check -q pyinstaller
+  "$venv" -m pip debug --verbose 2>/dev/null | grep -A4 'Compatible tags' || true
+  # Every native extension must run as this architecture.
+  find "$agent_work/venv-$arch/lib" -name '*.so' | while IFS= read -r so; do
+    lipo -archs "$so" | tr ' ' '\n' | grep -qx "$arch" || { echo "agent $arch: $so is $(lipo -archs "$so")" >&2; exit 1; }
+  done
   REZE_AGENT_NAME=reze "$venv" -m PyInstaller --noconfirm --log-level WARN \
     --distpath "$agent_work/dist-$arch" --workpath "$agent_work/build-$arch" "$root/desktop/agent-cli.spec"
   mkdir -p "$app/Contents/Resources/agent"
