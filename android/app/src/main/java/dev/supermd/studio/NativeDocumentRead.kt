@@ -1305,6 +1305,11 @@ private fun PythonCell(code: String, context: ReadContext, cell: CellRun, run: s
                 }
             }
         }) { Text(stringResource(if (installing) R.string.python_installing else R.string.python_install_module, missing)) }
+        // A failed install says so here (offline, no Android build, a bad download), as Settings › Python does.
+        packages.outcome?.takeIf { !it.ok && it.job == PythonPackages.Job.Install && it.name.equals(missing, ignoreCase = true) }?.let { outcome ->
+            Text(stringResource(R.string.python_install_failed, missing), color = MaterialTheme.colorScheme.error)
+            if (outcome.details.isNotBlank()) Text(outcome.details, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        }
     }
     val figures = result.optJSONArray("images") ?: return
     for (index in 0 until figures.length()) {

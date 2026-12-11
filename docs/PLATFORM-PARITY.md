@@ -44,7 +44,7 @@ block references and the reading-time count.
 | Palettes, four-tone Reze red swatch | ✓ | ✓ | ✓ | ✓ |
 | Lazy Sunday cat sound | ✓ | ✓ | ✓ | ✓ |
 | PDF export | ✓ | ✓ | ✓ | ✓ |
-| Python cells (NumPy, Matplotlib) | ✓ system Python | ✓ system Python | ✓ bundled | ◐ |
+| Python cells (NumPy, Matplotlib) | ✓ system Python | ✓ system Python | ✓ bundled Python, packages on demand | ◐ |
 | Spelling and basic grammar | ✓ | ✓ | ✓ | ✓ |
 | Typewriter scrolling (Source and Live) | ✓ | ✓ | ✓ | ✓ |
 | Screen reader support | ✓ (GTK) | ✓ (UI Automation) | ✓ (TalkBack) | ◐ (VoiceOver reads the chrome; Settings next) |
@@ -57,8 +57,10 @@ to reach the same rows as Linux and Windows.
 
 - **Sharing.** Android uses the system share sheet with read-only links.
   Desktop prepares a copy to share; there is no system share sheet.
-- **Python.** Android bundles Python, NumPy and Matplotlib. Desktop uses the
-  Python or virtual environment you choose.
+- **Python.** Android bundles Python itself; NumPy, Matplotlib and other
+  packages download on demand (Settings › Python, or Install in a cell) and
+  then work offline. Android builds are checked against SHA-256 digests the
+  app pins. Desktop uses the Python or virtual environment you choose.
 - **Changed files.** Every app reloads a note another program changed when
   it has no unsaved edits. With unsaved edits, Linux, macOS and Android stop
   autosaving that tab and ask: keep yours (the disk version is kept as a

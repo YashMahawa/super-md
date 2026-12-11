@@ -92,8 +92,13 @@ jobs:
         run: node scripts/release-guards.mjs versions "v$(node -p 'require("./package.json").version')"
       - name: Script tests (release guards, asset staging)
         run: node scripts/run-node-tests.mjs
-      - name: Pinned build tools (PyInstaller lock)
-        run: python3 -m unittest discover -s packaging/linux -p 'test_packaging.py' -k AgentBuildTools
+      - name: Android package installer and pinned build tools (Python)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          sed -n '/^packaging==/,/# via/p' packaging/linux/agent-build-requirements.lock > "$RUNNER_TEMP/packaging.txt"
+          "$RUNNER_TEMP/py/bin/pip" install --disable-pip-version-check -q --require-hashes -r "$RUNNER_TEMP/packaging.txt"
+          "$RUNNER_TEMP/py/bin/python" -m unittest discover -s android/app/src/test/python
+          python3 -m unittest discover -s packaging/linux -p 'test_packaging.py' -k AgentBuildTools
 
   core:
     name: smd-core and smd-document

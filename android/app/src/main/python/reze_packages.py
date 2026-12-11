@@ -1,8 +1,11 @@
 """Python packages on demand: nothing ships with the app.
 
-Android wheels come from Chaquopy's index (the same builds the app used to bundle);
-pure-Python ones come from PyPI, checked against the SHA-256 PyPI publishes.
-Everything lands in one private folder that the runner puts on sys.path.
+Android wheels come from Chaquopy's index (the same builds the app used to bundle),
+checked against the SHA-256 digests pinned in reze_wheel_hashes (Chaquopy publishes
+none, and the runner loads their native libraries); pure-Python ones come from PyPI,
+checked against the SHA-256 PyPI publishes. Downloads only follow HTTPS to these
+hosts, and every file a wheel unpacks must stay inside the private folder the
+runner puts on sys.path.
 """
 import email.parser
 import hashlib
@@ -13,9 +16,12 @@ import re
 import shutil
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+
+from reze_wheel_hashes import CHAQUOPY_SHA256
 
 CHAQUOPY = "https://chaquo.com/pypi-13.1/"
 PYPI = "https://pypi.org/pypi/{}/json"
@@ -40,12 +46,49 @@ def provider(module):
     return PROVIDERS.get(module, module)
 
 
+HOSTS = {"chaquo.com", "pypi.org", "files.pythonhosted.org"}
+# A wheel may unpack to at most this much (the largest Android build is ~60 MB).
+MAX_UNPACKED = 1024 * 1024 * 1024
+OFFLINE = "Couldn't reach the package index. Check the connection and try again."
+
+
+def _allowed(url):
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme == "https" and (parts.hostname or "").lower() in HOSTS
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Every redirect hop stays on HTTPS and on the package hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _allowed(newurl):
+            raise ValueError("refused a redirect to " + urllib.parse.urlsplit(newurl).netloc)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_Redirects)
+
+
 def _fetch(url, limit=400 * 1024 * 1024):
-    with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=60) as response:
+    if not _allowed(url):
+        raise ValueError("refused to download from " + urllib.parse.urlsplit(url).netloc)
+    with _OPENER.open(urllib.request.Request(url, headers=AGENT), timeout=60) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError("download is too large")
     return data
+
+
+def _index(url):
+    """An index page, None when the package isn't there (404); offline raises."""
+    try:
+        return _fetch(url)
+    except urllib.error.HTTPError as error:
+        if error.code in (404, 410):
+            return None
+        raise ConnectionError(OFFLINE) from error
+    except (urllib.error.URLError, OSError) as error:
+        raise ConnectionError(OFFLINE) from error
 
 
 def _tools(home):
@@ -77,10 +120,10 @@ class _Links(html.parser.HTMLParser):
 
 def _chaquopy_wheel(name, specifier, abi, sdk):
     from packaging.version import Version, InvalidVersion
-    try:
-        page = _fetch(CHAQUOPY + normalize(name) + "/").decode("utf-8", "replace")
-    except Exception:
+    page = _index(CHAQUOPY + normalize(name) + "/")
+    if page is None:
         return None
+    page = page.decode("utf-8", "replace")
     parser = _Links()
     parser.feed(page)
     platform = abi.replace("-", "_")
@@ -99,17 +142,24 @@ def _chaquopy_wheel(name, specifier, abi, sdk):
             continue
         if specifier is not None and not specifier.contains(key[0], prereleases=False):
             continue
-        if best is None or key > best[0]:
-            best = (key, link)
+        unverified = link not in CHAQUOPY_SHA256
+        if best is None or (not unverified, key) > (not best[2], best[0]):
+            best = (key, link, unverified)
     if best is None:
         return None
-    return {"url": CHAQUOPY + normalize(name) + "/" + best[1], "sha256": None, "file": best[1]}
+    if best[2]:
+        # Newer than this version of Reze knows: never load an unchecked native build.
+        raise LookupError("{} {} for Android has no verified checksum in this version of Reze yet.".format(name, best[0][0]))
+    return {"url": CHAQUOPY + normalize(name) + "/" + best[1], "sha256": CHAQUOPY_SHA256[best[1]], "file": best[1]}
 
 
 def _pypi_wheel(name, specifier):
+    page = _index(PYPI.format(urllib.parse.quote(normalize(name))))
+    if page is None:
+        return None
     try:
-        data = json.loads(_fetch(PYPI.format(urllib.parse.quote(normalize(name)))))
-    except Exception:
+        data = json.loads(page)
+    except ValueError:
         return None
     try:
         from packaging.version import Version, InvalidVersion
@@ -140,28 +190,47 @@ def _pypi_wheel(name, specifier):
 def _install_file(wheel, target, home):
     if wheel is None:
         raise LookupError("not found")
-    data = _fetch(wheel["url"])
-    if wheel["sha256"] and hashlib.sha256(data).hexdigest() != wheel["sha256"]:
+    if not wheel.get("sha256"):
+        raise ValueError("{} has no checksum to verify".format(wheel.get("file", "the download")))
+    try:
+        data = _fetch(wheel["url"])
+    except urllib.error.URLError as error:
+        raise ConnectionError(OFFLINE) from error
+    if hashlib.sha256(data).hexdigest() != wheel["sha256"]:
         raise ValueError("the download didn't match its checksum")
+    root = os.path.realpath(target)
     scratch = tempfile.mkdtemp(dir=home)
     try:
         path = os.path.join(scratch, "wheel.whl")
         with open(path, "wb") as file:
             file.write(data)
         with zipfile.ZipFile(path) as archive:
-            info = None
-            for member in archive.infolist():
-                name = member.filename
-                if name.startswith("/") or ".." in name.split("/"):
+            members = archive.infolist()
+            if sum(member.file_size for member in members) > MAX_UNPACKED:
+                raise ValueError("unsafe wheel: it unpacks too large")
+            # Every entry is checked before anything is written, so a bad
+            # wheel leaves the package folder as it was.
+            plan, info = [], None
+            for member in members:
+                name = member.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in name.split("/") or ":" in name.split("/")[0]:
                     raise ValueError("unsafe wheel")
+                if (member.external_attr >> 16) & 0o170000 == 0o120000:
+                    raise ValueError("unsafe wheel: it holds a symbolic link")
                 parts = name.split("/")
                 if parts[0].endswith(".data"):
                     if len(parts) < 3 or parts[1] not in ("purelib", "platlib"):
                         continue
                     name = "/".join(parts[2:])
+                if not name.strip("/"):
+                    continue
                 if parts[0].endswith(".dist-info") and parts[-1] == "METADATA":
                     info = archive.read(member).decode("utf-8", "replace")
-                destination = os.path.join(target, name)
+                destination = os.path.realpath(os.path.join(target, name))
+                if destination == root or os.path.commonpath([root, destination]) != root:
+                    raise ValueError("unsafe wheel: {} leaves the package folder".format(member.filename))
+                plan.append((member, destination))
+            for member, destination in plan:
                 if member.is_dir():
                     os.makedirs(destination, exist_ok=True)
                     continue
