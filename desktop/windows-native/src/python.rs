@@ -243,8 +243,14 @@ fn candidates(folder: Option<&Path>) -> Vec<PathBuf> {
         }
         dir = current.parent().map(Path::to_path_buf);
     }
-    // The py launcher knows every registered install.
-    if let Ok(output) = command(Path::new("py")).arg("-0p").output() {
+    // The py launcher knows every registered install. It is run from where
+    // it installs, never looked up by name (which could find a planted py.exe).
+    let windows = crate::system::system_dir().and_then(|dir| dir.parent().map(Path::to_path_buf));
+    let local = env("LOCALAPPDATA");
+    let launcher = crate::system::py_launchers(windows.as_deref(), local.as_deref())
+        .into_iter()
+        .find(|path| path.is_file());
+    if let Some(output) = launcher.and_then(|py| command(&py).arg("-0p").output().ok()) {
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             if let Some(at) = line.find(":\\").and_then(|at| at.checked_sub(1)) {
                 found.push(PathBuf::from(line[at..].trim()));
@@ -253,6 +259,10 @@ fn candidates(folder: Option<&Path>) -> Vec<PathBuf> {
     }
     if let Some(path) = env("PATH") {
         for dir in std::env::split_paths(&path) {
+            // A relative PATH entry ("" or ".") names the working folder.
+            if !dir.is_absolute() {
+                continue;
+            }
             // The Microsoft Store stub opens the Store instead of running.
             if dir
                 .to_string_lossy()
@@ -305,6 +315,9 @@ fn candidates(folder: Option<&Path>) -> Vec<PathBuf> {
             );
         }
     }
+    // Only absolute paths are ever probed: a relative one would resolve
+    // against whatever folder Reze was started in.
+    found.retain(|path| path.is_absolute());
     found
 }
 
@@ -613,8 +626,9 @@ pub fn install_python(cancel: &AtomicBool, report: &dyn Fn(Progress)) -> Result<
     std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     let archive = root.join("python.tar.gz");
     // curl and tar ship with Windows 10 and 11.
-    let mut child = command(Path::new("curl.exe"))
-        .args(["-L", "--fail", "--silent", "--show-error", "-o"])
+    let curl = crate::system::system_tool("curl.exe").ok_or("Could not start the download: curl.exe is missing.")?;
+    let mut child = command(&curl)
+        .args(["-L", "--proto", "=https", "--fail", "--silent", "--show-error", "-o"])
         .arg(&archive)
         .arg(PYTHON_URL)
         .stderr(Stdio::null())
@@ -662,7 +676,8 @@ pub fn install_python(cancel: &AtomicBool, report: &dyn Fn(Progress)) -> Result<
     }
     report(Progress::Step("Unpacking"));
     let _ = std::fs::remove_dir_all(root.join("python"));
-    let status = command(Path::new("tar.exe"))
+    let tar = crate::system::system_tool("tar.exe").ok_or("Could not unpack Python: tar.exe is missing.")?;
+    let status = command(&tar)
         .arg("-xzf")
         .arg(&archive)
         .arg("-C")

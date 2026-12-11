@@ -94,7 +94,10 @@ pub fn newer(releases: &serde_json::Value, current: &str) -> Result<Option<(Stri
 #[cfg(windows)]
 pub fn fetch() -> Result<serde_json::Value, String> {
     use std::os::windows::process::CommandExt;
-    let output = std::process::Command::new("curl.exe")
+    // System32's curl by full path: a bare name could run a planted copy.
+    let curl = crate::system::system_tool("curl.exe")
+        .ok_or_else(|| "Could not check: curl.exe is missing. Open the release page instead.".to_owned())?;
+    let output = std::process::Command::new(curl)
         .args([
             "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--max-time", "30",
             "--max-filesize", "4000000", "--header", "Accept: application/vnd.github+json", "--user-agent",

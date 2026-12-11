@@ -222,9 +222,7 @@ fn youtube_thumbnail(id: &str) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let curl = std::env::var_os("SystemRoot")
-        .map(|root| std::path::PathBuf::from(root).join("System32").join("curl.exe"))
-        .filter(|path| path.is_file())?;
+    let curl = crate::system::system_tool("curl.exe")?;
     let url = smd_document::editing::youtube_thumbnail(id);
     let mut command = std::process::Command::new(curl);
     #[cfg(windows)]

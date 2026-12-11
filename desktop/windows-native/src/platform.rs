@@ -6263,6 +6263,7 @@ fn data_folder(base: &std::path::Path) -> PathBuf {
 }
 
 pub fn run() {
+    crate::system::harden_process();
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -6475,8 +6476,8 @@ pub fn run() {
                 orphans.iter().for_each(|file| drop(std::fs::remove_file(file)));
             }
         }
-        if let Some(path) = std::env::args_os().skip(1).find(|arg| arg != "--new-window") {
-            window.open(hwnd, path.into());
+        if let Some(path) = crate::system::launch_file() {
+            window.open(hwnd, path);
         }
         ShowWindow(hwnd, if maximized { SW_SHOWMAXIMIZED } else { SW_SHOW });
         window.refresh_workspace(hwnd);
