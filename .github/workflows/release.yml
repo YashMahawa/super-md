@@ -236,7 +236,20 @@ jobs:
         with:
           workspaces: desktop/macos-native -> ../../target
           shared-key: macos-release
+      - uses: actions/setup-python@v5
+        id: python-arm64
+        with:
+          python-version: '3.12'
+      # The agent tools are frozen once per architecture; the x64 Python runs
+      # under Rosetta on the Apple silicon runner.
+      - uses: actions/setup-python@v5
+        id: python-x64
+        with:
+          python-version: '3.12'
+          architecture: x64
       - name: Build the universal app and DMG
+        env:
+          REZE_AGENT_PYTHON: ${{ steps.python-arm64.outputs.python-path }} ${{ steps.python-x64.outputs.python-path }}
         run: packaging/macos/make-dmg.sh "${{ needs.prepare.outputs.version }}" dist
       - name: Open the app from the DMG before shipping it
         run: |

@@ -1,10 +1,36 @@
 #!/usr/bin/env python3
-"""Install the verified Linux CLI/AppImage from the current public release."""
+"""Install the verified Linux CLI/AppImage from the current public release, or on
+macOS link the `reze` CLI bundled in Reze.app onto your PATH."""
 import argparse,hashlib,json,os,platform,shutil,tempfile,time,urllib.request
 from pathlib import Path
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('--prefix',type=Path,default=Path.home()/'.local');p.add_argument('--dry-run',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--prefix',type=Path,default=Path.home()/'.local');p.add_argument('--dry-run',action='store_true')
+p.add_argument('--app',type=Path,help='macOS: the Reze.app to link (default: /Applications or ~/Applications)');a=p.parse_args()
+# Reze.app carries the `reze` agent CLI (`reze mcp` is its MCP server) at this
+# bundle-relative path; packaging/macos/make-dmg.sh puts it there.
+MAC_CLI=Path('Contents/Resources/bin/reze')
+def install_mac():
+    apps=[a.app.expanduser()] if a.app else [Path('/Applications/Reze.app'),Path.home()/'Applications/Reze.app']
+    app=next((x for x in apps if (x/MAC_CLI).is_file()),None)
+    if app is None:raise SystemExit('Reze.app with its bundled CLI was not found in '+' or '.join(map(str,apps))+'. Install the latest Reze DMG (drag Reze to Applications), then run this again.')
+    source=(app/MAC_CLI).resolve();target=a.prefix.expanduser()/'bin'/'reze'
+    if a.dry_run:print(json.dumps({'app':str(app),'cli':str(source),'destination':str(target)}));raise SystemExit(0)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    backup=None
+    if target.is_symlink() and target.resolve()==source:pass
+    else:
+        if target.exists() or target.is_symlink():
+            backup=target.with_name('reze.previous-'+str(time.time_ns()));target.rename(backup)
+        try:target.symlink_to(source)
+        except Exception:
+            if backup:backup.rename(target)
+            raise
+    on_path=str(target.parent) in os.environ.get('PATH','').split(os.pathsep)
+    print(json.dumps({'installed':str(target),'cli':str(source),'mcp':str(target)+' mcp','backup':str(backup) if backup else None,
+                      'note':None if on_path else 'Add '+str(target.parent)+' to PATH, e.g. echo \'export PATH="'+str(target.parent)+':$PATH"\' >> ~/.zprofile'}))
+    raise SystemExit(0)
+if platform.system()=='Darwin':install_mac()
 if platform.system()!='Linux' or platform.machine() not in ('x86_64','amd64'):
-    raise SystemExit('Use the Windows or macOS desktop installer; their CLI and MCP server are included. See README.md.')
+    raise SystemExit('Use the Windows desktop installer; its CLI and MCP server are included. See README.md.')
 def fetch(url):
     return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Super-MD-CLI-installer'}),timeout=60)
 with fetch('https://api.github.com/repos/YashMahawa/reze/releases/latest') as response:release=json.load(response)

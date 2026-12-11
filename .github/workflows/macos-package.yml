@@ -28,7 +28,20 @@ jobs:
         with:
           workspaces: desktop/macos-native -> ../../target
           shared-key: macos-package
+      - uses: actions/setup-python@v5
+        id: python-arm64
+        with:
+          python-version: '3.12'
+      # The agent tools are frozen once per architecture; the x64 Python runs
+      # under Rosetta on the Apple silicon runner.
+      - uses: actions/setup-python@v5
+        id: python-x64
+        with:
+          python-version: '3.12'
+          architecture: x64
       - name: Build Reze.app and the DMG
+        env:
+          REZE_AGENT_PYTHON: ${{ steps.python-arm64.outputs.python-path }} ${{ steps.python-x64.outputs.python-path }}
         run: packaging/macos/make-dmg.sh "${{ inputs.version }}" dist
       - name: Use a real Mac screen size
         # Runners start at 1024×768; screenshots should look like a MacBook Air
@@ -71,6 +84,17 @@ jobs:
           "$mount/Reze.app/Contents/MacOS/smd-engine" export "$PWD/examples/physics-notes.smd" dist/physics.pdf
           head -c 5 dist/physics.pdf | grep -q '%PDF-'
           ls -l dist/physics.pdf
+          # The bundled agent CLI and its MCP server, as an AI client starts
+          # them: through the launcher, then each architecture's build.
+          resources="$mount/Reze.app/Contents/Resources"
+          ls -l "$resources/bin" "$resources/agent" | tee dist/agent-layout.txt
+          "$resources/bin/reze" --help | head -5
+          python3 packaging/macos/mcp_smoke.py "$resources/bin/reze" | tee dist/mcp-smoke.txt
+          for build in "$resources"/agent/*/reze; do
+            echo "== $build ($(lipo -archs "$build"))" | tee -a dist/mcp-smoke.txt
+            python3 packaging/macos/mcp_smoke.py arch "-$(lipo -archs "$build")" "$build" | tee -a dist/mcp-smoke.txt
+          done
+          codesign --verify --strict --deep "$mount/Reze.app"
           hdiutil detach "$mount"
       - uses: actions/upload-artifact@v4
         with:
@@ -81,3 +105,5 @@ jobs:
             dist/tabs.png
             dist/launch.log
             dist/physics.pdf
+            dist/agent-layout.txt
+            dist/mcp-smoke.txt

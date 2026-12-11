@@ -3,6 +3,13 @@
 # DMG. Usage: packaging/macos/make-dmg.sh VERSION OUTDIR
 # The app is ad-hoc signed (Apple silicon refuses unsigned code); without a
 # Developer ID it is not notarized, so the first open needs right-click → Open.
+#
+# The agent tools (the `reze` CLI, `reze mcp` stdio MCP server, quick tunnel and
+# Live Agent Access) are frozen with PyInstaller from desktop/agent-cli.spec, as
+# on Windows, once per Python in REZE_AGENT_PYTHON (default: python3). Give it an
+# arm64 and an x86_64 interpreter for a CLI on both kinds of Mac:
+#   Contents/Resources/bin/reze           launcher; picks the build for this Mac
+#   Contents/Resources/agent/<arch>/reze  frozen CLI (+ _internal/, smd-engine link)
 set -euo pipefail
 version=${1:?version}
 out=$(mkdir -p "${2:?outdir}" && cd "$2" && pwd)
@@ -24,6 +31,50 @@ lipo -create -output "$app/Contents/MacOS/Reze" \
   "$target/aarch64-apple-darwin/release/Reze" "$target/x86_64-apple-darwin/release/Reze"
 lipo -create -output "$app/Contents/MacOS/smd-engine" \
   "$target/aarch64-apple-darwin/release/smd-engine" "$target/x86_64-apple-darwin/release/smd-engine"
+
+# The agent tools, frozen per architecture (PyInstaller cannot cross-build and
+# the locked native wheels are single-architecture).
+agent_work=$(mktemp -d)
+built=""
+for python in ${REZE_AGENT_PYTHON:-python3}; do
+  arch=$("$python" -c 'import platform; print(platform.machine())')
+  case $arch in arm64|x86_64) ;; *) echo "unexpected agent Python architecture: $arch" >&2; exit 1 ;; esac
+  case " $built " in *" $arch "*) echo "two agent Pythons for $arch" >&2; exit 1 ;; esac
+  "$python" -m venv "$agent_work/venv-$arch"
+  venv="$agent_work/venv-$arch/bin/python"
+  "$venv" -m pip install --disable-pip-version-check -q --require-hashes -r "$root/packaging/linux/agent-requirements.lock"
+  "$venv" -m pip install --disable-pip-version-check -q pyinstaller
+  REZE_AGENT_NAME=reze "$venv" -m PyInstaller --noconfirm --log-level WARN \
+    --distpath "$agent_work/dist-$arch" --workpath "$agent_work/build-$arch" "$root/desktop/agent-cli.spec"
+  mkdir -p "$app/Contents/Resources/agent"
+  cp -R "$agent_work/dist-$arch/reze" "$app/Contents/Resources/agent/$arch"
+  # The frozen agent looks for the export engine beside itself.
+  ln -s ../../../MacOS/smd-engine "$app/Contents/Resources/agent/$arch/smd-engine"
+  built="$built $arch"
+done
+rm -rf "$agent_work"
+mkdir -p "$app/Contents/Resources/bin"
+cat > "$app/Contents/Resources/bin/reze" <<'LAUNCHER'
+#!/bin/sh
+# Reze's agent CLI; `reze mcp` is its stdio MCP server. Runs the build for
+# this Mac (Apple silicon falls back to the Intel one under Rosetta).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+agent=$(cd "$(dirname "$self")/../agent" && pwd -P) || exit 1
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && [ -x "$agent/arm64/reze" ]; then
+  exec "$agent/arm64/reze" "$@"
+fi
+if [ -x "$agent/x86_64/reze" ]; then
+  exec "$agent/x86_64/reze" "$@"
+fi
+echo "reze: this Reze.app has no agent tools for $(uname -m)" >&2
+exit 1
+LAUNCHER
+chmod 755 "$app/Contents/Resources/bin/reze"
+
 cp "$root/desktop/brand/icon.icns" "$app/Contents/Resources/Reze.icns"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -59,9 +110,23 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app/Contents/MacOS/smd-engine"
+# Inside out: every Mach-O of the frozen agents, any framework bundle they
+# carry, then each agent executable, then the app that seals them all.
+find "$app/Contents/Resources/agent" -type f ! -path '*.framework/*' | while IFS= read -r file; do
+  if file -b "$file" | grep -q 'Mach-O'; then codesign --force --sign - "$file"; fi
+done
+find "$app/Contents/Resources/agent" -type d -name '*.framework' -prune | while IFS= read -r framework; do
+  codesign --force --deep --sign - "$framework"
+done
+for arch in $built; do codesign --force --sign - "$app/Contents/Resources/agent/$arch/reze"; done
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
 lipo -archs "$app/Contents/MacOS/Reze"
+for arch in $built; do
+  echo "agent $arch: $(lipo -archs "$app/Contents/Resources/agent/$arch/reze")"
+  "$app/Contents/Resources/agent/$arch/reze" mcp --help >/dev/null
+done
+"$app/Contents/Resources/bin/reze" mcp --help >/dev/null
 
 stage=$(mktemp -d)
 cp -R "$app" "$stage/"

@@ -1,12 +1,15 @@
-# PyInstaller spec for Windows' agent tools: super-md-cli.exe (the agent CLI,
-# MCP server and Cloud MCP quick tunnel), shipped beside Reze.exe and
-# smd-engine.exe. One directory, no self-extraction on each start.
+# PyInstaller spec for the frozen agent tools (the agent CLI, MCP server and
+# Cloud MCP quick tunnel). Windows ships super-md-cli.exe beside Reze.exe and
+# smd-engine.exe; macOS ships it as `reze` inside Reze.app (REZE_AGENT_NAME=reze,
+# see packaging/macos/make-dmg.sh). One directory, no self-extraction on start.
 #   pip install pyinstaller -r packaging/linux/agent-requirements.lock
 #   pyinstaller --noconfirm desktop/agent-cli.spec
+import os
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 root = Path(SPECPATH).parent
+name = os.environ.get("REZE_AGENT_NAME") or "super-md-cli"
 data = [(str(root / "docs/skills/super-md"), "resources/docs/skills/super-md"),
         (str(root / "docs/AUTHORING.md"), "resources/docs"),
         (str(root / "docs/AGENT-INTERFACE.md"), "resources/docs")]
@@ -24,6 +27,6 @@ data += copy_metadata("mcp", recursive=True) + copy_metadata("websockets", recur
 analysis = Analysis([str(root / "desktop/agent_cli.py")], pathex=[str(root / "desktop")],
     datas=data, hiddenimports=hidden, excludes=["tkinter", "PySide6", "matplotlib", "numpy"])
 pyz = PYZ(analysis.pure)
-exe = EXE(pyz, analysis.scripts, [], exclude_binaries=True, name="super-md-cli",
+exe = EXE(pyz, analysis.scripts, [], exclude_binaries=True, name=name,
     debug=False, strip=False, upx=False, console=True)
-COLLECT(exe, analysis.binaries, analysis.datas, strip=False, upx=False, name="super-md-cli")
+COLLECT(exe, analysis.binaries, analysis.datas, strip=False, upx=False, name=name)
