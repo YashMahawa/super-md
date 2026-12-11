@@ -29,7 +29,7 @@ block references and the reading-time count.
 | Feature | Linux | Windows | Android | macOS |
 |---|---|---|---|---|
 | Live, Source, Read | ✓ | ✓ | ✓ | ✓ |
-| Split view | ✓ | ✓ | ✓ (tablet width) | ◐ |
+| Split view | ✓ | ✓ | ✓ (tablet width) | ✓ |
 | Tabs, multiple windows | ✓ | ✓ | ✓ (Android tasks) | ◐ |
 | Unsaved drafts survive restarts and crashes (every window) | ✓ | ✓ | ✓ | ✗ |
 | Reload a note another program changed | ✓ | ✓ | ✓ (asks first) | ✗ |
@@ -40,8 +40,8 @@ block references and the reading-time count.
 | Find (match case, whole word, regex) and replace | ✓ | ✓ | ✓ | ◐ |
 | Reading font and reading width | ✓ | ✓ | ✓ | ◐ |
 | Hanging indents for wrapped list/quote lines | ✓ | ✓ | ✓ | ◐ |
-| Palettes, four-tone Reze red swatch | ✓ | ✓ | ✓ | ✗ |
-| Lazy Sunday cat sound | ✓ | ✓ | ✓ | ✗ |
+| Palettes, four-tone Reze red swatch | ✓ | ✓ | ✓ | ✓ |
+| Lazy Sunday cat sound | ✓ | ✓ | ✓ | ✓ |
 | PDF export | ✓ | ✓ | ✓ | ✓ |
 | Python cells (NumPy, Matplotlib) | ✓ system Python | ✓ system Python | ✓ bundled | ◐ |
 | Spelling and basic grammar | ✓ | ✓ | ✓ | ◐ |
