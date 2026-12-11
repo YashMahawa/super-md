@@ -96,6 +96,7 @@ impl Embeds {
                 .filter(|index| !claimed[*index] && self.list[*index].markdown == block.markdown)
                 // Prefer the one already drawing this very block.
                 .max_by_key(|index| (self.list[*index].block.map(|b| b.0) == Some(block.lines[0]), self.list[*index].shown));
+            let fresh = found.is_none();
             let index = match found {
                 Some(index) => index,
                 None => {
@@ -124,8 +125,10 @@ impl Embeds {
             assigned.push(Some(index));
             let embed = &mut self.list[index];
             embed.block = Some((block.lines[0], block.note_byte, block.dedent));
-            if recolor {
+            if recolor && !fresh {
                 read_surface::theme(embed.hwnd, colors);
+                // Formulas and diagrams are drawn in the old ink: draw them again.
+                read_surface::request(embed.hwnd, preview(&embed.markdown, &embed.positions), Default::default());
             }
             read_surface::reading(embed.hwnd, reading, reduce_motion);
         }
@@ -157,6 +160,7 @@ impl Embeds {
         if recolor {
             for embed in self.list.iter().filter(|embed| embed.block.is_none()) {
                 read_surface::theme(embed.hwnd, colors);
+                read_surface::request(embed.hwnd, preview(&embed.markdown, &embed.positions), Default::default());
             }
         }
     }
