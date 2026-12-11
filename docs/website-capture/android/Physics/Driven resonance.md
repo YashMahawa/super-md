@@ -11,15 +11,15 @@ $$
 
 ## Phase lag
 
-| Drive | Phase lag | Amplitude |
+| Drive | Phase lag | Gain |
 |---|---|---|
 | $\omega \ll \omega_0$ | $\approx 0$ | $F_0/k$ |
 | $\omega = \omega_0$ | $\pi/2$ | $Q\,F_0/k$ |
 | $\omega \gg \omega_0$ | $\approx \pi$ | $\propto 1/\omega^2$ |
 
-## To revise
+## Worth remembering
 
-- [x] Derive $A(\omega)$ with a complex trial solution
-- [x] Sketch amplitude and phase against $\omega$
-- [ ] Half-power bandwidth: $\Delta\omega = \omega_0/Q$
-- [ ] Tacoma Narrows: resonance or flutter?
+- Derive $A(\omega)$ with a complex trial solution
+- The phase lag passes $\pi/2$ exactly at resonance
+- Half-power bandwidth: $\Delta\omega = \omega_0/Q$
+- Tacoma Narrows was flutter, not resonance
