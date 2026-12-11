@@ -5643,7 +5643,7 @@ unsafe extern "system" fn edit_proc(
             }
         }
     }
-    if msg == WM_MOUSEWHEEL {
+    if matches!(msg, WM_MOUSEWHEEL | WM_VSCROLL) || (msg == WM_KEYDOWN && matches!(wparam as u16, 0x21..=0x28)) {
         let window = &*(state as *const Window);
         if matches!(window.mode.get(), Mode::Live | Mode::Source | Mode::Split) {
             SetTimer(GetParent(hwnd), LIVE_SCROLL_TIMER, 100, None);

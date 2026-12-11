@@ -101,6 +101,17 @@ pub fn local_note(target: &str) -> Option<std::path::PathBuf> {
 /// `path` (decoded, `/`-separated) as a note under `base` or `workspace`.
 pub(crate) fn note_in(base: &std::path::Path, workspace: Option<&std::path::Path>, path: &str) -> Option<std::path::PathBuf> {
     use smd_document::links::{is_network_path, resolve_local, LocalKind};
+    // Opened notes have canonical paths, `\\?\C:\…` on Windows: a local
+    // drive, not a network path. `\\?\UNC\…` stays a network path.
+    let plain = |folder: &std::path::Path| -> std::path::PathBuf {
+        let text = folder.to_string_lossy();
+        match text.strip_prefix(r"\\?\") {
+            Some(rest) if !rest.starts_with(r"UNC\") && !rest.starts_with("UNC/") => std::path::PathBuf::from(rest),
+            _ => folder.to_path_buf(),
+        }
+    };
+    let (base, workspace) = (plain(base), workspace.map(plain));
+    let (base, workspace) = (base.as_path(), workspace.as_deref());
     let local = |folder: &std::path::Path| !is_network_path(&folder.to_string_lossy());
     if !local(base) || is_network_path(path) {
         return None;
@@ -802,6 +813,8 @@ impl Surface {
 
     unsafe fn prepare(&mut self) {
         let anchor = self.anchor();
+        // A glide (Home, Page Up, the wheel) keeps going through the reflow.
+        let glide = self.glide;
         // Estimates make scrollbar jumps independent of document length. As
         // tiles are shaped, keep the leading block anchored through reflow.
         for _ in 0..3 {
@@ -872,6 +885,7 @@ impl Surface {
             }
             self.rebuild_offsets();
             self.restore(anchor);
+            self.glide = glide.map(|to| to.clamp(0.0, self.max_scroll()));
         }
         let keep = self.ahead(0.55);
         self.tiles.retain(|index, _| keep.contains(index));

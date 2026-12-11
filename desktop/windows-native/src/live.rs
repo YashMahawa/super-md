@@ -112,6 +112,8 @@ pub struct Projection {
 const HAIRLINE_TWIPS: i32 = 15;
 /// GTK's quote margins and the gap Read leaves under a level 2 heading.
 const QUOTE_TWIPS: i32 = 24 * 15;
+/// Read's list indent per level.
+const LIST_TWIPS: i32 = 40 * 15;
 const HEADING_GAP_TWIPS: i32 = 8 * 15;
 
 impl Projection {
@@ -405,6 +407,20 @@ impl Projection {
                 format.Base.dxStartIndent = QUOTE_TWIPS;
                 format.Base.dxRightIndent = QUOTE_TWIPS;
                 paragraph(edit, &(quote.start.max(styled.start)..quote.end.min(styled.end)), format);
+            }
+            // Nested list items: Read's 40 px per level (the top level keeps
+            // its place at the margin, its bullet or box in the `- ` room).
+            for span in &spans {
+                let LiveStyle::ListItem(depth, _) = span.style else { continue };
+                let range = offsets[span.bytes.start]..offsets[span.bytes.end];
+                if depth < 2 || !overlaps(&range, &paint) || rendered(range.start) {
+                    continue;
+                }
+                let quoted = quotes.iter().any(|quote| overlaps(quote, &range));
+                let mut format = PARAFORMAT2::default();
+                format.Base.dwMask = PFM_STARTINDENT;
+                format.Base.dxStartIndent = LIST_TWIPS * (i32::from(depth.min(6)) - 1) + if quoted { QUOTE_TWIPS } else { 0 };
+                paragraph(edit, &(range.start.max(paint.start)..range.end.min(paint.end)), format);
             }
             for heading in &heading_bytes {
                 let at = offsets[heading.start];
