@@ -438,7 +438,8 @@ impl Writer<'_> {
         let para = paragraph(before, after, indent, line_multiple(size, leading));
         // A list item's marker hangs left of its text, so wrapped lines
         // keep the text's column (GTK's `ul`/`ol`).
-        if let Some(marker) = block.runs.first().filter(|_| block.list_depth > 0).and_then(|run| crate::hang::list_marker(&run.text)) {
+        if let Some(marker) = block.runs.first().filter(|_| block.list_depth > 0).and_then(|run| crate::hang::list_marker(&run.text)).filter(|marker| !marker.contains(['☐', '☑'])) {
+            // (A task's drawn box hangs in `task_marker`.)
             let (first, rest) = crate::hang::hanging(indent, crate::chrome::width(marker, &font(size, false, false, false)));
             para.setFirstLineHeadIndent(first);
             para.setHeadIndent(rest);
