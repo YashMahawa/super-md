@@ -1,4 +1,5 @@
 {
+ "Could not download the image {target}.": "{target} ছবিটি ডাউনলোড করা যায়নি।",
  "Find and replace": "খুঁজুন ও প্রতিস্থাপন করুন",
  "Replaced {count}": "{count}টি প্রতিস্থাপিত",
  "Replace with": "এটি দিয়ে প্রতিস্থাপন",

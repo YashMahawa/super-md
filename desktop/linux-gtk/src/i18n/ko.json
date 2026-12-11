@@ -1,4 +1,5 @@
 {
+ "Could not download the image {target}.": "이미지 {target}을(를) 다운로드할 수 없습니다.",
  "Find and replace": "찾기 및 바꾸기",
  "Replaced {count}": "{count}개 바꿈",
  "Replace with": "바꿀 내용",

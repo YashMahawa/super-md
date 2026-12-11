@@ -1800,21 +1800,25 @@ glib::ControlFlow::Break
                 document.save();
                 return;
             }
-            let text = document.text();
-            match file.replace_contents(
-                text.as_bytes(),
-                None,
-                false,
-                gio::FileCreateFlags::NONE,
-                gio::Cancellable::NONE,
-            ) {
-                Ok(_) => {
-                    if let Some(host) = document.host() {
-                        host.add(&file, None);
+            let text = document.text().to_string();
+            let format = document.format.clone();
+            let source = document.file.path();
+            let weak = Rc::downgrade(&document);
+            glib::spawn_future_local(async move {
+                let target = file.clone();
+                let result = gio::spawn_blocking(move || save_copy(&target, source, text, format))
+                    .await
+                    .unwrap_or_else(|_| Err(String::new()));
+                let Some(document) = weak.upgrade() else { return };
+                match result {
+                    Ok(()) => {
+                        if let Some(host) = document.host() {
+                            host.add(&file, None);
+                        }
                     }
+                    Err(error) => document.notify(&trf!("Could not save a copy. {error}", error = error)),
                 }
-                Err(error) => document.notify(&trf!("Could not save a copy. {error}", error = error)),
-            }
+            });
         });
     }
 
@@ -2263,6 +2267,33 @@ fn note_counts(text: &str) -> (usize, usize, usize) {
     let characters = text.chars().filter(|c| *c != '\n' && *c != '\r').count();
     let minutes = if words == 0 { 0 } else { words.div_ceil(200) };
     (words, characters, minutes)
+}
+
+/// Save As to another file: a Reze bundle (`.smd`, `.fmd`, `.reze`) keeps
+/// the note's own pictures and takes in the ones it links; Markdown from a
+/// bundle puts its pictures in an `assets` folder beside it.
+fn save_copy(target: &gio::File, source: Option<std::path::PathBuf>, text: String, format: note::Format) -> Result<(), String> {
+    let path = target.path();
+    let bundle_target = path.as_ref().and_then(|path| path.extension()).and_then(|suffix| suffix.to_str()).is_some_and(|suffix| {
+        ["smd", "fmd", "reze"].iter().any(|kind| suffix.eq_ignore_ascii_case(kind))
+    });
+    let has_assets = !format.assets().is_empty();
+    if let (Some(path), Some(source)) = (path.as_ref(), source.as_ref()) {
+        if bundle_target {
+            return bundle::write(path, source, text, format, bundle::Export::Portable);
+        }
+        if has_assets {
+            return bundle::write(path, source, text, format, bundle::Export::Markdown);
+        }
+    }
+    let bytes = match (&format, bundle_target) {
+        (note::Format::Portable { .. }, false) => text.into_bytes(),
+        _ => format.encode(&text)?,
+    };
+    target
+        .replace_contents(&bytes, None, false, gio::FileCreateFlags::NONE, gio::Cancellable::NONE)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn engine_path() -> Option<PathBuf> {
@@ -3538,5 +3569,61 @@ mod html_read_tests {
         assert_eq!(links::href_at(&buffer.iter_at_offset(title)).as_deref(), Some(format!("reze-details:{}", super::CALLOUT_FOLDS).as_str()));
         let (text, _) = read(&[super::CALLOUT_FOLDS, super::CALLOUT_FOLDS + 1].into_iter().collect());
         assert!(text.contains("The answer is 42") && text.contains("More detail") && !text.contains("Tip body") && text.contains("After"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod save_copy_tests {
+    use super::{note, save_copy};
+    use gtk::gio;
+    use smd_portable::PortableDocument;
+    use std::{collections::BTreeMap, sync::{Arc, RwLock}};
+
+    const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#;
+
+    fn data() -> String {
+        use base64::Engine;
+        format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(SVG))
+    }
+
+    #[test]
+    fn save_as_keeps_a_bundles_pictures() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("note.smd");
+        std::fs::write(&source, "x").unwrap();
+        let assets = BTreeMap::from([("assets/a.svg".to_string(), Arc::<str>::from(data()))]);
+        let format = note::Format::Portable {
+            marker: "supermd".into(),
+            version: 1,
+            compressed: true,
+            assets: Arc::new(RwLock::new(assets)),
+        };
+        let text = "![a](assets/a.svg)\n".to_string();
+        // Another bundle: the picture goes with it.
+        let copy = folder.path().join("copy.smd");
+        save_copy(&gio::File::for_path(&copy), Some(source.clone()), text.clone(), format.clone()).unwrap();
+        let packed = PortableDocument::decode_bytes(&std::fs::read(&copy).unwrap()).unwrap();
+        assert_eq!(packed.assets.len(), 1, "{:?}", packed.assets.keys());
+        assert!(packed.markdown.contains(packed.assets.keys().next().unwrap().as_str()));
+        // Markdown: the picture is written beside it.
+        let out = tempfile::tempdir().unwrap();
+        let markdown = out.path().join("copy.md");
+        save_copy(&gio::File::for_path(&markdown), Some(source), text, format).unwrap();
+        let written = std::fs::read_to_string(&markdown).unwrap();
+        let link = written.split_once("](").unwrap().1.split_once(')').unwrap().0.trim_matches(['<', '>']);
+        assert!(out.path().join(link).is_file(), "{written}");
+    }
+
+    #[test]
+    fn save_as_bundles_a_markdown_notes_linked_pictures() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("note.md");
+        std::fs::write(folder.path().join("pic.svg"), SVG).unwrap();
+        std::fs::write(&source, "![p](pic.svg)\n").unwrap();
+        let copy = folder.path().join("copy.smd");
+        let format = note::Format::Markdown { utf8_bom: false };
+        save_copy(&gio::File::for_path(&copy), Some(source), "![p](pic.svg)\n".into(), format).unwrap();
+        let packed = PortableDocument::decode_bytes(&std::fs::read(&copy).unwrap()).unwrap();
+        assert_eq!(packed.assets.len(), 1);
     }
 }

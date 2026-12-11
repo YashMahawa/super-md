@@ -1,4 +1,5 @@
 {
+ "Could not download the image {target}.": "画像 {target} をダウンロードできませんでした。",
  "Find and replace": "検索と置換",
  "Replaced {count}": "{count} 件を置換",
  "Replace with": "置換後の文字列",

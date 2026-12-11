@@ -1,4 +1,5 @@
 {
+ "Could not download the image {target}.": "{target} görseli indirilemedi.",
  "Find and replace": "Bul ve değiştir",
  "Replaced {count}": "{count} değiştirildi",
  "Replace with": "Şununla değiştir",

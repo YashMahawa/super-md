@@ -531,63 +531,75 @@ impl DocumentWindow {
 
     fn export_pdf(self: &Rc<Self>, engine: &Path, output: &Path, options: serde_json::Value) {
         let Some(host) = self.host() else { return };
-        let name = output.file_name().unwrap_or_default().to_string_lossy();
-        if self.file.equal(&gio::File::for_path(output)) || self.exporting.get() {
+        let name = output.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if self.file.equal(&gio::File::for_path(output)) || self.exporting.replace(true) {
             return;
         }
-        let bundle = self.format.assets();
-        let assets: std::collections::HashMap<_, _> = bundle
-            .iter()
-            .filter_map(|(key, data)| data.split_once(',').map(|(_, base64)| (key, base64)))
-            .collect();
-        let input =
-            serde_json::json!({ "content": self.text().as_str(), "assets": assets, "options": options }).to_string();
-        let Ok(process) = gio::Subprocess::newv(
-            &[
-                engine.as_os_str(),
-                OsStr::new("export-json"),
-                output.as_os_str(),
-            ],
-            gio::SubprocessFlags::STDIN_PIPE
-                | gio::SubprocessFlags::STDOUT_SILENCE
-                | gio::SubprocessFlags::STDERR_PIPE,
-        ) else {
-            self.notify(tr("Could not start the PDF export."));
-            return;
-        };
-        self.exporting.set(true);
         let cancelled = Rc::new(Cell::new(false));
-        let cancel = cancelled.clone();
-        let worker = process.clone();
+        let worker = Rc::new(std::cell::RefCell::new(None::<gio::Subprocess>));
         let dismiss = chrome::toast(
             &host.root,
             tr("Typesetting PDF…"),
-            Some((tr("Cancel"), move || {
-                cancel.set(true);
-                worker.force_exit();
+            Some((tr("Cancel"), {
+                let (cancelled, worker) = (cancelled.clone(), worker.clone());
+                move || {
+                    cancelled.set(true);
+                    if let Some(process) = worker.borrow().as_ref() {
+                        process.force_exit();
+                    }
+                }
             })),
         );
-        let finished = process.clone();
+        // Every picture the note shows goes with it: in the bundle, beside
+        // the note (plain Markdown too), inline, or on the web.
+        let (text, file, format) = (self.text().to_string(), self.file.clone(), self.format.clone());
+        let (engine, output) = (engine.to_path_buf(), output.to_path_buf());
         let weak = Rc::downgrade(self);
-        let success = trf!("Exported {name}", name = name);
-        process.communicate_utf8_async(Some(input), gio::Cancellable::NONE, move |result| {
-            dismiss();
-            if let Some(document) = weak.upgrade() {
+        gtk::glib::spawn_future_local(async move {
+            let prepared = gio::spawn_blocking(move || crate::bundle::pdf_input(text, &file, format))
+                .await
+                .unwrap_or_else(|_| Err(tr("Could not export the PDF.").into()));
+            let Some(document) = weak.upgrade() else { return };
+            let finish = |document: &Rc<Self>, outcome: Result<(), String>| {
+                dismiss();
                 document.exporting.set(false);
-                let ok = result.as_ref().is_ok() && finished.is_successful();
-                if ok {
-                    document.notify(&success);
-                } else if cancelled.get() {
-                    document.notify(tr("PDF export canceled."));
-                } else {
-                    let stderr = match &result {
-                        Ok((_, Some(stderr))) => stderr.to_string(),
-                        Ok(_) => String::new(),
-                        Err(error) => error.to_string(),
-                    };
-                    document.export_failed(&failure_reason(&stderr));
+                match outcome {
+                    Ok(()) => document.notify(&trf!("Exported {name}", name = name)),
+                    Err(_) if cancelled.get() => document.notify(tr("PDF export canceled.")),
+                    Err(reason) => document.export_failed(&reason),
                 }
+            };
+            if cancelled.get() {
+                return finish(&document, Err(String::new()));
             }
+            let bundle = match prepared {
+                Ok(bundle) => bundle,
+                Err(reason) => return finish(&document, Err(reason)),
+            };
+            let assets: std::collections::HashMap<_, _> = bundle
+                .assets
+                .iter()
+                .filter_map(|(key, data)| data.split_once(',').map(|(_, base64)| (key, base64)))
+                .collect();
+            let input =
+                serde_json::json!({ "content": bundle.markdown, "assets": assets, "options": options }).to_string();
+            drop(bundle);
+            let Ok(process) = gio::Subprocess::newv(
+                &[engine.as_os_str(), OsStr::new("export-json"), output.as_os_str()],
+                gio::SubprocessFlags::STDIN_PIPE
+                    | gio::SubprocessFlags::STDOUT_SILENCE
+                    | gio::SubprocessFlags::STDERR_PIPE,
+            ) else {
+                return finish(&document, Err(tr("Could not start the PDF export.").into()));
+            };
+            worker.replace(Some(process.clone()));
+            let result = process.communicate_utf8_future(Some(input)).await;
+            let outcome = match &result {
+                Ok(_) if process.is_successful() => Ok(()),
+                Ok((_, stderr)) => Err(failure_reason(stderr.as_deref().unwrap_or_default())),
+                Err(error) => Err(failure_reason(&error.to_string())),
+            };
+            finish(&document, outcome);
         });
     }
 

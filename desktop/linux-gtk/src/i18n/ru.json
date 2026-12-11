@@ -1,4 +1,5 @@
 {
+ "Could not download the image {target}.": "Не удалось загрузить изображение {target}.",
  "Find and replace": "Найти и заменить",
  "Replaced {count}": "Заменено: {count}",
  "Replace with": "Заменить на",

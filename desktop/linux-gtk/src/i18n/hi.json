@@ -1,4 +1,5 @@
 {
+ "Could not download the image {target}.": "छवि {target} डाउनलोड नहीं हो सकी।",
  "Find and replace": "खोजें और बदलें",
  "Replaced {count}": "{count} बदले गए",
  "Replace with": "इससे बदलें",

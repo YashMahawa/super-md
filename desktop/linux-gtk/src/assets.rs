@@ -197,6 +197,10 @@ impl Image {
         if target.starts_with("data:") {
             return Some(Self::Embedded(Arc::from(target)));
         }
+        // `//host/…` is a web address without its scheme, not a path.
+        if target.starts_with("//") {
+            return None;
+        }
         let path = match glib::Uri::parse_scheme(target).as_deref() {
             Some("file") => gio::File::for_uri(target).path()?,
             Some(_) => return None,

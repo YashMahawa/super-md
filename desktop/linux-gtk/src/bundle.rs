@@ -43,7 +43,7 @@ pub(super) fn write(
     if markdown.len() > 20_000_000 {
         return Err(tr("The export supports up to 20 MB of note text.").into());
     }
-    let portable = prepare(markdown, source, original)?;
+    let portable = prepare(markdown, &gtk::gio::File::for_path(source), original, false)?;
     match kind {
         Export::Portable => {
             let document = PortableDocument::new(
@@ -90,21 +90,61 @@ pub(super) fn write(
     }
 }
 
-struct Bundle {
-    markdown: String,
-    assets: BTreeMap<String, Arc<str>>,
+pub(super) struct Bundle {
+    pub(super) markdown: String,
+    pub(super) assets: BTreeMap<String, Arc<str>>,
+}
+
+/// What the PDF engine needs: the note with every image it shows (in the
+/// bundle, beside the note, inline, or on the web, downloaded now) as an
+/// asset. Blocks on downloads; run it off the main thread.
+pub(super) fn pdf_input(markdown: String, file: &gtk::gio::File, original: Format) -> Result<Bundle, String> {
+    prepare(markdown, file, original, true)
+}
+
+/// The picture `target` names, if it can be found (and, with `remote`,
+/// downloaded): `Ok(None)` for a target that is no picture at all.
+fn linked(
+    file: &gtk::gio::File,
+    original: &Format,
+    target: &str,
+    remote: bool,
+) -> Result<Option<(&'static str, Arc<str>)>, String> {
+    if let Some(image) = assets::Image::resolve(file, original, target) {
+        return image_data(image)
+            .map(Some)
+            .ok_or_else(|| trf!("Could not bundle the image {target}.", target = target).to_string());
+    }
+    let url = if target.starts_with("//") { format!("https:{target}") } else { target.to_owned() };
+    if !remote || !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Ok(None);
+    }
+    let failed = || trf!("Could not download the image {target}.", target = target).to_string();
+    let bytes = crate::remote::get(&url, smd_portable::MAX_IMAGE).ok_or_else(failed)?;
+    let mime = match smd_portable::sniff_image(&bytes) {
+        Some(mime) => mime,
+        None if is_svg(&bytes) => "image/svg+xml",
+        None => return Err(failed()),
+    };
+    Ok(Some((mime, data_url(mime, &bytes))))
+}
+
+fn is_svg(bytes: &[u8]) -> bool {
+    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
+    let start = start.trim_start_matches('\u{feff}').trim_start();
+    start.starts_with("<svg") || (start.starts_with("<?xml") || start.starts_with("<!--")) && start.contains("<svg")
 }
 
 fn prepare(
     markdown: String,
-    source: &Path,
+    file: &gtk::gio::File,
     original: Format,
+    remote: bool,
 ) -> Result<Bundle, String> {
     let mut assets = match &original {
         Format::Portable { .. } => original.assets(),
         Format::Markdown { .. } => BTreeMap::new(),
     };
-    let file = gtk::gio::File::for_path(source);
     let mut bytes: usize = assets.values().map(|data| data.len()).sum();
     let mut ids = 0;
     let mut mapped = HashMap::<String, String>::new();
@@ -124,11 +164,8 @@ fn prepare(
                 let name = if let Some(name) = mapped.get(target) {
                     name.clone()
                 } else {
-                    let Some(image) = assets::Image::resolve(&file, &original, target) else {
+                    let Some((mime, data)) = linked(file, &original, target, remote)? else {
                         continue;
-                    };
-                    let Some((mime, data)) = image_data(image) else {
-                        return Err(trf!("Could not bundle the image {target}.", target = target));
                     };
                     let name = insert(&mut assets, &mut ids, &mut bytes, mime, data)?;
                     mapped.insert(target.into(), name.clone());
@@ -169,11 +206,8 @@ fn prepare(
         let name = if let Some(name) = mapped.get(target) {
             name.clone()
         } else {
-            let Some(resolved) = assets::Image::resolve(&file, &original, target) else {
+            let Some((mime, data)) = linked(file, &original, target, remote)? else {
                 continue;
-            };
-            let Some((mime, data)) = image_data(resolved) else {
-                return Err(trf!("Could not bundle the image {target}.", target = target));
             };
             let name = insert(&mut assets, &mut ids, &mut bytes, mime, data)?;
             mapped.insert(target.into(), name.clone());
@@ -325,6 +359,48 @@ mod tests {
     use std::io::Read;
 
     const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16"/></svg>"#;
+
+    #[test]
+    fn pdf_input_carries_local_and_inline_pictures_of_plain_markdown() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("input.svg"), SVG).unwrap();
+        let inline = format!("data:image/svg+xml;base64,{}", STANDARD.encode(SVG));
+        let text = format!("![a](input.svg) and ![b]({inline}) and ![web](https://example.invalid/x.png)\n");
+        let file = gtk::gio::File::for_path(folder.path().join("note.md"));
+        let bundle = pdf_input(text, &file, Format::Markdown { utf8_bom: false });
+        // The web picture cannot be fetched (no network in tests): named.
+        let error = bundle.err().unwrap();
+        assert!(error.contains("https://example.invalid/x.png"), "{error}");
+        let text = "![a](input.svg) then ![a again](input.svg)\n".to_string();
+        let bundle = pdf_input(text, &file, Format::Markdown { utf8_bom: false }).unwrap();
+        assert_eq!(bundle.assets.len(), 1);
+        let (name, data) = bundle.assets.iter().next().unwrap();
+        assert!(data.starts_with("data:image/svg+xml;base64,"));
+        assert_eq!(bundle.markdown, format!("![a]({name}) then ![a again]({name})\n"));
+    }
+
+    /// Network: web pictures (and protocol-relative ones) are downloaded
+    /// and the engine typesets them with a local one into a PDF.
+    #[test]
+    #[ignore]
+    fn pdf_input_downloads_web_pictures_for_the_engine() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("input.svg"), SVG).unwrap();
+        let text = "![a](input.svg)\n\n![png](https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png)\n\n![svg](//upload.wikimedia.org/wikipedia/commons/0/02/SVG_logo.svg)\n".to_string();
+        let file = gtk::gio::File::for_path(folder.path().join("note.md"));
+        let bundle = pdf_input(text, &file, Format::Markdown { utf8_bom: false }).unwrap();
+        assert_eq!(bundle.assets.len(), 3, "{}", bundle.markdown);
+        let Some(engine) = std::env::var_os("SUPERMD_ENGINE_PATH") else { return };
+        let assets: HashMap<_, _> = bundle.assets.iter().filter_map(|(key, data)| data.split_once(',').map(|(_, b)| (key, b))).collect();
+        let input = serde_json::json!({ "content": bundle.markdown, "assets": assets, "options": {} }).to_string();
+        let output = folder.path().join("out.pdf");
+        let mut child = std::process::Command::new(engine).arg("export-json").arg(&output)
+            .stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(fs::read(&output).unwrap().starts_with(b"%PDF"));
+    }
 
     #[test]
     fn relocates_images_and_packages_native_diagrams() {
