@@ -1,5 +1,6 @@
 import base64
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -141,6 +142,26 @@ class AgentSecretIsolationTest(unittest.TestCase):
         self.assertEqual(redact_host_paths(value), {
             "path": "Plan.md", "nested": [{"outputPath": "Plan.pdf"}],
             "relative": {"path": "folder/Plan.md"}, "title": "/not/a/path/key"})
+
+
+class AdvertisedSetupTest(unittest.TestCase):
+    def test_bare_mcp_command_serves_the_apps_open_notes(self):
+        # `claude mcp add … -- reze agent mcp` and `reze agent mcp --quick-tunnel`
+        # carry no --root: they serve the desktop app's live sessions.
+        import mcp_server
+        for argv in ([], ["--quick-tunnel"]):
+            with tempfile.TemporaryDirectory() as data, \
+                    patch.dict(os.environ, {"XDG_DATA_HOME": data}), \
+                    patch.object(mcp_server, "build_mcp_server", side_effect=RuntimeError("stop")) as build, \
+                    patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(mcp_server.main(argv), 2)
+                roots, = build.call_args.args
+                live = build.call_args.kwargs["live_client"]
+                self.assertEqual(roots, [])
+                expected = Path(data, "SuperMD/super-md/qt-studio/agent-sessions").resolve()
+                self.assertEqual(live.directory, expected)
+                self.assertEqual(expected.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(build.call_args.kwargs["remote"], bool(argv))
 
 
 class CloudflaredSetupTest(unittest.TestCase):

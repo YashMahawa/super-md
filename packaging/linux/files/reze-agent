@@ -66,6 +66,20 @@ case "${1-}" in
         runtime_ready || setup_runtime
         python="$runtime/bin/python" ;;
 esac
+# `reze agent --root DIR call TOOL …` runs the MCP tools too: it needs the
+# same runtime as `mcp`.
+if [ -z "$python" ]; then
+    expect_value=""
+    for arg in "$@"; do
+        if [ -n "$expect_value" ]; then expect_value=""; continue; fi
+        case "$arg" in
+            --root|--live-sessions-dir) expect_value=1 ;;
+            -*) ;;
+            call) runtime_ready || setup_runtime; python="$runtime/bin/python"; break ;;
+            *) break ;;
+        esac
+    done
+fi
 if [ -z "$python" ]; then
     python=$(find_python) || { say "Python 3.10 or newer is required for agent commands."; exit 3; }
 fi

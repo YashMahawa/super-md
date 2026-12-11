@@ -1414,7 +1414,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1", help="HTTP bind address; defaults to loopback")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--token-file", help="Read HTTP bearer token from this file (never pass token on command line)")
-    parser.add_argument("--live-sessions-dir", help="Opt in to currently open desktop tabs from this private discovery folder")
+    parser.add_argument("--live-sessions-dir", help="Opt in to currently open desktop tabs from this private discovery folder; "
+                                                    "with neither --root nor this, the desktop app's own folder is used")
     parser.add_argument("--allow-host", action="append", help="Exact HTTP Host allowlist entry; repeatable for public/proxy deployment")
     parser.add_argument("--allow-origin", action="append", help="Exact browser Origin allowlist entry; repeatable")
     parser.add_argument("--public-host", action="append",
@@ -1441,6 +1442,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.host == "localhost":
             args.host = "127.0.0.1"
         args.transport, args.tunnel, args.path_token = "streamable-http", True, True
+    if not args.root and not args.live_sessions_dir:
+        # `reze agent mcp` alone (the advertised `claude mcp add … -- reze
+        # agent mcp`, `--quick-tunnel`) serves the notes open in Reze, as the
+        # app's own Get a link does: the tabs Live Agent Access shares, and
+        # nothing on disk. Reze must be running with that access turned on.
+        try:
+            from .agent_integrations import sessions_dir
+        except ImportError:
+            from agent_integrations import sessions_dir
+        args.live_sessions_dir = str(sessions_dir())
+        print("Reze MCP server: serving the notes open in Reze (Live Agent Access); "
+              "add --root DIR to serve a folder on disk.", file=sys.stderr, flush=True)
     try:
         live_client = None
         if args.live_sessions_dir:
