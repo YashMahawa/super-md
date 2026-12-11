@@ -154,7 +154,11 @@ pub fn fit(natural: (f64, f64), width: f64, max_height: f64) -> (f64, f64) {
 pub fn fit_block(language: &str, natural: (f64, f64), width: f64, max_height: f64) -> (f64, f64) {
     let room = match kind(language) {
         Some(Kind::Svg | Kind::Mermaid) if natural.0 > 0.0 => {
+            #[cfg(target_os = "macos")]
             let scale = crate::style::body() / 18.0;
+            // Off macOS (unit tests) the reading size is GTK's 18 pt.
+            #[cfg(not(target_os = "macos"))]
+            let scale = 1.0;
             let mut cap = (natural.0 * 1.25 * scale).max(100.0);
             if natural.0 < natural.1 {
                 cap = cap.min(natural.0.max(100.0));
