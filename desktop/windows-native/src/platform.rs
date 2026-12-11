@@ -47,6 +47,9 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+#[path = "platform_access.rs"]
+mod a11y;
+
 const OPEN: usize = 100;
 const READ: usize = 101;
 const SOURCE: usize = 102;
@@ -611,6 +614,7 @@ impl Window {
         }
         self.apply_zoom();
         self.apply_theme(parent);
+        a11y::install(self, parent);
         true
     }
 
@@ -648,6 +652,7 @@ impl Window {
             return false;
         }
         self.source.set(source);
+        a11y::label_editor(source);
         // Advanced typography: kerning, ligatures and sub-pixel positions,
         // as modern Windows apps (Notepad, WordPad) draw Rich Edit text.
         const EM_SETTYPOGRAPHYOPTIONS: u32 = WM_USER + 202;
@@ -6511,6 +6516,9 @@ pub fn run() {
                     SetFocus(next);
                     continue;
                 }
+            }
+            if crate::uia::enter_presses(&event, hwnd) {
+                continue;
             }
             if window.edit_key(&event) {
                 continue;

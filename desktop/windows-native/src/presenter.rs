@@ -513,6 +513,10 @@ unsafe extern "system" fn window_proc(
             }
             return 1;
         }
+        // Enter presses the focused bar button, as Space does.
+        (WM_COMMAND, IDOK) => {
+            crate::uia::press(windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus());
+        }
         (WM_CLOSE, _) | (WM_COMMAND, IDCANCEL) => {
             KillTimer(hwnd, UPDATE_BAR);
             EndDialog(hwnd, 0);

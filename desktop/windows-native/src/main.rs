@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(any(windows, test))]
+mod access;
+#[cfg(any(windows, test))]
 mod accents;
 #[cfg(windows)]
 mod agent;
@@ -88,6 +90,8 @@ mod svg_theme;
 mod syntax;
 #[cfg(windows)]
 mod tips;
+#[cfg(windows)]
+mod uia;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod update;
 #[cfg(any(windows, test))]

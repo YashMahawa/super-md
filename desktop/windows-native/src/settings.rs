@@ -24,6 +24,9 @@ use windows_sys::Win32::{
     },
 };
 
+#[path = "settings_access.rs"]
+mod a11y;
+
 const WORKSPACE: i32 = 1600;
 const STUDY: i32 = 1604;
 const SEED: i32 = 1608;
@@ -1519,6 +1522,7 @@ unsafe fn install(hwnd: HWND, state: &Dialog) {
     button(PY_FIX, "Make a private environment");
     button(RELEASES, "Open latest release on GitHub");
     button(STORAGE_SCAN, "Inspect app storage");
+    a11y::install(hwnd);
     position(hwnd);
     change_page(hwnd, state, 0);
     SetFocus(GetDlgItem(hwnd, NAV));
@@ -1891,6 +1895,10 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
                     return 1;
                 }
                 IDOK => {
+                    // Enter presses a focused button, as Space does.
+                    if crate::uia::press(GetFocus()) {
+                        return 1;
+                    }
                     // Enter in a field applies it, as GTK's entries do.
                     if GetFocus() == GetDlgItem(hwnd, PY_SPEC) {
                         py_command(hwnd, state, PY_ADD);

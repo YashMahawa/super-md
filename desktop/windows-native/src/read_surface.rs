@@ -2874,7 +2874,7 @@ pub unsafe fn create(hwnd: HWND, id: i32, colors: Colors) -> HWND {
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
         ..Default::default()
     });
-    CreateWindowExW(
+    let reader = CreateWindowExW(
         0,
         CLASS,
         windows_sys::w!("Rendered note"),
@@ -2887,8 +2887,13 @@ pub unsafe fn create(hwnd: HWND, id: i32, colors: Colors) -> HWND {
         id as HMENU,
         instance,
         (&colors as *const Colors).cast(),
-    )
+    );
+    access::attach(reader);
+    reader
 }
+
+#[path = "read_access.rs"]
+mod access;
 
 unsafe fn state(hwnd: HWND) -> Option<&'static RefCell<Surface>> {
     (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<Surface>).as_ref()

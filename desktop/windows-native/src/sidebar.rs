@@ -15,6 +15,9 @@ use windows_sys::Win32::{
     },
 };
 
+#[path = "sidebar_access.rs"]
+mod a11y;
+
 const CLASS: *const u16 = windows_sys::w!("SuperMD.Workspace");
 
 #[derive(Clone, Copy)]
@@ -130,7 +133,7 @@ pub unsafe fn create(
         ..Default::default()
     });
     let data = (colors, font);
-    CreateWindowExW(
+    let hwnd = CreateWindowExW(
         0,
         CLASS,
         windows_sys::w!("Workspace folders"),
@@ -143,7 +146,9 @@ pub unsafe fn create(
         id as HMENU,
         instance,
         (&data as *const (Colors, HFONT)).cast(),
-    )
+    );
+    a11y::attach(hwnd);
+    hwnd
 }
 
 pub unsafe fn install(hwnd: HWND, root: Entry) {
@@ -180,6 +185,17 @@ pub unsafe fn notes(hwnd: HWND) -> Vec<PathBuf> {
             .map(|row| row.path.clone())
             .collect()
     })
+}
+
+/// Where a visible row is drawn, `offset` rows scrolled away.
+fn row_rect(area: RECT, row_height: i32, position: usize, offset: usize) -> RECT {
+    let top = (position as i32 - offset as i32) * row_height;
+    RECT {
+        left: 1,
+        top,
+        right: area.right - 1,
+        bottom: top + row_height - 2,
+    }
 }
 
 unsafe fn state(hwnd: HWND) -> Option<&'static RefCell<Drawer>> {
@@ -225,15 +241,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
     GetClientRect(hwnd, &mut area);
     let row_height = 36 * dpi / 96;
     let page = (area.bottom / row_height).max(1) as usize;
-    let row_rect = |position: usize, offset: usize| {
-        let top = (position - offset) as i32 * row_height;
-        RECT {
-            left: 1,
-            top,
-            right: area.right - 1,
-            bottom: top + row_height - 2,
-        }
-    };
+    let row_rect = |position: usize, offset: usize| row_rect(area, row_height, position, offset);
     match msg {
         WM_ERASEBKGND => return 1,
         WM_GETDLGCODE => return DLGC_WANTARROWS as isize,
@@ -372,10 +380,25 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
         }
-        WM_KEYDOWN if matches!(w, 0x0d | 0x24 | 0x23 | 0x26 | 0x28) => {
+        WM_KEYDOWN if matches!(w, 0x25 | 0x27) => {
+            // Left and Right open, close and climb folders, as tree views.
+            let mut model = model.borrow_mut();
+            let rows: Vec<(i32, bool, bool)> = model
+                .visible
+                .iter()
+                .map(|&index| (model.rows[index].depth, model.rows[index].folder, model.open.contains(&index)))
+                .collect();
+            let selected = model.selected;
+            match crate::access::tree_arrow(&rows, selected, w == 0x27) {
+                crate::access::TreeStep::Expand | crate::access::TreeStep::Collapse => model.activate(hwnd),
+                crate::access::TreeStep::Move(position) => model.select(position, page),
+                crate::access::TreeStep::Stay => {}
+            }
+        }
+        WM_KEYDOWN if matches!(w, 0x0d | 0x20 | 0x24 | 0x23 | 0x26 | 0x28) => {
             let mut model = model.borrow_mut();
             let position = match w {
-                0x0d => {
+                0x0d | 0x20 => {
                     model.activate(hwnd);
                     model.selected
                 }
