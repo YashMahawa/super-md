@@ -315,6 +315,10 @@ tunnel (or press **Get a link** in Settings → AI agents):
 super-md agent mcp --quick-tunnel
 ```
 
+Without `--root` the server shares the notes open in Reze; turn on Live Agent
+Access in Settings → AI agents first. Add `--root DIR` to serve a folder on disk
+instead.
+
 Install the bundled study-note skill for your agent:
 
 ```sh
@@ -330,10 +334,12 @@ preferences.
 Create and inspect notes without opening the app:
 
 ```sh
-mkdir -p ./course
-super-md agent --root ./course create notes.md --content-file ./course/draft.md
-super-md agent --root ./course preview notes.md preview.png --width 1200 --height 900
+mkdir -p ./course && printf '# Draft\n' > ./course/draft.md
+super-md agent --root ./course create notes.md --content-file draft.md
+super-md agent --root ./course read notes.md
 ```
+
+Paths after `--root` are relative to that root (or absolute paths inside it).
 
 Register the stdio server with Codex, or with any client that reads JSON MCP
 configuration:
