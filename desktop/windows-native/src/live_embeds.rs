@@ -10,6 +10,7 @@ use crate::session::Reading;
 use std::collections::HashMap;
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
+    Graphics::Gdi::{InvalidateRect, RedrawWindow, RDW_UPDATENOW},
     UI::{
         Controls::EM_GETRECT,
         HiDpi::GetDpiForWindow,
@@ -134,6 +135,9 @@ impl Embeds {
                 if embed.shown {
                     ShowWindow(embed.hwnd, SW_HIDE);
                     embed.shown = false;
+                    // Rich Edit does not always repaint text it has not
+                    // changed; make it draw what the surface covered.
+                    InvalidateRect(edit, &embed.placed, 1);
                 }
             }
         }
@@ -204,6 +208,10 @@ impl Embeds {
             below = Some((block.lines[0], top));
             tops.push((block.lines[0], top, block.height));
         }
+        // Rich Edit scrolls and reflows by copying its own pixels, the
+        // surfaces' included, so every place a surface was or now is must be
+        // drawn again once they have moved, or stale copies stay on screen.
+        let mut stale: Vec<RECT> = Vec::new();
         for (first, top, height) in tops {
             let Some(embed) = self.list.iter_mut().find(|embed| embed.block.map(|b| b.0) == Some(first)) else {
                 continue;
@@ -215,6 +223,10 @@ impl Embeds {
                 || rect.bottom != embed.placed.bottom
                 || !embed.shown
             {
+                if embed.shown {
+                    stale.push(embed.placed);
+                }
+                stale.push(rect);
                 SetWindowPos(
                     embed.hwnd,
                     std::ptr::null_mut(),
@@ -230,6 +242,15 @@ impl Embeds {
                 ShowWindow(embed.hwnd, SW_SHOWNA);
                 embed.shown = true;
             }
+        }
+        if !stale.is_empty() {
+            for rect in &stale {
+                InvalidateRect(edit, rect, 1);
+            }
+            for embed in self.list.iter().filter(|embed| embed.shown) {
+                InvalidateRect(embed.hwnd, std::ptr::null(), 0);
+            }
+            RedrawWindow(edit, std::ptr::null(), std::ptr::null_mut(), RDW_UPDATENOW);
         }
     }
 
