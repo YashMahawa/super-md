@@ -296,13 +296,17 @@ impl Writer<'_> {
                         let line = objc2_foundation::NSMutableCopying::mutableCopy(&**para);
                         let tabs = [
                             unsafe { NSTextTab::initWithTextAlignment_location_options(NSTextTab::alloc(), NSTextAlignment::Center, room / 2.0, &NSDictionary::new()) },
-                            unsafe { NSTextTab::initWithTextAlignment_location_options(NSTextTab::alloc(), NSTextAlignment::Right, room - 4.0, &NSDictionary::new()) },
+                            unsafe { NSTextTab::initWithTextAlignment_location_options(NSTextTab::alloc(), NSTextAlignment::Right, room - 16.0, &NSDictionary::new()) },
                         ];
                         line.setTabStops(Some(&NSArray::from_retained_slice(&tabs)));
+                        // Tabs place the formula and its number: no centring, no indent.
+                        line.setAlignment(NSTextAlignment::Left);
+                        line.setFirstLineHeadIndent(0.0);
+                        line.setHeadIndent(0.0);
                         let tabbed = Look { paragraph: line.clone(), ..look };
                         append(&self.out, "\t", &tabbed);
                         append_attachment(&self.out, &picture, &line);
-                        append(&self.out, &format!("\t{tag}\n"), &Look { color: ink.muted.clone(), ..tabbed });
+                        append(&self.out, &format!("\t{tag}\n"), &Look { color: ink.muted.clone(), font: font(size, false, false, false), ..tabbed });
                         continue;
                     }
                     if run.kind == RunKind::DisplayMath {
