@@ -8,7 +8,8 @@
 # Live Agent Access) are frozen with PyInstaller from desktop/agent-cli.spec, as
 # on Windows, once per entry of REZE_AGENT_PYTHON (default: python3): PYTHON or
 # ARCH:PYTHON, e.g. "arm64:python3 x86_64:python3" with a universal2 Python for
-# a CLI on both kinds of Mac:
+# a CLI on both kinds of Mac (every locked wheel must exist for both; today
+# cryptography ships no Intel macOS wheel, so releases build arm64 only):
 #   Contents/Resources/bin/reze           launcher; picks the build for this Mac
 #   Contents/Resources/agent/<arch>/reze  frozen CLI (+ _internal/, smd-engine link)
 set -euo pipefail
@@ -64,7 +65,6 @@ for spec in ${REZE_AGENT_PYTHON:-python3}; do
   [ "$real" = "$arch" ] || { echo "agent Python for $arch runs as $real" >&2; exit 1; }
   "$venv" -m pip install --disable-pip-version-check -q --require-hashes -r "$root/packaging/linux/agent-requirements.lock"
   "$venv" -m pip install --disable-pip-version-check -q pyinstaller
-  "$venv" -m pip debug --verbose 2>/dev/null | grep -A4 'Compatible tags' || true
   # Every native extension must run as this architecture.
   find "$agent_work/venv-$arch/lib" -name '*.so' | while IFS= read -r so; do
     lipo -archs "$so" | tr ' ' '\n' | grep -qx "$arch" || { echo "agent $arch: $so is $(lipo -archs "$so")" >&2; exit 1; }
