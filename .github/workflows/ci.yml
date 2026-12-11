@@ -115,10 +115,13 @@ jobs:
         run: |
           (cd smd-core && cargo clippy --locked --all-targets)
           (cd smd-core/document && cargo clippy --locked --all-targets)
+          (cd smd-core/document && cargo clippy --locked --all-targets --features visual)
       - name: Tests (PDF golden notes, maths, layout, CLI)
         run: cargo test --locked --manifest-path smd-core/Cargo.toml
       - name: Tests (document model, LaTeX repair idempotency)
         run: cargo test --locked --manifest-path smd-core/document/Cargo.toml
+      - name: Tests (chart, tree and diagram pictures, the 'visual' feature)
+        run: cargo test --locked --manifest-path smd-core/document/Cargo.toml --features visual
 
   gtk:
     name: GTK app (headless)
