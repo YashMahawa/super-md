@@ -64,7 +64,7 @@ class AgentRelayClient(private val onState: (State) -> Unit = {}) {
         val request = Request.Builder().url(config.serverOrigin.trimEnd('/') + "/device/revoke").post(body).build()
         client.newCall(request).apply { timeout().timeout(15, TimeUnit.SECONDS) }.enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { main.post { completion(false) } }
-            override fun onResponse(call: okhttp3.Call, response: Response) { response.use { val success = it.isSuccessful; main.post { completion(success) } } }
+            override fun onResponse(call: okhttp3.Call, response: Response) { response.use { val success = it.isSuccessful && revocationConfirmed(it.peekBody(8193).string(), config.groupId); main.post { completion(success) } } }
         })
     }
 
@@ -387,6 +387,13 @@ internal fun validateAgentRepairIndices(raw: Any?): List<Int> {
  * name in another script). The enrolment body keeps the full Unicode name;
  * the socket header gets accents folded and other characters dropped.
  */
+/** The relay confirms only with `{"revoked": true, "groupId": <this group>}`; a proxy's 200 is not a confirmation. */
+internal fun revocationConfirmed(body: String?, groupId: String): Boolean {
+    if (body == null || body.length > 8192) return false
+    val result = runCatching { JSONObject(body) }.getOrNull() ?: return false
+    return result.opt("revoked") == true && result.optString("groupId") == groupId
+}
+
 internal fun asciiHeaderValue(text: String, fallback: String = "Reze Android"): String {
     val folded = java.text.Normalizer.normalize(text.replace('\u00b7', '-').replace('\u2013', '-').replace('\u2014', '-'), java.text.Normalizer.Form.NFD)
         .filter { it in ' '..'~' }

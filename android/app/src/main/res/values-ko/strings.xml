@@ -366,7 +366,7 @@
     <string name="agent_revoking_previous">연결을 끊고 이전 기기 등록을 취소하는 중…</string>
     <string name="agent_revoking">연결을 끊고 기기 등록을 취소하는 중…</string>
     <string name="agent_revoke_unconfirmed">로컬 자격 증명은 지웠지만 릴레이가 취소를 확인하지 못했습니다. 이전에 복사한 기기 키는 만료되거나 릴레이가 다시 시작될 때까지 사용될 수 있습니다.</string>
-    <string name="agent_revoked">이 기기의 라이브 에이전트 접근을 취소했고 릴레이가 삭제를 확인했습니다.</string>
+    <string name="agent_revoked">이 기기의 라이브 에이전트 접근을 취소했고 릴레이가 삭제를 확인했습니다. 다른 기기가 연결되어 있는 동안 비공개 MCP URL은 계속 작동하며, 마지막 기기를 취소하면 중지됩니다.</string>
     <string name="agent_joined">이 Android 기기가 작업공간에 참여했습니다. 연결하려면 라이브 에이전트 접근을 켜세요. 페어링 파일은 비공개로 유지하세요.</string>
     <string name="could_not_join_workspace">작업공간에 참여하지 못했습니다: %1$s</string>
     <string name="pairing_write_failed">Android에서 페어링 파일을 쓰지 못했습니다</string>

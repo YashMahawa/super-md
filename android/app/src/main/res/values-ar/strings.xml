@@ -381,7 +381,7 @@
     <string name="agent_revoking_previous">جارٍ قطع الاتصال وإبطال تسجيلات الأجهزة السابقة…</string>
     <string name="agent_revoking">جارٍ قطع الاتصال وإبطال تسجيلات الأجهزة…</string>
     <string name="agent_revoke_unconfirmed">تم محو بيانات الاعتماد المحلية، لكن خادم الترحيل لم يؤكد الإبطال. قد يظل مفتاح جهاز نُسخ سابقًا صالحًا حتى تنتهي صلاحيته أو يُعاد تشغيل خادم الترحيل.</string>
-    <string name="agent_revoked">تم إبطال وصول الوكلاء المباشر على هذا الجهاز وأكد خادم الترحيل الإزالة.</string>
+    <string name="agent_revoked">تم إبطال وصول الوكلاء المباشر على هذا الجهاز وأكد خادم الترحيل الإزالة. يظل رابط MCP الخاص يعمل ما دامت أجهزة أخرى مقترنة، ويتوقف عند إبطال آخر جهاز.</string>
     <string name="agent_joined">انضم جهاز Android هذا إلى مساحة العمل. فعّل وصول الوكلاء المباشر عندما تريد الاتصال. احتفظ بملف الإقران سرًا.</string>
     <string name="could_not_join_workspace">تعذّر الانضمام إلى مساحة العمل: %1$s</string>
     <string name="pairing_write_failed">تعذّر على Android كتابة ملف الإقران</string>

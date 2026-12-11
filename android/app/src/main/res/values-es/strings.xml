@@ -372,7 +372,7 @@
     <string name="agent_revoking_previous">Desconectando y revocando registros anteriores de dispositivos…</string>
     <string name="agent_revoking">Desconectando y revocando registros de dispositivos…</string>
     <string name="agent_revoke_unconfirmed">Las credenciales locales se borraron, pero el servidor no pudo confirmar la revocación. Una clave copiada antes puede seguir funcionando hasta que caduque o el servidor se reinicie.</string>
-    <string name="agent_revoked">Acceso de agentes revocado en este dispositivo; el servidor confirmó la eliminación.</string>
+    <string name="agent_revoked">Acceso de agentes revocado en este dispositivo; el servidor confirmó la eliminación. La URL MCP privada sigue funcionando mientras haya otros dispositivos vinculados y deja de hacerlo al revocar el último.</string>
     <string name="agent_joined">Este dispositivo Android se unió al espacio de trabajo. Activa el acceso de agentes cuando quieras conectarlo. Mantén privado el archivo de vinculación.</string>
     <string name="could_not_join_workspace">No se pudo unir al espacio de trabajo: %1$s</string>
     <string name="pairing_write_failed">Android no pudo escribir el archivo de vinculación</string>

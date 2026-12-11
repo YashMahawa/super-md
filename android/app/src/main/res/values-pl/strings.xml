@@ -375,7 +375,7 @@
     <string name="agent_revoking_previous">Rozłączanie i odwoływanie poprzednich rejestracji urządzeń…</string>
     <string name="agent_revoking">Rozłączanie i odwoływanie rejestracji urządzeń…</string>
     <string name="agent_revoke_unconfirmed">Lokalne dane uwierzytelniające zostały usunięte, ale serwer nie potwierdził odwołania. Wcześniej skopiowany klucz może działać, dopóki nie wygaśnie lub serwer nie zostanie uruchomiony ponownie.</string>
-    <string name="agent_revoked">Dostęp agentów na tym urządzeniu odwołany; serwer potwierdził usunięcie.</string>
+    <string name="agent_revoked">Dostęp agentów na tym urządzeniu odwołany; serwer potwierdził usunięcie. Prywatny adres MCP działa, dopóki inne urządzenia są sparowane, i przestaje po odwołaniu ostatniego.</string>
     <string name="agent_joined">To urządzenie z Androidem dołączyło do obszaru roboczego. Włącz dostęp agentów, gdy zechcesz je połączyć. Zachowaj plik parowania w tajemnicy.</string>
     <string name="could_not_join_workspace">Nie udało się dołączyć do obszaru roboczego: %1$s</string>
     <string name="pairing_write_failed">Android nie mógł zapisać pliku parowania</string>

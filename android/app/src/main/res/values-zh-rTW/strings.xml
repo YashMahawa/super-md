@@ -366,7 +366,7 @@
     <string name="agent_revoking_previous">正在中斷連線並撤銷先前的裝置註冊…</string>
     <string name="agent_revoking">正在中斷連線並撤銷裝置註冊…</string>
     <string name="agent_revoke_unconfirmed">本機憑證已清除，但中繼伺服器無法確認撤銷。先前複製的裝置金鑰可能在到期或中繼伺服器重新啟動前仍可使用。</string>
-    <string name="agent_revoked">已撤銷這台裝置的即時代理程式存取權，中繼伺服器已確認移除。</string>
+    <string name="agent_revoked">已撤銷這台裝置的即時代理程式存取權，中繼伺服器已確認移除。其他裝置仍配對時，私人 MCP URL 會繼續有效；撤銷最後一台裝置後即失效。</string>
     <string name="agent_joined">這台 Android 裝置已加入工作區。需要連線時，請開啟即時代理程式存取。請妥善保管配對檔案。</string>
     <string name="could_not_join_workspace">無法加入工作區：%1$s</string>
     <string name="pairing_write_failed">Android 無法寫入配對檔案</string>

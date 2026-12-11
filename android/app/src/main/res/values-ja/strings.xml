@@ -366,7 +366,7 @@
     <string name="agent_revoking_previous">切断して以前の端末登録を取り消しています…</string>
     <string name="agent_revoking">切断して端末登録を取り消しています…</string>
     <string name="agent_revoke_unconfirmed">ローカルの資格情報は消去しましたが、リレーは取り消しを確認できませんでした。以前にコピーした端末キーは、期限切れになるかリレーが再起動するまで使える可能性があります。</string>
-    <string name="agent_revoked">この端末のライブエージェントアクセスを取り消し、リレーが削除を確認しました。</string>
+    <string name="agent_revoked">この端末のライブエージェントアクセスを取り消し、リレーが削除を確認しました。ほかの端末がペアリングされている間は非公開 MCP URL は引き続き使え、最後の端末を取り消すと無効になります。</string>
     <string name="agent_joined">この Android 端末はワークスペースに参加しました。接続したいときにライブエージェントアクセスをオンにしてください。ペアリングファイルは非公開にしてください。</string>
     <string name="could_not_join_workspace">ワークスペースに参加できませんでした: %1$s</string>
     <string name="pairing_write_failed">Android がペアリングファイルを書き込めませんでした</string>

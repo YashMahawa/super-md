@@ -440,4 +440,14 @@ class AgentRelayClientTest {
         assertEquals("Reze Android", asciiHeaderValue("\u092f\u0936 \u0915\u093e \u092b\u093c\u094b\u0928"))
         assertEquals("Pixel - window 1a2b", asciiHeaderValue("\u092f\u0936 Pixel \u00b7 window 1a2b"))
     }
+
+    @Test fun revocationNeedsTheRelaysConfirmationForThisGroup() {
+        assertTrue(revocationConfirmed("""{"revoked":true,"groupId":"g1"}""", "g1"))
+        assertFalse(revocationConfirmed("""{"revoked":true,"groupId":"other"}""", "g1"))
+        assertFalse(revocationConfirmed("""{"revoked":"true","groupId":"g1"}""", "g1"))
+        assertFalse(revocationConfirmed("<html>Captive portal</html>", "g1"))
+        assertFalse(revocationConfirmed("", "g1"))
+        assertFalse(revocationConfirmed(null, "g1"))
+        assertFalse(revocationConfirmed("{" + " ".repeat(9000) + "}", "g1"))
+    }
 }

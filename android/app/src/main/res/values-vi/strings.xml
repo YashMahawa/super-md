@@ -366,7 +366,7 @@
     <string name="agent_revoking_previous">Đang ngắt kết nối và thu hồi các đăng ký thiết bị trước đó…</string>
     <string name="agent_revoking">Đang ngắt kết nối và thu hồi các đăng ký thiết bị…</string>
     <string name="agent_revoke_unconfirmed">Đã xóa thông tin xác thực cục bộ, nhưng máy chủ chuyển tiếp chưa xác nhận thu hồi. Khóa thiết bị đã sao chép trước đó có thể vẫn hợp lệ cho đến khi hết hạn hoặc máy chủ khởi động lại.</string>
-    <string name="agent_revoked">Đã thu hồi quyền truy cập tác tử trực tiếp trên thiết bị này và máy chủ chuyển tiếp đã xác nhận xóa.</string>
+    <string name="agent_revoked">Đã thu hồi quyền truy cập tác tử trực tiếp trên thiết bị này và máy chủ chuyển tiếp đã xác nhận xóa. URL MCP riêng vẫn hoạt động khi còn thiết bị khác được ghép nối và ngừng khi thiết bị cuối cùng bị thu hồi.</string>
     <string name="agent_joined">Thiết bị Android này đã tham gia không gian làm việc. Bật quyền truy cập tác tử trực tiếp khi bạn muốn kết nối. Hãy giữ bí mật tệp ghép nối.</string>
     <string name="could_not_join_workspace">Không thể tham gia không gian làm việc: %1$s</string>
     <string name="pairing_write_failed">Android không thể ghi tệp ghép nối</string>

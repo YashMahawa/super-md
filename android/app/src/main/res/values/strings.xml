@@ -414,7 +414,7 @@
     <string name="agent_revoking_previous">Disconnecting and revoking previous device registrations…</string>
     <string name="agent_revoking">Disconnecting and revoking device registrations…</string>
     <string name="agent_revoke_unconfirmed">Local credentials were erased, but the relay could not confirm revocation. A previously copied device key may remain usable until the relay expires or restarts.</string>
-    <string name="agent_revoked">Live Agent access revoked on this device and the relay confirmed removal.</string>
+    <string name="agent_revoked">Live Agent access revoked on this device and the relay confirmed removal. The private MCP URL keeps working while other devices stay paired, and stops when the last one is revoked.</string>
     <string name="agent_joined">This Android device joined the workspace. Switch Live Agent Access on when you want it connected. Keep the pairing file private.</string>
     <string name="could_not_join_workspace">Could not join workspace: %1$s</string>
     <string name="pairing_write_failed">Android could not write the pairing file</string>

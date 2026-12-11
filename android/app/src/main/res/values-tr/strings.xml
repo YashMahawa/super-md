@@ -369,7 +369,7 @@
     <string name="agent_revoking_previous">Bağlantı kesiliyor ve önceki cihaz kayıtları iptal ediliyor…</string>
     <string name="agent_revoking">Bağlantı kesiliyor ve cihaz kayıtları iptal ediliyor…</string>
     <string name="agent_revoke_unconfirmed">Yerel kimlik bilgileri silindi, ancak aktarıcı iptali onaylamadı. Daha önce kopyalanmış bir cihaz anahtarı süresi dolana veya aktarıcı yeniden başlatılana kadar geçerli kalabilir.</string>
-    <string name="agent_revoked">Bu cihazda canlı ajan erişimi iptal edildi ve aktarıcı kaldırmayı onayladı.</string>
+    <string name="agent_revoked">Bu cihazda canlı ajan erişimi iptal edildi ve aktarıcı kaldırmayı onayladı. Diğer cihazlar eşli kaldıkça özel MCP URL\'si çalışmaya devam eder; sonuncusu iptal edilince durur.</string>
     <string name="agent_joined">Bu Android cihaz çalışma alanına katıldı. Bağlanmak istediğinizde canlı ajan erişimini açın. Eşleştirme dosyasını gizli tutun.</string>
     <string name="could_not_join_workspace">Çalışma alanına katılınamadı: %1$s</string>
     <string name="pairing_write_failed">Android eşleştirme dosyasını yazamadı</string>

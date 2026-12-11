@@ -372,7 +372,7 @@
     <string name="agent_revoking_previous">Disconnessione e revoca delle registrazioni precedenti…</string>
     <string name="agent_revoking">Disconnessione e revoca delle registrazioni…</string>
     <string name="agent_revoke_unconfirmed">Le credenziali locali sono state cancellate, ma il relay non ha confermato la revoca. Una chiave copiata in precedenza potrebbe restare valida finché scade o il relay si riavvia.</string>
-    <string name="agent_revoked">Accesso agenti revocato su questo dispositivo; il relay ha confermato la rimozione.</string>
+    <string name="agent_revoked">Accesso agenti revocato su questo dispositivo; il relay ha confermato la rimozione. L\'URL MCP privato continua a funzionare finché altri dispositivi restano associati e smette quando viene revocato l\'ultimo.</string>
     <string name="agent_joined">Questo dispositivo Android si è unito all\'area di lavoro. Attiva l\'accesso agenti quando vuoi collegarlo. Tieni privato il file di associazione.</string>
     <string name="could_not_join_workspace">Impossibile unirsi all\'area di lavoro: %1$s</string>
     <string name="pairing_write_failed">Android non è riuscito a scrivere il file di associazione</string>

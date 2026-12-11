@@ -366,7 +366,7 @@
     <string name="agent_revoking_previous">Memutus dan mencabut pendaftaran perangkat sebelumnya…</string>
     <string name="agent_revoking">Memutus dan mencabut pendaftaran perangkat…</string>
     <string name="agent_revoke_unconfirmed">Kredensial lokal dihapus, tetapi relay tidak mengonfirmasi pencabutan. Kunci perangkat yang sebelumnya disalin mungkin tetap berlaku hingga kedaluwarsa atau relay dimulai ulang.</string>
-    <string name="agent_revoked">Akses agen langsung dicabut di perangkat ini dan relay mengonfirmasi penghapusan.</string>
+    <string name="agent_revoked">Akses agen langsung dicabut di perangkat ini dan relay mengonfirmasi penghapusan. URL MCP pribadi tetap berfungsi selama perangkat lain masih tersambung, dan berhenti saat perangkat terakhir dicabut.</string>
     <string name="agent_joined">Perangkat Android ini telah bergabung ke ruang kerja. Aktifkan akses agen langsung saat Anda ingin terhubung. Rahasiakan file pemasangan.</string>
     <string name="could_not_join_workspace">Tidak dapat bergabung ke ruang kerja: %1$s</string>
     <string name="pairing_write_failed">Android tidak dapat menulis file pemasangan</string>

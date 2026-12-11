@@ -369,7 +369,7 @@
     <string name="agent_revoking_previous">Trennen und Widerrufen früherer Geräteregistrierungen…</string>
     <string name="agent_revoking">Trennen und Widerrufen der Geräteregistrierungen…</string>
     <string name="agent_revoke_unconfirmed">Die lokalen Zugangsdaten wurden gelöscht, aber das Relay konnte den Widerruf nicht bestätigen. Ein zuvor kopierter Geräteschlüssel kann nutzbar bleiben, bis das Relay ihn verfallen lässt oder neu startet.</string>
-    <string name="agent_revoked">Live-Agent-Zugriff auf diesem Gerät widerrufen; das Relay hat die Entfernung bestätigt.</string>
+    <string name="agent_revoked">Live-Agent-Zugriff auf diesem Gerät widerrufen; das Relay hat die Entfernung bestätigt. Die private MCP-URL funktioniert weiter, solange andere Geräte gekoppelt sind, und endet mit dem Widerruf des letzten.</string>
     <string name="agent_joined">Dieses Android-Gerät ist dem Arbeitsbereich beigetreten. Schalte den Live-Agent-Zugriff ein, wenn du verbunden sein möchtest. Halte die Kopplungsdatei privat.</string>
     <string name="could_not_join_workspace">Beitritt zum Arbeitsbereich fehlgeschlagen: %1$s</string>
     <string name="pairing_write_failed">Android konnte die Kopplungsdatei nicht schreiben</string>

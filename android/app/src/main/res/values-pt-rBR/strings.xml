@@ -372,7 +372,7 @@
     <string name="agent_revoking_previous">Desconectando e revogando registros anteriores de aparelhos…</string>
     <string name="agent_revoking">Desconectando e revogando registros de aparelhos…</string>
     <string name="agent_revoke_unconfirmed">As credenciais locais foram apagadas, mas o servidor não confirmou a revogação. Uma chave copiada antes pode continuar válida até expirar ou o servidor reiniciar.</string>
-    <string name="agent_revoked">Acesso de agentes revogado neste aparelho; o servidor confirmou a remoção.</string>
+    <string name="agent_revoked">Acesso de agentes revogado neste aparelho; o servidor confirmou a remoção. A URL MCP privada continua funcionando enquanto outros aparelhos estiverem pareados e para quando o último for revogado.</string>
     <string name="agent_joined">Este aparelho Android entrou no espaço de trabalho. Ative o acesso de agentes quando quiser conectá-lo. Mantenha o arquivo de pareamento em sigilo.</string>
     <string name="could_not_join_workspace">Não foi possível entrar no espaço de trabalho: %1$s</string>
     <string name="pairing_write_failed">O Android não conseguiu gravar o arquivo de pareamento</string>

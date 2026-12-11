@@ -366,7 +366,7 @@
     <string name="agent_revoking_previous">正在断开并撤销之前的设备注册…</string>
     <string name="agent_revoking">正在断开并撤销设备注册…</string>
     <string name="agent_revoke_unconfirmed">本地凭据已清除，但中继无法确认撤销。之前复制的设备密钥可能在过期或中继重启前仍可使用。</string>
-    <string name="agent_revoked">已撤销此设备的实时智能体访问，中继已确认移除。</string>
+    <string name="agent_revoked">已撤销此设备的实时智能体访问，中继已确认移除。其他设备仍配对时，私人 MCP URL 继续有效；撤销最后一台设备后即失效。</string>
     <string name="agent_joined">此 Android 设备已加入工作区。需要连接时请开启实时智能体访问。请妥善保管配对文件。</string>
     <string name="could_not_join_workspace">无法加入工作区：%1$s</string>
     <string name="pairing_write_failed">Android 无法写入配对文件</string>

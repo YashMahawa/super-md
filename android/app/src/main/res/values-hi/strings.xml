@@ -369,7 +369,7 @@
     <string name="agent_revoking_previous">डिस्कनेक्ट करके पिछले डिवाइस पंजीकरण रद्द किए जा रहे हैं…</string>
     <string name="agent_revoking">डिस्कनेक्ट करके डिवाइस पंजीकरण रद्द किए जा रहे हैं…</string>
     <string name="agent_revoke_unconfirmed">लोकल क्रेडेंशियल मिटा दिए गए, लेकिन रिले रद्दीकरण की पुष्टि नहीं कर सका। पहले कॉपी की गई डिवाइस कुंजी तब तक काम कर सकती है जब तक रिले की अवधि ख़त्म न हो या वह रीस्टार्ट न हो।</string>
-    <string name="agent_revoked">इस डिवाइस पर लाइव एजेंट एक्सेस रद्द हुआ और रिले ने हटाने की पुष्टि की।</string>
+    <string name="agent_revoked">इस डिवाइस पर लाइव एजेंट एक्सेस रद्द हुआ और रिले ने हटाने की पुष्टि की। जब तक दूसरे डिवाइस जुड़े हैं, निजी MCP URL काम करता रहेगा; आख़िरी डिवाइस रद्द होने पर बंद हो जाएगा।</string>
     <string name="agent_joined">यह Android डिवाइस वर्कस्पेस से जुड़ गया। जब जोड़ना हो तब लाइव एजेंट एक्सेस चालू करें। पेयरिंग फ़ाइल निजी रखें।</string>
     <string name="could_not_join_workspace">वर्कस्पेस से नहीं जुड़ सका: %1$s</string>
     <string name="pairing_write_failed">Android पेयरिंग फ़ाइल नहीं लिख सका</string>

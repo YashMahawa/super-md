@@ -369,7 +369,7 @@
     <string name="agent_revoking_previous">Verbinding verbreken en eerdere apparaatregistraties intrekken…</string>
     <string name="agent_revoking">Verbinding verbreken en apparaatregistraties intrekken…</string>
     <string name="agent_revoke_unconfirmed">De lokale inloggegevens zijn gewist, maar de relay kon het intrekken niet bevestigen. Een eerder gekopieerde sleutel kan bruikbaar blijven tot hij verloopt of de relay herstart.</string>
-    <string name="agent_revoked">Live agenttoegang op dit apparaat ingetrokken; de relay heeft de verwijdering bevestigd.</string>
+    <string name="agent_revoked">Live agenttoegang op dit apparaat ingetrokken; de relay heeft de verwijdering bevestigd. De privé-MCP-URL blijft werken zolang andere apparaten gekoppeld zijn en stopt wanneer het laatste wordt ingetrokken.</string>
     <string name="agent_joined">Dit Android-apparaat neemt nu deel aan de werkruimte. Zet Live agenttoegang aan wanneer je verbinding wilt. Houd het koppelingsbestand privé.</string>
     <string name="could_not_join_workspace">Kon niet deelnemen aan werkruimte: %1$s</string>
     <string name="pairing_write_failed">Android kon het koppelingsbestand niet schrijven</string>
