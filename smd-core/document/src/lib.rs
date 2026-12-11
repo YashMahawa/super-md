@@ -1111,14 +1111,37 @@ fn parse_presentation(source: &str, callouts: bool, html: bool) -> Vec<Block> {
     reader.output
 }
 
+/// Whether LaTeX would number this display formula by itself: an
+/// unstarred `equation` or `multline`, or an `align`, `gather` or
+/// `flalign` of one row, with no `\tag`, `\notag` or `\nonumber`.
+/// Numbered formulas count 1, 2, 3… through the note, as in LaTeX.
+pub fn numbered_environment(tex: &str) -> bool {
+    use std::sync::LazyLock;
+    static ONE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\\begin\s*\{(?:equation|multline)\}").unwrap());
+    static ROWS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\\begin\s*\{(?:align|gather|flalign)\}").unwrap());
+    static OPT_OUT: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\\(?:tag\b|notag\b|nonumber\b)").unwrap());
+    if OPT_OUT.is_match(tex) {
+        return false;
+    }
+    ONE.is_match(tex) || ROWS.is_match(tex) && !tex.contains("\\\\")
+}
+
 /// `\tag`, `\label`, `\ref` and `\eqref` as MathJax and Obsidian read them:
 /// a tagged display equation shows its number at the margin, and a
 /// reference in prose becomes a link (`#eq-<label>`) to it.
 fn number_equations(blocks: &mut [Block]) {
     let command = regex::Regex::new(r"\\(tag\*?|label)\s*\{([^{}]*)\}").unwrap();
     let mut labels = std::collections::HashMap::new();
+    let mut next = 1;
     for block in blocks.iter_mut() {
         for run in block.runs.iter_mut().filter(|run| run.kind == RunKind::DisplayMath) {
+            if numbered_environment(&run.text) {
+                run.text.push_str(&format!(" \\tag{{{next}}}"));
+                next += 1;
+            }
             if !run.text.contains("\\tag") && !run.text.contains("\\label") {
                 continue;
             }
@@ -1565,5 +1588,16 @@ mod table_source_tests {
         let links: Vec<_> = blocks[0].runs.iter().filter(|r| r.target.is_some()).map(|r| (r.text.as_str(), r.target.as_deref().unwrap())).collect();
         assert_eq!(links, vec![("(1)", "#eq-euler"), ("1", "#eq-euler")]);
         assert_eq!(blocks[0].runs.iter().map(|r| r.text.as_str()).collect::<String>(), "See (1) and 1.");
+    }
+
+    #[test]
+    fn equation_environments_number_themselves_as_in_latex() {
+        let note = "See \\eqref{first} and \\ref{third}.\n\n$$\n\\begin{equation}\nE = mc^2 \\label{first}\n\\end{equation}\n$$\n\n$$\n\\begin{equation*}\nx = 1\n\\end{equation*}\n$$\n\n$$\ny = 2 \\tag{A}\n$$\n\n$$\n\\begin{align}\na &= b \\\\\nc &= d\n\\end{align}\n$$\n\n$$\n\\begin{equation}\nz = 3 \\nonumber\n\\end{equation}\n$$\n\n$$\n\\begin{align}\nF &= ma \\label{third}\n\\end{align}\n$$\n";
+        let blocks = rich_presentation(note);
+        let tags: Vec<_> = blocks.iter().flat_map(|b| &b.runs).filter(|r| r.kind == RunKind::DisplayMath).map(|r| r.tag.clone()).collect();
+        // Starred, several rows (numbered per row in LaTeX, not drawn here)
+        // and \nonumber get none; \tag keeps its own and takes no number.
+        assert_eq!(tags, vec![Some("(1)".into()), None, Some("(A)".into()), None, None, Some("(2)".into())]);
+        assert_eq!(blocks[0].runs.iter().map(|r| r.text.as_str()).collect::<String>(), "See (1) and 2.");
     }
 }

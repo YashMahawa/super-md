@@ -1141,7 +1141,7 @@ impl<'a> Renderer<'a> {
                     } else {
                         equations::DisplayEquationPlan { clean_tex: value.to_string(), tag: None, anchor_ids: Vec::new() }
                     };
-                    let (prepared_tex, replacements) = equations::prepare_math_refs_for_mitex(&operator_spacing(&spaced_cases(&centred_asterisks(&ordinary_bars(&script_primes(&grouped_commas(&text_edge_spaces(&plan.clean_tex))))))), &self.equations);
+                    let (prepared_tex, replacements) = equations::prepare_math_refs_for_mitex(&operator_spacing(&spaced_cases(&centred_asterisks(&ordinary_bars(&script_primes(&grouped_commas(&text_edge_spaces(&crate::math_compatibility::math_environments(&plan.clean_tex)))))))), &self.equations);
                     let math = mitex::convert_math(&prepared_tex, None).map_err(|e| anyhow::anyhow!("LaTeX conversion failed for {value}: {e}"))?;
                     let resolved_math = equations::apply_mitex_ref_replacements(&compatible_math(&math), &replacements);
                     let expression = format!("#eval({}, scope: smd-math-scope)", string(&format!("${resolved_math}$")));
@@ -1409,11 +1409,27 @@ impl<'a> Renderer<'a> {
     }
 }
 
+/// LaTeX's own equation numbers: each display formula LaTeX would number
+/// by itself (`smd_document::numbered_environment`) gets `\tag{n}`, so the
+/// label pass and the typesetter both see the number.
+fn number_environments(events: &mut [Event<'_>]) {
+    let mut next = 1;
+    for event in events.iter_mut() {
+        if let Event::DisplayMath(tex) = event {
+            if smd_document::numbered_environment(tex) {
+                *event = Event::DisplayMath(format!("{tex} \\tag{{{next}}}").into());
+                next += 1;
+            }
+        }
+    }
+}
+
 pub(crate) fn render_fragment(markdown: &str, assets: &HashMap<String, Vec<u8>>) -> Result<String> {
     let body = frontmatter::strip_frontmatter(markdown);
     let stripped = strip_percent_comments(body);
     let normalized = normalize_table_math(&normalize_callouts_body(&smd_document::repair::mask_dollar_runs(&stripped)));
-    let events = study::enrich_events(&normalized, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SUBSCRIPT | Options::ENABLE_SUPERSCRIPT | Options::ENABLE_MATH);
+    let mut events = study::enrich_events(&normalized, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SUBSCRIPT | Options::ENABLE_SUPERSCRIPT | Options::ENABLE_MATH);
+    number_environments(&mut events);
     let mut equations = HashMap::new();
     for event in &events {
         if let Event::DisplayMath(v) = event {
@@ -1431,7 +1447,8 @@ pub fn source(markdown: &str, options: &PdfOptions, assets: &HashMap<String, Vec
     };
     let stripped = strip_percent_comments(raw_body);
     let normalized = normalize_table_math(&normalize_callouts_body(&smd_document::repair::mask_dollar_runs(&stripped)));
-    let events = study::enrich_events(&normalized, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SUBSCRIPT | Options::ENABLE_SUPERSCRIPT | Options::ENABLE_TASKLISTS | Options::ENABLE_MATH | Options::ENABLE_FOOTNOTES);
+    let mut events = study::enrich_events(&normalized, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SUBSCRIPT | Options::ENABLE_SUPERSCRIPT | Options::ENABLE_TASKLISTS | Options::ENABLE_MATH | Options::ENABLE_FOOTNOTES);
+    number_environments(&mut events);
     let footnote_defs = collect_footnote_definitions(&events);
     let mut headings = HashMap::new();
     let mut equations = HashMap::new();
@@ -2407,4 +2424,14 @@ $$
             }
         }
     }
+
+    #[test]
+    fn equation_environments_are_numbered_in_the_pdf() {
+        let md = "See \\eqref{first}.\n\n$$\n\\begin{equation}\nE = mc^2 \\label{first}\n\\end{equation}\n$$\n\n$$\n\\begin{equation*}\nx = 1\n\\end{equation*}\n$$\n\n$$\ny = 2 \\tag{A}\n$$\n\n$$\n\\begin{equation}\nF = ma\n\\end{equation}\n$$\n\n$$\n\\begin{align*}\na &= b \\\\\nc &= d\n\\end{align*}\n$$\n\n$$\n\\begin{gather}\ng = h\n\\end{gather}\n$$\n\n$$\n\\begin{multline*}\nm = n\n\\end{multline*}\n$$\n";
+        let typst = source(md, &PdfOptions::default(), &HashMap::new()).unwrap();
+        assert!(typst.contains("(1)") && typst.contains("(2)") && typst.contains("(A)"), "{typst}");
+        assert!(typst.contains("(3)") && !typst.contains("(4)"), "{typst}");
+        assert!(!typst.contains("\\\\tag"), "{typst}");
+    }
 }
+

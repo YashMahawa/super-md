@@ -317,6 +317,17 @@ pub(crate) fn centred_asterisks(tex: &str) -> std::borrow::Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn starred_and_missing_environments_convert() {
+        for tex in [r"\begin{equation*} x = 1 \end{equation*}", r"\begin{align*} a &= b \\ c &= d \end{align*}", r"\begin{multline} m = n \end{multline}", r"\begin{flalign} f &= g \end{flalign}", r"\begin{gather*} h = i \end{gather*}"] {
+            let ready = math_environments(tex);
+            assert!(mitex::convert_math(&ready, None).is_ok(), "{tex} -> {ready}");
+        }
+        assert!(matches!(math_environments(r"\begin{equation} x \end{equation}"), std::borrow::Cow::Borrowed(_)));
+    }
+
     use super::{centred_asterisks, compatible_math, operator_spacing, ordinary_bars, script_primes, spaced_cases};
 
     #[test]
@@ -590,4 +601,26 @@ mod spacing_tests {
         assert_eq!(ordinary_bars(r"e^{-a\vert t\vert }"), r"e^{-a\mathord{\vert} t\mathord{\vert} }");
         assert_eq!(ordinary_bars(r"\left\vert z \right\vert"), r"\left\vert z \right\vert");
     }
+}
+
+/// MiTeX rejects starred math environments (`equation*`, `align*`…) and
+/// lacks `multline` and `flalign`. The star only stops numbering, which the
+/// note's numbering has already decided, so a formula typesets as its
+/// unstarred form, `multline` as `gather` and `flalign` as `align`.
+pub(crate) fn math_environments(tex: &str) -> std::borrow::Cow<'_, str> {
+    use std::sync::LazyLock;
+    static ENVIRONMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\\(begin|end)\s*\{(equation|align|alignat|gather|multline|flalign)(\*?)\}").unwrap()
+    });
+    if !ENVIRONMENT.captures_iter(tex).any(|found| !found[3].is_empty() || matches!(&found[2], "multline" | "flalign")) {
+        return std::borrow::Cow::Borrowed(tex);
+    }
+    ENVIRONMENT.replace_all(tex, |found: &regex::Captures| {
+        let name = match &found[2] {
+            "multline" => "gather",
+            "flalign" => "align",
+            name => name,
+        };
+        format!("\\{}{{{name}}}", &found[1])
+    })
 }
