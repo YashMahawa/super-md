@@ -240,8 +240,8 @@ jobs:
         id: python-arm64
         with:
           python-version: '3.12'
-      # The agent tools are frozen once per architecture; the x64 Python runs
-      # under Rosetta on the Apple silicon runner.
+      # The agent tools are frozen once per architecture; make-dmg.sh runs the
+      # x86_64 build (from this universal2 or x64 Python) under Rosetta.
       - uses: actions/setup-python@v5
         id: python-x64
         with:
@@ -249,7 +249,7 @@ jobs:
           architecture: x64
       - name: Build the universal app and DMG
         env:
-          REZE_AGENT_PYTHON: ${{ steps.python-arm64.outputs.python-path }} ${{ steps.python-x64.outputs.python-path }}
+          REZE_AGENT_PYTHON: arm64:${{ steps.python-arm64.outputs.python-path }} x86_64:${{ steps.python-x64.outputs.python-path }}
         run: packaging/macos/make-dmg.sh "${{ needs.prepare.outputs.version }}" dist
       - name: Open the app from the DMG before shipping it
         run: |

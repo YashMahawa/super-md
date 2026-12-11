@@ -6,8 +6,9 @@
 #
 # The agent tools (the `reze` CLI, `reze mcp` stdio MCP server, quick tunnel and
 # Live Agent Access) are frozen with PyInstaller from desktop/agent-cli.spec, as
-# on Windows, once per Python in REZE_AGENT_PYTHON (default: python3). Give it an
-# arm64 and an x86_64 interpreter for a CLI on both kinds of Mac:
+# on Windows, once per entry of REZE_AGENT_PYTHON (default: python3): PYTHON or
+# ARCH:PYTHON, e.g. "arm64:python3 x86_64:python3" with a universal2 Python for
+# a CLI on both kinds of Mac:
 #   Contents/Resources/bin/reze           launcher; picks the build for this Mac
 #   Contents/Resources/agent/<arch>/reze  frozen CLI (+ _internal/, smd-engine link)
 set -euo pipefail
@@ -36,12 +37,31 @@ lipo -create -output "$app/Contents/MacOS/smd-engine" \
 # the locked native wheels are single-architecture).
 agent_work=$(mktemp -d)
 built=""
-for python in ${REZE_AGENT_PYTHON:-python3}; do
-  arch=$("$python" -c 'import platform; print(platform.machine())')
-  case $arch in arm64|x86_64) ;; *) echo "unexpected agent Python architecture: $arch" >&2; exit 1 ;; esac
+for spec in ${REZE_AGENT_PYTHON:-python3}; do
+  # ARCH:PYTHON builds ARCH from a universal2 Python; plain PYTHON builds its own.
+  case $spec in
+    *:*) arch=${spec%%:*}; python=${spec#*:} ;;
+    *) python=$spec; arch=$("$python" -c 'import platform; print(platform.machine())') ;;
+  esac
+  case $arch in arm64|x86_64) ;; *) echo "unexpected agent architecture: $arch" >&2; exit 1 ;; esac
   case " $built " in *" $arch "*) echo "two agent Pythons for $arch" >&2; exit 1 ;; esac
-  "$python" -m venv "$agent_work/venv-$arch"
+  "$python" -m venv --copies "$agent_work/venv-$arch"
   venv="$agent_work/venv-$arch/bin/python"
+  # Thin the venv's interpreter to one architecture, so pip picks that
+  # architecture's wheels and PyInstaller (and every Python it starts) runs
+  # as it, under Rosetta for x86_64 on Apple silicon.
+  for exe in "$agent_work/venv-$arch"/bin/python*; do
+    if [ -f "$exe" ] && [ ! -L "$exe" ] && file -b "$exe" | grep -q 'Mach-O'; then
+      archs=$(lipo -archs "$exe")
+      if [ "$archs" != "$arch" ]; then
+        lipo "$exe" -thin "$arch" -output "$exe.thin"
+        mv "$exe.thin" "$exe"
+        codesign --force --sign - "$exe"
+      fi
+    fi
+  done
+  real=$("$venv" -c 'import platform; print(platform.machine())')
+  [ "$real" = "$arch" ] || { echo "agent Python for $arch runs as $real" >&2; exit 1; }
   "$venv" -m pip install --disable-pip-version-check -q --require-hashes -r "$root/packaging/linux/agent-requirements.lock"
   "$venv" -m pip install --disable-pip-version-check -q pyinstaller
   REZE_AGENT_NAME=reze "$venv" -m PyInstaller --noconfirm --log-level WARN \
