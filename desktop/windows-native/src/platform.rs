@@ -1564,6 +1564,16 @@ impl Window {
         }
     }
 
+    /// A cloud tunnel serves the folder it was started for; a new workspace
+    /// ends it, so the old connector URL stops reaching the old folder.
+    fn change_workspace(&self, path: PathBuf) {
+        let changed = self.session.borrow().workspace.as_deref() != Some(path.as_path());
+        if changed {
+            self.cloud.replace(None);
+        }
+        self.session.borrow_mut().workspace = Some(path);
+    }
+
     unsafe fn refresh_workspace(&self, hwnd: HWND) {
         let Some(root) = self.session.borrow().workspace.clone() else {
             return;
@@ -5630,7 +5640,7 @@ unsafe extern "system" fn window_proc(
                     window.layout(hwnd);
                 } else if let Some(path) = choose_workspace(hwnd) {
                     window.sidebar_open.set(true);
-                    window.session.borrow_mut().workspace = Some(path);
+                    window.change_workspace(path);
                     window.layout(hwnd);
                     window.refresh_workspace(hwnd);
                 }
@@ -5669,7 +5679,7 @@ unsafe extern "system" fn window_proc(
             (WORKSPACE, 0) => {
                 if let Some(path) = choose_workspace(hwnd) {
                     window.sidebar_open.set(true);
-                    window.session.borrow_mut().workspace = Some(path);
+                    window.change_workspace(path);
                     window.layout(hwnd);
                     window.refresh_workspace(hwnd);
                 }

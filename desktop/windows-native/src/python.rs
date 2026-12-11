@@ -27,7 +27,12 @@ pub const POPULAR: [&str; 6] = ["numpy", "pandas", "matplotlib", "scipy", "sympy
 /// Runs inside the chosen interpreter and reports through files (the GTK
 /// and Qt runner, so a cell behaves the same everywhere).
 const RUNNER: &str = r#"
-import sys, json, io, base64, contextlib, traceback
+import sys
+# The runner's own imports must not come from the note's folder (`python -c`
+# puts the working directory first on sys.path); the cell's code may.
+_cell_path = [entry for entry in sys.path if entry in ("", ".")]
+sys.path[:] = [entry for entry in sys.path if entry not in ("", ".")]
+import json, io, base64, contextlib, traceback
 source_path, result_path = sys.argv[-2], sys.argv[-1]
 with open(source_path, encoding="utf-8") as handle:
     payload = json.load(handle)
@@ -39,6 +44,7 @@ try:
         import matplotlib.pyplot as plt
     except ImportError:
         plt = None
+    sys.path[:0] = _cell_path
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         exec(compile(payload["code"], "<Reze cell>", "exec"), {"__name__": "__main__"})
     if plt is not None:
@@ -64,6 +70,9 @@ finally:
 with open(result_path, "w", encoding="utf-8") as handle:
     json.dump({"stdout": out.getvalue()[:200000], "stderr": err.getvalue()[:200000], "images": images, "ok": ok, "missing": missing}, handle)
 "#;
+
+/// Credentials the app may have inherited that Python must never see.
+const SECRET_ENV: [&str; 3] = ["SUPERMD_MCP_TOKEN", "REZE_MCP_TOKEN", "TUNNEL_TOKEN"];
 
 const PROBE: &str = "import sys,json,os,sysconfig,importlib.util as u;\
 print(json.dumps({'version':'%d.%d.%d'%sys.version_info[:3],\
@@ -177,6 +186,10 @@ fn command(program: &Path) -> Command {
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1")
         .env("MPLBACKEND", "Agg");
+    // Cells are the person's code, but never hand them an agent credential.
+    for key in SECRET_ENV {
+        command.env_remove(key);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -221,7 +234,12 @@ fn candidates(folder: Option<&Path>) -> Vec<PathBuf> {
     let mut dir = folder.map(Path::to_path_buf);
     while let Some(current) = dir {
         for name in [".venv", "venv", "env"] {
-            found.push(current.join(name).join("Scripts").join("python.exe"));
+            let python = current.join(name).join("Scripts").join("python.exe");
+            // A downloaded notes folder can carry anything named python.exe;
+            // listing it must not run it. Only a real venv qualifies.
+            if folder_venv_python(&python) {
+                found.push(python);
+            }
         }
         dir = current.parent().map(Path::to_path_buf);
     }
@@ -288,6 +306,45 @@ fn candidates(folder: Option<&Path>) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+/// A note folder's `Scripts\\python.exe` is listed (and so probed) only when
+/// it is a genuine virtual environment: `pyvenv.cfg` names a Python home
+/// outside the environment, and the environment's `python.exe` is a byte
+/// copy of that Python's venv launcher or interpreter. Windows venvs copy
+/// rather than link, so the bytes are what prove it. A program shipped
+/// inside the folder never runs just because Settings opened.
+fn folder_venv_python(python: &Path) -> bool {
+    let Some(env) = python.parent().and_then(Path::parent) else {
+        return false;
+    };
+    let Ok(config) = std::fs::read_to_string(env.join("pyvenv.cfg")) else {
+        return false;
+    };
+    let Some(home) = config.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim().eq_ignore_ascii_case("home")).then(|| PathBuf::from(value.trim()))
+    }) else {
+        return false;
+    };
+    let (Ok(home), Ok(env)) = (std::fs::canonicalize(&home), std::fs::canonicalize(env)) else {
+        return false;
+    };
+    if home.starts_with(&env) || !home.join("python.exe").is_file() {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(python) else {
+        return false;
+    };
+    let scripts = home.join("Lib").join("venv").join("scripts").join("nt");
+    [
+        scripts.join("venvlauncher.exe"),
+        scripts.join("python.exe"),
+        home.join("venvlauncher.exe"),
+        home.join("python.exe"),
+    ]
+    .iter()
+    .any(|known| std::fs::read(known).is_ok_and(|known| known == bytes))
 }
 
 /// Ask one interpreter what it is (5 s at most).
@@ -833,6 +890,42 @@ pub fn valid_spec(spec: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_environments_must_copy_an_outside_python() {
+        let base = tempfile::tempdir().unwrap();
+        std::fs::write(base.path().join("python.exe"), b"real interpreter").unwrap();
+        let launchers = base.path().join("Lib/venv/scripts/nt");
+        std::fs::create_dir_all(&launchers).unwrap();
+        std::fs::write(launchers.join("venvlauncher.exe"), b"venv launcher").unwrap();
+        let notes = tempfile::tempdir().unwrap();
+        let make = |name: &str, home: &Path, exe: &[u8]| {
+            let env = notes.path().join(name).join(".venv");
+            std::fs::create_dir_all(env.join("Scripts")).unwrap();
+            std::fs::write(env.join("pyvenv.cfg"), format!("home = {}\n", home.display())).unwrap();
+            std::fs::write(env.join("Scripts/python.exe"), exe).unwrap();
+            env.join("Scripts/python.exe")
+        };
+        // A genuine venv: the launcher (3.13) or the interpreter (copies).
+        assert!(folder_venv_python(&make("launcher", base.path(), b"venv launcher")));
+        assert!(folder_venv_python(&make("copy", base.path(), b"real interpreter")));
+        // A program shipped in the folder, even inside a venv-shaped tree.
+        let fake = make("fake", base.path(), b"anything else");
+        assert!(!folder_venv_python(&fake));
+        assert!(!candidates(Some(&notes.path().join("fake"))).contains(&fake));
+        // A home inside the environment itself is refused.
+        let inner = notes.path().join("inner/.venv");
+        std::fs::create_dir_all(inner.join("Scripts")).unwrap();
+        std::fs::write(inner.join("python.exe"), b"x").unwrap();
+        std::fs::write(inner.join("pyvenv.cfg"), format!("home = {}\n", inner.display())).unwrap();
+        std::fs::write(inner.join("Scripts/python.exe"), b"x").unwrap();
+        assert!(!folder_venv_python(&inner.join("Scripts/python.exe")));
+        // No pyvenv.cfg: not an environment.
+        let bare = notes.path().join("bare/.venv/Scripts");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(bare.join("python.exe"), b"real interpreter").unwrap();
+        assert!(!folder_venv_python(&bare.join("python.exe")));
+    }
 
     #[test]
     fn specs_only_name_packages() {
