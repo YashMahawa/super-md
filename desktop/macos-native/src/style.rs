@@ -887,7 +887,13 @@ impl Writer<'_> {
         append_attachment(&marker, &task_attachment(checked, size, ink), &hung);
         let hidden = Look { font: font(size * 0.01, false, false, false), color: NSColor::clearColor(), paragraph: hung.clone(), strike: false, shade: None };
         append(&marker, if checked { "☑" } else { "☐" }, &hidden);
+        // The en space, kerned so the gap is exactly `task_box::GAP` em
+        // (Manrope's en space is narrower than half an em).
+        let gap = marker.length();
         append(&marker, "\u{2002}", &look);
+        let space = marker.attributedSubstringFromRange(objc2_foundation::NSRange::new(gap, 1)).size().width;
+        let kern = NSNumber::new_f64(crate::task_box::GAP * size - space);
+        unsafe { marker.addAttribute_value_range(objc2_app_kit::NSKernAttributeName, &kern, objc2_foundation::NSRange::new(gap, 1)) };
         hung.setHeadIndent(para.firstLineHeadIndent() + marker.size().width);
         self.out.appendAttributedString(&marker);
         hung
