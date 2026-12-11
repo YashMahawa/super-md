@@ -160,7 +160,12 @@ def default_launcher() -> str:
     for command in ("reze", "super-md"):
         found = shutil.which(command)
         if found:
-            return str(Path(found).absolute())
+            # The PATH match goes into every client's config too: hold it to
+            # the same checks as an explicit --launcher.
+            try:
+                return validate_launcher(str(Path(found).absolute()))
+            except IntegrationError:
+                continue
     raise IntegrationError("The reze command is not on PATH; pass --launcher")
 
 
@@ -177,15 +182,23 @@ def validate_launcher(launcher: str) -> str:
     if not _LAUNCHER_NAME.fullmatch(path.name):
         raise IntegrationError("--launcher must be the reze command (reze, super-md or a Reze AppImage)")
     try:
-        info = path.resolve(strict=True).stat()
+        target = path.resolve(strict=True)
+        info = target.stat()
+        link = path.lstat()
     except OSError as error:
         raise IntegrationError("--launcher does not exist") from error
+    # A `reze` symlink is only as good as what it points at: the target must
+    # be a Reze command too (an installed binary or AppImage), not any program.
+    if not _LAUNCHER_NAME.fullmatch(target.name):
+        raise IntegrationError("--launcher must be the reze command (reze, super-md or a Reze AppImage)")
     if not stat.S_ISREG(info.st_mode):
         raise IntegrationError("--launcher must be a file")
     if os.name != "nt":
-        if not os.access(path, os.X_OK):
+        if not os.access(target, os.X_OK):
             raise IntegrationError("--launcher must be executable")
         if info.st_mode & 0o022 or info.st_uid not in (0, os.getuid()):
+            raise IntegrationError("--launcher must belong to you or the system and not be writable by others")
+        if stat.S_ISLNK(link.st_mode) and link.st_uid not in (0, os.getuid()):
             raise IntegrationError("--launcher must belong to you or the system and not be writable by others")
     return launcher
 
@@ -433,6 +446,37 @@ def install(keys: list[str], launcher: str, *, skill: bool = True, mcp: bool = T
     return results
 
 
+def _read_preferences(preferences: Path) -> bytes | None:
+    """The person's local-preferences.md, never through a symbolic link (a
+    planted link would copy some other file out of their home)."""
+    if preferences.parent.is_symlink() or preferences.is_symlink() or not preferences.is_file():
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        descriptor = os.open(preferences, flags)
+    except OSError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            return None
+        return handle.read(1024 * 1024)
+
+
+def _replace_file(destination: Path, data: bytes) -> None:
+    """Write `data` to `destination` by renaming a fresh file over it, so a
+    symbolic link already at `destination` is replaced, never followed."""
+    stage = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.new")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(stage, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+        os.replace(stage, destination)
+    finally:
+        if stage.exists():
+            stage.unlink()
+
+
 def uninstall(keys: list[str] | None) -> list[dict[str, Any]]:
     record = load_record()
     results = []
@@ -449,9 +493,10 @@ def uninstall(keys: list[str] | None) -> list[dict[str, Any]]:
             folder = Path(entry["skillDir"]) if entry.get("skillDir") else None
             if folder is not None and folder.is_dir() and not folder.is_symlink():
                 preferences = folder / PRESERVED
-                if preferences.is_file():
+                kept = _read_preferences(preferences)
+                if kept is not None:
                     keep = folder.with_name(f"{folder.name}-local-preferences.md")
-                    shutil.copyfile(preferences, keep)
+                    _replace_file(keep, kept)
                     result["keptPreferences"] = str(keep)
                 shutil.rmtree(folder)
                 result["skill"] = "removed"

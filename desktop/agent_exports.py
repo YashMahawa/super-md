@@ -205,8 +205,16 @@ def find_engine(explicit: str | os.PathLike[str] | None = None) -> Path:
                   SOURCE_ROOT / "smd-core" / "target" / "debug" / executable,
                   Path("/usr/lib/super-md") / executable, Path("/opt/super-md") / executable, *on_path)
     for candidate in candidates:
-        if candidate.is_file():
-            return candidate.resolve()
+        if not candidate.is_file():
+            continue
+        # Every fallback passes the same name, ownership and writability
+        # checks as --engine: a planted or world-writable binary is never run.
+        if candidate in environment:
+            return trusted_engine(candidate)
+        try:
+            return trusted_engine(candidate)
+        except (AgentDocumentError, OSError):
+            continue
     raise AgentDocumentError("Native PDF/SMD export engine is unavailable; provide --engine or build smd-core's smd-engine")
 
 

@@ -75,14 +75,34 @@ def asset_name(machine: str | None = None) -> str:
 
 
 def _executable(path: Path) -> bool:
-    return path.is_file() and os.access(path, os.X_OK)
+    """A cloudflared the tunnel may run: an executable regular file named
+    cloudflared (after following links) that only its owner or root can change,
+    so a binary planted by another user, or a world-writable one, is skipped."""
+    try:
+        target = path.resolve(strict=True)
+        info = target.stat()
+    except (OSError, RuntimeError):
+        return False
+    if not stat.S_ISREG(info.st_mode) or not target.name.lower().startswith("cloudflared"):
+        return False
+    if not os.access(target, os.X_OK):
+        return False
+    if sys.platform != "win32":
+        if info.st_mode & 0o022 or info.st_uid not in (0, os.getuid()):
+            return False
+        link = path.lstat()
+        if stat.S_ISLNK(link.st_mode) and link.st_uid not in (0, os.getuid()):
+            return False
+    return True
 
 
 def candidates() -> list[Path]:
     search = os.environ.get("SUPERMD_CLOUDFLARED_SEARCH_PATH")
     dirs = (search if search is not None else os.environ.get("PATH", "")).split(os.pathsep)
     name = binary_name()
-    found = [Path(d) / name for d in dirs if d and (sys.platform != "win32" or Path(d).is_absolute())]
+    # Relative PATH entries ("", ".", "bin") name whatever folder the agent
+    # happens to run in: never search them, on any platform.
+    found = [Path(d) / name for d in dirs if d and Path(d).is_absolute()]
     if sys.platform != "win32":
         found.append(Path.home() / ".local/bin" / name)
     found.append(data_bin_dir() / name)

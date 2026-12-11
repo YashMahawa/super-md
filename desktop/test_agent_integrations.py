@@ -161,6 +161,62 @@ class IntegrationTest(unittest.TestCase):
         appimage.write_text("#!/bin/sh\n"); appimage.chmod(0o755)
         self.assertEqual(ai.validate_launcher(str(appimage)), str(appimage))
 
+    @unittest.skipIf(os.name == "nt", "POSIX symlinks and modes")
+    def test_launcher_links_and_path_matches_are_checked_like_explicit_ones(self):
+        bin_dir = self.home / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "reze").symlink_to("/bin/true")
+        with self.assertRaises(ai.IntegrationError):
+            ai.validate_launcher(str(bin_dir / "reze"))
+        # The PATH fallback used to skip validation entirely.
+        with patch.dict(os.environ, {"PATH": str(bin_dir)}):
+            with self.assertRaises(ai.IntegrationError):
+                ai.default_launcher()
+        shared = self.home / "shared"
+        shared.mkdir()
+        (shared / "reze").write_text("#!/bin/sh\n"); (shared / "reze").chmod(0o777)
+        with patch.dict(os.environ, {"PATH": str(shared)}):
+            with self.assertRaises(ai.IntegrationError):
+                ai.default_launcher()
+        # A link to a real Reze install (or AppImage) still works, unresolved.
+        opt = self.home / "opt"
+        opt.mkdir()
+        appimage = opt / "Reze-0.8.0-x86_64.AppImage"
+        appimage.write_text("#!/bin/sh\n"); appimage.chmod(0o755)
+        good = self.home / "good"
+        good.mkdir()
+        (good / "reze").symlink_to(appimage)
+        self.assertEqual(ai.validate_launcher(str(good / "reze")), str(good / "reze"))
+        with patch.dict(os.environ, {"PATH": str(good)}):
+            self.assertEqual(ai.default_launcher(), str(good / "reze"))
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlinks")
+    def test_uninstall_never_follows_preference_links(self):
+        secret = self.home / "secret.txt"
+        secret.write_text("private")
+        ai.install(["cursor"], LAUNCHER)
+        folder = Path(ai.load_record()["clients"]["cursor"]["skillDir"])
+        prefs = folder / "references/local-preferences.md"
+        prefs.unlink(missing_ok=True)
+        prefs.symlink_to(secret)
+        results = ai.uninstall(None)
+        self.assertNotIn("keptPreferences", results[0])
+        self.assertFalse((folder.parent / f"{folder.name}-local-preferences.md").exists())
+        self.assertEqual(secret.read_text(), "private")
+
+        # A link planted where the kept copy goes is replaced, not written through.
+        ai.install(["cursor"], LAUNCHER)
+        prefs.write_text("SI units\n")
+        victim = self.home / "victim.txt"
+        victim.write_text("untouched")
+        keep = folder.parent / f"{folder.name}-local-preferences.md"
+        keep.symlink_to(victim)
+        results = ai.uninstall(None)
+        self.assertEqual(results[0]["keptPreferences"], str(keep))
+        self.assertFalse(keep.is_symlink())
+        self.assertEqual(keep.read_text(), "SI units\n")
+        self.assertEqual(victim.read_text(), "untouched")
+
     def test_skill_copy_never_follows_a_preferences_link(self):
         secret = self.home / "secret.txt"
         secret.write_text("private")

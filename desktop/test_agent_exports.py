@@ -23,9 +23,35 @@ class AgentExportsTest(unittest.TestCase):
         import sys
         from unittest.mock import patch
         engine = self.root / "resources" / "desktop" / ("smd-engine.exe" if os.name == "nt" else "smd-engine")
-        engine.parent.mkdir(parents=True);engine.write_bytes(b"test executable")
+        engine.parent.mkdir(parents=True);engine.write_bytes(b"test executable");engine.chmod(0o755)
         with patch.object(sys, "frozen", True, create=True), patch.object(sys, "_MEIPASS", str(self.root), create=True):
             self.assertEqual(find_engine(), engine.resolve())
+
+    @unittest.skipIf(os.name == "nt", "POSIX ownership and mode checks")
+    def test_fallback_engines_pass_the_same_trust_checks_as_engine_flag(self):
+        from unittest.mock import patch
+        from agent_documents import AgentDocumentError
+        tool = self.root / "custom-tool.sh"
+        tool.write_text("#!/bin/sh\n"); tool.chmod(0o777)
+        shared = self.root / "shared" / "smd-engine"
+        shared.parent.mkdir(); shared.write_text("#!/bin/sh\n"); shared.chmod(0o777)
+        link = self.root / "link" / "smd-engine"
+        link.parent.mkdir(); link.symlink_to("/bin/true")
+        for planted in (tool, shared, link):
+            with patch.dict(os.environ, {"SUPERMD_ENGINE": str(planted)}):
+                with self.assertRaises(AgentDocumentError, msg=str(planted)):
+                    find_engine()
+        # An untrusted engine on PATH is skipped, never returned.
+        with patch.dict(os.environ, {"SUPERMD_ENGINE": "", "APPDIR": "", "PATH": str(shared.parent)}):
+            try:
+                found = find_engine()
+            except AgentDocumentError:
+                found = None
+            self.assertNotEqual(found, shared.resolve())
+        trusted = self.root / "trusted" / "smd-engine"
+        trusted.parent.mkdir(); trusted.write_text("#!/bin/sh\n"); trusted.chmod(0o755)
+        with patch.dict(os.environ, {"SUPERMD_ENGINE": str(trusted)}):
+            self.assertEqual(find_engine(), trusted.resolve())
 
     @classmethod
     def setUpClass(cls):
