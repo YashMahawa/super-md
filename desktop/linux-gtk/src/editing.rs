@@ -166,6 +166,19 @@ fn line_span(buffer: &gtk::TextBuffer, from: i32, to: i32) -> (i32, i32) {
     (start.offset(), end.offset())
 }
 
+/// The text before the caret and up to the end of the line after the
+/// caret's, as the shared auto-pairing reads them.
+fn pair_context(buffer: &gtk::TextBuffer, caret: i32) -> (String, String) {
+    let mut end = buffer.iter_at_offset(caret);
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    if end.forward_line() && !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    (slice(buffer, 0, caret), slice(buffer, caret, end.offset()))
+}
+
 fn char_at(buffer: &gtk::TextBuffer, offset: i32) -> Option<char> {
     (offset >= 0 && offset < buffer.char_count()).then(|| buffer.iter_at_offset(offset).char())
 }
@@ -345,12 +358,14 @@ fn on_key(document: &Rc<DocumentWindow>, state: &Rc<Editing>, key: gdk::Key, mod
                 return true;
             }
             // Delete an empty auto-paired pair at once.
-            let (before, after) = (char_at(&buffer, caret - 1), char_at(&buffer, caret));
-            if let (Some(open), Some(close)) = (before, after) {
-                if edit::pair(open) == Some(close) && "([{\"`$".contains(open) {
-                    apply(&buffer, caret - 1, &format!("{open}{close}"), "", (0, 0));
-                    return true;
-                }
+            if !auto_pair() {
+                return false;
+            }
+            let (before, after) = pair_context(&buffer, caret);
+            if let Some((back, forward)) = edit::backspace_pair(&before, &after) {
+                let (from, to) = (caret - back as i32, caret + forward as i32);
+                apply(&buffer, from, &slice(&buffer, from, to), "", (0, 0));
+                return true;
             }
             false
         }
@@ -373,21 +388,20 @@ fn typed_char(document: &Rc<DocumentWindow>, state: &Rc<Editing>, typed: char) -
         apply(&buffer, from, &inner, &format!("{typed}{inner}{close}"), (1, 1 + length));
         return true;
     }
-    let (before, after) = (char_at(&buffer, caret - 1), char_at(&buffer, caret));
-    if pairing && edit::steps_over(typed, after) && !(typed == '*' && before != Some('*') && after == Some('*') && char_at(&buffer, caret + 1) != Some('*')) {
-        buffer.place_cursor(&buffer.iter_at_offset(caret + 1));
-        return true;
-    }
-    if pairing && edit::should_pair(typed, before, after) {
-        let close = edit::pair(typed).unwrap();
-        buffer.begin_user_action();
-        buffer.insert_at_cursor(&format!("{typed}{close}"));
-        buffer.end_user_action();
-        buffer.place_cursor(&buffer.iter_at_offset(caret + 1));
-        if typed == '[' && before == Some('[') {
-            open_menu(document, state, MenuKind::Wiki, caret + 1);
+    let before = char_at(&buffer, caret - 1);
+    if pairing && (edit::pair(typed).is_some() || ")]}".contains(typed)) {
+        let (text_before, text_after) = pair_context(&buffer, caret);
+        if let Some(change) = edit::type_pair(typed, &text_before, &text_after) {
+            let from = caret - change.delete_before as i32;
+            let to = caret + change.delete_after as i32;
+            let old = slice(&buffer, from, to);
+            let caret_at = change.caret;
+            apply(&buffer, from, &old, &change.insert, (caret_at, caret_at));
+            if typed == '[' && before == Some('[') {
+                open_menu(document, state, MenuKind::Wiki, from + caret_at as i32);
+            }
+            return true;
         }
-        return true;
     }
     if typed == '/' && before.is_none_or(char::is_whitespace) {
         let weak = Rc::downgrade(document);

@@ -38,7 +38,7 @@ use windows_sys::Win32::UI::Controls::{
 };
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_SHIFT,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint,
@@ -3481,6 +3481,13 @@ impl Window {
             (WM_KEYDOWN, 13 | 32 | 66 | 73 | 75 | 86) if GetKeyState(VK_CONTROL as i32) < 0 => {
                 event.wParam
             }
+            (WM_KEYDOWN, 8)
+                if GetKeyState(VK_CONTROL as i32) >= 0
+                    && GetKeyState(VK_MENU as i32) >= 0
+                    && self.session.borrow().preferences.auto_pair =>
+            {
+                event.wParam
+            }
             (WM_CHAR, 13 | 47) => event.wParam,
             (WM_CHAR, key)
                 if char::from_u32(key as u32)
@@ -3541,6 +3548,7 @@ impl Window {
             (WM_KEYDOWN, 73) => Some(editing::toggle_inline(&text, start, end, "*")),
             (WM_KEYDOWN, 75) => Some(editing::make_link(&text, start, end)),
             (WM_CHAR, 13) => editor::enter_edit(&text, start, end),
+            (WM_KEYDOWN, 8) => editor::backspace_edit(&text, start, end),
             (WM_CHAR, key) if self.session.borrow().preferences.auto_pair => {
                 char::from_u32(key as u32).and_then(|ch| editor::pair_edit(&text, start, end, ch))
             }

@@ -65,12 +65,18 @@ internal object MarkdownEditing {
 
     fun task(line: String): String? = call(request("task", "line" to line)) as? String
 
-    data class Pairing(val close: Char?, val pairs: Boolean, val stepsOver: Boolean)
+    /** An auto-pair edit around the caret, in UTF-16 units: see smd_document::editing::type_pair. */
+    data class PairEdit(val deleteBefore: Int, val deleteAfter: Int, val insert: String, val caret: Int)
 
-    fun pairing(typed: Char, before: Char?, after: Char?): Pairing? = (call(request("pair", "typed" to typed.toString(),
-        "before" to before?.toString(), "after" to after?.toString())) as? JSONObject)?.let {
-        Pairing(it.optString("close").firstOrNull(), it.optBoolean("pairs"), it.optBoolean("stepsOver"))
+    /** What typing [typed] between [before] (the note up to the caret) and [after] (to the next line's end) replaces. */
+    fun typePair(typed: Char, before: String, after: String): PairEdit? = (call(request("typePair", "typed" to typed.toString(),
+        "before" to before, "after" to after)) as? JSONObject)?.let {
+        PairEdit(it.getInt("deleteBefore"), it.getInt("deleteAfter"), it.getString("insert"), it.getInt("caret"))
     }
+
+    /** Units before and after the caret a Backspace in an empty pair removes (`(|)`, `**|**`). */
+    fun backspacePair(before: String, after: String): Pair<Int, Int>? =
+        (call(request("backspacePair", "before" to before, "after" to after)) as? JSONArray)?.let { it.getInt(0) to it.getInt(1) }
 
     fun paste(clip: String, selection: String, before: String, cards: Boolean): String? =
         call(request("paste", "clip" to clip, "selection" to selection, "before" to before, "cards" to cards)) as? String

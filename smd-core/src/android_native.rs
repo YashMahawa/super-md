@@ -209,6 +209,25 @@ pub fn edit_json(request: &str) -> String {
             json!({ "close": close.map(String::from), "pairs": pairs,
                     "stepsOver": open.is_some_and(|open| edit::steps_over(open, character("after"))) })
         }
+        // Auto-pairing as the desktop editors do it: what typing `typed`
+        // between `before` and `after` replaces around the caret.
+        "typePair" => {
+            let (before, after) = (text("before"), text("after"));
+            character("typed").and_then(|typed| edit::type_pair(typed, &before, &after)).map_or(Value::Null, |change| {
+                let back: String = before.chars().rev().take(change.delete_before).collect();
+                let forward: String = after.chars().take(change.delete_after).collect();
+                json!({ "deleteBefore": back.encode_utf16().count(), "deleteAfter": forward.encode_utf16().count(),
+                        "insert": change.insert, "caret": to_units(&change.insert, change.caret) })
+            })
+        }
+        "backspacePair" => {
+            let (before, after) = (text("before"), text("after"));
+            edit::backspace_pair(&before, &after).map_or(Value::Null, |(back, forward)| {
+                let back: String = before.chars().rev().take(back).collect();
+                let forward: String = after.chars().take(forward).collect();
+                json!([back.encode_utf16().count(), forward.encode_utf16().count()])
+            })
+        }
         "paste" => edit::paste_text(&text("clip"), &text("selection"), &text("before"), request["cards"].as_bool().unwrap_or(true))
             .map_or(Value::Null, Value::from),
         "inCode" => json!(edit::in_code(&text("before"))),
@@ -444,6 +463,14 @@ mod tests {
         let video: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"youtube","url":"https://youtu.be/dQw4w9WgXcQ?t=42","title":""}"#)).unwrap();
         assert_eq!(video["id"], "dQw4w9WgXcQ");
         assert_eq!(video["start"], 42);
+        // Auto-pairing: the second `*` after "😀 *" makes `**|**`.
+        let bold: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"typePair","typed":"*","before":"😀 *","after":""}"#)).unwrap();
+        assert_eq!(bold, serde_json::json!({ "deleteBefore": 0, "deleteAfter": 0, "insert": "***", "caret": 1 }));
+        let step: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"typePair","typed":"$","before":"$x","after":"$"}"#)).unwrap();
+        assert_eq!(step["deleteAfter"], 1);
+        let back: serde_json::Value = serde_json::from_str(&edit_json(r#"{"op":"backspacePair","before":"😀 $$","after":"$$"}"#)).unwrap();
+        assert_eq!(back, serde_json::json!([1, 1]));
+        assert_eq!(edit_json(r#"{"op":"typePair","typed":"*","before":"a","after":""}"#), "null");
     }
 
     #[test]

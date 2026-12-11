@@ -18,28 +18,58 @@ pub fn char_to_utf16(text: &str, offset: usize) -> usize {
 }
 
 pub fn pair_edit(text: &str, start: usize, end: usize, typed: char) -> Option<Edit> {
-    let before = start
-        .checked_sub(1)
-        .and_then(|index| text.chars().nth(index));
-    let after = text.chars().nth(end);
-    if start == end && editing::steps_over(typed, after) {
+    if start == end {
+        let (before, after) = split_line_context(text, start);
+        let change = editing::type_pair(typed, &before, &after)?;
+        let from = start - change.delete_before;
+        let caret = from + change.caret;
         return Some(Edit {
-            start,
-            end,
-            text: String::new(),
-            select: (start + 1, start + 1),
+            start: from,
+            end: start + change.delete_after,
+            text: change.insert,
+            select: (caret, caret),
         });
     }
     let close = editing::pair(typed)?;
-    if start == end && !editing::should_pair(typed, before, after) {
-        return None;
-    }
     let inner: String = text.chars().skip(start).take(end - start).collect();
     Some(Edit {
         start,
         end,
         text: format!("{typed}{inner}{close}"),
         select: (start + 1, end + 1),
+    })
+}
+
+/// The text before `caret` and up to the end of the line after the caret's,
+/// as the shared auto-pairing reads them.
+fn split_line_context(text: &str, caret: usize) -> (String, String) {
+    let before: String = text.chars().take(caret).collect();
+    let mut newlines = 0;
+    let after: String = text
+        .chars()
+        .skip(caret)
+        .take_while(|ch| {
+            if *ch == '\n' {
+                newlines += 1;
+            }
+            newlines < 2
+        })
+        .collect();
+    (before, after)
+}
+
+/// Backspace inside an empty auto-paired pair deletes both halves.
+pub fn backspace_edit(text: &str, start: usize, end: usize) -> Option<Edit> {
+    if start != end || start == 0 {
+        return None;
+    }
+    let (before, after) = split_line_context(text, start);
+    let (back, forward) = editing::backspace_pair(&before, &after)?;
+    Some(Edit {
+        start: start - back,
+        end: start + forward,
+        text: String::new(),
+        select: (start - back, start - back),
     })
 }
 
@@ -155,6 +185,31 @@ mod tests {
         let edit = pair_edit(text, 1, 2, '(').unwrap();
         assert_eq!(edit.text, "(x)");
         assert_eq!(edit.select, (2, 3));
+    }
+
+    #[test]
+    fn auto_pairs_bold_maths_and_fences_and_backspaces_pairs() {
+        fn typed(text: &str, caret: usize, keys: &str) -> (String, usize) {
+            let (mut text, mut caret) = (text.to_owned(), caret);
+            for key in keys.chars() {
+                let edit = pair_edit(&text, caret, caret, key).unwrap_or_else(|| Edit {
+                    start: caret,
+                    end: caret,
+                    text: key.to_string(),
+                    select: (caret + 1, caret + 1),
+                });
+                let chars: Vec<char> = text.chars().collect();
+                text = chars[..edit.start].iter().chain(edit.text.chars().collect::<Vec<_>>().iter()).chain(chars[edit.end..].iter()).collect();
+                caret = edit.select.0;
+            }
+            (text, caret)
+        }
+        assert_eq!(typed("🧪 ", 2, "**"), ("🧪 ****".into(), 4));
+        assert_eq!(typed("", 0, "$$"), ("$$$$".into(), 2));
+        assert_eq!(typed("", 0, "```"), ("```\n```".into(), 3));
+        let edit = backspace_edit("🧪 ****", 4, 4).unwrap();
+        assert_eq!((edit.start, edit.end), (3, 5));
+        assert!(backspace_edit("ab", 1, 1).is_none());
     }
 
     #[test]

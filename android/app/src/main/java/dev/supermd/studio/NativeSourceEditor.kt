@@ -25,6 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.core.widget.doAfterTextChanged
 
+/** Characters that open an auto-paired pair or Markdown run (see smd_document::editing::type_pair). */
+private const val PAIR_OPENERS = "([{\"`$*_~="
+
 /** Android owns IME composition, selection, scrolling and the undo history. */
 internal open class NativeSourceEditor(
     context: Context,
@@ -232,13 +235,18 @@ internal open class NativeSourceEditor(
         private var removed = 0
         private var added = 0
         private var markerLine: Pair<Int, String>? = null
+        private var emptyPair: Pair<Int, Int>? = null
         override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) {
             markerLine = null
+            emptyPair = null
             // A single Backspace right after a list marker takes the whole marker.
             if (!updating && !smartBusy && smartEditing && count == 1 && after == 0) {
                 val lineStart = text.lastIndexOf('\n', start - 1) + 1
                 val lineEnd = text.indexOf('\n', start).let { if (it < 0) text.length else it }
                 if (start + 1 <= lineEnd) markerLine = lineStart to text.subSequence(lineStart, lineEnd).toString()
+                // Backspace (caret just after the character) in an empty pair takes both halves.
+                if (selectionStart == start + 1 && selectionEnd == start + 1 && text[start] in PAIR_OPENERS)
+                    emptyPair = MarkdownEditing.backspacePair(text.substring(0, start + 1), afterContext(text, start + 1))
             }
         }
         override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) {
@@ -249,8 +257,14 @@ internal open class NativeSourceEditor(
             smartBusy = true
             try {
                 val deleted = markerLine
-                if (removed == 1 && added == 0 && deleted != null) backspaceMarker(editable, deleted.first, deleted.second, start)
-                else if (removed == 0 && added == 1 && start in editable.indices) typed(editable, start, editable[start])
+                val pair = emptyPair
+                if (removed == 1 && added == 0 && deleted != null && backspaceMarker(editable, deleted.first, deleted.second, start)) Unit
+                else if (removed == 1 && added == 0 && pair != null) {
+                    val from = (start - (pair.first - 1)).coerceAtLeast(0)
+                    val to = (start + pair.second).coerceAtMost(editable.length)
+                    if (from < to) editable.delete(from, to)
+                    setSelection(from)
+                } else if (removed == 0 && added == 1 && start in editable.indices) typed(editable, start, editable[start])
             } finally {
                 smartBusy = false
             }
@@ -300,14 +314,24 @@ internal open class NativeSourceEditor(
         }
     }
 
-    private fun backspaceMarker(editable: android.text.Editable, lineStart: Int, line: String, deletedAt: Int) {
+    /** Whether the Backspace took a whole list marker. */
+    private fun backspaceMarker(editable: android.text.Editable, lineStart: Int, line: String, deletedAt: Int): Boolean {
         val caret = deletedAt + 1 - lineStart
-        val units = MarkdownEditing.backspace(line, caret) ?: return
+        val units = MarkdownEditing.backspace(line, caret) ?: return false
         val from = (lineStart + caret - units).coerceAtLeast(lineStart)
         if (units > 1 && from < deletedAt) {
             editable.delete(from, deletedAt)
             setSelection(from)
+            return true
         }
+        return false
+    }
+
+    /** The text from [at] to the end of the line after [at]'s, as auto-pairing reads it. */
+    private fun afterContext(text: CharSequence, at: Int): String {
+        val lineEnd = text.indexOf('\n', at).let { if (it < 0) text.length else it }
+        val nextEnd = if (lineEnd >= text.length) lineEnd else text.indexOf('\n', lineEnd + 1).let { if (it < 0) text.length else it }
+        return text.subSequence(at, nextEnd).toString()
     }
 
     private fun typed(editable: android.text.Editable, at: Int, character: Char) {
@@ -331,18 +355,15 @@ internal open class NativeSourceEditor(
             return
         }
         val before = editable.getOrNull(at - 1)
-        val after = editable.getOrNull(at + 1)
         if (character == '/' && (before == null || before == '\n')) onTrigger?.invoke("slash", at + 1)
         if (character == '[' && before == '[') onTrigger?.invoke("wikilink", at + 1)
         if (character.code < 32 || character.isLetterOrDigit() || character == ' ') return
-        val pairing = MarkdownEditing.pairing(character, before, after) ?: return
-        if (pairing.stepsOver) {
-            editable.delete(at + 1, at + 2)
-            setSelection(at + 1)
-        } else if (pairing.pairs && pairing.close != null) {
-            editable.insert(at + 1, pairing.close.toString())
-            setSelection(at + 1)
-        }
+        if (character !in PAIR_OPENERS && character !in ")]}") return
+        val pair = MarkdownEditing.typePair(character, editable.substring(0, at), afterContext(editable, at + 1)) ?: return
+        val from = (at - pair.deleteBefore).coerceAtLeast(0)
+        val to = (at + 1 + pair.deleteAfter).coerceAtMost(editable.length)
+        editable.replace(from, to, pair.insert)
+        setSelection((from + pair.caret).coerceAtMost(editable.length))
     }
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {

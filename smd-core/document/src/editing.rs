@@ -273,6 +273,166 @@ pub fn steps_over(typed: char, after: Option<char>) -> bool {
     after == Some(typed) && ")]}\"`$*'".contains(typed)
 }
 
+/// An auto-pair edit around the caret: `delete_before` characters before it
+/// and `delete_after` after it become `insert`, with the caret `caret`
+/// characters into `insert`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairEdit {
+    pub delete_before: usize,
+    pub delete_after: usize,
+    pub insert: String,
+    pub caret: usize,
+}
+
+/// Markdown delimiters that pair as runs (`**`, `$$`, ```` ``` ````), with
+/// the longest run that still grows as a pair.
+fn run_cap(c: char) -> Option<usize> {
+    match c {
+        '`' | '*' | '_' => Some(3),
+        '$' | '~' | '=' => Some(2),
+        _ => None,
+    }
+}
+
+/// Where a delimiter run may open: line start, space or an opening bracket.
+fn opens_run(c: Option<char>) -> bool {
+    c.is_none_or(|c| c.is_whitespace() || "([{<\"'".contains(c))
+}
+
+fn free_after(c: Option<char>) -> bool {
+    c.is_none_or(|c| c.is_whitespace() || ")]}.,;:!?".contains(c))
+}
+
+/// Whether the line after `before` is inside a fenced code block (fences on
+/// earlier lines only, so the fence being typed does not count).
+fn in_fence(before: &str) -> bool {
+    let earlier = before.rfind('\n').map_or("", |at| &before[..at]);
+    earlier
+        .lines()
+        .filter(|line| line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~"))
+        .count()
+        % 2
+        == 1
+}
+
+/// What typing `typed` (no selection) between `before` and `after` does
+/// beyond inserting it, or `None` for a plain insert. Brackets and quotes
+/// pair; `**`, `__`, `~~`, `==` and `$$` grow as balanced pairs from inside
+/// an empty pair or after the first delimiter; a closer already next to the
+/// caret is stepped over; three backticks or tildes alone on a line open a
+/// fenced block with its closing fence. Inside a fenced block only brackets
+/// and quotes pair.
+pub fn type_pair(typed: char, before: &str, after: &str) -> Option<PairEdit> {
+    let prev = before.chars().next_back();
+    let next = after.chars().next();
+    let step = || PairEdit { delete_before: 0, delete_after: 1, insert: typed.to_string(), caret: 1 };
+    if prev == Some('\\') {
+        return None;
+    }
+    let fenced = in_fence(before);
+    match typed {
+        ')' | ']' | '}' => return (next == Some(typed)).then(step),
+        '(' | '[' | '{' => {
+            let close = pair(typed)?;
+            return free_after(next).then(|| PairEdit { delete_before: 0, delete_after: 0, insert: format!("{typed}{close}"), caret: 1 });
+        }
+        '"' => {
+            if next == Some('"') {
+                return Some(step());
+            }
+            let word_before = prev.is_some_and(char::is_alphanumeric);
+            return (free_after(next) && !word_before)
+                .then(|| PairEdit { delete_before: 0, delete_after: 0, insert: "\"\"".into(), caret: 1 });
+        }
+        _ => {}
+    }
+    let cap = run_cap(typed)?;
+    let line_before = before.rsplit('\n').next().unwrap_or_default();
+    let line_after = after.split('\n').next().unwrap_or_default();
+    // Inside inline code only the backtick itself is Markdown.
+    let inline_code = line_before.matches('`').count() % 2 == 1;
+    if fenced || (inline_code && typed != '`') {
+        return None;
+    }
+    let b = line_before.chars().rev().take_while(|&c| c == typed).count();
+    let a = line_after.chars().take_while(|&c| c == typed).count();
+    let run_start = line_before.chars().rev().nth(b);
+    let after_run = line_after.chars().nth(a);
+    let double = |count: usize| PairEdit {
+        delete_before: 0,
+        delete_after: 0,
+        insert: typed.to_string().repeat(1 + count),
+        caret: 1,
+    };
+    if a > 0 {
+        let empty = a == b && opens_run(run_start) && run_start != Some('\\');
+        if !empty {
+            // `**bold|**` or `$x|$`: step over the closer, unless the run
+            // after the caret opens something (`$5 and |$x$`).
+            return (b > 0 || !opens_run(prev)).then(step);
+        }
+        let alone = line_before.chars().rev().skip(b).all(|c| c == ' ' || c == '\t')
+            && line_after.chars().skip(a).all(char::is_whitespace);
+        if b == 2 && alone {
+            let indent: String = line_before.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+            return Some(match typed {
+                // ``|`` alone on a line: a fenced block, caret on the info string.
+                '`' | '~' => PairEdit {
+                    delete_before: 0,
+                    delete_after: a,
+                    insert: format!("{typed}\n{indent}{}", typed.to_string().repeat(3)),
+                    caret: 1,
+                },
+                // `***`, `___` or `===` alone: a rule or heading underline.
+                _ => PairEdit { delete_before: 0, delete_after: a, insert: typed.to_string(), caret: 1 },
+            });
+        }
+        // Growing an empty pair: `$|$` to `$$|$$`, `**|**` to `***|***`.
+        return (b < cap).then(|| double(1));
+    }
+    match b {
+        // A lone delimiter: only code and maths pair at once (`*` stays
+        // single for bullets and italics, `_` for snake_case).
+        0 => {
+            let word_before = prev.is_some_and(char::is_alphanumeric);
+            (matches!(typed, '`' | '$') && free_after(next) && !word_before).then(|| double(1))
+        }
+        // The second delimiter of `**`, `__`, `~~`, `==` or `$$`: both closers.
+        1 => (opens_run(run_start) && free_after(after_run)).then(|| double(2)),
+        _ => None,
+    }
+}
+
+/// Characters to delete before and after the caret for a Backspace inside
+/// an empty auto-paired pair (`(|)`, `"|"`, `$$|$$`, `**|**`), or `None`
+/// for an ordinary Backspace. An empty fenced block typed as one goes whole.
+pub fn backspace_pair(before: &str, after: &str) -> Option<(usize, usize)> {
+    let prev = before.chars().next_back()?;
+    let next = after.chars().next()?;
+    let line_before = before.rsplit('\n').next().unwrap_or_default();
+    if matches!((prev, next), ('(', ')') | ('[', ']') | ('{', '}') | ('"', '"')) {
+        let escaped = line_before.chars().rev().nth(1) == Some('\\');
+        return (!escaped).then_some((1, 1));
+    }
+    if prev != next && next == '\n' && (prev == '`' || prev == '~') {
+        let indent: String = line_before.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let fence = prev.to_string().repeat(3);
+        let closing = format!("\n{indent}{fence}");
+        let rest = after.strip_prefix(&closing)?;
+        return (line_before == format!("{indent}{fence}") && rest.chars().next().is_none_or(|c| c == '\n'))
+            .then(|| (3, closing.chars().count()));
+    }
+    run_cap(prev)?;
+    if prev != next || in_fence(before) {
+        return None;
+    }
+    let line_after = after.split('\n').next().unwrap_or_default();
+    let b = line_before.chars().rev().take_while(|&c| c == prev).count();
+    let a = line_after.chars().take_while(|&c| c == prev).count();
+    let run_start = line_before.chars().rev().nth(b);
+    (a == b && opens_run(run_start)).then_some((1, 1))
+}
+
 pub fn is_url(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://"))
@@ -788,6 +948,88 @@ mod tests {
         assert!(!should_pair('*', Some(' '), None));
         assert!(steps_over(')', Some(')')));
         assert!(!steps_over(')', Some('x')));
+    }
+
+    /// Types `keys` into `start` (caret at `|`) as an editor with
+    /// auto-pairing does, Backspace as `\u{8}`.
+    fn typed(start: &str, keys: &str) -> String {
+        let at = start.find('|').unwrap();
+        let (mut before, mut after) = (start[..at].to_owned(), start[at + 1..].to_owned());
+        for key in keys.chars() {
+            if key == '\u{8}' {
+                let (back, forward) = backspace_pair(&before, &after).unwrap_or((1, 0));
+                for _ in 0..back {
+                    before.pop();
+                }
+                after = after.chars().skip(forward).collect();
+                continue;
+            }
+            match type_pair(key, &before, &after) {
+                Some(edit) => {
+                    for _ in 0..edit.delete_before {
+                        before.pop();
+                    }
+                    after = after.chars().skip(edit.delete_after).collect();
+                    let head: String = edit.insert.chars().take(edit.caret).collect();
+                    let tail: String = edit.insert.chars().skip(edit.caret).collect();
+                    before.push_str(&head);
+                    after = tail + &after;
+                }
+                None => before.push(key),
+            }
+        }
+        format!("{before}|{after}")
+    }
+
+    #[test]
+    fn auto_pairs_markdown_runs_as_balanced_pairs() {
+        assert_eq!(typed("|", "**"), "**|**");
+        assert_eq!(typed("|", "**bold**"), "**bold**|");
+        assert_eq!(typed("a |", "*it*"), "a *it*|");
+        assert_eq!(typed("|", "* item"), "* item|");
+        assert_eq!(typed("|", "$"), "$|$");
+        assert_eq!(typed("|", "$$"), "$$|$$");
+        assert_eq!(typed("|", "$$x$$"), "$$x$$|");
+        assert_eq!(typed("|", "$x$"), "$x$|");
+        assert_eq!(typed("costs |", "5$"), "costs 5$|");
+        assert_eq!(typed("|", "~~"), "~~|~~");
+        assert_eq!(typed("|", "~~gone~~"), "~~gone~~|");
+        assert_eq!(typed("|", "==hi=="), "==hi==|");
+        assert_eq!(typed("|", "__b__"), "__b__|");
+        assert_eq!(typed("|", "snake_case"), "snake_case|");
+        assert_eq!(typed("|", "`code`"), "`code`|");
+        assert_eq!(typed("|", "``"), "``|``");
+        assert_eq!(typed("|", "```"), "```|\n```");
+        assert_eq!(typed("  |", "```py"), "  ```py|\n  ```");
+        assert_eq!(typed("say |", "```"), "say ```|```");
+        assert_eq!(typed("|", "***"), "***|");
+        assert_eq!(typed("|", "___"), "___|");
+        assert_eq!(typed("|", "~~~"), "~~~|\n~~~");
+        assert_eq!(typed("|", "(x)"), "(x)|");
+        assert_eq!(typed("|", "[["), "[[|]]");
+        assert_eq!(typed("|", "\"q\""), "\"q\"|");
+        assert_eq!(typed("don|", "'t"), "don't|");
+        assert_eq!(typed("\\|", "*"), "\\*|");
+        assert_eq!(typed("\\|", "$"), "\\$|");
+        // Inside a fence or inline code, Markdown delimiters stay literal.
+        assert_eq!(typed("```\n|", "**$"), "```\n**$|");
+        assert_eq!(typed("```\nx\n|", "```"), "```\nx\n```|");
+        assert_eq!(typed("`a |", "*"), "`a *|");
+        assert_eq!(typed("```\n|", "("), "```\n(|)");
+    }
+
+    #[test]
+    fn backspace_deletes_empty_pairs_only() {
+        assert_eq!(typed("|", "(\u{8}"), "|");
+        assert_eq!(typed("|", "**\u{8}"), "*|*");
+        assert_eq!(typed("|", "**\u{8}\u{8}"), "|");
+        assert_eq!(typed("|", "$$\u{8}\u{8}"), "|");
+        assert_eq!(typed("|", "```\u{8}"), "|");
+        assert_eq!(typed("|", "~~\u{8}"), "~|~");
+        assert_eq!(typed("**b|**", "\u{8}"), "**|**");
+        assert_eq!(typed("**b*|*", "\u{8}"), "**b|*");
+        assert_eq!(typed("\\(|)", "\u{8}"), "\\|)");
+        assert_eq!(backspace_pair("a", "b"), None);
     }
 
     #[test]
