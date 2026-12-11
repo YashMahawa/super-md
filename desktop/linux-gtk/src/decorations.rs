@@ -27,6 +27,8 @@ pub(super) enum Kind {
     /// Live's list bullet, drawn as Read's marker before the item text at
     /// the band's start, by nesting depth.
     Bullet(u8),
+    /// Read's task checkbox over its transparent `☐`/`☑`: checked or not.
+    Task(bool),
 }
 
 pub(super) struct Decoration {
@@ -145,6 +147,52 @@ fn draw_bullet(view: &gtk::TextView, snapshot: &gtk::Snapshot, at: &gtk::TextIte
     snapshot.translate(&graphene::Point::new(x as f32, top as f32));
     snapshot.append_layout(&layout, &view.color());
     snapshot.restore();
+}
+
+/// A task's checkbox (`task_box`) over the transparent glyph at `at`, whose
+/// advance is the box's side: an outline in the muted ink, or the accent
+/// filled with an on-accent check mark.
+fn draw_task(view: &gtk::TextView, snapshot: &gtk::Snapshot, at: &gtk::TextIter, checked: bool) {
+    use gtk::pango;
+    let glyph = view.iter_location(at);
+    let size = f64::from(glyph.width());
+    if size < 2.0 {
+        return;
+    }
+    let em = size / crate::task_box::SIZE;
+    // The baseline and x-height of the text after the box (the glyph's own
+    // run is scaled), measured as `draw_bullet` does.
+    let mut text_at = at.clone();
+    text_at.forward_char();
+    let line = view.iter_location(&text_at);
+    let probe = view.create_pango_layout(Some("x"));
+    let (ink, _) = probe.extents();
+    let scale = f64::from(pango::SCALE);
+    let baseline = f64::from(probe.baseline()) / scale;
+    let x_height = baseline - f64::from(ink.y()) / scale;
+    let task = crate::task_box::TaskBox::new(em, f64::from(glyph.x()), f64::from(line.y()) + baseline, x_height);
+    // Whole pixels at 100 %, so the outline's edges stay crisp.
+    let (x, y, side) = (task.x.round() as f32, task.y.round() as f32, task.size.round() as f32);
+    let rect = graphene::Rect::new(x, y, side, side);
+    let shape = gsk::RoundedRect::from_rect(rect, task.radius as f32);
+    if checked {
+        snapshot.push_rounded_clip(&shape);
+        snapshot.append_color(&crate::appearance::Skin::role("primary"), &rect);
+        snapshot.pop();
+        let box_at = crate::task_box::TaskBox { x: f64::from(x), y: f64::from(y), size: f64::from(side), ..task };
+        let [first, corner, last] = box_at.check();
+        let path = gsk::PathBuilder::new();
+        path.move_to(first.0 as f32, first.1 as f32);
+        path.line_to(corner.0 as f32, corner.1 as f32);
+        path.line_to(last.0 as f32, last.1 as f32);
+        let stroke = gsk::Stroke::new(box_at.check_stroke as f32);
+        stroke.set_line_cap(gsk::LineCap::Round);
+        stroke.set_line_join(gsk::LineJoin::Round);
+        snapshot.append_stroke(&path.to_path(), &stroke, &crate::appearance::Skin::role("on-primary"));
+    } else {
+        let border = task.border as f32;
+        snapshot.append_border(&shape, &[border; 4], &[crate::appearance::Skin::role("muted"); 4]);
+    }
 }
 
 /// Whether text's first strong character is right-to-left (Hebrew, Arabic,
@@ -443,6 +491,7 @@ mod imp {
                             }
                             draw_bullet(view.upcast_ref(), snapshot, &from, depth);
                         }
+                        Kind::Task(checked) => draw_task(view.upcast_ref(), snapshot, &from, checked),
                         Kind::Rule | Kind::HeadingRule(_) => {
                             if matches!(band.kind, Kind::Rule)
                                 && source_line.as_ref().is_some_and(|tag| from.has_tag(tag))

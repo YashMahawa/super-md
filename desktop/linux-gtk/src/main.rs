@@ -62,6 +62,7 @@ mod split_sync;
 mod shortcuts;
 mod tab_placement;
 mod table;
+mod task_box;
 mod wide;
 mod tabs;
 mod workspace;
@@ -2779,6 +2780,17 @@ fn preview_buffer_with(
         .line_height(0.5)
         .rise(-(em * 0.06 * f64::from(pango::SCALE)) as i32)
         .build();
+    // A task's `☐`/`☑` keeps its place in the text but is drawn as a box
+    // (`decorations::draw_task`); a done item's text is muted.
+    let task_glyph = gtk::TextTag::builder()
+        .scale(metrics.task_glyph_scale())
+        .line_height(0.5)
+        // Pango reads a zero alpha as "not set"; this is the least it draws.
+        .foreground_rgba(&gdk::RGBA::new(0.0, 0.0, 0.0, 2.0 / 65535.0))
+        .build();
+    let task_done = gtk::TextTag::builder()
+        .foreground_rgba(&crate::appearance::Skin::role("muted"))
+        .build();
     // `.code-disclosure > summary` spans the box; the copy button sits 8 px in.
     let code_header = gtk::TextTag::builder()
         .left_margin(8)
@@ -2827,6 +2839,8 @@ fn preview_buffer_with(
         &code_header,
         &bullet_tag,
         &hollow_tag,
+        &task_done,
+        &task_glyph,
         &code_pad,
         &dash_glue,
         &cell_slot,
@@ -3087,17 +3101,22 @@ fn preview_buffer_with(
                     }
                     text.push_str(&run.text["• ".len()..]);
                     offset += run.text.chars().count() as i32;
-                } else if position == 0
-                    && block.list_depth > 0
-                    && (run.text.starts_with("☐ ") || run.text.starts_with("☑ "))
+                } else if let Some((at, checked)) =
+                    reader_layout::task_at(&run.text).filter(|_| position == 0 && block.list_depth > 0)
                 {
-                    // A task's box hangs in the bullet's place, with the
-                    // bullet's en space before the text.
-                    let (task, rest) = run.text.split_at("☐ ".len());
+                    // A task's box hangs in the bullet's place (or after an
+                    // ordered item's number), with the bullet's en space
+                    // before the text.
+                    let (number, task) = run.text.split_at(at);
+                    let (task, rest) = task.split_at("☐ ".len());
+                    text.push_str(number);
                     text.push_str(task.trim_end());
                     text.push('\u{2002}');
                     text.push_str(rest);
                     offset += run.text.chars().count() as i32;
+                    let glyph = start + number.chars().count() as i32;
+                    ranges.push((task_glyph.clone(), glyph, glyph + 1));
+                    decorations.push(Decoration { start: glyph, end: glyph + 1, kind: Kind::Task(checked) });
                 } else if run.kind == RunKind::Code && block.kind != BlockKind::Code && !run.text.is_empty() {
                     text.push('\u{a0}');
                     text.push_str(&run.text);
@@ -3273,6 +3292,9 @@ fn preview_buffer_with(
             });
         } else if block.list_depth > 0 {
             if let Some(marker) = reader_layout::list_marker(block) {
+                if block.runs.first().and_then(|run| reader_layout::task_at(&run.text)).is_some_and(|(_, done)| done) {
+                    ranges.push((task_done.clone(), start, offset));
+                }
                 let tag = metrics.list_tag(&table, block.list_depth, &marker);
                 // Only the marker's line hangs; lines after display maths
                 // or images inside the item align with the item's text.
@@ -3830,6 +3852,33 @@ mod html_read_tests {
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).to_string();
         assert!(text.starts_with("See (1).") && text.contains("\u{2003}\u{2003}(1)") && !text.contains("\\label"), "{text}");
         assert_eq!(links::href_at(&buffer.iter_at_offset(5)).as_deref(), Some("#eq-euler"));
+    }
+
+    #[gtk::test]
+    fn task_boxes_keep_their_glyph_and_mute_done_items() {
+        use crate::decorations::Kind;
+        let blocks = smd_document::rich_presentation_html("- [ ] open\n- [x] done\n\n1. [ ] first\n");
+        let (buffer, _, decorations, ..) = preview_buffer(&blocks, 18.0, false, false);
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true).to_string();
+        assert!(text.contains("☐\u{2002}open") && text.contains("☑\u{2002}done") && text.contains("1. ☐\u{2002}first"), "{text:?}");
+        let tasks: Vec<(char, bool)> = decorations
+            .iter()
+            .filter_map(|band| match band.kind {
+                Kind::Task(checked) => Some((buffer.iter_at_offset(band.start).char(), checked)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tasks, [('☐', false), ('☑', true), ('☐', false)]);
+        // The glyph is not drawn (the box is); a done item's text is muted.
+        let ink = |at: i32| {
+            buffer.iter_at_offset(at).tags().iter().rev().find(|tag| tag.is_foreground_set()).map(|tag| tag.foreground_rgba().unwrap())
+        };
+        let glyph = text[..text.find('☐').unwrap()].chars().count() as i32;
+        assert!(ink(glyph).is_some_and(|rgba| rgba.alpha() < 0.01));
+        let done = text[..text.find("done").unwrap()].chars().count() as i32;
+        assert_eq!(ink(done), Some(crate::appearance::Skin::role("muted")));
+        let open = text[..text.find("open").unwrap()].chars().count() as i32;
+        assert_eq!(ink(open), None);
     }
 
     #[gtk::test]

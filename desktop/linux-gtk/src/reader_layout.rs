@@ -142,6 +142,14 @@ pub(super) fn bullet(depth: u8) -> char {
     }
 }
 
+/// Where a list item's first run has its task box (`☐ `/`☑ `, maybe after
+/// an ordered item's "3. "): the glyph's byte offset and whether it is ticked.
+pub(super) fn task_at(first: &str) -> Option<(usize, bool)> {
+    let digits = first.chars().take_while(char::is_ascii_digit).count();
+    let at = if digits > 0 && first[digits..].starts_with(". ") { digits + 2 } else { 0 };
+    crate::task_box::marker(&first[at..]).map(|checked| (at, checked))
+}
+
 /// Bullet glyphs are scaled up to Chromium's disc (about .36em across).
 pub(super) const BULLET_SCALE: f64 = 1.4;
 
@@ -152,8 +160,8 @@ pub(super) fn list_marker(block: &smd_document::Block) -> Option<String> {
     if first.starts_with("• ") {
         return Some(format!("{}\u{2002}", bullet(block.list_depth)));
     }
-    if let Some(task) = ["☐ ", "☑ "].into_iter().find(|task| first.starts_with(task)) {
-        return Some(format!("{}\u{2002}", task.trim_end()));
+    if let Some((at, _)) = task_at(first) {
+        return Some(format!("{}{}\u{2002}", &first[..at], &first[at..at + '☐'.len_utf8()]));
     }
     let digits = first.chars().take_while(char::is_ascii_digit).count();
     if digits > 0 && first[digits..].starts_with(". ") {
@@ -199,9 +207,25 @@ impl Metrics {
         Gap { fixed: 0.6 * self.em + 5.0, margin: self.em }
     }
 
+    /// A task's `☐`/`☑` is scaled so its advance is the drawn box's side
+    /// (`task_box::SIZE` em, whatever font the glyph falls back to); the
+    /// glyph itself is transparent, `decorations` draws the box over it.
+    pub(super) fn task_glyph_scale(&self) -> f64 {
+        let natural = self.advance("☐");
+        if natural > 0.0 { crate::task_box::SIZE * self.em / natural } else { 1.0 }
+    }
+
     fn width(&self, text: &str) -> i32 {
+        if let Some(at) = text.find(['☐', '☑']) {
+            let (before, after) = (&text[..at], &text[at + '☐'.len_utf8()..]);
+            return (self.advance(before) + crate::task_box::SIZE * self.em + self.advance(after)).round() as i32;
+        }
+        self.advance(text).round() as i32
+    }
+
+    fn advance(&self, text: &str) -> f64 {
         if text.is_empty() {
-            return 0;
+            return 0.0;
         }
         let layout = gtk::Label::new(None).create_pango_layout(Some(text));
         let mut description = pango::FontDescription::from_string(&self.family);
@@ -221,7 +245,7 @@ impl Metrics {
         }
         layout.set_attributes(Some(&attributes));
         let (_, logical) = layout.extents();
-        (f64::from(logical.width()) / f64::from(pango::SCALE)).round() as i32
+        f64::from(logical.width()) / f64::from(pango::SCALE)
     }
 
     /// Later paragraphs of a list item (after display maths or a picture):

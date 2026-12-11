@@ -1514,3 +1514,34 @@ fn meow() {
     media.play();
     MEOW.with(|slot| slot.replace(Some(media)));
 }
+
+#[cfg(test)]
+mod task_box_contrast {
+    use super::{Skin, ROLES};
+    use serde_json::json;
+
+    /// A role's colour under a palette and scheme, as `Skin::role` gives it.
+    fn rgb(accent: &str, scheme: &str, role: &str) -> [f64; 3] {
+        let value = json!({ "accent": accent, "scheme": scheme, "theme": null });
+        let (dark, light) = ROLES.iter().find(|entry| entry.1 == role).map_or(("#808080", "#808080"), |entry| (entry.2, entry.3));
+        let color = Skin::color(Skin::variant(&value, scheme), scheme, Skin::accent(&value), role, dark, light);
+        let rgba = gtk::gdk::RGBA::parse(color.as_ref()).unwrap();
+        [f64::from(rgba.red()), f64::from(rgba.green()), f64::from(rgba.blue())]
+    }
+
+    #[test]
+    fn an_unchecked_box_and_a_check_mark_stand_out_on_every_palette() {
+        let mut weak = Vec::new();
+        for accent in ["red", "blue", "green", "violet", "rose", "amber", "blueprint", "lagoon", "fuchsia", "marigold", "lazy-sunday"] {
+            for scheme in ["light", "dark", "black"] {
+                let page = rgb(accent, scheme, "surface");
+                let outline = crate::task_box::contrast(rgb(accent, scheme, "muted"), page);
+                let check = crate::task_box::contrast(rgb(accent, scheme, "on-primary"), rgb(accent, scheme, "primary"));
+                if outline < 3.0 || check < 3.0 {
+                    weak.push(format!("{accent}/{scheme}: outline {outline:.2}, check {check:.2}"));
+                }
+            }
+        }
+        assert!(weak.is_empty(), "{weak:#?}");
+    }
+}
