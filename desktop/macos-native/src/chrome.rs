@@ -383,6 +383,8 @@ pub struct State {
     monitor: OnceCell<Retained<AnyObject>>,
     /// The controls VoiceOver sees, made again when the chrome changes.
     access: RefCell<Option<Retained<NSArray<AnyObject>>>>,
+    /// A tab pressed, and where: dragging it far enough pulls it out.
+    pulling: Cell<Option<(usize, NSPoint)>>,
 }
 
 /// One chrome control for VoiceOver: pressing it runs its command.
@@ -474,6 +476,7 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, _event: &NSEvent) {
             self.ivars().sliding.set(None);
+            self.ivars().pulling.set(None);
         }
 
         #[unsafe(method(mouseMoved:))]
@@ -648,11 +651,25 @@ impl ChromeView {
             self.ivars().sliding.set(Some(index));
         }
         if let Some(command) = layout::command_at(item, point.x) {
+            if let Command::Tab(tab) = command {
+                self.ivars().pulling.set(Some((tab, point)));
+            }
             self.run(command, rect(item.rect));
         }
     }
 
     fn slide(&self, event: &NSEvent) {
+        if let Some((tab, from)) = self.ivars().pulling.get() {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            if (point.x - from.x).hypot(point.y - from.y) >= 6.0 {
+                self.ivars().pulling.set(None);
+                let pill = self.ivars().items.borrow().iter().find(|item| item.command == Some(Command::Tab(tab))).map(|item| rect(item.rect));
+                if let Some(pill) = pill {
+                    self.run(Command::DragTab(tab), pill);
+                }
+            }
+            return;
+        }
         let Some(index) = self.ivars().sliding.get() else { return };
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
         let item = self.ivars().items.borrow().get(index).cloned();
@@ -704,6 +721,13 @@ impl ChromeView {
             elements.push(Retained::into_super(Retained::into_super(Retained::into_super(element))));
         }
         NSArray::from_retained_slice(&elements)
+    }
+
+    /// Where a tab dropped at `point` (window coordinates) would go, when
+    /// the point is on the tab strip.
+    pub fn drop_index(&self, point: NSPoint) -> Option<usize> {
+        let point = self.convertPoint_fromView(point, None);
+        (layout::on_strip(point.y) && point.x >= 0.0 && point.x <= self.bounds().size.width).then(|| layout::drop_index(&self.ivars().items.borrow(), point.x))
     }
 
     /// For the probe: where a control is, in window coordinates.

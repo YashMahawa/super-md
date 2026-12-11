@@ -49,6 +49,8 @@ pub enum Command {
     Settings,
     Tab(usize),
     CloseTab(usize),
+    /// A tab pulled out of its place: to another place, window or a new one.
+    DragTab(usize),
     NewTab,
     Mode(u8),
     /// A zoom in percent, from the slider.
@@ -221,6 +223,18 @@ pub fn hit(items: &[Item], x: f64, y: f64) -> Option<usize> {
     items.iter().position(|item| item.command.is_some() && item.rect.holds(x, y))
 }
 
+/// Where a tab dropped at `x` on the strip goes: before the first tab whose
+/// middle is right of `x` (GTK's `tab_index_at`), else last.
+pub fn drop_index(items: &[Item], x: f64) -> usize {
+    let tabs: Vec<&Item> = items.iter().filter(|item| matches!(item.part, Part::Tab { .. })).collect();
+    tabs.iter().position(|item| x < item.rect.x + item.rect.width / 2.0).unwrap_or(tabs.len())
+}
+
+/// Whether a point (top-left origin) is on the tab strip's band.
+pub fn on_strip(y: f64) -> bool {
+    (HEADER - 8.0..HEADER + TABS + 8.0).contains(&y)
+}
+
 /// A tab's close button: the right end of its pill.
 pub fn tab_close(rect: Rect) -> Rect {
     Rect { x: rect.x + rect.width - TAB_CLOSE, y: rect.y, width: TAB_CLOSE, height: rect.height }
@@ -279,7 +293,7 @@ fn command_label(command: Command) -> &'static str {
         Command::ZoomReset => "Reset zoom",
         Command::Fullscreen => "Full screen",
         Command::Lock => "Centre lock",
-        Command::Tab(_) | Command::CloseTab(_) | Command::Mode(_) | Command::Zoom(_) => "",
+        Command::Tab(_) | Command::CloseTab(_) | Command::DragTab(_) | Command::Mode(_) | Command::Zoom(_) => "",
     }
 }
 
@@ -386,6 +400,11 @@ mod tests {
         let strip = Strip { tabs: vec!["a.md".into(), "parity.md".into()], current: 1, ..Strip::default() };
         let items = layout(1100.0, 78.0, &strip, &measure);
         let tab = items.iter().find(|item| item.command == Some(Command::Tab(1))).unwrap();
+        // A tab dropped left of the second tab's middle goes before it.
+        assert_eq!(drop_index(&items, tab.rect.x + 2.0), 1);
+        assert_eq!(drop_index(&items, tab.rect.x + tab.rect.width - 2.0), 2.min(items.iter().filter(|i| matches!(i.part, Part::Tab { .. })).count()));
+        assert_eq!(drop_index(&items, 0.0), 0);
+        assert!(on_strip(HEADER + 10.0) && !on_strip(HEADER + TABS + 30.0));
         assert_eq!(command_at(tab, tab.rect.x + 5.0), Some(Command::Tab(1)));
         assert_eq!(command_at(tab, tab.rect.x + tab.rect.width - 4.0), Some(Command::CloseTab(1)));
         assert!(matches!(tab.part, Part::Tab { selected: true, .. }));

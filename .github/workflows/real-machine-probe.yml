@@ -219,6 +219,23 @@ jobs:
           shot youtube read '{"scheme":"dark"}' "$PWD/desktop/macos-native/probe/properties.md" --heading 1
           shot diagrams read '{"scheme":"dark"}' "$PWD/desktop/macos-native/probe/diagrams.md" --scroll 0.22
           shot table-narrow read '{"scheme":"light"}' --resize 700
+          # Spelling and grammar (off until Settings turns them on), the
+          # suggestions menu on the first misspelling, Settings' switches.
+          shot spell-source source '{"scheme":"light","spellcheck":true,"grammarcheck":true}' "$PWD/desktop/macos-native/probe/spelling.md"
+          shot spell-live-dark live '{"scheme":"dark","spellcheck":true,"grammarcheck":true}' "$PWD/desktop/macos-native/probe/spelling.md"
+          shot spell-off source '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/spelling.md"
+          shot spell-read read '{"scheme":"light","spellcheck":true,"grammarcheck":true}' "$PWD/desktop/macos-native/probe/spelling.md"
+          shot spell-menu source '{"scheme":"light","spellcheck":true,"grammarcheck":true}' "$PWD/desktop/macos-native/probe/spelling.md" --spell-menu
+          shot spell-menu-dark live '{"scheme":"dark","accent":"fuchsia","spellcheck":true}' "$PWD/desktop/macos-native/probe/spelling.md" --spell-menu
+          shot spell-settings read '{"scheme":"light","spellcheck":true}' --settings
+          # Windows: a second window, a tab dragged in its strip, a tab
+          # dragged out into a window of its own, one moved between windows.
+          shot windows-two read '{"scheme":"light"}' --new-window "$PWD/desktop/macos-native/probe/spelling.md"
+          shot windows-new-dark read '{"scheme":"dark","accent":"marigold"}' --new-window -
+          shot tabs-reorder read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/steps.md" "$PWD/desktop/macos-native/probe/spelling.md" --drag-tab 0:260,0
+          shot tabs-detach read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/steps.md" "$PWD/desktop/macos-native/probe/spelling.md" --drag-tab 1:-320,-200
+          shot tabs-detach-menu read '{"scheme":"dark"}' "$PWD/desktop/macos-native/probe/steps.md" "$PWD/desktop/macos-native/probe/spelling.md" --detach-tab 0
+          shot tabs-move read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/steps.md" --new-window "$PWD/desktop/macos-native/probe/spelling.md" --move-tab 0
           shot readme read '{"scheme":"light"}' "$PWD/README.md"
           shot readme-dark read '{"scheme":"dark"}' "$PWD/README.md"
           shot details-open read '{"scheme":"light"}' "$PWD/desktop/macos-native/probe/properties.md" --scroll 0.5 --details 0

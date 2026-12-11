@@ -726,15 +726,15 @@ impl Sidebar {
                         show_folder(&pane, &tree, &view, parent.to_path_buf(), None);
                     }
                 }
+                // This window's own: its delegate answers.
                 Spot::Search => {
-                    let app = objc2_app_kit::NSApplication::sharedApplication(pane.mtm());
-                    if let Some(delegate) = app.delegate() {
+                    if let Some(delegate) = pane.window().and_then(|window| window.delegate()) {
                         let _: () = unsafe { msg_send![&*delegate, searchNotes: None::<&AnyObject>] };
                     }
                 }
                 Spot::NewWindow => {
-                    if let Ok(me) = std::env::current_exe() {
-                        let _ = std::process::Command::new(me).spawn();
+                    if let Some(delegate) = pane.window().and_then(|window| window.delegate()) {
+                        let _: () = unsafe { msg_send![&*delegate, newWindow: None::<&AnyObject>] };
                     }
                 }
             }

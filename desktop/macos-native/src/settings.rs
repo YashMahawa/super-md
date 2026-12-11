@@ -87,6 +87,7 @@ impl Settings {
         let swatches = crate::swatches::Swatches::new(mtm, NSPoint::new(23.0, height - 186.0), &accent, target, &caption);
         content.addSubview(&swatches as &NSView);
         content.addSubview(&caption as &NSView);
+        crate::settings_writing::append(&window, mtm, target);
         Self { window, scheme, accent, swatches }
     }
 

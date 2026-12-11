@@ -21,6 +21,8 @@ use serde_json::{json, Value};
 use crate::settings::Settings;
 use crate::style;
 
+mod windows;
+
 /// Room for the traffic lights before the header's first button.
 const CHROME_INSET: f64 = 84.0;
 
@@ -49,6 +51,8 @@ pub struct State {
     split: OnceCell<crate::split::Pane>,
     /// Live's block widgets (formulas, tables, figures).
     widgets: OnceCell<Retained<crate::live_widgets::Widgets>>,
+    /// Spelling and grammar underlines over the text (`crate::spell`).
+    spell: OnceCell<Retained<crate::spell::Marks>>,
     split_pending: Cell<u64>,
     /// Set while Split moves a pane, so the move is not echoed back.
     split_busy: Cell<bool>,
@@ -116,9 +120,25 @@ define_class!(
             let mut heading: Option<usize> = None;
             let mut caret: Option<String> = None;
             let mut details: Option<usize> = None;
+            // For the probe: windows and tabs (`windows.rs`), spelling.
+            let mut second: Option<String> = None;
+            let mut drag: Option<String> = None;
+            let mut detach: Option<usize> = None;
+            let mut move_tab: Option<usize> = None;
+            let mut spell_menu = false;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
+                } else if arg == "--new-window" {
+                    second = args.next().and_then(|path| path.into_string().ok());
+                } else if arg == "--drag-tab" {
+                    drag = args.next().and_then(|how| how.into_string().ok());
+                } else if arg == "--detach-tab" {
+                    detach = args.next().and_then(|n| n.into_string().ok()).and_then(|n| n.parse().ok());
+                } else if arg == "--move-tab" {
+                    move_tab = args.next().and_then(|n| n.into_string().ok()).and_then(|n| n.parse().ok());
+                } else if arg == "--spell-menu" {
+                    spell_menu = true;
                 } else if arg == "--scroll-end" {
                     // For the probe: show the end of the note.
                     scroll = Some(1.0);
@@ -225,6 +245,7 @@ define_class!(
                 self.open_settings();
             }
             self.restore_drafts();
+            self.probe_windows_and_spelling(second, drag, detach, move_tab, spell_menu);
             // For the real-machine probe: how long until the note is on screen.
             if let Some(start) = START.get() {
                 eprintln!("reze-probe shown-ms={}", start.elapsed().as_millis());
@@ -237,21 +258,26 @@ define_class!(
             if self.ivars().window.get().is_none() {
                 self.ivars().pending.borrow_mut().extend(paths);
             } else {
+                let front = self.front();
                 for path in paths {
-                    self.open_path(path);
+                    front.open_path(path);
                 }
             }
         }
 
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _app: &NSApplication) -> objc2_app_kit::NSApplicationTerminateReply {
-            if self.confirm_unsaved() {
-                // A clean quit: everything was saved or let go.
-                crate::drafts::write(&[]);
-                objc2_app_kit::NSApplicationTerminateReply::TerminateNow
-            } else {
-                objc2_app_kit::NSApplicationTerminateReply::TerminateCancel
+            // Every window's unsaved tabs are asked about.
+            let all = windows::all();
+            if !all.iter().all(|window| window.confirm_unsaved()) {
+                return objc2_app_kit::NSApplicationTerminateReply::TerminateCancel;
             }
+            // A clean quit: everything was saved or let go; the tabs stay.
+            for window in &all {
+                window.let_go();
+            }
+            windows::write_session();
+            objc2_app_kit::NSApplicationTerminateReply::TerminateNow
         }
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
@@ -263,7 +289,16 @@ define_class!(
     unsafe impl NSWindowDelegate for Delegate {
         #[unsafe(method(windowShouldClose:))]
         fn window_should_close(&self, _window: &NSWindow) -> bool {
-            self.confirm_unsaved()
+            let close = self.confirm_unsaved();
+            if close {
+                self.let_go();
+            }
+            close
+        }
+
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            self.window_closed();
         }
 
         #[unsafe(method(windowDidResize:))]
@@ -336,6 +371,9 @@ define_class!(
             let Some(text) = self.ivars().text.get() else { return };
             let previous = std::mem::replace(&mut *self.ivars().source.borrow_mut(), text.string().to_string());
             self.ivars().dirty.set(true);
+            if let Some(spell) = self.ivars().spell.get() {
+                spell.edited(&previous, &self.ivars().source.borrow());
+            }
             self.update_title();
             self.schedule_drafts();
             if self.mode() == Mode::Live {
@@ -358,6 +396,19 @@ define_class!(
             if !self.ivars().applying.get() && typewriter_on() && self.mode() != Mode::Read {
                 self.centre_caret();
             }
+            // Live's widgets may have moved lines: the underlines follow.
+            if let Some(spell) = self.ivars().spell.get() {
+                spell.setNeedsDisplay(true);
+            }
+        }
+
+        /// A right-click on a misspelling offers GTK's suggestions first.
+        #[unsafe(method_id(textView:menu:forEvent:atIndex:))]
+        fn text_view_menu(&self, _view: &NSTextView, menu: &NSMenu, _event: &objc2_app_kit::NSEvent, index: usize) -> Option<Retained<NSMenu>> {
+            if let Some(spell) = self.ivars().spell.get() {
+                spell.menu(menu, index, self, sel!(spellReplace:), sel!(spellLearn:));
+            }
+            Some(menu.retain())
         }
 
         #[unsafe(method(textView:clickedOnLink:atIndex:))]
@@ -388,6 +439,38 @@ define_class!(
         #[unsafe(method(showRead:))]
         fn show_read(&self, _sender: Option<&AnyObject>) {
             self.set_mode(Mode::Read as u8);
+        }
+
+        #[unsafe(method(spellReplace:))]
+        fn spell_replace(&self, sender: &NSMenuItem) {
+            let word = sender.representedObject().and_then(|word| word.downcast::<NSString>().ok());
+            if let (Some(spell), Some(word)) = (self.ivars().spell.get(), word) {
+                spell.replace(&word);
+            }
+        }
+
+        #[unsafe(method(spellLearn:))]
+        fn spell_learn(&self, sender: &NSMenuItem) {
+            let word = sender.representedObject().and_then(|word| word.downcast::<NSString>().ok());
+            if let (Some(spell), Some(word)) = (self.ivars().spell.get(), word) {
+                spell.learn(&word);
+            }
+        }
+
+        #[unsafe(method(spellToggled:))]
+        fn spell_toggled(&self, sender: &objc2_app_kit::NSSwitch) {
+            crate::spell::choose("spellcheck", json!(sender.state() == 1));
+        }
+
+        #[unsafe(method(grammarToggled:))]
+        fn grammar_toggled(&self, sender: &objc2_app_kit::NSSwitch) {
+            crate::spell::choose("grammarcheck", json!(sender.state() == 1));
+        }
+
+        #[unsafe(method(spellLanguageChosen:))]
+        fn spell_language_chosen(&self, sender: &NSPopUpButton) {
+            let code = sender.selectedItem().and_then(|item| item.representedObject()).and_then(|code| code.downcast::<NSString>().ok());
+            crate::spell::choose("spelllanguage", json!(code.map_or_else(String::new, |code| code.to_string())));
         }
 
         #[unsafe(method(showSettings:))]
@@ -438,10 +521,31 @@ define_class!(
             self.set_mode(Mode::Live as u8);
         }
 
-        #[unsafe(method(performClose:))]
+        #[unsafe(method(closeTab:))]
         fn close_tab(&self, _sender: Option<&AnyObject>) {
             self.close_current();
             self.write_drafts();
+        }
+
+        #[unsafe(method(newWindow:))]
+        fn new_window_action(&self, _sender: Option<&AnyObject>) {
+            self.new_window();
+        }
+
+        #[unsafe(method(detachTab:))]
+        fn detach_tab_action(&self, _sender: Option<&AnyObject>) {
+            let current = self.ivars().tabs.borrow().current;
+            self.detach_tab(current, None);
+        }
+
+        #[unsafe(method(moveTabLeft:))]
+        fn move_tab_left(&self, _sender: Option<&AnyObject>) {
+            self.shift_tab(-1);
+        }
+
+        #[unsafe(method(moveTabRight:))]
+        fn move_tab_right(&self, _sender: Option<&AnyObject>) {
+            self.shift_tab(1);
         }
 
         #[unsafe(method(saveDocumentAs:))]
@@ -524,7 +628,8 @@ define_class!(
 
         #[unsafe(method(openRecent:))]
         fn open_recent(&self, sender: &NSMenuItem) {
-            let path = self.ivars().recent.borrow().get(sender.tag().max(0) as usize).cloned();
+            // Its full path is its tip (any window may have built the menu).
+            let path = sender.toolTip().map(|path| PathBuf::from(path.to_string())).or_else(|| self.ivars().recent.borrow().get(sender.tag().max(0) as usize).cloned());
             if let Some(path) = path {
                 self.open_path(path);
             }
@@ -602,7 +707,8 @@ impl Delegate {
         unsafe { window.setReleasedWhenClosed(false) };
         // Restores the last size and place when there is one. Not with a
         // separate settings folder (probes, tests): those start fresh.
-        if std::env::var_os("REZE_CONFIG_DIR").is_none() {
+        let first = windows::all().len() <= 1;
+        if first && std::env::var_os("REZE_CONFIG_DIR").is_none() {
             window.setFrameAutosaveName(ns_string!("RezeMainWindow"));
         }
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
@@ -656,6 +762,7 @@ impl Delegate {
         let widgets = crate::live_widgets::Widgets::new(mtm);
         widgets.attach(&text);
         let _ = self.ivars().widgets.set(widgets);
+        let _ = self.ivars().spell.set(crate::spell::Marks::attach(mtm, &text));
         content.addSubview(&scroll as &NSView);
 
         let reader = crate::split::Pane::new(mtm, scroll.frame());
@@ -675,7 +782,9 @@ impl Delegate {
         self.ivars().mode.set(Mode::Read as u8);
         *self.ivars().appearance.borrow_mut() = crate::theme::load();
         self.apply_colors();
-        self.build_menu(mtm);
+        if first {
+            self.build_menu(mtm);
+        }
         let observer: &AnyObject = self;
         unsafe {
             NSDistributedNotificationCenter::defaultCenter().addObserver_selector_name_object(
@@ -730,14 +839,18 @@ impl Delegate {
         submenu(
             "File",
             vec![
-                item("New Note", Some(sel!(newDocument:)), "n"),
+                item("New Tab", Some(sel!(newDocument:)), "t"),
+                item("New Window", Some(sel!(newWindow:)), "n"),
                 item("Open…", Some(sel!(openDocument:)), "o"),
                 item("Open Folder…", Some(sel!(openFolder:)), "O"),
                 recent,
                 NSMenuItem::separatorItem(mtm),
-                item("Close Tab", Some(sel!(performClose:)), "w"),
+                item("Close Tab", Some(sel!(closeTab:)), "w"),
+                item("Close Window", Some(sel!(performClose:)), "W"),
                 item("Save", Some(sel!(saveDocument:)), "s"),
                 item("Save As…", Some(sel!(saveDocumentAs:)), "S"),
+                NSMenuItem::separatorItem(mtm),
+                item("Move Tab to New Window", Some(sel!(detachTab:)), ""),
                 NSMenuItem::separatorItem(mtm),
                 item("Export PDF…", Some(sel!(exportPDF:)), "e"),
                 item("Export Obsidian ZIP…", Some(sel!(exportObsidian:)), ""),
@@ -776,6 +889,24 @@ impl Delegate {
                 item("Show Previous Tab", Some(sel!(previousTab:)), "{"),
             ],
         );
+        let window_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Window"));
+        for entry in [
+            item("Minimize", Some(sel!(performMiniaturize:)), "m"),
+            item("Zoom", Some(sel!(performZoom:)), ""),
+            NSMenuItem::separatorItem(mtm),
+            item("Move Tab Left", Some(sel!(moveTabLeft:)), ""),
+            item("Move Tab Right", Some(sel!(moveTabRight:)), ""),
+            item("Move Tab to New Window", Some(sel!(detachTab:)), ""),
+            NSMenuItem::separatorItem(mtm),
+            item("Bring All to Front", Some(sel!(arrangeInFront:)), ""),
+        ] {
+            window_menu.addItem(&entry);
+        }
+        let holder = item("Window", None, "");
+        holder.setSubmenu(Some(&window_menu));
+        bar.addItem(&holder);
+        // macOS lists the open windows here.
+        NSApplication::sharedApplication(mtm).setWindowsMenu(Some(&window_menu));
         if let Some(find) = bar.itemWithTitle(ns_string!("Edit")).and_then(|edit| edit.submenu()).and_then(|menu| menu.itemWithTitle(ns_string!("Find…"))) {
             find.setTag(1); // NSTextFinderActionShowFindInterface
         }
@@ -850,6 +981,11 @@ impl Delegate {
     }
 
     fn open_settings(&self) {
+        // One Settings window, whichever window first asked for it.
+        let made = windows::all().into_iter().find(|other| other.ivars().settings.get().is_some());
+        if let Some(other) = made.filter(|other| !std::ptr::eq(&**other, self)) {
+            return other.open_settings();
+        }
         let settings = self.ivars().settings.get_or_init(|| {
             let target: &AnyObject = self;
             Settings::new(self.mtm(), target, sel!(schemeChosen:), sel!(accentChosen:))
@@ -869,6 +1005,12 @@ impl Delegate {
             }
         }
         self.apply_appearance();
+        // Every window takes the new look.
+        let saved = self.ivars().appearance.borrow().clone();
+        for other in windows::all().iter().filter(|other| !std::ptr::eq(&***other, self)) {
+            *other.ivars().appearance.borrow_mut() = saved.clone();
+            other.apply_appearance();
+        }
         if let Some(settings) = self.ivars().settings.get() {
             let (scheme, _) = self.ink();
             settings.refresh(&self.ivars().appearance.borrow(), scheme);
@@ -997,7 +1139,9 @@ impl Delegate {
         // colour on its fold title), with the pointing hand, not AppKit's blue.
         crate::split::plain_links(&text);
         text.setEditable(mode != Mode::Read);
-        text.setContinuousSpellCheckingEnabled(mode != Mode::Read);
+        if let Some(spell) = self.ivars().spell.get() {
+            spell.refresh(mode != Mode::Read);
+        }
         match (keep, scroll, origin) {
             (true, Some(scroll), Some(origin)) => {
                 if selection.end() <= content.length() {
@@ -1441,11 +1585,13 @@ impl Delegate {
     /// The tab pills follow the open notes.
     fn refresh_tabs(&self) {
         self.sync_chrome();
+        // The session keeps the tabs a moment later.
+        self.schedule_drafts();
     }
 
     fn rebuild_recent(&self) {
-        let Some(menu) = self.ivars().recent_menu.get() else { return };
         let mtm = self.mtm();
+        let Some(menu) = self.ivars().recent_menu.get().cloned().or_else(|| windows::recent_menu(mtm)) else { return };
         let notes = crate::recent::list();
         menu.removeAllItems();
         for (index, path) in notes.iter().enumerate() {
@@ -1602,55 +1748,14 @@ impl Delegate {
         }
     }
 
-    /// Every note with unsaved changes, kept for the next launch.
+    /// Every window's tabs and unsaved words, kept for the next launch.
     fn write_drafts(&self) {
-        let ivars = self.ivars();
-        let tabs = ivars.tabs.borrow();
-        let mut drafts = Vec::new();
-        for (index, slot) in tabs.slots.iter().enumerate() {
-            if index == tabs.current {
-                if ivars.dirty.get() {
-                    drafts.push((crate::drafts::key(ivars.path.borrow().as_deref(), index), ivars.source.borrow().clone()));
-                }
-            } else if slot.dirty {
-                drafts.push((crate::drafts::key(slot.path.as_deref(), index), slot.source.clone()));
-            }
-        }
-        crate::drafts::write(&drafts);
+        windows::write_session();
     }
 
     /// Bring back the last session's unsaved notes as unsaved tabs.
     fn restore_drafts(&self) {
-        let drafts = crate::drafts::read();
-        if drafts.is_empty() {
-            return;
-        }
-        for (key, text) in drafts {
-            if key.starts_with("untitled:") {
-                let blank = self.ivars().path.borrow().is_none() && !self.ivars().dirty.get();
-                if blank {
-                    *self.ivars().source.borrow_mut() = text;
-                } else {
-                    self.new_tab(None, text, None);
-                }
-            } else {
-                let path = PathBuf::from(&key);
-                if !path.is_file() {
-                    // Its file is gone: keep the words as an untitled note.
-                    self.new_tab(None, text, None);
-                } else {
-                    self.open_path(path);
-                    if *self.ivars().source.borrow() == text {
-                        continue;
-                    }
-                    *self.ivars().source.borrow_mut() = text;
-                }
-            }
-            self.ivars().dirty.set(true);
-            self.update_title();
-            self.show();
-        }
-        self.write_drafts();
+        self.restore_session();
     }
 }
 
@@ -1727,8 +1832,60 @@ pub fn run() {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     let delegate = Delegate::new(mtm);
+    windows::register(&delegate);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.run();
+}
+
+impl Delegate {
+    /// For the probe: a second window, a tab dragged or moved between
+    /// windows, the spelling menu on the first misspelling.
+    fn probe_windows_and_spelling(&self, second: Option<String>, drag: Option<String>, detach: Option<usize>, move_tab: Option<usize>, spell_menu: bool) {
+        let other = second.map(|path| {
+            let next = self.new_window();
+            if path != "-" {
+                next.open_path(PathBuf::from(path));
+            }
+            next
+        });
+        if let Some(index) = detach {
+            self.detach_tab(index, None);
+        }
+        if let Some(index) = move_tab {
+            let target = other.clone().or_else(|| windows::all().into_iter().find(|window| !std::ptr::eq(&**window, self)));
+            if let Some(target) = target {
+                let before = target.ivars().tabs.borrow().slots.len();
+                self.move_tab(index, &target, before);
+            }
+        }
+        if let Some(how) = drag {
+            // `N:dx,dy`: tab N, dragged right and up by points.
+            let parsed = how.split_once(':').and_then(|(tab, by)| {
+                let (dx, dy) = by.split_once(',')?;
+                Some((tab.parse().ok()?, dx.parse().ok()?, dy.parse().ok()?))
+            });
+            match parsed {
+                Some((tab, dx, dy)) => self.front().probe_drag_tab(tab, dx, dy),
+                None => eprintln!("reze-probe drag {how}: not understood"),
+            }
+        }
+        if spell_menu {
+            let front = self.front();
+            if let (Some(spell), Some(window)) = (front.ivars().spell.get(), front.ivars().window.get()) {
+                spell.probe_menu(window);
+            }
+        }
+        for window in windows::all() {
+            if let Some(spell) = window.ivars().spell.get() {
+                let (spelling, grammar) = spell.counts();
+                eprintln!("reze-probe spelling marks={spelling} grammar marks={grammar}");
+            }
+        }
+        // What each window shows once the queued clicks and drags are done.
+        let this = self.retain();
+        let block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<objc2_foundation::NSTimer>| this.probe_windows());
+        unsafe { objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(2.0, false, &block) };
+    }
 }
 
 impl crate::steps::Host for Delegate {
@@ -2117,6 +2274,7 @@ impl Delegate {
                 self.switch_to(index);
                 self.close_current();
             }
+            Command::DragTab(index) => self.drag_tab(index, at),
             Command::NewTab => unsafe { msg_send![self, newDocument: None::<&AnyObject>] },
             Command::Mode(mode) => self.set_mode(mode),
             Command::Zoom(zoom) => {

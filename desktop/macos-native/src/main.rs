@@ -39,6 +39,8 @@ mod tabs;
 mod search;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod seed;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod session;
 #[cfg(target_os = "macos")]
 mod settings;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -46,13 +48,19 @@ mod stepnav;
 #[cfg(target_os = "macos")]
 mod steps;
 #[cfg(target_os = "macos")]
+mod settings_writing;
+#[cfg(target_os = "macos")]
 mod sidebar;
+#[cfg(target_os = "macos")]
+mod spell;
 #[cfg(target_os = "macos")]
 mod search_panel;
 #[cfg(target_os = "macos")]
 mod split;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod live_edit;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod proofread;
 #[cfg(target_os = "macos")]
 mod live_widgets;
 #[cfg(target_os = "macos")]
