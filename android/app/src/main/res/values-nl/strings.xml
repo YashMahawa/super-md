@@ -81,6 +81,16 @@
     <string name="changed_on_disk">Gewijzigd op schijf</string>
     <string name="conflict_banner_body">Dit bestand is buiten Reze gewijzigd. Automatisch opslaan is gepauzeerd voor dit tabblad.</string>
     <string name="reload_from_disk">Opnieuw laden van schijf</string>
+    <string name="keep_mine_overwrite">Mijn versie houden (overschrijven)</string>
+    <string name="hide_conflict_notice">Conflictmelding verbergen</string>
+    <string name="show_conflict_notice">Conflictmelding tonen</string>
+    <string name="tab_conflict">Gewijzigd op schijf, onopgelost</string>
+    <string name="other_tabs_conflicted">Een ander geopend tabblad is op schijf gewijzigd</string>
+    <string name="reload_draft_kept">Opnieuw geladen van schijf. Niet-opgeslagen wijzigingen staan bij de gesloten tabbladen als ‘%1$s’.</string>
+    <string name="disk_version_kept">De versie op schijf staat bij de gesloten tabbladen als ‘%1$s’.</string>
+    <string name="disk_version_name">Schijfversie van %1$s</string>
+    <string name="could_not_keep_disk_version">Kon geen kopie van de versie op schijf bewaren, dus er is niets overschreven: %1$s</string>
+    <string name="restore">Herstellen</string>
     <string name="search_across_notes">Zoeken in alle notities</string>
     <string name="search_scope_folder">Doorzoekt open tabbladen en notities in de map (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Geen map geopend · zoekt in open tabbladen en toegankelijke recente notities</string>

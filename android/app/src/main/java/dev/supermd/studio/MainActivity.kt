@@ -124,6 +124,8 @@ class MainActivity : ComponentActivity() {
     var stepReaderFind: ((Int) -> Unit)? = null
     var formatDocument: ((String) -> Unit)? = null
     var canFormatEditor: (() -> Boolean)? = null
+    /** Undo (false) or redo (true) in the open editor; false when no editor can take it. */
+    var editorHistory: ((Boolean) -> Boolean)? = null
     val agentAccessState: AgentAccessState by lazy { AgentAccessState(this) }
     var agentRelayState by mutableStateOf(AgentRelayClient.State.DISCONNECTED)
         private set
@@ -244,6 +246,11 @@ class MainActivity : ComponentActivity() {
     internal fun refreshAgentRelay() = agentController.refreshAgentRelay(agentRelayState, { agentUiHandler }, { agentBridgeHandler })
     fun handleShortcut(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            // Undo and redo go to the note's own history wherever focus is
+            // (the editor, or a button of the conflict notice), so a notice
+            // never swallows them.
+            val redo = editorHistoryShortcut(event.keyCode, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed, event.isMetaPressed)
+            if (redo != null && editorHistory?.invoke(redo) == true) return true
             if (canFormatEditor?.invoke() == true) {
                 val formatAction = markdownFormatActionForKey(
                     keyCode = event.keyCode,
@@ -579,14 +586,15 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         histories.getOrPut(id) { EditHistory(model.state.value.tabs.firstOrNull { it.id == id }?.content ?: text) }.record(text)
         model.readerEdit(id, text)
     }
-    val history = { redo: Boolean ->
+    val history: (Boolean) -> Boolean = { redo: Boolean ->
         val editor = sourceEditor
         val now = editor?.text?.toString()
         // Only while the editor shows the note's current text (Live may still be laying it out).
         if (editor != null && now == state.active.content) {
             val past = histories.getOrPut(state.active.id) { EditHistory(now) }
             (if (redo) past.redo(now) else past.undo(now))?.let(editor::apply)
-        }
+            true
+        } else false
     }
     var nativeFindOpen by remember { mutableStateOf(false) }
     var nativeReplaceOpen by remember { mutableStateOf(false) }
@@ -1050,6 +1058,14 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     }
     val saveAction: () -> Unit = { model.saveManual() }
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); model.dismissMessage() } }
+    // A copy kept before a reload or Keep mine: say where it is, and offer it back.
+    val restoreLabel = stringResource(R.string.restore)
+    LaunchedEffect(state.recoveryNotice) {
+        val notice = state.recoveryNotice ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(notice.message, actionLabel = restoreLabel, withDismissAction = true, duration = SnackbarDuration.Long)
+        model.dismissRecoveryNotice(notice.token)
+        if (result == SnackbarResult.ActionPerformed) model.reopen(notice.closedId)
+    }
     // After an export: open the file, or show where it went (GTK's "Show in folder").
     state.exported?.let { done -> ExportedDialog(done, onDismiss = model::dismissExported) }
     val immersive = (state.fullscreen || !readingChromeVisible || state.readerOverlay) && !settings
@@ -1096,12 +1112,18 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         val canFormatNow = rememberUpdatedState {
             canTriggerHardwareFormatShortcut(actualMode, state.editorFocused, nativeSurface, state.readerOverlay, modalOpen)
         }
+        val historyNow = rememberUpdatedState<(Boolean) -> Boolean> { redo ->
+            // Live and Source only, and never behind a dialog or sheet.
+            nativeEditor && !modalOpen && !state.readerOverlay && history(redo)
+        }
         DisposableEffect(activity) {
             activity.formatDocument = { action -> triggerFormat.value(action) }
             activity.canFormatEditor = { canFormatNow.value() }
+            activity.editorHistory = { redo -> historyNow.value(redo) }
             onDispose {
                 activity.formatDocument = null
                 activity.canFormatEditor = null
+                activity.editorHistory = null
             }
         }
         // A folder search opens its match with the same query ready to step through.
@@ -1143,7 +1165,9 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         }
         val headings by model.headings.collectAsStateWithLifecycle()
         val imageOverlay by model.imageOverlay.collectAsStateWithLifecycle()
-        val chromeShown = !state.readerOverlay && !imageOverlay && (state.activeConflicted ||
+        // The conflict notice holds the toolbar open until it is hidden; then
+        // the toolbar scrolls away as usual and its warning button brings it back.
+        val chromeShown = !state.readerOverlay && !imageOverlay && (state.activeConflictBannerVisible ||
             readingChromeVisible && (state.fullscreen || menu || !scrollHidden))
         val chromeReveal by animateFloatAsState(if(chromeShown) 1f else 0f,
             animationSpec=tween(if(motion) 120 else 0),label="Reading chrome")
@@ -1229,6 +1253,8 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             noteName = state.active.name,
                             statusLabel = stringResource(if (activeNeedsAccess) R.string.status_restore_access else if (state.activeConflicted) R.string.status_conflict else if (state.active.dirty) R.string.status_draft_recovered else if (state.active.uri != null) R.string.status_saved else R.string.status_local_draft),
                             onRestoreAccess = if (activeNeedsAccess) ({ model.requestWriteAccessIfBlocked(state.active.id, explicit = true) }) else null,
+                            conflictedTabIds = state.conflictedTabIds,
+                            onShowConflict = if (state.activeConflicted && !state.activeConflictBannerVisible) ({ model.showConflictBanner(state.active.id) }) else null,
                             fullscreen = state.fullscreen,
                             wide = wide,
                             actualMode = actualMode,
@@ -1254,7 +1280,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onToggleFullscreen = { model.fullscreen(!state.fullscreen) },
                             onToggleCenterLock = { model.centerLock(!state.centerLock) },
                             canReopenClosedTab = state.closedTabs.isNotEmpty(),
-                            onReopenClosedTab = model::reopen,
+                            onReopenClosedTab = { model.reopen() },
                             onSaveAs = model::beginSaveAs,
                             onNewWindow = activity::newWindow,
                             onShare = { sharing = true; exporting = true },
@@ -1272,7 +1298,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onCloseTab = model::requestClose,
                             onNewTab = model::newNote,
                         )
-                        if(!state.fullscreen && wide) NoteTabs(state.tabs, state.active.id, motion, model::select, model::requestClose, model::reorder, model::newNote)
+                        if(!state.fullscreen && wide) NoteTabs(state.tabs, state.active.id, motion, model::select, model::requestClose, model::reorder, model::newNote, conflictedTabIds = state.conflictedTabIds)
                         if(!state.fullscreen) StudioModeBar(
                             wide = wide,
                             actualMode = actualMode,
@@ -1284,12 +1310,14 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
                             onEnterFullscreen = { model.fullscreen(true) },
                             onToggleCenterLock = { model.centerLock(!state.centerLock) },
                         )
-                        if (state.activeConflicted) {
+                        if (state.activeConflictBannerVisible) {
+                            val conflictId = state.active.id
                             ConflictBanner(
                                 busy = state.busy,
                                 onSaveAs = { model.beginSaveAs() },
-                                onReload = { model.reloadFromDisk() },
-                                onOverwrite = { model.saveManual(forceOverwrite = true) },
+                                onReload = { model.reloadFromDisk(conflictId) },
+                                onOverwrite = { model.saveManual(noteId = conflictId, forceOverwrite = true) },
+                                onHide = { model.hideConflictBanner(conflictId) },
                             )
                         }
                         HorizontalDivider(color = palette.outlineVariant.copy(alpha = .55f))
@@ -2212,6 +2240,7 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     onSaveAs: () -> Unit,
     onReload: () -> Unit,
     onOverwrite: () -> Unit,
+    onHide: () -> Unit,
 ) {
     val palette = MaterialTheme.colorScheme
     Surface(
@@ -2227,11 +2256,18 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                     Text(stringResource(R.string.changed_on_disk), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                     Text(stringResource(R.string.conflict_banner_body), style = MaterialTheme.typography.bodySmall)
                 }
+                // Hiding keeps the conflict (autosave stays paused); the
+                // toolbar's warning button shows this notice again.
+                IconButton(onClick = onHide, modifier = Modifier.size(48.dp)) {
+                    Icon(painterResource(R.drawable.symbol_close), stringResource(R.string.hide_conflict_notice), Modifier.size(20.dp), tint = palette.onErrorContainer)
+                }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilledTonalButton(onClick = onSaveAs, enabled = !busy) { Text(stringResource(R.string.save_as)) }
+                // Nothing here requests focus; Ctrl+Z reaches the note's history
+                // even from a focused button (MainActivity.handleShortcut).
                 OutlinedButton(onClick = onReload, enabled = !busy) { Text(stringResource(R.string.reload_from_disk)) }
-                TextButton(onClick = onOverwrite, enabled = !busy) { Text(stringResource(R.string.overwrite)) }
+                FilledTonalButton(onClick = onOverwrite, enabled = !busy) { Text(stringResource(R.string.keep_mine_overwrite)) }
+                TextButton(onClick = onSaveAs, enabled = !busy) { Text(stringResource(R.string.save_as)) }
             }
         }
     }
@@ -2274,9 +2310,14 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
     onSelectTab: (String) -> Unit = {},
     onCloseTab: (String) -> Unit = {},
     onNewTab: () -> Unit = {},
+    conflictedTabIds: Set<String> = emptySet(),
+    onShowConflict: (() -> Unit)? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     var tabMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val backgroundConflicts = if (fullscreen) 0 else backgroundConflictCount(tabs, activeTab, conflictedTabIds)
+    val otherConflicted = stringResource(R.string.other_tabs_conflicted)
     // A slim bar: on a phone the open notes are a menu on the title, not a row.
     TopAppBar(
         expandedHeight = 52.dp,
@@ -2300,14 +2341,23 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(noteName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
                     if (tabs.size > 1 && !fullscreen) Text("  ${tabs.size}", style = MaterialTheme.typography.labelMedium, color = palette.primary)
+                    // Another note changed on disk: its badge waits in the menu.
+                    if (backgroundConflicts > 0) Badge(Modifier.padding(start = 4.dp).semantics { contentDescription = otherConflicted },
+                        containerColor = palette.error, contentColor = palette.onError)
                     if (tabs.isNotEmpty() && !fullscreen) Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(20.dp), tint = palette.onSurfaceVariant)
                 }
                 Text(statusLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceVariant)
                 DropdownMenu(expanded = tabMenu, onDismissRequest = { tabMenu = false }) {
                     tabs.forEach { note ->
+                        val badge = tabBadge(note, conflictedTabIds)
+                        val badgeDescription = tabBadgeDescription(context, badge)
                         DropdownMenuItem(
-                            text = { Text(note.name + if (note.dirty) " •" else "", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (note.id == activeTab) FontWeight.Bold else FontWeight.Normal) },
+                            modifier = if (badgeDescription != null) Modifier.semantics { stateDescription = badgeDescription } else Modifier,
+                            text = { Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(note.name + if (badge == TabBadge.UNSAVED) " •" else "", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (note.id == activeTab) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f, fill = false))
+                                if (badge == TabBadge.CONFLICT) Badge(Modifier.padding(start = 8.dp), containerColor = palette.error, contentColor = palette.onError)
+                            } },
                             onClick = { tabMenu = false; onSelectTab(note.id) },
                             leadingIcon = { Icon(painterResource(R.drawable.symbol_file), null, tint = if (note.id == activeTab) palette.primary else palette.onSurfaceVariant) },
                             trailingIcon = { IconButton(onClick = { tabMenu = false; onCloseTab(note.id) }) {
@@ -2326,6 +2376,9 @@ internal suspend fun scrollFolderSearchItemIntoView(listState: LazyListState, ta
             }
         },
         actions = {
+            if (onShowConflict != null) IconButton(onClick = onShowConflict, modifier = Modifier.size(48.dp)) {
+                Icon(painterResource(R.drawable.symbol_warning), stringResource(R.string.show_conflict_notice), tint = palette.error)
+            }
             StudyIcon(stringResource(R.string.find_in_note), R.drawable.symbol_search, enabled = readerReady, action = onFind)
             IconButton(onClick = onSave, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_save), stringResource(R.string.save_note)) }
             IconButton(onClick = onExport, enabled = exportReady && !busy, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_export), stringResource(R.string.export)) }

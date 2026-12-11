@@ -82,6 +82,16 @@
     <string name="changed_on_disk">Alterado no disco</string>
     <string name="conflict_banner_body">Este arquivo foi modificado fora do Reze. O salvamento automático está pausado nesta aba.</string>
     <string name="reload_from_disk">Recarregar do disco</string>
+    <string name="keep_mine_overwrite">Manter a minha (sobrescrever)</string>
+    <string name="hide_conflict_notice">Ocultar aviso de conflito</string>
+    <string name="show_conflict_notice">Mostrar aviso de conflito</string>
+    <string name="tab_conflict">Alterado no disco, não resolvido</string>
+    <string name="other_tabs_conflicted">Outra aba aberta foi alterada no disco</string>
+    <string name="reload_draft_kept">Recarregado do disco. As alterações não salvas foram mantidas nas abas fechadas como “%1$s”.</string>
+    <string name="disk_version_kept">A versão do disco foi mantida nas abas fechadas como “%1$s”.</string>
+    <string name="disk_version_name">Versão do disco de %1$s</string>
+    <string name="could_not_keep_disk_version">Não foi possível manter uma cópia da versão do disco, então nada foi sobrescrito: %1$s</string>
+    <string name="restore">Restaurar</string>
     <string name="search_across_notes">Pesquisar em todas as notas</string>
     <string name="search_scope_folder">Percorre abas abertas e notas da pasta (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Nenhuma pasta aberta · pesquisando abas abertas e notas recentes acessíveis</string>

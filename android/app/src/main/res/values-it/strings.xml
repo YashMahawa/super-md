@@ -82,6 +82,16 @@
     <string name="changed_on_disk">Modificato su disco</string>
     <string name="conflict_banner_body">Questo file è stato modificato fuori da Reze. Il salvataggio automatico è in pausa per questa scheda.</string>
     <string name="reload_from_disk">Ricarica dal disco</string>
+    <string name="keep_mine_overwrite">Mantieni la mia (sovrascrivi)</string>
+    <string name="hide_conflict_notice">Nascondi avviso di conflitto</string>
+    <string name="show_conflict_notice">Mostra avviso di conflitto</string>
+    <string name="tab_conflict">Modificato sul disco, non risolto</string>
+    <string name="other_tabs_conflicted">Un’altra scheda aperta è cambiata sul disco</string>
+    <string name="reload_draft_kept">Ricaricato dal disco. Le modifiche non salvate sono conservate nelle schede chiuse come «%1$s».</string>
+    <string name="disk_version_kept">La versione sul disco è conservata nelle schede chiuse come «%1$s».</string>
+    <string name="disk_version_name">Versione su disco di %1$s</string>
+    <string name="could_not_keep_disk_version">Impossibile conservare una copia della versione sul disco, quindi non è stato sovrascritto nulla: %1$s</string>
+    <string name="restore">Ripristina</string>
     <string name="search_across_notes">Cerca in tutte le note</string>
     <string name="search_scope_folder">Esamina schede aperte e note della cartella (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Nessuna cartella aperta · ricerca nelle schede aperte e nelle note recenti accessibili</string>

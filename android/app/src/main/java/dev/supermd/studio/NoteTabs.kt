@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -34,7 +35,7 @@ import androidx.compose.ui.semantics.selected
 
 /** Long press takes ownership of a drag; ordinary swipes still scroll the row.
  * Stable keys preserve each tab's gesture node while its position changes. */
-@Composable fun NoteTabs(notes: List<Note>, active: String, motion: Boolean, select: (String) -> Unit, close: (String) -> Unit, reorder: (String, Int) -> Unit, newNote: () -> Unit) {
+@Composable fun NoteTabs(notes: List<Note>, active: String, motion: Boolean, select: (String) -> Unit, close: (String) -> Unit, reorder: (String, Int) -> Unit, newNote: () -> Unit, conflictedTabIds: Set<String> = emptySet()) {
     val scroll = rememberLazyListState()
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     var viewport by remember { mutableStateOf(Rect.Zero) }
@@ -48,7 +49,7 @@ import androidx.compose.ui.semantics.selected
     val haptics = LocalHapticFeedback.current
     val moveLeft = stringResource(R.string.move_tab_left)
     val moveRight = stringResource(R.string.move_tab_right)
-    val unsaved = stringResource(R.string.unsaved_changes)
+    val context = LocalContext.current
     val edge = with(LocalDensity.current) { 48.dp.toPx() }
     LaunchedEffect(dragging) {
         while (dragging != null) {
@@ -87,7 +88,13 @@ import androidx.compose.ui.semantics.selected
                     })
                 }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { select(note.id) }, contentPadding = PaddingValues(start = 16.dp, end = 4.dp), modifier = Modifier.widthIn(max = 220.dp).heightIn(min = 48.dp).semantics { selected = note.id == active; if (note.dirty) stateDescription = unsaved }) { Text((if (note.dirty) "• " else "") + note.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    val badge = tabBadge(note, conflictedTabIds)
+                    val badgeDescription = tabBadgeDescription(context, badge)
+                    TextButton(onClick = { select(note.id) }, contentPadding = PaddingValues(start = 16.dp, end = 4.dp), modifier = Modifier.widthIn(max = 220.dp).heightIn(min = 48.dp).semantics { selected = note.id == active; if (badgeDescription != null) stateDescription = badgeDescription }) {
+                        // A file changed on disk and not yet resolved: an error badge, even on a background tab.
+                        if (badge == TabBadge.CONFLICT) Badge(Modifier.padding(end = 6.dp), containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
+                        Text((if (badge == TabBadge.UNSAVED) "• " else "") + note.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     IconButton(onClick = { close(note.id) }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.symbol_close), stringResource(R.string.close_item, note.name), Modifier.size(20.dp)) }
                 }
             }

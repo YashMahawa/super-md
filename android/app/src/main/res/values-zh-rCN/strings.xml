@@ -80,6 +80,16 @@
     <string name="changed_on_disk">磁盘上已更改</string>
     <string name="conflict_banner_body">此文件已在 Reze 之外被修改。此标签页的自动保存已暂停。</string>
     <string name="reload_from_disk">从磁盘重新载入</string>
+    <string name="keep_mine_overwrite">保留我的（覆盖）</string>
+    <string name="hide_conflict_notice">隐藏冲突提示</string>
+    <string name="show_conflict_notice">显示冲突提示</string>
+    <string name="tab_conflict">磁盘上已更改，未解决</string>
+    <string name="other_tabs_conflicted">另一个打开的标签页在磁盘上已更改</string>
+    <string name="reload_draft_kept">已从磁盘重新加载。未保存的修改已作为“%1$s”保留在已关闭的标签页中。</string>
+    <string name="disk_version_kept">磁盘上的版本已作为“%1$s”保留在已关闭的标签页中。</string>
+    <string name="disk_version_name">%1$s 的磁盘版本</string>
+    <string name="could_not_keep_disk_version">无法保留磁盘版本的副本，因此未覆盖任何内容：%1$s</string>
+    <string name="restore">恢复</string>
     <string name="search_across_notes">在所有笔记中搜索</string>
     <string name="search_scope_folder">搜索打开的标签页和文件夹中的笔记（.md、.smd、.fmd、.markdown、.txt）</string>
     <string name="search_scope_no_folder">未打开文件夹 · 正在搜索打开的标签页和可访问的最近笔记</string>

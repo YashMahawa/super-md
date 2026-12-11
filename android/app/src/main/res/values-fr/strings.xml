@@ -82,6 +82,16 @@
     <string name="changed_on_disk">Modifié sur le disque</string>
     <string name="conflict_banner_body">Ce fichier a été modifié en dehors de Reze. L\'enregistrement automatique est en pause pour cet onglet.</string>
     <string name="reload_from_disk">Recharger depuis le disque</string>
+    <string name="keep_mine_overwrite">Garder la mienne (écraser)</string>
+    <string name="hide_conflict_notice">Masquer l’avis de conflit</string>
+    <string name="show_conflict_notice">Afficher l’avis de conflit</string>
+    <string name="tab_conflict">Modifié sur le disque, non résolu</string>
+    <string name="other_tabs_conflicted">Un autre onglet ouvert a changé sur le disque</string>
+    <string name="reload_draft_kept">Rechargé depuis le disque. Les modifications non enregistrées sont conservées dans les onglets fermés sous « %1$s ».</string>
+    <string name="disk_version_kept">La version du disque est conservée dans les onglets fermés sous « %1$s ».</string>
+    <string name="disk_version_name">Version disque de %1$s</string>
+    <string name="could_not_keep_disk_version">Impossible de conserver une copie de la version du disque ; rien n’a été écrasé : %1$s</string>
+    <string name="restore">Restaurer</string>
     <string name="search_across_notes">Rechercher dans toutes les notes</string>
     <string name="search_scope_folder">Parcourt les onglets ouverts et les notes du dossier (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Aucun dossier ouvert · recherche dans les onglets ouverts et les notes récentes accessibles</string>

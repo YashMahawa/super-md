@@ -80,6 +80,16 @@
     <string name="changed_on_disk">ディスク上で変更</string>
     <string name="conflict_banner_body">このファイルは Reze の外部で変更されました。このタブの自動保存は一時停止中です。</string>
     <string name="reload_from_disk">ディスクから再読み込み</string>
+    <string name="keep_mine_overwrite">自分の変更を残す（上書き）</string>
+    <string name="hide_conflict_notice">競合の通知を隠す</string>
+    <string name="show_conflict_notice">競合の通知を表示</string>
+    <string name="tab_conflict">ディスク上で変更、未解決</string>
+    <string name="other_tabs_conflicted">ほかの開いているタブがディスク上で変更されました</string>
+    <string name="reload_draft_kept">ディスクから再読み込みしました。保存していない変更は閉じたタブに「%1$s」として残っています。</string>
+    <string name="disk_version_kept">ディスク上のバージョンは閉じたタブに「%1$s」として残っています。</string>
+    <string name="disk_version_name">%1$s（ディスク版）</string>
+    <string name="could_not_keep_disk_version">ディスク上のバージョンのコピーを残せなかったため、何も上書きしていません: %1$s</string>
+    <string name="restore">復元</string>
     <string name="search_across_notes">すべてのノートを検索</string>
     <string name="search_scope_folder">開いているタブとフォルダ内のノート (.md, .smd, .fmd, .markdown, .txt) を検索します</string>
     <string name="search_scope_no_folder">フォルダが開かれていません · 開いているタブとアクセス可能な最近のノートを検索中</string>

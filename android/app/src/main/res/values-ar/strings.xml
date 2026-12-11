@@ -85,6 +85,16 @@
     <string name="changed_on_disk">تغيّر على القرص</string>
     <string name="conflict_banner_body">عُدِّل هذا الملف خارج Reze. الحفظ التلقائي متوقف مؤقتًا لعلامة التبويب هذه.</string>
     <string name="reload_from_disk">إعادة التحميل من القرص</string>
+    <string name="keep_mine_overwrite">الاحتفاظ بنسختي (الكتابة فوقها)</string>
+    <string name="hide_conflict_notice">إخفاء تنبيه التعارض</string>
+    <string name="show_conflict_notice">إظهار تنبيه التعارض</string>
+    <string name="tab_conflict">تغيّر على القرص، دون حل</string>
+    <string name="other_tabs_conflicted">تغيّرت علامة تبويب مفتوحة أخرى على القرص</string>
+    <string name="reload_draft_kept">أُعيد التحميل من القرص. حُفظت تعديلاتك غير المحفوظة في علامات التبويب المغلقة باسم «%1$s».</string>
+    <string name="disk_version_kept">حُفظت النسخة الموجودة على القرص في علامات التبويب المغلقة باسم «%1$s».</string>
+    <string name="disk_version_name">نسخة القرص من %1$s</string>
+    <string name="could_not_keep_disk_version">تعذّر الاحتفاظ بنسخة من النسخة الموجودة على القرص، لذا لم تتم الكتابة فوق أي شيء: %1$s</string>
+    <string name="restore">استعادة</string>
     <string name="search_across_notes">البحث في كل الملاحظات</string>
     <string name="search_scope_folder">يبحث في علامات التبويب المفتوحة وملاحظات المجلد (.md و.smd و.fmd و.markdown و.txt)</string>
     <string name="search_scope_no_folder">لا يوجد مجلد مفتوح · البحث في علامات التبويب المفتوحة والملاحظات الأخيرة المتاحة</string>

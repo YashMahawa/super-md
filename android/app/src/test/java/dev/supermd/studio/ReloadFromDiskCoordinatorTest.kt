@@ -107,8 +107,10 @@ class ReloadFromDiskCoordinatorTest {
         await { conflictReloadJob.isCompleted && model.state.value.active.content.startsWith("# SMD v3") }
         assertFalse(smdId in model.state.value.conflictedTabIds)
         assertNull(model.state.value.pendingSaveConflictNoteId)
-        assertEquals("Reloaded from disk", model.state.value.message)
+        // Unsaved edits were set aside: the notice names the copy and Restore reopens it.
         assertEquals("Recovered Figures.smd", model.state.value.closedTabs.firstOrNull()?.name)
+        assertEquals(model.state.value.closedTabs.first().id, model.state.value.recoveryNotice?.closedId)
+        assertTrue(model.state.value.recoveryNotice!!.message.contains("Recovered Figures.smd"))
         model.state.value.tabs.mapNotNull { it.assetDirectory }.forEach { File(app.filesDir, "portable-assets/$it").deleteRecursively() }
         model.state.value.closedTabs.mapNotNull { it.assetDirectory }.forEach { File(app.filesDir, "portable-assets/$it").deleteRecursively() }
     }
@@ -123,8 +125,10 @@ class ReloadFromDiskCoordinatorTest {
         val reloadJob = model.reloadFromDisk(id)
         await { reloadJob.isCompleted && model.state.value.active.content == "# Disk replacement\n" }
         assertFalse(model.state.value.active.dirty)
-        assertEquals("Reloaded from disk", model.state.value.message)
+        assertNull(model.state.value.message)
         assertEquals("Recovered Draft.md", model.state.value.closedTabs.single().name)
+        assertEquals(model.state.value.closedTabs.single().id, model.state.value.recoveryNotice?.closedId)
+        assertTrue(model.state.value.recoveryNotice!!.message.contains("Recovered Draft.md"))
     }
 
     @Test fun revokedDocumentPermissionRoutesReloadToDocumentAccessRequests() = withModel { app, temp, model ->

@@ -82,13 +82,21 @@ internal fun orderedRecents(notes:List<RecentNote>)=notes.distinctBy {it.uri}.so
 private fun renamedRelative(relative:String?,name:String)=relative?.let {val parent=it.substringBeforeLast('/',"");if(parent.isEmpty())name else "$parent/$name"}
 data class FileEntry(val name: String, val uri: String, val directory: Boolean, val relative: String)
 data class OutlineHeading(val id: String, val title: String, val level: Int, val offset: Int)
+/**
+ * A copy kept before something replaced a note's text (a reload over unsaved
+ * edits, or Keep mine over the version on disk). [closedId] is its entry in
+ * Recently closed, which Restore reopens.
+ */
+data class RecoveryNotice(val message: String, val closedId: String, val token: Long = System.nanoTime())
 private val EMPTY_NOTE = Note(id = "", name = "Reze", content = "", saved = "")
-data class StudioState(val exported: ExportedFile? = null, val youtubeCards:Boolean=true, val latexAutofix:Boolean=false, val typewriterScroll:Boolean=false, val selectionAssistant:String="chatgpt", val centerLock:Boolean=true, val customTheme:String="", val activeThemeKind:String="builtin", val activeThemeId:String="", val customThemeSource:String="", val savedThemes:List<SavedThemeEntry> = emptyList(), val patternKind:String="", val patternOpacity:Float=-1f, val patternSize:Float=0f, val patternSpacing:Float=0f, val restorePosition:Boolean=true, val startup:String="restore", val imageAppearance:String="auto", val svgAppearance:String="auto", val imageContrast:Float=1.25f, val spellCheck:Boolean = false, val grammarCheck:Boolean = false, val accent: String = DEFAULT_ACCENT, val widthPercent: Float = 100f, val lineHeight: Float = 1.65f, val autosave: Boolean = true, val customFonts: List<String> = emptyList(), val readerOverlay: Boolean = false, val editorFocused: Boolean = false, val zoomCommand: Long = 0, val tabs: List<Note> = listOf(Note(name = "Welcome.md", content = sample, saved = sample)), val closedTabs: List<Note> = emptyList(), val activeId: String = "", val mode: String = "reader", val fullscreen: Boolean = false, val normalZoom: Float = 100f, val fullscreenZoom: Float = 100f, val readerScale: Float = 100f, val fullscreenReaderScale: Float = 100f, val theme: String = "system", val fullscreenTheme: String = "system", val motion: Boolean = true, val font: String = "Manrope", val size: Float = 15f, val folder: String? = null, val folderRelative: String = "", val files: List<FileEntry> = emptyList(), val busy: Boolean = false, val message: String? = null, val error: String? = null, val welcomed: Boolean = false, val pdf: String = "{\"pageSize\":\"a4\",\"margin\":14,\"fontSize\":10.5,\"lineHeight\":1.5,\"paragraphSpacing\":0.65,\"fontFamily\":\"Manrope\",\"pageNumbers\":true}", val storageReport: StorageReport? = null, val storageScanning: Boolean = false, val conflictedTabIds: Set<String> = emptySet(), val blockedWriteUris: Set<String> = emptySet(), val pendingCloseNoteId: String? = null, val pendingSaveConflictNoteId: String? = null, val pendingHeading: PendingHeadingJump? = null, val folderAccessPrompt: WorkspaceFolderPrompt? = null) {
+data class StudioState(val exported: ExportedFile? = null, val youtubeCards:Boolean=true, val latexAutofix:Boolean=false, val typewriterScroll:Boolean=false, val selectionAssistant:String="chatgpt", val centerLock:Boolean=true, val customTheme:String="", val activeThemeKind:String="builtin", val activeThemeId:String="", val customThemeSource:String="", val savedThemes:List<SavedThemeEntry> = emptyList(), val patternKind:String="", val patternOpacity:Float=-1f, val patternSize:Float=0f, val patternSpacing:Float=0f, val restorePosition:Boolean=true, val startup:String="restore", val imageAppearance:String="auto", val svgAppearance:String="auto", val imageContrast:Float=1.25f, val spellCheck:Boolean = false, val grammarCheck:Boolean = false, val accent: String = DEFAULT_ACCENT, val widthPercent: Float = 100f, val lineHeight: Float = 1.65f, val autosave: Boolean = true, val customFonts: List<String> = emptyList(), val readerOverlay: Boolean = false, val editorFocused: Boolean = false, val zoomCommand: Long = 0, val tabs: List<Note> = listOf(Note(name = "Welcome.md", content = sample, saved = sample)), val closedTabs: List<Note> = emptyList(), val activeId: String = "", val mode: String = "reader", val fullscreen: Boolean = false, val normalZoom: Float = 100f, val fullscreenZoom: Float = 100f, val readerScale: Float = 100f, val fullscreenReaderScale: Float = 100f, val theme: String = "system", val fullscreenTheme: String = "system", val motion: Boolean = true, val font: String = "Manrope", val size: Float = 15f, val folder: String? = null, val folderRelative: String = "", val files: List<FileEntry> = emptyList(), val busy: Boolean = false, val message: String? = null, val error: String? = null, val welcomed: Boolean = false, val pdf: String = "{\"pageSize\":\"a4\",\"margin\":14,\"fontSize\":10.5,\"lineHeight\":1.5,\"paragraphSpacing\":0.65,\"fontFamily\":\"Manrope\",\"pageNumbers\":true}", val storageReport: StorageReport? = null, val storageScanning: Boolean = false, val conflictedTabIds: Set<String> = emptySet(), val blockedWriteUris: Set<String> = emptySet(), val pendingCloseNoteId: String? = null, val pendingSaveConflictNoteId: String? = null, val pendingHeading: PendingHeadingJump? = null, val folderAccessPrompt: WorkspaceFolderPrompt? = null, val hiddenConflictBannerIds: Set<String> = emptySet(), val recoveryNotice: RecoveryNotice? = null) {
     val active get() = tabs.find { it.id == activeId } ?: tabs.firstOrNull() ?: EMPTY_NOTE
     val zoom get() = if (fullscreen) fullscreenZoom else normalZoom
     /** Read's page magnification (pinch), apart from the text size Live and Source use. */
     val readerMagnification get() = if (fullscreen) fullscreenReaderScale else readerScale
     val activeConflicted get() = active.id.isNotEmpty() && active.id in conflictedTabIds
+    /** The conflict notice shows for the active tab until the person hides it; the top bar brings it back. */
+    val activeConflictBannerVisible get() = activeConflicted && active.id !in hiddenConflictBannerIds
     val pendingCloseNote get() = pendingCloseNoteId?.let { id -> tabs.find { it.id == id } }
     val pendingSaveConflictNote get() = pendingSaveConflictNoteId?.let { id -> tabs.find { it.id == id } }
     fun writeNeedsAccess(id: String): Boolean {
@@ -1158,7 +1166,11 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
 
     private fun change(block: (StudioState) -> StudioState) {
         val previous = mutable.value
-        val next = block(previous)
+        val proposed = block(previous)
+        // A hidden conflict notice is forgotten once its conflict is resolved,
+        // so a later conflict on the same tab shows the notice again.
+        val next = if (proposed.hiddenConflictBannerIds.isEmpty() || proposed.conflictedTabIds.containsAll(proposed.hiddenConflictBannerIds)) proposed
+            else proposed.copy(hiddenConflictBannerIds = proposed.hiddenConflictBannerIds intersect proposed.conflictedTabIds)
         mutable.value = next
         syncNoteAssetScopes(previous, next)
         observeActive()
@@ -1567,9 +1579,10 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             if (locked) closedNoteMutex.unlock()
         }
     }
-    fun reopen() {
+    /** Reopens the most recently closed note, or the closed note [id] (a recovery notice's Restore). */
+    fun reopen(id: String? = null) {
         openRequests.invalidate()
-        val referenceNote=mutable.value.closedTabs.firstOrNull() ?: return
+        val referenceNote=(if (id == null) mutable.value.closedTabs.firstOrNull() else mutable.value.closedTabs.firstOrNull { it.id == id }) ?: return
         val reference=closedNoteRefs.firstOrNull {it.id==referenceNote.id}
         viewModelScope.launch {
             val note=try {if(reference==null)referenceNote else withContext(Dispatchers.IO){closedNoteStore.load(reference)}}
@@ -1772,6 +1785,18 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
     }
     fun welcomeDone() { change { it.copy(welcomed = true) }; prefs.edit().putBoolean("welcomed", true).apply() }
     fun dismissMessage() { mutable.value = mutable.value.copy(message = null) }
+    /** Hides the active tab's conflict notice; the conflict itself (and paused autosave) stays. */
+    fun hideConflictBanner(id: String = mutable.value.active.id) {
+        if (id !in mutable.value.conflictedTabIds) return
+        change { it.copy(hiddenConflictBannerIds = it.hiddenConflictBannerIds + id) }
+    }
+    fun showConflictBanner(id: String = mutable.value.active.id) {
+        if (id !in mutable.value.hiddenConflictBannerIds) return
+        change { it.copy(hiddenConflictBannerIds = it.hiddenConflictBannerIds - id) }
+    }
+    fun dismissRecoveryNotice(token: Long) {
+        if (mutable.value.recoveryNotice?.token == token) mutable.value = mutable.value.copy(recoveryNotice = null)
+    }
     fun notify(message: String) { mutable.value = mutable.value.copy(message = message) }
     /** A message in the app language (Android 13+ per-app locale or the stored choice). */
     internal fun t(@androidx.annotation.StringRes id: Int, vararg args: Any): String = AppLanguage.localized(getApplication()).getString(id, *args)
@@ -2616,6 +2641,22 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                 mutable.value = mutable.value.copy(pendingSaveConflictNoteId = note.id)
                 return@launch
             }
+            // Keep mine replaces the version someone else saved: keep that
+            // version in Recently closed first, or overwrite nothing.
+            if (forceOverwrite && note.id in mutable.value.conflictedTabIds) {
+                val kept = try {
+                    keepDiskVersionBeforeOverwrite(note)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    closeAfterSaveNoteId = null
+                    throw cancelled
+                } catch (error: Exception) {
+                    closeAfterSaveNoteId = null
+                    if (isDocumentAccessFailure(error)) requestDocumentAccess(note.uri, note, writing = false, explicit = true)
+                    else fail(t(R.string.could_not_keep_disk_version, error.message.orEmpty()))
+                    return@launch
+                }
+                if (kept != null) change { it.copy(recoveryNotice = RecoveryNotice(t(R.string.disk_version_kept, kept.name), kept.id)) }
+            }
             if (note.portable) {
                 portableSaveAsNoteId = null
                 portableForceOverwrite = forceOverwrite
@@ -2623,6 +2664,53 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             } else {
                 save(uri = null, noteId = note.id, forceOverwrite = forceOverwrite, manualGuard = true)
             }
+        }
+    }
+    /**
+     * Copies the note's current version on disk into Recently closed (as an
+     * unsaved draft) before Keep mine overwrites it. Returns null when the
+     * disk already holds this text, so nothing would be lost.
+     */
+    internal suspend fun keepDiskVersionBeforeOverwrite(note: Note): ClosedNoteReference? {
+        val raw = note.uri ?: return null
+        val createdDirs = mutableSetOf<String>()
+        try {
+            return closedNoteMutex.withLock {
+                val ref = withContext(Dispatchers.IO) {
+                    val target = documentAccess.resolve(Uri.parse(raw))
+                    val (markdown, directory) = resolver.openGuardedInputStream(target)?.use { stream ->
+                        if (note.portable) media.openFmd(stream).let { opened -> createdDirs.add(opened.directory); opened.markdown to opened.directory }
+                        else readLimited(stream, 20_000_000).toString(Charsets.UTF_8).removePrefix("\uFEFF") to null
+                    } ?: error("Document permission is unavailable; choose it again")
+                    if (directory == null && markdown == note.content.removePrefix("\uFEFF")) return@withContext null
+                    val copy = Note(
+                        name = t(R.string.disk_version_name, note.name),
+                        uri = null,
+                        content = markdown,
+                        saved = "",
+                        relative = note.relative,
+                        assetDirectory = directory,
+                        assetsDirty = directory != null,
+                    )
+                    val saved = closedNoteStore.save(copy)
+                    val updated = (listOf(saved) + closedNoteStore.loadIndexStrict()).take(ClosedNoteStore.LIMIT)
+                    try {
+                        saveClosedNoteIndex(updated)
+                    } catch (error: Exception) {
+                        closedNoteStore.deleteUnindexedSnapshot(saved)
+                        throw error
+                    }
+                    closedNoteRefs = updated
+                    directory?.let(createdDirs::remove)
+                    saved
+                } ?: return@withLock null
+                change { state ->
+                    state.copy(closedTabs = (listOf(ref.placeholder()) + state.closedTabs.filterNot { it.id == ref.id }).take(ClosedNoteStore.LIMIT))
+                }
+                ref
+            }
+        } finally {
+            if (createdDirs.isNotEmpty()) cleanupPortableDirectories(createdDirs.toSet())
         }
     }
     fun dismissSaveConflict() {
@@ -2673,6 +2761,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     },
                     fail = ::fail,
                     readReloadAfterIndexCommitObserver = { reloadAfterIndexCommitObserver },
+                    draftKeptMessage = { name -> t(R.string.reload_draft_kept, name) },
                 )
             }
             reloadCoordinatorCache

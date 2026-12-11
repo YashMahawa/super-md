@@ -81,6 +81,16 @@
     <string name="changed_on_disk">डिस्क पर बदली गई</string>
     <string name="conflict_banner_body">यह फ़ाइल Reze के बाहर बदली गई है। इस टैब के लिए ऑटोसेव रुका है।</string>
     <string name="reload_from_disk">डिस्क से फिर लोड करें</string>
+    <string name="keep_mine_overwrite">मेरा रखें (ओवरराइट करें)</string>
+    <string name="hide_conflict_notice">टकराव सूचना छिपाएँ</string>
+    <string name="show_conflict_notice">टकराव सूचना दिखाएँ</string>
+    <string name="tab_conflict">डिस्क पर बदली गई, अनसुलझी</string>
+    <string name="other_tabs_conflicted">एक और खुला टैब डिस्क पर बदल गया</string>
+    <string name="reload_draft_kept">डिस्क से फिर लोड किया गया। आपके बिना सहेजे बदलाव बंद टैब में “%1$s” के रूप में रखे गए हैं।</string>
+    <string name="disk_version_kept">डिस्क वाला संस्करण बंद टैब में “%1$s” के रूप में रखा गया है।</string>
+    <string name="disk_version_name">%1$s का डिस्क संस्करण</string>
+    <string name="could_not_keep_disk_version">डिस्क वाले संस्करण की कॉपी नहीं रखी जा सकी, इसलिए कुछ भी ओवरराइट नहीं हुआ: %1$s</string>
+    <string name="restore">पुनर्स्थापित करें</string>
     <string name="search_across_notes">सभी नोट्स में खोजें</string>
     <string name="search_scope_folder">लाइव टैब और फ़ोल्डर के नोट्स खोजता है (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">कोई फ़ोल्डर खुला नहीं · खुले टैब और उपलब्ध हाल के नोट्स में खोज रहा है</string>

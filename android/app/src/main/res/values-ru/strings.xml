@@ -83,6 +83,16 @@
     <string name="changed_on_disk">Изменён на диске</string>
     <string name="conflict_banner_body">Этот файл был изменён вне Reze. Автосохранение для этой вкладки приостановлено.</string>
     <string name="reload_from_disk">Загрузить с диска</string>
+    <string name="keep_mine_overwrite">Оставить мою (перезаписать)</string>
+    <string name="hide_conflict_notice">Скрыть уведомление о конфликте</string>
+    <string name="show_conflict_notice">Показать уведомление о конфликте</string>
+    <string name="tab_conflict">Изменено на диске, не решено</string>
+    <string name="other_tabs_conflicted">Другая открытая вкладка изменена на диске</string>
+    <string name="reload_draft_kept">Загружено с диска заново. Несохранённые правки сохранены в закрытых вкладках как «%1$s».</string>
+    <string name="disk_version_kept">Версия с диска сохранена в закрытых вкладках как «%1$s».</string>
+    <string name="disk_version_name">Версия с диска: %1$s</string>
+    <string name="could_not_keep_disk_version">Не удалось сохранить копию версии с диска, поэтому ничего не перезаписано: %1$s</string>
+    <string name="restore">Восстановить</string>
     <string name="search_across_notes">Поиск по всем заметкам</string>
     <string name="search_scope_folder">Просматривает открытые вкладки и заметки папки (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Папка не открыта · поиск по открытым вкладкам и доступным недавним заметкам</string>

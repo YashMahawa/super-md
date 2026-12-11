@@ -80,6 +80,16 @@
     <string name="changed_on_disk">디스크에서 변경됨</string>
     <string name="conflict_banner_body">이 파일이 Reze 밖에서 수정되었습니다. 이 탭의 자동 저장이 일시중지되었습니다.</string>
     <string name="reload_from_disk">디스크에서 다시 불러오기</string>
+    <string name="keep_mine_overwrite">내 버전 유지(덮어쓰기)</string>
+    <string name="hide_conflict_notice">충돌 알림 숨기기</string>
+    <string name="show_conflict_notice">충돌 알림 표시</string>
+    <string name="tab_conflict">디스크에서 변경됨, 해결 안 됨</string>
+    <string name="other_tabs_conflicted">열린 다른 탭이 디스크에서 변경됨</string>
+    <string name="reload_draft_kept">디스크에서 다시 불러왔습니다. 저장하지 않은 변경 사항은 닫은 탭에 “%1$s”(으)로 보관되어 있습니다.</string>
+    <string name="disk_version_kept">디스크의 버전은 닫은 탭에 “%1$s”(으)로 보관되어 있습니다.</string>
+    <string name="disk_version_name">%1$s 디스크 버전</string>
+    <string name="could_not_keep_disk_version">디스크 버전의 사본을 보관하지 못해 아무것도 덮어쓰지 않았습니다: %1$s</string>
+    <string name="restore">복원</string>
     <string name="search_across_notes">모든 노트에서 검색</string>
     <string name="search_scope_folder">열린 탭과 폴더의 노트(.md, .smd, .fmd, .markdown, .txt)를 검색합니다</string>
     <string name="search_scope_no_folder">열린 폴더 없음 · 열린 탭과 접근 가능한 최근 노트를 검색합니다</string>

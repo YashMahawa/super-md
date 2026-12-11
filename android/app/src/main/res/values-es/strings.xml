@@ -82,6 +82,16 @@
     <string name="changed_on_disk">Cambiado en el disco</string>
     <string name="conflict_banner_body">Este archivo se modificó fuera de Reze. El guardado automático está en pausa para esta pestaña.</string>
     <string name="reload_from_disk">Recargar desde el disco</string>
+    <string name="keep_mine_overwrite">Conservar la mía (sobrescribir)</string>
+    <string name="hide_conflict_notice">Ocultar aviso de conflicto</string>
+    <string name="show_conflict_notice">Mostrar aviso de conflicto</string>
+    <string name="tab_conflict">Cambiado en el disco, sin resolver</string>
+    <string name="other_tabs_conflicted">Otra pestaña abierta cambió en el disco</string>
+    <string name="reload_draft_kept">Recargado desde el disco. Los cambios sin guardar se conservan en las pestañas cerradas como «%1$s».</string>
+    <string name="disk_version_kept">La versión del disco se conserva en las pestañas cerradas como «%1$s».</string>
+    <string name="disk_version_name">Versión del disco de %1$s</string>
+    <string name="could_not_keep_disk_version">No se pudo conservar una copia de la versión del disco, así que no se sobrescribió nada: %1$s</string>
+    <string name="restore">Restaurar</string>
     <string name="search_across_notes">Buscar en todas las notas</string>
     <string name="search_scope_folder">Busca en pestañas abiertas y notas de la carpeta (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">No hay carpeta abierta · buscando en pestañas abiertas y notas recientes accesibles</string>

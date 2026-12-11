@@ -81,6 +81,16 @@
     <string name="changed_on_disk">ডিস্কে পরিবর্তিত</string>
     <string name="conflict_banner_body">এই ফাইলটি Reze-এর বাইরে সম্পাদিত হয়েছে। এই ট্যাবের স্বয়ংক্রিয় সংরক্ষণ থামানো আছে।</string>
     <string name="reload_from_disk">ডিস্ক থেকে আবার লোড করুন</string>
+    <string name="keep_mine_overwrite">আমারটা রাখুন (ওভাররাইট)</string>
+    <string name="hide_conflict_notice">দ্বন্দ্বের বিজ্ঞপ্তি লুকান</string>
+    <string name="show_conflict_notice">দ্বন্দ্বের বিজ্ঞপ্তি দেখান</string>
+    <string name="tab_conflict">ডিস্কে বদলেছে, অমীমাংসিত</string>
+    <string name="other_tabs_conflicted">আরেকটি খোলা ট্যাব ডিস্কে বদলেছে</string>
+    <string name="reload_draft_kept">ডিস্ক থেকে আবার লোড হয়েছে। আপনার অসংরক্ষিত পরিবর্তন বন্ধ ট্যাবে “%1$s” নামে রাখা আছে।</string>
+    <string name="disk_version_kept">ডিস্কের সংস্করণটি বন্ধ ট্যাবে “%1$s” নামে রাখা আছে।</string>
+    <string name="disk_version_name">%1$s-এর ডিস্ক সংস্করণ</string>
+    <string name="could_not_keep_disk_version">ডিস্কের সংস্করণের কপি রাখা যায়নি, তাই কিছুই ওভাররাইট করা হয়নি: %1$s</string>
+    <string name="restore">পুনরুদ্ধার করুন</string>
     <string name="search_across_notes">সব নোটে খুঁজুন</string>
     <string name="search_scope_folder">খোলা ট্যাব ও ফোল্ডারের নোটে খোঁজে (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">কোনো ফোল্ডার খোলা নেই · খোলা ট্যাব ও অ্যাক্সেসযোগ্য সাম্প্রতিক নোটে খোঁজা হচ্ছে</string>

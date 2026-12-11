@@ -80,6 +80,16 @@
     <string name="changed_on_disk">Đã thay đổi trên đĩa</string>
     <string name="conflict_banner_body">Tệp này đã được sửa bên ngoài Reze. Tự động lưu đang tạm dừng cho thẻ này.</string>
     <string name="reload_from_disk">Tải lại từ đĩa</string>
+    <string name="keep_mine_overwrite">Giữ bản của tôi (ghi đè)</string>
+    <string name="hide_conflict_notice">Ẩn thông báo xung đột</string>
+    <string name="show_conflict_notice">Hiện thông báo xung đột</string>
+    <string name="tab_conflict">Đã thay đổi trên đĩa, chưa xử lý</string>
+    <string name="other_tabs_conflicted">Một thẻ đang mở khác đã thay đổi trên đĩa</string>
+    <string name="reload_draft_kept">Đã tải lại từ đĩa. Các thay đổi chưa lưu được giữ trong thẻ đã đóng với tên “%1$s”.</string>
+    <string name="disk_version_kept">Phiên bản trên đĩa được giữ trong thẻ đã đóng với tên “%1$s”.</string>
+    <string name="disk_version_name">Bản trên đĩa của %1$s</string>
+    <string name="could_not_keep_disk_version">Không thể giữ bản sao của phiên bản trên đĩa nên chưa ghi đè gì: %1$s</string>
+    <string name="restore">Khôi phục</string>
     <string name="search_across_notes">Tìm trong mọi ghi chú</string>
     <string name="search_scope_folder">Tìm trong các thẻ đang mở và ghi chú của thư mục (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Chưa mở thư mục · đang tìm trong các thẻ đang mở và ghi chú gần đây có thể truy cập</string>

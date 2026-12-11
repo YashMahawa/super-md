@@ -93,6 +93,16 @@
     <string name="changed_on_disk">Changed on disk</string>
     <string name="conflict_banner_body">This file was modified outside Reze. Autosave is paused for this tab.</string>
     <string name="reload_from_disk">Reload from disk</string>
+    <string name="keep_mine_overwrite">Keep mine (overwrite)</string>
+    <string name="hide_conflict_notice">Hide conflict notice</string>
+    <string name="show_conflict_notice">Show conflict notice</string>
+    <string name="tab_conflict">Changed on disk, unresolved</string>
+    <string name="other_tabs_conflicted">Another open tab changed on disk</string>
+    <string name="reload_draft_kept">Reloaded from disk. Your unsaved edits are kept in closed tabs as “%1$s”.</string>
+    <string name="disk_version_kept">The version on disk is kept in closed tabs as “%1$s”.</string>
+    <string name="disk_version_name">Disk version of %1$s</string>
+    <string name="could_not_keep_disk_version">Could not keep a copy of the version on disk, so nothing was overwritten: %1$s</string>
+    <string name="restore">Restore</string>
 
     <!-- Search across notes -->
     <string name="search_across_notes">Search across notes</string>

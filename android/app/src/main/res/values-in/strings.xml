@@ -80,6 +80,16 @@
     <string name="changed_on_disk">Berubah di disk</string>
     <string name="conflict_banner_body">File ini disunting di luar Reze. Simpan otomatis dijeda untuk tab ini.</string>
     <string name="reload_from_disk">Muat ulang dari disk</string>
+    <string name="keep_mine_overwrite">Simpan milik saya (timpa)</string>
+    <string name="hide_conflict_notice">Sembunyikan pemberitahuan konflik</string>
+    <string name="show_conflict_notice">Tampilkan pemberitahuan konflik</string>
+    <string name="tab_conflict">Berubah di disk, belum diselesaikan</string>
+    <string name="other_tabs_conflicted">Tab terbuka lain berubah di disk</string>
+    <string name="reload_draft_kept">Dimuat ulang dari disk. Perubahan yang belum disimpan tersimpan di tab tertutup sebagai “%1$s”.</string>
+    <string name="disk_version_kept">Versi di disk tersimpan di tab tertutup sebagai “%1$s”.</string>
+    <string name="disk_version_name">Versi disk dari %1$s</string>
+    <string name="could_not_keep_disk_version">Tidak dapat menyimpan salinan versi di disk, jadi tidak ada yang ditimpa: %1$s</string>
+    <string name="restore">Pulihkan</string>
     <string name="search_across_notes">Cari di semua catatan</string>
     <string name="search_scope_folder">Mencari di tab yang terbuka dan catatan folder (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Tidak ada folder terbuka · mencari di tab terbuka dan catatan terbaru yang dapat diakses</string>

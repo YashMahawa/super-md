@@ -83,6 +83,16 @@
     <string name="changed_on_disk">Zmieniono na dysku</string>
     <string name="conflict_banner_body">Ten plik został zmieniony poza Reze. Autozapis tej karty jest wstrzymany.</string>
     <string name="reload_from_disk">Wczytaj ponownie z dysku</string>
+    <string name="keep_mine_overwrite">Zachowaj moją (nadpisz)</string>
+    <string name="hide_conflict_notice">Ukryj powiadomienie o konflikcie</string>
+    <string name="show_conflict_notice">Pokaż powiadomienie o konflikcie</string>
+    <string name="tab_conflict">Zmieniono na dysku, nierozwiązane</string>
+    <string name="other_tabs_conflicted">Inna otwarta karta została zmieniona na dysku</string>
+    <string name="reload_draft_kept">Wczytano ponownie z dysku. Niezapisane zmiany zachowano w zamkniętych kartach jako „%1$s”.</string>
+    <string name="disk_version_kept">Wersję z dysku zachowano w zamkniętych kartach jako „%1$s”.</string>
+    <string name="disk_version_name">Wersja z dysku: %1$s</string>
+    <string name="could_not_keep_disk_version">Nie udało się zachować kopii wersji z dysku, więc niczego nie nadpisano: %1$s</string>
+    <string name="restore">Przywróć</string>
     <string name="search_across_notes">Szukaj we wszystkich notatkach</string>
     <string name="search_scope_folder">Przeszukuje otwarte karty i notatki w folderze (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Brak otwartego folderu · szukanie w otwartych kartach i dostępnych ostatnich notatkach</string>

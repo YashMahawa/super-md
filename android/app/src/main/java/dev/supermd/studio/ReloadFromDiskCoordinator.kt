@@ -46,6 +46,10 @@ internal class ReloadFromDiskCoordinator(
     private val requestDocumentAccess: (rawUri: String, existingNote: Note?, writing: Boolean, explicit: Boolean) -> Unit,
     private val fail: (String) -> Unit,
     private val readReloadAfterIndexCommitObserver: () -> (suspend () -> Unit)?,
+    /** The notice shown when unsaved edits were set aside as [archivedName] before reloading. */
+    private val draftKeptMessage: (archivedName: String) -> String = { name ->
+        "Reloaded from disk. Your unsaved edits were kept as \"$name\" in Recently closed."
+    },
 ) {
     private class ReloadArchiveFailedException(cause: Throwable) : Exception(cause.message, cause)
 
@@ -275,7 +279,12 @@ internal class ReloadFromDiskCoordinator(
                                     },
                                     conflictedTabIds = state.conflictedTabIds - id,
                                     pendingSaveConflictNoteId = state.pendingSaveConflictNoteId?.takeUnless { it == id },
-                                    message = "Reloaded from disk",
+                                    // Unsaved edits are never replaced silently: the
+                                    // notice names the kept copy and offers Restore.
+                                    message = if (archivedReference != null) null else "Reloaded from disk",
+                                    recoveryNotice = archivedReference?.let { kept ->
+                                        RecoveryNotice(draftKeptMessage(kept.name), kept.id)
+                                    } ?: state.recoveryNotice,
                                 )
                             }
                         }

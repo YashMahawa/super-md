@@ -83,6 +83,16 @@
     <string name="changed_on_disk">Змінено на диску</string>
     <string name="conflict_banner_body">Цей файл змінено поза Reze. Автозбереження для цієї вкладки призупинено.</string>
     <string name="reload_from_disk">Завантажити з диска</string>
+    <string name="keep_mine_overwrite">Залишити мою (перезаписати)</string>
+    <string name="hide_conflict_notice">Сховати сповіщення про конфлікт</string>
+    <string name="show_conflict_notice">Показати сповіщення про конфлікт</string>
+    <string name="tab_conflict">Змінено на диску, не розв’язано</string>
+    <string name="other_tabs_conflicted">Іншу відкриту вкладку змінено на диску</string>
+    <string name="reload_draft_kept">Завантажено з диска знову. Незбережені зміни збережено в закритих вкладках як «%1$s».</string>
+    <string name="disk_version_kept">Версію з диска збережено в закритих вкладках як «%1$s».</string>
+    <string name="disk_version_name">Версія з диска: %1$s</string>
+    <string name="could_not_keep_disk_version">Не вдалося зберегти копію версії з диска, тому нічого не перезаписано: %1$s</string>
+    <string name="restore">Відновити</string>
     <string name="search_across_notes">Пошук у всіх нотатках</string>
     <string name="search_scope_folder">Переглядає відкриті вкладки й нотатки папки (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Папку не відкрито · пошук у відкритих вкладках і доступних нещодавніх нотатках</string>

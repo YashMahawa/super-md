@@ -81,6 +81,16 @@
     <string name="changed_on_disk">Auf dem Datenträger geändert</string>
     <string name="conflict_banner_body">Diese Datei wurde außerhalb von Reze geändert. Autospeichern ist für diesen Tab pausiert.</string>
     <string name="reload_from_disk">Vom Datenträger neu laden</string>
+    <string name="keep_mine_overwrite">Meine behalten (überschreiben)</string>
+    <string name="hide_conflict_notice">Konflikthinweis ausblenden</string>
+    <string name="show_conflict_notice">Konflikthinweis anzeigen</string>
+    <string name="tab_conflict">Auf dem Datenträger geändert, ungelöst</string>
+    <string name="other_tabs_conflicted">Ein anderer offener Tab wurde auf dem Datenträger geändert</string>
+    <string name="reload_draft_kept">Vom Datenträger neu geladen. Deine ungespeicherten Änderungen liegen als „%1$s“ bei den geschlossenen Tabs.</string>
+    <string name="disk_version_kept">Die Version auf dem Datenträger liegt als „%1$s“ bei den geschlossenen Tabs.</string>
+    <string name="disk_version_name">Datenträgerversion von %1$s</string>
+    <string name="could_not_keep_disk_version">Die Version auf dem Datenträger konnte nicht gesichert werden, daher wurde nichts überschrieben: %1$s</string>
+    <string name="restore">Wiederherstellen</string>
     <string name="search_across_notes">In allen Notizen suchen</string>
     <string name="search_scope_folder">Durchsucht offene Tabs und Ordnernotizen (.md, .smd, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Kein Ordner geöffnet · durchsucht offene Tabs und zugängliche zuletzt verwendete Notizen</string>
