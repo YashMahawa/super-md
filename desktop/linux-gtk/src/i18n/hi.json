@@ -501,14 +501,12 @@
  "Run this Python cell locally": "यह Python सेल स्थानीय रूप से चलाएँ",
  "Save a copy…": "एक कॉपी सहेजें…",
  "Save the note before exporting.": "एक्सपोर्ट करने से पहले नोट सहेजें।",
- "Save this note before adding images.": "छवियाँ जोड़ने से पहले यह नोट सहेजें।",
  "Saved": "सहेजा गया",
  "SVG diagram": "SVG डायग्राम",
  "Save": "सहेजें",
  "Save as": "इस रूप में सहेजें",
  "Save note": "नोट सहेजें",
  "Save note as": "नोट को इस रूप में सहेजें",
- "Save the note first so its images have a folder to live in.": "पहले नोट सहेजें ताकि उसकी छवियों के लिए एक फ़ोल्डर हो।",
  "Saved the tunnel token.": "टनल टोकन सहेजा गया।",
  "Scanning app-owned storage…": "ऐप के स्टोरेज को स्कैन किया जा रहा है…",
  "Search Google": "Google पर खोजें",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "संपादन के दौरान डिस्क पर बदला गया। फिर लोड करने या अपना संस्करण रखने के लिए टैब खोलें।",
  "Load web previews (YouTube thumbnails)": "वेब प्रीव्यू लोड करें (YouTube थंबनेल)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube कार्ड दिखाए जाने पर अपने थंबनेल YouTube से डाउनलोड करते हैं। बंद होने पर वे एक प्लेसहोल्डर दिखाते हैं और कुछ भी डाउनलोड नहीं होता।",
- "Web previews off": "वेब प्रीव्यू बंद"
+ "Web previews off": "वेब प्रीव्यू बंद",
+ "Could not move the note’s images. {error}": "नोट की छवियाँ स्थानांतरित नहीं की जा सकीं। {error}"
 }

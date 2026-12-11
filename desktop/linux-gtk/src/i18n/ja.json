@@ -501,14 +501,12 @@
  "Run this Python cell locally": "この Python セルをローカルで実行",
  "Save a copy…": "コピーを保存…",
  "Save the note before exporting.": "エクスポートする前にノートを保存してください。",
- "Save this note before adding images.": "画像を追加する前にこのノートを保存してください。",
  "Saved": "保存しました",
  "SVG diagram": "SVG 図",
  "Save": "保存",
  "Save as": "名前を付けて保存",
  "Save note": "ノートを保存",
  "Save note as": "ノートに名前を付けて保存",
- "Save the note first so its images have a folder to live in.": "画像の保存先フォルダーが必要なため、先にノートを保存してください。",
  "Saved the tunnel token.": "トンネルトークンを保存しました。",
  "Scanning app-owned storage…": "アプリのストレージをスキャンしています…",
  "Search Google": "Google で検索",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "編集中にディスク上で変更されました。タブを開いて再読み込みするか、自分の版を残してください。",
  "Load web previews (YouTube thumbnails)": "Web プレビューを読み込む（YouTube のサムネイル）",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube カードは表示時に YouTube からサムネイルをダウンロードします。オフにするとプレースホルダーを表示し、何もダウンロードしません。",
- "Web previews off": "Web プレビューはオフ"
+ "Web previews off": "Web プレビューはオフ",
+ "Could not move the note’s images. {error}": "ノートの画像を移動できませんでした。{error}"
 }

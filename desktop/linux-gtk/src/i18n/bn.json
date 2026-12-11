@@ -501,14 +501,12 @@
  "Run this Python cell locally": "এই Python সেল স্থানীয়ভাবে চালান",
  "Save a copy…": "একটি কপি সংরক্ষণ করুন…",
  "Save the note before exporting.": "এক্সপোর্টের আগে নোটটি সংরক্ষণ করুন।",
- "Save this note before adding images.": "ছবি যোগ করার আগে এই নোটটি সংরক্ষণ করুন।",
  "Saved": "সংরক্ষিত",
  "SVG diagram": "SVG ডায়াগ্রাম",
  "Save": "সংরক্ষণ",
  "Save as": "এভাবে সংরক্ষণ",
  "Save note": "নোট সংরক্ষণ করুন",
  "Save note as": "নোট এভাবে সংরক্ষণ করুন",
- "Save the note first so its images have a folder to live in.": "প্রথমে নোটটি সংরক্ষণ করুন যাতে এর ছবিগুলোর রাখার একটি ফোল্ডার থাকে।",
  "Saved the tunnel token.": "টানেল টোকেন সংরক্ষিত হয়েছে।",
  "Scanning app-owned storage…": "অ্যাপের স্টোরেজ স্ক্যান করা হচ্ছে…",
  "Search Google": "Google-এ খুঁজুন",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "সম্পাদনার সময় ডিস্কে পরিবর্তিত হয়েছে। আবার লোড করতে বা আপনার সংস্করণ রাখতে ট্যাবটি খুলুন।",
  "Load web previews (YouTube thumbnails)": "ওয়েব প্রিভিউ লোড করুন (YouTube থাম্বনেইল)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube কার্ড দেখানোর সময় YouTube থেকে থাম্বনেইল ডাউনলোড করে। বন্ধ থাকলে একটি প্লেসহোল্ডার দেখায় এবং কিছুই ডাউনলোড হয় না।",
- "Web previews off": "ওয়েব প্রিভিউ বন্ধ"
+ "Web previews off": "ওয়েব প্রিভিউ বন্ধ",
+ "Could not move the note’s images. {error}": "নোটের ছবিগুলো সরানো যায়নি। {error}"
 }

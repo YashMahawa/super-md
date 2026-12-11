@@ -501,14 +501,12 @@
  "Run this Python cell locally": "Bu Python hücresini yerel olarak çalıştır",
  "Save a copy…": "Bir kopya kaydet…",
  "Save the note before exporting.": "Dışa aktarmadan önce notu kaydedin.",
- "Save this note before adding images.": "Görsel eklemeden önce bu notu kaydedin.",
  "Saved": "Kaydedildi",
  "SVG diagram": "SVG diyagramı",
  "Save": "Kaydet",
  "Save as": "Farklı kaydet",
  "Save note": "Notu kaydet",
  "Save note as": "Notu farklı kaydet",
- "Save the note first so its images have a folder to live in.": "Görsellerinin bir klasörü olması için önce notu kaydedin.",
  "Saved the tunnel token.": "Tünel belirteci kaydedildi.",
  "Scanning app-owned storage…": "Uygulamaya ait depolama taranıyor…",
  "Search Google": "Google’da ara",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Siz düzenlerken diskte değişti. Yeniden yüklemek ya da kendi sürümünüzü korumak için sekmeyi açın.",
  "Load web previews (YouTube thumbnails)": "Web önizlemelerini yükle (YouTube küçük resimleri)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube kartları gösterildiğinde küçük resimlerini YouTube’dan indirir. Kapalıyken yer tutucu gösterilir ve hiçbir şey indirilmez.",
- "Web previews off": "Web önizlemeleri kapalı"
+ "Web previews off": "Web önizlemeleri kapalı",
+ "Could not move the note’s images. {error}": "Notun görselleri taşınamadı. {error}"
 }

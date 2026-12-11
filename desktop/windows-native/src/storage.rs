@@ -37,30 +37,22 @@ impl OpenNote {
     }
 
     pub fn insert_asset(&mut self, bytes: &[u8], name_hint: &str) -> Result<String> {
+        let target = asset_target(bytes, name_hint)?;
+        self.adopt_asset(&target, bytes)?;
+        Ok(target)
+    }
+
+    /// Keep `bytes` as the note's image `target` (`assets/…`): embedded in a
+    /// portable note, else written beside it.
+    pub fn adopt_asset(&mut self, target: &str, bytes: &[u8]) -> Result<()> {
+        let hash = Sha256::digest(bytes);
+        let file = target.strip_prefix("assets/").context("Not an asset path")?;
         if bytes.len() > smd_portable::MAX_IMAGE {
             bail!("Image exceeds 25 MB.");
         }
-        let extension = match smd_portable::sniff_image(bytes) {
-            Some("image/png") => "png",
-            Some("image/jpeg") => "jpg",
-            Some("image/gif") => "gif",
-            Some("image/webp") => "webp",
-            Some("image/avif") => "avif",
-            _ if smd_portable::asset_mime(name_hint) == Some("image/svg+xml")
-                && std::str::from_utf8(bytes).is_ok() =>
-            {
-                "svg"
-            }
-            _ => bail!("Choose a PNG, JPEG, GIF, WebP, AVIF, or SVG image."),
-        };
-        let hash = Sha256::digest(bytes);
-        let stamp: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-        let stem = Path::new(name_hint)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or("image");
-        let file = smd_document::editing::asset_file_name(stem, &stamp, extension);
-        let target = format!("assets/{file}");
+        if file.is_empty() || file.contains(['/', '\\']) || file.starts_with('.') {
+            bail!("Not an asset path");
+        }
         match self.note.as_ref() {
             Note::Portable {
                 document,
@@ -68,15 +60,15 @@ impl OpenNote {
             } => {
                 let mut updated = clone_portable(document);
                 updated.markdown.clone_from(&document.markdown);
-                let data = smd_portable::asset_data(&target, bytes)?;
+                let data = smd_portable::asset_data(target, bytes)?;
                 if document
                     .assets
-                    .get(&target)
+                    .get(target)
                     .is_some_and(|previous| previous != &data)
                 {
                     bail!("An image already uses this filename.");
                 }
-                updated.assets.insert(target.clone(), data);
+                updated.assets.insert(target.to_owned(), data);
                 self.note = Arc::new(Note::Portable {
                     document: updated,
                     compressed: *compressed,
@@ -100,7 +92,7 @@ impl OpenNote {
                 }
             }
         }
-        Ok(target)
+        Ok(())
     }
 
     /// Whether another program changed the note since it was opened or saved.
@@ -139,6 +131,66 @@ impl OpenNote {
         self.note = Arc::new(note);
         Ok(())
     }
+}
+
+/// The asset path an image gets: `assets/` + its stem, a hash stamp and the
+/// extension its bytes say.
+pub fn asset_target(bytes: &[u8], name_hint: &str) -> Result<String> {
+    if bytes.len() > smd_portable::MAX_IMAGE {
+        bail!("Image exceeds 25 MB.");
+    }
+    let extension = match smd_portable::sniff_image(bytes) {
+        Some("image/png") => "png",
+        Some("image/jpeg") => "jpg",
+        Some("image/gif") => "gif",
+        Some("image/webp") => "webp",
+        Some("image/avif") => "avif",
+        _ if smd_portable::asset_mime(name_hint) == Some("image/svg+xml")
+            && std::str::from_utf8(bytes).is_ok() =>
+        {
+            "svg"
+        }
+        _ => bail!("Choose a PNG, JPEG, GIF, WebP, AVIF, or SVG image."),
+    };
+    let hash = Sha256::digest(bytes);
+    let stamp: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    let stem = Path::new(name_hint)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("image");
+    let file = smd_document::editing::asset_file_name(stem, &stamp, extension);
+    Ok(format!("assets/{file}"))
+}
+
+/// An image for a note not yet saved: kept in `folder/assets` (the new-note
+/// folder, where Save starts); `adopt_untitled_assets` moves it on.
+pub fn insert_untitled_asset(folder: &Path, bytes: &[u8], name_hint: &str) -> Result<String> {
+    let target = asset_target(bytes, name_hint)?;
+    let assets = folder.join("assets");
+    fs::create_dir_all(&assets)?;
+    let output = folder.join(&target);
+    if !output.exists() {
+        write_atomic(&output, bytes, None, false)?;
+    }
+    Ok(target)
+}
+
+/// After an Untitled note's first save: the images it stored under `from`
+/// move beside it (or into it, when it is portable) at the same `assets/…`
+/// paths, so its links keep working. The caller saves a portable note again.
+pub fn adopt_untitled_assets(note: &mut OpenNote, from: &Path, assets: &[String]) -> Result<()> {
+    for target in assets {
+        let source = from.join(target);
+        let Ok(bytes) = fs::read(&source) else { continue };
+        let beside = note.path.parent().map(|parent| parent.join(target));
+        if beside.as_deref() == Some(source.as_path()) {
+            continue;
+        }
+        note.adopt_asset(target, &bytes)?;
+        let _ = fs::remove_file(&source);
+    }
+    let _ = fs::remove_dir(from.join("assets"));
+    Ok(())
 }
 
 pub fn create(path: &Path, markdown: String, original: Option<&OpenNote>) -> Result<OpenNote> {
@@ -288,6 +340,39 @@ mod tests {
         let copied = note.insert_asset(bytes, "My diagram.svg").unwrap();
         assert_eq!(copied, target);
         assert_eq!(fs::read(temp.path().join(copied)).unwrap(), bytes);
+    }
+
+    #[test]
+    fn untitled_images_follow_the_note_to_where_it_is_first_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let new_notes = temp.path().join("Downloads");
+        fs::create_dir_all(&new_notes).unwrap();
+        let target = insert_untitled_asset(&new_notes, png, "image.png").unwrap();
+        assert!(target.starts_with("assets/image-") && target.ends_with(".png"));
+        assert_eq!(fs::read(new_notes.join(&target)).unwrap(), png);
+
+        // Saved as Markdown in another folder: the image moves beside it.
+        let course = temp.path().join("Course");
+        fs::create_dir_all(&course).unwrap();
+        let mut note = create(&course.join("note.md"), format!("![Image]({target})"), None).unwrap();
+        adopt_untitled_assets(&mut note, &new_notes, std::slice::from_ref(&target)).unwrap();
+        assert_eq!(fs::read(course.join(&target)).unwrap(), png);
+        assert!(!new_notes.join(&target).exists());
+
+        // Saved as a portable note: the image goes inside it.
+        let target = insert_untitled_asset(&new_notes, png, "shot.png").unwrap();
+        let bundle = course.join("bundle.smd");
+        let text = format!("![Image]({target})");
+        let mut note = create(&bundle, text.clone(), None).unwrap();
+        adopt_untitled_assets(&mut note, &new_notes, std::slice::from_ref(&target)).unwrap();
+        note.save(text).unwrap();
+        let reopened = OpenNote::open(&bundle).unwrap();
+        let Note::Portable { document, .. } = reopened.note.as_ref() else {
+            panic!("Expected a bundle")
+        };
+        assert_eq!(smd_portable::image_bytes(&document.assets[&target]).unwrap().1, png);
+        assert!(adopt_untitled_assets(&mut note, &new_notes, &["../escape.png".into()]).is_ok());
     }
 
     #[test]

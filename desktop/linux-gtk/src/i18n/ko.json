@@ -501,14 +501,12 @@
  "Run this Python cell locally": "이 Python 셀을 로컬에서 실행",
  "Save a copy…": "사본 저장…",
  "Save the note before exporting.": "내보내기 전에 노트를 저장하세요.",
- "Save this note before adding images.": "이미지를 추가하기 전에 이 노트를 저장하세요.",
  "Saved": "저장됨",
  "SVG diagram": "SVG 다이어그램",
  "Save": "저장",
  "Save as": "다른 이름으로 저장",
  "Save note": "노트 저장",
  "Save note as": "노트를 다른 이름으로 저장",
- "Save the note first so its images have a folder to live in.": "이미지를 둘 폴더가 필요하니 먼저 노트를 저장하세요.",
  "Saved the tunnel token.": "터널 토큰을 저장했습니다.",
  "Scanning app-owned storage…": "앱 저장 공간을 검사하는 중…",
  "Search Google": "Google 검색",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "편집하는 동안 디스크에서 변경되었습니다. 탭을 열어 다시 불러오거나 내 버전을 유지하세요.",
  "Load web previews (YouTube thumbnails)": "웹 미리보기 불러오기(YouTube 썸네일)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube 카드는 표시될 때 YouTube에서 썸네일을 내려받습니다. 끄면 자리 표시자를 보여 주고 아무것도 내려받지 않습니다.",
- "Web previews off": "웹 미리보기 꺼짐"
+ "Web previews off": "웹 미리보기 꺼짐",
+ "Could not move the note’s images. {error}": "노트의 이미지를 옮기지 못했습니다. {error}"
 }

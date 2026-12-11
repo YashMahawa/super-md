@@ -501,14 +501,12 @@
  "Run this Python cell locally": "Deze Python-cel lokaal uitvoeren",
  "Save a copy…": "Kopie opslaan…",
  "Save the note before exporting.": "Sla de notitie op voordat je exporteert.",
- "Save this note before adding images.": "Sla deze notitie op voordat je afbeeldingen toevoegt.",
  "Saved": "Opgeslagen",
  "SVG diagram": "SVG-diagram",
  "Save": "Opslaan",
  "Save as": "Opslaan als",
  "Save note": "Notitie opslaan",
  "Save note as": "Notitie opslaan als",
- "Save the note first so its images have a folder to live in.": "Sla de notitie eerst op, zodat de afbeeldingen een map hebben.",
  "Saved the tunnel token.": "Tunneltoken opgeslagen.",
  "Scanning app-owned storage…": "App-opslag scannen…",
  "Search Google": "Zoeken met Google",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Gewijzigd op schijf terwijl je aan het bewerken was. Open het tabblad om opnieuw te laden of je versie te houden.",
  "Load web previews (YouTube thumbnails)": "Webvoorbeelden laden (YouTube-miniaturen)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube-kaarten downloaden hun miniatuur van YouTube wanneer ze worden getoond. Uit tonen ze een tijdelijke afbeelding en wordt er niets gedownload.",
- "Web previews off": "Webvoorbeelden uit"
+ "Web previews off": "Webvoorbeelden uit",
+ "Could not move the note’s images. {error}": "Kan de afbeeldingen van de notitie niet verplaatsen. {error}"
 }

@@ -501,14 +501,12 @@
  "Run this Python cell locally": "تشغيل خلية Python هذه محليًا",
  "Save a copy…": "حفظ نسخة…",
  "Save the note before exporting.": "احفظ الملاحظة قبل التصدير.",
- "Save this note before adding images.": "احفظ هذه الملاحظة قبل إضافة الصور.",
  "Saved": "تم الحفظ",
  "SVG diagram": "مخطط SVG",
  "Save": "حفظ",
  "Save as": "حفظ باسم",
  "Save note": "حفظ الملاحظة",
  "Save note as": "حفظ الملاحظة باسم",
- "Save the note first so its images have a folder to live in.": "احفظ الملاحظة أولًا ليكون لصورها مجلد تُحفظ فيه.",
  "Saved the tunnel token.": "حُفظ رمز النفق.",
  "Scanning app-owned storage…": "جارٍ فحص تخزين التطبيق…",
  "Search Google": "البحث في Google",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "تغيّرت على القرص أثناء التحرير. افتح التبويب لإعادة التحميل أو الاحتفاظ بنسختك.",
  "Load web previews (YouTube thumbnails)": "تحميل معاينات الويب (صور YouTube المصغّرة)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "تنزّل بطاقات YouTube صورها المصغّرة من YouTube عند عرضها. عند الإيقاف تعرض عنصرًا نائبًا ولا يُنزَّل شيء.",
- "Web previews off": "معاينات الويب متوقفة"
+ "Web previews off": "معاينات الويب متوقفة",
+ "Could not move the note’s images. {error}": "تعذّر نقل صور الملاحظة. {error}"
 }

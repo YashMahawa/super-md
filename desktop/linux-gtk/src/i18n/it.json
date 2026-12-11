@@ -501,14 +501,12 @@
  "Run this Python cell locally": "Esegui questa cella Python in locale",
  "Save a copy…": "Salva una copia…",
  "Save the note before exporting.": "Salva la nota prima di esportare.",
- "Save this note before adding images.": "Salva questa nota prima di aggiungere immagini.",
  "Saved": "Salvato",
  "SVG diagram": "Diagramma SVG",
  "Save": "Salva",
  "Save as": "Salva come",
  "Save note": "Salva nota",
  "Save note as": "Salva nota come",
- "Save the note first so its images have a folder to live in.": "Salva prima la nota, così le sue immagini avranno una cartella.",
  "Saved the tunnel token.": "Token del tunnel salvato.",
  "Scanning app-owned storage…": "Analisi dello spazio dell’app…",
  "Search Google": "Cerca con Google",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Modificata sul disco mentre la stavi modificando. Apri la scheda per ricaricarla o tenere la tua versione.",
  "Load web previews (YouTube thumbnails)": "Carica anteprime web (miniature di YouTube)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Le schede YouTube scaricano le miniature da YouTube quando vengono mostrate. Se disattivato, mostrano un segnaposto e non viene scaricato nulla.",
- "Web previews off": "Anteprime web disattivate"
+ "Web previews off": "Anteprime web disattivate",
+ "Could not move the note’s images. {error}": "Impossibile spostare le immagini della nota. {error}"
 }

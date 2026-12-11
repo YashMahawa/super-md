@@ -1000,10 +1000,9 @@ pub(super) fn store(document: &DocumentWindow, bytes: &[u8], extension: &str, st
             }
         };
     }
-    if document.untitled.get() {
-        document.notify(tr("Save the note first so its images have a folder to live in."));
-        return None;
-    }
+    // An Untitled note keeps its images beside its placeholder path in the
+    // new-note folder (where Save offers to put it); saving it elsewhere
+    // moves them along (`move_assets`).
     let folder = document.file.parent()?.path()?.join("assets");
     let mut name = edit::asset_file_name(stem, &stamp, extension);
     let mut count = 2;
@@ -1012,12 +1011,42 @@ pub(super) fn store(document: &DocumentWindow, bytes: &[u8], extension: &str, st
         count += 1;
     }
     match std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(folder.join(&name), bytes)) {
-        Ok(()) => Some(format!("assets/{name}")),
+        Ok(()) => {
+            if document.untitled.get() {
+                document.untitled_assets.borrow_mut().push(format!("assets/{name}"));
+            }
+            Some(format!("assets/{name}"))
+        }
         Err(error) => {
             document.notify(&trf!("Could not save the image. {error}", error = error));
             None
         }
     }
+}
+
+/// Move the images an Untitled note stored (`assets/…` under `from`) to the
+/// same relative paths under `to`, where the note was first saved, so its
+/// links keep working. One already there is left as it is.
+pub(super) fn move_assets(from: &std::path::Path, to: &std::path::Path, assets: &[String]) -> std::io::Result<()> {
+    if from == to {
+        return Ok(());
+    }
+    for relative in assets {
+        let (source, target) = (from.join(relative), to.join(relative));
+        if !source.is_file() || target.exists() {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if std::fs::rename(&source, &target).is_err() {
+            std::fs::copy(&source, &target)?;
+            std::fs::remove_file(&source)?;
+        }
+    }
+    // The new-note folder's assets folder goes when nothing else is in it.
+    let _ = std::fs::remove_dir(from.join("assets"));
+    Ok(())
 }
 
 /// Put block Markdown (an image) at the caret on its own line, replacing a
@@ -1060,4 +1089,27 @@ pub(super) fn insert_block(document: &Rc<DocumentWindow>, markdown: &str) {
     buffer.insert_at_cursor(&text);
     buffer.end_user_action();
     scroll_to_caret(document);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn untitled_images_move_beside_the_saved_note() {
+        let root = std::env::temp_dir().join(format!("reze-move-assets-{}", std::process::id()));
+        let (from, to) = (root.join("new-notes"), root.join("course"));
+        std::fs::create_dir_all(from.join("assets")).unwrap();
+        std::fs::create_dir_all(to.join("assets")).unwrap();
+        std::fs::write(from.join("assets/shot.png"), b"png").unwrap();
+        std::fs::write(from.join("assets/kept.png"), b"new").unwrap();
+        std::fs::write(to.join("assets/kept.png"), b"old").unwrap();
+        let assets = ["assets/shot.png".to_owned(), "assets/kept.png".to_owned(), "assets/gone.png".to_owned()];
+        super::move_assets(&from, &to, &assets).unwrap();
+        assert_eq!(std::fs::read(to.join("assets/shot.png")).unwrap(), b"png");
+        assert!(!from.join("assets/shot.png").exists());
+        // A same-named image already beside the saved note is never replaced.
+        assert_eq!(std::fs::read(to.join("assets/kept.png")).unwrap(), b"old");
+        super::move_assets(&to, &to, &assets).unwrap();
+        assert!(to.join("assets/shot.png").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

@@ -501,14 +501,12 @@
  "Run this Python cell locally": "在本地运行此 Python 单元格",
  "Save a copy…": "保存副本…",
  "Save the note before exporting.": "请先保存笔记再导出。",
- "Save this note before adding images.": "请先保存此笔记再添加图片。",
  "Saved": "已保存",
  "SVG diagram": "SVG 图表",
  "Save": "保存",
  "Save as": "另存为",
  "Save note": "保存笔记",
  "Save note as": "笔记另存为",
- "Save the note first so its images have a folder to live in.": "请先保存笔记，以便为其图片提供存放文件夹。",
  "Saved the tunnel token.": "已保存隧道令牌。",
  "Scanning app-owned storage…": "正在扫描应用存储…",
  "Search Google": "用 Google 搜索",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "编辑期间已在磁盘上更改。打开该标签页以重新载入或保留你的版本。",
  "Load web previews (YouTube thumbnails)": "加载网页预览（YouTube 缩略图）",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "YouTube 卡片在显示时会从 YouTube 下载缩略图。关闭后显示占位图，不下载任何内容。",
- "Web previews off": "网页预览已关闭"
+ "Web previews off": "网页预览已关闭",
+ "Could not move the note’s images. {error}": "无法移动笔记的图片。{error}"
 }

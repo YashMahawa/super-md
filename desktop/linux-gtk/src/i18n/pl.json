@@ -501,14 +501,12 @@
  "Run this Python cell locally": "Uruchom tę komórkę Python lokalnie",
  "Save a copy…": "Zapisz kopię…",
  "Save the note before exporting.": "Zapisz notatkę przed eksportem.",
- "Save this note before adding images.": "Zapisz tę notatkę przed dodaniem obrazów.",
  "Saved": "Zapisano",
  "SVG diagram": "Diagram SVG",
  "Save": "Zapisz",
  "Save as": "Zapisz jako",
  "Save note": "Zapisz notatkę",
  "Save note as": "Zapisz notatkę jako",
- "Save the note first so its images have a folder to live in.": "Najpierw zapisz notatkę, aby jej obrazy miały folder.",
  "Saved the tunnel token.": "Zapisano token tunelu.",
  "Scanning app-owned storage…": "Skanowanie pamięci aplikacji…",
  "Search Google": "Szukaj w Google",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Zmieniono na dysku podczas edycji. Otwórz kartę, aby wczytać ponownie lub zachować swoją wersję.",
  "Load web previews (YouTube thumbnails)": "Wczytuj podglądy z sieci (miniatury YouTube)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Karty YouTube pobierają miniatury z YouTube podczas wyświetlania. Po wyłączeniu pokazują obraz zastępczy i nic nie jest pobierane.",
- "Web previews off": "Podglądy z sieci wyłączone"
+ "Web previews off": "Podglądy z sieci wyłączone",
+ "Could not move the note’s images. {error}": "Nie można przenieść obrazów notatki. {error}"
 }

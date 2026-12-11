@@ -41,7 +41,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Shell::{
-    DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint,
+    DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryPoint,
     RemoveWindowSubclass, SHBrowseForFolderW, SHGetPathFromIDListEx, SetWindowSubclass,
     BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, HDROP,
 };
@@ -348,6 +348,9 @@ struct Document {
     /// were made since the note last loaded, so the editor can undo them.
     settled: Option<String>,
     native_from: usize,
+    /// Images pasted or dropped before the first save, kept in the new-note
+    /// folder (`assets/…`); the first save moves them beside the note.
+    untitled_assets: Vec<String>,
 }
 
 impl Document {
@@ -3166,73 +3169,98 @@ impl Window {
         );
     }
 
-    unsafe fn insert_image(&self, bytes: &[u8], name_hint: &str) {
+    /// Keep an image with the note and return its Markdown target: inside a
+    /// portable note, beside a saved one, or, for a note not saved yet, in
+    /// the new-note folder (where Save starts), moving with it on first save.
+    unsafe fn store_image(&self, bytes: &[u8], name_hint: &str) -> Option<String> {
         let parent = GetParent(self.source.get());
-        let result = self
-            .document
-            .borrow_mut()
-            .file
-            .as_mut()
-            .map(|note| note.insert_asset(bytes, name_hint));
-        let Some(result) = result else {
-            message(parent, "Save this note before adding images.", MB_OK);
-            return;
+        let mut borrowed = self.document.borrow_mut();
+        let document = &mut *borrowed;
+        let result = match document.file.as_mut() {
+            Some(note) => note.insert_asset(bytes, name_hint),
+            None => match crate::session::new_note_folder() {
+                Some(folder) => storage::insert_untitled_asset(&folder, bytes, name_hint).inspect(|target| {
+                    if !document.untitled_assets.contains(target) {
+                        document.untitled_assets.push(target.clone());
+                    }
+                }),
+                None => Err(anyhow::anyhow!("Choose a new note location in Settings › Writing first.")),
+            },
         };
+        drop(borrowed);
         match result {
-            Ok(target) => {
-                let text = self.source_text();
-                let (start, end) = self.selection(&text);
-                let replacement = format!("![Image]({target})");
-                let caret = start + replacement.chars().count();
-                self.apply_edit(
-                    &text,
-                    Edit {
-                        start,
-                        end,
-                        text: replacement,
-                        select: (caret, caret),
-                    },
-                );
-            }
+            Ok(target) => Some(target),
             Err(error) => {
                 message(parent, &format!("{error:#}"), MB_OK | MB_ICONERROR);
+                None
             }
         }
+    }
+
+    /// Images go in at the caret, one per paragraph, replacing a selection.
+    unsafe fn insert_images(&self, targets: &[String]) {
+        if targets.is_empty() {
+            return;
+        }
+        let text = self.source_text();
+        let (start, end) = self.selection(&text);
+        let replacement = targets.iter().map(|target| format!("![Image]({target})")).collect::<Vec<_>>().join("\n\n");
+        let caret = start + replacement.chars().count();
+        self.apply_edit(
+            &text,
+            Edit {
+                start,
+                end,
+                text: replacement,
+                select: (caret, caret),
+            },
+        );
+    }
+
+    unsafe fn insert_image(&self, bytes: &[u8], name_hint: &str) {
+        if let Some(target) = self.store_image(bytes, name_hint) {
+            self.insert_images(&[target]);
+        }
+    }
+
+    /// Image files (dropped or copied in File Explorer), as GTK takes them:
+    /// up to 24 at once, each up to 25 MB; other files are skipped.
+    unsafe fn insert_image_files(&self, paths: &[PathBuf]) -> bool {
+        let mut targets = Vec::new();
+        let mut skipped = Vec::new();
+        for path in paths.iter().take(MAX_DROPPED_IMAGES) {
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            match read_image_file(path) {
+                Ok(bytes) => {
+                    if let Some(target) = self.store_image(&bytes, &name) {
+                        targets.push(target);
+                    }
+                }
+                Err(_) => skipped.push(name),
+            }
+        }
+        if paths.len() > MAX_DROPPED_IMAGES {
+            skipped.push(format!("{} more", paths.len() - MAX_DROPPED_IMAGES));
+        }
+        self.insert_images(&targets);
+        if !skipped.is_empty() && targets.is_empty() {
+            message(
+                GetParent(self.source.get()),
+                &format!("Could not read image. {}", skipped.join(", ")),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+        !targets.is_empty()
     }
 
     unsafe fn drop_image(&self, drop: HDROP) {
         let mut point = POINT::default();
         let client = DragQueryPoint(drop, &mut point) != 0;
-        let units = DragQueryFileW(drop, 0, null_mut(), 0);
-        let mut path = vec![0u16; units as usize + 1];
-        let read = DragQueryFileW(drop, 0, path.as_mut_ptr(), units + 1);
+        let paths = clipboard::drop_paths(drop);
         DragFinish(drop);
-        if read == 0 {
+        if paths.is_empty() {
             return;
         }
-        let path = PathBuf::from(OsString::from_wide(&path[..read as usize]));
-        let read_image = || -> std::io::Result<Vec<u8>> {
-            use std::io::Read;
-            let file = std::fs::File::open(&path)?;
-            if !file.metadata()?.is_file() {
-                return Err(std::io::Error::other("Drop an image file."));
-            }
-            let mut bytes = Vec::new();
-            file.take((smd_portable::MAX_IMAGE + 1) as u64)
-                .read_to_end(&mut bytes)?;
-            Ok(bytes)
-        };
-        let bytes = match read_image() {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                message(
-                    GetParent(self.source.get()),
-                    &format!("Could not read image. {error}"),
-                    MB_OK | MB_ICONERROR,
-                );
-                return;
-            }
-        };
         if client {
             let editor = self.source.get();
             let offset = SendMessageW(editor, EM_CHARFROMPOS, 0, (&point as *const POINT) as isize);
@@ -3240,14 +3268,17 @@ impl Window {
                 SendMessageW(editor, EM_SETSEL, offset as usize, offset);
             }
         }
-        self.insert_image(
-            &bytes,
-            path.file_name().and_then(OsStr::to_str).unwrap_or("image"),
-        );
+        self.insert_image_files(&paths);
     }
 
     unsafe fn paste_image(&self) -> bool {
-        let Some(bytes) = clipboard::read(self.source.get()).filter(|contents| contents.text.is_none()).and_then(|contents| contents.png) else {
+        let Some(contents) = clipboard::read(self.source.get()) else {
+            return false;
+        };
+        if !contents.files.is_empty() && contents.files.iter().all(|path| smd_portable::asset_mime(&path.to_string_lossy()).is_some()) {
+            return self.insert_image_files(&contents.files);
+        }
+        let Some(bytes) = contents.image.filter(|_| contents.text.is_none()) else {
             return false;
         };
         self.insert_image(&bytes, "image.png");
@@ -3258,7 +3289,11 @@ impl Window {
         let Some(contents) = clipboard::read(self.source.get()) else {
             return false;
         };
-        if let Some(bytes) = contents.png.as_deref() {
+        // Files copied in File Explorer: images go in as pictures.
+        if !contents.files.is_empty() && contents.files.iter().all(|path| smd_portable::asset_mime(&path.to_string_lossy()).is_some()) {
+            return self.insert_image_files(&contents.files);
+        }
+        if let Some(bytes) = contents.image.as_deref() {
             self.insert_image(bytes, "image.png");
             return true;
         }
@@ -4657,7 +4692,26 @@ impl Window {
             let Some(path) = choose_file(parent, true) else {
                 return;
             };
-            storage::create(&path, text, self.document.borrow().file.as_ref()).map(Some)
+            let first = self.document.borrow().file.is_none();
+            let created = storage::create(&path, text.clone(), self.document.borrow().file.as_ref());
+            // A note's first save takes the images it was given while unsaved.
+            let assets = std::mem::take(&mut self.document.borrow_mut().untitled_assets);
+            match (created, crate::session::new_note_folder()) {
+                (Ok(mut note), Some(folder)) if first && !assets.is_empty() => {
+                    let adopted = storage::adopt_untitled_assets(&mut note, &folder, &assets)
+                        .and_then(|()| if matches!(note.note.as_ref(), smd_portable::Note::Portable { .. }) { note.save(text) } else { Ok(()) });
+                    if let Err(error) = adopted {
+                        message(parent, &format!("Could not move the note’s images. {error:#}"), MB_OK | MB_ICONERROR);
+                    }
+                    Ok(Some(note))
+                }
+                (created, _) => {
+                    if created.is_err() {
+                        self.document.borrow_mut().untitled_assets = assets;
+                    }
+                    created.map(Some)
+                }
+            }
         } else {
             let mut doc = self.document.borrow_mut();
             if !doc.dirty {
@@ -4732,6 +4786,23 @@ pub(crate) unsafe fn choose_workspace(parent: HWND) -> Option<PathBuf> {
     PathBuf::from(OsString::from_wide(&path[..end]))
         .canonicalize()
         .ok()
+}
+
+/// GTK's limit for one drop or paste of image files.
+const MAX_DROPPED_IMAGES: usize = 24;
+
+fn read_image_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    if !file.metadata()?.is_file() || smd_portable::asset_mime(&path.to_string_lossy()).is_none() {
+        return Err(std::io::Error::other("Drop an image file."));
+    }
+    let mut bytes = Vec::new();
+    file.take((smd_portable::MAX_IMAGE + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > smd_portable::MAX_IMAGE {
+        return Err(std::io::Error::other("Images up to 25 MB can be added to a note."));
+    }
+    Ok(bytes)
 }
 
 fn label(doc: &Document) -> String {

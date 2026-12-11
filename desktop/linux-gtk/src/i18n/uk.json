@@ -501,14 +501,12 @@
  "Run this Python cell locally": "Запустити цю комірку Python локально",
  "Save a copy…": "Зберегти копію…",
  "Save the note before exporting.": "Збережіть нотатку перед експортом.",
- "Save this note before adding images.": "Збережіть цю нотатку, перш ніж додавати зображення.",
  "Saved": "Збережено",
  "SVG diagram": "SVG-діаграма",
  "Save": "Зберегти",
  "Save as": "Зберегти як",
  "Save note": "Зберегти нотатку",
  "Save note as": "Зберегти нотатку як",
- "Save the note first so its images have a folder to live in.": "Спочатку збережіть нотатку, щоб її зображення мали теку.",
  "Saved the tunnel token.": "Токен тунелю збережено.",
  "Scanning app-owned storage…": "Сканування сховища застосунку…",
  "Search Google": "Шукати в Google",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Змінено на диску під час редагування. Відкрийте вкладку, щоб завантажити знову або залишити свою версію.",
  "Load web previews (YouTube thumbnails)": "Завантажувати вебпрев’ю (мініатюри YouTube)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Картки YouTube завантажують мініатюри з YouTube під час показу. Якщо вимкнено, показується заглушка й нічого не завантажується.",
- "Web previews off": "Вебпрев’ю вимкнено"
+ "Web previews off": "Вебпрев’ю вимкнено",
+ "Could not move the note’s images. {error}": "Не вдалося перемістити зображення нотатки. {error}"
 }

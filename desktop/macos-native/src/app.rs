@@ -501,6 +501,18 @@ define_class!(
             }
         }
 
+        /// Edit › Paste: pictures (a screenshot, a copied image, image files
+        /// copied in Finder) go in as images kept with the note, as GTK and
+        /// Windows do; anything else is the focused field's own paste.
+        #[unsafe(method(pasteSmart:))]
+        fn paste_smart(&self, sender: Option<&AnyObject>) {
+            if !self.paste_pictures() {
+                let app = NSApplication::sharedApplication(self.mtm());
+                #[allow(unused_unsafe)]
+                unsafe { app.sendAction_to_from(sel!(paste:), None, sender) };
+            }
+        }
+
         /// Settings › Load web previews: Read draws its YouTube cards again.
         #[unsafe(method(webPreviewsChosen:))]
         fn web_previews_chosen(&self, sender: &objc2_app_kit::NSButton) {
@@ -891,7 +903,7 @@ impl Delegate {
                 item("Redo", Some(sel!(redo:)), "Z"),
                 item("Cut", Some(sel!(cut:)), "x"),
                 item("Copy", Some(sel!(copy:)), "c"),
-                item("Paste", Some(sel!(paste:)), "v"),
+                item("Paste", Some(sel!(pasteSmart:)), "v"),
                 item("Select All", Some(sel!(selectAll:)), "a"),
                 item("Find…", Some(sel!(findAction:)), "f"),
                 item("Find and Replace…", Some(sel!(findAction:)), "f"),
@@ -1473,6 +1485,43 @@ impl Delegate {
             std::mem::take(&mut tabs.slots[index])
         };
         self.unpark(next);
+    }
+
+    /// Paste the pasteboard's pictures into the note at the caret; false
+    /// when the note's text view is not focused or there are none.
+    fn paste_pictures(&self) -> bool {
+        let Some(text) = self.ivars().text.get() else { return false };
+        let focused = self.ivars().window.get().and_then(|window| window.firstResponder())
+            .is_some_and(|responder| Retained::as_ptr(&responder).cast::<AnyObject>() == Retained::as_ptr(text).cast::<AnyObject>());
+        if !focused || self.mode() == Mode::Read || !text.isEditable() {
+            return false;
+        }
+        let pictures = crate::images::from_pasteboard();
+        if pictures.is_empty() {
+            return false;
+        }
+        let path = self.ivars().path.borrow().clone();
+        let mut targets = Vec::new();
+        let mut failure = None;
+        {
+            let mut container = self.ivars().container.borrow_mut();
+            let container = container.get_or_insert(crate::note::Container::Markdown { bom: false });
+            for (bytes, name) in &pictures {
+                match crate::images::store(path.as_deref(), container, bytes, name) {
+                    Ok(target) => targets.push(target),
+                    Err(error) => failure = Some(error.to_string()),
+                }
+            }
+        }
+        if targets.is_empty() {
+            alert(self.mtm(), "Couldn’t add the image", &failure.unwrap_or_default());
+            return true;
+        }
+        let range = text.selectedRange();
+        let markdown = NSString::from_str(&crate::images::markdown(&targets));
+        // As the spelling menu replaces a word: one undoable edit.
+        let _: () = unsafe { msg_send![&**text, insertText: &*markdown, replacementRange: range] };
+        true
     }
 
     /// Ask about unsaved changes to the note on screen: false means cancel.

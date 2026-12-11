@@ -501,14 +501,12 @@
  "Run this Python cell locally": "Jalankan sel Python ini secara lokal",
  "Save a copy…": "Simpan salinan…",
  "Save the note before exporting.": "Simpan catatan sebelum mengekspor.",
- "Save this note before adding images.": "Simpan catatan ini sebelum menambahkan gambar.",
  "Saved": "Tersimpan",
  "SVG diagram": "Diagram SVG",
  "Save": "Simpan",
  "Save as": "Simpan sebagai",
  "Save note": "Simpan catatan",
  "Save note as": "Simpan catatan sebagai",
- "Save the note first so its images have a folder to live in.": "Simpan catatan terlebih dahulu agar gambarnya punya folder.",
  "Saved the tunnel token.": "Token tunnel disimpan.",
  "Scanning app-owned storage…": "Memindai penyimpanan milik aplikasi…",
  "Search Google": "Cari di Google",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Berubah di disk saat Anda menyunting. Buka tab untuk memuat ulang atau mempertahankan versi Anda.",
  "Load web previews (YouTube thumbnails)": "Muat pratinjau web (gambar mini YouTube)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Kartu YouTube mengunduh gambar mininya dari YouTube saat ditampilkan. Jika mati, kartu menampilkan placeholder dan tidak ada yang diunduh.",
- "Web previews off": "Pratinjau web mati"
+ "Web previews off": "Pratinjau web mati",
+ "Could not move the note’s images. {error}": "Tidak dapat memindahkan gambar catatan. {error}"
 }

@@ -501,14 +501,12 @@
  "Run this Python cell locally": "Executar esta célula Python localmente",
  "Save a copy…": "Salvar uma cópia…",
  "Save the note before exporting.": "Salve a nota antes de exportar.",
- "Save this note before adding images.": "Salve esta nota antes de adicionar imagens.",
  "Saved": "Salvo",
  "SVG diagram": "Diagrama SVG",
  "Save": "Salvar",
  "Save as": "Salvar como",
  "Save note": "Salvar nota",
  "Save note as": "Salvar nota como",
- "Save the note first so its images have a folder to live in.": "Salve a nota primeiro para que as imagens tenham uma pasta.",
  "Saved the tunnel token.": "Token do túnel salvo.",
  "Scanning app-owned storage…": "Verificando o armazenamento do app…",
  "Search Google": "Pesquisar no Google",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Alterada no disco enquanto você editava. Abra a aba para recarregar ou manter sua versão.",
  "Load web previews (YouTube thumbnails)": "Carregar prévias da web (miniaturas do YouTube)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Os cartões do YouTube baixam as miniaturas do YouTube quando exibidos. Desligado, mostram um espaço reservado e nada é baixado.",
- "Web previews off": "Prévias da web desligadas"
+ "Web previews off": "Prévias da web desligadas",
+ "Could not move the note’s images. {error}": "Não foi possível mover as imagens da nota. {error}"
 }

@@ -7,19 +7,42 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
 };
-use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+use windows_sys::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
+use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
 pub struct Clipboard {
     pub text: Option<String>,
     pub html: Option<String>,
-    pub png: Option<Vec<u8>>,
+    /// A picture: PNG, JPEG, GIF or WebP as copied, else a bitmap as PNG.
+    pub image: Option<Vec<u8>>,
+    /// Files copied in File Explorer (CF_HDROP).
+    pub files: Vec<std::path::PathBuf>,
+}
+
+/// Text and HTML stay small; pictures may be as large as a note takes, and
+/// a bitmap (uncompressed) larger still before it becomes a PNG.
+const TEXT_LIMIT: usize = 8 * 1024 * 1024;
+const BITMAP_LIMIT: usize = 128 * 1024 * 1024;
+
+/// The paths in a dropped or copied file list.
+pub unsafe fn drop_paths(drop: HDROP) -> Vec<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+    (0..count.min(256))
+        .filter_map(|index| {
+            let units = DragQueryFileW(drop, index, std::ptr::null_mut(), 0);
+            let mut path = vec![0u16; units as usize + 1];
+            let read = DragQueryFileW(drop, index, path.as_mut_ptr(), units + 1);
+            (read > 0).then(|| std::path::PathBuf::from(std::ffi::OsString::from_wide(&path[..read as usize])))
+        })
+        .collect()
 }
 
 pub unsafe fn read(hwnd: HWND) -> Option<Clipboard> {
     if OpenClipboard(hwnd) == 0 {
         return None;
     }
-    let text = read_bytes(CF_UNICODETEXT as u32, |bytes| {
+    let text = read_bytes(CF_UNICODETEXT as u32, TEXT_LIMIT, |bytes| {
         let units: Vec<_> = bytes
             .chunks_exact(2)
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
@@ -31,7 +54,7 @@ pub unsafe fn read(hwnd: HWND) -> Option<Clipboard> {
     let html = if html == 0 {
         None
     } else {
-        read_bytes(html, |bytes| {
+        read_bytes(html, TEXT_LIMIT, |bytes| {
             let header = std::str::from_utf8(bytes).ok()?;
             let start_marker = "<!--StartFragment-->";
             if let Some((_, fragment)) = header.split_once(start_marker) {
@@ -50,19 +73,34 @@ pub unsafe fn read(hwnd: HWND) -> Option<Clipboard> {
             header.get(start..end).map(str::to_owned)
         })
     };
-    let png_format = RegisterClipboardFormatW(windows_sys::w!("PNG"));
-    let png = if png_format == 0 {
-        None
-    } else {
-        read_bytes(png_format, |bytes| {
-            (smd_portable::sniff_image(bytes) == Some("image/png")).then(|| bytes.to_vec())
-        })
-    };
+    // Browsers and editors register their encoded picture under these names.
+    let image = [
+        windows_sys::w!("PNG"),
+        windows_sys::w!("image/png"),
+        windows_sys::w!("JFIF"),
+        windows_sys::w!("image/jpeg"),
+        windows_sys::w!("GIF"),
+        windows_sys::w!("image/gif"),
+        windows_sys::w!("image/webp"),
+    ]
+    .into_iter()
+    .find_map(|name| {
+        let format = RegisterClipboardFormatW(name);
+        (format != 0).then(|| {
+            read_bytes(format, smd_portable::MAX_IMAGE, |bytes| {
+                smd_portable::sniff_image(bytes).is_some().then(|| bytes.to_vec())
+            })
+        })?
+    });
     // Print Screen and many apps put only a bitmap on the clipboard.
     // (Office copies text with a bitmap beside it: text wins there.)
-    let png = png.or_else(|| text.is_none().then(|| read_bytes(8 /* CF_DIB */, crate::dib::to_png)).flatten());
+    let image = image.or_else(|| text.is_none().then(|| read_bytes(8 /* CF_DIB */, BITMAP_LIMIT, crate::dib::to_png)).flatten());
+    let files = {
+        let memory = GetClipboardData(CF_HDROP as u32);
+        if memory.is_null() { Vec::new() } else { drop_paths(memory as HDROP) }
+    };
     CloseClipboard();
-    Some(Clipboard { text, html, png })
+    Some(Clipboard { text, html, image, files })
 }
 
 pub unsafe fn write_text(hwnd: HWND, text: &str) -> bool {
@@ -88,13 +126,13 @@ pub unsafe fn write_text(hwnd: HWND, text: &str) -> bool {
     copied
 }
 
-unsafe fn read_bytes<T>(format: u32, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+unsafe fn read_bytes<T>(format: u32, limit: usize, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
     let memory = GetClipboardData(format);
     if memory.is_null() {
         return None;
     }
     let size = GlobalSize(memory);
-    if size == 0 || size > 8 * 1024 * 1024 {
+    if size == 0 || size > limit {
         return None;
     }
     let data = GlobalLock(memory);

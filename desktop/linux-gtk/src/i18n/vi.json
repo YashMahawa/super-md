@@ -501,14 +501,12 @@
  "Run this Python cell locally": "Chạy ô Python này cục bộ",
  "Save a copy…": "Lưu bản sao…",
  "Save the note before exporting.": "Hãy lưu ghi chú trước khi xuất.",
- "Save this note before adding images.": "Hãy lưu ghi chú này trước khi thêm hình ảnh.",
  "Saved": "Đã lưu",
  "SVG diagram": "Sơ đồ SVG",
  "Save": "Lưu",
  "Save as": "Lưu thành",
  "Save note": "Lưu ghi chú",
  "Save note as": "Lưu ghi chú thành",
- "Save the note first so its images have a folder to live in.": "Hãy lưu ghi chú trước để ảnh có thư mục lưu trữ.",
  "Saved the tunnel token.": "Đã lưu mã đường hầm.",
  "Scanning app-owned storage…": "Đang quét bộ nhớ của ứng dụng…",
  "Search Google": "Tìm trên Google",
@@ -765,5 +763,6 @@
  "Changed on disk while you were editing. Open the tab to reload or keep your version.": "Đã thay đổi trên đĩa khi bạn đang sửa. Mở thẻ để tải lại hoặc giữ phiên bản của bạn.",
  "Load web previews (YouTube thumbnails)": "Tải bản xem trước từ web (hình thu nhỏ YouTube)",
  "YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched.": "Thẻ YouTube tải hình thu nhỏ từ YouTube khi hiển thị. Khi tắt, thẻ hiện ảnh giữ chỗ và không tải gì cả.",
- "Web previews off": "Đã tắt xem trước từ web"
+ "Web previews off": "Đã tắt xem trước từ web",
+ "Could not move the note’s images. {error}": "Không thể di chuyển hình ảnh của ghi chú. {error}"
 }
