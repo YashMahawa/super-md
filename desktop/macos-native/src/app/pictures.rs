@@ -206,14 +206,48 @@ impl Delegate {
         }
     }
 
+    /// An Untitled note brought back from drafts after a restart: the
+    /// pictures its text links in the new-note folder are waiting there for
+    /// its first save again (and show meanwhile).
+    pub(super) fn hold_restored_pictures(&self) {
+        let waiting = crate::images::waiting(&crate::images::new_note_folder(), &self.ivars().source.borrow());
+        self.keep_untitled(&waiting);
+    }
+
+    /// The texts of every other open note, in every window: a picture one
+    /// of them still mentions is copied on a first save, not moved.
+    fn other_notes(&self) -> Vec<String> {
+        let mut texts = Vec::new();
+        for delegate in super::windows::all() {
+            let mine = std::ptr::eq(&*delegate, self);
+            let ivars = delegate.ivars();
+            let tabs = ivars.tabs.borrow();
+            if !mine && tabs.slots.is_empty() {
+                texts.push(ivars.source.borrow().clone());
+            }
+            for (index, slot) in tabs.slots.iter().enumerate() {
+                if index != tabs.current {
+                    texts.push(slot.source.clone());
+                } else if !mine {
+                    texts.push(ivars.source.borrow().clone());
+                }
+            }
+        }
+        texts
+    }
+
     /// After the note was written to `path`: an Untitled note's pictures
     /// follow it there (a portable note is written again holding them).
+    /// Which ones is read from its `text`, not from what was pasted, so only
+    /// pictures it links move, and ones other notes use are copied.
     pub(super) fn move_untitled_pictures(&self, path: &Path, container: &mut crate::note::Container, text: &str) -> Result<(), String> {
         let stored = std::mem::take(&mut *self.ivars().untitled_assets.borrow_mut());
         if stored.is_empty() {
             return Ok(());
         }
-        match crate::images::move_untitled(&stored, path, container) {
+        let folder = crate::images::new_note_folder();
+        let held = crate::images::untitled_pictures(&folder, text, &self.other_notes());
+        match crate::images::move_untitled(&folder, &held, path, container) {
             Ok(true) => crate::note::save(path, container, text).map_err(|error| error.to_string()),
             Ok(false) => Ok(()),
             Err(error) => Err(error.to_string()),

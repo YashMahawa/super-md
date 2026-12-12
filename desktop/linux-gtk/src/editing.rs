@@ -1011,12 +1011,7 @@ pub(super) fn store(document: &DocumentWindow, bytes: &[u8], extension: &str, st
         count += 1;
     }
     match std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(folder.join(&name), bytes)) {
-        Ok(()) => {
-            if document.untitled.get() {
-                document.untitled_assets.borrow_mut().push(format!("assets/{name}"));
-            }
-            Some(format!("assets/{name}"))
-        }
+        Ok(()) => Some(format!("assets/{name}")),
         Err(error) => {
             document.notify(&trf!("Could not save the image. {error}", error = error));
             None
@@ -1024,22 +1019,37 @@ pub(super) fn store(document: &DocumentWindow, bytes: &[u8], extension: &str, st
     }
 }
 
-/// Move the images an Untitled note stored (`assets/…` under `from`) to the
-/// same relative paths under `to`, where the note was first saved, so its
-/// links keep working. One already there is left as it is.
-pub(super) fn move_assets(from: &std::path::Path, to: &std::path::Path, assets: &[String]) -> std::io::Result<()> {
+/// The pictures an Untitled note at `from` (its placeholder folder, the
+/// new-note folder) holds there, read from its `text` so a note brought back
+/// from drafts after a restart takes them along too. `others` are the texts
+/// of the other open notes: a picture one of them, or a note kept in `from`,
+/// still mentions is copied rather than moved.
+pub(super) fn untitled_pictures(from: &std::path::Path, text: &str, others: &[String]) -> Vec<smd_document::held::HeldPicture> {
+    let kept = smd_document::held::notes_in(from);
+    let others: Vec<&str> = others.iter().chain(&kept).map(String::as_str).collect();
+    smd_document::held::held_pictures(text, &others)
+}
+
+/// Move the pictures an Untitled note holds (`assets/…` under `from`, see
+/// `untitled_pictures`) to the same relative paths under `to`, where the
+/// note was first saved, so its links keep working; one still used
+/// elsewhere is copied. One already there is left as it is.
+pub(super) fn move_assets(from: &std::path::Path, to: &std::path::Path, held: &[smd_document::held::HeldPicture]) -> std::io::Result<()> {
     if from == to {
         return Ok(());
     }
-    for relative in assets {
-        let (source, target) = (from.join(relative), to.join(relative));
-        if !source.is_file() || target.exists() {
+    for picture in held {
+        let (source, target) = (from.join(&picture.target), to.join(&picture.target));
+        let file = std::fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file());
+        if !file || target.exists() {
             continue;
         }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        if std::fs::rename(&source, &target).is_err() {
+        if picture.keep {
+            std::fs::copy(&source, &target)?;
+        } else if std::fs::rename(&source, &target).is_err() {
             std::fs::copy(&source, &target)?;
             std::fs::remove_file(&source)?;
         }
@@ -1093,6 +1103,12 @@ pub(super) fn insert_block(document: &Rc<DocumentWindow>, markdown: &str) {
 
 #[cfg(test)]
 mod tests {
+    use smd_document::held::HeldPicture;
+
+    fn held(target: &str, keep: bool) -> HeldPicture {
+        HeldPicture { target: target.to_owned(), keep }
+    }
+
     #[test]
     fn untitled_images_move_beside_the_saved_note() {
         let root = std::env::temp_dir().join(format!("reze-move-assets-{}", std::process::id()));
@@ -1102,7 +1118,7 @@ mod tests {
         std::fs::write(from.join("assets/shot.png"), b"png").unwrap();
         std::fs::write(from.join("assets/kept.png"), b"new").unwrap();
         std::fs::write(to.join("assets/kept.png"), b"old").unwrap();
-        let assets = ["assets/shot.png".to_owned(), "assets/kept.png".to_owned(), "assets/gone.png".to_owned()];
+        let assets = [held("assets/shot.png", false), held("assets/kept.png", false), held("assets/gone.png", false)];
         super::move_assets(&from, &to, &assets).unwrap();
         assert_eq!(std::fs::read(to.join("assets/shot.png")).unwrap(), b"png");
         assert!(!from.join("assets/shot.png").exists());
@@ -1110,6 +1126,37 @@ mod tests {
         assert_eq!(std::fs::read(to.join("assets/kept.png")).unwrap(), b"old");
         super::move_assets(&to, &to, &assets).unwrap();
         assert!(to.join("assets/shot.png").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// After a restart nothing remembers which pictures an Untitled note
+    /// pasted: its first save reads them from the text it was restored with.
+    #[test]
+    fn a_restored_untitled_note_takes_its_pictures_on_first_save() {
+        let root = std::env::temp_dir().join(format!("reze-restored-assets-{}", std::process::id()));
+        let (from, to) = (root.join("Downloads"), root.join("course"));
+        std::fs::create_dir_all(from.join("assets")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        for name in ["shot-1.png", "shared-2.png", "saved-3.png", "stray-4.png"] {
+            std::fs::write(from.join("assets").join(name), name).unwrap();
+        }
+        // A note saved in the new-note folder uses one picture.
+        std::fs::write(from.join("Lecture.md"), "![x](assets/saved-3.png)").unwrap();
+        let restored = "# Draft\n\n![Image](assets/shot-1.png)\n\n![Image](assets/shared-2.png)\n\n![Image](assets/saved-3.png)\n";
+        // Another open Untitled note still links one of them.
+        let others = ["![Image](assets/shared-2.png)".to_owned()];
+        let pictures = super::untitled_pictures(&from, restored, &others);
+        super::move_assets(&from, &to, &pictures).unwrap();
+        for name in ["shot-1.png", "shared-2.png", "saved-3.png"] {
+            assert_eq!(std::fs::read(to.join("assets").join(name)).unwrap(), name.as_bytes(), "{name} beside the note");
+        }
+        // Moved when only this note used it; kept where others still link it.
+        assert!(!from.join("assets/shot-1.png").exists());
+        assert!(from.join("assets/shared-2.png").exists());
+        assert!(from.join("assets/saved-3.png").exists());
+        // A picture the note does not link never moves.
+        assert!(from.join("assets/stray-4.png").exists());
+        assert!(!to.join("assets/stray-4.png").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

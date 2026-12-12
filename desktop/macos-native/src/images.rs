@@ -165,58 +165,78 @@ fn read_image(path: &Path) -> Option<Vec<u8>> {
     (bytes.len() <= smd_portable::MAX_IMAGE).then_some(bytes)
 }
 
-/// After an Untitled note's first save to `note`: the pictures it kept in
-/// the new-note folder (`stored`, each `…/assets/<file>`) move beside it at
-/// the same `assets/<file>` paths, or into it when it is portable, so its
-/// links keep working. True when a portable note took them and must be
-/// written again. A same-named picture already beside the note is kept.
-pub fn move_untitled(stored: &[PathBuf], note: &Path, container: &mut Container) -> anyhow::Result<bool> {
+/// The pictures an Untitled note holds in `folder` (the new-note folder's
+/// `assets/`), read from its `text`, so a note brought back from drafts after
+/// a restart takes them along too: only pictures it links as
+/// `assets/<file>`. `others` are the texts of the other open notes; a
+/// picture one of them, or a note kept in `folder`, still mentions is
+/// copied on the first save rather than moved (`smd_document::held`).
+pub fn untitled_pictures(folder: &Path, text: &str, others: &[String]) -> Vec<smd_document::held::HeldPicture> {
+    let kept = smd_document::held::notes_in(folder);
+    let others: Vec<&str> = others.iter().chain(&kept).map(String::as_str).collect();
+    smd_document::held::held_pictures(text, &others)
+}
+
+/// The pictures waiting in `folder` that an Untitled note's `text` links
+/// (to show them, and to know it holds some, when it is brought back).
+pub fn waiting(folder: &Path, text: &str) -> Vec<PathBuf> {
+    smd_document::held::held_pictures(text, &[]).into_iter().map(|picture| folder.join(picture.target)).filter(|path| path.is_file()).collect()
+}
+
+/// After an Untitled note's first save to `note`: the pictures it holds in
+/// `folder` (`held`, each `assets/<file>`, see `untitled_pictures`) move
+/// beside it at the same paths, or into it when it is portable, so its links
+/// keep working; one still used elsewhere is copied and stays. True when a
+/// portable note took them and must be written again. A same-named picture
+/// already beside the note is kept.
+pub fn move_untitled(folder: &Path, held: &[smd_document::held::HeldPicture], note: &Path, container: &mut Container) -> anyhow::Result<bool> {
     let mut embedded = false;
-    let mut emptied = Vec::new();
-    for source in stored {
-        let Some(file) = source.file_name().and_then(|file| file.to_str()) else { continue };
-        let Some(assets) = source.parent().filter(|parent| parent.file_name().is_some_and(|name| name == "assets")) else { continue };
-        if file.starts_with('.') || !source.is_file() {
+    for picture in held {
+        let Some(file) = picture.target.strip_prefix("assets/") else { continue };
+        if file.is_empty() || file.starts_with('.') || file.contains(['/', '\\']) {
             continue;
         }
-        let target = format!("assets/{file}");
+        let source = folder.join(&picture.target);
+        if !std::fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        let target = picture.target.clone();
         match container {
             Container::Portable { note: Note::Portable { document, .. } } => {
                 if !document.assets.contains_key(&target) {
-                    let data = smd_portable::asset_data(&target, &std::fs::read(source)?)?;
+                    let data = smd_portable::asset_data(&target, &std::fs::read(&source)?)?;
                     document.assets.insert(target, data);
                     embedded = true;
                 }
-                std::fs::remove_file(source)?;
+                if !picture.keep {
+                    std::fs::remove_file(&source)?;
+                }
             }
             _ => {
                 let Some(beside) = note.parent().map(|folder| folder.join(&target)) else { continue };
-                if beside == *source {
+                if beside == source {
                     continue;
                 }
                 if beside.exists() {
                     // The same picture (its name is its bytes' stamp) is
                     // already there: the copy in the new-note folder goes.
-                    if std::fs::read(&beside).ok() == std::fs::read(source).ok() {
-                        std::fs::remove_file(source)?;
+                    if !picture.keep && std::fs::read(&beside).ok() == std::fs::read(&source).ok() {
+                        std::fs::remove_file(&source)?;
                     }
                 } else {
                     std::fs::create_dir_all(beside.parent().unwrap_or(Path::new(".")))?;
-                    if std::fs::rename(source, &beside).is_err() {
-                        std::fs::copy(source, &beside)?;
-                        std::fs::remove_file(source)?;
+                    if picture.keep {
+                        std::fs::copy(&source, &beside)?;
+                    } else if std::fs::rename(&source, &beside).is_err() {
+                        std::fs::copy(&source, &beside)?;
+                        std::fs::remove_file(&source)?;
                     }
                 }
             }
         }
-        if !emptied.iter().any(|known: &PathBuf| known == assets) {
-            emptied.push(assets.to_path_buf());
-        }
     }
     // The new-note folder's assets folder goes when nothing else is in it.
-    for folder in emptied {
-        let _ = std::fs::remove_dir(folder);
-    }
+    let _ = std::fs::remove_dir(folder.join("assets"));
     Ok(embedded)
 }
 
@@ -295,6 +315,7 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
     const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF";
+    const GIF: &[u8] = b"GIF89a\x01\0\x01\0\0\0\0";
 
     #[test]
     fn a_pasted_picture_is_kept_beside_a_markdown_note_once() {
@@ -384,19 +405,63 @@ mod tests {
         // A pasted one waits there too; one already beside the note stays.
         let pasted = store(&downloads, &mut untitled, JPEG, "image.png").unwrap();
         std::fs::write(course.join(&pasted), b"kept").unwrap();
-        let mut stored = dropped.untitled.clone();
-        stored.push(downloads.join(&pasted));
-        stored.push(downloads.join("assets/gone.png"));
-        stored.push(dir.path().join("elsewhere.png"));
-        assert!(!move_untitled(&stored, &course.join("note.md"), &mut untitled).unwrap());
+        let text = format!("{}\n\n![Image]({pasted})\n\n![Image](assets/gone.png)\n", dropped.markdown[0]);
+        let held = untitled_pictures(&downloads, &text, &[]);
+        assert_eq!(held.len(), 3);
+        assert!(!move_untitled(&downloads, &held, &course.join("note.md"), &mut untitled).unwrap());
         assert_eq!(std::fs::read(course.join(&target)).unwrap(), PNG);
         assert!(!downloads.join(&target).exists());
         assert_eq!(std::fs::read(course.join(&pasted)).unwrap(), b"kept");
         assert!(downloads.join(&pasted).exists());
         assert!(dir.path().join("shot.png").exists());
         // Saved where it already was: nothing moves.
-        assert!(!move_untitled(&[course.join(&target)], &course.join("note.md"), &mut untitled).unwrap());
+        assert!(!move_untitled(&course, &untitled_pictures(&course, &text, &[]), &course.join("note.md"), &mut untitled).unwrap());
         assert!(course.join(&target).exists());
+    }
+
+    /// After a restart nothing remembers which pictures an Untitled note
+    /// pasted: brought back from drafts, it finds them from its text, and
+    /// its first save moves them, keeping those other notes still use and
+    /// never touching ones it does not link.
+    #[test]
+    fn a_restored_untitled_note_takes_its_pictures_on_first_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let (downloads, course) = (dir.path().join("Downloads"), dir.path().join("Course"));
+        let mut untitled = Container::Markdown { bom: false };
+        let mine = store(&downloads, &mut untitled, PNG, "shot.png").unwrap();
+        let shared = store(&downloads, &mut untitled, JPEG, "shared.jpg").unwrap();
+        let saved = store(&downloads, &mut untitled, GIF, "saved.gif").unwrap();
+        let stray = store(&downloads, &mut untitled, b"<svg/>", "stray.svg").unwrap();
+        // A note kept in the new-note folder uses one of them.
+        std::fs::write(downloads.join("Lecture.md"), format!("![x]({saved})")).unwrap();
+        // The draft as the session brings it back, with no list of pictures.
+        let restored = format!("# Draft\n\n![shot]({mine})\n\n![shared]({shared})\n\n![saved]({saved})\n");
+        let mut found = waiting(&downloads, &restored);
+        found.sort();
+        let mut expected = vec![downloads.join(&mine), downloads.join(&shared), downloads.join(&saved)];
+        expected.sort();
+        assert_eq!(found, expected);
+        // Another open Untitled note still links one.
+        let others = [format!("![Image]({shared})")];
+        let held = untitled_pictures(&downloads, &restored, &others);
+        assert!(!move_untitled(&downloads, &held, &course.join("note.md"), &mut untitled).unwrap());
+        for target in [&mine, &shared, &saved] {
+            assert!(course.join(target).is_file(), "{target} beside the note");
+        }
+        assert!(!downloads.join(&mine).exists());
+        assert!(downloads.join(&shared).exists() && downloads.join(&saved).exists());
+        assert!(downloads.join(&stray).exists() && !course.join(&stray).exists());
+
+        // First saved as .smd: the pictures go inside; shared ones stay.
+        let again = store(&downloads, &mut untitled, PNG, "again.png").unwrap();
+        let text = format!("![a]({again})\n\n![s]({shared})");
+        let mut container = Container::portable();
+        let held = untitled_pictures(&downloads, &text, &others);
+        assert!(move_untitled(&downloads, &held, &dir.path().join("Course/bundle.smd"), &mut container).unwrap());
+        let Container::Portable { note: Note::Portable { document, .. } } = &container else { panic!() };
+        assert!(document.assets.contains_key(&again) && document.assets.contains_key(&shared));
+        assert!(!downloads.join(&again).exists() && downloads.join(&shared).exists());
+        assert!(downloads.join(&stray).exists());
     }
 
     #[test]
@@ -406,7 +471,8 @@ mod tests {
         let target = store(&downloads, &mut Container::Markdown { bom: false }, PNG, "image.png").unwrap();
         let mut container = Container::portable();
         let bundle = dir.path().join("Course/bundle.smd");
-        assert!(move_untitled(&[downloads.join(&target)], &bundle, &mut container).unwrap());
+        let held = untitled_pictures(&downloads, &format!("![Image]({target})"), &[]);
+        assert!(move_untitled(&downloads, &held, &bundle, &mut container).unwrap());
         let Container::Portable { note: Note::Portable { document, .. } } = &container else { panic!() };
         assert_eq!(smd_portable::image_bytes(&document.assets[&target]).unwrap().1, PNG);
         assert!(!downloads.join(&target).exists() && !downloads.join("assets").exists());

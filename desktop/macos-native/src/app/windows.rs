@@ -170,6 +170,7 @@ impl Delegate {
     /// One saved tab back; false when there is nothing left of it.
     fn restore_tab(&self, tab: session::Tab) -> bool {
         let ivars = self.ivars();
+        let untitled = tab.path.is_none();
         match (tab.path, tab.draft) {
             (Some(path), draft) if path.is_file() => {
                 self.open_path(path);
@@ -189,6 +190,11 @@ impl Delegate {
                 }
             }
             (_, None) => return false,
+        }
+        if untitled {
+            // Its pictures still wait in the new-note folder for its first
+            // save, as before the restart.
+            self.hold_restored_pictures();
         }
         ivars.dirty.set(true);
         self.update_title();

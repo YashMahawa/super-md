@@ -147,10 +147,6 @@ struct DocumentWindow {
     folders: gtk::ToggleButton,
     /// Not yet written anywhere: the first save asks where to keep it.
     untitled: Cell<bool>,
-    /// Images pasted or dropped while Untitled (`assets/…`, beside its
-    /// placeholder path in the new-note folder): the first save moves them
-    /// beside the note when it is saved elsewhere.
-    untitled_assets: RefCell<Vec<String>>,
     /// A startup Untitled note that gives way to the next opened note.
     placeholder: Cell<bool>,
     /// Qt's autosave: an existing note is written 900 ms after its last edit.
@@ -639,7 +635,6 @@ impl DocumentWindow {
             study_title,
             outline,
             untitled: Cell::new(untitled),
-            untitled_assets: RefCell::new(Vec::new()),
             placeholder: Cell::new(false),
             autosave: RefCell::new(None),
             anchors: RefCell::new(Vec::new()),
@@ -1888,10 +1883,18 @@ glib::ControlFlow::Break
                     document.notify(tr("Note saved"));
                 }
                 Ok(_) => {
-                    // Its images follow it to the folder it was saved in.
-                    let assets = document.untitled_assets.take();
+                    // Its images follow it to the folder it was saved in. They
+                    // are read from its text, so a note restored from drafts
+                    // after a restart takes them too.
                     if let (Some(from), Some(to)) = (document.file.parent().and_then(|dir| dir.path()), file.parent().and_then(|dir| dir.path())) {
-                        if let Err(error) = editing::move_assets(&from, &to, &assets) {
+                        let mut others = Vec::new();
+                        crate::tabs::each_document(|other| {
+                            if !std::ptr::eq(other, &*document) {
+                                others.push(other.text().to_string());
+                            }
+                        });
+                        let pictures = editing::untitled_pictures(&from, &content, &others);
+                        if let Err(error) = editing::move_assets(&from, &to, &pictures) {
                             document.notify(&trf!("Could not move the note’s images. {error}", error = error));
                         }
                     }
