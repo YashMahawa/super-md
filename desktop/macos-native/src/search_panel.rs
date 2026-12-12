@@ -359,7 +359,8 @@ define_class!(
             let case = self.ivars().list.get().is_some_and(|list| list.ivars().case.get());
             let weak = || objc2::rc::Weak::from(self);
             let (close, flip_case, flip_diagrams) = (weak(), weak(), weak());
-            let drawn = vec![
+            let key = format!("{case} {} {:?}", self.ivars().diagrams.get(), (at.card.origin.x, at.card.origin.y, at.card.size.width));
+            let drawn = crate::drawn_access::kept(self, key, || vec![
                 element(self.mtm(), self, Role::Button, "Close search", at.close, move || close.load().map(|panel| panel.ask(Ask::Close)).is_some()),
                 element(self.mtm(), self, Role::Toggle(case), "Match case", at.case, move || {
                     let Some(panel) = flip_case.load() else { return false };
@@ -375,7 +376,7 @@ define_class!(
                     panel.search();
                     true
                 }),
-            ];
+            ]);
             Some(crate::drawn_access::with_children(base, drawn))
         }
 

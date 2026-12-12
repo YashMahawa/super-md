@@ -87,6 +87,42 @@ define_class!(
             Some(NSArray::from_retained_slice(&all))
         }
 
+        /// AppKit's text views answer the older attribute calls, which
+        /// VoiceOver's server prefers: children go through ours there too.
+        #[unsafe(method_id(accessibilityAttributeValue:))]
+        fn accessibility_attribute_value(&self, name: &NSString) -> Option<Retained<AnyObject>> {
+            if is_children(name) {
+                let children: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![self, accessibilityChildren] };
+                children.map(|children| Retained::into_super(Retained::into_super(children)))
+            } else {
+                unsafe { msg_send![super(self), accessibilityAttributeValue: name] }
+            }
+        }
+
+        #[unsafe(method(accessibilityArrayAttributeCount:))]
+        fn accessibility_array_attribute_count(&self, name: &NSString) -> usize {
+            if is_children(name) {
+                let children: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![self, accessibilityChildren] };
+                children.map_or(0, |children| children.count())
+            } else {
+                unsafe { msg_send![super(self), accessibilityArrayAttributeCount: name] }
+            }
+        }
+
+        #[unsafe(method_id(accessibilityArrayAttributeValues:index:maxCount:))]
+        fn accessibility_array_attribute_values(&self, name: &NSString, index: usize, max: usize) -> Option<Retained<NSArray<AnyObject>>> {
+            if is_children(name) {
+                let children: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![self, accessibilityChildren] };
+                children.map(|children| {
+                    let end = (index + max).min(children.count());
+                    let slice: Vec<Retained<AnyObject>> = (index.min(end)..end).map(|at| children.objectAtIndex(at)).collect();
+                    NSArray::from_retained_slice(&slice)
+                })
+            } else {
+                unsafe { msg_send![super(self), accessibilityArrayAttributeValues: name, index: index, maxCount: max] }
+            }
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let flags = event.modifierFlags();
@@ -231,6 +267,11 @@ fn spans(storage: &objc2_foundation::NSAttributedString, key: &NSString, each: &
         }
         at = (span.location + span.length).max(at + 1);
     }
+}
+
+fn is_children(name: &NSString) -> bool {
+    let name = name.to_string();
+    name == "AXChildren" || name == "AXVisibleChildren" || name == "AXChildrenInNavigationOrder"
 }
 
 fn role_of(object: &AnyObject) -> Option<Retained<NSString>> {

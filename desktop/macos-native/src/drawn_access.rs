@@ -59,6 +59,25 @@ pub fn element(mtm: MainThreadMarker, parent: &AnyObject, role: Role, label: &st
     Retained::into_super(Retained::into_super(Retained::into_super(element)))
 }
 
+thread_local! {
+    /// Each view's drawn elements and what they were made for: VoiceOver
+    /// keeps talking to the same objects (fresh ones each time it asks
+    /// would be gone before it reads them).
+    static KEPT: std::cell::RefCell<std::collections::HashMap<usize, (String, Vec<Retained<AnyObject>>)>> = Default::default();
+}
+
+/// `view`'s drawn elements for state `key`, made by `make` when the state
+/// changed since last asked.
+pub fn kept(view: &AnyObject, key: String, make: impl FnOnce() -> Vec<Retained<AnyObject>>) -> Vec<Retained<AnyObject>> {
+    let id = view as *const AnyObject as usize;
+    if let Some(found) = KEPT.with(|kept| kept.borrow().get(&id).filter(|(made_for, _)| *made_for == key).map(|(_, elements)| elements.clone())) {
+        return found;
+    }
+    let made = make();
+    KEPT.with(|kept| kept.borrow_mut().insert(id, (key, made.clone())));
+    made
+}
+
 /// A view's own accessibility children (its real subviews) and `drawn`.
 pub fn with_children(base: Option<Retained<NSArray<AnyObject>>>, drawn: Vec<Retained<AnyObject>>) -> Retained<NSArray<AnyObject>> {
     let mut all: Vec<Retained<AnyObject>> = base.iter().flat_map(|list| list.iter()).collect();

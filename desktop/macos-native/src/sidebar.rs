@@ -519,7 +519,8 @@ define_class!(
                 controls.push((at.search, Role::Button, "Search across notes".to_owned(), Spot::Search));
             }
             controls.push((at.new_window, Role::Button, "New window".to_owned(), Spot::NewWindow));
-            let drawn = controls
+            let key = format!("{contents} {} {:?}", self.ivars().folder.borrow(), (size.width, size.height));
+            let drawn = crate::drawn_access::kept(self, key, || controls
                 .into_iter()
                 .map(|(r, role, label, spot)| {
                     let pane = objc2::rc::Weak::from(self);
@@ -530,7 +531,7 @@ define_class!(
                         true
                     })
                 })
-                .collect();
+                .collect());
             Some(crate::drawn_access::with_children(base, drawn))
         }
 
