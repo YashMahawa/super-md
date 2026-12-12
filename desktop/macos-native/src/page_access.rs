@@ -72,17 +72,16 @@ define_class!(
     impl Page {
         #[unsafe(method_id(accessibilityChildren))]
         fn accessibility_children(&self) -> Option<Retained<NSArray<AnyObject>>> {
-            let base: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![super(self), accessibilityChildren] };
+            // Not super's children: NSTextView's bridge asks
+            // accessibilityAttributeValue:, which comes back here (a stack
+            // overflow on the first VoiceOver query). Its own children are
+            // its links (ours replace them) and subviews: Live's widgets.
             let ours = self.elements();
-            let link = unsafe { objc2_app_kit::NSAccessibilityLinkRole };
             let mut all: Vec<Retained<AnyObject>> = Vec::new();
-            // The text view's own links would come twice (and unnamed for
-            // drawn controls): ours take their place.
-            for child in base.iter().flat_map(|list| list.iter()) {
-                if role_of(&child).is_some_and(|role| &*role == link) {
-                    continue;
+            for view in self.subviews().iter() {
+                if view.isAccessibilityElement() {
+                    all.push(Retained::into_super(Retained::into_super(Retained::into_super(view))));
                 }
-                all.push(child);
             }
             all.extend(ours.iter());
             Some(NSArray::from_retained_slice(&all))
