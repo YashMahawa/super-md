@@ -1,7 +1,7 @@
 //! Which folders of a workspace hold notes, and which folders are expanded
 //! in the folder list.
 //!
-//! Folders with no note at any depth (asset, build and code folders) are
+//! Keep empty folders ready for the first note. Asset and code trees are
 //! hidden from the folder list. One background walk per workspace folder
 //! finds them; the result is shared by every window's list. It is redone
 //! (debounced, off the main thread) when a listed folder changes or a file
@@ -23,22 +23,15 @@ const SETTLE: Duration = Duration::from_millis(700);
 /// Expanded folders remembered, at most.
 const MAX_EXPANDED: usize = 2000;
 
-/// The note extensions that make a folder worth showing.
-fn holds_note(name: &str) -> bool {
-    Path::new(name).extension().is_some_and(|suffix| {
-        ["md", "markdown", "reze", "smd", "fmd"].iter().any(|extension| suffix.eq_ignore_ascii_case(extension))
-    })
-}
-
 /// Folders never walked (and so hidden): dot folders and build output.
 fn skipped(name: &str) -> bool {
     name.starts_with('.') || matches!(name, "node_modules" | "target" | "__pycache__")
 }
 
-/// Every folder under `root` (not `root` itself) with no note at any depth.
+/// Hide folders without notes or empty descendants, plus skipped trees.
 /// Folders the walk could not finish (past `limit` entries, unreadable)
 /// count as holding notes, so nothing that might matter is hidden.
-pub(super) fn empty_folders(root: &Path, limit: usize) -> HashSet<PathBuf> {
+pub(super) fn hidden_folders(root: &Path, limit: usize) -> HashSet<PathBuf> {
     let mut order: Vec<PathBuf> = Vec::new();
     let mut parent_of: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut has: HashSet<PathBuf> = HashSet::new();
@@ -57,6 +50,12 @@ pub(super) fn empty_folders(root: &Path, limit: usize) -> HashSet<PathBuf> {
             has.insert(folder);
             continue;
         };
+        // An empty directory is a destination for a new note. Propagate it
+        // to its ancestors just like a note, including after a restart.
+        let mut entries = entries.peekable();
+        if entries.peek().is_none() {
+            has.insert(folder.clone());
+        }
         for entry in entries.flatten() {
             seen += 1;
             if seen > limit {
@@ -75,7 +74,7 @@ pub(super) fn empty_folders(root: &Path, limit: usize) -> HashSet<PathBuf> {
                     parent_of.insert(path.clone(), folder.clone());
                     pending.push(path);
                 }
-            } else if !has.contains(&folder) && holds_note(&name) {
+            } else if !has.contains(&folder) && crate::workspace::is_note_path(&path) {
                 has.insert(folder.clone());
             }
         }
@@ -147,8 +146,8 @@ impl NoteFolders {
         filters.push(filter.downgrade());
     }
 
-    /// Whether `folder` (under this root) holds no notes.
-    pub(super) fn is_empty(&self, folder: &Path) -> bool {
+    /// Whether this folder should be filtered out of the tree.
+    pub(super) fn is_hidden(&self, folder: &Path) -> bool {
         self.empty.borrow().as_ref().is_some_and(|empty| empty.contains(folder))
     }
 
@@ -175,7 +174,7 @@ impl NoteFolders {
         let root = self.root.clone();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let found = gio::spawn_blocking(move || empty_folders(&root, MAX_WALK)).await.unwrap_or_default();
+            let found = gio::spawn_blocking(move || hidden_folders(&root, MAX_WALK)).await.unwrap_or_default();
             let Some(scan) = weak.upgrade() else { return };
             scan.scanning.set(false);
             let unchanged = scan.empty.borrow().as_ref().is_some_and(|old| **old == found);
@@ -205,13 +204,14 @@ impl NoteFolders {
                     .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
                     .ok()?;
                 let weak = Rc::downgrade(self);
-                monitor.connect_changed(move |_, file, _, event| {
-                    let relevant = matches!(
-                        event,
-                        gio::FileMonitorEvent::Created | gio::FileMonitorEvent::MovedIn | gio::FileMonitorEvent::Renamed
-                    );
-                    let name = file.basename().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-                    if relevant && (holds_note(&name) || file.query_file_type(gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, gio::Cancellable::NONE) == gio::FileType::Directory) {
+                monitor.connect_changed(move |_, _, _, event| {
+                    // Removing the last non-note makes the directory visible,
+                    // too. Leave all filesystem checks to the debounced worker.
+                    if matches!(event,
+                        gio::FileMonitorEvent::Created | gio::FileMonitorEvent::MovedIn
+                        | gio::FileMonitorEvent::Renamed | gio::FileMonitorEvent::Deleted
+                        | gio::FileMonitorEvent::MovedOut
+                    ) {
                         if let Some(scan) = weak.upgrade() {
                             scan.changed();
                         }
@@ -354,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn folders_without_notes_at_any_depth_are_empty() {
+    fn hide_asset_and_code_trees_but_keep_empty_and_text_folders() {
         let root = tree(&[
             "top.md",
             "course/week1/notes.smd",
@@ -362,21 +362,22 @@ mod tests {
             "course/images/raw/",
             "deep/a/b/c/idea.fmd",
             "code/src/main.rs",
+            "assets/picture.png",
             "empty/",
             "upper/README.MD",
-            "text/only.txt",
+            "text/only.TXT", "planned/week1/",
         ]);
-        let empty = empty_folders(root.path(), MAX_WALK);
+        let empty = hidden_folders(root.path(), MAX_WALK);
         assert_eq!(
             names(root.path(), &empty),
-            ["code", "code/src", "course/images", "course/images/raw", "empty", "text"]
+            ["assets", "code", "code/src"]
         );
     }
 
     #[test]
     fn dot_and_build_folders_are_hidden_even_with_notes() {
         let root = tree(&[".obsidian/x.md", "node_modules/pkg/README.md", "keep/n.md"]);
-        let empty = empty_folders(root.path(), MAX_WALK);
+        let empty = hidden_folders(root.path(), MAX_WALK);
         assert_eq!(names(root.path(), &empty), [".obsidian", "node_modules"]);
     }
 
@@ -384,7 +385,7 @@ mod tests {
     fn an_unfinished_walk_hides_nothing_it_did_not_finish() {
         let root = tree(&["a/1.png", "a/2.png", "b/3.png", "c/4.png"]);
         // Too small a budget to read everything.
-        let empty = empty_folders(root.path(), 3);
+        let empty = hidden_folders(root.path(), 3);
         for folder in &empty {
             // Whatever is reported empty was read to the end.
             let count = fs::read_dir(folder).unwrap().count();

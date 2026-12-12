@@ -57,7 +57,7 @@ pub(super) fn sidebar(
         .build();
     filter_entry.update_property(&[gtk::accessible::Property::Label(tr("Filter this folder"))]);
     let query = Rc::new(RefCell::new(String::new()));
-    // The folder's note-bearing subfolders, from a shared background walk.
+    // The folder's visible subfolders, from a shared background walk.
     let scan: Rc<RefCell<Option<Rc<crate::note_folders::NoteFolders>>>> = Rc::default();
     let term = query.clone();
     let hidden = scan.clone();
@@ -67,7 +67,7 @@ pub(super) fn sidebar(
         };
         if is_folder(info) {
             let empty = hidden.borrow().as_ref().is_some_and(|scan| {
-                file_of(info).and_then(|file| file.path()).is_some_and(|path| scan.is_empty(&path))
+                file_of(info).and_then(|file| file.path()).is_some_and(|path| scan.is_hidden(&path))
             });
             if empty {
                 return false;
