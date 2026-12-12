@@ -5,6 +5,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{sel, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::NSAccessibility as _;
 use objc2_app_kit::{NSColor, NSFont, NSPopUpButton, NSSwitch, NSTextField, NSView, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -46,6 +47,9 @@ pub fn append(window: &NSWindow, mtm: MainThreadMarker, target: &AnyObject) {
         label(detail, 24.0, y - 18.0, width - 120.0, NSFont::systemFontOfSize(11.0), true);
         let switch = NSSwitch::initWithFrame(NSSwitch::alloc(mtm), NSRect::new(NSPoint::new(width - 70.0, y + 12.0), NSSize::new(42.0, 24.0)));
         switch.setState(if on { 1 } else { 0 });
+        // VoiceOver names the switch by its row, with the detail as help.
+        switch.setAccessibilityLabel(Some(&NSString::from_str(title)));
+        switch.setAccessibilityHelp(Some(&NSString::from_str(detail)));
         unsafe {
             switch.setTarget(Some(target));
             switch.setAction(Some(action));
@@ -54,6 +58,7 @@ pub fn append(window: &NSWindow, mtm: MainThreadMarker, target: &AnyObject) {
     }
     label("Spell-check dictionary", 24.0, HEIGHT - 205.0, 170.0, NSFont::systemFontOfSize(13.0), false);
     let popup = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::new(NSPoint::new(196.0, HEIGHT - 209.0), NSSize::new(width - 220.0, 26.0)), false);
+    popup.setAccessibilityLabel(Some(&NSString::from_str("Spell-check dictionary")));
     popup.addItemWithTitle(&NSString::from_str("Automatic (by language)"));
     let chosen = crate::spell::chosen_language();
     for (index, (code, name)) in crate::spell::languages().into_iter().enumerate() {

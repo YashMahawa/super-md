@@ -15,6 +15,7 @@ use std::sync::Arc;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2_app_kit::NSAccessibility as _;
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSButton, NSColor, NSControlStateValueOn, NSFont, NSModalResponseOK, NSOpenPanel, NSProgressIndicator,
     NSScrollView, NSStandardKeyBindingResponding, NSTabView, NSTabViewItem, NSTextField, NSTextView, NSView, NSWindow,
@@ -570,6 +571,7 @@ impl Page {
         install.setFrameOrigin(NSPoint::new(x + width - install_width + 6.0, y));
         let field = NSTextField::textFieldWithString(&NSString::from_str(&self.ivars().spec.borrow()), mtm);
         field.setPlaceholderString(Some(&NSString::from_str("Package name, e.g. pandas")));
+        field.setAccessibilityLabel(Some(&NSString::from_str("Package to install")));
         field.setFrame(NSRect::new(NSPoint::new(x, y + 1.0), NSSize::new(width - install_width - 8.0, 24.0)));
         unsafe {
             field.setTarget(Some(target));
@@ -587,6 +589,8 @@ impl Page {
             let installed = has(name);
             let chip = button(document, &if installed { format!("✓ {name}") } else { (*name).to_owned() }, target, sel!(chip:), index as isize, at, y);
             chip.setEnabled(!installed && !self.ivars().pip_busy.get());
+            let spoken = if installed { format!("{name}, installed") } else { format!("Install {name}") };
+            chip.setAccessibilityLabel(Some(&NSString::from_str(&spoken)));
             at += chip.frame().size.width + 2.0;
             row = row.max(chip.frame().size.height);
         }
@@ -620,6 +624,8 @@ impl Page {
                     let right = x + width + 6.0;
                     remove.setFrameOrigin(NSPoint::new(right - remove.frame().size.width, y));
                     update.setFrameOrigin(NSPoint::new(right - remove.frame().size.width - update.frame().size.width, y));
+                    remove.setAccessibilityLabel(Some(&NSString::from_str(&format!("Remove {name}"))));
+                    update.setAccessibilityLabel(Some(&NSString::from_str(&format!("Update {name}"))));
                     for control in [&remove, &update] {
                         control.setEnabled(!self.ivars().pip_busy.get());
                     }

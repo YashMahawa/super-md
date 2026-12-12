@@ -501,6 +501,39 @@ define_class!(
             }
         }
 
+        /// The drawn pills and buttons for VoiceOver, with the filter
+        /// field and the list (real views) before them.
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<objc2_foundation::NSArray<AnyObject>>> {
+            use crate::drawn_access::{element, Role};
+            let base: Option<Retained<objc2_foundation::NSArray<AnyObject>>> = unsafe { msg_send![super(self), accessibilityChildren] };
+            let size = self.bounds().size;
+            let contents = self.ivars().contents.get();
+            let at = spots(size.width, size.height, contents);
+            let mut controls = vec![
+                (at.folder_pill, Role::Choice(!contents), "Folder".to_owned(), Spot::Folder),
+                (at.contents_pill, Role::Choice(contents), "Contents".to_owned(), Spot::Contents),
+            ];
+            if !contents {
+                controls.push((at.up, Role::Button, format!("Up from {}", self.ivars().folder.borrow()), Spot::Up));
+                controls.push((at.search, Role::Button, "Search across notes".to_owned(), Spot::Search));
+            }
+            controls.push((at.new_window, Role::Button, "New window".to_owned(), Spot::NewWindow));
+            let drawn = controls
+                .into_iter()
+                .map(|(r, role, label, spot)| {
+                    let pane = objc2::rc::Weak::from(self);
+                    element(self.mtm(), self, role, &label, r, move || {
+                        let Some(pane) = pane.load() else { return false };
+                        let Some(handler) = pane.ivars().handler.get() else { return false };
+                        handler(spot);
+                        true
+                    })
+                })
+                .collect();
+            Some(crate::drawn_access::with_children(base, drawn))
+        }
+
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
             let point = self.convertPoint_fromView(event.locationInWindow(), None);

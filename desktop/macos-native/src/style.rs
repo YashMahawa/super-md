@@ -310,7 +310,7 @@ impl Writer<'_> {
             };
             if math {
                 let image = self.formulas.get(run);
-                if let Some(picture) = image.and_then(|image| crate::math::attachment(image, size, self.page.scale, ink.text_rgb)) {
+                if let Some(picture) = image.and_then(|image| crate::math::attachment(image, size, self.page.scale, ink.text_rgb)).map(|picture| labelled(&picture, run.text.trim())) {
                     if let (RunKind::DisplayMath, Some(tag)) = (run.kind, run.tag.as_deref()) {
                         // GTK's numbered equation: the formula centred on the
                         // line, its number ("(3)") at the right margin.
@@ -355,7 +355,9 @@ impl Writer<'_> {
                 let html = sizes.iter().find(|found| found.run == number).and_then(|found| found.width);
                 let room = html.map_or(room, |width| room.min(f64::from(width) * body() / (80.0 / 3.0)));
                 if let Some(picture) = card.or_else(|| run.target.as_deref().and_then(|target| self.picture(target, room))) {
-                    append_attachment(&self.out, &picture, para);
+                    // VoiceOver reads the alt text.
+                    let alt = if run.text.trim().is_empty() { "Picture" } else { run.text.trim() };
+                    append_attachment(&self.out, &labelled(&picture, alt), para);
                     continue;
                 }
                 let alt = if run.text.is_empty() { "picture" } else { run.text.as_str() };
@@ -592,7 +594,7 @@ impl Writer<'_> {
         let attachment = NSTextAttachment::new();
         attachment.setImage(Some(&image));
         attachment.setBounds(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height)));
-        let picture = NSAttributedString::attributedStringWithAttachment(&attachment);
+        let picture = labelled(&NSAttributedString::attributedStringWithAttachment(&attachment), &crate::page_focus::figure_name(&block.language));
         let para = paragraph(8.0, 18.0, indent, 1.0);
         para.setAlignment(NSTextAlignment::Center);
         if let Some((panel, _)) = &self.callout {
@@ -927,7 +929,22 @@ fn task_attachment(checked: bool, size: f64, ink: &Ink) -> Retained<NSAttributed
     attachment.setImage(Some(&image));
     // Bounds are y-up from the baseline: the box's bottom edge.
     attachment.setBounds(NSRect::new(NSPoint::new(0.0, -(geometry.y + side)), NSSize::new(side, side)));
-    NSAttributedString::attributedStringWithAttachment(&attachment)
+    // VoiceOver reads the box as a checkbox with its state (`page_access`).
+    let boxed = objc2_foundation::NSMutableAttributedString::from_attributed_nsstring(&NSAttributedString::attributedStringWithAttachment(&attachment));
+    unsafe {
+        boxed.addAttribute_value_range(&NSString::from_str(crate::page_focus::TASK), &NSString::from_str(if checked { "1" } else { "0" }), objc2_foundation::NSRange::new(0, boxed.length()))
+    };
+    Retained::into_super(boxed)
+}
+
+/// `picture` named `label` for VoiceOver (`page_focus::LABEL`): a
+/// formula's TeX, a picture's alt text, a diagram's kind.
+fn labelled(picture: &NSAttributedString, label: &str) -> Retained<NSAttributedString> {
+    let named = objc2_foundation::NSMutableAttributedString::from_attributed_nsstring(picture);
+    if !label.is_empty() {
+        unsafe { named.addAttribute_value_range(&NSString::from_str(crate::page_focus::LABEL), &NSString::from_str(label), objc2_foundation::NSRange::new(0, named.length())) };
+    }
+    Retained::into_super(named)
 }
 
 impl Writer<'_> {
@@ -1109,7 +1126,8 @@ impl Writer<'_> {
             let formula = matches!(run.kind, RunKind::Math | RunKind::DisplayMath)
                 .then(|| self.formulas.get(run))
                 .flatten()
-                .and_then(|image| crate::math::attachment(image, body(), self.page.scale, tint));
+                .and_then(|image| crate::math::attachment(image, body(), self.page.scale, tint))
+                .map(|picture| labelled(&picture, run.text.trim()));
             match formula {
                 Some(picture) => append_attachment(&self.out, &picture, &look.paragraph),
                 None => append(&self.out, &run.text, &look),
@@ -1320,7 +1338,8 @@ pub const HEADING: &str = "RezeHeading";
 /// on a 1.7 leading.
 pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
     let out = NSMutableAttributedString::new();
-    let face = crate::chrome::mono(body() * 0.8, 400.0);
+    // What was typed, character for character: no ligatures (`-->` stays three).
+    let face = crate::chrome::mono_plain(body() * 0.8, 400.0);
     let natural = face.ascender() - face.descender() + face.leading();
     let line = if natural > 0.0 { 1.7 * body() * 0.8 / natural } else { 1.3 };
     let look = Look {
@@ -1342,6 +1361,9 @@ pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
             None => append(&out, piece, &look),
         }
     }
+    // And no ligatures from fallback faces either.
+    let none = NSNumber::new_i32(0);
+    unsafe { out.addAttribute_value_range(objc2_app_kit::NSLigatureAttributeName, &none, objc2_foundation::NSRange::new(0, out.length())) };
     out
 }
 

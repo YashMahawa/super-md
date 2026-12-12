@@ -23,7 +23,7 @@ pub struct Pane {
 
 impl Pane {
     pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Self {
-        let scroll: Retained<NSScrollView> = NSTextView::scrollableTextView(mtm);
+        let scroll: Retained<NSScrollView> = crate::page_access::scrollable(mtm);
         scroll.setFrame(frame);
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
         scroll.setHidden(true);

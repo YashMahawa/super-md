@@ -9,8 +9,8 @@ use std::cell::{Cell, OnceCell, RefCell};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
-use objc2_app_kit::{NSBezierPath, NSColor, NSEvent, NSGraphicsContext, NSPopUpButton, NSSound, NSTextField, NSView};
-use objc2_foundation::{NSAffineTransform, NSData, NSPoint, NSRect, NSSize, NSString};
+use objc2_app_kit::{NSAccessibility, NSAccessibilityElement, NSBezierPath, NSColor, NSEvent, NSGraphicsContext, NSPopUpButton, NSSound, NSTextField, NSView};
+use objc2_foundation::{NSAffineTransform, NSArray, NSData, NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString};
 use serde_json::json;
 
 pub const SIZE: f64 = 44.0;
@@ -183,7 +183,33 @@ pub struct Ivars {
     popup: OnceCell<Retained<NSPopUpButton>>,
     target: OnceCell<Retained<AnyObject>>,
     caption: OnceCell<Retained<NSTextField>>,
+    /// The swatches as VoiceOver's radio buttons, made again when the
+    /// choice changes.
+    access: RefCell<Option<Retained<NSArray<AnyObject>>>>,
 }
+
+/// One swatch for VoiceOver: pressing it chooses its colour.
+pub struct SwatchIvars {
+    owner: objc2::rc::Weak<Swatches>,
+    index: usize,
+}
+
+define_class!(
+    #[unsafe(super(NSAccessibilityElement, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RezeSwatch"]
+    #[ivars = SwatchIvars]
+    struct Swatch;
+
+    impl Swatch {
+        #[unsafe(method(accessibilityPerformPress))]
+        fn perform_press(&self) -> objc2::runtime::Bool {
+            let Some(owner) = self.ivars().owner.load() else { return false.into() };
+            owner.pick(self.ivars().index);
+            true.into()
+        }
+    }
+);
 
 define_class!(
     /// The row of swatches; a click chooses through the (hidden) pop-up the
@@ -237,15 +263,68 @@ define_class!(
             }) else {
                 return;
             };
-            let (id, _) = crate::theme::ACCENTS[index];
-            self.set_chosen(Some(index));
-            if let (Some(popup), Some(target)) = (self.ivars().popup.get(), self.ivars().target.get()) {
-                popup.selectItemAtIndex(index as isize);
-                let _: () = unsafe { msg_send![&**target, accentChosen: &**popup] };
+            self.pick(index);
+        }
+
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(canBecomeKeyView))]
+        fn can_become_key_view(&self) -> bool {
+            true
+        }
+
+        /// The keyboard: arrows move the choice (a radio group's keys),
+        /// Space or Return chooses the focused swatch; Tab moves on.
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            let count = crate::theme::ACCENTS.len();
+            let at = self.ivars().chosen.get();
+            match crate::page_focus::swatch_key(event.keyCode(), at, count) {
+                Some(index) => self.pick(index),
+                None => {
+                    let _: () = unsafe { msg_send![super(self), keyDown: event] };
+                }
             }
-            if id == "lazy-sunday" {
-                meow();
-            }
+        }
+
+        #[unsafe(method(focusRingMaskBounds))]
+        fn focus_ring_mask_bounds(&self) -> NSRect {
+            Self::cell(self.ivars().chosen.get().unwrap_or(0))
+        }
+
+        #[unsafe(method(drawFocusRingMask))]
+        fn draw_focus_ring_mask(&self) {
+            let index = self.ivars().chosen.get();
+            let radius = if index.is_some() { 12.0 } else { SIZE / 2.0 };
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(Self::cell(index.unwrap_or(0)), radius, radius).fill();
+        }
+
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method_id(accessibilityRole))]
+        fn accessibility_role(&self) -> Option<Retained<NSString>> {
+            Some(unsafe { objc2_app_kit::NSAccessibilityRadioGroupRole }.retain())
+        }
+
+        #[unsafe(method_id(accessibilityLabel))]
+        fn accessibility_label(&self) -> Option<Retained<NSString>> {
+            Some(NSString::from_str("Theme colour"))
+        }
+
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<NSArray<AnyObject>>> {
+            let cached = self.ivars().access.borrow().clone();
+            Some(cached.unwrap_or_else(|| {
+                let made = self.elements();
+                self.ivars().access.replace(Some(made.clone()));
+                made
+            }))
         }
     }
 );
@@ -266,6 +345,7 @@ impl Swatches {
             popup: OnceCell::new(),
             target: OnceCell::new(),
             caption: OnceCell::new(),
+            access: RefCell::new(None),
         });
         let frame = NSRect::new(origin, NSSize::new(Self::width(), SIZE + 2.0));
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
@@ -273,6 +353,41 @@ impl Swatches {
         let _ = this.ivars().target.set(target.retain());
         let _ = this.ivars().caption.set(caption.retain());
         this
+    }
+
+    /// Choose swatch `index`, as a click on it does.
+    fn pick(&self, index: usize) {
+        let Some((id, _)) = crate::theme::ACCENTS.get(index) else { return };
+        self.set_chosen(Some(index));
+        if let (Some(popup), Some(target)) = (self.ivars().popup.get(), self.ivars().target.get()) {
+            popup.selectItemAtIndex(index as isize);
+            let _: () = unsafe { msg_send![&**target, accentChosen: &**popup] };
+        }
+        if *id == "lazy-sunday" {
+            meow();
+        }
+    }
+
+    fn elements(&self) -> Retained<NSArray<AnyObject>> {
+        let mtm = self.mtm();
+        let chosen = self.ivars().chosen.get();
+        let mut out: Vec<Retained<AnyObject>> = Vec::new();
+        for (index, (id, label)) in crate::theme::ACCENTS.iter().enumerate() {
+            let element = Swatch::alloc(mtm).set_ivars(SwatchIvars { owner: objc2::rc::Weak::from(self), index });
+            let element: Retained<Swatch> = unsafe { msg_send![super(element), init] };
+            element.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityRadioButtonRole }));
+            element.setAccessibilityLabel(Some(&NSString::from_str(label)));
+            element.setAccessibilityHelp(Some(&NSString::from_str(&caption(id, label))));
+            let on = NSNumber::new_bool(chosen == Some(index));
+            unsafe {
+                element.setAccessibilityValue(Some(&*on as &AnyObject));
+                element.setAccessibilityParent(Some(self));
+            }
+            element.setAccessibilitySelected(chosen == Some(index));
+            element.setAccessibilityFrameInParentSpace(Self::cell(index));
+            out.push(Retained::into_super(Retained::into_super(Retained::into_super(element))));
+        }
+        NSArray::from_retained_slice(&out)
     }
 
     pub fn set_scheme(&self, scheme: &str) {
@@ -286,6 +401,9 @@ impl Swatches {
             let text = index.and_then(|index| crate::theme::ACCENTS.get(index)).map(|(id, label)| caption_text(id, label));
             caption.setStringValue(&NSString::from_str(text.as_deref().unwrap_or("")));
         }
+        self.ivars().access.replace(None);
+        self.noteFocusRingMaskChanged();
+        unsafe { objc2_app_kit::NSAccessibilityPostNotification(self, objc2_app_kit::NSAccessibilityValueChangedNotification) };
         self.setNeedsDisplay(true);
     }
 }

@@ -173,6 +173,10 @@ fn handle<H: Host>(host: &H, event: &NSEvent) -> bool {
             if window.windowNumber() != number || !first_responder(&window, &text) {
                 return false;
             }
+            // A link or summary Tab focused takes Return and Space itself.
+            if crate::page_access::holds_focus(&text) {
+                return false;
+            }
             // The deck under the pointer, else the one last clicked.
             let point = text.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
             let hovered = tag_at(&text, point, deck_key()).and_then(|(tag, _)| stepnav::untag(&tag).map(|(deck, _)| deck));

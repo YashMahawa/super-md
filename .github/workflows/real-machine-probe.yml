@@ -177,6 +177,8 @@ jobs:
             shown=$(sed -n 's/.*shown-ms=\([0-9]*\).*/\1/p' "probe/$name.log" | head -1)
             sleep "${SHOT_WAIT:-4}"
             screencapture -x "probe/$name.png" || true
+            # The accessibility tree from outside, as VoiceOver gets it.
+            if [ -n "${AX_EXTERNAL:-}" ] && [ -x "$RUNNER_TEMP/ax-tree" ]; then "$RUNNER_TEMP/ax-tree" "$pid" > "probe/$name-axui.txt" 2>&1 || true; fi
             rss=$(ps -o rss= -p $pid | tr -d ' ')
             echo "{\"mode\":\"$name\",\"windowShownMs\":${shown:-0},\"rssMB\":$((${rss:-0}/1024))}" | tee -a probe/report.jsonl
             kill $pid 2>/dev/null || echo "$name: the app had quit" | tee -a probe/crashes.txt; wait $pid 2>/dev/null || true
@@ -333,6 +335,20 @@ jobs:
           shot image-untitled live '{"scheme":"light"}' --images live:-
           shot image-untitled-source source '{"scheme":"dark"}' --images source:-
           rm -rf "$HOME/Downloads/assets"
+          # Accessibility: each window's tree as the app hands it to VoiceOver
+          # (REZE_PROBE_AX) and from outside through AXUIElement, and the
+          # keyboard's focus ring after Tab (`--tab N`).
+          defaults write -g AppleKeyboardUIMode -int 2 || true
+          swiftc -O -o "$RUNNER_TEMP/ax-tree" desktop/macos-native/probe/ax-tree.swift > probe/ax-tree-build.txt 2>&1 || true
+          ax="$PWD/desktop/macos-native/probe/accessibility.md"
+          export AX_EXTERNAL=1 REZE_PROBE_AX_DELAY=2
+          export REZE_PROBE_AX="$PWD/probe/a11y-read-ax.txt"; shot a11y-read read '{"scheme":"light"}' "$ax" --tab 1
+          export REZE_PROBE_AX="$PWD/probe/a11y-read-tab-ax.txt"; shot a11y-read-tab read '{"scheme":"dark","accent":"fuchsia"}' "$ax" --tab 4
+          export REZE_PROBE_AX="$PWD/probe/a11y-live-ax.txt"; shot a11y-live live '{"scheme":"light"}' "$ax" --tab 2
+          export REZE_PROBE_AX="$PWD/probe/a11y-settings-ax.txt" REZE_PROBE_FOCUS=swatches; shot a11y-settings read '{"scheme":"light","accent":"marigold"}' "$ax" --settings
+          unset REZE_PROBE_FOCUS AX_EXTERNAL REZE_PROBE_AX REZE_PROBE_AX_DELAY
+          shot a11y-source source '{"scheme":"light","spellcheck":true,"grammarcheck":true}' "$ax" --scroll 1
+          shot a11y-split split '{"scheme":"dark","spellcheck":true}' "$ax" --scroll 1
           { echo "| Shot | Window shown (ms) | Memory (MB) |"; echo "|---|---|---|"
             python3 -c "import json;[print(f\"| {r['mode']} | {r['windowShownMs']} | {r['rssMB']} |\") for r in map(json.loads,open('probe/report.jsonl'))]"; } >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4

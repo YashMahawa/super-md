@@ -6,6 +6,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::NSAccessibility as _;
 use objc2_app_kit::{NSBackingStoreType, NSButton, NSControlStateValueOff, NSControlStateValueOn, NSPopUpButton, NSSlider, NSTextField, NSView, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use serde_json::Value;
@@ -57,6 +58,7 @@ define_class!(
             if let Some(label) = self.ivars().label.get() {
                 label.setStringValue(&NSString::from_str(&format!("{percent:.0}%")));
             }
+            sender.setAccessibilityValueDescription(Some(&NSString::from_str(&format!("{percent:.0} percent"))));
             let _ = crate::theme::save("readingWidth", serde_json::json!(percent));
             (self.ivars().changed)();
         }
@@ -134,6 +136,7 @@ impl Settings {
             accent_action,
         );
         accent.setHidden(true);
+        scheme.setAccessibilityLabel(Some(&NSString::from_str("Theme")));
         content.addSubview(&scheme as &NSView);
         content.addSubview(&accent as &NSView);
         // GTK's row of swatches, with its caption under it.
@@ -163,11 +166,14 @@ impl Settings {
         let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
         let reading_target: &AnyObject = &reading;
         let font = popup(mtm, NSRect::new(NSPoint::new(176.0, 166.0), NSSize::new(240.0, 26.0)), &titles, reading_target, sel!(fontChosen:));
+        font.setAccessibilityLabel(Some(&NSString::from_str("Reading font")));
         content.addSubview(&font as &NSView);
         let range = crate::reading::WIDTH_RANGE;
         let slider = unsafe { NSSlider::sliderWithValue_minValue_maxValue_target_action(crate::reading::DEFAULT_WIDTH, range.0, range.1, Some(reading_target), Some(sel!(widthChanged:)), mtm) };
         slider.setFrame(NSRect::new(NSPoint::new(176.0, 128.0), NSSize::new(180.0, 24.0)));
         slider.setContinuous(true);
+        slider.setAccessibilityLabel(Some(&NSString::from_str("Reading width")));
+        slider.setAccessibilityHelp(Some(&NSString::from_str("The page's share of the window, 50 to 150 percent.")));
         content.addSubview(&slider as &NSView);
         let width_label = NSTextField::labelWithString(&NSString::from_str("90%"), mtm);
         width_label.setFrame(NSRect::new(NSPoint::new(366.0, 131.0), NSSize::new(60.0, 20.0)));
@@ -181,6 +187,7 @@ impl Settings {
             NSButton::checkboxWithTitle_target_action(&NSString::from_str("Load web previews (YouTube thumbnails)"), Some(target), Some(sel!(webPreviewsChosen:)), mtm)
         };
         web_previews.setFrame(NSRect::new(NSPoint::new(22.0, 56.0), NSSize::new(width - 44.0, 22.0)));
+        web_previews.setAccessibilityHelp(Some(&NSString::from_str("YouTube cards download their thumbnails from YouTube when shown.")));
         content.addSubview(&web_previews as &NSView);
         let previews_note = NSTextField::wrappingLabelWithString(
             &NSString::from_str("YouTube cards download their thumbnails from YouTube when shown. Off, they show a placeholder and nothing is fetched."),
@@ -194,6 +201,8 @@ impl Settings {
         let _ = reading.ivars().width.set(slider.clone());
         let _ = reading.ivars().label.set(width_label.clone());
         crate::settings_writing::append(&window, mtm, target);
+        // Tab and Shift+Tab walk every control, the swatches included.
+        window.setAutorecalculatesKeyViewLoop(true);
         Self { window, scheme, accent, swatches, font, width: slider, width_label, reading, web_previews }
     }
 
@@ -209,6 +218,7 @@ impl Settings {
         let percent = crate::reading::width(value);
         self.width.setDoubleValue(percent);
         self.width_label.setStringValue(&NSString::from_str(&format!("{percent:.0}%")));
+        self.width.setAccessibilityValueDescription(Some(&NSString::from_str(&format!("{percent:.0} percent"))));
         let _ = &self.reading;
         let previews = if crate::youtube::web_previews() { NSControlStateValueOn } else { NSControlStateValueOff };
         self.web_previews.setState(previews);

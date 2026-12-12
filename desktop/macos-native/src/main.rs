@@ -71,6 +71,12 @@ mod split;
 mod live_edit;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod proofread;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod page_focus;
+#[cfg(target_os = "macos")]
+mod page_access;
+#[cfg(target_os = "macos")]
+mod drawn_access;
 #[cfg(target_os = "macos")]
 mod live_widgets;
 #[cfg(target_os = "macos")]

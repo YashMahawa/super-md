@@ -349,6 +349,36 @@ define_class!(
             }
         }
 
+        /// The drawn close button and toggles for VoiceOver, with the field
+        /// and the results (real views).
+        #[unsafe(method_id(accessibilityChildren))]
+        fn accessibility_children(&self) -> Option<Retained<objc2_foundation::NSArray<AnyObject>>> {
+            use crate::drawn_access::{element, Role};
+            let base: Option<Retained<objc2_foundation::NSArray<AnyObject>>> = unsafe { msg_send![super(self), accessibilityChildren] };
+            let at = spots(self.bounds().size);
+            let case = self.ivars().list.get().is_some_and(|list| list.ivars().case.get());
+            let weak = || objc2::rc::Weak::from(self);
+            let (close, flip_case, flip_diagrams) = (weak(), weak(), weak());
+            let drawn = vec![
+                element(self.mtm(), self, Role::Button, "Close search", at.close, move || close.load().map(|panel| panel.ask(Ask::Close)).is_some()),
+                element(self.mtm(), self, Role::Toggle(case), "Match case", at.case, move || {
+                    let Some(panel) = flip_case.load() else { return false };
+                    if let Some(list) = panel.ivars().list.get() {
+                        list.ivars().case.set(!list.ivars().case.get());
+                    }
+                    panel.search();
+                    true
+                }),
+                element(self.mtm(), self, Role::Toggle(self.ivars().diagrams.get()), "Diagram source", at.diagrams, move || {
+                    let Some(panel) = flip_diagrams.load() else { return false };
+                    panel.ivars().diagrams.set(!panel.ivars().diagrams.get());
+                    panel.search();
+                    true
+                }),
+            ];
+            Some(crate::drawn_access::with_children(base, drawn))
+        }
+
         /// Clicks and scrolls stay in the panel, off the note beneath.
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, _event: &NSEvent) {}

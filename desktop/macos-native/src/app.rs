@@ -132,6 +132,7 @@ define_class!(
             let mut spell_menu = false;
             let mut find: Option<String> = None;
             let mut images: Option<String> = None;
+            let mut tabs: Option<usize> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -168,6 +169,9 @@ define_class!(
                 } else if arg == "--details" {
                     // For the probe: flip the N-th <details> section.
                     details = args.next().and_then(|n| n.into_string().ok()).and_then(|n| n.parse().ok());
+                } else if arg == "--tab" {
+                    // For the probe: press Tab this many times in the page.
+                    tabs = args.next().and_then(|n| n.into_string().ok()).and_then(|n| n.parse().ok());
                 } else if arg == "--caret" {
                     // For the probe: the caret at the first match of a text.
                     caret = args.next().and_then(|text| text.into_string().ok());
@@ -259,9 +263,14 @@ define_class!(
             if let Some(script) = deck {
                 crate::steps::probe(self, &script);
             }
+            if let (Some(count), Some(text), Some(window)) = (tabs, self.ivars().text.get(), self.ivars().window.get()) {
+                window.makeFirstResponder(Some(&**text as &objc2_app_kit::NSResponder));
+                crate::page_access::probe_tab(text, count);
+            }
             if settings {
                 self.open_settings();
             }
+            crate::page_access::probe_dump_later(self.mtm());
             self.restore_drafts();
             self.probe_windows_and_spelling(second, drag, detach, move_tab, spell_menu);
             // For the real-machine probe: how long until the note is on screen.
@@ -489,6 +498,20 @@ define_class!(
         fn spell_language_chosen(&self, sender: &NSPopUpButton) {
             let code = sender.selectedItem().and_then(|item| item.representedObject()).and_then(|code| code.downcast::<NSString>().ok());
             crate::spell::choose("spelllanguage", json!(code.map_or_else(String::new, |code| code.to_string())));
+        }
+
+        /// A `<details>` summary pressed from the keyboard or VoiceOver
+        /// (`page_access`): open or close its section, as a click does.
+        #[unsafe(method(toggleDetails:))]
+        fn toggle_details(&self, section: &NSString) {
+            let Ok(section) = section.to_string().parse::<usize>() else { return };
+            {
+                let mut flipped = self.ivars().steps.details.borrow_mut();
+                if !flipped.remove(&section) {
+                    flipped.insert(section);
+                }
+            }
+            crate::steps::Host::repaint(self);
         }
 
         #[unsafe(method(showSettings:))]
@@ -791,7 +814,8 @@ impl Delegate {
         let sidebar = crate::sidebar::Sidebar::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, bounds.size.height - bar)));
         content.addSubview(&sidebar.pane);
         let _ = self.ivars().sidebar.set(sidebar);
-        let scroll: Retained<NSScrollView> = NSTextView::scrollableTextView(mtm);
+        // The note's page: VoiceOver reads its controls, Tab walks them.
+        let scroll: Retained<NSScrollView> = crate::page_access::scrollable(mtm);
         scroll.setFrame(NSRect::new(NSPoint::new(side, 0.0), NSSize::new(bounds.size.width - side, bounds.size.height - bar)));
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         let text: Retained<NSTextView> = scroll
