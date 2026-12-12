@@ -48,7 +48,7 @@ block references and the reading-time count.
 | Spelling and basic grammar | ✓ | ✓ | ✓ | ✓ |
 | Typewriter scrolling (Source and Live) | ✓ | ✓ | ✓ | ✓ |
 | Screen reader support | ✓ (GTK) | ✓ (UI Automation) | ✓ (TalkBack) | ◐ (VoiceOver reads the chrome; Settings next) |
-| AI agents (MCP) | ✓ | ✓ | ✓ | ◐ |
+| AI agents (MCP) | ✓ | ✓ | ✓ | ✓ |
 
 macOS is the newest app and is catching up; the next release waits for it
 to reach the same rows as Linux and Windows.
