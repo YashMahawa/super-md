@@ -90,8 +90,11 @@ impl NoteText {
 /// AppKit made (and everything set on it) stays as it is.
 pub(super) fn adopt(text: &NSTextView) {
     let object: &AnyObject = text.as_ref();
-    // SAFETY: NoteText is a subclass of NSTextView without instance variables.
-    unsafe { AnyObject::set_class(object, NoteText::class()) };
+    // The note's page (`page_access::Page`) is a NoteText already.
+    if object.downcast_ref::<NoteText>().is_none() {
+        // SAFETY: NoteText is a subclass of NSTextView without instance variables.
+        unsafe { AnyObject::set_class(object, NoteText::class()) };
+    }
     text.updateDragTypeRegistration();
 }
 

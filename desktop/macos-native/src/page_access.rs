@@ -62,7 +62,8 @@ define_class!(
 
 define_class!(
     /// The note's text view.
-    #[unsafe(super(NSTextView, NSText, NSView, NSResponder, NSObject))]
+    /// A NoteText (`app::pictures`), so picture drops keep working.
+    #[unsafe(super(crate::app::pictures::NoteText, NSTextView, NSText, NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "RezePage"]
     #[ivars = State]
