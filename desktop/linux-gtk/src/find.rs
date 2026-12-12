@@ -1,5 +1,6 @@
 use gtk::{gdk, gio, glib, prelude::*};
 use crate::i18n::tr;
+use std::{cell::{Cell, RefCell}, rc::Rc};
 
 pub(super) fn bar(
     actions: &gio::SimpleActionGroup,
@@ -100,6 +101,10 @@ pub(super) fn bar(
     let options = [case.downgrade(), word.downgrade(), pattern.downgrade()];
     let replace_row = replace_line.downgrade();
     let replace_switch = replace_toggle.downgrade();
+    let cache = Rc::new(RefCell::new(None));
+    let reset = cache.clone();
+    let pending = Rc::new(RefCell::new(None::<glib::SourceId>));
+    let timer = pending.clone();
     let search = move |movement| {
         let (Some(view), Some(input), Some(status)) = (view(), field.upgrade(), label.upgrade())
         else {
@@ -116,7 +121,14 @@ pub(super) fn bar(
                 line.set_visible(source && switch.is_active());
             }
         }
-        let (result, loose) = select_match(&view, &input.text(), movement, case, word, pattern);
+        let find = |step| select_match(&cache, &view, &input.text(), step, case, word, pattern);
+        if let Some(id) = timer.borrow_mut().take() {
+            id.remove();
+            if !matches!(movement, Movement::Update) {
+                find(Movement::Update);
+            }
+        }
+        let (result, loose) = find(movement);
         status.set_text(&result);
         if loose {
             status.add_css_class("loose");
@@ -129,7 +141,23 @@ pub(super) fn bar(
         }
     };
     let update = search.clone();
-    input.connect_changed(move |_| update(Movement::Update));
+    let timer = pending.clone();
+    let current = active.clone();
+    input.connect_changed(move |field| {
+        if let Some(id) = timer.borrow_mut().take() {
+            id.remove();
+        }
+        if field.text().is_empty() || current().is_none_or(|v| v.buffer().char_count() < 32_768) {
+            update(Movement::Update);
+            return;
+        }
+        let update = update.clone();
+        let slot = timer.clone();
+        timer.replace(Some(glib::timeout_add_local_once(std::time::Duration::from_millis(75), move || {
+            slot.take();
+            update(Movement::Update);
+        })));
+    });
     let update = search.clone();
     input.connect_activate(move |_| update(Movement::Next));
     for button in [&case, &word, &pattern, &replace_toggle] {
@@ -170,12 +198,16 @@ pub(super) fn bar(
         let with = replacement.downgrade();
         let label = status.downgrade();
         let options = [case.downgrade(), word.downgrade(), pattern.downgrade()];
+        let timer = pending.clone();
         button.connect_clicked(move |_| {
             let (Some(view), Some(field), Some(with)) = (view.upgrade(), field.upgrade(), with.upgrade()) else { return };
             if !is_source(&view) {
                 return;
             }
             let [case, word, pattern] = options.each_ref().map(|button| button.upgrade().is_some_and(|button| button.is_active()));
+            if timer.borrow().is_some() {
+                run(Movement::Update);
+            }
             let Ok(regex) = find_regex(&field.text(), case, word, pattern) else { return };
             let replaced = replace(&view.buffer(), &regex, &with.text(), pattern, all);
             run(Movement::Update);
@@ -189,6 +221,10 @@ pub(super) fn bar(
 
     let target = row.downgrade();
     let dismiss = move || {
+        if let Some(id) = pending.borrow_mut().take() {
+            id.remove();
+        }
+        reset.take();
         if let Some(row) = target.upgrade() {
             row.set_visible(false);
             if let Some(view) = active() {
@@ -503,7 +539,44 @@ fn replace(buffer: &gtk::TextBuffer, matcher: &Matcher, with: &str, pattern: boo
 
 /// Runs a search; returns the status text and whether the matches are
 /// only close ones (no exact match).
+// Each match sorts by (buffer offset, order inside a table or picture);
+// a table or picture is one anchor character in the reader, so its text
+// is searched apart and its matches share the anchor's offset.
+#[derive(Clone, Copy, PartialEq)]
+enum Inside {
+    Text,
+    Table(usize),
+    Picture,
+}
+struct Found {
+    key: (i32, usize),
+    range: (i32, i32),
+    inside: Inside,
+}
+
+struct CachedMatches {
+    source: glib::WeakRef<gtk::TextBuffer>,
+    changed: Option<glib::SignalHandlerId>,
+    stale: Rc<Cell<bool>>,
+    term: String,
+    options: (bool, bool, bool),
+    projected: bool,
+    tables: Vec<(i32, Rc<str>)>,
+    pictures: Vec<(i32, Rc<str>)>,
+    matches: Rc<Vec<Found>>,
+    loose: bool,
+}
+
+impl Drop for CachedMatches {
+    fn drop(&mut self) {
+        if let (Some(source), Some(handler)) = (self.source.upgrade(), self.changed.take()) {
+            source.disconnect(handler);
+        }
+    }
+}
+
 fn select_match(
+    cache: &RefCell<Option<CachedMatches>>,
     view: &gtk::TextView,
     term: &str,
     movement: Movement,
@@ -517,59 +590,71 @@ fn select_match(
         .as_ref()
         .map_or(&buffer, |projection| projection.source_buffer());
     if term.trim().is_empty() {
+        cache.take();
         clear_view_match(view);
         return (String::new(), false);
     }
-    let Ok(regex) = find_regex(term, case, word, pattern) else {
-        clear_view_match(view);
-        return (tr("Invalid pattern").into(), false);
-    };
-    let (head, tail) = search_buffer.bounds();
-    let text = search_buffer.slice(&head, &tail, true);
     let reader = view
         .downcast_ref::<crate::decorations::ReaderView>()
         .filter(|_| projection.is_none());
     let tables = reader.map(|reader| reader.searchable_tables()).unwrap_or_default();
     let pictures = reader.map(|reader| reader.searchable_pictures()).unwrap_or_default();
 
-    // Each match sorts by (buffer offset, order inside a table or picture);
-    // a table or picture is one anchor character in the reader, so its text
-    // is searched apart and its matches share the anchor's offset.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Inside {
-        Text,
-        Table(usize),
-        Picture,
-    }
-    struct Found {
-        key: (i32, usize),
-        range: (i32, i32),
-        inside: Inside,
-    }
-    let collect = |ranges: &dyn Fn(&str) -> Vec<(usize, usize)>| {
-        let mut matches: Vec<Found> = ranges(&text)
-            .into_iter()
-            .map(|(from, to)| Found { key: (from as i32, 0), range: (from as i32, to as i32), inside: Inside::Text })
-            .collect();
-        for (anchor, table_text) in &tables {
-            for (order, (from, _)) in ranges(table_text).into_iter().enumerate() {
-                matches.push(Found { key: (*anchor, order + 1), range: (*anchor, anchor + 1), inside: Inside::Table(from) });
+    // Source changes invalidate even equal-length substitutions. Reader
+    // pictures and tables can finish loading independently of buffer edits.
+    let options = (case, word, pattern);
+    let previous = cache.borrow().as_ref().filter(|old| {
+        !old.stale.get() && old.term == term && old.options == options
+            && old.projected == projection.is_some()
+            && old.source.upgrade().as_ref() == Some(search_buffer)
+            && old.tables == tables && old.pictures == pictures
+    }).map(|old| (old.matches.clone(), old.loose));
+    let reuse = previous.is_some();
+    let (matches, loose) = if let Some(found) = previous {
+        found
+    } else {
+        cache.take();
+        let Ok(regex) = find_regex(term, case, word, pattern) else {
+            clear_view_match(view);
+            return (tr("Invalid pattern").into(), false);
+        };
+        let (head, tail) = search_buffer.bounds();
+        let text = search_buffer.slice(&head, &tail, true);
+        let collect = |ranges: &dyn Fn(&str) -> Vec<(usize, usize)>| {
+            let mut matches: Vec<Found> = ranges(&text)
+                .into_iter()
+                .map(|(from, to)| Found { key: (from as i32, 0), range: (from as i32, to as i32), inside: Inside::Text })
+                .collect();
+            for (anchor, table_text) in &tables {
+                for (order, (from, _)) in ranges(table_text).into_iter().enumerate() {
+                    matches.push(Found { key: (*anchor, order + 1), range: (*anchor, anchor + 1), inside: Inside::Table(from) });
+                }
             }
-        }
-        for (anchor, picture_text) in &pictures {
-            for (order, _) in ranges(picture_text).into_iter().enumerate() {
-                matches.push(Found { key: (*anchor, order + 1), range: (*anchor, anchor + 1), inside: Inside::Picture });
+            for (anchor, picture_text) in &pictures {
+                for (order, _) in ranges(picture_text).into_iter().enumerate() {
+                    matches.push(Found { key: (*anchor, order + 1), range: (*anchor, anchor + 1), inside: Inside::Picture });
+                }
             }
+            matches.sort_by_key(|found| found.key);
+            matches
+        };
+        let mut matches = collect(&|text| char_ranges(text, regex.ranges(text)));
+        let mut loose = false;
+        if matches.is_empty() && !pattern {
+            matches = collect(&loose_ranges(term));
+            loose = !matches.is_empty();
         }
-        matches.sort_by_key(|found| found.key);
-        matches
+        let stale = Rc::new(Cell::new(false));
+        let dirty = stale.clone();
+        let changed = search_buffer.connect_changed(move |_| dirty.set(true));
+        let matches = Rc::new(matches);
+        cache.replace(Some(CachedMatches {
+            source: search_buffer.downgrade(), changed: Some(changed), stale,
+            term: term.to_owned(), options, projected: projection.is_some(),
+            tables, pictures, matches: matches.clone(), loose,
+        }));
+        (matches, loose)
     };
-    let mut matches = collect(&|text| char_ranges(text, regex.ranges(text)));
-    let mut loose = false;
-    if matches.is_empty() && !pattern {
-        matches = collect(&loose_ranges(term));
-        loose = !matches.is_empty();
-    }
     if matches.is_empty() {
         clear_view_match(view);
         return (tr("No matches").into(), false);
@@ -624,7 +709,11 @@ fn select_match(
     };
     let chosen = &matches[index];
     let (from, to) = chosen.range;
-    clear_match(&buffer);
+    if reuse {
+        clear_active(&buffer);
+    } else {
+        clear_match(&buffer);
+    }
     if let Some(reader) = reader {
         reader.highlight_table_match(match chosen.inside {
             Inside::Table(at) => Some((from, at)),
@@ -659,7 +748,7 @@ fn select_match(
     });
     // Every other match in the text gets a quieter wash, as in Typora and
     // Obsidian (not in Live, whose projection maps offsets itself).
-    if projection.is_none() {
+    if !reuse && projection.is_none() {
         let other = buffer.tag_table().lookup("find-other").unwrap_or_else(|| {
             let tag = gtk::TextTag::builder()
                 .name("find-other")
@@ -714,12 +803,18 @@ fn clear_match(buffer: &gtk::TextBuffer) {
         let (head, tail) = buffer.bounds();
         buffer.remove_tag_by_name("find-other", &head, &tail);
     }
+    clear_active(buffer);
+}
+
+fn clear_active(buffer: &gtk::TextBuffer) {
     if let (Some(start), Some(end)) = (
         buffer.mark("find-active-start"),
         buffer.mark("find-active-end"),
     ) {
         for name in ["find-active", "find-active-loose"] {
-            buffer.remove_tag_by_name(name, &buffer.iter_at_mark(&start), &buffer.iter_at_mark(&end));
+            if let Some(tag) = buffer.tag_table().lookup(name) {
+                buffer.remove_tag(&tag, &buffer.iter_at_mark(&start), &buffer.iter_at_mark(&end));
+            }
         }
         buffer.delete_mark(&start);
         buffer.delete_mark(&end);
@@ -735,6 +830,24 @@ mod loose_tests {
             .into_iter()
             .map(|(a, b)| text.chars().skip(a).take(b - a).collect())
             .collect()
+    }
+
+    #[gtk::test]
+    fn steps_reuse_results_until_the_source_or_options_change() {
+        let view = gtk::TextView::new();
+        let buffer = view.buffer();
+        buffer.set_text("Cat cat cat");
+        buffer.place_cursor(&buffer.start_iter());
+        let cache = RefCell::default();
+        let step = |movement, case| select_match(&cache, &view, "cat", movement, case, false, false).0;
+        assert_eq!(step(Movement::Update, false), "1 / 3");
+        let first = cache.borrow().as_ref().unwrap().matches.clone();
+        assert_eq!(step(Movement::Next, false), "2 / 3");
+        assert!(Rc::ptr_eq(&first, &cache.borrow().as_ref().unwrap().matches));
+        assert_eq!(step(Movement::Previous, false), "1 / 3");
+        assert_eq!(step(Movement::Update, true), "1 / 2");
+        buffer.set_text("Cat dog cat");
+        assert_eq!(step(Movement::Next, true), "1 / 1");
     }
 
     #[test]
@@ -776,7 +889,7 @@ mod loose_tests {
         scroll.vadjustment().set_value(500.0);
         spin();
         let top = view.line_at_y(view.visible_rect().y()).0.offset();
-        let result = select_match(&view, "needle", Movement::Update, false, false, false);
+        let result = select_match(&RefCell::default(), &view, "needle", Movement::Update, false, false, false);
         window.close();
         assert!(top > 0);
         assert_eq!(result.0, format!("{} / 100", top / 7 + 1));
