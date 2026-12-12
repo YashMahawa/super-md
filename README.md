@@ -315,6 +315,10 @@ tunnel (or press **Get a link** in Settings → AI agents):
 super-md agent mcp --quick-tunnel
 ```
 
+For a permanent address on your own domain, use a Cloudflare named tunnel
+instead: `super-md agent mcp --named-tunnel NAME --public-host HOST`. See
+[permanent address](docs/NAMED-TUNNEL.md).
+
 Without `--root` the server shares the notes open in Reze; turn on Live Agent
 Access in Settings → AI agents first. Add `--root DIR` to serve a folder on disk
 instead.

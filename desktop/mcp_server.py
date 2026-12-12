@@ -1304,6 +1304,47 @@ def quick_tunnel_command(cloudflared: str, port: int, host: str = "127.0.0.1") -
             "--url", f"http://{origin}", "--http-host-header", origin]
 
 
+_TUNNEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def named_tunnel_command(cloudflared: str, name: str, port: int, host: str = "127.0.0.1") -> list[str]:
+    """cloudflared argv that runs the named tunnel ``name`` to this loopback
+    port. Like the quick tunnel it ignores ~/.cloudflared/config.yml, so its
+    ingress rules can never send the public hostname anywhere else."""
+    if not _TUNNEL_NAME.match(name or ""):
+        raise ValueError(f"--named-tunnel must be a tunnel name or ID, not {name!r}")
+    origin = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return [cloudflared, "tunnel", "--no-autoupdate", "--config", os.devnull, "run",
+            "--url", f"http://{origin}", "--http-host-header", origin, name]
+
+
+def named_tunnel_token_file(name: str) -> Path:
+    """Where a named tunnel keeps its bearer token, so its connector URL stays
+    the same across restarts."""
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "Super MD"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "super-md"
+    return base / "tunnels" / f"{name}.token"
+
+
+def _persistent_token(path: Path) -> str:
+    """Read the token at ``path``, or create it (0600) on first use."""
+    import secrets
+    if path.is_symlink():
+        raise ValueError("Refusing a symlink token file")
+    if path.exists():
+        if os.name == "posix" and path.stat().st_mode & 0o077:
+            raise ValueError(f"Token file {path} must not be readable by group or other users (chmod 600)")
+        return path.read_text(encoding="utf-8").strip()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    token = secrets.token_urlsafe(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(token + "\n")
+    return token
+
+
 def _die_with_parent() -> None:  # runs in the child between fork and exec
     try:
         import ctypes
@@ -1319,9 +1360,13 @@ def _die_with_parent() -> None:  # runs in the child between fork and exec
 QUICK_TUNNEL_DNS_DELAY = 2.5
 
 
-def start_quick_tunnel(port: int, token: str, *, host="127.0.0.1", out=None, progress=None):
+def start_quick_tunnel(port: int, token: str, *, host="127.0.0.1", out=None, progress=None,
+                       named: str | None = None, public_host: str | None = None):
     """Find or install cloudflared, start a quick tunnel to ``port`` and print
-    the links once Cloudflare assigns an address. Returns the child process."""
+    the links once Cloudflare assigns an address. Returns the child process.
+
+    With ``named`` it runs that named tunnel instead; its public address is
+    ``public_host``, which the tunnel's DNS route must point at."""
     import subprocess
     import threading
     import time
@@ -1342,7 +1387,9 @@ def start_quick_tunnel(port: int, token: str, *, host="127.0.0.1", out=None, pro
     elif os.name == "nt":
         process_options = {"creationflags": subprocess.CREATE_NO_WINDOW}
     from core.paths import child_environment
-    child = subprocess.Popen(quick_tunnel_command(str(path), port, host), stdin=subprocess.DEVNULL,
+    argv = (named_tunnel_command(str(path), named, port, host) if named
+            else quick_tunnel_command(str(path), port, host))
+    child = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              env=child_environment(), **process_options)
 
@@ -1351,12 +1398,23 @@ def start_quick_tunnel(port: int, token: str, *, host="127.0.0.1", out=None, pro
         for line in child.stderr:
             if " ERR " in line or "error" in line.lower():
                 last_error = line.split(" ERR ", 1)[-1].strip()[:240]
-            url = url or quick_tunnel_url(line)
+            url = url or (f"https://{public_host}" if named else quick_tunnel_url(line))
             if url and not shown and "Registered tunnel connection" in line:
                 # Cloudflare publishes the name's DNS a moment after the first
                 # connection; asking earlier gets a cached "no such host".
-                time.sleep(QUICK_TUNNEL_DNS_DELAY)
+                if not named:
+                    time.sleep(QUICK_TUNNEL_DNS_DELAY)
                 shown = True
+                if named:
+                    print(f"Super MD MCP is online through the Cloudflare tunnel {named}.\n"
+                          f"  MCP URL:       {url}/mcp   (send: Authorization: Bearer <token>)\n"
+                          f"  Connector URL: {url}/s/{token}/mcp   (claude.ai, ChatGPT; it contains the token)\n"
+                          f"  Claude Code:   claude mcp add --transport http super-md {url}/mcp "
+                          f"--header 'Authorization: Bearer {token}'\n"
+                          f"These links stay the same on every run; the token is kept in "
+                          f"{named_tunnel_token_file(named)}.",
+                          file=out, flush=True)
+                    continue
                 print(f"Super MD MCP is online through a Cloudflare quick tunnel.\n"
                       f"  MCP URL:       {url}/mcp   (send: Authorization: Bearer <token>)\n"
                       f"  Connector URL: {url}/s/{token}/mcp   (claude.ai, ChatGPT; it contains the token)\n"
@@ -1399,6 +1457,8 @@ def _token(args) -> str:
         if os.name == "posix" and token_path.stat().st_mode & 0o077:
             raise ValueError("Token file must not be readable by group or other users (chmod 600)")
         token = token_path.read_text(encoding="utf-8").strip()
+    if not token and getattr(args, "named_tunnel", None):
+        token = _persistent_token(named_tunnel_token_file(args.named_tunnel))
     if not token and getattr(args, "quick_tunnel", False):
         import secrets
         token = secrets.token_urlsafe(32)
@@ -1429,6 +1489,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="Publish this server on a free Cloudflare quick tunnel (no account; installs cloudflared "
                              "into ~/.local/share/super-md/bin if missing) and print the links. Implies "
                              "--transport streamable-http --tunnel --path-token; makes a token if none is given.")
+    parser.add_argument("--named-tunnel", metavar="NAME",
+                        help="Publish this server through your own Cloudflare named tunnel NAME (made with "
+                             "`cloudflared tunnel create NAME` and routed to --public-host). The address and "
+                             "connector URL stay the same across restarts; the token is kept in a private file. "
+                             "Implies --transport streamable-http --tunnel --path-token.")
     parser.add_argument("--wait-for-parent", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.wait_for_parent:
@@ -1436,6 +1501,18 @@ def main(argv: list[str] | None = None) -> int:
         # allowing it to start serving or launch the tunnel child.
         if not args.quick_tunnel or sys.stdin is None or sys.stdin.readline(7) != "start\n":
             return 2
+    if args.named_tunnel:
+        if args.quick_tunnel:
+            parser.error("Use either --quick-tunnel or --named-tunnel")
+        if not _TUNNEL_NAME.match(args.named_tunnel):
+            parser.error("--named-tunnel must be a tunnel name or ID")
+        if len(args.public_host or []) != 1:
+            parser.error("--named-tunnel needs exactly one --public-host, the hostname routed to the tunnel")
+        if args.host not in ("127.0.0.1", "localhost", "::1"):
+            parser.error("--named-tunnel serves on loopback only")
+        if args.host == "localhost":
+            args.host = "127.0.0.1"
+        args.transport, args.tunnel, args.path_token = "streamable-http", True, True
     if args.quick_tunnel:
         if args.host not in ("127.0.0.1", "localhost", "::1"):
             parser.error("--quick-tunnel serves on loopback only")
@@ -1507,12 +1584,14 @@ def main(argv: list[str] | None = None) -> int:
             options = dict(host=args.host, port=args.port, access_log=False,
                            timeout_keep_alive=10, timeout_graceful_shutdown=3,
                            limit_concurrency=64, log_level="warning")
-            if args.quick_tunnel:
+            if args.quick_tunnel or args.named_tunnel:
                 listener = quick_tunnel_listener(args.host, args.port)
                 options["port"] = listener.getsockname()[1]
                 # Reserve the socket before launching cloudflared, so its
                 # public URL can never forward to a different local listener.
-                tunnel = start_quick_tunnel(options["port"], token, host=args.host)
+                tunnel = start_quick_tunnel(
+                    options["port"], token, host=args.host, named=args.named_tunnel,
+                    public_host=_public_hostname(args.public_host[0]) if args.named_tunnel else None)
                 uvicorn.Server(uvicorn.Config(app, **options)).run(sockets=[listener])
             else:
                 uvicorn.run(app, **options)

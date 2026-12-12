@@ -105,6 +105,44 @@ class QuickTunnelTest(unittest.TestCase):
             main(["--quick-tunnel", "--host", "0.0.0.0", "--root", "."])
 
 
+class NamedTunnelTest(unittest.TestCase):
+    def test_named_tunnel_command_runs_the_tunnel_to_this_loopback_port_only(self):
+        from mcp_server import named_tunnel_command
+        argv = named_tunnel_command("/bin/cloudflared", "reze", 8765)
+        self.assertEqual(argv[:6], ["/bin/cloudflared", "tunnel", "--no-autoupdate", "--config", os.devnull, "run"])
+        self.assertIn("http://127.0.0.1:8765", argv)
+        self.assertEqual(argv[-3:], ["--http-host-header", "127.0.0.1:8765", "reze"])
+        for bad in ("", "-reze", "re ze", "--config=/x", "a" * 65):
+            with self.assertRaises(ValueError, msg=bad):
+                named_tunnel_command("/bin/cloudflared", bad, 8765)
+
+    def test_named_tunnel_keeps_one_private_token_across_runs(self):
+        import argparse
+        import stat
+        from mcp_server import _token, named_tunnel_token_file
+        with tempfile.TemporaryDirectory() as home, \
+                patch.dict(os.environ, {"SUPERMD_MCP_TOKEN": "", "XDG_CONFIG_HOME": home, "LOCALAPPDATA": home}):
+            first = _token(argparse.Namespace(token_file=None, quick_tunnel=False, named_tunnel="reze"))
+            self.assertGreaterEqual(len(first), 32)
+            self.assertEqual(first, _token(argparse.Namespace(token_file=None, quick_tunnel=False, named_tunnel="reze")))
+            path = named_tunnel_token_file("reze")
+            self.assertTrue(str(path).startswith(home))
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                path.chmod(0o644)
+                with self.assertRaises(ValueError):
+                    _token(argparse.Namespace(token_file=None, quick_tunnel=False, named_tunnel="reze"))
+
+    def test_named_tunnel_needs_one_public_host_and_loopback(self):
+        from mcp_server import main
+        for argv in (["--named-tunnel", "reze", "--root", "."],
+                     ["--named-tunnel", "reze", "--public-host", "a.example.com", "--public-host", "b.example.com", "--root", "."],
+                     ["--named-tunnel", "reze", "--public-host", "a.example.com", "--host", "0.0.0.0", "--root", "."],
+                     ["--named-tunnel", "reze", "--quick-tunnel", "--public-host", "a.example.com", "--root", "."]):
+            with self.assertRaises(SystemExit, msg=argv), patch("sys.stderr", io.StringIO()):
+                main(argv)
+
+
 class AgentSecretIsolationTest(unittest.TestCase):
     def test_the_bearer_token_leaves_the_environment_once_read(self):
         import argparse
