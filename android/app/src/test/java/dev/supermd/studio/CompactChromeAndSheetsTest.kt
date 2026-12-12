@@ -596,6 +596,7 @@ class CompactChromeAndSheetsTest {
         val expectedMimes = arrayOf(
             "text/*",
             "application/octet-stream",
+            "application/vnd.reze",
             "application/vnd.supermd.smd",
             "application/vnd.supermd.fmd",
             "application/gzip",
