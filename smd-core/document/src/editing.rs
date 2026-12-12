@@ -261,14 +261,97 @@ fn word_at(chars: &[char], caret: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// Match the innermost parsed span of this kind around a caret or selection.
+/// The parser resolves nesting and escaped markers. Slice the original source
+/// to retain any inline formatting inside a link or another span.
+fn unwrap_span(text: &str, start: usize, end: usize, marker: &str) -> Option<Edit> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    let options = Options::ENABLE_MATH | Options::ENABLE_STRIKETHROUGH;
+    let byte = |at| text.char_indices().nth(at).map_or(text.len(), |(i, _)| i);
+    let selected = byte(start)..byte(end);
+    let mut found = None;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        if range.start > selected.start || range.end < selected.end { continue; }
+        let raw = &text[range.clone()];
+        let (left, right) = match (&event, marker) {
+            (Event::Start(Tag::Link { .. }), "[]()") if raw.starts_with('[') => {
+                let mut depth = 0;
+                let mut escape = false;
+                let close = raw.char_indices().find_map(|(index, ch)| {
+                    if escape { escape = false; return None; }
+                    match ch {
+                        '\\' => escape = true,
+                        '[' => depth += 1,
+                        ']' => { depth -= 1; if depth == 0 { return Some(index); } }
+                        _ => {}
+                    }
+                    None
+                })?;
+                (1, close)
+            }
+            (Event::Start(Tag::Strong), "**" | "__")
+            | (Event::Start(Tag::Emphasis), "*" | "_")
+            | (Event::Start(Tag::Strikethrough), "~~")
+            | (Event::InlineMath(_), "$")
+            | (Event::Code(_), "`") if raw.starts_with(marker) && raw.ends_with(marker) => {
+                let width = if marker == "`" { raw.bytes().take_while(|&b| b == b'`').count() } else { marker.len() };
+                (width, raw.len() - width)
+            }
+            _ => continue,
+        };
+        let from = text[..range.start].chars().count();
+        let to = from + raw.chars().count();
+        if !(from <= start && end <= to) || (start == end && (start == from || start == to)) {
+            continue;
+        }
+        let body = &raw[left..right];
+        let len = body.chars().count();
+        let offset = |pos: usize| from + pos.saturating_sub(from + left).min(len);
+        found = Some(Edit {
+            start: from,
+            end: to,
+            text: body.into(),
+            select: (offset(start), offset(end)),
+        });
+    }
+    found
+}
+
 /// Bold, italic, code, strike, maths, highlight: wrap the selection (or the
 /// word at the caret) in `marker`, or unwrap it when it is already wrapped.
 pub fn toggle_inline(text: &str, start: usize, end: usize, marker: &str) -> Edit {
     let chars: Vec<char> = text.chars().collect();
     let k = marker.chars().count();
     let first = marker.chars().next().unwrap_or('*');
-    let (mut start, mut end) = (start.min(end), start.max(end).min(chars.len()));
+    let (mut start, mut end) = (start.min(end).min(chars.len()), start.max(end).min(chars.len()));
+    // Markdown spans cannot cross list-item boundaries. Apply the toggle
+    // inside each selected item, leaving its structural prefix untouched.
+    if chars[start..end].contains(&'\n') && text.lines().any(|l| !line_prefix(l).marker.is_empty()) {
+        let mut at = 0;
+        let mut result = String::new();
+        for line in text.split_inclusive('\n') {
+            let body = line.trim_end_matches(['\r', '\n']);
+            let len = body.chars().count();
+            let from = start.saturating_sub(at).max(line_prefix(body).len);
+            let to = end.saturating_sub(at).min(len);
+            if from < to && !body.trim().is_empty() {
+                let edit = toggle_inline(body, from, to, marker);
+                result.extend(line.chars().take(edit.start));
+                result.push_str(&edit.text);
+                result.extend(line.chars().skip(edit.end));
+            } else {
+                result.push_str(line);
+            }
+            at += line.chars().count();
+        }
+        let to = (result.chars().count() + end).saturating_sub(chars.len());
+        return Edit { start: 0, end: chars.len(), text: result, select: (start, to) };
+    }
     let caret = (start == end).then_some(start);
+    let prefix = line_prefix(text);
+    if start < end && start < prefix.len && end > prefix.len {
+        start = prefix.len;
+    }
     if start == end {
         (start, end) = word_at(&chars, start);
     } else {
@@ -301,6 +384,7 @@ pub fn toggle_inline(text: &str, start: usize, end: usize, marker: &str) -> Edit
         let select = shift.map_or((start - k, end - k), |s| (start - k + s, start - k + s));
         return Edit { start: start - k, end: end + k, text: inner, select };
     }
+    if let Some(edit) = unwrap_span(text, caret.unwrap_or(start), caret.unwrap_or(end), marker) { return edit; }
     let selected = &chars[start..end];
     if selected.len() >= 2 * k
         && selected[..k].iter().all(|c| *c == first)
@@ -322,7 +406,10 @@ pub fn toggle_inline(text: &str, start: usize, end: usize, marker: &str) -> Edit
 /// Ctrl+K: `[selection](|)`, or `[|](url)` when the selection is a URL.
 pub fn make_link(text: &str, start: usize, end: usize) -> Edit {
     let chars: Vec<char> = text.chars().collect();
-    let (start, end) = if start == end { word_at(&chars, start) } else { (start.min(end), start.max(end)) };
+    let (start, end) = (start.min(end).min(chars.len()), start.max(end).min(chars.len()));
+    if let Some(edit) = unwrap_span(text, start, end, "[]()") { return edit; }
+    let prefix = line_prefix(text).len;
+    let (start, end) = if start == end { word_at(&chars, start) } else { (start.max(prefix.min(end)), end) };
     let inner: String = chars[start..end].iter().collect();
     if is_url(inner.trim()) {
         return Edit { start, end, text: format!("[]({})", inner.trim()), select: (start + 1, start + 1) };
@@ -359,7 +446,7 @@ pub fn toggle_task(line: &str) -> String {
         let toggled = if tail.starts_with("[ ]") { tail.replacen("[ ]", "[x]", 1) } else { format!("[ ]{}", &tail[3..]) };
         return format!("{}{}{head}{toggled}", prefix.indent, prefix.quote);
     }
-    if !prefix.marker.is_empty() && !prefix.marker.starts_with(|c: char| c.is_ascii_digit()) {
+    if !prefix.marker.is_empty() {
         let marker_len = prefix.marker.len();
         return format!("{}{}{}[ ] {}", prefix.indent, prefix.quote, &rest[..marker_len], &rest[marker_len..]);
     }
@@ -1094,6 +1181,24 @@ mod tests {
         assert_eq!(toggle_task("- a"), "- [ ] a");
         assert_eq!(toggle_task("plain"), "- [ ] plain");
         assert_eq!(toggle_task("> - b"), "> - [ ] b");
+    }
+
+    #[test]
+    fn toggles_enclosing_span_and_link_without_splitting_words() {
+        let bold = toggle_inline("🙂 **one two**!", 9, 9, "**");
+        assert_eq!((bold.start, bold.end, bold.text.as_str(), bold.select), (2, 13, "one two", (7, 7)));
+        assert_eq!(toggle_inline("$a + b$", 5, 5, "$").text, "a + b");
+        assert_eq!(toggle_inline("~~a value~~", 4, 7, "~~").text, "a value");
+        assert_eq!(toggle_inline("`one two`", 4, 4, "`").text, "one two");
+        let link = make_link("🙂 [one two](a(b)c)", 9, 9);
+        assert_eq!((link.start, link.text.as_str(), link.select), (2, "one two", (8, 8)));
+        assert_eq!(make_link("[one two](url)", 1, 8).text, "one two");
+        assert_eq!(make_link("[a](url)", 0, 8).text, "a");
+        assert_eq!(toggle_task("> 2) work"), "> 2) [ ] work");
+        assert_eq!(toggle_task("2. [x] done"), "2. [ ] done");
+        assert_eq!(toggle_inline("- a\n- b", 0, 7, "**").text, "- **a**\n- **b**");
+        assert_eq!(toggle_inline("- **a**\n- **b**", 0, 15, "**").text, "- a\n- b");
+        assert_eq!(toggle_inline("- [ ] work", 0, 10, "**").text, "**work**");
     }
 
     #[test]
