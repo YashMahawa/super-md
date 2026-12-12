@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use crate::settings::Settings;
 use crate::style;
 
+mod pictures;
 mod windows;
 
 /// Room for the traffic lights before the header's first button.
@@ -90,6 +91,9 @@ pub struct State {
     pending: RefCell<Vec<PathBuf>>,
     /// Step decks in Read: their places and the presenter.
     steps: crate::steps::Steps,
+    /// Pictures pasted or dropped while Untitled, waiting in the new-note
+    /// folder's `assets/`: the first save moves them beside the note.
+    untitled_assets: RefCell<Vec<PathBuf>>,
 }
 
 define_class!(
@@ -127,6 +131,7 @@ define_class!(
             let mut move_tab: Option<usize> = None;
             let mut spell_menu = false;
             let mut find: Option<String> = None;
+            let mut images: Option<String> = None;
             while let Some(arg) = args.next() {
                 if arg == "--settings" {
                     settings = true;
@@ -166,6 +171,9 @@ define_class!(
                 } else if arg == "--caret" {
                     // For the probe: the caret at the first match of a text.
                     caret = args.next().and_then(|text| text.into_string().ok());
+                } else if arg == "--images" {
+                    // For the probe: pictures in an Untitled note (`pictures.rs`).
+                    images = args.next().and_then(|spec| spec.into_string().ok());
                 } else if arg == "--find" {
                     // For the probe: the find bar (`find_bar::probe`).
                     find = args.next().and_then(|text| text.into_string().ok());
@@ -244,6 +252,9 @@ define_class!(
             }
             if let Some(words) = &search {
                 self.open_search_for(Some(words));
+            }
+            if let Some(spec) = &images {
+                self.probe_images(spec);
             }
             if let Some(script) = deck {
                 crate::steps::probe(self, &script);
@@ -788,6 +799,8 @@ impl Delegate {
             .expect("document view")
             .downcast::<NSTextView>()
             .expect("text view");
+        // Finder's picture files drop in as GTK's image drop.
+        pictures::adopt(&text);
         text.setTextContainerInset(NSSize::new(48.0, 28.0));
         text.setRichText(true);
         text.setAllowsUndo(true);
@@ -1159,10 +1172,10 @@ impl Delegate {
             Mode::Read => {
                 let window = self.ivars().window.get();
                 let scale = window.map(|w| w.backingScaleFactor()).unwrap_or(2.0);
-                let path = self.ivars().path.borrow().clone();
+                let folder = self.picture_folder();
                 let width = self.text_width();
                 self.ivars().laid_width.set(width);
-                let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width, steps: Some(&self.ivars().steps) };
+                let page = style::Page { scale, ink: &ink, folder: folder.as_deref(), width, steps: Some(&self.ivars().steps) };
                 style::read(&source, &page)
             }
             Mode::Source | Mode::Split => style::source(&source, &ink),
@@ -1251,9 +1264,9 @@ impl Delegate {
         }
         let (scheme, ink) = self.ink();
         let scale = self.ivars().window.get().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
-        let path = self.ivars().path.borrow().clone();
+        let folder = self.picture_folder();
         let width = self.text_width();
-        let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width, steps: None };
+        let page = style::Page { scale, ink: &ink, folder: folder.as_deref(), width, steps: None };
         let look = format!("{width}:{scheme}:{}:{}", self.ivars().appearance.borrow(), style::body());
         let source = self.ivars().source.borrow().clone();
         widgets.update(text, &source, &page, &look);
@@ -1284,9 +1297,15 @@ impl Delegate {
             }
             container = self.ivars().container.borrow_mut();
         }
-        let container = container.get_or_insert(crate::note::Container::Markdown { bom: false });
-        match crate::note::save(&path, container, &text) {
+        let kept = container.get_or_insert(crate::note::Container::Markdown { bom: false });
+        match crate::note::save(&path, kept, &text) {
             Ok(()) => {
+                // An Untitled note's pictures follow it on its first save.
+                let moved = self.move_untitled_pictures(&path, kept, &text);
+                drop(container);
+                if let Err(error) = moved {
+                    alert(self.mtm(), &format!("Could not move the note’s images. {error}"), "");
+                }
                 self.ivars().disk.set(crate::note::Disk::read(&path));
                 self.ivars().conflict.set(false);
                 self.ivars().dirty.set(false);
@@ -1295,6 +1314,7 @@ impl Delegate {
                 true
             }
             Err(error) => {
+                drop(container);
                 alert(self.mtm(), &format!("Could not save {}", path.display()), &error.to_string());
                 false
             }
@@ -1434,6 +1454,7 @@ impl Delegate {
             decks: ivars.steps.park(),
             disk: ivars.disk.take(),
             conflict: ivars.conflict.replace(false),
+            untitled_assets: ivars.untitled_assets.take(),
         }
     }
 
@@ -1447,6 +1468,7 @@ impl Delegate {
         ivars.steps.unpark(tab.decks);
         ivars.disk.set(tab.disk);
         ivars.conflict.set(tab.conflict);
+        *ivars.untitled_assets.borrow_mut() = tab.untitled_assets;
         style::reset_callouts();
         self.update_title();
         self.show();
@@ -1485,43 +1507,6 @@ impl Delegate {
             std::mem::take(&mut tabs.slots[index])
         };
         self.unpark(next);
-    }
-
-    /// Paste the pasteboard's pictures into the note at the caret; false
-    /// when the note's text view is not focused or there are none.
-    fn paste_pictures(&self) -> bool {
-        let Some(text) = self.ivars().text.get() else { return false };
-        let focused = self.ivars().window.get().and_then(|window| window.firstResponder())
-            .is_some_and(|responder| Retained::as_ptr(&responder).cast::<AnyObject>() == Retained::as_ptr(text).cast::<AnyObject>());
-        if !focused || self.mode() == Mode::Read || !text.isEditable() {
-            return false;
-        }
-        let pictures = crate::images::from_pasteboard();
-        if pictures.is_empty() {
-            return false;
-        }
-        let path = self.ivars().path.borrow().clone();
-        let mut targets = Vec::new();
-        let mut failure = None;
-        {
-            let mut container = self.ivars().container.borrow_mut();
-            let container = container.get_or_insert(crate::note::Container::Markdown { bom: false });
-            for (bytes, name) in &pictures {
-                match crate::images::store(path.as_deref(), container, bytes, name) {
-                    Ok(target) => targets.push(target),
-                    Err(error) => failure = Some(error.to_string()),
-                }
-            }
-        }
-        if targets.is_empty() {
-            alert(self.mtm(), "Couldn’t add the image", &failure.unwrap_or_default());
-            return true;
-        }
-        let range = text.selectedRange();
-        let markdown = NSString::from_str(&crate::images::markdown(&targets));
-        // As the spelling menu replaces a word: one undoable edit.
-        let _: () = unsafe { msg_send![&**text, insertText: &*markdown, replacementRange: range] };
-        true
     }
 
     /// Ask about unsaved changes to the note on screen: false means cancel.
@@ -1597,16 +1582,21 @@ impl Delegate {
             let panel = NSSavePanel::savePanel(mtm);
             let name = current.as_ref().and_then(|p| p.file_name()).map_or("Untitled.md".into(), |n| n.to_string_lossy().into_owned());
             panel.setNameFieldStringValue(&NSString::from_str(&name));
-            if let Some(folder) = current.as_ref().and_then(|p| p.parent()) {
-                let url = objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&folder.to_string_lossy()));
-                panel.setDirectoryURL(Some(&url));
-            }
+            // An Untitled note starts in the new-note folder, as GTK's.
+            let folder = current.as_ref().and_then(|p| p.parent()).map_or_else(crate::images::new_note_folder, Path::to_path_buf);
+            let url = objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&folder.to_string_lossy()));
+            panel.setDirectoryURL(Some(&url));
             if panel.runModal() != NSModalResponseOK {
                 return false;
             }
             let Some(path) = panel.URL().and_then(|url| url.path()) else { return false };
             PathBuf::from(path.to_string())
         };
+        self.save_to(path)
+    }
+
+    /// Save the note as `path`, in the format its name asks for.
+    fn save_to(&self, path: PathBuf) -> bool {
         // Markdown unless the name asks for Reze's portable note.
         let portable = matches!(path.extension().and_then(|e| e.to_str()), Some("reze" | "smd" | "fmd"));
         let keep = matches!(*self.ivars().container.borrow(), Some(crate::note::Container::Portable { .. }));
@@ -2055,12 +2045,12 @@ impl Delegate {
         let source = self.ivars().source.borrow().clone();
         let (_, ink) = self.ink();
         let scale = self.ivars().window.get().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
-        let path = self.ivars().path.borrow().clone();
+        let folder = self.picture_folder();
         let width = match unsafe { pane.text.textContainer() } {
             Some(container) => container.size().width - 2.0 * container.lineFragmentPadding(),
             None => 400.0,
         };
-        let page = style::Page { scale, ink: &ink, folder: path.as_deref().and_then(|path| path.parent()), width, steps: None };
+        let page = style::Page { scale, ink: &ink, folder: folder.as_deref(), width, steps: None };
         let content = style::read(&source, &page);
         self.ivars().split_busy.set(true);
         pane.fill(&content);

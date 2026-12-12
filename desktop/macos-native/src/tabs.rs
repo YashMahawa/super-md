@@ -20,6 +20,8 @@ pub struct Parked {
     pub disk: Option<crate::note::Disk>,
     /// Another app changed the file while it had unsaved edits.
     pub conflict: bool,
+    /// An Untitled note's pictures waiting in the new-note folder.
+    pub untitled_assets: Vec<PathBuf>,
 }
 
 impl Parked {

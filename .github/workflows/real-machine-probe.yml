@@ -322,6 +322,17 @@ jobs:
           shot reading-font read '{"scheme":"light","readingFont":"Georgia","readingWidth":60}' "$fr"
           shot reading-wide live '{"scheme":"dark","readingFont":"Avenir Next","readingWidth":140}' "$fr"
           shot reading-settings read '{"scheme":"light","readingFont":"Georgia","readingWidth":60}' "$fr" --settings
+          # Pictures in an Untitled note: one dragged from Finder (in Source),
+          # one pasted (in Live), held in the new-note folder (Downloads), then
+          # the first save moves them beside the note or into a portable one.
+          img="$RUNNER_TEMP/image-drop"
+          shot image-saved read '{"scheme":"light"}' --images "read:$img/Course/note.md"
+          shot image-saved-live live '{"scheme":"dark","accent":"fuchsia"}' --images "live:$img/Live notes/note.md"
+          shot image-saved-smd read '{"scheme":"light","accent":"marigold"}' --images "read:$img/Bundle/note.smd"
+          { ls -laR "$img"; echo "--- new-note folder after the saves"; ls -la "$HOME/Downloads/assets" 2>&1; } > probe/image-drop-files.txt || true
+          shot image-untitled live '{"scheme":"light"}' --images live:-
+          shot image-untitled-source source '{"scheme":"dark"}' --images source:-
+          rm -rf "$HOME/Downloads/assets"
           { echo "| Shot | Window shown (ms) | Memory (MB) |"; echo "|---|---|---|"
             python3 -c "import json;[print(f\"| {r['mode']} | {r['windowShownMs']} | {r['rssMB']} |\") for r in map(json.loads,open('probe/report.jsonl'))]"; } >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
