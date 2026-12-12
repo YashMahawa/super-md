@@ -18,23 +18,6 @@
 // Reserve the full height and depth of inline math on consecutive lines.
 #let smd-tall-math-gap = 4.5pt
 #show math.equation.where(block: false): set text(top-edge: "bounds", bottom-edge: "bounds")
-#show math.equation.where(block: false): equation => context {
-  let height = measure(equation).height
-  if height > 1.2em.to-absolute() {
-    // A zero-width probe below the baseline exposes the equation's ascent.
-    // Adjust the edges directly so the equation still wraps as inline math.
-    let probe = box(width: 0pt, height: height, baseline: (at: top))
-    let ascent = measure(probe + equation).height - height
-    // Tight line spacing leaves almost no leading, so stacked fractions on
-    // consecutive lines nearly touched. Widen the edges until the leading
-    // plus both edges keep a readable gap at every spacing preset.
-    let clearance = .2em.to-absolute() + calc.max(0pt, (smd-tall-math-gap - par.leading.to-absolute()) / 2)
-    set text(top-edge: ascent + clearance, bottom-edge: -(height - ascent + clearance))
-    equation
-  } else {
-    equation
-  }
-}
 #show link: set text(fill: smd-link)
 #show table.cell.where(y: 0): set text(weight: "bold")
 #set page(footer: context align(center, text(size: 8pt, fill: rgb("#686868"), counter(page).display())))
@@ -88,11 +71,43 @@
     smd-overflow-note(kind)
   }
 }
+// A single show rule handles both line clearance and column fitting. Measuring
+// inside a second equation rule would run the first rule again on every probe.
+#let smd-inline-equation(equation, width) = context {
+  let bounds = measure(equation)
+  let height = bounds.height
+  let content = if width != none and bounds.width > width and equation.at("label", default: none) != <smd-math-probe> {
+    let narrowest = smd-math-min-width(equation.body, display: false)
+    if narrowest > width {
+      smd-shrink(equation, narrowest, width, "table formula", math-em: 1.0)
+    } else { equation }
+  } else { equation }
+  if height > 1.2em.to-absolute() {
+    // A zero-width probe below the baseline exposes the equation's ascent.
+    // Adjust the edges directly so the equation still wraps as inline math.
+    let probe = box(width: 0pt, height: height, baseline: (at: top))
+    let ascent = measure(probe + equation).height - height
+    // Tight line spacing leaves almost no leading, so stacked fractions on
+    // consecutive lines nearly touched. Widen the edges until the leading
+    // plus both edges keep a readable gap at every spacing preset.
+    let clearance = .2em.to-absolute() + calc.max(0pt, (smd-tall-math-gap - par.leading.to-absolute()) / 2)
+    set text(top-edge: ascent + clearance, bottom-edge: -(height - ascent + clearance))
+    content
+  } else {
+    content
+  }
+}
+#let smd-inline(body, width: none) = {
+  show math.equation.where(block: false): it => smd-inline-equation(it, width)
+  body
+}
+// Evaluate the cell (including MiTeX eval calls) before Typst probes column widths.
+#let smd-cell(body) = layout(cell => smd-inline(body, width: cell.width))
 // A display formula wider than `width`: break it at operators into centred
 // display-style lines, and scale only a run that cannot break.
 #let smd-wide-math(body, width) = {
   let (_, m) = smd-math-parts(body)
-  let lines(alignment) = block(width: 100%, align(alignment, math.equation(block: false, math.display(m))))
+  let lines(alignment) = block(width: 100%, align(alignment, smd-inline(math.equation(block: false, math.display(m)))))
   let narrowest = smd-math-min-width(m)
   if narrowest <= width { lines(center) } else { smd-shrink(lines(center), narrowest, width, "equation", overflow: lines(left)) }
 }
@@ -100,13 +115,6 @@
   let eq = math.equation(block: true, body)
   if measure(eq).width <= size.width { eq } else { smd-wide-math(body, size.width) }
 })
-// Table cells: inline maths already wraps at operators inside the cell, so
-// only a run wider than the column is scaled, down to the floor.
-#let smd-cell-math(it, width) = {
-  if it.at("label", default: none) == <smd-math-probe> or measure(it).width <= width { return it }
-  let narrowest = smd-math-min-width(it.body, display: false)
-  if narrowest <= width { it } else { smd-shrink(it, narrowest, width, "table formula", math-em: 1.0) }
-}
 #let smd-tagged-equation(body, tag) = block(width: 100%, breakable: false, layout(size => {
   let tag-box = text(tag)
   let tag-size = measure(tag-box)

@@ -951,6 +951,8 @@ struct Renderer<'a> {
     equations: HashMap<String, equations::EquationTarget>,
     emitted_equation_anchors: HashSet<String>,
     link_depth: usize,
+    // None outside a cell. Only cells with inline math need column fitting.
+    cell_has_math: Option<bool>,
 }
 fn normalize_footnote_id(name: &str) -> String {
     name.trim().split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
@@ -1173,8 +1175,11 @@ impl<'a> Renderer<'a> {
                         } else {
                             out.push_str(&format!("\n#smd-display-math([{expression}])\n\n"));
                         }
-                    } else {
+                    } else if let Some(has_math) = &mut self.cell_has_math {
+                        *has_math = true;
                         out.push_str(&expression);
+                    } else {
+                        out.push_str(&format!("#smd-inline[{expression}]"));
                     }
                 },
                 Event::SoftBreak => out.push(' '),
@@ -1301,12 +1306,12 @@ impl<'a> Renderer<'a> {
                         Tag::TableHead => { out.push_str("table.header("); out.push_str(&self.render(Some(close))?); out.push_str("),\n"); },
                         Tag::TableRow => out.push_str(&self.render(Some(close))?),
                         Tag::TableCell => {
-                            // Over-wide formulas wrap at operators like prose; only an
-                            // unbreakable run is scaled, down to the readable floor. A
-                            // layout wrapper on *each* inline equation would create
-                            // block-level breaks and inflate mixed prose/math cells.
-                            out.push_str("[#layout(cell => { show math.equation: it => smd-cell-math(it, cell.width); [");
-                            out.push_str(&self.render(Some(close))?); out.push_str("] })],\n");
+                            let previous = self.cell_has_math.replace(false);
+                            let body = self.render(Some(close))?;
+                            let math = std::mem::replace(&mut self.cell_has_math, previous) == Some(true);
+                            out.push_str(if math { "[#smd-cell[" } else { "[" });
+                            out.push_str(&body);
+                            out.push_str(if math { "]],\n" } else { "],\n" });
                         },
                         Tag::FootnoteDefinition(_) => {
                             let mut depth = 1usize;
@@ -1483,7 +1488,7 @@ pub(crate) fn render_fragment(markdown: &str, assets: &HashMap<String, Vec<u8>>)
             equations::analyze_display_equation(v, &mut equations);
         }
     }
-    Renderer { events: events.into_iter().peekable(), assets, footnote_defs: HashMap::new(), emitted_footnotes: HashMap::new(), footnote_depth: 0, headings: HashMap::new(), heading_counts: HashMap::new(), equations, emitted_equation_anchors: HashSet::new(), link_depth: 0 }.render(None)
+    Renderer { events: events.into_iter().peekable(), assets, footnote_defs: HashMap::new(), emitted_footnotes: HashMap::new(), footnote_depth: 0, headings: HashMap::new(), heading_counts: HashMap::new(), equations, emitted_equation_anchors: HashSet::new(), cell_has_math: None, link_depth: 0 }.render(None)
 }
 
 pub fn source(markdown: &str, options: &PdfOptions, assets: &HashMap<String, Vec<u8>>) -> Result<String> {
@@ -1500,7 +1505,7 @@ pub fn source(markdown: &str, options: &PdfOptions, assets: &HashMap<String, Vec
     let mut headings = HashMap::new();
     let mut equations = HashMap::new();
     collect_emitted_targets(&events, &footnote_defs, &mut HashSet::new(), &mut headings, &mut equations)?;
-    let mut renderer = Renderer { events: events.into_iter().peekable(), assets, footnote_defs, emitted_footnotes: HashMap::new(), footnote_depth: 0, headings, heading_counts: HashMap::new(), equations, emitted_equation_anchors: HashSet::new(), link_depth: 0 };
+    let mut renderer = Renderer { events: events.into_iter().peekable(), assets, footnote_defs, emitted_footnotes: HashMap::new(), footnote_depth: 0, headings, heading_counts: HashMap::new(), equations, emitted_equation_anchors: HashSet::new(), cell_has_math: None, link_depth: 0 };
     let body = renderer.render(None)?;
     let template: &str = if options.page_numbers { include_str!("document.typ") } else { &typesetter::UNNUMBERED_DOCUMENT_TEMPLATE };
     let paper=match options.page_size.as_str() {"letter"=>"us-letter","legal"=>"us-legal","tabloid"=>"us-tabloid","executive"=>"us-executive",other=>other};
@@ -1935,6 +1940,19 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
         assert!(export("![figure](figure.svg)", &options, &assets).unwrap().starts_with(b"%PDF-"));
     }
     #[test]
+    fn table_math_is_evaluated_before_column_width_probes() {
+        let note = "| A | B |\n|---|---|\n| $x$ and **$y$** | $z$ |\n";
+        let src = source(note, &PdfOptions::default(), &HashMap::new()).unwrap();
+        let (_, table) = src.rsplit_once("#table(").unwrap();
+        assert!(!table.contains("layout("), "width probes must receive evaluated content");
+        assert_eq!(table.matches("#smd-cell[").count(), 2);
+        assert_eq!(table.matches("#eval(").count(), 3);
+        assert!(!table.contains("#smd-inline["), "do not nest prose and cell measurement rules");
+        assert_eq!(src.matches("measure(equation)").count(), 1);
+        assert!(!src.contains("measure(it)"));
+    }
+
+    #[test]
     fn line_breaks_between_formulas_in_table_cells_typeset() {
         // SNS notes §2.2: `$a$<br>$b$` in one cell is two formulas, one per line.
         let note = "| Kind | Form |\n|---|---|\n| Finite | $y(t) = \\int_{t-T}^t x(\\tau)d\\tau$<br>$y[n] = \\sum_{k=0}^M b_k x[n-k]$ |\n";
@@ -2131,7 +2149,7 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
             heading_counts: HashMap::new(),
             equations: HashMap::new(),
             emitted_equation_anchors: HashSet::new(),
-            link_depth: 0,
+            cell_has_math: None, link_depth: 0,
         }.render(None).unwrap();
         assert_eq!(raw_crlf_out.trim(), "#smd-code(\"let a = 1;\\r\\nlet b = 2;\", lang: \"rust\")");
 
@@ -2172,7 +2190,7 @@ P(A\cup B\cup C)=&P(A)+P(B)+P(C)\\
                     heading_counts: HashMap::new(),
                     equations: HashMap::new(),
                     emitted_equation_anchors: HashSet::new(),
-                    link_depth: 0,
+                    cell_has_math: None, link_depth: 0,
                 }
                 .render(None)
                 .expect_err("Renderer::render must bound deep distinct footnote chains");
