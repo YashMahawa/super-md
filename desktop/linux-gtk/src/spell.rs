@@ -296,7 +296,9 @@ pub(super) struct Checker {
 }
 
 /// Byte ranges that are never proofread: front matter, fenced and inline
-/// code, maths, links, URLs, HTML tags.
+/// code (fences in quotes, callouts and lists too), maths, links, URLs,
+/// HTML tags (across lines as well), comments, and the insides of `<svg>`,
+/// `<style>`, `<script>`, `<math>`, `<pre>` and `<code>` (the macOS app's `proofread::protected`).
 fn protected(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut fence: Option<usize> = None;
@@ -308,12 +310,14 @@ fn protected(text: &str) -> Vec<std::ops::Range<usize>> {
         if first && trimmed == "---" {
             front = true;
         }
+        // A fence may sit in a quote or callout (`> ```svg`) or a list item.
+        let bare = trimmed.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
         if front {
             ranges.push(offset..offset + line.len());
             if !first && (trimmed == "---" || trimmed == "...") {
                 front = false;
             }
-        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        } else if bare.starts_with("```") || bare.starts_with("~~~") {
             match fence.take() {
                 Some(start) => ranges.push(start..offset + line.len()),
                 None => fence = Some(offset),
@@ -325,12 +329,18 @@ fn protected(text: &str) -> Vec<std::ops::Range<usize>> {
     if let Some(start) = fence {
         ranges.push(start..text.len());
     }
-    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let pattern = PATTERN.get_or_init(|| {
-        regex::Regex::new(r"(?s)`[^`\n]+`|\$\$.+?\$\$|\$[^$\n]+\$|\\\(.+?\\\)|\\\[.+?\\\]|\]\([^)\s]*\)|<[^>\n]+>|https?://\S+|\[\[[^\]]*\]\]|!\[[^\]]*\]")
-            .unwrap()
+    static PATTERN: std::sync::OnceLock<[regex::Regex; 3]> = std::sync::OnceLock::new();
+    let [plain, elements, tags] = PATTERN.get_or_init(|| {
+        [
+            regex::Regex::new(r"(?s)`[^`\n]+`|\$\$.+?\$\$|\$[^$\n]+\$|\\\(.+?\\\)|\\\[.+?\\\]|\]\([^)\s]*\)|<!--.*?-->|<[^>\n]+>|https?://\S+|www\.\S+|\[\[[^\]]*\]\]|!\[[^\]]*\]").unwrap(),
+            regex::Regex::new(r"(?is)<(?:svg|style|script|math|pre|code)\b.*?</(?:svg|style|script|math|pre|code)\s*>").unwrap(),
+            regex::Regex::new(r"<[A-Za-z/!?][^<>]*>").unwrap(),
+        ]
     });
-    ranges.extend(pattern.find_iter(text).map(|found| found.range()));
+    ranges.extend(plain.find_iter(text).map(|found| found.range()));
+    ranges.extend(elements.find_iter(text).map(|found| found.range()));
+    // A tag may wrap its attributes over lines, never over a blank one.
+    ranges.extend(tags.find_iter(text).map(|found| found.range()).filter(|range| !text[range.clone()].contains("\n\n")));
     ranges.sort_by_key(|range| range.start);
     ranges
 }

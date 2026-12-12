@@ -10,7 +10,9 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 /// Byte ranges that are never proofread: front matter, fenced and inline
-/// code, maths, links, URLs, HTML tags (GTK's `protected`).
+/// code (fences in quotes, callouts and lists too), maths, links, URLs,
+/// HTML tags (across lines as well), comments, and the insides of `<svg>`,
+/// `<style>`, `<script>`, `<math>`, `<pre>` and `<code>` (GTK's `protected`).
 pub fn protected(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut fence: Option<usize> = None;
@@ -22,12 +24,14 @@ pub fn protected(text: &str) -> Vec<Range<usize>> {
         if first && trimmed == "---" {
             front = true;
         }
+        // A fence may sit in a quote or callout (`> ```svg`) or a list item.
+        let bare = trimmed.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
         if front {
             ranges.push(offset..offset + line.len());
             if !first && (trimmed == "---" || trimmed == "...") {
                 front = false;
             }
-        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        } else if bare.starts_with("```") || bare.starts_with("~~~") {
             match fence.take() {
                 Some(start) => ranges.push(start..offset + line.len()),
                 None => fence = Some(offset),
@@ -39,12 +43,18 @@ pub fn protected(text: &str) -> Vec<Range<usize>> {
     if let Some(start) = fence {
         ranges.push(start..text.len());
     }
-    static PATTERN: OnceLock<regex::Regex> = OnceLock::new();
-    let pattern = PATTERN.get_or_init(|| {
-        regex::Regex::new(r"(?s)`[^`\n]+`|\$\$.+?\$\$|\$[^$\n]+\$|\\\(.+?\\\)|\\\[.+?\\\]|\]\([^)\s]*\)|<[^>\n]+>|https?://\S+|\[\[[^\]]*\]\]|!\[[^\]]*\]")
-            .unwrap()
+    static PATTERN: OnceLock<[regex::Regex; 3]> = OnceLock::new();
+    let [plain, elements, tags] = PATTERN.get_or_init(|| {
+        [
+            regex::Regex::new(r"(?s)`[^`\n]+`|\$\$.+?\$\$|\$[^$\n]+\$|\\\(.+?\\\)|\\\[.+?\\\]|\]\([^)\s]*\)|<!--.*?-->|<[^>\n]+>|https?://\S+|www\.\S+|\[\[[^\]]*\]\]|!\[[^\]]*\]").unwrap(),
+            regex::Regex::new(r"(?is)<(?:svg|style|script|math|pre|code)\b.*?</(?:svg|style|script|math|pre|code)\s*>").unwrap(),
+            regex::Regex::new(r"<[A-Za-z/!?][^<>]*>").unwrap(),
+        ]
     });
-    ranges.extend(pattern.find_iter(text).map(|found| found.range()));
+    ranges.extend(plain.find_iter(text).map(|found| found.range()));
+    ranges.extend(elements.find_iter(text).map(|found| found.range()));
+    // A tag may wrap its attributes over lines, never over a blank one.
+    ranges.extend(tags.find_iter(text).map(|found| found.range()).filter(|range| !text[range.clone()].contains("\n\n")));
     ranges.sort_by_key(|range| range.start);
     ranges
 }
@@ -289,5 +299,18 @@ mod tests {
         let mut marks = vec![6..10];
         shift(&mut marks, "a b c wrod", "a c wrod");
         assert_eq!(marks, vec![4..8]);
+    }
+
+    #[test]
+    fn html_svg_and_quoted_fences_are_blanked() {
+        let note = "Words here.\n\n> [!info] A callout\n> ```svg\n> <svg xmlns=\"x\"><rect rx=\"8\"/></svg>\n> ```\n\n<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  viewBox=\"0 0 9 9\">\n  <circle cx=\"1\" cy=\"2\" r=\"3\"/>\n  <text>labell</text>\n</svg>\n\n<div\n  class=\"wrapr\">Teh text</div>\n<!-- a commnt\nover lines -->\nSee www.exmaple.com and a < b then c > d ok.";
+        let blank = masked(note);
+        assert_eq!(blank.encode_utf16().count(), note.encode_utf16().count());
+        for hidden in ["svg", "xmlns", "rx", "cy", "viewBox", "labell", "wrapr", "commnt", "exmaple"] {
+            assert!(!blank.contains(hidden), "{hidden} left in {blank}");
+        }
+        for kept in ["Words here", "A callout", "Teh text", " ok."] {
+            assert!(blank.contains(kept), "{kept} hidden in {blank}");
+        }
     }
 }

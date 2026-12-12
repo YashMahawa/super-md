@@ -1321,7 +1321,8 @@ pub const HEADING: &str = "RezeHeading";
 /// on a 1.7 leading.
 pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
     let out = NSMutableAttributedString::new();
-    let face = crate::chrome::mono(body() * 0.8, 400.0);
+    // What was typed, character for character: no ligatures (`-->` stays three).
+    let face = crate::chrome::mono_plain(body() * 0.8, 400.0);
     let natural = face.ascender() - face.descender() + face.leading();
     let line = if natural > 0.0 { 1.7 * body() * 0.8 / natural } else { 1.3 };
     let look = Look {
@@ -1343,6 +1344,9 @@ pub fn source(text: &str, ink: &Ink) -> Retained<NSMutableAttributedString> {
             None => append(&out, piece, &look),
         }
     }
+    // And no ligatures from fallback faces either.
+    let none = NSNumber::new_i32(0);
+    unsafe { out.addAttribute_value_range(objc2_app_kit::NSLigatureAttributeName, &none, objc2_foundation::NSRange::new(0, out.length())) };
     out
 }
 
