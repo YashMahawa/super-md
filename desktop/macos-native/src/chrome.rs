@@ -110,6 +110,25 @@ pub fn mono(size: f64, weight: f64) -> Retained<NSFont> {
     weighted(mono_name(), size, weight).unwrap_or_else(fallback)
 }
 
+/// `mono` with its ligatures and contextual alternates off, for Source:
+/// JetBrains Mono's `calt` draws `-->`, `!=` or `<=` as one arrow or
+/// sign, which hides what was typed (GTK's source sets `liga 0`).
+pub fn mono_plain(size: f64, weight: f64) -> Retained<NSFont> {
+    let font = mono(size, weight);
+    let setting = |kind: u32, selector: u32| -> Retained<NSDictionary<NSString, AnyObject>> {
+        let keys: [&NSString; 2] = unsafe { [objc2_app_kit::NSFontFeatureTypeIdentifierKey, objc2_app_kit::NSFontFeatureSelectorIdentifierKey] };
+        let (kind, selector) = (NSNumber::new_u32(kind), NSNumber::new_u32(selector));
+        NSDictionary::from_slices(&keys, &[&*kind as &AnyObject, &*selector as &AnyObject])
+    };
+    // kLigaturesType: common and rare ligatures off; kContextualAlternatesType: off.
+    let settings = [setting(1, 3), setting(1, 7), setting(36, 1)];
+    let list: Retained<objc2_foundation::NSArray<NSDictionary<NSString, AnyObject>>> = objc2_foundation::NSArray::from_retained_slice(&settings);
+    let key: &NSString = unsafe { objc2_app_kit::NSFontFeatureSettingsAttribute };
+    let attributes: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(&[key], &[&*list as &AnyObject]);
+    let descriptor = unsafe { font.fontDescriptor().fontDescriptorByAddingAttributes(&attributes) };
+    NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(font)
+}
+
 fn weighted(name: Option<&str>, size: f64, weight: f64) -> Option<Retained<NSFont>> {
     let base = NSFont::fontWithName_size(&NSString::from_str(name?), size)?;
     // The variable font's weight axis ('wght').
