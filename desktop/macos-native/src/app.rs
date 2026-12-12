@@ -1198,8 +1198,12 @@ impl Delegate {
     fn render(&self, keep: bool) {
         let _span = crate::perf::span("render");
         let Some(text) = self.ivars().text.get() else { return };
-        self.apply_margins();
+        {
+            let _span = crate::perf::span("render-margins");
+            self.apply_margins();
+        }
         if let Some(sidebar) = self.ivars().sidebar.get() {
+            let _span = crate::perf::span("render-headings");
             sidebar.set_headings(crate::sidebar::headings(&self.ivars().source.borrow()));
         }
         let source = self.ivars().source.borrow().clone();
@@ -1215,7 +1219,10 @@ impl Delegate {
                 let page = style::Page { scale, ink: &ink, folder: folder.as_deref(), width, steps: Some(&self.ivars().steps) };
                 // Text first: formulas, figures and pictures not drawn yet
                 // fill in as the drawing thread finishes them.
-                let content = crate::pictures::deferring(true, || style::read(&source, &page));
+                let content = {
+                    let _span = crate::perf::span("render-style");
+                    crate::pictures::deferring(true, || style::read(&source, &page))
+                };
                 *self.ivars().read_slots.borrow_mut() = crate::pictures::take_slots();
                 self.ivars().read_again.set(false);
                 content
@@ -1234,6 +1241,7 @@ impl Delegate {
         let selection = text.selectedRange();
         self.ivars().applying.set(true);
         if let Some(storage) = unsafe { text.textStorage() } {
+            let _span = crate::perf::span("render-set");
             storage.setAttributedString(&content);
         }
         self.ivars().applying.set(false);
@@ -1243,12 +1251,20 @@ impl Delegate {
         self.update_widgets();
         // Links keep the colour Read gave them (the accent, a callout's own
         // colour on its fold title), with the pointing hand, not AppKit's blue.
-        crate::split::plain_links(&text);
+        {
+            let _span = crate::perf::span("render-links");
+            crate::split::plain_links(&text);
+        }
         text.setEditable(mode != Mode::Read);
         if let Some(spell) = self.ivars().spell.get() {
+            let _span = crate::perf::span("render-spell");
             spell.refresh(mode != Mode::Read);
         }
-        crate::find_bar::refresh(&text);
+        {
+            let _span = crate::perf::span("render-find");
+            crate::find_bar::refresh(&text);
+        }
+        let _scroll_span = crate::perf::span("render-scroll");
         match (keep, scroll, origin) {
             (true, Some(scroll), Some(origin)) => {
                 if selection.end() <= content.length() {

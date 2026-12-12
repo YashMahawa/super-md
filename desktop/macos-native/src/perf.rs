@@ -31,6 +31,10 @@ impl Drop for Span {
 
 pub fn record(label: &'static str, ms: f64) {
     if on() {
+        // A long step shows at once, even if its phase never ends.
+        if ms >= 200.0 {
+            eprintln!("reze-perf slow {label} ms={ms:.0}");
+        }
         SAMPLES.with(|samples| samples.borrow_mut().push((label, ms)));
     }
 }
