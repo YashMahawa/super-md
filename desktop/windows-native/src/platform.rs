@@ -3987,15 +3987,17 @@ impl Window {
         });
     }
 
+    /// Where the note's pictures resolve: beside it (or inside it), or for
+    /// an Untitled note in the new-note folder, where its pasted or dropped
+    /// pictures wait for its first save.
     fn media_origin(&self) -> Option<media::Source> {
-        self.document
-            .borrow()
-            .file
-            .as_ref()
-            .map(|file| media::Source {
+        match self.document.borrow().file.as_ref() {
+            Some(file) => Some(media::Source {
                 path: file.path.clone(),
                 note: file.note.clone(),
-            })
+            }),
+            None => crate::session::new_note_folder().and_then(|folder| media::holding_source(&folder)),
+        }
     }
 
     fn media_palette(&self) -> smd_document::mermaid::Palette {

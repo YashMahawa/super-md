@@ -212,6 +212,50 @@ pub fn adopt_untitled_assets(note: &mut OpenNote, from: &Path, held: &[HeldPictu
     Ok(())
 }
 
+/// The picture file a note at `note` links as `target`: relative to the
+/// note's folder and inside it. Web and other schemes, absolute paths,
+/// drives and network paths (`\\host\share`, which Windows would answer
+/// with the person's credentials) give `None` before anything is touched.
+pub fn local_picture(note: &Path, target: &str) -> Option<PathBuf> {
+    if target.contains(':') || target.starts_with(['/', '\\']) {
+        return None;
+    }
+    let target = target.split(['#', '?']).next()?;
+    let path = percent_encoding::percent_decode_str(target).decode_utf8().ok()?;
+    // Decoding can reveal `\\host\share` or a drive: never touch either.
+    if smd_document::links::is_network_path(&path) || path.contains(':') || Path::new(path.as_ref()).has_root() {
+        return None;
+    }
+    let parent = note.parent()?;
+    let local = parent.join(Path::new(path.as_ref())).canonicalize().ok()?;
+    local.starts_with(parent).then_some(local)
+}
+
+/// An Untitled note's stand-in path in its holding folder (the new-note
+/// folder, where its pasted or dropped pictures wait in `assets/` for its
+/// first save): the holding folder counts as its folder, so `local_picture`
+/// finds them there and nothing outside it. A network folder gives `None`,
+/// checked before the disk is touched and again once links are resolved.
+pub fn holding_note(folder: &Path) -> Option<PathBuf> {
+    if !local_folder(folder) {
+        return None;
+    }
+    let folder = folder.canonicalize().ok()?;
+    (local_folder(&folder) && folder.is_dir()).then(|| folder.join("Untitled.md"))
+}
+
+/// A folder on this machine: not `\\host\share`, `\\?\UNC\…` or a `\\.\`
+/// device; a canonical `\\?\C:\…` is local.
+fn local_folder(folder: &Path) -> bool {
+    let text = folder.to_string_lossy();
+    let plain = match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.starts_with(r"UNC\") || rest.starts_with("UNC/") => return false,
+        Some(rest) => rest,
+        None => &text,
+    };
+    !smd_document::links::is_network_path(plain)
+}
+
 pub fn create(path: &Path, markdown: String, original: Option<&OpenNote>) -> Result<OpenNote> {
     let path = path
         .parent()
@@ -395,6 +439,51 @@ mod tests {
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+    /// An Untitled note's pictures wait in the new-note folder's assets/:
+    /// they resolve there before the first save, and nothing outside it.
+    #[test]
+    fn untitled_pictures_resolve_in_the_holding_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let holding = temp.path().join("Downloads");
+        fs::create_dir_all(holding.join("assets")).unwrap();
+        fs::write(holding.join("assets/image-1.png"), PNG).unwrap();
+        fs::write(holding.join("assets/my shot-2.png"), PNG).unwrap();
+        fs::write(temp.path().join("outside.png"), PNG).unwrap();
+        let note = holding_note(&holding).unwrap();
+        let canonical = holding.canonicalize().unwrap();
+        assert_eq!(note.parent(), Some(canonical.as_path()));
+        assert_eq!(local_picture(&note, "assets/image-1.png"), Some(canonical.join("assets/image-1.png")));
+        assert_eq!(local_picture(&note, "./assets/my%20shot-2.png#x"), Some(canonical.join("assets/my shot-2.png")));
+        // Kept inside the holding folder, as for a saved note's folder.
+        for target in [
+            "../outside.png",
+            "assets/../../outside.png",
+            "%2E%2E/outside.png",
+            "assets/missing.png",
+            "/outside.png",
+            "C:/outside.png",
+            "%5C%5Chost/share/a.png",
+            "%2F%2Fhost/share/a.png",
+            "file:///C:/outside.png",
+            "https://example.com/a.png",
+        ] {
+            assert_eq!(local_picture(&note, target), None, "{target}");
+        }
+        // Not a folder: no holding folder.
+        assert_eq!(holding_note(&holding.join("assets/image-1.png")), None);
+        assert_eq!(holding_note(&temp.path().join("gone")), None);
+    }
+
+    #[test]
+    fn a_network_holding_folder_is_never_used() {
+        for folder in [r"\\host\share\Downloads", "//host/share", r"\\?\UNC\host\share", r"\\.\pipe\x"] {
+            assert!(!local_folder(Path::new(folder)), "{folder}");
+            assert_eq!(holding_note(Path::new(folder)), None, "{folder}");
+        }
+        assert!(local_folder(Path::new(r"\\?\C:\Users\dev\Downloads")));
+        assert!(local_folder(Path::new("C:/Users/dev/Downloads")));
+    }
 
     fn held(target: &str, keep: bool) -> HeldPicture {
         HeldPicture { target: target.to_owned(), keep }
