@@ -111,7 +111,28 @@ pub fn mono(size: f64, weight: f64) -> Retained<NSFont> {
 }
 
 fn weighted(name: Option<&str>, size: f64, weight: f64) -> Option<Retained<NSFont>> {
-    let base = NSFont::fontWithName_size(&NSString::from_str(name?), size)?;
+    // Made once per name, size and weight: a new variable-font instance per
+    // call made Read's every run slow (and its layout too, with fonts that
+    // never compare equal).
+    thread_local! {
+        static FONTS: std::cell::RefCell<std::collections::HashMap<(&'static str, u64, u64), Option<Retained<NSFont>>>> = Default::default();
+    }
+    let name: &'static str = match name? {
+        name if Some(name) == manrope_name() => manrope_name()?,
+        name if Some(name) == mono_name() => mono_name()?,
+        name => return made(name, size, weight),
+    };
+    let key = (name, size.to_bits(), weight.to_bits());
+    if let Some(found) = FONTS.with(|fonts| fonts.borrow().get(&key).cloned()) {
+        return found;
+    }
+    let font = made(name, size, weight);
+    FONTS.with(|fonts| fonts.borrow_mut().insert(key, font.clone()));
+    font
+}
+
+fn made(name: &str, size: f64, weight: f64) -> Option<Retained<NSFont>> {
+    let base = NSFont::fontWithName_size(&NSString::from_str(name), size)?;
     // The variable font's weight axis ('wght').
     let axis = NSNumber::new_u32(0x7767_6874);
     let value = NSNumber::new_f64(weight);

@@ -168,8 +168,23 @@ fn font(size: f64, bold: bool, italic: bool, mono: bool) -> Retained<NSFont> {
     };
     let base = if mono { crate::chrome::mono(size * 0.9, weight) } else { crate::reading::face(size, weight) };
     if italic && !mono {
+        // Kept per base font: the font manager's conversion is not free.
+        thread_local! {
+            static ITALIC: std::cell::RefCell<Vec<(Retained<NSFont>, Retained<NSFont>)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        if let Some(found) = ITALIC.with(|kept| kept.borrow().iter().find(|(from, _)| Retained::as_ptr(from) == Retained::as_ptr(&base)).map(|(_, to)| to.clone())) {
+            return found;
+        }
         let manager = objc2_app_kit::NSFontManager::sharedFontManager(objc2::MainThreadMarker::new().expect("main thread"));
-        manager.convertFont_toHaveTrait(&base, objc2_app_kit::NSFontTraitMask::ItalicFontMask)
+        let italic = manager.convertFont_toHaveTrait(&base, objc2_app_kit::NSFontTraitMask::ItalicFontMask);
+        ITALIC.with(|kept| {
+            let mut kept = kept.borrow_mut();
+            if kept.len() > 64 {
+                kept.clear();
+            }
+            kept.push((base, italic.clone()));
+        });
+        italic
     } else {
         base
     }
