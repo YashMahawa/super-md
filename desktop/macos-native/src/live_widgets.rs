@@ -592,12 +592,28 @@ impl Widgets {
     pub fn update(&self, text: &NSTextView, source: &str, page: &crate::style::Page, look: &str, interim: bool) -> usize {
         let ivars = self.ivars();
         if !interim && *ivars.cache_key.borrow() != look {
+            // `look` is "width:colours…": inline formulas do not depend on
+            // the width, so a new width keeps them.
+            let colours = |look: &str| look.split_once(':').map_or(String::new(), |(_, rest)| rest.to_owned());
+            let width_only = colours(&ivars.cache_key.borrow()) == colours(look);
             let old = std::mem::take(&mut *ivars.cache.borrow_mut());
             let mut previous = ivars.previous.borrow_mut();
             if previous.len() > 6000 {
                 previous.clear();
             }
-            previous.extend(old.into_iter().filter(|(_, drawn)| drawn.as_ref().is_some_and(|drawn| drawn.done)));
+            let mut kept = HashMap::new();
+            for (markdown, drawn) in old {
+                match drawn {
+                    Some(drawn) if width_only && drawn.rise.is_some() => {
+                        kept.insert(markdown, Some(drawn));
+                    }
+                    Some(drawn) if drawn.done => {
+                        previous.insert(markdown, Some(drawn));
+                    }
+                    _ => {}
+                }
+            }
+            *ivars.cache.borrow_mut() = kept;
             *ivars.cache_key.borrow_mut() = look.to_owned();
         }
         let source_changed = *ivars.parsed.borrow() != source;

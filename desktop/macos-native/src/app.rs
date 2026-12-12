@@ -1250,6 +1250,14 @@ impl Delegate {
             _ => None,
         };
         let selection = text.selectedRange();
+        // The editing modes lay out only what is asked for (the caret's
+        // place, Live's widgets near the screen, Split's scroll sync); Read
+        // keeps exact places for its anchors.
+        if let Some(layout) = unsafe { text.layoutManager() } {
+            if layout.allowsNonContiguousLayout() != (mode != Mode::Read) {
+                layout.setAllowsNonContiguousLayout(mode != Mode::Read);
+            }
+        }
         self.ivars().applying.set(true);
         if let Some(storage) = unsafe { text.textStorage() } {
             let _span = crate::perf::span("render-set");

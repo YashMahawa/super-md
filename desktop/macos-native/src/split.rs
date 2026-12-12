@@ -33,7 +33,11 @@ impl Pane {
         text.setRichText(true);
         text.setTextContainerInset(NSSize::new(24.0, 28.0));
         // TextKit 1, for tables and code blocks.
-        let _ = unsafe { text.layoutManager() };
+        // Scroll sync asks where a character sits: only its stretch of a
+        // long note is laid out (AppKit falls back where it must).
+        if let Some(layout) = unsafe { text.layoutManager() } {
+            layout.setAllowsNonContiguousLayout(true);
+        }
         plain_links(&text);
         scroll.contentView().setPostsBoundsChangedNotifications(true);
         Self { scroll, text }
