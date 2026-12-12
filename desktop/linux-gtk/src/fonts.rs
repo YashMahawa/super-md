@@ -3,6 +3,7 @@ use crate::i18n::{n_, tr};
 use gtk::{gio, glib};
 use std::cell::{OnceCell, RefCell};
 use std::path::PathBuf;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::rc::{Rc, Weak};
 
 pub(super) const DEFAULT_SIZE: f64 = 18.0;
@@ -256,6 +257,62 @@ pub(super) fn settings_path() -> PathBuf {
     crate::app_dirs::config().join("native-gtk.ini")
 }
 
+// Editing and scrolling read these flags on every event. Keep the parsed
+// file until a local write or an external file change invalidates it.
+struct Settings {
+    path: PathBuf,
+    file: RefCell<Option<glib::KeyFile>>,
+    dirty: Arc<AtomicBool>,
+    _monitor: Option<gio::FileMonitor>,
+}
+
+impl Settings {
+    fn new(path: PathBuf) -> Self {
+        let dirty = Arc::new(AtomicBool::new(false));
+        let monitor = gio::File::for_path(&path)
+            .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE).ok();
+        if let Some(monitor) = &monitor {
+            // GIO dispatches on its main context. A notification may arrive
+            // while the caller is reading, or on a different test thread.
+            let changed = dirty.clone();
+            monitor.connect_changed(move |_, _, _, _| changed.store(true, Ordering::Release));
+        }
+        Self { path, dirty, file: RefCell::new(None), _monitor: monitor }
+    }
+
+    fn read(&self) -> glib::KeyFile {
+        if self.dirty.swap(false, Ordering::AcqRel) {
+            self.file.take();
+        }
+        self.file.borrow_mut().get_or_insert_with(|| {
+            let file = glib::KeyFile::new();
+            let _ = file.load_from_file(&self.path, glib::KeyFileFlags::NONE);
+            file
+        }).clone()
+    }
+}
+
+thread_local! {
+    static SETTINGS: Settings = Settings::new(settings_path());
+}
+
+pub(super) fn settings() -> glib::KeyFile {
+    SETTINGS.with(Settings::read)
+}
+
+#[gtk::test]
+fn cached_settings_reload_after_invalidation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.ini");
+    std::fs::write(&path, "[Writing]\nAutosave=false\n").unwrap();
+    let settings = Settings::new(path.clone());
+    assert!(!settings.read().boolean("Writing", "Autosave").unwrap());
+    std::fs::write(path, "[Writing]\nAutosave=true\n").unwrap();
+    assert!(!settings.read().boolean("Writing", "Autosave").unwrap());
+    settings.dirty.store(true, Ordering::Release);
+    assert!(settings.read().boolean("Writing", "Autosave").unwrap());
+}
+
 /// Change a few keys in the GTK settings file, keeping everything else.
 pub(super) fn update_settings(change: impl FnOnce(&glib::KeyFile)) {
     let path = settings_path();
@@ -265,7 +322,9 @@ pub(super) fn update_settings(change: impl FnOnce(&glib::KeyFile)) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = file.save_to_file(&path);
+    if file.save_to_file(&path).is_ok() {
+        SETTINGS.with(|settings| settings.file.replace(Some(file)));
+    }
 }
 
 pub(super) struct ReadingFont {

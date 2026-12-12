@@ -7,6 +7,7 @@
 //! * Each note reopens where it was last read.
 
 use crate::DocumentWindow;
+use crate::fonts::settings;
 use crate::i18n::tr;
 use gtk::{gio, glib, prelude::*};
 use serde_json::{json, Value};
@@ -30,12 +31,6 @@ thread_local! {
 
 fn config(name: &str) -> PathBuf {
     crate::app_dirs::config().join(name)
-}
-
-fn settings() -> glib::KeyFile {
-    let file = glib::KeyFile::new();
-    let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
-    file
 }
 
 /// Qt's "On startup": "restore" (default) or "new".
@@ -222,37 +217,84 @@ pub(super) fn flush(last_window: bool) {
     crate::tabs::each_document(|document| record_position(document));
     write_positions();
     write();
+    drain_writes();
     if last_window {
         FROZEN.with(|frozen| frozen.set(true));
     }
 }
 
+// Recovery snapshots must reach disk in submission order. On close, wait
+// for the final snapshot so an older autosave cannot overwrite it.
+type Job = Box<dyn FnOnce() + Send>;
+static WRITER: std::sync::LazyLock<std::sync::mpsc::Sender<Job>> = std::sync::LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    std::thread::spawn(move || {
+        for job in rx {
+            job();
+        }
+    });
+    tx
+});
+
+fn drain_writes() {
+    let (done, wait) = std::sync::mpsc::channel();
+    if WRITER.send(Box::new(move || { let _ = done.send(()); })).is_ok() {
+        let _ = wait.recv();
+    }
+}
+
+fn save(path: PathBuf, snapshot: impl FnOnce() -> Vec<u8> + Send + 'static) {
+    let job: Job = Box::new(move || {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(error) = gio::File::for_path(path).replace_contents(
+            &snapshot(), None, false, gio::FileCreateFlags::PRIVATE, gio::Cancellable::NONE,
+        ) {
+            eprintln!("Could not save session: {error}");
+        }
+    });
+    if let Err(job) = WRITER.send(job) {
+        (job.0)();
+    }
+}
+
+#[test]
+fn ordered_session_writes_drain_before_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let main = std::thread::current().id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    save(path.clone(), move || {
+        let _ = tx.send(std::thread::current().id());
+        b"old".to_vec()
+    });
+    save(path.clone(), || b"new".to_vec());
+    drain_writes();
+    assert_ne!(rx.recv().unwrap(), main);
+    assert_eq!(std::fs::read(path).unwrap(), b"new");
+}
+
 fn write() {
-    let windows: Vec<Value> = crate::tabs::session_windows()
+    let windows: Vec<_> = crate::tabs::session_windows()
         .into_iter()
         .filter(|(tabs, _)| !tabs.is_empty())
         .map(|(tabs, active)| {
-            let tabs: Vec<Value> = tabs
-                .into_iter()
-                .map(|(file, untitled, draft)| json!({ "uri": file.uri().as_str(), "untitled": untitled, "draft": draft }))
+            let tabs: Vec<_> = tabs.into_iter()
+                .map(|(file, untitled, draft)| (file.uri().to_string(), untitled, draft))
                 .collect();
-            json!({ "active": active, "tabs": tabs })
+            (tabs, active)
         })
         .collect();
-    let path = config("native-gtk-session.json");
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let bytes = serde_json::to_vec(&json!({ "version": 1, "windows": windows })).unwrap_or_default();
-    if let Err(error) = gio::File::for_path(&path).replace_contents(
-        &bytes,
-        None,
-        false,
-        gio::FileCreateFlags::PRIVATE,
-        gio::Cancellable::NONE,
-    ) {
-        eprintln!("Could not save open tabs: {error}");
-    }
+    save(config("native-gtk-session.json"), move || {
+        let windows: Vec<Value> = windows.into_iter().map(|(tabs, active)| {
+            let tabs: Vec<Value> = tabs.into_iter()
+                .map(|(uri, untitled, draft)| json!({ "uri": uri, "untitled": untitled, "draft": draft }))
+                .collect();
+            json!({ "active": active, "tabs": tabs })
+        }).collect();
+        serde_json::to_vec(&json!({ "version": 1, "windows": windows })).unwrap_or_default()
+    });
 }
 
 /// One tab to reopen: its file, whether it was Untitled, and unsaved text.
@@ -324,17 +366,9 @@ fn write_positions() {
     });
     let entries = POSITIONS.with(|slot| slot.borrow().clone());
     let Some(entries) = entries else { return };
-    let path = config("native-gtk-positions.json");
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = gio::File::for_path(&path).replace_contents(
-        &serde_json::to_vec(&entries).unwrap_or_default(),
-        None,
-        false,
-        gio::FileCreateFlags::PRIVATE,
-        gio::Cancellable::NONE,
-    );
+    save(config("native-gtk-positions.json"), move || {
+        serde_json::to_vec(&entries).unwrap_or_default()
+    });
 }
 
 /// The view a reader sees in the note's current mode.

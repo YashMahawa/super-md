@@ -68,8 +68,7 @@ pub(super) fn available_dictionaries() -> Vec<String> {
 /// The dictionaries chosen in Settings › Language (else the desktop's
 /// language when a dictionary exists for it, else English).
 pub(super) fn chosen_languages() -> Vec<String> {
-    let file = glib::KeyFile::new();
-    let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
+    let file = crate::fonts::settings();
     if let Ok(saved) = file.string("Writing", "SpellLanguages") {
         return saved.split(';').map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_owned).collect();
     }
@@ -265,8 +264,7 @@ impl Dictionary {
 }
 
 pub(super) fn settings() -> (bool, bool) {
-    let file = glib::KeyFile::new();
-    let _ = file.load_from_file(crate::fonts::settings_path(), glib::KeyFileFlags::NONE);
+    let file = crate::fonts::settings();
     (
         file.boolean("Writing", "SpellCheck").unwrap_or(false),
         file.boolean("Writing", "GrammarCheck").unwrap_or(false),
