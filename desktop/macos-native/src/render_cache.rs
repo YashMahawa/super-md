@@ -104,6 +104,11 @@ pub enum SvgKey {
 pub struct Stamp(u128, u64);
 
 impl Stamp {
+    /// A picture inside a portable note: its data's hash and length.
+    pub fn embedded(hash: u64, len: usize) -> Self {
+        Self(u128::from(hash), len as u64)
+    }
+
     pub fn of(path: &std::path::Path) -> Option<Self> {
         let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
         let time = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |since| since.as_nanos());
@@ -394,16 +399,41 @@ fn draw(job: &Job) {
             store.trim();
         }
         Job::File(key) => {
-            let bytes = std::fs::read(&key.path).ok().filter(|bytes| !bytes.is_empty()).map(Arc::new);
+            let bytes = read_file(&key.path).filter(|bytes| !bytes.is_empty()).map(Arc::new);
             store().files.insert(key.clone(), bytes);
         }
+    }
+}
+
+/// Pictures stored inside portable notes, by the stand-in path
+/// `pictures::set_assets` gave each (their `data:` URLs).
+fn embedded() -> &'static Mutex<HashMap<PathBuf, Arc<str>>> {
+    static EMBEDDED: OnceLock<Mutex<HashMap<PathBuf, Arc<str>>>> = OnceLock::new();
+    EMBEDDED.get_or_init(Default::default)
+}
+
+/// Keep a portable note's picture (`data:` URL) under `path`.
+pub fn embed(path: PathBuf, data: Arc<str>) {
+    let mut embedded = embedded().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if embedded.len() > 2048 {
+        embedded.clear();
+    }
+    embedded.insert(path, data);
+}
+
+/// A picture's bytes: from a portable note, else the file.
+fn read_file(path: &std::path::Path) -> Option<Vec<u8>> {
+    let data = embedded().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(path).cloned();
+    match data {
+        Some(data) => smd_portable::image_bytes(&data).ok().map(|(_, bytes)| bytes),
+        None => std::fs::read(path).ok(),
     }
 }
 
 fn make_svg(key: &SvgKey) -> Option<Svg> {
     let text = match key {
         SvgKey::Block { language, source, look } => crate::visual::svg(language, source, look)?,
-        SvgKey::File { path, look, .. } => crate::visual::themed(&std::fs::read_to_string(path).ok()?, look),
+        SvgKey::File { path, look, .. } => crate::visual::themed(&String::from_utf8(read_file(path)?).ok()?, look),
     };
     if text.len() > 1_000_000 {
         return None;

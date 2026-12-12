@@ -362,6 +362,10 @@ impl Writer<'_> {
     /// A local picture as an attachment, shrunk to fit `room` (an SVG
     /// recoloured for the page, as GTK draws one).
     fn picture(&self, target: &str, room: f64) -> Option<Retained<NSAttributedString>> {
+        // A portable note's own pictures first, as GTK's `Image::resolve`.
+        if let Some((path, stamp)) = crate::pictures::embedded(target) {
+            return crate::pictures::picture_with(&path, stamp, self.page.ink.media, room, self.page.scale);
+        }
         let path = crate::layout::picture_path(target, self.page.folder)?;
         crate::pictures::picture(&path, self.page.ink.media, room, self.page.scale)
     }

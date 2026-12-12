@@ -1195,8 +1195,19 @@ impl Delegate {
 
     /// Fill the text view for the current mode; `keep` holds the scroll
     /// position (a repaint), else the note shows from the top.
+    /// Readers find the open note's own pictures (a portable `.smd`).
+    fn sync_assets(&self) {
+        let container = self.ivars().container.borrow();
+        let assets = match container.as_ref() {
+            Some(crate::note::Container::Portable { note: smd_portable::Note::Portable { document, .. } }) => Some(&document.assets),
+            _ => None,
+        };
+        crate::pictures::set_assets(assets);
+    }
+
     fn render(&self, keep: bool) {
         let _span = crate::perf::span("render");
+        self.sync_assets();
         let Some(text) = self.ivars().text.get() else { return };
         {
             let _span = crate::perf::span("render-margins");
@@ -1335,6 +1346,7 @@ impl Delegate {
             widgets.clear(text);
             return 0;
         }
+        self.sync_assets();
         let (scheme, ink) = self.ink();
         let scale = self.ivars().window.get().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
         let folder = self.picture_folder();
@@ -2127,6 +2139,7 @@ impl Delegate {
     fn render_split(&self) {
         let _span = crate::perf::span("split-render");
         let Some(pane) = self.ivars().split.get() else { return };
+        self.sync_assets();
         let source = self.ivars().source.borrow().clone();
         let (_, ink) = self.ink();
         let scale = self.ivars().window.get().map(|w| w.backingScaleFactor()).unwrap_or(2.0);

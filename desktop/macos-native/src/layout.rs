@@ -42,7 +42,7 @@ pub fn picture_path(target: &str, folder: Option<&Path>) -> Option<PathBuf> {
     folder.map(|folder| folder.join(decoded))
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;

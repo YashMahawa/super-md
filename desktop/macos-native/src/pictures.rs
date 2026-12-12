@@ -313,10 +313,65 @@ fn figure_attachment(svg: &SvgKey, fit: &Fit, scale: f64) -> Got<(Retained<NSTex
     Got::Ready((attachment(&image, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.0, size.1))), size))
 }
 
+thread_local! {
+    /// The open note's own pictures (a portable `.smd`): each name's
+    /// stand-in path and stamp, and what the set was made from.
+    static ASSETS: RefCell<(u64, HashMap<String, (std::path::PathBuf, Stamp)>)> = RefCell::new((0, HashMap::new()));
+}
+
+fn quick_hash(name: &str, data: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut hasher);
+    data.len().hash(&mut hasher);
+    // The ends and some of the middle: a different picture differs there.
+    let bytes = data.as_bytes();
+    for at in [0, bytes.len() / 3, bytes.len() / 2, 2 * bytes.len() / 3, bytes.len().saturating_sub(256)] {
+        bytes[at.min(bytes.len())..(at + 256).min(bytes.len())].hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// The note being shown keeps these pictures inside it (`None`: a plain
+/// Markdown note); readers then find `![](assets/…)` there first, as GTK
+/// does. Cheap when the set is the same as last time.
+pub fn set_assets(assets: Option<&std::collections::BTreeMap<String, String>>) {
+    let entries: Vec<(&String, &String, u64)> = assets.into_iter().flatten().map(|(name, data)| (name, data, quick_hash(name, data))).collect();
+    let signature = entries.iter().fold(entries.len() as u64, |sum, (.., hash)| sum.rotate_left(7) ^ hash);
+    if ASSETS.with(|assets| assets.borrow().0 == signature) {
+        return;
+    }
+    let mut found = HashMap::with_capacity(entries.len());
+    for (name, data, hash) in entries {
+        let path = std::path::PathBuf::from(format!("/.reze-embedded/{hash:016x}/{name}"));
+        cache::embed(path.clone(), std::sync::Arc::from(data.as_str()));
+        found.insert(name.clone(), (path, Stamp::embedded(hash, data.len())));
+    }
+    ASSETS.with(|assets| *assets.borrow_mut() = (signature, found));
+}
+
+/// A picture the open note keeps inside it, by its link (`assets/x.png`,
+/// `./assets/x.png`, percent-encoded or not).
+pub fn embedded(target: &str) -> Option<(std::path::PathBuf, Stamp)> {
+    let target = target.trim();
+    let target = target.strip_prefix("./").unwrap_or(target);
+    ASSETS.with(|assets| {
+        let assets = assets.borrow();
+        if assets.1.is_empty() {
+            return None;
+        }
+        assets.1.get(target).cloned().or_else(|| assets.1.get(&crate::layout::percent_decode(target)).cloned())
+    })
+}
+
 /// A picture file shrunk to `room`: an SVG recoloured with `look`, else a
 /// bitmap at its pixel size. `None` when it is not there or does not load.
 pub fn picture(path: &Path, look: crate::visual::Look, room: f64, scale: f64) -> Option<Retained<NSAttributedString>> {
-    let stamp = Stamp::of(path)?;
+    picture_with(path, Stamp::of(path)?, look, room, scale)
+}
+
+/// `picture` for a file known by `stamp` (one inside a portable note).
+pub fn picture_with(path: &Path, stamp: Stamp, look: crate::visual::Look, room: f64, scale: f64) -> Option<Retained<NSAttributedString>> {
     if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) {
         let svg = SvgKey::File { path: path.to_owned(), stamp, look };
         return figure(svg, Fit::Picture { room }, scale).map(|(picture, _)| picture);

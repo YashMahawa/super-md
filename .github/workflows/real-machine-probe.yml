@@ -205,6 +205,11 @@ jobs:
           shot perf-live live '{"scheme":"light"}' "$long/long.md" --scroll 0.5
           shot perf-split read '{"scheme":"light"}' "$long/long.md" --mode split --scroll 0.5
           unset SHOWN_WAIT
+          # A portable note's own pictures (nothing beside it on disk).
+          embedded="$RUNNER_TEMP/embedded"; mkdir -p "$embedded"
+          python3 desktop/macos-native/probe/make_embedded.py desktop/macos-native/probe/images "$embedded/pictures.smd"
+          shot embedded-read read '{"scheme":"light"}' "$embedded/pictures.smd"
+          shot embedded-live live '{"scheme":"light"}' "$embedded/pictures.smd"
           shot read read '{"scheme":"light"}'
           shot live live '{"scheme":"light"}'
           shot live-dark live '{"scheme":"dark"}' --scroll 0.3
