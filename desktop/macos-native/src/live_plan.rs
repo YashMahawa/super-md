@@ -395,4 +395,13 @@ mod tests {
         assert_eq!(shift_marks(&marks, &Edit { start: 1, old_end: 2, new_end: 2 }).len(), 1);
         assert_eq!(marks_changed(&marks, &moved), vec![10..11, 12..13]);
     }
+
+    #[test]
+    fn front_matter_keeps_its_dashes() {
+        let note = "---\ntitle: Coupled\ntags:\n  - Normal modes\n---\n\n# Head\n";
+        let marks = marks(note);
+        let units: Vec<u16> = note.encode_utf16().collect();
+        let texts: Vec<String> = marks.iter().map(|mark| String::from_utf16(&units[mark.start..mark.end]).unwrap()).collect();
+        assert_eq!(texts, vec!["# "], "{marks:?}");
+    }
 }

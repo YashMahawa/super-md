@@ -1092,8 +1092,21 @@ fn callout_hex(color: &NSColor) -> String {
 }
 
 fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAttributedString> {
+    // The probe's totals per kind of block (`REZE_PERF`).
+    let timing = crate::perf::on() && max_height == PAGE_FIGURE;
+    let mut times: std::collections::BTreeMap<&'static str, (usize, f64)> = std::collections::BTreeMap::new();
+    let mut clock = std::time::Instant::now();
+    let mut tick = |label: &'static str, clock: &mut std::time::Instant| {
+        if timing {
+            let entry = times.entry(label).or_default();
+            entry.0 += 1;
+            entry.1 += clock.elapsed().as_secs_f64() * 1000.0;
+            *clock = std::time::Instant::now();
+        }
+    };
     // Raw HTML's common tags render, as GTK's Read (`rich_presentation_html`).
     let blocks = smd_document::rich_presentation_html(source);
+    tick("parse", &mut clock);
     // Every formula of the note in one engine pass (when drawn here).
     let snippets: Vec<smd_document::MathSnippet> = blocks
         .iter()
@@ -1107,6 +1120,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
     snippets.dedup_by(|a, b| a.tex == b.tex && a.display == b.display);
     let ahead: Vec<(String, bool)> = snippets.into_iter().map(|snippet| (snippet.tex, snippet.display)).collect();
     crate::pictures::typeset_ahead(&ahead);
+    tick("typeset-ahead", &mut clock);
     let mut writer = Writer { out: NSMutableAttributedString::new(), page, max_height, presenting: false, callout: None, fold: None, sizes: Vec::new(), prefix: None };
     let mut index = 0;
     let mut headings = 0;
@@ -1130,6 +1144,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
         let number = NSNumber::new_usize(unit);
         unsafe { out.addAttribute_value_range(&NSString::from_str(crate::split::SOURCE), &number, objc2_foundation::NSRange::new(begin, 1)) };
     };
+    tick("properties", &mut clock);
     while index < blocks.len() {
         let block = &blocks[index];
         let begin = writer.out.length();
@@ -1149,17 +1164,22 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
                 let rows: Vec<&Block> = blocks[index..].iter().take_while(|row| row.kind == BlockKind::TableRow).collect();
                 index += rows.len();
                 writer.table(&rows);
+                tick("table", &mut clock);
                 mark(&writer.out, begin, block.source_start);
+                tick("mark", &mut clock);
                 if rows.iter().any(|row| row.callout_end) {
                     writer.callout = None;
                 }
                 continue;
             }
-            BlockKind::Code => match crate::visual::kind(&block.language) {
-                Some(crate::visual::Kind::Steps) if writer.deck(block) => {}
-                Some(kind) if kind != crate::visual::Kind::Steps && writer.figure(block) => {}
-                _ => writer.code_block(block),
-            },
+            BlockKind::Code => {
+                match crate::visual::kind(&block.language) {
+                    Some(crate::visual::Kind::Steps) if writer.deck(block) => {}
+                    Some(kind) if kind != crate::visual::Kind::Steps && writer.figure(block) => {}
+                    _ => writer.code_block(block),
+                }
+                tick("code-figure", &mut clock);
+            }
             BlockKind::Heading => {
                 // Marked with its place among the headings, for Contents.
                 let start = writer.out.length();
@@ -1168,6 +1188,7 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
                 let place = NSNumber::new_usize(headings);
                 unsafe { writer.out.addAttribute_value_range(&NSString::from_str(HEADING), &place, range) };
                 headings += 1;
+                tick("heading", &mut clock);
             }
             _ if block.details.is_some() => {
                 // A <details> summary: a chevron, and a click flips it.
@@ -1186,10 +1207,15 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
                 index += 1 + if open { 0 } else { details.body };
                 continue;
             }
-            _ => writer.paragraph_block(block),
+            _ => {
+                let maths = block.runs.iter().any(|run| matches!(run.kind, RunKind::Math | RunKind::DisplayMath));
+                writer.paragraph_block(block);
+                tick(if block.callout_start.is_some() || writer.callout.is_some() { "callout" } else if maths { "paragraph-maths" } else { "paragraph" }, &mut clock);
+            }
         }
         mark(&writer.out, begin, block.source_start);
         anchor(&writer.out, begin, block);
+        tick("mark", &mut clock);
         // A folded callout shows its title alone.
         if block.callout_start.is_some() && !closes && writer.fold.is_some_and(|(_, open)| !open) {
             index += blocks[index..].iter().position(|next| next.callout_end).unwrap_or(blocks.len() - index - 1);
@@ -1203,6 +1229,10 @@ fn read_with(source: &str, page: &Page, max_height: f64) -> Retained<NSMutableAt
             writer.fold = None;
         }
         index += 1;
+    }
+    if timing {
+        let line: Vec<String> = times.iter().map(|(label, (count, ms))| format!("{label}:{count}:{ms:.0}")).collect();
+        eprintln!("reze-perf read-kinds {} length={}", line.join(" "), writer.out.length());
     }
     writer.out
 }
