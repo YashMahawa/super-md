@@ -120,7 +120,10 @@ impl Delegate {
                 this.ivars().watching.set(false);
             }
         });
-        unsafe { objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.04, true, &block) };
+        let timer = unsafe { objc2_foundation::NSTimer::timerWithTimeInterval_repeats_block(0.04, true, &block) };
+        // In the common modes, so pictures still arrive while a menu is open
+        // or the view is being scrolled.
+        unsafe { objc2_foundation::NSRunLoop::currentRunLoop().addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes) };
     }
 
     /// Put what landed in place; `false` once nothing is left to wait for.
