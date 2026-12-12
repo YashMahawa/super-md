@@ -861,6 +861,10 @@ fn run_button(source: &str, area: gtk::Box, folder: Option<std::path::PathBuf>) 
     crate::glass::tip(&run, tr("Run this Python cell locally"));
     let source = source.to_owned();
     let running: Rc<RefCell<Option<crate::python_cell::Running>>> = Rc::default();
+    let pending = running.clone();
+    run.connect_unrealize(move |_| {
+        if let Some(active) = pending.borrow().as_ref() { active.stop(); }
+    });
     run.connect_clicked(move |button| {
         if let Some(active) = running.borrow().as_ref() {
             active.stop();

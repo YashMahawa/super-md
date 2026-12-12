@@ -35,6 +35,7 @@ mod math_break;
 mod math_wrap;
 mod python_cell;
 mod python_env;
+mod python_group;
 mod quick_switcher;
 mod seed;
 mod seed_picker;
@@ -3591,6 +3592,7 @@ fn main() -> glib::ExitCode {
         session::debug_positions();
     });
     app.connect_shutdown(|_| {
+        python_group::shutdown();
         cloud_mcp::stop();
         agent_bridge::stop();
     });

@@ -103,6 +103,10 @@ fn launcher(cwd: &Path) -> gio::SubprocessLauncher {
     let launcher = gio::SubprocessLauncher::new(
         gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE,
     );
+    // Only async-signal-safe calls between fork and exec.
+    launcher.set_child_setup(|| unsafe {
+        if libc::setpgid(0, 0) != 0 { libc::_exit(127); }
+    });
     prepare_env(&launcher);
     launcher.set_cwd(cwd);
     launcher
@@ -122,12 +126,12 @@ fn prepare_env(launcher: &gio::SubprocessLauncher) {
 
 /// A running cell; `stop` ends it early.
 pub(super) struct Running {
-    process: gio::Subprocess,
+    group: Option<Rc<crate::python_group::Group>>,
 }
 
 impl Running {
     pub(super) fn stop(&self) {
-        self.process.force_exit();
+        if let Some(group) = &self.group { group.stop(); }
     }
 }
 
@@ -180,9 +184,16 @@ pub(super) fn run(
             return None;
         }
     };
+    // GLib returns no identifier if the child has already been reaped.
+    let group = process.identifier().and_then(|id| id.parse().ok())
+        .map(|pid| Rc::new(crate::python_group::Group::new(pid)));
+    // A helper may keep stdout open even after the interpreter exits.
+    // Watch the leader independently of communicate_utf8_async.
+    let finished = group.clone();
+    process.wait_async(gio::Cancellable::NONE, move |_| { if let Some(group) = finished { group.stop(); } });
     let timer = {
-        let process = process.clone();
-        glib::timeout_add_local_once(TIMEOUT, move || process.force_exit())
+        let timeout = group.clone();
+        glib::timeout_add_local_once(TIMEOUT, move || { if let Some(group) = timeout { group.stop(); } })
     };
     let timer = Rc::new(RefCell::new(Some(timer)));
     let waiting = process.clone();
@@ -204,13 +215,13 @@ pub(super) fn run(
         }
         let Ok(text) = std::fs::read_to_string(&result) else {
             let reason = stderr_tail.trim();
-            let reason = &reason[reason.len().saturating_sub(2000)..];
+            let reason = &reason[reason.ceil_char_boundary(reason.len().saturating_sub(2000))..];
             done(Err(if reason.is_empty() { tr("Python exited without a result.").to_owned() } else { reason.to_owned() }));
             return;
         };
         done(parse(&text));
     });
-    Some(Running { process })
+    Some(Running { group })
 }
 
 fn parse(text: &str) -> Result<Output, String> {
@@ -332,6 +343,7 @@ fn install_missing(module: &str) -> gtk::Widget {
         let (name, label, again) = (package.clone(), status.clone(), button.clone());
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         env::spawn(
+            button,
             move |report| {
                 let Some(found) = which_python(&python).and_then(|path| env::probe(&path)) else {
                     return Err(None);
@@ -466,6 +478,7 @@ impl Page {
         let folder = crate::python_env::spawn_folder();
         let page = Rc::downgrade(self);
         crate::python_env::spawn(
+            &self.list,
             move |_| crate::python_env::discover(folder.as_deref()),
             |_| {},
             move |found| {
@@ -596,6 +609,7 @@ impl Page {
             let Some(page) = page.upgrade() else { return };
             let weak = Rc::downgrade(&page);
             crate::python_env::spawn(
+                &page.list,
                 move |_| crate::python_env::probe(&path),
                 |_| {},
                 move |found| {
@@ -639,6 +653,7 @@ impl Page {
         let (shown, progress) = (label.clone(), bar.clone());
         let page = Rc::downgrade(self);
         crate::python_env::spawn(
+            &self.setup,
             move |report| crate::python_env::install_python(&cancel, report),
             move |step| {
                 if let crate::python_env::Progress::Download(fraction) = step {
@@ -692,6 +707,7 @@ impl Page {
                 button.set_sensitive(false);
                 let (base, page, button) = (base.clone(), page.clone(), button.clone());
                 crate::python_env::spawn(
+                    &button.clone(),
                     move |_| crate::python_env::private_env(&base),
                     |_| {},
                     move |result| {
@@ -722,6 +738,7 @@ impl Page {
                 button.set_sensitive(false);
                 let (path, page) = (path.clone(), page.clone());
                 crate::python_env::spawn(
+                    button,
                     move |_| crate::python_env::ensure_pip(&path),
                     |_| {},
                     move |_| {
@@ -820,6 +837,7 @@ impl Packages {
         let python = self.python.clone();
         let packages = Rc::downgrade(self);
         crate::python_env::spawn(
+            &self.status,
             move |_| crate::python_env::packages(&python),
             |_| {},
             move |list| {
@@ -895,6 +913,7 @@ impl Packages {
         let packages = Rc::downgrade(self);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         crate::python_env::spawn(
+            &self.status,
             move |report| {
                 let args: Vec<&str> = match action {
                     "remove" if which_uv() => vec!["uninstall", &spec],
@@ -941,6 +960,27 @@ fn which_uv() -> bool {
 #[cfg(test)]
 mod tests {
     use super::parse;
+
+    #[test]
+    fn stopping_a_cell_releases_inherited_output() {
+        use gtk::prelude::*;
+        let dir = tempfile::tempdir().unwrap();
+        let process = super::launcher(dir.path()).spawn(&[
+            "sh".as_ref(), "-c".as_ref(), "sleep 3 & echo ready; wait".as_ref(),
+        ]).unwrap();
+        let group = crate::python_group::Group::new(process.identifier().unwrap().parse().unwrap());
+        let running = super::Running { group: Some(std::rc::Rc::new(group)) };
+        let stream = process.stdout_pipe().unwrap();
+        let cancel = gtk::gio::Cancellable::NONE;
+        let mut bytes = [0; 6];
+        stream.read_all(&mut bytes, cancel).unwrap();
+        assert_eq!(&bytes, b"ready\n");
+        let start = std::time::Instant::now();
+        running.stop();
+        process.wait(cancel).unwrap();
+        assert_eq!(stream.read(&mut bytes, cancel).unwrap(), 0);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
 
     #[test]
     fn parses_runner_results() {

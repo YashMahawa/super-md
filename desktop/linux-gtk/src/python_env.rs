@@ -6,6 +6,9 @@
 //!
 //! Everything here blocks; callers run it on a worker thread.
 
+use crate::python_group::Group;
+use gtk::prelude::*;
+use std::os::unix::process::CommandExt;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -108,6 +111,7 @@ fn build() -> Option<(&'static str, &'static str, u64)> {
 fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     command
+        .process_group(0)
         .stdin(Stdio::null())
         .env_remove("PYTHONPATH")
         .env_remove("PYTHONHOME")
@@ -120,8 +124,26 @@ fn command(program: &Path) -> Command {
     command
 }
 
+// Each setup worker has one owner, including discovery and pip's
+// follow-up queries. Losing the owner cancels all phases of the job.
+thread_local! {
+    static CANCELLED: std::cell::OnceCell<Arc<AtomicBool>> = const { std::cell::OnceCell::new() };
+}
+
+fn cancelled() -> bool {
+    CANCELLED.with(|slot| slot.get().is_some_and(|flag| flag.load(Ordering::Relaxed)))
+}
+
+fn run_status(command: &mut Command, stop: Option<&AtomicBool>) -> Result<std::process::ExitStatus, String> {
+    if cancelled() || stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+        return Err(crate::i18n::tr("Stopped.").to_owned());
+    }
+    wait(command.spawn().map_err(|e| e.to_string())?, Duration::from_secs(1800), stop)
+}
+
 /// Wait for `child`, killing it after `limit` or when `stop` is set.
 fn wait(mut child: Child, limit: Duration, stop: Option<&AtomicBool>) -> Result<std::process::ExitStatus, String> {
+    let group = Group::new(child.id());
     let start = Instant::now();
     loop {
         match child.try_wait() {
@@ -129,13 +151,13 @@ fn wait(mut child: Child, limit: Duration, stop: Option<&AtomicBool>) -> Result<
             Ok(None) => {}
             Err(error) => return Err(error.to_string()),
         }
-        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
-            let _ = child.kill();
+        if cancelled() || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            group.stop();
             let _ = child.wait();
             return Err(crate::i18n::tr("Stopped.").to_owned());
         }
         if start.elapsed() > limit {
-            let _ = child.kill();
+            group.stop();
             let _ = child.wait();
             return Err(crate::i18n::tr("Timed out.").to_owned());
         }
@@ -225,6 +247,7 @@ fn folder_venv_python(python: &Path) -> bool {
 
 /// Ask one interpreter what it is (5 s at most).
 pub(crate) fn probe(path: &Path) -> Option<Interpreter> {
+    if cancelled() { return None; }
     let mut child = command(path).args(["-I", "-c", PROBE]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
@@ -262,6 +285,7 @@ pub(crate) fn discover(folder: Option<&Path>) -> Vec<Interpreter> {
     let mut seen = std::collections::HashSet::new();
     let mut list = Vec::new();
     for path in candidates(folder) {
+        if cancelled() { break; }
         if !path.is_file() {
             continue;
         }
@@ -303,6 +327,7 @@ pub(crate) fn install_python(cancel: &AtomicBool, report: &dyn Fn(Progress)) -> 
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| tr("curl is not available.").to_owned())?;
+    let group = Group::new(child.id());
     // Progress from the file's growth while curl runs.
     let mut last = -1.0;
     let status = loop {
@@ -311,8 +336,8 @@ pub(crate) fn install_python(cancel: &AtomicBool, report: &dyn Fn(Progress)) -> 
             Ok(None) => {}
             Err(error) => return Err(error.to_string()),
         }
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
+        if cancelled() || cancel.load(Ordering::Relaxed) {
+            group.stop();
             let _ = child.wait();
             let _ = std::fs::remove_file(&archive);
             return Err(tr("Stopped.").to_owned());
@@ -325,6 +350,7 @@ pub(crate) fn install_python(cancel: &AtomicBool, report: &dyn Fn(Progress)) -> 
         }
         std::thread::sleep(Duration::from_millis(150));
     };
+    group.stop();
     if !status.success() {
         let _ = std::fs::remove_file(&archive);
         return Err(tr("the download failed. Check your connection.").to_owned());
@@ -336,20 +362,18 @@ pub(crate) fn install_python(cancel: &AtomicBool, report: &dyn Fn(Progress)) -> 
         return Err(tr("the download was damaged or changed; nothing was installed.").to_owned());
     }
     let _ = std::fs::remove_dir_all(root.join("python"));
-    let status = command(Path::new("tar"))
+    let status = run_status(command(Path::new("tar"))
         .arg("-xzf")
         .arg(&archive)
         .arg("-C")
-        .arg(&root)
-        .status()
-        .map_err(|error| error.to_string())?;
+        .arg(&root), Some(cancel))?;
     let _ = std::fs::remove_file(&archive);
     let base = root.join("python/bin/python3");
     if !status.success() || !base.is_file() {
         return Err(tr("could not unpack Python.").to_owned());
     }
     let _ = std::fs::remove_dir_all(root.join("env"));
-    let status = command(&base).args(["-m", "venv"]).arg(root.join("env")).status().map_err(|error| error.to_string())?;
+    let status = run_status(command(&base).args(["-m", "venv"]).arg(root.join("env")), Some(cancel))?;
     let python = own_env_python();
     if !status.success() || !python.is_file() {
         return Err(tr("could not create its environment.").to_owned());
@@ -374,7 +398,7 @@ pub(crate) fn private_env(base: &Path) -> Result<PathBuf, String> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     base.hash(&mut hasher);
     let dir = data_dir().join("envs").join(format!("{:016x}", hasher.finish()));
-    let status = command(base).args(["-m", "venv"]).arg(&dir).status().map_err(|error| error.to_string())?;
+    let status = run_status(command(base).args(["-m", "venv"]).arg(&dir), None)?;
     let python = dir.join("bin/python3");
     if !status.success() || !python.is_file() {
         return Err(crate::i18n::tr("Could not create the environment. On Debian and Ubuntu, install python3-venv.").to_owned());
@@ -384,6 +408,7 @@ pub(crate) fn private_env(base: &Path) -> Result<PathBuf, String> {
 
 /// `pip` (or `uv pip` when uv is on PATH) with live output.
 pub(crate) fn pip(python: &Path, args: &[&str], cancel: &AtomicBool, report: &dyn Fn(Progress)) -> Result<(), String> {
+    if cancelled() || cancel.load(Ordering::Relaxed) { return Err(crate::i18n::tr("Stopped.").into()); }
     let mut command = match which("uv") {
         Some(uv) => {
             let mut command = command(&uv);
@@ -401,6 +426,7 @@ pub(crate) fn pip(python: &Path, args: &[&str], cancel: &AtomicBool, report: &dy
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| error.to_string())?;
+    let group = Group::new(child.id());
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let readers: Vec<_> = [
         child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
@@ -436,13 +462,14 @@ pub(crate) fn pip(python: &Path, args: &[&str], cancel: &AtomicBool, report: &dy
             Ok(None) => {}
             Err(error) => return Err(error.to_string()),
         }
-        if cancel.load(Ordering::Relaxed) || start.elapsed() > Duration::from_secs(30 * 60) {
-            let _ = child.kill();
+        if cancelled() || cancel.load(Ordering::Relaxed) || start.elapsed() > Duration::from_secs(30 * 60) {
+            group.stop();
             let _ = child.wait();
             return Err(crate::i18n::tr("Stopped.").to_owned());
         }
         std::thread::sleep(Duration::from_millis(60));
     };
+    group.stop();
     for reader in readers {
         let _ = reader.join();
     }
@@ -460,19 +487,30 @@ pub(crate) fn pip(python: &Path, args: &[&str], cancel: &AtomicBool, report: &dy
 
 /// Add pip to a Python that has none.
 pub(crate) fn ensure_pip(python: &Path) -> Result<(), String> {
-    let status = command(python).args(["-m", "ensurepip", "--upgrade"]).status().map_err(|error| error.to_string())?;
+    let status = run_status(command(python).args(["-m", "ensurepip", "--upgrade"]), None)?;
     status.success().then_some(()).ok_or_else(|| crate::i18n::tr("Could not add pip.").to_owned())
 }
 
 /// Installed packages: (name, version), sorted by name.
 pub(crate) fn packages(python: &Path) -> Vec<(String, String)> {
-    let output = match which("uv") {
-        Some(uv) => command(&uv).args(["pip", "list", "--format=json", "--python"]).arg(python).output(),
-        None => command(python).args(["-m", "pip", "list", "--format=json", "--disable-pip-version-check"]).output(),
+    let mut cmd = if let Some(uv) = which("uv") {
+        let mut cmd = command(&uv);
+        cmd.args(["pip", "list", "--format=json", "--python"]).arg(python);
+        cmd
+    } else {
+        let mut cmd = command(python);
+        cmd.args(["-m", "pip", "list", "--format=json", "--disable-pip-version-check"]);
+        cmd
     };
-    let mut list: Vec<(String, String)> = output
-        .ok()
-        .and_then(|output| serde_json::from_slice::<Value>(&output.stdout).ok())
+    let Some(output) = tempfile::tempfile().ok() else { return Vec::new() };
+    let Ok(writer) = output.try_clone() else { return Vec::new() };
+    if !run_status(cmd.stdout(writer).stderr(Stdio::null()), None).is_ok_and(|s| s.success()) {
+        return Vec::new();
+    }
+    use std::io::Seek;
+    let mut output = output;
+    if output.rewind().is_err() { return Vec::new() }
+    let mut list: Vec<(String, String)> = serde_json::from_reader::<_, Value>(output.take(16 * 1024 * 1024)).ok()
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default()
         .iter()
@@ -534,6 +572,7 @@ pub(crate) fn spawn_folder() -> Option<PathBuf> {
 
 /// Run `work` on a thread; `progress` and `done` are called on the main loop.
 pub(crate) fn spawn<T: Send + 'static>(
+    owner: &impl IsA<gtk::Widget>,
     work: impl FnOnce(&dyn Fn(Progress)) -> T + Send + 'static,
     progress: impl Fn(Progress) + 'static,
     done: impl FnOnce(T) + 'static,
@@ -543,19 +582,28 @@ pub(crate) fn spawn<T: Send + 'static>(
         Done(T),
     }
     let (sender, receiver) = std::sync::mpsc::channel::<Message<T>>();
+    let flag = Arc::new(AtomicBool::new(false));
+    let stopped = flag.clone();
+    let handler = owner.connect_unrealize(move |_| stopped.store(true, Ordering::Relaxed));
+    let owner = owner.as_ref().downgrade();
     std::thread::spawn(move || {
         let report_to = sender.clone();
         let report = move |step: Progress| {
             let _ = report_to.send(Message::Progress(step));
         };
+        CANCELLED.with(|slot| slot.set(flag).unwrap());
         let result = work(&report);
         let _ = sender.send(Message::Done(result));
     });
+    let mut handler = Some(handler);
     let mut done = Some(done);
     gtk::glib::timeout_add_local(Duration::from_millis(60), move || loop {
         match receiver.try_recv() {
             Ok(Message::Progress(step)) => progress(step),
             Ok(Message::Done(result)) => {
+                if let (Some(owner), Some(handler)) = (owner.upgrade(), handler.take()) {
+                    owner.disconnect(handler);
+                }
                 if let Some(done) = done.take() {
                     done(result);
                 }
@@ -570,6 +618,40 @@ pub(crate) fn spawn<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_and_timeout_close_only_the_owned_pipes() {
+        let mut other = command(Path::new("sleep")).arg("4").spawn().unwrap();
+        let other_group = Group::new(other.id());
+        for stop in [true, false] {
+            let mut child = command(Path::new("sh"))
+                .args(["-c", "sleep 3 & echo ready; wait"])
+                .stdout(Stdio::piped()).spawn().unwrap();
+            let mut reader = BufReader::new(child.stdout.take().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line, "ready\n");
+            let start = Instant::now();
+            assert!(wait(child, Duration::from_millis(60), Some(&AtomicBool::new(stop))).is_err());
+            assert_eq!(reader.read_line(&mut line).unwrap(), 0);
+            assert!(start.elapsed() < Duration::from_secs(2));
+        }
+        assert!(other.try_wait().unwrap().is_none());
+        other_group.stop();
+        other.wait().unwrap();
+    }
+
+    #[test]
+    fn probe_releases_pipes_inherited_by_helpers() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let executable = folder.path().join("python");
+        std::fs::write(&executable, "#!/bin/sh\nsleep 3 &\nexit 1\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let start = Instant::now();
+        assert!(probe(&executable).is_none());
+        assert!(start.elapsed() < Duration::from_secs(2), "probe waited for the helper");
+    }
 
     #[test]
     fn folder_environments_must_link_to_an_outside_python() {
