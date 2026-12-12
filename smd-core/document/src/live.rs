@@ -80,8 +80,18 @@ impl LiveElement {
 
 /// Positions use Unicode character offsets in the untouched Markdown.
 pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
+    live_elements_with(source, |_| {})
+}
+
+// Inspect the same stream even for events consumed by nested table and
+// image readers. HTML images overlapping a native element are filtered below.
+fn live_elements_with(source: &str, mut html: impl FnMut(Range<usize>)) -> Vec<(Range<i32>, LiveElement)> {
     let prepared = crate::Prepared::new(source);
-    let mut events = prepared.events();
+    let mut events = prepared.events().inspect(|(event, range)| {
+        if matches!(event, Event::Html(_) | Event::InlineHtml(_)) && range.end <= source.len() {
+            html(range.clone());
+        }
+    });
     let mut elements = Vec::new();
     let mut previous = 0;
     let mut previous_end = 0;
@@ -177,12 +187,8 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
 /// nothing but tags and spaces share it (`<p align="center"><img …></p>`).
 pub fn live_elements_html(source: &str) -> Vec<(Range<i32>, LiveElement)> {
     use crate::html::{self, Element, HtmlTag, Token};
-    let mut elements = live_elements(source);
     let mut pictures: Vec<(Range<usize>, LiveElement)> = Vec::new();
-    for (event, range) in crate::Prepared::new(source).events() {
-        if !matches!(event, Event::Html(_) | Event::InlineHtml(_)) || range.end > source.len() {
-            continue;
-        }
+    let mut elements = live_elements_with(source, |range| {
         let raw = &source[range.clone()];
         for (local, token) in html::tokens(raw) {
             let Token::Tag(text) = token else { continue };
@@ -204,7 +210,7 @@ pub fn live_elements_html(source: &str) -> Vec<(Range<i32>, LiveElement)> {
                 },
             ));
         }
-    }
+    });
     if pictures.is_empty() {
         return elements;
     }
@@ -604,6 +610,16 @@ fn decorate_quote(text: &str, offset: usize, spans: &mut Vec<LiveSpan>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn html_and_native_images_keep_distinct_unicode_offsets() {
+        let source = "é ![first](a.png) and <img src='b.png'> then `<img src='c.png'>`";
+        let elements = live_elements_html(source);
+        let pieces: Vec<_> = elements.iter().map(|(range, _)| {
+            source.chars().skip(range.start as usize).take(range.len()).collect::<String>()
+        }).collect();
+        assert_eq!(pieces, ["![first](a.png)", "<img src='b.png'>"]);
+    }
 
     #[test]
     fn html_pictures_are_live_images() {

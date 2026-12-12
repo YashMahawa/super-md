@@ -12,6 +12,7 @@ pub(super) struct LiveEditor {
     view: glib::WeakRef<gtk::TextView>,
     enabled: Cell<bool>,
     live: Cell<bool>,
+    generation: Cell<u64>,
     pending: RefCell<Option<glib::SourceId>>,
     /// A mouse button is down (or a double click may follow): the caret's
     /// line reveals its syntax only afterwards, so the words under the
@@ -66,6 +67,7 @@ impl LiveEditor {
             view: view.downgrade(),
             enabled: Cell::new(false),
             live: Cell::new(false),
+            generation: Cell::new(0),
             pending: RefCell::new(None),
             held: Cell::new(false),
             press_mark: gtk::TextMark::new(None, true),
@@ -210,6 +212,7 @@ impl LiveEditor {
         if previous_enabled == enabled && previous_live == live {
             return;
         }
+        self.generation.set(self.generation.get().wrapping_add(1));
         if enabled {
             self.marker.set_invisible(live);
             // A tag that merely *sets* visibility makes GTK lay out lines it
@@ -361,6 +364,7 @@ impl LiveEditor {
     }
 
     fn schedule(self: &Rc<Self>) {
+        self.generation.set(self.generation.get().wrapping_add(1));
         if let Some(timer) = self.pending.take() {
             timer.remove();
         }
@@ -370,10 +374,24 @@ impl LiveEditor {
             move || {
                 if let Some(editor) = weak.upgrade() {
                     editor.pending.take();
-                    editor.refresh();
-                    if editor.live.get() {
-                        editor.reveal_line(editor.buffer.iter_at_mark(&editor.buffer.get_insert()));
-                    }
+                    let generation = editor.generation.get();
+                    let rich = editor.live.get();
+                    let (start, end) = editor.buffer.bounds();
+                    let text = editor.buffer.slice(&start, &end, true).to_string();
+                    let weak = Rc::downgrade(&editor);
+                    glib::spawn_future_local(async move {
+                        let result = gtk::gio::spawn_blocking(move || {
+                            let layout = live_layout(&text, rich);
+                            (text, layout)
+                        }).await;
+                        let Some(editor) = weak.upgrade().filter(|e| e.generation.get() == generation && e.enabled.get()) else { return };
+                        if let Ok((text, (spans, bands))) = result {
+                            editor.apply_layout(&text, spans, bands);
+                            if rich {
+                                editor.reveal_line(editor.buffer.iter_at_mark(&editor.buffer.get_insert()));
+                            }
+                        }
+                    });
                 }
             },
         )));
@@ -383,7 +401,11 @@ impl LiveEditor {
         let (start, end) = self.buffer.bounds();
         let text = self.buffer.slice(&start, &end, true);
         let (spans, bands) = live_layout(&text, self.live.get());
-        let blocks = if self.live.get() { fenced_blocks(&text, &spans) } else { Vec::new() };
+        self.apply_layout(&text, spans, bands);
+    }
+
+    fn apply_layout(&self, text: &str, spans: Vec<smd_document::LiveSpan>, bands: Vec<LiveDecoration>) {
+        let blocks = if self.live.get() { fenced_blocks(text, &spans) } else { Vec::new() };
         let mut boundaries: Vec<_> = spans
             .iter()
             .flat_map(|span| [span.bytes.start, span.bytes.end])
@@ -429,10 +451,10 @@ impl LiveEditor {
             self.update_tag(tag, &merged);
         }
         if self.live.get() {
-            self.sync_lists(&text, &spans, &offset_at);
+            self.sync_lists(text, &spans, &offset_at);
         }
-        self.sync_hangs((!self.live.get()).then_some(text.as_str()));
-        self.sync_syntax(&text, &spans);
+        self.sync_hangs((!self.live.get()).then_some(text));
+        self.sync_syntax(text, &spans);
         let block_ranges: Vec<_> = blocks.iter().map(|(block, _)| offset_at(block.start)..offset_at(block.end)).collect();
         let fence_ranges: Vec<_> = blocks
             .iter()

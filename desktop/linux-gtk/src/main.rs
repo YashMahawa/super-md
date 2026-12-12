@@ -114,6 +114,7 @@ struct DocumentWindow {
     rendered_revision: Cell<Option<u64>>,
     outline_revision: Cell<Option<u64>>,
     preview_refresh: RefCell<Option<glib::SourceId>>,
+    split_text: RefCell<Option<Vec<smd_document::Block>>>,
     font_refresh: RefCell<Option<glib::SourceId>>,
     /// The reading position across a re-render.
     font_anchor: RefCell<Option<session::Anchor>>,
@@ -610,6 +611,7 @@ impl DocumentWindow {
             rendered_revision: Cell::new(None),
             outline_revision: Cell::new(None),
             preview_refresh: RefCell::new(None),
+            split_text: RefCell::new(None),
             font_refresh: RefCell::new(None),
             release_timer: RefCell::new(None),
             settled_anchor: RefCell::new(None),
@@ -1308,6 +1310,9 @@ impl DocumentWindow {
     fn change_mode(&self, mode: Mode) {
         memory::mode_switch(&format!("{:?}", mode));
         self.mode.set(mode);
+        if mode != Mode::Split {
+            self.split_text.take();
+        }
         self.update_active_block();
         let displays_read = matches!(mode, Mode::Read | Mode::Split);
         let displays_source = mode != Mode::Read;
@@ -1398,22 +1403,111 @@ glib::ControlFlow::Break
             move || {
                 if let Some(document) = weak.upgrade() {
                     document.preview_refresh.take();
-                    if document.mode.get() == Mode::Split {
-                        document.render();
+                    let revision = document.revision.get();
+                    if !document.needs_split_render(revision) {
+                        return;
                     }
+                    let text = document.text().to_string();
+                    let weak = Rc::downgrade(&document);
+                    glib::spawn_future_local(async move {
+                        let result = gio::spawn_blocking(move || {
+                            let blocks = smd_document::rich_presentation_html(&text);
+                            (text, blocks)
+                        }).await;
+                        let Some(document) = weak.upgrade().filter(|d| d.needs_split_render(revision)) else { return };
+                        if let Ok((text, blocks)) = result {
+                            document.render_split_edit(&text, blocks);
+                        }
+                    });
                 }
             },
         ));
     }
 
+    // An edit, tab mode change or explicit render may have overtaken a
+    // queued parse. Never install an old set of anchors over a newer note.
+    fn needs_split_render(&self, revision: u64) -> bool {
+        self.mode.get() == Mode::Split && self.revision.get() == revision
+            && self.rendered_revision.get() != Some(revision)
+    }
+
     fn render(&self) {
+        let text = self.text();
+        let blocks = smd_document::rich_presentation_html(&text);
+        self.render_blocks(&text, blocks);
+    }
+
+    fn render_split_edit(&self, text: &str, blocks: Vec<smd_document::Block>) {
+        if let Some(mut previous) = self.split_text.take() {
+            if self.patch_paragraph(text, &mut previous, &blocks) {
+                self.split_text.replace(Some(blocks));
+                self.rendered_revision.set(Some(self.revision.get()));
+                self.outline_revision.set(Some(self.revision.get()));
+                self.update_active_block();
+                split_sync::align(self);
+                return;
+            }
+        }
+        self.render_blocks(text, blocks);
+    }
+
+    // A text-only paragraph keeps its line spacing and surrounding marks.
+    // Rebuild for structural edits, changed heading offsets or styled text.
+    fn patch_paragraph(&self, text: &str, previous: &mut [smd_document::Block], blocks: &[smd_document::Block]) -> bool {
+        let buffer = self.preview.buffer();
+        if previous.len() != blocks.len() || buffer.mark("find-active-start").is_some()
+            || frontmatter::parse(text).is_some() || self.anchors.borrow().len() != blocks.len() {
+            return false;
+        }
+        let mut changed = None;
+        let mut offsets = Vec::with_capacity(blocks.len());
+        for (index, (old, new)) in previous.iter_mut().zip(blocks).enumerate() {
+            let Some(byte) = new.source_start else { return false };
+            offsets.push((0, byte));
+            old.source_start = Some(byte);
+            if old == new { continue; }
+            if changed.is_some() || old.kind != BlockKind::Paragraph || old.runs.len() != 1 || new.runs.len() != 1 {
+                return false;
+            }
+            let run = &mut old.runs[0];
+            let replacement = &new.runs[0].text;
+            if run.marks != 0 || run.target.is_some() || !run.anchors.is_empty()
+                || run.text.contains(['\n', '–', '—']) || replacement.contains(['\n', '–', '—'])
+                || run.text.chars().next() != replacement.chars().next() || replacement.is_empty() {
+                return false;
+            }
+            let original = std::mem::replace(&mut run.text, replacement.clone());
+            if old != new { return false; }
+            changed = Some((index, original, replacement));
+        }
+        let Some((index, original, replacement)) = changed else { return false };
+        let offsets = char_anchors(text, offsets);
+        if offsets.len() != blocks.len() { return false; }
+        let start = buffer.iter_at_mark(&self.anchors.borrow()[index].0);
+        let mut end = start;
+        end.forward_to_line_end();
+        if buffer.text(&start, &end, true).as_str() != original { return false; }
+        // Keep the first character and newline so insertion inherits exactly
+        // the paragraph's tags, including its collapsed top/bottom margins.
+        let mut at = start;
+        at.forward_char();
+        buffer.delete(&mut at, &mut end);
+        buffer.insert(&mut at, &replacement[replacement.chars().next().unwrap().len_utf8()..]);
+        for ((_, source), (_, updated)) in self.anchors.borrow_mut().iter_mut().zip(offsets) {
+            *source = updated;
+        }
+        true
+    }
+
+    fn render_blocks(&self, text: &str, blocks: Vec<smd_document::Block>) {
         let started = std::time::Instant::now();
         let released = self.released_anchor.take();
         let previous_graphics = self.graphics.borrow().clone();
         // Split keeps the edited block where it was on screen through the
         // re-render (and while its pictures and formulas load), instead of
         // the page jumping as it rebuilds.
-        let edited = (self.mode.get() == Mode::Split && self.rendered_revision.get().is_some())
+        let edited = (self.mode.get() == Mode::Split && self.preview.is_mapped() && self.preview.width() > 0
+            && self.rendered_revision.get().is_some())
             .then(|| self.caret_block())
             .flatten()
             .map(|(start, _)| {
@@ -1430,11 +1524,8 @@ glib::ControlFlow::Break
             .then(|| session::reading_anchor(&self.preview))
             .flatten();
         self.graphics.take();
-        let text = self.text();
-        // Raw HTML (a README's centred logo, links, `<details>`) renders.
-        let blocks = smd_document::rich_presentation_html(&text);
         let size = self.reading_size();
-        let properties = frontmatter::parse(&text);
+        let properties = frontmatter::parse(text);
         let toggled = self.details_toggled.borrow().clone();
         let (buffer, mut graphics, decorations, headings, code, anchors) =
             // Margins always collapse: the Qt reader's windowing of long notes
@@ -1444,9 +1535,17 @@ glib::ControlFlow::Break
         // Copying a table gives its Markdown as written in the note.
         for graphic in &mut graphics {
             if let Graphic::Table(model) = &mut graphic.content {
-                model.find_source(&text);
+                model.find_source(text);
             }
         }
+        let simple = self.mode.get() == Mode::Split && properties.is_none() && graphics.is_empty()
+            && blocks.iter().all(|b| {
+                matches!(b.kind, BlockKind::Paragraph | BlockKind::Heading)
+                    && b.quote_depth == 0 && b.list_depth == 0 && b.details.is_none()
+                    && b.callout_start.is_none() && b.source_start.is_some()
+                    && b.runs.iter().all(|r| r.kind == RunKind::Text)
+            });
+        self.split_text.replace(simple.then_some(blocks));
         let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
         // The page just rebuilt lays out (and typesets) over a few frames;
         // Split shows the last frame of the old page until the edited
@@ -1463,8 +1562,8 @@ glib::ControlFlow::Break
             steps,
             &step_cards::Context { file: self.file.clone(), format: self.format.clone(), size },
         );
-        self.outline.install(&text, Some(&buffer), headings);
-        let marks = char_anchors(&text, anchors)
+        self.outline.install(text, Some(&buffer), headings);
+        let marks = char_anchors(text, anchors)
             .into_iter()
             .map(|(at, source)| (buffer.create_mark(None, &buffer.iter_at_offset(at), true), source))
             .collect();
@@ -1552,6 +1651,7 @@ glib::ControlFlow::Break
             }
             self.graphics.take();
             self.anchors.borrow_mut().clear();
+            self.split_text.take();
             let reader = self.preview.downcast_ref::<decorations::ReaderView>().unwrap();
             reader.install(&gtk::TextBuffer::new(None), Vec::new());
             self.rendered_revision.set(None);
@@ -3979,6 +4079,67 @@ mod html_read_tests {
             .collect();
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(copies, ["My unsaved edit\n"]);
+    }
+
+    #[gtk::test]
+    fn split_typing_keeps_the_plain_reader_buffer() {
+        let app = gtk::Application::builder()
+            .application_id("dev.supermd.SplitPlainTest")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let host = crate::tabs::open(&app, &gio::File::for_path(file.path()), None).unwrap();
+        let note = host.active_document();
+        note.change_mode(Mode::Split);
+        let text = "# Heading\n\n".to_owned() + &"A line of plain text for the reader.\n\n".repeat(4);
+        note.source.set_text(&text);
+        note.render();
+        let original = note.preview.buffer();
+        for i in 0..5 {
+            note.source.insert(&mut note.source.iter_at_offset(17 + i), "é");
+            let text = note.text();
+            let blocks = smd_document::rich_presentation_html(&text);
+            note.render_split_edit(&text, blocks);
+        }
+        assert_eq!(note.preview.buffer(), original);
+        assert!(original.text(&original.start_iter(), &original.end_iter(), true).contains("A lineééééé"));
+        let text = note.text();
+        let blocks = smd_document::rich_presentation_html(&text);
+        let (fresh, _, _, _, _, anchors) = preview_buffer(&blocks, note.reading_size(), false, false);
+        assert_eq!(note.anchors(), char_anchors(&text, anchors));
+        let content = |buf: &gtk::TextBuffer| buf.text(&buf.start_iter(), &buf.end_iter(), true);
+        assert_eq!(content(&original), content(&fresh));
+        let styled = "Here is **bold text**.";
+        note.source.set_text(styled);
+        note.render_split_edit(styled, smd_document::rich_presentation_html(styled));
+        assert_ne!(note.preview.buffer(), original);
+        assert_eq!(content(&note.preview.buffer()).trim(), "Here is bold text.");
+    }
+
+    #[gtk::test]
+    fn split_ignores_obsolete_or_already_rendered_revisions() {
+        let app = gtk::Application::builder()
+            .application_id("dev.supermd.SplitTest")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let host = crate::tabs::open(&app, &gio::File::for_path(file.path()), None).unwrap();
+        let note = host.active_document();
+        note.change_mode(Mode::Split);
+        note.source.set_text("old");
+        let old = note.revision.get();
+        assert!(note.needs_split_render(old));
+        note.source.set_text("new");
+        assert!(!note.needs_split_render(old));
+        let current = note.revision.get();
+        assert!(note.needs_split_render(current));
+        note.render();
+        assert!(!note.needs_split_render(current));
+        note.change_mode(Mode::Source);
+        note.source.set_text("newer");
+        assert!(!note.needs_split_render(note.revision.get()));
     }
 
     #[gtk::test]
