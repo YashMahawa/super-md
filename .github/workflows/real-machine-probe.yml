@@ -210,6 +210,7 @@ jobs:
           python3 desktop/macos-native/probe/make_embedded.py desktop/macos-native/probe/images "$embedded/pictures.smd"
           shot embedded-read read '{"scheme":"light"}' "$embedded/pictures.smd"
           shot embedded-live live '{"scheme":"light"}' "$embedded/pictures.smd"
+          shot embedded-read-end read '{"scheme":"dark"}' "$embedded/pictures.smd" --scroll 1
           shot read read '{"scheme":"light"}'
           shot live live '{"scheme":"light"}'
           shot live-dark live '{"scheme":"dark"}' --scroll 0.3
