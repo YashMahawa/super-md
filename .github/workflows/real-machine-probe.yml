@@ -179,6 +179,8 @@ jobs:
             screencapture -x "probe/$name.png" || true
             # The accessibility tree from outside, as VoiceOver gets it.
             if [ -n "${AX_EXTERNAL:-}" ] && [ -x "$RUNNER_TEMP/ax-tree" ]; then "$RUNNER_TEMP/ax-tree" "$pid" > "probe/$name-axui.txt" 2>&1 || true; fi
+            # A shot whose window never said it was shown: where the main thread is.
+            if [ -z "$shown" ]; then sample "$pid" 2 -file "probe/$name-sample.txt" > /dev/null 2>&1 || true; fi
             rss=$(ps -o rss= -p $pid | tr -d ' ')
             echo "{\"mode\":\"$name\",\"windowShownMs\":${shown:-0},\"rssMB\":$((${rss:-0}/1024))}" | tee -a probe/report.jsonl
             kill $pid 2>/dev/null || echo "$name: the app had quit" | tee -a probe/crashes.txt; wait $pid 2>/dev/null || true
