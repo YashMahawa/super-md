@@ -117,23 +117,29 @@ pub fn live_elements(source: &str) -> Vec<(Range<i32>, LiveElement)> {
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
                 let language = crate::fence_language(info.split_whitespace().next().unwrap_or_default());
+                let language = language.to_ascii_lowercase();
                 let language = language.as_str();
-                if language.eq_ignore_ascii_case("smd-steps") {
+                if language == "smd-steps" || (cfg!(feature = "visuals") && language == "smd-step-grid") {
                     let body = element_text(&mut events, TagEnd::CodeBlock);
                     if range.len() > 480_000 || crate::parse_steps(&body).is_none() {
                         continue;
                     }
                     LiveElement::Steps(body.into())
                 } else {
-                let mermaid = language.eq_ignore_ascii_case("mermaid");
-                if (!mermaid && !language.eq_ignore_ascii_case("svg")) || range.len() > 1_000_000 {
-                    continue;
-                }
-                let body = element_text(&mut events, TagEnd::CodeBlock);
-                LiveElement::Diagram {
-                    source: body.into(),
-                    mermaid,
-                }
+                    if range.len() > 1_000_000 {
+                        continue;
+                    }
+                    let source = match language {
+                        "svg" | "mermaid" => element_text(&mut events, TagEnd::CodeBlock),
+                        #[cfg(feature = "visuals")]
+                        kind if crate::visual::is_visual(kind) => {
+                            let body = element_text(&mut events, TagEnd::CodeBlock);
+                            let Some(svg) = crate::visual::svg(kind, &body) else { continue };
+                            svg
+                        }
+                        _ => continue,
+                    };
+                    LiveElement::Diagram { source: source.into(), mermaid: language == "mermaid" }
                 }
             }
             Event::Start(Tag::Image {

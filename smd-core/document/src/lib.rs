@@ -11,6 +11,8 @@ pub use live::{
 };
 #[cfg(feature = "mermaid")]
 pub mod mermaid;
+#[cfg(feature = "visuals")]
+pub mod visual;
 pub mod repair;
 pub mod editing;
 pub mod html;

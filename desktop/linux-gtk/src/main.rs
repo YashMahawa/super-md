@@ -3009,11 +3009,17 @@ fn preview_buffer_with(
                 continue;
             }
         }
-        let svg = block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("svg");
+        let language = block.language.to_ascii_lowercase();
+        let visual = block.kind == BlockKind::Code && smd_document::visual::is_visual(&language);
+        let rendered = if visual {
+            let body: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            smd_document::visual::svg(&language, &body)
+        } else { None };
+        let svg = rendered.is_some() || (block.kind == BlockKind::Code && language == "svg");
         let mermaid =
             block.kind == BlockKind::Code && block.language.eq_ignore_ascii_case("mermaid");
         let step_source: Option<String> = (block.kind == BlockKind::Code
-            && block.language.eq_ignore_ascii_case("smd-steps"))
+            && matches!(language.as_str(), "smd-steps" | "smd-step-grid"))
         .then(|| block.runs.iter().map(|run| run.text.as_str()).collect::<String>())
         .filter(|source| step_cards::valid(source));
         let steps = step_source.is_some();
@@ -3032,7 +3038,7 @@ fn preview_buffer_with(
             flow.top = Gap::margin(1.45 * em);
             flow.bottom = Gap::margin(1.45 * em);
         } else if svg || mermaid {
-            let source: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            let source = rendered.unwrap_or_else(|| block.runs.iter().map(|run| run.text.as_str()).collect());
             let label = if svg {
                 "SVG diagram"
             } else {
@@ -3284,7 +3290,11 @@ fn preview_buffer_with(
             code_headers.push(CodeHeader {
                 offset: start,
                 end: offset,
-                language: block.language.clone(),
+                language: if visual || language == "smd-step-grid" {
+                    format!("{} ⚠", block.language)
+                } else {
+                    block.language.clone()
+                },
                 source: source.trim_end_matches('\n').to_owned(),
                 output: cell_output,
             });
@@ -3723,6 +3733,55 @@ mod html_read_tests {
 
     fn tagged(buffer: &gtk::TextBuffer, at: i32, check: impl Fn(&gtk::TextTag) -> bool) -> bool {
         buffer.iter_at_offset(at).tags().iter().any(check)
+    }
+
+    #[gtk::test]
+    fn visual_fences_in_read_and_live() {
+        let note = r#"# Visual study notes
+
+```reze-tree
+{"values":["8","4","12"]}
+```
+
+```reze-chart
+{"title":"Quadratic","series":[{"expression":"x^2"}]}
+```
+
+```smd-diagram
+{"width":300,"height":140,"nodes":[{"id":"a","label":"Start","x":150,"y":70}],"edges":[]}
+```
+
+```reze-step-grid
+{"title":"Steps","steps":[{"label":"One","markdown":"First"},{"label":"Two","markdown":"Last"}]}
+```
+"#;
+        let blocks = smd_document::rich_presentation_html(note);
+        let (buffer, graphics, _, _, headers, _) = preview_buffer(&blocks, 18.0, false, false);
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+        assert!(!text.contains('{'), "{text}");
+        assert_eq!(graphics.len(), 3);
+        assert_eq!(headers.len(), 1);
+        assert_eq!(headers[0].language, "smd-steps");
+        let elements = smd_document::live_elements_html(note);
+        assert_eq!(elements.len(), 4);
+        for ((range, element), graphic) in elements.iter().zip(&graphics) {
+            assert_eq!(note.chars().nth(range.start as usize), Some('`'));
+            let smd_document::LiveElement::Diagram { source, mermaid: false } = element else { panic!() };
+            let Graphic::Svg(svg) = &graphic.content else { panic!() };
+            assert_eq!(source.as_ref(), svg);
+        }
+        assert!(matches!(elements[3].1, smd_document::LiveElement::Steps(_)));
+    }
+
+    #[gtk::test]
+    fn invalid_visual_keeps_the_source_and_warns() {
+        let note = "```reze-chart\n{bad}\n```";
+        let blocks = smd_document::rich_presentation_html(note);
+        let (_, graphics, _, _, headers, _) = preview_buffer(&blocks, 18.0, false, false);
+        assert!(graphics.is_empty());
+        assert_eq!(headers[0].source, "{bad}");
+        assert!(headers[0].language.contains('⚠'));
+        assert!(smd_document::live_elements_html(note).is_empty());
     }
 
     #[gtk::test]

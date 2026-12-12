@@ -84,7 +84,9 @@ pub(super) fn split_media(markdown: &str) -> (String, String) {
                 let paragraph = !block.is_empty() && block.iter().all(|line| image_line(line));
                 flush(&mut block, &mut media, &mut text, paragraph);
                 let language = trimmed[length * mark.len_utf8()..].trim().split_whitespace().next().unwrap_or("");
-                let is_media = matches!(language.to_ascii_lowercase().as_str(), "svg" | "mermaid");
+                let language = smd_document::fence_language(language).to_ascii_lowercase();
+                let is_media = matches!(language.as_str(), "svg" | "mermaid")
+                    || smd_document::visual::is_visual(&language);
                 block.push(line);
                 fence = Some((mark, length, is_media));
                 continue;

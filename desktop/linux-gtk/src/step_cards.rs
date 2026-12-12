@@ -133,6 +133,25 @@ impl Body {
         let actions = gio::SimpleActionGroup::new();
         actions.add_action(&open_at);
         view.insert_action_group("card", Some(&actions));
+        // In the presenter there is no enclosing note view to pass picture
+        // clicks down to the slide. Links still use connect_reader above.
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let target = view.downgrade();
+        click.connect_released(move |gesture, count, x, y| {
+            let Some(view) = target.upgrade() else { return };
+            if count != 1 || !view.root().is_some_and(|root| root.has_css_class("step-present")) {
+                return;
+            }
+            if crate::links::iter_at(&view, x, y).is_some_and(|iter| {
+                iter.paintable().is_some() && crate::links::href_at(&iter).is_none()
+            }) && !crate::media_copy::on_button(&view, x, y) {
+                let _ = view.activate_action("card.open-at", Some(&(x, y).to_variant()));
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        view.add_controller(click);
         // Formulas and pictures load once the step is on screen and laid
         // out (a freshly mapped view has no height yet).
         let weak = graphics.as_ref().map(Rc::downgrade);
@@ -1055,7 +1074,24 @@ impl Deck {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&frame)
             .build();
-        window.set_child(Some(&scroller));
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&scroller));
+        window.set_child(Some(&overlay));
+
+        // A transient window does not inherit the document's action group.
+        // Return to the note before following a link so jumps are visible.
+        let actions = gio::SimpleActionGroup::new();
+        let follow = gio::SimpleAction::new("follow-link", Some(glib::VariantTy::STRING));
+        let origin = self.root.downgrade();
+        let presenter = window.downgrade();
+        follow.connect_activate(move |_, parameter| {
+            if let (Some(origin), Some(window)) = (origin.upgrade(), presenter.upgrade()) {
+                window.close();
+                let _ = origin.activate_action("note.follow-link", parameter);
+            }
+        });
+        actions.add_action(&follow);
+        window.insert_action_group("note", Some(&actions));
         // Fit again whenever the window's size settles (fullscreen, a
         // monitor change): cheap, and only on a size change.
         let last = Cell::new((0, 0));
@@ -1439,6 +1475,35 @@ pub(super) fn hover_keys(view: &gtk::TextView) {
 mod tests {
     use super::{Body, Context, Deck};
     use gtk::{gio, prelude::*};
+
+    #[gtk::test]
+    fn presenter_has_viewer_overlay_and_forwards_note_links() {
+        let context = Context {
+            file: gio::File::for_path("/nonexistent/note.md"),
+            format: crate::note::Format::Markdown { utf8_bom: false },
+            size: 18.0,
+        };
+        let deck = Deck::new("## One\n\n[Jump](#two)\n\n## Two\n\nDone.", &context).unwrap();
+        let parent = gtk::Window::builder().child(&deck.root).build();
+        let actions = gio::SimpleActionGroup::new();
+        let follow = gio::SimpleAction::new("follow-link", Some(gtk::glib::VariantTy::STRING));
+        let followed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = followed.clone();
+        follow.connect_activate(move |_, value| seen.set(value.and_then(gtk::glib::Variant::str) == Some("#two")));
+        actions.add_action(&follow);
+        parent.insert_action_group("note", Some(&actions));
+        parent.present();
+        deck.present();
+        let window = gtk::Window::list_toplevels().into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+            .find(|window| window.transient_for().as_ref() == Some(&parent)).unwrap();
+        let child = window.child().unwrap();
+        let overlay = child.is::<gtk::Overlay>();
+        let _ = child.activate_action("note.follow-link", Some(&"#two".to_variant()));
+        window.close();
+        parent.close();
+        assert!(overlay && followed.get(), "overlay={overlay}, followed={}", followed.get());
+    }
 
     /// A step that opens with display maths keeps the formula visible:
     /// only blank lines before it are hidden, never the formula's range.

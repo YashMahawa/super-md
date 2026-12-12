@@ -6,9 +6,11 @@ license = "MIT"
 description = "Super MD document data for native readers and editors"
 
 [features]
+visuals = ["dep:anyhow", "dep:roxmltree"]
 mermaid = ["dep:ondine", "dep:roxmltree"]
 
 [dependencies]
+anyhow = { version = "1", optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
