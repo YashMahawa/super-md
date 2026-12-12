@@ -92,7 +92,7 @@
     <string name="could_not_keep_disk_version">Kon geen kopie van de versie op schijf bewaren, dus er is niets overschreven: %1$s</string>
     <string name="restore">Herstellen</string>
     <string name="search_across_notes">Zoeken in alle notities</string>
-    <string name="search_scope_folder">Doorzoekt open tabbladen en notities in de map (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Doorzoekt open tabbladen en notities in de map (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Geen map geopend · zoekt in open tabbladen en toegankelijke recente notities</string>
     <string name="search_placeholder">Tekst zoeken in notities…</string>
     <string name="clear_query">Zoekopdracht wissen</string>
@@ -136,7 +136,7 @@
     <string name="navigate_up">Omhoog</string>
     <string name="create_in_folder">Maken in map</string>
     <string name="new_md_note_menu">Nieuwe Markdown-notitie (.md)</string>
-    <string name="new_smd_note_menu">Nieuwe draagbare notitie (.smd)</string>
+    <string name="new_smd_note_menu">Nieuwe draagbare notitie (.reze)</string>
     <string name="new_subfolder">Nieuwe submap</string>
     <string name="close_folder">Map sluiten</string>
     <string name="up_to">Omhoog naar %1$s</string>
@@ -164,7 +164,7 @@
     <string name="expand_item">%1$s uitvouwen</string>
     <string name="heading_level">Kop van niveau %1$d</string>
     <string name="no_note_open">Geen notitie geopend</string>
-    <string name="empty_description">Begin een nieuwe notitie, open een Markdown- of .smd-bestand, of blader door een map.</string>
+    <string name="empty_description">Begin een nieuwe notitie, open een Markdown- of .reze-bestand, of blader door een map.</string>
     <string name="new_note">Nieuwe notitie</string>
     <string name="open_file">Bestand openen</string>
     <string name="browse_folders">Mappen bekijken</string>

@@ -4,13 +4,13 @@ package dev.supermd.studio
 internal enum class NativeExportFormat(val extension: String, val mimeType: String) {
     PDF("pdf", "application/pdf"),
     MARKDOWN("md", "text/markdown"),
-    PORTABLE_SMD("reze", "application/vnd.supermd.smd");
+    PORTABLE_SMD("reze", "application/vnd.reze");
 
     companion object {
         fun fromMime(mime: String): NativeExportFormat = when (mime.substringBefore(';').trim().lowercase()) {
             "application/pdf" -> PDF
             "text/markdown", "text/x-markdown", "text/plain" -> MARKDOWN
-            "application/vnd.supermd.smd", "application/vnd.supermd.fmd" -> PORTABLE_SMD
+            "application/vnd.reze", "application/vnd.supermd.smd", "application/vnd.supermd.fmd" -> PORTABLE_SMD
             else -> error("Unsupported export MIME type")
         }
 
@@ -71,7 +71,7 @@ internal object ExportFilename {
             NativeExportFormat.MARKDOWN -> actual in setOf("text/markdown", "text/x-markdown", "text/plain")
             // Portable notes may be reported as JSON or gzip by providers
             // instead of their custom extension MIME.
-            NativeExportFormat.PORTABLE_SMD -> actual in setOf("application/vnd.supermd.smd", "application/vnd.supermd.fmd", "application/json", "application/gzip", "application/x-gzip", "text/json", "text/plain")
+            NativeExportFormat.PORTABLE_SMD -> actual in setOf("application/vnd.reze", "application/vnd.supermd.smd", "application/vnd.supermd.fmd", "application/json", "application/gzip", "application/x-gzip", "text/json", "text/plain")
         }
     }
 
@@ -150,10 +150,10 @@ internal object ExportDestinationPolicy {
 
     // Without an extension there is no evidence that JSON/plain text is an
     // SMD note. Require its exact MIME; those generic representations are
-    // accepted only when a `.smd` display name confirms the format.
+    // accepted only when a `.reze` or `.smd` display name confirms the format.
     private fun mimeMatchesWithoutFilename(mime: String, format: NativeExportFormat): Boolean = when (format) {
         NativeExportFormat.PDF -> mime in setOf("application/pdf", "application/x-pdf")
         NativeExportFormat.MARKDOWN -> mime in setOf("text/markdown", "text/x-markdown", "text/plain")
-        NativeExportFormat.PORTABLE_SMD -> mime in setOf("application/vnd.supermd.smd", "application/vnd.supermd.fmd")
+        NativeExportFormat.PORTABLE_SMD -> mime in setOf("application/vnd.reze", "application/vnd.supermd.smd", "application/vnd.supermd.fmd")
     }
 }

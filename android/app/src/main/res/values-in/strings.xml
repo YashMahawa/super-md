@@ -91,7 +91,7 @@
     <string name="could_not_keep_disk_version">Tidak dapat menyimpan salinan versi di disk, jadi tidak ada yang ditimpa: %1$s</string>
     <string name="restore">Pulihkan</string>
     <string name="search_across_notes">Cari di semua catatan</string>
-    <string name="search_scope_folder">Mencari di tab yang terbuka dan catatan folder (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Mencari di tab yang terbuka dan catatan folder (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Tidak ada folder terbuka · mencari di tab terbuka dan catatan terbaru yang dapat diakses</string>
     <string name="search_placeholder">Cari teks di catatan…</string>
     <string name="clear_query">Hapus pencarian</string>
@@ -135,7 +135,7 @@
     <string name="navigate_up">Naik</string>
     <string name="create_in_folder">Buat di folder</string>
     <string name="new_md_note_menu">Catatan Markdown baru (.md)</string>
-    <string name="new_smd_note_menu">Catatan portabel baru (.smd)</string>
+    <string name="new_smd_note_menu">Catatan portabel baru (.reze)</string>
     <string name="new_subfolder">Subfolder baru</string>
     <string name="close_folder">Tutup folder</string>
     <string name="up_to">Naik ke %1$s</string>
@@ -163,7 +163,7 @@
     <string name="expand_item">Luaskan %1$s</string>
     <string name="heading_level">Judul tingkat %1$d</string>
     <string name="no_note_open">Tidak ada catatan terbuka</string>
-    <string name="empty_description">Mulai catatan baru, buka file Markdown atau .smd, atau jelajahi folder.</string>
+    <string name="empty_description">Mulai catatan baru, buka file Markdown atau .reze, atau jelajahi folder.</string>
     <string name="new_note">Catatan baru</string>
     <string name="open_file">Buka file</string>
     <string name="browse_folders">Jelajahi folder</string>

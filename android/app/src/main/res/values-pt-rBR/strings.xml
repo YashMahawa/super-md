@@ -93,7 +93,7 @@
     <string name="could_not_keep_disk_version">Não foi possível manter uma cópia da versão do disco, então nada foi sobrescrito: %1$s</string>
     <string name="restore">Restaurar</string>
     <string name="search_across_notes">Pesquisar em todas as notas</string>
-    <string name="search_scope_folder">Percorre abas abertas e notas da pasta (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Percorre abas abertas e notas da pasta (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Nenhuma pasta aberta · pesquisando abas abertas e notas recentes acessíveis</string>
     <string name="search_placeholder">Pesquisar texto nas notas…</string>
     <string name="clear_query">Limpar pesquisa</string>
@@ -137,7 +137,7 @@
     <string name="navigate_up">Subir um nível</string>
     <string name="create_in_folder">Criar na pasta</string>
     <string name="new_md_note_menu">Nova nota Markdown (.md)</string>
-    <string name="new_smd_note_menu">Nova nota portátil (.smd)</string>
+    <string name="new_smd_note_menu">Nova nota portátil (.reze)</string>
     <string name="new_subfolder">Nova subpasta</string>
     <string name="close_folder">Fechar pasta</string>
     <string name="up_to">Subir para %1$s</string>
@@ -165,7 +165,7 @@
     <string name="expand_item">Expandir %1$s</string>
     <string name="heading_level">Título de nível %1$d</string>
     <string name="no_note_open">Nenhuma nota aberta</string>
-    <string name="empty_description">Comece uma nova nota, abra um arquivo Markdown ou .smd ou navegue por uma pasta.</string>
+    <string name="empty_description">Comece uma nova nota, abra um arquivo Markdown ou .reze ou navegue por uma pasta.</string>
     <string name="new_note">Nova nota</string>
     <string name="open_file">Abrir arquivo</string>
     <string name="browse_folders">Navegar pelas pastas</string>

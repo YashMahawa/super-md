@@ -94,7 +94,7 @@
     <string name="could_not_keep_disk_version">Не вдалося зберегти копію версії з диска, тому нічого не перезаписано: %1$s</string>
     <string name="restore">Відновити</string>
     <string name="search_across_notes">Пошук у всіх нотатках</string>
-    <string name="search_scope_folder">Переглядає відкриті вкладки й нотатки папки (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Переглядає відкриті вкладки й нотатки папки (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Папку не відкрито · пошук у відкритих вкладках і доступних нещодавніх нотатках</string>
     <string name="search_placeholder">Шукати текст у нотатках…</string>
     <string name="clear_query">Очистити запит</string>
@@ -138,7 +138,7 @@
     <string name="navigate_up">На рівень вище</string>
     <string name="create_in_folder">Створити в папці</string>
     <string name="new_md_note_menu">Нова нотатка Markdown (.md)</string>
-    <string name="new_smd_note_menu">Нова переносна нотатка (.smd)</string>
+    <string name="new_smd_note_menu">Нова переносна нотатка (.reze)</string>
     <string name="new_subfolder">Нова вкладена папка</string>
     <string name="close_folder">Закрити папку</string>
     <string name="up_to">Угору: %1$s</string>
@@ -166,7 +166,7 @@
     <string name="expand_item">Розгорнути %1$s</string>
     <string name="heading_level">Заголовок рівня %1$d</string>
     <string name="no_note_open">Немає відкритих нотаток</string>
-    <string name="empty_description">Почніть нову нотатку, відкрийте файл Markdown або .smd чи перегляньте папку.</string>
+    <string name="empty_description">Почніть нову нотатку, відкрийте файл Markdown або .reze чи перегляньте папку.</string>
     <string name="new_note">Нова нотатка</string>
     <string name="open_file">Відкрити файл</string>
     <string name="browse_folders">Огляд папок</string>

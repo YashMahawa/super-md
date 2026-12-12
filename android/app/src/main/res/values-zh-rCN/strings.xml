@@ -91,7 +91,7 @@
     <string name="could_not_keep_disk_version">无法保留磁盘版本的副本，因此未覆盖任何内容：%1$s</string>
     <string name="restore">恢复</string>
     <string name="search_across_notes">在所有笔记中搜索</string>
-    <string name="search_scope_folder">搜索打开的标签页和文件夹中的笔记（.md、.smd、.fmd、.markdown、.txt）</string>
+    <string name="search_scope_folder">搜索打开的标签页和文件夹中的笔记（.md、.reze、.fmd、.markdown、.txt）</string>
     <string name="search_scope_no_folder">未打开文件夹 · 正在搜索打开的标签页和可访问的最近笔记</string>
     <string name="search_placeholder">在笔记中搜索文本…</string>
     <string name="clear_query">清除搜索</string>
@@ -135,7 +135,7 @@
     <string name="navigate_up">返回上一级</string>
     <string name="create_in_folder">在文件夹中创建</string>
     <string name="new_md_note_menu">新建 Markdown 笔记 (.md)</string>
-    <string name="new_smd_note_menu">新建便携笔记 (.smd)</string>
+    <string name="new_smd_note_menu">新建便携笔记 (.reze)</string>
     <string name="new_subfolder">新建子文件夹</string>
     <string name="close_folder">关闭文件夹</string>
     <string name="up_to">返回到 %1$s</string>
@@ -163,7 +163,7 @@
     <string name="expand_item">展开 %1$s</string>
     <string name="heading_level">%1$d 级标题</string>
     <string name="no_note_open">未打开笔记</string>
-    <string name="empty_description">新建笔记、打开 Markdown 或 .smd 文件，或浏览文件夹。</string>
+    <string name="empty_description">新建笔记、打开 Markdown 或 .reze 文件，或浏览文件夹。</string>
     <string name="new_note">新建笔记</string>
     <string name="open_file">打开文件</string>
     <string name="browse_folders">浏览文件夹</string>

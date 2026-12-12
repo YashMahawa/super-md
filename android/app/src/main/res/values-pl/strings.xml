@@ -94,7 +94,7 @@
     <string name="could_not_keep_disk_version">Nie udało się zachować kopii wersji z dysku, więc niczego nie nadpisano: %1$s</string>
     <string name="restore">Przywróć</string>
     <string name="search_across_notes">Szukaj we wszystkich notatkach</string>
-    <string name="search_scope_folder">Przeszukuje otwarte karty i notatki w folderze (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Przeszukuje otwarte karty i notatki w folderze (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Brak otwartego folderu · szukanie w otwartych kartach i dostępnych ostatnich notatkach</string>
     <string name="search_placeholder">Szukaj tekstu w notatkach…</string>
     <string name="clear_query">Wyczyść zapytanie</string>
@@ -138,7 +138,7 @@
     <string name="navigate_up">Poziom wyżej</string>
     <string name="create_in_folder">Utwórz w folderze</string>
     <string name="new_md_note_menu">Nowa notatka Markdown (.md)</string>
-    <string name="new_smd_note_menu">Nowa notatka przenośna (.smd)</string>
+    <string name="new_smd_note_menu">Nowa notatka przenośna (.reze)</string>
     <string name="new_subfolder">Nowy podfolder</string>
     <string name="close_folder">Zamknij folder</string>
     <string name="up_to">W górę do %1$s</string>
@@ -166,7 +166,7 @@
     <string name="expand_item">Rozwiń %1$s</string>
     <string name="heading_level">Nagłówek poziomu %1$d</string>
     <string name="no_note_open">Brak otwartej notatki</string>
-    <string name="empty_description">Zacznij nową notatkę, otwórz plik Markdown lub .smd albo przeglądaj folder.</string>
+    <string name="empty_description">Zacznij nową notatkę, otwórz plik Markdown lub .reze albo przeglądaj folder.</string>
     <string name="new_note">Nowa notatka</string>
     <string name="open_file">Otwórz plik</string>
     <string name="browse_folders">Przeglądaj foldery</string>

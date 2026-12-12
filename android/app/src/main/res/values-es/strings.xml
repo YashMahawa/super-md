@@ -93,7 +93,7 @@
     <string name="could_not_keep_disk_version">No se pudo conservar una copia de la versión del disco, así que no se sobrescribió nada: %1$s</string>
     <string name="restore">Restaurar</string>
     <string name="search_across_notes">Buscar en todas las notas</string>
-    <string name="search_scope_folder">Busca en pestañas abiertas y notas de la carpeta (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Busca en pestañas abiertas y notas de la carpeta (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">No hay carpeta abierta · buscando en pestañas abiertas y notas recientes accesibles</string>
     <string name="search_placeholder">Buscar texto en todas las notas…</string>
     <string name="clear_query">Borrar búsqueda</string>
@@ -137,7 +137,7 @@
     <string name="navigate_up">Subir un nivel</string>
     <string name="create_in_folder">Crear en la carpeta</string>
     <string name="new_md_note_menu">Nueva nota Markdown (.md)</string>
-    <string name="new_smd_note_menu">Nueva nota portátil (.smd)</string>
+    <string name="new_smd_note_menu">Nueva nota portátil (.reze)</string>
     <string name="new_subfolder">Nueva subcarpeta</string>
     <string name="close_folder">Cerrar carpeta</string>
     <string name="up_to">Subir a %1$s</string>
@@ -165,7 +165,7 @@
     <string name="expand_item">Expandir %1$s</string>
     <string name="heading_level">Encabezado de nivel %1$d</string>
     <string name="no_note_open">No hay ninguna nota abierta</string>
-    <string name="empty_description">Empieza una nota nueva, abre un archivo Markdown o .smd, o explora una carpeta.</string>
+    <string name="empty_description">Empieza una nota nueva, abre un archivo Markdown o .reze, o explora una carpeta.</string>
     <string name="new_note">Nueva nota</string>
     <string name="open_file">Abrir archivo</string>
     <string name="browse_folders">Explorar carpetas</string>

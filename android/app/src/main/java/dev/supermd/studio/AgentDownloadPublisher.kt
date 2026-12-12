@@ -131,6 +131,6 @@ internal class AgentDownloadPublisher(private val context: Context) {
     }
 
     private companion object {
-        val SUPPORTED_DOCUMENT_MIMES = setOf("text/markdown", "application/vnd.supermd.smd", "application/pdf", "application/zip")
+        val SUPPORTED_DOCUMENT_MIMES = setOf("text/markdown", "application/vnd.reze", "application/vnd.supermd.smd", "application/pdf", "application/zip")
     }
 }

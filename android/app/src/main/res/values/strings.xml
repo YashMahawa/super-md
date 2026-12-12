@@ -106,7 +106,7 @@
 
     <!-- Search across notes -->
     <string name="search_across_notes">Search across notes</string>
-    <string name="search_scope_folder">Streams live tabs and folder notes (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Streams live tabs and folder notes (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">No folder open · searching open tabs and accessible recent notes</string>
     <string name="search_placeholder">Search text across notes…</string>
     <string name="clear_query">Clear query</string>
@@ -154,7 +154,7 @@
     <string name="navigate_up">Navigate up</string>
     <string name="create_in_folder">Create in folder</string>
     <string name="new_md_note_menu">New Markdown note (.md)</string>
-    <string name="new_smd_note_menu">New portable note (.smd)</string>
+    <string name="new_smd_note_menu">New portable note (.reze)</string>
     <string name="new_subfolder">New subfolder</string>
     <string name="close_folder">Close folder</string>
     <string name="up_to">Up to %1$s</string>
@@ -184,7 +184,7 @@
     <string name="expand_item">Expand %1$s</string>
     <string name="heading_level">Heading level %1$d</string>
     <string name="no_note_open">No note open</string>
-    <string name="empty_description">Start a new note, open a Markdown or .smd file, or browse a folder.</string>
+    <string name="empty_description">Start a new note, open a Markdown or .reze file, or browse a folder.</string>
     <string name="new_note">New note</string>
     <string name="open_file">Open file</string>
     <string name="browse_folders">Browse folders</string>

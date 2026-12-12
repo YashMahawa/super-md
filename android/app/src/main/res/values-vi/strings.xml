@@ -91,7 +91,7 @@
     <string name="could_not_keep_disk_version">Không thể giữ bản sao của phiên bản trên đĩa nên chưa ghi đè gì: %1$s</string>
     <string name="restore">Khôi phục</string>
     <string name="search_across_notes">Tìm trong mọi ghi chú</string>
-    <string name="search_scope_folder">Tìm trong các thẻ đang mở và ghi chú của thư mục (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Tìm trong các thẻ đang mở và ghi chú của thư mục (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Chưa mở thư mục · đang tìm trong các thẻ đang mở và ghi chú gần đây có thể truy cập</string>
     <string name="search_placeholder">Tìm văn bản trong ghi chú…</string>
     <string name="clear_query">Xóa tìm kiếm</string>
@@ -135,7 +135,7 @@
     <string name="navigate_up">Lên trên</string>
     <string name="create_in_folder">Tạo trong thư mục</string>
     <string name="new_md_note_menu">Ghi chú Markdown mới (.md)</string>
-    <string name="new_smd_note_menu">Ghi chú di động mới (.smd)</string>
+    <string name="new_smd_note_menu">Ghi chú di động mới (.reze)</string>
     <string name="new_subfolder">Thư mục con mới</string>
     <string name="close_folder">Đóng thư mục</string>
     <string name="up_to">Lên %1$s</string>
@@ -163,7 +163,7 @@
     <string name="expand_item">Mở rộng %1$s</string>
     <string name="heading_level">Tiêu đề cấp %1$d</string>
     <string name="no_note_open">Chưa mở ghi chú nào</string>
-    <string name="empty_description">Bắt đầu ghi chú mới, mở tệp Markdown hoặc .smd, hoặc duyệt một thư mục.</string>
+    <string name="empty_description">Bắt đầu ghi chú mới, mở tệp Markdown hoặc .reze, hoặc duyệt một thư mục.</string>
     <string name="new_note">Ghi chú mới</string>
     <string name="open_file">Mở tệp</string>
     <string name="browse_folders">Duyệt thư mục</string>

@@ -92,7 +92,7 @@
     <string name="could_not_keep_disk_version">Diskteki sürümün kopyası saklanamadı, bu yüzden hiçbir şeyin üzerine yazılmadı: %1$s</string>
     <string name="restore">Geri yükle</string>
     <string name="search_across_notes">Tüm notlarda ara</string>
-    <string name="search_scope_folder">Açık sekmelerde ve klasördeki notlarda arar (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Açık sekmelerde ve klasördeki notlarda arar (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Açık klasör yok · açık sekmelerde ve erişilebilir son notlarda aranıyor</string>
     <string name="search_placeholder">Notlarda metin ara…</string>
     <string name="clear_query">Aramayı temizle</string>
@@ -136,7 +136,7 @@
     <string name="navigate_up">Yukarı git</string>
     <string name="create_in_folder">Klasörde oluştur</string>
     <string name="new_md_note_menu">Yeni Markdown notu (.md)</string>
-    <string name="new_smd_note_menu">Yeni taşınabilir not (.smd)</string>
+    <string name="new_smd_note_menu">Yeni taşınabilir not (.reze)</string>
     <string name="new_subfolder">Yeni alt klasör</string>
     <string name="close_folder">Klasörü kapat</string>
     <string name="up_to">%1$s klasörüne çık</string>
@@ -164,7 +164,7 @@
     <string name="expand_item">%1$s genişlet</string>
     <string name="heading_level">%1$d. düzey başlık</string>
     <string name="no_note_open">Açık not yok</string>
-    <string name="empty_description">Yeni bir not başlatın, bir Markdown veya .smd dosyası açın ya da bir klasöre göz atın.</string>
+    <string name="empty_description">Yeni bir not başlatın, bir Markdown veya .reze dosyası açın ya da bir klasöre göz atın.</string>
     <string name="new_note">Yeni not</string>
     <string name="open_file">Dosya aç</string>
     <string name="browse_folders">Klasörlere göz at</string>

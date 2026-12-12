@@ -506,7 +506,7 @@ internal fun extractDroppedFileUris(clip: android.content.ClipData?): List<andro
     }
 }
 
-internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application/octet-stream", "application/vnd.supermd.smd", "application/vnd.supermd.fmd", "application/gzip", "application/x-gzip")
+internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application/octet-stream", "application/vnd.reze", "application/vnd.supermd.smd", "application/vnd.supermd.fmd", "application/gzip", "application/x-gzip")
 
 @Composable private fun StudioContent(model: StudioViewModel, state: StudioState, activity: MainActivity, dark: Boolean, motion: Boolean) {
     val scope = rememberCoroutineScope()
@@ -1010,7 +1010,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
     var noteLocation by remember {mutableStateOf(model.noteLocation())}
     val noteFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {it?.let {uri->runCatching{model.noteLocation(uri);noteLocation=uri.toString()}.onFailure{model.fail(activity.getString(R.string.could_not_remember_folder, it.message.orEmpty()))}}}
     val save = rememberLauncherForActivityResult(NoteDestination("text/markdown", model::noteLocation)) { uri -> if (uri != null) model.save(uri) else model.cancelSaveAs() }
-    val portableSaveAs = rememberLauncherForActivityResult(NoteDestination("application/vnd.supermd.smd", model::noteLocation)) { uri -> if (uri != null) model.completePortableSaveAs(uri) else model.cancelSaveAs() }
+    val portableSaveAs = rememberLauncherForActivityResult(NoteDestination("application/vnd.reze", model::noteLocation)) { uri -> if (uri != null) model.completePortableSaveAs(uri) else model.cancelSaveAs() }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let { uri -> model.setFolder(uri) } }
     var workspaceFolderPickerShowing by rememberSaveable { mutableStateOf(false) }
     val workspaceFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -1037,7 +1037,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             renderNativePdf(state.active, state.pdf)
         }
     }
-    val portable = rememberLauncherForActivityResult(NoteDestination("application/vnd.supermd.smd", model::noteLocation)) { uri ->
+    val portable = rememberLauncherForActivityResult(NoteDestination("application/vnd.reze", model::noteLocation)) { uri ->
         if (uri != null) { model.setPortableDestination(uri); model.busy(true); model.exportPortable() }
     }
     BindAgentExportHandler(activity = activity, model = model, activeNoteName = state.active.name, pdfOptionsJson = themedPdfOptions(state.pdf, pdfPrimary))
@@ -1055,11 +1055,11 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
         }
         onDispose { activity.setAgentUiHandler(null) }
     }
-    DisposableEffect(portable, state.active.name) { model.requestPortable = { portable.launch(noteStem(state.active.name).ifBlank { "Untitled" } + ".smd") }; onDispose { model.requestPortable = null } }
+    DisposableEffect(portable, state.active.name) { model.requestPortable = { portable.launch(noteStem(state.active.name).ifBlank { "Untitled" } + ".reze") }; onDispose { model.requestPortable = null } }
     DisposableEffect(save, portableSaveAs, model) {
         model.requestSaveAs = { note ->
             val stem = noteStem(note.name).ifBlank { "Untitled" }
-            if (note.portable) portableSaveAs.launch("$stem.smd")
+            if (note.portable) portableSaveAs.launch("$stem.reze")
             else save.launch("$stem.md")
         }
         onDispose { model.requestSaveAs = null }
@@ -1832,7 +1832,7 @@ internal fun noteOpenMimeTypes(): Array<String> = arrayOf("text/*", "application
             }
         } else {
             val stem = noteStem(state.active.name).ifBlank { "Untitled" }
-            if (format == "smd") portable.launch("$stem.smd") else pdf.launch("$stem.pdf")
+            if (format == "smd") portable.launch("$stem.reze") else pdf.launch("$stem.pdf")
         }
     } }
     if (!accessPickerShowing) accessRequest?.let { request ->

@@ -278,7 +278,7 @@ pub fn create(path: &Path, markdown: String, original: Option<&OpenNote>) -> Res
     } else {
         if matches!(original.map(|original| original.note.as_ref()), Some(Note::Portable { document, .. }) if !document.assets.is_empty())
         {
-            bail!("Choose .smd or .fmd to keep the embedded assets.");
+            bail!("Choose .reze or .fmd to keep the embedded assets.");
         }
         Note::Markdown {
             text: markdown,

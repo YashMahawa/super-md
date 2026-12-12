@@ -91,7 +91,7 @@
     <string name="could_not_keep_disk_version">無法保留磁碟版本的副本，因此沒有覆寫任何內容：%1$s</string>
     <string name="restore">還原</string>
     <string name="search_across_notes">搜尋所有筆記</string>
-    <string name="search_scope_folder">搜尋開啟的分頁和資料夾中的筆記（.md、.smd、.fmd、.markdown、.txt）</string>
+    <string name="search_scope_folder">搜尋開啟的分頁和資料夾中的筆記（.md、.reze、.fmd、.markdown、.txt）</string>
     <string name="search_scope_no_folder">未開啟資料夾 · 正在搜尋開啟的分頁和可存取的最近筆記</string>
     <string name="search_placeholder">在筆記中搜尋文字…</string>
     <string name="clear_query">清除搜尋</string>
@@ -135,7 +135,7 @@
     <string name="navigate_up">回到上一層</string>
     <string name="create_in_folder">在資料夾中建立</string>
     <string name="new_md_note_menu">新增 Markdown 筆記 (.md)</string>
-    <string name="new_smd_note_menu">新增可攜筆記 (.smd)</string>
+    <string name="new_smd_note_menu">新增可攜筆記 (.reze)</string>
     <string name="new_subfolder">新增子資料夾</string>
     <string name="close_folder">關閉資料夾</string>
     <string name="up_to">回到 %1$s</string>
@@ -163,7 +163,7 @@
     <string name="expand_item">展開 %1$s</string>
     <string name="heading_level">%1$d 級標題</string>
     <string name="no_note_open">未開啟筆記</string>
-    <string name="empty_description">建立新筆記、開啟 Markdown 或 .smd 檔案，或瀏覽資料夾。</string>
+    <string name="empty_description">建立新筆記、開啟 Markdown 或 .reze 檔案，或瀏覽資料夾。</string>
     <string name="new_note">新增筆記</string>
     <string name="open_file">開啟檔案</string>
     <string name="browse_folders">瀏覽資料夾</string>

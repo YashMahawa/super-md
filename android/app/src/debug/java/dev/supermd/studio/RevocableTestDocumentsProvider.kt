@@ -77,6 +77,7 @@ internal class RevocableTestDocumentsProvider : ContentProvider() {
         val file = fileForDocId(ctx, docId)
         return when {
             file.isDirectory -> DocumentsContract.Document.MIME_TYPE_DIR
+            file.name.endsWith(".reze", ignoreCase = true) -> "application/vnd.reze"
             file.name.endsWith(".smd", ignoreCase = true) -> "application/vnd.supermd.smd"
             else -> "text/markdown"
         }
@@ -188,6 +189,7 @@ internal class RevocableTestDocumentsProvider : ContentProvider() {
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME, OpenableColumns.DISPLAY_NAME -> file.name
                 DocumentsContract.Document.COLUMN_MIME_TYPE -> when {
                     file.isDirectory -> DocumentsContract.Document.MIME_TYPE_DIR
+                    file.name.endsWith(".reze", ignoreCase = true) -> "application/vnd.reze"
                     file.name.endsWith(".smd", ignoreCase = true) -> "application/vnd.supermd.smd"
                     else -> "text/markdown"
                 }

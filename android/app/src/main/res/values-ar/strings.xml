@@ -96,7 +96,7 @@
     <string name="could_not_keep_disk_version">تعذّر الاحتفاظ بنسخة من النسخة الموجودة على القرص، لذا لم تتم الكتابة فوق أي شيء: %1$s</string>
     <string name="restore">استعادة</string>
     <string name="search_across_notes">البحث في كل الملاحظات</string>
-    <string name="search_scope_folder">يبحث في علامات التبويب المفتوحة وملاحظات المجلد (.md و.smd و.fmd و.markdown و.txt)</string>
+    <string name="search_scope_folder">يبحث في علامات التبويب المفتوحة وملاحظات المجلد (.md و.reze و.fmd و.markdown و.txt)</string>
     <string name="search_scope_no_folder">لا يوجد مجلد مفتوح · البحث في علامات التبويب المفتوحة والملاحظات الأخيرة المتاحة</string>
     <string name="search_placeholder">ابحث عن نص في الملاحظات…</string>
     <string name="clear_query">مسح البحث</string>
@@ -140,7 +140,7 @@
     <string name="navigate_up">الانتقال للأعلى</string>
     <string name="create_in_folder">إنشاء في المجلد</string>
     <string name="new_md_note_menu">ملاحظة Markdown جديدة (.md)</string>
-    <string name="new_smd_note_menu">ملاحظة محمولة جديدة (.smd)</string>
+    <string name="new_smd_note_menu">ملاحظة محمولة جديدة (.reze)</string>
     <string name="new_subfolder">مجلد فرعي جديد</string>
     <string name="close_folder">إغلاق المجلد</string>
     <string name="up_to">أعلى إلى %1$s</string>
@@ -168,7 +168,7 @@
     <string name="expand_item">توسيع %1$s</string>
     <string name="heading_level">عنوان من المستوى %1$d</string>
     <string name="no_note_open">لا توجد ملاحظة مفتوحة</string>
-    <string name="empty_description">ابدأ ملاحظة جديدة، أو افتح ملف Markdown أو ‎.smd، أو تصفّح مجلدًا.</string>
+    <string name="empty_description">ابدأ ملاحظة جديدة، أو افتح ملف Markdown أو ‎.reze، أو تصفّح مجلدًا.</string>
     <string name="new_note">ملاحظة جديدة</string>
     <string name="open_file">فتح ملف</string>
     <string name="browse_folders">تصفّح المجلدات</string>

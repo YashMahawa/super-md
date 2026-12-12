@@ -92,7 +92,7 @@
     <string name="could_not_keep_disk_version">Die Version auf dem Datenträger konnte nicht gesichert werden, daher wurde nichts überschrieben: %1$s</string>
     <string name="restore">Wiederherstellen</string>
     <string name="search_across_notes">In allen Notizen suchen</string>
-    <string name="search_scope_folder">Durchsucht offene Tabs und Ordnernotizen (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Durchsucht offene Tabs und Ordnernotizen (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Kein Ordner geöffnet · durchsucht offene Tabs und zugängliche zuletzt verwendete Notizen</string>
     <string name="search_placeholder">Text in allen Notizen suchen…</string>
     <string name="clear_query">Suchanfrage löschen</string>
@@ -136,7 +136,7 @@
     <string name="navigate_up">Nach oben</string>
     <string name="create_in_folder">Im Ordner erstellen</string>
     <string name="new_md_note_menu">Neue Markdown-Notiz (.md)</string>
-    <string name="new_smd_note_menu">Neue portable Notiz (.smd)</string>
+    <string name="new_smd_note_menu">Neue portable Notiz (.reze)</string>
     <string name="new_subfolder">Neuer Unterordner</string>
     <string name="close_folder">Ordner schließen</string>
     <string name="up_to">Hoch zu %1$s</string>
@@ -164,7 +164,7 @@
     <string name="expand_item">%1$s ausklappen</string>
     <string name="heading_level">Überschrift Ebene %1$d</string>
     <string name="no_note_open">Keine Notiz geöffnet</string>
-    <string name="empty_description">Beginne eine neue Notiz, öffne eine Markdown- oder .smd-Datei oder durchsuche einen Ordner.</string>
+    <string name="empty_description">Beginne eine neue Notiz, öffne eine Markdown- oder .reze-Datei oder durchsuche einen Ordner.</string>
     <string name="new_note">Neue Notiz</string>
     <string name="open_file">Datei öffnen</string>
     <string name="browse_folders">Ordner durchsuchen</string>

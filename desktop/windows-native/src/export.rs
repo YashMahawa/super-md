@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 pub enum Format {
     Pdf { light_accent: Option<String>, options: Option<String> },
     Obsidian,
-    /// One editable .smd file with the note's images inside.
+    /// One editable .reze file with the note's images inside.
     Portable,
 }
 

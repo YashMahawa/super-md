@@ -91,7 +91,7 @@
     <string name="could_not_keep_disk_version">ディスク上のバージョンのコピーを残せなかったため、何も上書きしていません: %1$s</string>
     <string name="restore">復元</string>
     <string name="search_across_notes">すべてのノートを検索</string>
-    <string name="search_scope_folder">開いているタブとフォルダ内のノート (.md, .smd, .fmd, .markdown, .txt) を検索します</string>
+    <string name="search_scope_folder">開いているタブとフォルダ内のノート (.md, .reze, .fmd, .markdown, .txt) を検索します</string>
     <string name="search_scope_no_folder">フォルダが開かれていません · 開いているタブとアクセス可能な最近のノートを検索中</string>
     <string name="search_placeholder">ノート全体からテキストを検索…</string>
     <string name="clear_query">検索語を消去</string>
@@ -135,7 +135,7 @@
     <string name="navigate_up">上の階層へ</string>
     <string name="create_in_folder">フォルダ内に作成</string>
     <string name="new_md_note_menu">新しい Markdown ノート (.md)</string>
-    <string name="new_smd_note_menu">新しいポータブルノート (.smd)</string>
+    <string name="new_smd_note_menu">新しいポータブルノート (.reze)</string>
     <string name="new_subfolder">新しいサブフォルダ</string>
     <string name="close_folder">フォルダを閉じる</string>
     <string name="up_to">%1$s へ上がる</string>
@@ -163,7 +163,7 @@
     <string name="expand_item">%1$s を展開</string>
     <string name="heading_level">見出しレベル %1$d</string>
     <string name="no_note_open">開いているノートはありません</string>
-    <string name="empty_description">新しいノートを始めるか、Markdown や .smd ファイルを開くか、フォルダを参照してください。</string>
+    <string name="empty_description">新しいノートを始めるか、Markdown や .reze ファイルを開くか、フォルダを参照してください。</string>
     <string name="new_note">新しいノート</string>
     <string name="open_file">ファイルを開く</string>
     <string name="browse_folders">フォルダを参照</string>

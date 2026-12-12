@@ -92,7 +92,7 @@ internal class AgentWindowController(
         val filename = rawName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[\\u0000-\\u001f\\u007f]"), "").take(256)
         require(filename.isNotBlank()) { "Android did not provide a valid export filename" }
-        val mimeType = when (format) { "pdf" -> "application/pdf"; "smd" -> "application/vnd.supermd.smd"; "mdzip" -> "application/zip"; else -> "text/markdown" }
+        val mimeType = when (format) { "pdf" -> "application/pdf"; "smd", "reze" -> "application/vnd.reze"; "mdzip" -> "application/zip"; else -> "text/markdown" }
         val artifact = AgentExportArtifact(uri, filename, format, mimeType, bytes, digest, System.currentTimeMillis())
         agentExportArtifacts[jobId] = artifact
         agentExportJobs[jobId] = JSONObject().put("jobId", jobId).put("status", "completed").put("phase", "completed")

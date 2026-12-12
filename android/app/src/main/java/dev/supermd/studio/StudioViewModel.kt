@@ -2424,7 +2424,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
      * Copies the pictures [content] links from outside its portable bundle
      * (beside the note in its folder, a granted linked file or a data: URI)
      * into [assets] under fresh `assets/` names and returns the Markdown
-     * pointing at them, so a .smd carries every picture it shows. Pictures
+     * pointing at them, so a .reze carries every picture it shows. Pictures
      * that cannot be read (no folder access yet) and remote ones stay links.
      */
     internal fun embedExternalImages(note: Note, content: String, assets: JSONObject): String {
@@ -2462,7 +2462,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         val all = runCatching { collectNativePortableAssets(note.copy(content = content)) }.getOrDefault(JSONObject())
         if (!pdf) all else JSONObject().apply { all.keys().forEach { key -> if (Regex("[a-zA-Z0-9_.-]+").matches(key)) put(key, all.get(key)) } }
     }
-    /** Writes [note] as a portable .smd to the destination or share target already chosen. */
+    /** Writes [note] as a portable .reze to the destination or share target already chosen. */
     fun exportPortable(note: Note = mutable.value.active) = viewModelScope.launch {
         try {
             val assets = nativeExportAssets(note)
@@ -2820,7 +2820,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             }
             val guardDisk = uri == null && !forceOverwrite && (manualGuard || expectedRevision != null)
             val savedResult = withContext(Dispatchers.IO) {
-                require(!note.portable || uri != null) { "Use portable save for this SMD file" }
+                require(!note.portable || uri != null) { "Use portable save for this Reze file" }
                 val destination = if (uri != null) prepareExportDestination(target, NativeExportFormat.MARKDOWN, allowRename = true) else resolveVerifiedWriteDestination(target)
                 if (guardDisk && !diskMatchesBaseline(destination, note)) throw ExternalConflictDetectedException()
                 copyAttachments(note, destination)
@@ -2940,8 +2940,8 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                         require(findDuplicateProjectedChild(resolvedParent.children, resolvedParent.treeUri, fileName) == null) {
                             "'$fileName' already exists in this folder"
                         }
-                        val mime = if (portable) "application/vnd.supermd.smd" else "text/markdown"
-                        val staged = if (portable) File(getApplication<Application>().cacheDir, "create-smd-${UUID.randomUUID()}.smd") else null
+                        val mime = if (portable) "application/vnd.reze" else "text/markdown"
+                        val staged = if (portable) File(getApplication<Application>().cacheDir, "create-reze-${UUID.randomUUID()}.reze") else null
                         try {
                             val assetDir = if (staged != null) {
                                 staged.outputStream().use { media.writeFmd(it, "", JSONObject()) }
@@ -3589,7 +3589,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
             require(mutable.value.activeId == id) { "Select the target tab before replacing its image" }
             val revision = agentContentRevision(note.content)
             require(revision.equals(expectedRevision, ignoreCase = true)) { "The document changed; read it again before replacing an image" }
-            require(note.portable && note.uri != null && note.saved == note.content) { "Image replacement requires a saved, unchanged portable .smd note" }
+            require(note.portable && note.uri != null && note.saved == note.content) { "Image replacement requires a saved, unchanged portable .reze note" }
             val sourceList = JSONArray(markdownImageSourcesJson(note.content))
             val linkedAssets = (0 until sourceList.length()).map { sourceList.getString(it) }.distinct().filter(media::validKey)
             val resolvedAssetName = linkedAssets.firstOrNull { source ->
@@ -3689,7 +3689,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
                     .put("body", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
             }
             require(mutable.value.activeId == id) { "Select the target tab before attaching its image" }
-            require(note.portable && note.uri != null && note.saved == note.content) { "Attaching an image requires a saved, unchanged portable .smd note" }
+            require(note.portable && note.uri != null && note.saved == note.content) { "Attaching an image requires a saved, unchanged portable .reze note" }
             val rawName = request.getString("assetName")
             val filename = rawName.removePrefix("assets/")
             require(isValidPortableAssetFilename(filename)) { "Asset name must be a simple filename" }
@@ -3778,7 +3778,7 @@ class StudioViewModel(app: Application, val workspaceKey: String = "main") : And
         val sources = JSONArray(markdownImageSourcesJson(note.content))
         val local = (0 until sources.length()).map { sources.getString(it) }.distinct().mapNotNull { source -> media.local(source, note.assetDirectory)?.let { source to it } }
         if (local.isEmpty()) return
-        val tree = destinationTree ?: mutable.value.folder?.let(Uri::parse) ?: error("Images need a containing folder permission. Choose a folder destination or export a single portable .smd file instead.")
+        val tree = destinationTree ?: mutable.value.folder?.let(Uri::parse) ?: error("Images need a containing folder permission. Choose a folder destination or export a single portable .reze file instead.")
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val targetId = DocumentsContract.getDocumentId(destination)
         require(targetId.startsWith("$rootId/")) { "Open the destination folder, or export a portable .fmd file to include images." }

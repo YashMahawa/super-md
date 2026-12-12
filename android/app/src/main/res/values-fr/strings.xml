@@ -93,7 +93,7 @@
     <string name="could_not_keep_disk_version">Impossible de conserver une copie de la version du disque ; rien n’a été écrasé : %1$s</string>
     <string name="restore">Restaurer</string>
     <string name="search_across_notes">Rechercher dans toutes les notes</string>
-    <string name="search_scope_folder">Parcourt les onglets ouverts et les notes du dossier (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">Parcourt les onglets ouverts et les notes du dossier (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">Aucun dossier ouvert · recherche dans les onglets ouverts et les notes récentes accessibles</string>
     <string name="search_placeholder">Rechercher du texte dans les notes…</string>
     <string name="clear_query">Effacer la recherche</string>
@@ -137,7 +137,7 @@
     <string name="navigate_up">Remonter</string>
     <string name="create_in_folder">Créer dans le dossier</string>
     <string name="new_md_note_menu">Nouvelle note Markdown (.md)</string>
-    <string name="new_smd_note_menu">Nouvelle note portable (.smd)</string>
+    <string name="new_smd_note_menu">Nouvelle note portable (.reze)</string>
     <string name="new_subfolder">Nouveau sous-dossier</string>
     <string name="close_folder">Fermer le dossier</string>
     <string name="up_to">Remonter à %1$s</string>
@@ -165,7 +165,7 @@
     <string name="expand_item">Développer %1$s</string>
     <string name="heading_level">Titre de niveau %1$d</string>
     <string name="no_note_open">Aucune note ouverte</string>
-    <string name="empty_description">Commencez une nouvelle note, ouvrez un fichier Markdown ou .smd, ou parcourez un dossier.</string>
+    <string name="empty_description">Commencez une nouvelle note, ouvrez un fichier Markdown ou .reze, ou parcourez un dossier.</string>
     <string name="new_note">Nouvelle note</string>
     <string name="open_file">Ouvrir un fichier</string>
     <string name="browse_folders">Parcourir les dossiers</string>

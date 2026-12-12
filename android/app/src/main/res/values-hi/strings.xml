@@ -92,7 +92,7 @@
     <string name="could_not_keep_disk_version">डिस्क वाले संस्करण की कॉपी नहीं रखी जा सकी, इसलिए कुछ भी ओवरराइट नहीं हुआ: %1$s</string>
     <string name="restore">पुनर्स्थापित करें</string>
     <string name="search_across_notes">सभी नोट्स में खोजें</string>
-    <string name="search_scope_folder">लाइव टैब और फ़ोल्डर के नोट्स खोजता है (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">लाइव टैब और फ़ोल्डर के नोट्स खोजता है (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">कोई फ़ोल्डर खुला नहीं · खुले टैब और उपलब्ध हाल के नोट्स में खोज रहा है</string>
     <string name="search_placeholder">सभी नोट्स में टेक्स्ट खोजें…</string>
     <string name="clear_query">खोज साफ़ करें</string>
@@ -136,7 +136,7 @@
     <string name="navigate_up">ऊपर जाएँ</string>
     <string name="create_in_folder">फ़ोल्डर में बनाएँ</string>
     <string name="new_md_note_menu">नया Markdown नोट (.md)</string>
-    <string name="new_smd_note_menu">नया पोर्टेबल नोट (.smd)</string>
+    <string name="new_smd_note_menu">नया पोर्टेबल नोट (.reze)</string>
     <string name="new_subfolder">नया सबफ़ोल्डर</string>
     <string name="close_folder">फ़ोल्डर बंद करें</string>
     <string name="up_to">%1$s पर जाएँ</string>
@@ -164,7 +164,7 @@
     <string name="expand_item">%1$s फैलाएँ</string>
     <string name="heading_level">शीर्षक स्तर %1$d</string>
     <string name="no_note_open">कोई नोट खुला नहीं है</string>
-    <string name="empty_description">नया नोट शुरू करें, Markdown या .smd फ़ाइल खोलें, या कोई फ़ोल्डर ब्राउज़ करें।</string>
+    <string name="empty_description">नया नोट शुरू करें, Markdown या .reze फ़ाइल खोलें, या कोई फ़ोल्डर ब्राउज़ करें।</string>
     <string name="new_note">नया नोट</string>
     <string name="open_file">फ़ाइल खोलें</string>
     <string name="browse_folders">फ़ोल्डर ब्राउज़ करें</string>

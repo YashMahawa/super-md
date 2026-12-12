@@ -91,7 +91,7 @@
     <string name="could_not_keep_disk_version">디스크 버전의 사본을 보관하지 못해 아무것도 덮어쓰지 않았습니다: %1$s</string>
     <string name="restore">복원</string>
     <string name="search_across_notes">모든 노트에서 검색</string>
-    <string name="search_scope_folder">열린 탭과 폴더의 노트(.md, .smd, .fmd, .markdown, .txt)를 검색합니다</string>
+    <string name="search_scope_folder">열린 탭과 폴더의 노트(.md, .reze, .fmd, .markdown, .txt)를 검색합니다</string>
     <string name="search_scope_no_folder">열린 폴더 없음 · 열린 탭과 접근 가능한 최근 노트를 검색합니다</string>
     <string name="search_placeholder">노트 전체에서 텍스트 검색…</string>
     <string name="clear_query">검색어 지우기</string>
@@ -135,7 +135,7 @@
     <string name="navigate_up">상위 폴더로</string>
     <string name="create_in_folder">폴더에 만들기</string>
     <string name="new_md_note_menu">새 Markdown 노트 (.md)</string>
-    <string name="new_smd_note_menu">새 휴대용 노트 (.smd)</string>
+    <string name="new_smd_note_menu">새 휴대용 노트 (.reze)</string>
     <string name="new_subfolder">새 하위 폴더</string>
     <string name="close_folder">폴더 닫기</string>
     <string name="up_to">%1$s(으)로 이동</string>
@@ -163,7 +163,7 @@
     <string name="expand_item">%1$s 펼치기</string>
     <string name="heading_level">%1$d단계 제목</string>
     <string name="no_note_open">열린 노트 없음</string>
-    <string name="empty_description">새 노트를 시작하거나, Markdown 또는 .smd 파일을 열거나, 폴더를 둘러보세요.</string>
+    <string name="empty_description">새 노트를 시작하거나, Markdown 또는 .reze 파일을 열거나, 폴더를 둘러보세요.</string>
     <string name="new_note">새 노트</string>
     <string name="open_file">파일 열기</string>
     <string name="browse_folders">폴더 둘러보기</string>

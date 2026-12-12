@@ -92,7 +92,7 @@
     <string name="could_not_keep_disk_version">ডিস্কের সংস্করণের কপি রাখা যায়নি, তাই কিছুই ওভাররাইট করা হয়নি: %1$s</string>
     <string name="restore">পুনরুদ্ধার করুন</string>
     <string name="search_across_notes">সব নোটে খুঁজুন</string>
-    <string name="search_scope_folder">খোলা ট্যাব ও ফোল্ডারের নোটে খোঁজে (.md, .smd, .fmd, .markdown, .txt)</string>
+    <string name="search_scope_folder">খোলা ট্যাব ও ফোল্ডারের নোটে খোঁজে (.md, .reze, .fmd, .markdown, .txt)</string>
     <string name="search_scope_no_folder">কোনো ফোল্ডার খোলা নেই · খোলা ট্যাব ও অ্যাক্সেসযোগ্য সাম্প্রতিক নোটে খোঁজা হচ্ছে</string>
     <string name="search_placeholder">নোটে লেখা খুঁজুন…</string>
     <string name="clear_query">খোঁজ মুছুন</string>
@@ -136,7 +136,7 @@
     <string name="navigate_up">উপরে যান</string>
     <string name="create_in_folder">ফোল্ডারে তৈরি করুন</string>
     <string name="new_md_note_menu">নতুন Markdown নোট (.md)</string>
-    <string name="new_smd_note_menu">নতুন পোর্টেবল নোট (.smd)</string>
+    <string name="new_smd_note_menu">নতুন পোর্টেবল নোট (.reze)</string>
     <string name="new_subfolder">নতুন সাবফোল্ডার</string>
     <string name="close_folder">ফোল্ডার বন্ধ করুন</string>
     <string name="up_to">%1$s-এ উঠুন</string>
@@ -164,7 +164,7 @@
     <string name="expand_item">%1$s প্রসারিত করুন</string>
     <string name="heading_level">স্তর %1$d শিরোনাম</string>
     <string name="no_note_open">কোনো নোট খোলা নেই</string>
-    <string name="empty_description">নতুন নোট শুরু করুন, Markdown বা .smd ফাইল খুলুন, অথবা কোনো ফোল্ডার ব্রাউজ করুন।</string>
+    <string name="empty_description">নতুন নোট শুরু করুন, Markdown বা .reze ফাইল খুলুন, অথবা কোনো ফোল্ডার ব্রাউজ করুন।</string>
     <string name="new_note">নতুন নোট</string>
     <string name="open_file">ফাইল খুলুন</string>
     <string name="browse_folders">ফোল্ডার ব্রাউজ করুন</string>
