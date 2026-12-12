@@ -461,16 +461,7 @@ impl Projection {
                 hide_drawn(edit, &(*dash..*dash + 1), &line, canvas, ink_text);
             }
             for (range, _) in &boxes {
-                hide_drawn(edit, range, &line, canvas, ink_text);
-                // `[x]` is wider than `[ ]` in the body font, which moved a
-                // ticked box (and its text) right: off the caret's line the
-                // hidden middle is a half-size mono cell, the same for both.
-                if !overlaps(range, &line) && range.end - range.start == 3 {
-                    let mut even = CHARFORMAT2W::default();
-                    face(&mut even, "JetBrains Mono");
-                    size(&mut even, (em * 15 / 2) as i32);
-                    apply(edit, &(range.start + 1..range.start + 2), even);
-                }
+                style_box(edit, range, &line, canvas, ink_text, em);
             }
             // Rendered blocks: their text hidden, their first line as tall
             // as Read's picture of them, the rest hairlines.
@@ -555,7 +546,7 @@ impl Projection {
                 hide_drawn(edit, &(*dash..*dash + 1), &line, canvas, text);
             }
             for (range, _) in self.boxes.iter().filter(|(range, _)| near(range)) {
-                hide_drawn(edit, range, &line, canvas, text);
+                style_box(edit, range, &line, canvas, text, self.em);
             }
         })
         .is_some()
@@ -808,6 +799,25 @@ unsafe fn paragraph(edit: HWND, range: &Range<i32>, mut format: PARAFORMAT2) {
 
 /// A drawn mark's own characters: in the page's colour (keeping their
 /// room) off the caret's line, in the text's on it.
+/// A task's `[ ]`/`[x]`: hidden under its drawn box off the caret's line.
+/// `[x]` is wider than `[ ]` in the body font, which moved a ticked box
+/// (and its text) right, so off the caret's line the middle is a half-size
+/// mono cell, the same for both; on the caret's line it reads as typed.
+unsafe fn style_box(edit: HWND, range: &Range<i32>, active: &Range<i32>, canvas: u32, text: u32, em: u32) {
+    hide_drawn(edit, range, active, canvas, text);
+    if range.end - range.start == 3 {
+        let mut even = CHARFORMAT2W::default();
+        if overlaps(range, active) {
+            face(&mut even, crate::fonts::body());
+            size(&mut even, (em * 15) as i32);
+        } else {
+            face(&mut even, "JetBrains Mono");
+            size(&mut even, (em * 15 / 2) as i32);
+        }
+        apply(edit, &(range.start + 1..range.start + 2), even);
+    }
+}
+
 unsafe fn hide_drawn(edit: HWND, range: &Range<i32>, active: &Range<i32>, canvas: u32, text: u32) {
     let mut style = CHARFORMAT2W::default();
     style.Base.dwMask = CFM_COLOR;
