@@ -106,11 +106,143 @@ pub fn backspace_marker(line: &str, caret: usize) -> Option<usize> {
     (!prefix.marker.is_empty() && caret == prefix.len).then(|| prefix.marker.chars().count())
 }
 
-/// Tab and Shift+Tab on a line: the new indent.
+/// Keep the quote leader in place. Whitespace after its last marker is
+/// indentation inside the quote, not indentation of the quote itself.
+fn indent_parts(line: &str) -> (&str, &str, &str) {
+    let prefix = LIST.find(line).unwrap().as_str();
+    let quote_end = prefix.rfind('>').map_or(0, |i| {
+        i + 1 + usize::from(line[i + 1..].starts_with([' ', '\t']))
+    });
+    let rest = &line[quote_end..];
+    let body = rest.trim_start_matches([' ', '\t']);
+    (&line[..quote_end], &rest[..rest.len() - body.len()], body)
+}
+
+/// Tab and Shift+Tab on a line: the prefix length and its replacement.
 pub fn shift_indent(line: &str, outdent: bool) -> (usize, String) {
-    let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
-    let width = indent.chars().count();
-    (width, if outdent { outdented(&indent) } else { format!("    {indent}") })
+    let (quote, indent, _) = indent_parts(line);
+    let next = if outdent { outdented(indent) } else { format!("    {indent}") };
+    (quote.len() + indent.len(), format!("{quote}{next}"))
+}
+
+/// Tab on whole lines selected by the host. The selection is in characters
+/// relative to these lines. Return None to let the editor handle literal Tab.
+pub fn indent_lines(before: &str, lines: &str, after: &str, selection: (usize, usize), out: bool) -> Option<Edit> {
+    use pulldown_cmark::{Event, Parser, Tag};
+
+    let first = lines.split('\n').next()?;
+    let (quote, indent, body) = indent_parts(first);
+    let marker = line_prefix(body).marker;
+    let listed = !marker.is_empty();
+    if !listed && !lines.contains('\n') && !(out && !indent.is_empty()) {
+        return None;
+    }
+    // Use Markdown's fence lengths, nesting and quote rules. Do not treat
+    // list-shaped code as a list or replace a selection spanning a fence.
+    let context = format!("{before}{lines}");
+    let code = Parser::new(&context).into_offset_iter().any(|(event, range)| {
+        matches!(event, Event::Start(Tag::CodeBlock(_))) && range.end > before.len()
+    });
+    let unchanged = || Edit { start: 0, end: lines.chars().count(), text: lines.into(), select: selection };
+    if code {
+        return (selection.0 != selection.1 || out).then(unchanged);
+    }
+
+    let mut level = indent.len();
+    let mut previous = None;
+    let mut parent = None;
+    let mut last_child = None;
+    if listed {
+        for line in before.lines().rev() {
+            let (q, spaces, content) = indent_parts(line);
+            if q != quote || line.trim().is_empty() { break; }
+            let prefix = line_prefix(content);
+            if spaces.len() > level {
+                if !prefix.marker.is_empty() && last_child.as_ref().is_none_or(|(depth, _)| spaces.len() < *depth) {
+                    last_child = Some((spaces.len(), prefix.marker));
+                }
+                continue;
+            }
+            if prefix.marker.is_empty() { break; }
+            if spaces.len() == level {
+                if previous.is_none() { previous = Some(prefix.marker); }
+                if !out { break; }
+            } else {
+                parent = Some((spaces.len(), prefix.marker));
+                break;
+            }
+        }
+        // The first item has no parent to nest under. Four spaces there
+        // would turn a top-level list into an indented code block.
+        if !out && previous.is_none() { return Some(unchanged()); }
+        level = if out {
+            parent.as_ref().map_or_else(|| outdented(indent).len(), |p| p.0)
+        } else {
+            let width = previous.as_deref()?.split('[').next()?.len();
+            last_child.as_ref().map_or(level + width.max(4), |p| p.0)
+        };
+        if level == indent.len() { return Some(unchanged()); }
+    }
+
+    let number = |s: &str| -> Option<(usize, char)> {
+        let digits = s.bytes().take_while(u8::is_ascii_digit).count();
+        let delimiter = s[digits..].chars().next()?;
+        matches!(delimiter, '.' | ')').then_some((s[..digits].parse().ok()?, delimiter))
+    };
+    let mut next = if out { parent } else { last_child }
+        .and_then(|(_, marker)| number(&marker)).map_or(1, |(n, _)| n + 1);
+    let mut replacement = Vec::new();
+    let mut caret = selection.0;
+    for line in lines.split('\n') {
+        let (q, spaces, content) = indent_parts(line);
+        let mut result = if listed && q == quote && spaces.len() >= indent.len() {
+            let mut tail = content.to_owned();
+            if spaces.len() == indent.len() && !line_prefix(content).marker.is_empty() {
+                if let Some((_, delimiter)) = number(content) {
+                    let digits = content.find(delimiter)?;
+                    tail.replace_range(..digits, &next.to_string());
+                    next += 1;
+                }
+            }
+            format!("{q}{}{}{tail}", " ".repeat(level), &spaces[indent.len()..])
+        } else {
+            let (width, prefix) = shift_indent(line, out);
+            format!("{prefix}{}", &line[width..])
+        };
+        if line.is_empty() { result.clear(); }
+        if replacement.is_empty() {
+            caret = (caret + result.chars().count()).saturating_sub(line.chars().count());
+        }
+        replacement.push(result);
+    }
+    let mut text = replacement.join("\n");
+    let select = if selection.0 == selection.1 { (caret, caret) } else { (0, text.chars().count()) };
+    let mut end = lines.chars().count();
+    // Move the item's indented continuation and children with it. Once
+    // back at the outer level only update adjacent ordered siblings.
+    if listed {
+        let mut following = after.split('\n').skip(1).peekable();
+        while let Some(line) = following.peek() {
+            let Some(rest) = line.strip_prefix(quote) else { break };
+            let Some(child) = rest.strip_prefix(indent) else { break };
+            if !child.starts_with([' ', '\t']) || child.trim().is_empty() { break; }
+            text.push_str(&format!("\n{quote}{}{child}", " ".repeat(level)));
+            end += 1 + line.chars().count();
+            following.next();
+        }
+        if let Some((start, delimiter)) = number(&marker) {
+            let mut n = if out { next } else { start };
+            for line in following {
+                let (q, spaces, body) = indent_parts(line);
+                let Some((_, sep)) = number(&line_prefix(body).marker) else { break };
+                if q != quote || spaces.len() != level.min(indent.len()) || sep != delimiter { break; }
+                text.push_str(&format!("\n{q}{spaces}{n}{}", &body[body.find(sep)?..]));
+                end += 1 + line.chars().count();
+                n += 1;
+            }
+        }
+    }
+    Some(Edit { start: 0, end, text, select })
 }
 
 fn is_word(c: char) -> bool {
@@ -903,7 +1035,34 @@ mod tests {
         assert_eq!(backspace_marker("  - [ ] ", 8), Some(6));
         assert_eq!(backspace_marker("- x", 3), None);
         assert_eq!(shift_indent("- a", false), (0, "    ".into()));
+        assert_eq!(shift_indent("> - a", false), (2, ">     ".into()));
+        assert_eq!(shift_indent(">     - a", true), (6, "> ".into()));
         assert_eq!(shift_indent("      - a", true), (6, "  ".into()));
+    }
+
+    #[test]
+    fn tab_respects_markdown_structure() {
+        let change = |before: &str, line: &str, after: &str, out| {
+            let caret = line.chars().count();
+            indent_lines(before, line, after, (caret, caret), out)
+        };
+        let nested = change("1. A\n", "2. β", "\n3. C\n\nBody", false).unwrap();
+        assert_eq!(nested.text, "    1. β\n2. C");
+        assert_eq!(nested.end, 9);
+        let children = change("1. A\n", "2. B", "\n    - child\n3. C", false).unwrap();
+        assert_eq!(children.text, "    1. B\n        - child\n2. C");
+        let multiple = indent_lines("1. A\n", "2. B\n3. C", "\n4. D", (0, 9), false).unwrap();
+        assert_eq!(multiple.text, "    1. B\n    2. C\n2. D");
+        assert_eq!(multiple.select, (0, 17));
+        assert_eq!(nested.select, (8, 8));
+        let lifted = change("1. A\n", "    1. β", "\n2. C", true).unwrap();
+        assert_eq!(lifted.text, "2. β\n3. C");
+        assert_eq!(change("> 1. A\n", "> 2. B", "", false).unwrap().text, ">     1. B");
+        assert_eq!(change("1) A\n    1) B\n", "2) C", "", false).unwrap().text, "    2) C");
+        assert_eq!(change("", "- first", "", false).unwrap().text, "- first");
+        assert!(change("~~~~rust\n~~~\n", "- code", "", false).is_none());
+        assert!(change("> ```\n", "> 2. code", "", false).is_none());
+        assert_eq!(change("```\n    - code\n```\n- a\n", "- b", "", false).unwrap().text, "    - b");
     }
 
     #[test]

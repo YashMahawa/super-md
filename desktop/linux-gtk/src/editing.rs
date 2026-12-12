@@ -343,16 +343,20 @@ fn on_key(document: &Rc<DocumentWindow>, state: &Rc<Editing>, key: gdk::Key, mod
         gdk::Key::Tab | gdk::Key::ISO_Left_Tab | gdk::Key::KP_Tab => {
             let outdent = shift || key == gdk::Key::ISO_Left_Tab;
             let (from, to) = selection(&buffer);
-            let (start, end) = line_span(&buffer, from, to);
-            let line = slice(&buffer, start, end);
-            let listed = edit::line_prefix(&line).marker.len() > 0;
-            if !listed && !line.contains('\n') && !(outdent && line.starts_with([' ', '\t'])) {
+            // A selection ending at column zero excludes that last line.
+            let last = if from < to && buffer.iter_at_offset(to).starts_line() { to - 1 } else { to };
+            let (start, end) = line_span(&buffer, from, last);
+            let lines = slice(&buffer, start, end);
+            let after = slice(&buffer, end, buffer.char_count());
+            let select = ((from - start) as usize, (to.min(end) - start) as usize);
+            let Some(change) = edit::indent_lines(&slice(&buffer, 0, start), &lines, &after, select, outdent) else {
                 return false;
+            };
+            let old = slice(&buffer, start, start + change.end as i32);
+            if old != change.text {
+                apply(&buffer, start, &old, &change.text, change.select);
+                scroll_to_caret(document);
             }
-            per_line(document, |line| {
-                let (width, indent) = edit::shift_indent(line, outdent);
-                format!("{indent}{}", line.chars().skip(width).collect::<String>())
-            });
             true
         }
         gdk::Key::BackSpace if !selected => {
