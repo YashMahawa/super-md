@@ -348,9 +348,6 @@ struct Document {
     /// were made since the note last loaded, so the editor can undo them.
     settled: Option<String>,
     native_from: usize,
-    /// Images pasted or dropped before the first save, kept in the new-note
-    /// folder (`assets/…`); the first save moves them beside the note.
-    untitled_assets: Vec<String>,
 }
 
 impl Document {
@@ -3179,11 +3176,8 @@ impl Window {
         let result = match document.file.as_mut() {
             Some(note) => note.insert_asset(bytes, name_hint),
             None => match crate::session::new_note_folder() {
-                Some(folder) => storage::insert_untitled_asset(&folder, bytes, name_hint).inspect(|target| {
-                    if !document.untitled_assets.contains(target) {
-                        document.untitled_assets.push(target.clone());
-                    }
-                }),
+                // Its first save finds the picture again from its link.
+                Some(folder) => storage::insert_untitled_asset(&folder, bytes, name_hint),
                 None => Err(anyhow::anyhow!("Choose a new note location in Settings › Writing first.")),
             },
         };
@@ -4694,23 +4688,28 @@ impl Window {
             };
             let first = self.document.borrow().file.is_none();
             let created = storage::create(&path, text.clone(), self.document.borrow().file.as_ref());
-            // A note's first save takes the images it was given while unsaved.
-            let assets = std::mem::take(&mut self.document.borrow_mut().untitled_assets);
+            // A note's first save takes the pictures it was given while
+            // unsaved. They are read from its text, so a note restored from
+            // drafts after a restart takes them too.
             match (created, crate::session::new_note_folder()) {
-                (Ok(mut note), Some(folder)) if first && !assets.is_empty() => {
-                    let adopted = storage::adopt_untitled_assets(&mut note, &folder, &assets)
-                        .and_then(|()| if matches!(note.note.as_ref(), smd_portable::Note::Portable { .. }) { note.save(text) } else { Ok(()) });
-                    if let Err(error) = adopted {
-                        message(parent, &format!("Could not move the note’s images. {error:#}"), MB_OK | MB_ICONERROR);
+                (Ok(mut note), Some(folder)) if first => {
+                    let others: Vec<String> = self
+                        .inactive
+                        .borrow()
+                        .iter()
+                        .filter_map(|other| other.draft.clone().or_else(|| other.file.as_ref().map(|file| file.markdown().to_owned())))
+                        .collect();
+                    let pictures = storage::untitled_pictures(&folder, &text, &others);
+                    if !pictures.is_empty() {
+                        let adopted = storage::adopt_untitled_assets(&mut note, &folder, &pictures)
+                            .and_then(|()| if matches!(note.note.as_ref(), smd_portable::Note::Portable { .. }) { note.save(text) } else { Ok(()) });
+                        if let Err(error) = adopted {
+                            message(parent, &format!("Could not move the note’s images. {error:#}"), MB_OK | MB_ICONERROR);
+                        }
                     }
                     Ok(Some(note))
                 }
-                (created, _) => {
-                    if created.is_err() {
-                        self.document.borrow_mut().untitled_assets = assets;
-                    }
-                    created.map(Some)
-                }
+                (created, _) => created.map(Some),
             }
         } else {
             let mut doc = self.document.borrow_mut();

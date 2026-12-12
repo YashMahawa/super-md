@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
+use smd_document::held::HeldPicture;
 use smd_portable::{Note, PortableDocument, MAX_FILE};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -175,19 +176,37 @@ pub fn insert_untitled_asset(folder: &Path, bytes: &[u8], name_hint: &str) -> Re
     Ok(target)
 }
 
-/// After an Untitled note's first save: the images it stored under `from`
-/// move beside it (or into it, when it is portable) at the same `assets/…`
-/// paths, so its links keep working. The caller saves a portable note again.
-pub fn adopt_untitled_assets(note: &mut OpenNote, from: &Path, assets: &[String]) -> Result<()> {
-    for target in assets {
-        let source = from.join(target);
+/// The pictures an Untitled note holds in `from` (the new-note folder),
+/// read from its `text` so a note restored from drafts after a restart
+/// takes them too. `others` are the texts of the other open notes: a
+/// picture one of them, or a note kept in `from`, still mentions is copied
+/// rather than moved.
+pub fn untitled_pictures(from: &Path, text: &str, others: &[String]) -> Vec<HeldPicture> {
+    let kept = smd_document::held::notes_in(from);
+    let others: Vec<&str> = others.iter().chain(&kept).map(String::as_str).collect();
+    smd_document::held::held_pictures(text, &others)
+}
+
+/// After an Untitled note's first save: the pictures it holds under `from`
+/// (see `untitled_pictures`) move beside it (or into it, when it is
+/// portable) at the same `assets/…` paths, so its links keep working; one
+/// still used elsewhere is copied and stays. The caller saves a portable
+/// note again.
+pub fn adopt_untitled_assets(note: &mut OpenNote, from: &Path, held: &[HeldPicture]) -> Result<()> {
+    for picture in held {
+        let source = from.join(&picture.target);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
         let Ok(bytes) = fs::read(&source) else { continue };
-        let beside = note.path.parent().map(|parent| parent.join(target));
+        let beside = note.path.parent().map(|parent| parent.join(&picture.target));
         if beside.as_deref() == Some(source.as_path()) {
             continue;
         }
-        note.adopt_asset(target, &bytes)?;
-        let _ = fs::remove_file(&source);
+        note.adopt_asset(&picture.target, &bytes)?;
+        if !picture.keep {
+            let _ = fs::remove_file(&source);
+        }
     }
     let _ = fs::remove_dir(from.join("assets"));
     Ok(())
@@ -356,7 +375,7 @@ mod tests {
         let course = temp.path().join("Course");
         fs::create_dir_all(&course).unwrap();
         let mut note = create(&course.join("note.md"), format!("![Image]({target})"), None).unwrap();
-        adopt_untitled_assets(&mut note, &new_notes, std::slice::from_ref(&target)).unwrap();
+        adopt_untitled_assets(&mut note, &new_notes, &[held(&target, false)]).unwrap();
         assert_eq!(fs::read(course.join(&target)).unwrap(), png);
         assert!(!new_notes.join(&target).exists());
 
@@ -365,14 +384,87 @@ mod tests {
         let bundle = course.join("bundle.smd");
         let text = format!("![Image]({target})");
         let mut note = create(&bundle, text.clone(), None).unwrap();
-        adopt_untitled_assets(&mut note, &new_notes, std::slice::from_ref(&target)).unwrap();
+        adopt_untitled_assets(&mut note, &new_notes, &[held(&target, false)]).unwrap();
         note.save(text).unwrap();
         let reopened = OpenNote::open(&bundle).unwrap();
         let Note::Portable { document, .. } = reopened.note.as_ref() else {
             panic!("Expected a bundle")
         };
         assert_eq!(smd_portable::image_bytes(&document.assets[&target]).unwrap().1, png);
-        assert!(adopt_untitled_assets(&mut note, &new_notes, &["../escape.png".into()]).is_ok());
+        assert!(adopt_untitled_assets(&mut note, &new_notes, &[held("../escape.png", false)]).is_ok());
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+    fn held(target: &str, keep: bool) -> HeldPicture {
+        HeldPicture { target: target.to_owned(), keep }
+    }
+
+    /// After a restart nothing remembers which pictures an Untitled note was
+    /// given: its first save reads them from the text it was restored with,
+    /// and copies one that another note still links.
+    #[test]
+    fn a_restored_untitled_note_takes_its_pictures_on_first_save() {
+        let temp = tempfile::tempdir().unwrap();
+        let new_notes = temp.path().join("Downloads");
+        let course = temp.path().join("Course");
+        fs::create_dir_all(new_notes.join("assets")).unwrap();
+        fs::create_dir_all(&course).unwrap();
+        for name in ["shot-1.png", "shared-2.png", "saved-3.png", "stray-4.png"] {
+            fs::write(new_notes.join("assets").join(name), [PNG, name.as_bytes()].concat()).unwrap();
+        }
+        // A note saved in the new-note folder uses one picture.
+        fs::write(new_notes.join("Lecture.md"), "![x](assets/saved-3.png)").unwrap();
+        let restored = "# Draft\n\n![Image](assets/shot-1.png)\n\n![Image](assets/shared-2.png)\n\n![Image](assets/saved-3.png)\n";
+        // Another open Untitled note still links one of them.
+        let others = ["![Image](assets/shared-2.png)".to_owned()];
+        let pictures = untitled_pictures(&new_notes, restored, &others);
+        assert_eq!(
+            pictures,
+            [held("assets/shot-1.png", false), held("assets/shared-2.png", true), held("assets/saved-3.png", true)]
+        );
+        let mut note = create(&course.join("note.md"), restored.to_owned(), None).unwrap();
+        adopt_untitled_assets(&mut note, &new_notes, &pictures).unwrap();
+        for name in ["shot-1.png", "shared-2.png", "saved-3.png"] {
+            assert_eq!(fs::read(course.join("assets").join(name)).unwrap(), [PNG, name.as_bytes()].concat(), "{name} beside the note");
+        }
+        // Moved when only this note used it; copied where others still link it.
+        assert!(!new_notes.join("assets/shot-1.png").exists());
+        assert!(new_notes.join("assets/shared-2.png").exists());
+        assert!(new_notes.join("assets/saved-3.png").exists());
+        // A picture the note does not link never moves.
+        assert!(new_notes.join("assets/stray-4.png").exists());
+        assert!(!course.join("assets/stray-4.png").exists());
+
+        // Saved as a portable note: a shared picture goes inside it and stays.
+        let shared = "![Image](assets/shared-2.png)";
+        let bundle = course.join("bundle.fmd");
+        let mut note = create(&bundle, shared.to_owned(), None).unwrap();
+        let pictures = untitled_pictures(&new_notes, shared, &others);
+        assert_eq!(pictures, [held("assets/shared-2.png", true)]);
+        adopt_untitled_assets(&mut note, &new_notes, &pictures).unwrap();
+        note.save(shared.to_owned()).unwrap();
+        let reopened = OpenNote::open(&bundle).unwrap();
+        let Note::Portable { document, .. } = reopened.note.as_ref() else {
+            panic!("Expected a bundle")
+        };
+        assert!(document.assets.contains_key("assets/shared-2.png"));
+        assert!(new_notes.join("assets/shared-2.png").exists());
+    }
+
+    /// Saved straight into the new-note folder: its pictures are already
+    /// beside it and stay where they are.
+    #[test]
+    fn an_untitled_note_saved_in_the_new_note_folder_keeps_its_pictures() {
+        let temp = tempfile::tempdir().unwrap();
+        let new_notes = temp.path().join("Downloads");
+        fs::create_dir_all(new_notes.join("assets")).unwrap();
+        fs::write(new_notes.join("assets/shot-1.png"), b"png").unwrap();
+        let text = "![Image](assets/shot-1.png)";
+        let mut note = create(&new_notes.join("note.md"), text.to_owned(), None).unwrap();
+        let pictures = untitled_pictures(&new_notes, text, &[]);
+        adopt_untitled_assets(&mut note, &new_notes.canonicalize().unwrap(), &pictures).unwrap();
+        assert_eq!(fs::read(new_notes.join("assets/shot-1.png")).unwrap(), b"png");
     }
 
     #[test]
