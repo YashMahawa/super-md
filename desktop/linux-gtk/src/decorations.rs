@@ -297,6 +297,8 @@ mod imp {
         pub(super) jump_ticking: std::cell::Cell<bool>,
         pub(super) copied_math: RefCell<Vec<(gtk::TextMark, String)>>,
         /// Each code block's span (header to end) and source, for copying.
+        pub(super) folds: RefCell<std::collections::HashMap<usize, bool>>,
+        pub(super) summaries: RefCell<Vec<glib::WeakRef<gtk::Button>>>,
         pub(super) code_sources: RefCell<Vec<(gtk::TextMark, gtk::TextMark, String)>>,
         pub(super) projection: RefCell<std::rc::Weak<crate::live_projection::Projection>>,
         pub(super) properties: RefCell<Option<gtk::Widget>>,
@@ -756,6 +758,7 @@ mod imp {
 
 /// A code block's summary line, mounted at its U+FFFC placeholder.
 pub(super) struct CodeHeader {
+    pub number: usize,
     pub offset: i32,
     pub end: i32,
     pub language: String,
@@ -940,6 +943,7 @@ impl ReaderView {
         self.imp().display_math.borrow_mut().clear();
         self.imp().copied_math.borrow_mut().clear();
         self.imp().code_sources.borrow_mut().clear();
+        self.imp().summaries.borrow_mut().clear();
         // Drop the edited block's marks while their buffer is still alive.
         self.set_active_block(None);
         self.set_buffer(Some(buffer));
@@ -1253,7 +1257,9 @@ impl ReaderView {
             let block = gtk::Box::new(gtk::Orientation::Vertical, 0);
             block.add_css_class("code-block-widget");
             block.append(&widget);
-            let open = Rc::new(std::cell::Cell::new(lines <= 12));
+            let number = header.number;
+            let initial = self.imp().folds.borrow().get(&number).copied().unwrap_or(lines <= 12);
+            let open = Rc::new(std::cell::Cell::new(initial));
             let set_open = {
                 let buffer = buffer.clone();
                 let collapsed = collapsed.clone();
@@ -1289,10 +1295,12 @@ impl ReaderView {
                 let view = self.downgrade();
                 let open = open.clone();
                 let set_open = set_open.clone();
+                self.imp().summaries.borrow_mut().push(summary.downgrade());
                 summary.connect_clicked(move |_| {
                     open.set(!open.get());
                     set_open(open.get());
                     if let Some(view) = view.upgrade() {
+                        view.imp().folds.borrow_mut().insert(number, open.get());
                         view.queue_draw();
                     }
                 });
@@ -1441,6 +1449,18 @@ impl ReaderView {
         }
         if let Some(projection) = self.imp().projection.borrow().upgrade() {
             projection.resize_tables(width);
+        }
+    }
+
+    pub(super) fn reveal_code(&self, target: &gtk::TextIter) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let buffer = self.buffer();
+        let index = self.imp().code_sources.borrow().iter().position(|(start, end, _)| {
+            buffer.iter_at_mark(start) <= *target && *target < buffer.iter_at_mark(end)
+        });
+        let button = index.and_then(|i| self.imp().summaries.borrow().get(i)?.upgrade());
+        if let Some(button) = button.filter(|b| !b.has_css_class("open")) {
+            button.emit_clicked();
         }
     }
 
@@ -1930,4 +1950,34 @@ pub(super) fn strip_math_delimiters(source: &str) -> String {
         }
     }
     text.to_owned()
+}
+
+#[cfg(test)]
+mod code_fold_tests {
+    use super::*;
+    use gtk::subclass::prelude::ObjectSubclassIsExt;
+
+    #[gtk::test]
+    fn fold_choice_survives_a_fresh_reader_buffer() {
+        let view = ReaderView::new();
+        let reader = view.downcast_ref::<ReaderView>().unwrap();
+        let note = format!("```rust\n{}```\n", "let n = 3;\n".repeat(16));
+        let blocks = smd_document::rich_presentation_html(&note);
+        let mount = || {
+            let (buffer, _, decorations, _, headers, _) = crate::preview_buffer(&blocks, 18.0, false, false);
+            reader.install(&buffer, decorations);
+            reader.mount_code(headers, None);
+            let widget = reader.imp().code.borrow()[0].clone();
+            widget.first_child().unwrap().first_child().and_downcast::<gtk::Button>().unwrap()
+        };
+        let first = mount();
+        assert!(!first.has_css_class("open"));
+        first.emit_clicked();
+        assert!(first.has_css_class("open"));
+        let second = mount();
+        assert!(second.has_css_class("open"));
+        second.emit_clicked();
+        reader.reveal_code(&reader.buffer().iter_at_offset(2));
+        assert!(second.has_css_class("open"));
+    }
 }

@@ -183,14 +183,7 @@ impl Outline {
                 let preview = reading_buffer.map(|buffer| {
                     buffer.create_mark(None, &buffer.iter_at_offset(heading.preview), true)
                 });
-                let slug = heading_slug(&heading.title);
-                let prior = counts.entry(slug.clone()).or_insert(0);
-                let id = if *prior == 0 {
-                    slug
-                } else {
-                    format!("{slug}-{prior}")
-                };
-                *prior += 1;
+                let id = heading_id(&heading.title, &mut counts);
                 (
                     format!("{}\t{}", heading.level, heading.title),
                     Entry {
@@ -293,7 +286,15 @@ fn jump(
     }
 }
 
-fn heading_slug(title: &str) -> String {
+pub(super) fn heading_id(title: &str, counts: &mut std::collections::HashMap<String, usize>) -> String {
+    let slug = heading_slug(title);
+    let prior = counts.entry(slug.clone()).or_default();
+    let id = if *prior == 0 { slug } else { format!("{slug}-{prior}") };
+    *prior += 1;
+    id
+}
+
+pub(super) fn heading_slug(title: &str) -> String {
     let normalized = glib::normalize(title, glib::NormalizeMode::AllCompose);
     let clean: String = normalized
         .to_lowercase()

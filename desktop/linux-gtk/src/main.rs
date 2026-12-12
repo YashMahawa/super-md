@@ -2085,23 +2085,17 @@ glib::ControlFlow::Break
         if heading.trim().is_empty() {
             return;
         }
-        // `\ref{x}` / `\eqref{x}`: the equation carrying `\label{x}`.
-        if let Some(label) = heading.trim().strip_prefix("eq-") {
-            let text = self.text();
-            let found = regex::Regex::new(&format!(r"\\label\s*\{{\s*{}\s*\}}", regex::escape(label)))
-                .ok()
-                .and_then(|pattern| pattern.find(&text))
-                .map(|found| text[..found.start()].rfind("$$").unwrap_or(found.start()));
-            match found {
-                Some(offset) => self.open_offset(offset),
-                None => self.notify(tr("Linked block not found.")),
+        let text = self.text();
+        let blocks = smd_document::rich_presentation_html(&text);
+        if let Some((index, byte)) = reference_target(&blocks, &text, heading.trim()) {
+            if reveal_sections(&blocks, index, &mut self.details_toggled.borrow_mut()) {
+                self.rendered_revision.set(None);
             }
+            self.open_offset(text[..byte].chars().count());
             return;
         }
-        if let Some(id) = heading.trim().strip_prefix('^') {
-            if !self.open_block(id) {
-                self.notify(tr("Linked block not found."));
-            }
+        if heading.trim().starts_with('^') {
+            self.notify(tr("Linked block not found."));
             return;
         }
         if self.preview.is_mapped() && self.rendered_revision.get() != Some(self.revision.get()) {
@@ -2121,15 +2115,6 @@ glib::ControlFlow::Break
         }
     }
 
-    /// Scroll to the line carrying `^id` (a block reference), in the
-    /// reader through the block anchors, in the editor at its line.
-    fn open_block(&self, id: &str) -> bool {
-        let text = self.text();
-        let Some(offset) = smd_document::editing::block_offset(&text, id) else { return false };
-        self.open_offset(offset);
-        true
-    }
-
     /// Scroll the reader (or the editor) to a source offset.
     fn open_offset(&self, offset: usize) {
         if self.preview.is_mapped() {
@@ -2138,7 +2123,9 @@ glib::ControlFlow::Break
             }
             let at = self.anchors().into_iter().take_while(|(_, source)| *source <= offset as i32).last().map_or(0, |(at, _)| at);
             if let Some(reader) = self.preview.downcast_ref::<decorations::ReaderView>() {
-                reader.jump(&self.preview.buffer().iter_at_offset(at), 0.06);
+                let target = self.preview.buffer().iter_at_offset(at);
+                reader.reveal_code(&target);
+                reader.jump(&target, 0.06);
             }
         } else if self.editor.is_mapped() {
             let at = self.projection.get().map_or(offset as i32, |projection| projection.to_view(offset as i32));
@@ -2907,6 +2894,7 @@ fn preview_buffer_with(
     let mut details_seen = 0usize;
     let mut hidden_until = 0usize;
     // Foldable callouts (`[!kind]-`/`[!kind]+`), numbered apart from `<details>`.
+    let mut code_seen = 0;
     let mut callouts_seen = 0usize;
     // Their title blocks, with the chevron (and folded to the title), made
     // first: links borrow from the runs until the end.
@@ -2925,6 +2913,13 @@ fn preview_buffer_with(
             details_seen += 1;
             (details_seen - 1, details.open != toggled.contains(&(details_seen - 1)), details.body)
         });
+        // Keep disclosure IDs stable when an enclosing section is hidden.
+        if block.kind == BlockKind::Code {
+            code_seen += 1;
+        }
+        if block.callout_start.is_some() && block.callout_fold.is_some() {
+            callouts_seen += 1;
+        }
         if index < hidden_until {
             // Inside a closed section; a callout ending there ends here.
             if block.callout_end {
@@ -2956,7 +2951,6 @@ fn preview_buffer_with(
         // A foldable callout: its title toggles it; folded, only the title
         // shows and the callout's other blocks are skipped (as `<details>`).
         let callout_fold = block.callout_start.as_ref().and(block.callout_fold).map(|initial| {
-            callouts_seen += 1;
             let number = CALLOUT_FOLDS + callouts_seen - 1;
             let open = initial != toggled.contains(&number);
             if !open && !block.callout_end {
@@ -3030,6 +3024,7 @@ fn preview_buffer_with(
             offset += 2;
             ranges.push((widget_line.clone(), start, offset));
             code_headers.push(CodeHeader {
+                number: code_seen,
                 offset: start,
                 end: offset,
                 language: "smd-steps".to_owned(),
@@ -3289,6 +3284,7 @@ fn preview_buffer_with(
                 }
             }
             code_headers.push(CodeHeader {
+                number: code_seen,
                 offset: start,
                 end: offset,
                 language: if visual || language == "smd-step-grid" {
@@ -3405,6 +3401,58 @@ fn preview_buffer_with(
     reader_layout::apply(&buffer, &flows, &mut decorations, separated);
     decorations.sort_by_key(|band| band.start);
     (buffer, graphics, decorations, outline, code_headers, anchors)
+}
+
+// Resolve against the complete note, including content omitted by the reader.
+fn reference_target(blocks: &[smd_document::Block], text: &str, fragment: &str) -> Option<(usize, usize)> {
+    if let Some(id) = fragment.strip_prefix('^') {
+        let offset = smd_document::editing::block_offset(text, id)?;
+        let byte = text.char_indices().nth(offset).map_or(text.len(), |(byte, _)| byte);
+        let index = blocks.iter().rposition(|b| b.source_start.is_some_and(|at| at <= byte))?;
+        return Some((index, byte));
+    }
+    let mut counts = std::collections::HashMap::new();
+    let slug = outline::heading_slug(fragment);
+    let mut matched = None;
+    for (index, block) in blocks.iter().enumerate() {
+        if block.runs.iter().any(|r| r.anchors.iter().any(|id| id == fragment)) {
+            return Some((index, block.source_start?));
+        }
+        if let Some(h) = heading(block, 0) {
+            let id = outline::heading_id(&h.title, &mut counts);
+            if id == fragment {
+                return Some((index, block.source_start.unwrap_or(h.source)));
+            }
+            if id == slug {
+                matched = Some((index, block.source_start.unwrap_or(h.source)));
+            }
+        }
+    }
+    matched
+}
+
+fn reveal_sections(blocks: &[smd_document::Block], target: usize, toggled: &mut std::collections::HashSet<usize>) -> bool {
+    let mut changed = false;
+    let mut details = 0;
+    let mut callouts = CALLOUT_FOLDS;
+    for (index, block) in blocks.iter().take(target + 1).enumerate() {
+        let mut open = |number, initial| {
+            changed |= if initial { toggled.remove(&number) } else { toggled.insert(number) };
+        };
+        if let Some(section) = block.details {
+            if index < target && target <= index + section.body {
+                open(details, section.open);
+            }
+            details += 1;
+        }
+        if let Some(initial) = block.callout_start.as_ref().and(block.callout_fold) {
+            if !blocks[index..target].iter().any(|b| b.callout_end) {
+                open(callouts, initial);
+            }
+            callouts += 1;
+        }
+    }
+    changed
 }
 
 fn heading(block: &smd_document::Block, preview: i32) -> Option<outline::Heading> {
@@ -3784,6 +3832,31 @@ mod html_read_tests {
         assert_eq!(headers[0].source, "{bad}");
         assert!(headers[0].language.contains('⚠'));
         assert!(smd_document::live_elements_html(note).is_empty());
+    }
+
+    #[gtk::test]
+    fn references_expand_only_their_enclosing_sections() {
+        let note = "é\n\n<details><summary>First</summary>\n\nOutside\n\n</details>\n\n<details><summary>Second</summary>\n\n> [!tip]- Hint\n>\n> ## Destination\n>\n> Body\n\n</details>\n";
+        let blocks = smd_document::rich_presentation_html(note);
+        let (index, _) = reference_target(&blocks, note, "destination").unwrap();
+        let mut toggles = std::collections::HashSet::new();
+        assert!(reveal_sections(&blocks, index, &mut toggles));
+        assert_eq!(toggles, [1, CALLOUT_FOLDS].into_iter().collect());
+        assert!(!reveal_sections(&blocks, index, &mut toggles));
+        let (buffer, ..) = preview_buffer_with(&blocks, 18.0, false, false, &toggles);
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+        assert!(text.contains("Destination") && !text.contains("Outside"));
+    }
+
+    #[gtk::test]
+    fn footnote_reference_targets_the_definition() {
+        let note = "See [^Case] and [^case].\n\n[^case]: Definition";
+        let blocks = smd_document::rich_presentation_html(note);
+        let target = blocks[0].runs.iter().filter_map(|r| r.target.as_deref()).collect::<Vec<_>>();
+        assert_eq!(target.len(), 2);
+        assert_eq!(target[0], target[1]);
+        let anchor = target[0].strip_prefix('#').unwrap();
+        assert!(blocks.iter().skip(1).flat_map(|b| &b.runs).any(|run| run.anchors.iter().any(|id| id == anchor)));
     }
 
     #[gtk::test]

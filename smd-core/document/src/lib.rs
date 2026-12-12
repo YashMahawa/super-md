@@ -189,6 +189,17 @@ struct OpenDetails {
     open: bool,
 }
 
+// Hex keeps arbitrary Unicode labels (including percent signs) unambiguous
+// when the host decodes a URL fragment. Footnote labels ignore case.
+fn footnote_anchor(label: &str) -> String {
+    use std::fmt::Write;
+    let mut id = String::from("fn-");
+    for byte in label.to_lowercase().bytes() {
+        write!(id, "{byte:02x}").unwrap();
+    }
+    id
+}
+
 impl Reader {
     fn event(&mut self, event: Event<'_>, math_source: Option<&str>) {
         match event {
@@ -239,7 +250,7 @@ impl Reader {
                 }
             }
             Event::FootnoteReference(label) => {
-                self.push(&format!("[{label}]"), RunKind::Text, None)
+                self.push(&format!("[{label}]"), RunKind::Text, Some(format!("#{}", footnote_anchor(&label))))
             }
             _ => {}
         }
@@ -382,6 +393,9 @@ impl Reader {
             Tag::FootnoteDefinition(label) => {
                 self.flush();
                 self.push(&format!("[{label}] "), RunKind::Text, None);
+                if let Some(run) = self.current.runs.last_mut() {
+                    run.anchors.push(footnote_anchor(&label));
+                }
             }
             Tag::HtmlBlock if self.html => self.html_block = Some(Vec::new()),
             _ => {}
