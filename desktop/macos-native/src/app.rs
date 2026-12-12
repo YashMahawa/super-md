@@ -2149,13 +2149,22 @@ impl Delegate {
             None => 400.0,
         };
         let page = style::Page { scale, ink: &ink, folder: folder.as_deref(), width, steps: None };
-        let content = crate::pictures::deferring(true, || style::read(&source, &page));
+        let content = {
+            let _span = crate::perf::span("split-style");
+            crate::pictures::deferring(true, || style::read(&source, &page))
+        };
         *self.ivars().split_slots.borrow_mut() = crate::pictures::take_slots();
         self.ivars().split_again.set(false);
         self.ivars().split_busy.set(true);
-        pane.fill(&content);
+        {
+            let _span = crate::perf::span("split-fill");
+            pane.fill(&content);
+        }
         self.ivars().split_busy.set(false);
-        self.sync_split(false);
+        {
+            let _span = crate::perf::span("split-sync");
+            self.sync_split(false);
+        }
         self.draw_later(fraction_down(&pane.scroll));
     }
 

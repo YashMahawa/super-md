@@ -631,6 +631,7 @@ impl Widgets {
         });
         let landed = crate::render_cache::landed();
         let busy = crate::pictures::busy();
+        let draw_span = crate::perf::span("widgets-draw");
         let started = Instant::now();
         let mut pending = 0;
         let (mut drew, mut failed, mut skipped, mut provisional) = (0, 0, 0, 0);
@@ -690,6 +691,7 @@ impl Widgets {
             }
         });
         drop(blocks);
+        drop(draw_span);
         let _ = crate::pictures::take_slots();
         let jobs = crate::pictures::take_jobs();
         if !jobs.is_empty() {
@@ -715,10 +717,17 @@ impl Widgets {
         } else {
             // A block opening or closing keeps the caret's line (or the top)
             // where it is; an edit has moved the text already.
-            let keep = if source_changed { None } else { anchor(text, from) };
+            let keep = {
+                let _span = crate::perf::span("widgets-anchor");
+                if source_changed { None } else { anchor(text, from) }
+            };
             *ivars.hidden.borrow_mut() = hidden;
-            self.invalidate(text, &ranges);
+            {
+                let _span = crate::perf::span("widgets-invalidate");
+                self.invalidate(text, &ranges);
+            }
             if let Some(keep) = keep {
+                let _span = crate::perf::span("widgets-restore");
                 restore(text, keep);
             }
         }

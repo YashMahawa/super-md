@@ -56,6 +56,14 @@ impl Pane {
 /// callout's own colour on its fold title), with the pointing hand.
 pub fn plain_links(text: &NSTextView) {
     let cursor = objc2_app_kit::NSCursor::pointingHandCursor();
+    // Set once: setting them again lays the whole text out anew (0.8 s on
+    // a long note), though nothing changed.
+    let set = text.linkTextAttributes().is_some_and(|now| {
+        now.count() == 1 && unsafe { now.objectForKey(objc2_app_kit::NSCursorAttributeName) }.is_some_and(|value| std::ptr::eq(&*value as *const _ as *const u8, &*cursor as *const _ as *const u8))
+    });
+    if set {
+        return;
+    }
     let keys: [&objc2_foundation::NSString; 1] = unsafe { [objc2_app_kit::NSCursorAttributeName] };
     let values: [&objc2::runtime::AnyObject; 1] = [&cursor];
     unsafe { text.setLinkTextAttributes(Some(&objc2_foundation::NSDictionary::from_slices(&keys, &values))) };
