@@ -633,6 +633,7 @@ impl Widgets {
         let busy = crate::pictures::busy();
         let started = Instant::now();
         let mut pending = 0;
+        let (mut drew, mut failed, mut skipped, mut provisional) = (0, 0, 0, 0);
         let mut hidden = Vec::new();
         crate::pictures::begin();
         crate::pictures::deferring(true, || {
@@ -661,15 +662,21 @@ impl Widgets {
                         None => render(&block.markdown, page, landed),
                     };
                     cache.insert(block.markdown.clone(), drawn.clone());
+                    drew += 1;
+                    failed += usize::from(drawn.is_none());
                     drawn
                 } else {
                     if stale {
                         pending += 1;
+                        skipped += 1;
                     }
                     cached.flatten()
                 };
-                if drawn.as_ref().is_some_and(|drawn| !drawn.done) && busy {
-                    pending += 1;
+                if drawn.as_ref().is_some_and(|drawn| !drawn.done) {
+                    provisional += 1;
+                    if busy {
+                        pending += 1;
+                    }
                 }
                 // Not drawn yet: the last look's drawing, else an inline
                 // formula stays text until it is typeset (a block shows its
@@ -690,6 +697,14 @@ impl Widgets {
             pending = pending.max(1);
         }
         ivars.pending.set(pending);
+        if std::env::var_os("REZE_WIDGET_LOG").is_some() {
+            eprintln!(
+                "widgets-update blocks={} hidden={} drew={drew} failed={failed} skipped={skipped} provisional={provisional} pending={pending} busy={busy} interim={interim} visible={visible:?} ms={:.1}",
+                ivars.blocks.borrow().len(),
+                hidden.len(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
         hidden.sort_by_key(|block| block.start);
         let mut ranges = crate::live_plan::changed(&old, &placed(&hidden));
         ranges.extend(dropped);
@@ -787,7 +802,7 @@ impl Widgets {
             // The top of the widget's line (grown to the widget's height).
             let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, std::ptr::null_mut()) };
             let frame = frame(rect, origin, &container, block, &layout, glyph);
-            if log && force {
+            if log {
                 eprintln!("widget start={} end={} size={:?} line={:?} frame={:?}", block.start, block.end, (block.size.width, block.size.height), rect, frame);
             }
             match views.get(used) {
