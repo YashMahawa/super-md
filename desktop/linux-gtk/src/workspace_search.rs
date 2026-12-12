@@ -1,7 +1,7 @@
 use crate::{chrome, workspace};
 use crate::i18n::tr;
 use gtk::{gio, glib, pango, prelude::*};
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -346,9 +346,7 @@ fn scan(
     cancelled: impl Fn() -> bool,
 ) -> Results {
     let mut results = Results::default();
-    let Ok(pattern) = RegexBuilder::new(&regex::escape(&query.text))
-        .case_insensitive(!query.case_sensitive)
-        .build()
+    let Ok(pattern) = crate::find::find_regex(&query.text, query.case_sensitive, false, false)
     else {
         return results;
     };
@@ -445,7 +443,7 @@ fn note_text(path: &Path) -> Option<String> {
 fn matches_in(
     path: &Path,
     markdown: &str,
-    regex: &Regex,
+    regex: &crate::find::Matcher,
     diagrams: bool,
     cancelled: &impl Fn() -> bool,
     results: &mut Results,
@@ -461,14 +459,14 @@ fn matches_in(
             let text = line.trim_end_matches(['\r', '\n']);
             let mut previous = 0;
             let mut relative = 0;
-            for found in regex.find_iter(text) {
+            for found in regex.ranges(text) {
                 if results.hits.len() >= MAX_RESULTS || results.hits.len() - initial >= MAX_PER_NOTE
                 {
                     results.limited = true;
                     return;
                 }
-                let prefix = &text[..found.start()];
-                let suffix = &text[found.end()..];
+                let prefix = &text[..found.start];
+                let suffix = &text[found.end..];
                 let left = prefix
                     .char_indices()
                     .rev()
@@ -478,15 +476,15 @@ fn matches_in(
                     .char_indices()
                     .nth(95)
                     .map_or(suffix.len(), |(index, _)| index);
-                let start = relative + text[previous..found.start()].chars().count() as i32;
-                relative = start + found.as_str().chars().count() as i32;
-                previous = found.end();
+                let start = relative + text[previous..found.start].chars().count() as i32;
+                relative = start + (&text[found.clone()]).chars().count() as i32;
+                previous = found.end;
                 results.hits.push(Hit {
                     path: path.to_path_buf(),
                     line: index + 1,
                     span: offset + start..offset + relative,
                     before: prefix[left..].into(),
-                    matched: found.as_str().into(),
+                    matched: (&text[found.clone()]).into(),
                     after: suffix[..right].into(),
                 });
             }
@@ -539,7 +537,16 @@ fn in_diagram(line: &str, fence: &mut Option<(char, usize, bool)>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_snippet;
+    use super::*;
+
+    #[test]
+    fn folded_workspace_hits_have_original_character_offsets() {
+        let pattern = crate::find::find_regex("strasse", false, false, false).unwrap();
+        let mut results = Results::default();
+        matches_in(Path::new("test.md"), "é Straße Straße", &pattern, false, &|| false, &mut results);
+        assert_eq!(results.hits[0].matched, "Straße");
+        assert_eq!(results.hits[1].span, 9..15);
+    }
 
     #[test]
     fn snippets_drop_markdown_syntax() {

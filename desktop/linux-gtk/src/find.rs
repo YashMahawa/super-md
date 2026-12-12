@@ -260,19 +260,18 @@ enum Movement {
 
 /// Char ranges of `regex` in `text`.
 fn regex_ranges(regex: &regex::Regex, text: &str) -> Vec<(usize, usize)> {
+    char_ranges(text, regex.find_iter(text).map(|m| m.range()))
+}
+
+fn char_ranges(text: &str, ranges: impl IntoIterator<Item = std::ops::Range<usize>>) -> Vec<(usize, usize)> {
     let mut previous = 0;
-    let mut offset = 0usize;
-    regex
-        .find_iter(text)
-        .filter(|found| !found.is_empty())
-        .map(|found| {
-            let start = offset + text[previous..found.start()].chars().count();
-            let end = start + text[found.range()].chars().count();
-            previous = found.end();
-            offset = end;
-            (start, end)
-        })
-        .collect()
+    let mut offset = 0;
+    ranges.into_iter().filter(|r| !r.is_empty()).map(|range| {
+        let start = offset + text[previous..range.start].chars().count();
+        previous = range.end;
+        offset = start + text[range].chars().count();
+        (start, offset)
+    }).collect()
 }
 
 /// Close matches when there is no exact one, so a half-remembered phrase
@@ -387,10 +386,63 @@ fn typo_ranges(text: &str, terms: &[Vec<char>]) -> Vec<(usize, usize)> {
 }
 
 /// The search as a regular expression, as the find bar's options say.
-fn find_regex(term: &str, case: bool, word: bool, pattern: bool) -> Result<regex::Regex, regex::Error> {
-    let source = if pattern { term.to_owned() } else { regex::escape(term) };
+pub(super) struct Matcher {
+    regex: regex::Regex,
+    fold: bool,
+}
+
+impl Matcher {
+    /// Return original byte offsets. A partial match inside a folded scalar
+    /// (one "s" inside "ß") cannot be selected or safely replaced.
+    pub(super) fn ranges(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        if !self.fold {
+            return self.regex.find_iter(text).map(|m| m.range()).collect();
+        }
+        if text.is_ascii() {
+            return self.regex.find_iter(&text.to_ascii_lowercase()).map(|m| m.range()).collect();
+        }
+        let mut folded = String::with_capacity(text.len());
+        let mut changes = Vec::new();
+        let mut cache = std::collections::HashMap::new();
+        for (byte, ch) in text.char_indices() {
+            if ch.is_ascii() {
+                folded.push(ch.to_ascii_lowercase());
+            } else {
+                let part = cache.entry(ch).or_insert_with(|| glib::casefold(ch.to_string()));
+                let start = folded.len();
+                folded.push_str(part);
+                if part.len() != ch.len_utf8() || part.chars().count() != 1 {
+                    changes.push((start, folded.len(), byte + ch.len_utf8()));
+                }
+            }
+        }
+        let original = |at| {
+            let i = changes.partition_point(|&(start, _, _)| start < at);
+            if i == 0 { return Some(at); }
+            let (_, end, byte) = changes[i - 1];
+            Some(byte + at.checked_sub(end)?)
+        };
+        let mut ranges = Vec::new();
+        let mut at = 0;
+        while let Some(found) = self.regex.find_at(&folded, at) {
+            if found.is_empty() { break; }
+            if let (Some(a), Some(b)) = (original(found.start()), original(found.end())) {
+                ranges.push(a..b);
+                at = found.end();
+            } else {
+                at = found.start() + folded[found.start()..].chars().next().unwrap().len_utf8();
+            }
+        }
+        ranges
+    }
+}
+
+pub(super) fn find_regex(term: &str, case: bool, word: bool, pattern: bool) -> Result<Matcher, regex::Error> {
+    let fold = !case && !pattern;
+    let source = if pattern { term.to_owned() } else if fold { regex::escape(&glib::casefold(term)) } else { regex::escape(term) };
     let source = if word { format!(r"\b(?:{source})\b") } else { source };
-    regex::RegexBuilder::new(&source).case_insensitive(!case).size_limit(1 << 20).build()
+    let regex = regex::RegexBuilder::new(&source).case_insensitive(!case && pattern).size_limit(1 << 20).build()?;
+    Ok(Matcher { regex, fold })
 }
 
 /// Whether `view` is the editor showing Markdown (Source, not Live or Read).
@@ -403,34 +455,41 @@ fn is_source(view: &gtk::TextView) -> bool {
 /// Replace the active match (or, with `all`, every match) as one undoable
 /// edit; `$1` groups expand when the search is a regular expression.
 /// Returns how many were replaced.
-fn replace(buffer: &gtk::TextBuffer, regex: &regex::Regex, with: &str, pattern: bool, all: bool) -> usize {
+fn replace(buffer: &gtk::TextBuffer, matcher: &Matcher, with: &str, pattern: bool, all: bool) -> usize {
     let (head, tail) = buffer.bounds();
     let text = buffer.text(&head, &tail, true).to_string();
-    let expand = |found: &regex::Captures| {
+    let ranges = matcher.ranges(&text);
+    let expansion = |range: &std::ops::Range<usize>| {
+        if !pattern { return with.to_owned(); }
         let mut out = String::new();
-        if pattern { found.expand(with, &mut out) } else { out.push_str(with) }
+        if let Some(found) = matcher.regex.captures_at(&text, range.start) {
+            found.expand(with, &mut out);
+        }
         out
     };
     if all {
-        let count = regex.find_iter(&text).count();
-        if count > 0 {
-            let out = regex.replace_all(&text, |found: &regex::Captures| expand(found)).into_owned();
+        if !ranges.is_empty() {
+            let mut out = String::with_capacity(text.len());
+            let mut last = 0;
+            for range in &ranges {
+                out.push_str(&text[last..range.start]);
+                out.push_str(&expansion(range));
+                last = range.end;
+            }
+            out.push_str(&text[last..]);
             buffer.begin_user_action();
             buffer.set_text(&out);
             buffer.end_user_action();
             buffer.place_cursor(&buffer.start_iter());
         }
-        return count;
+        return ranges.len();
     }
-    // The highlighted match, or else the first one after the caret.
-    let mark_at = |name| buffer.mark(name).map(|mark| buffer.iter_at_mark(&mark).offset());
-    let from = mark_at("find-active-start").unwrap_or_else(|| buffer.cursor_position());
+    let from = buffer.mark("find-active-start").map_or_else(|| buffer.cursor_position(), |mark| buffer.iter_at_mark(&mark).offset());
     let byte = text.char_indices().nth(from.max(0) as usize).map_or(text.len(), |(at, _)| at);
-    let Some(found) = regex.captures_at(&text, byte).or_else(|| regex.captures(&text)) else { return 0 };
-    let whole = found.get(0).unwrap();
-    let start = text[..whole.start()].chars().count() as i32;
-    let end = start + whole.as_str().chars().count() as i32;
-    let out = expand(&found);
+    let Some(range) = ranges.iter().find(|r| r.start >= byte).or_else(|| ranges.first()) else { return 0 };
+    let start = text[..range.start].chars().count() as i32;
+    let end = start + text[range.clone()].chars().count() as i32;
+    let out = expansion(range);
     clear_match(buffer);
     buffer.begin_user_action();
     let (mut a, mut b) = (buffer.iter_at_offset(start), buffer.iter_at_offset(end));
@@ -505,7 +564,7 @@ fn select_match(
         matches.sort_by_key(|found| found.key);
         matches
     };
-    let mut matches = collect(&|text| regex_ranges(&regex, text));
+    let mut matches = collect(&|text| char_ranges(text, regex.ranges(text)));
     let mut loose = false;
     if matches.is_empty() && !pattern {
         matches = collect(&loose_ranges(term));
@@ -528,6 +587,23 @@ fn select_match(
     } else {
         (offset_of("find-active-start"), offset_of("find-active-end"))
     };
+    // Scrolling does not move the insertion mark. Start a new query in
+    // the viewport if the old selection or caret has scrolled away.
+    let visible = view.visible_rect();
+    let (start, end) = if matches!(movement, Movement::Update) && visible.height() > 0 {
+        let source = |y| {
+            let offset = view.line_at_y(y).0.offset();
+            projection.as_ref().map_or(offset, |p| p.to_source(offset))
+        };
+        let top = source(visible.y());
+        let at = projection.as_ref().map_or(start, |p| p.to_view(start));
+        let rect = view.iter_location(&buffer.iter_at_offset(at));
+        if start < top || rect.y() >= visible.y() + visible.height() {
+            (top, top)
+        } else {
+            (start, end)
+        }
+    } else { (start, end) };
     // The active match inside a table or picture, remembered beside the marks.
     let inner = unsafe { view.data::<(i32, usize)>("find-table-key").map(|key| *key.as_ref()) }
         .filter(|(anchor, _)| *anchor == start)
@@ -659,6 +735,51 @@ mod loose_tests {
             .into_iter()
             .map(|(a, b)| text.chars().skip(a).take(b - a).collect())
             .collect()
+    }
+
+    #[test]
+    fn folded_matches_respect_scalar_boundaries() {
+        let hits = |query| find_regex(query, false, false, false).unwrap().ranges("ßs ﬃ İ");
+        assert_eq!(hits("s"), [2..3]);
+        assert!(hits("fi").is_empty());
+        assert!(hits("i").is_empty());
+        assert_eq!(hits("i\u{307}"), [8..10]);
+    }
+
+    #[gtk::test]
+    fn folded_literals_keep_source_ranges_when_replacing() {
+        let buffer = gtk::TextBuffer::new(None);
+        buffer.set_text("🧪 Straße STRASSE ﬃ");
+        let word = find_regex("strasse", false, true, false).unwrap();
+        assert_eq!(replace(&buffer, &word, "road", false, true), 2);
+        let ligature = find_regex("ffi", false, false, false).unwrap();
+        assert_eq!(replace(&buffer, &ligature, "x", false, false), 1);
+        assert_eq!(buffer.text(&buffer.start_iter(), &buffer.end_iter(), true), "🧪 road road x");
+    }
+
+    #[gtk::test]
+    fn search_starts_in_scrolled_view() {
+        let view = gtk::TextView::new();
+        let buffer = view.buffer();
+        buffer.set_text(&"needle\n".repeat(100));
+        buffer.place_cursor(&buffer.start_iter());
+        let scroll = gtk::ScrolledWindow::builder().child(&view).build();
+        let window = gtk::Window::builder().child(&scroll).default_height(200).default_width(300).build();
+        window.present();
+        let spin = || {
+            let main = glib::MainLoop::new(None, false);
+            let stop = main.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(100), move || stop.quit());
+            main.run();
+        };
+        spin();
+        scroll.vadjustment().set_value(500.0);
+        spin();
+        let top = view.line_at_y(view.visible_rect().y()).0.offset();
+        let result = select_match(&view, "needle", Movement::Update, false, false, false);
+        window.close();
+        assert!(top > 0);
+        assert_eq!(result.0, format!("{} / 100", top / 7 + 1));
     }
 
     #[gtk::test]
