@@ -34,7 +34,7 @@ block references and the reading-time count.
 | Unsaved drafts survive restarts and crashes (every window) | ✓ | ✓ | ✓ | ✓ |
 | Reload a note another program changed | ✓ (asks first) | ✓ | ✓ (asks first) | ✓ (asks first) |
 | Raw HTML in notes (align, image sizes, sub/sup, kbd, `<details>`) | ✓ | ✓ | ✓ | ✓ |
-| Formulas, Mermaid, SVG, plots | ✓ | ✓ | ✓ | ◐ |
+| Formulas, Mermaid, SVG, plots | ✓ | ✓ | ✓ | ✓ |
 | Callout boxes | ✓ | ✓ | ✓ | ✓ |
 | Foldable callouts (`[!kind]-` / `+`) | ✓ | ✓ | ✓ | ✓ |
 | Equation numbers (`\tag`) and `\ref`/`\eqref` links | ✓ | ✓ | ✓ | ✓ |
@@ -44,7 +44,7 @@ block references and the reading-time count.
 | Palettes, four-tone Reze red swatch | ✓ | ✓ | ✓ | ✓ |
 | Lazy Sunday cat sound | ✓ | ✓ | ✓ | ✓ |
 | PDF export | ✓ | ✓ | ✓ | ✓ |
-| Python cells (NumPy, Matplotlib) | ✓ system Python | ✓ system Python | ✓ bundled Python, packages on demand | ◐ |
+| Python cells (NumPy, Matplotlib) | ✓ system Python | ✓ system Python | ✓ bundled Python, packages on demand | ✓ system Python |
 | Spelling and basic grammar | ✓ | ✓ | ✓ | ✓ |
 | Typewriter scrolling (Source and Live) | ✓ | ✓ | ✓ | ✓ |
 | Screen reader support | ✓ (GTK) | ✓ (UI Automation) | ✓ (TalkBack) | ◐ (VoiceOver reads the chrome; Settings next) |
