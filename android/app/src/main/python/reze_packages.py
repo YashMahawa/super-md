@@ -134,7 +134,7 @@ def _chaquopy_wheel(name, specifier, abi, sdk):
             continue
         _, version, build, python, _, tag = parts
         level = re.fullmatch(r"android_(\d+)_" + re.escape(platform), tag)
-        if not level or int(level.group(1)) > sdk or python not in ("cp313", "py3", "py2.py3"):
+        if not level or int(level.group(1)) > sdk or python not in ("cp{}{}".format(*sys.version_info[:2]), "py3", "py2.py3"):
             continue
         try:
             key = (Version(version), int(build))

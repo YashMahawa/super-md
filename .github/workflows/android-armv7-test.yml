@@ -1,0 +1,113 @@
+name: Android 32-bit ARM test build
+
+# A one-off test build for 32-bit ARM phones (armeabi-v7a). Chaquopy ships
+# Python 3.13 for 64-bit ABIs only, so this build picks the newest Python that
+# Chaquopy offers for armeabi-v7a, re-pins the Android wheel checksums for that
+# Python from Chaquopy's index, and keeps the APK as a one-day artifact.
+
+on:
+  push:
+    branches: [claude/android-armv7-older-python]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-armv7:
+    name: Android armeabi-v7a test APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SUPERMD_ABIS: armeabi-v7a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.1.12297006"
+      - name: Find the newest Python that Chaquopy offers for armeabi-v7a
+        id: py
+        working-directory: android
+        run: |
+          for v in 3.12 3.11 3.10 3.9 3.8; do
+            if SUPERMD_PYTHON=$v ./gradlew --no-daemon -q :app:help > "$RUNNER_TEMP/probe-$v.log" 2>&1; then
+              echo "Python $v works for armeabi-v7a"
+              echo "version=$v" >> "$GITHUB_OUTPUT"
+              echo "tag=cp${v/./}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            grep -m1 -o "Python $v is not available.*" "$RUNNER_TEMP/probe-$v.log" || tail -20 "$RUNNER_TEMP/probe-$v.log"
+          done
+          echo "Chaquopy offers no Python for armeabi-v7a" >&2
+          exit 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ steps.py.outputs.version }}
+      - name: Re-pin the armeabi-v7a wheel checksums for this Python
+        env:
+          REZE_PY_TAG: ${{ steps.py.outputs.tag }}
+          REZE_WHEEL_ABIS: armeabi_v7a
+        run: |
+          python scripts/android-wheel-hashes.py 2> "$RUNNER_TEMP/wheels.log"
+          echo "Pinned $(grep -c '\.whl"' android/app/src/main/python/reze_wheel_hashes.py) wheels for $REZE_PY_TAG armeabi-v7a"
+          cp android/app/src/main/python/reze_wheel_hashes.py "$RUNNER_TEMP/reze_wheel_hashes.py"
+      - name: Python package tests against the new pins
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q packaging
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s android/app/src/test/python
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./smd-core -> target
+          shared-key: android-armv7
+      - run: npm ci
+      - name: Configure distribution signing when the keystore is available
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/supermd-distribution.jks"
+            echo "SUPERMD_KEYSTORE=$RUNNER_TEMP/supermd-distribution.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Unit tests, lint and the release variant
+        env:
+          SUPERMD_GRADLE_BUILD_CACHE: 'false'
+          SUPERMD_PYTHON: ${{ steps.py.outputs.version }}
+          SUPERMD_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          SUPERMD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SUPERMD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export SUPERMD_BUILD_PYTHON="$(command -v python)"
+          export SUPERMD_BUILD_CPUS="$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status)"
+          npm run android:release
+          ls -la android/app/build/outputs/apk/release/
+      - name: Keep the armeabi-v7a test APK for a day
+        uses: actions/upload-artifact@v4
+        with:
+          name: reze-android-armeabi-v7a-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-armv7-reports-and-pins
+          retention-days: 1
+          path: |
+            ${{ runner.temp }}/reze_wheel_hashes.py
+            ${{ runner.temp }}/wheels.log
+            ${{ runner.temp }}/probe-*.log
+            android/app/build/reports/tests/
+            android/app/build/reports/lint-results-release.html

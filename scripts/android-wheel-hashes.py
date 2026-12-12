@@ -17,6 +17,9 @@ from pathlib import Path
 INDEX = "https://chaquo.com/pypi-13.1/"
 OUT = Path(__file__).resolve().parent.parent / "android/app/src/main/python/reze_wheel_hashes.py"
 AGENT = {"User-Agent": "Reze-build"}
+import os
+PY_TAG = os.environ.get("REZE_PY_TAG", "cp313")
+ABIS = os.environ.get("REZE_WHEEL_ABIS", "arm64_v8a|x86_64")
 
 
 def get(url):
@@ -28,8 +31,8 @@ def wheels():
     for package in re.findall(r'href="([^"/]+)/"', get(INDEX).decode()):
         for name in re.findall(r'href="([^"]+\.whl)"', get(INDEX + package + "/").decode()):
             parts = name[:-4].split("-")
-            if len(parts) == 6 and parts[3] in ("cp313", "py3", "py2.py3") \
-                    and re.fullmatch(r"android_\d+_(arm64_v8a|x86_64)", parts[5]):
+            if len(parts) == 6 and parts[3] in (PY_TAG, "py3", "py2.py3") \
+                    and re.fullmatch(r"android_\d+_(" + ABIS + ")", parts[5]):
                 yield package, name
 
 

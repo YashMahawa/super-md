@@ -84,9 +84,13 @@ class Installer(unittest.TestCase):
                 self.install(wheel(GOOD))
 
 
+TAG = "cp{}{}".format(*sys.version_info[:2])
+DEMO = "demo-1.0-0-{0}-{0}-android_24_arm64_v8a.whl".format(TAG)
+
+
 class Index(unittest.TestCase):
-    PAGE = (b'<a href="demo-2.0-0-cp313-cp313-android_24_arm64_v8a.whl">x</a>'
-            b'<a href="demo-1.0-0-cp313-cp313-android_24_arm64_v8a.whl">x</a>')
+    PAGE = (DEMO.replace("1.0", "2.0") + '">x</a>' + '<a href="' + DEMO + '">x</a>')
+    PAGE = ('<a href="' + PAGE).encode()
 
     @classmethod
     def setUpClass(cls):
@@ -96,11 +100,11 @@ class Index(unittest.TestCase):
             raise unittest.SkipTest("needs the packaging module")
 
     def test_only_pinned_chaquopy_builds_are_chosen(self):
-        pins = {"demo-1.0-0-cp313-cp313-android_24_arm64_v8a.whl": "a" * 64}
+        pins = {DEMO: "a" * 64}
         with unittest.mock.patch.object(reze_packages, "_fetch", return_value=self.PAGE), \
                 unittest.mock.patch.dict(reze_packages.CHAQUOPY_SHA256, pins, clear=True):
             chosen = reze_packages._chaquopy_wheel("demo", None, "arm64-v8a", 26)
-        self.assertEqual(chosen["file"], "demo-1.0-0-cp313-cp313-android_24_arm64_v8a.whl")
+        self.assertEqual(chosen["file"], DEMO)
         self.assertEqual(chosen["sha256"], "a" * 64)
         with unittest.mock.patch.object(reze_packages, "_fetch", return_value=self.PAGE), \
                 unittest.mock.patch.dict(reze_packages.CHAQUOPY_SHA256, {}, clear=True):
@@ -133,7 +137,7 @@ class Downloads(unittest.TestCase):
     def test_pins_are_sha256_digests_of_android_wheels(self):
         self.assertGreater(len(reze_wheel_hashes.CHAQUOPY_SHA256), 50)
         for name, digest in reze_wheel_hashes.CHAQUOPY_SHA256.items():
-            self.assertRegex(name, r"^[A-Za-z0-9_.]+-[^-]+-\d+-(cp313|py3|py2\.py3)-[^-]+-android_\d+_(arm64_v8a|x86_64)\.whl$")
+            self.assertRegex(name, r"^[A-Za-z0-9_.]+-[^-]+-\d+-(cp3\d+|py3|py2\.py3)-[^-]+-android_\d+_(arm64_v8a|x86_64|armeabi_v7a)\.whl$")
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
         self.assertTrue(any(name.startswith("numpy-") for name in reze_wheel_hashes.CHAQUOPY_SHA256))
 
